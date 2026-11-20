@@ -13,7 +13,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import type { LucideIcon } from 'lucide-react';
 
 import { gateReasonsText, useWorkflowTransitions } from '../api/transitions-api.js';
-import { useSubmitPress } from '../api/press-api.js';
+import { useSubmitPress, useWithdrawPress } from '../api/press-api.js';
 import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
@@ -25,6 +25,7 @@ import {
 } from '../../../shared/workflow/process-button-slot.js';
 import { PressAnalyticsDialog, PressSubmitDialog, pressHasWindow } from './task-press-dialogs.js';
 import { TaskPressButton, TaskPressStatus } from './task-press-button.js';
+import { pressWithdrawItem } from './task-press-withdraw.js';
 import { PressRing } from './task-press.js';
 import { useActionRunner } from './task-action-runner.js';
 import { TaskTimerButton } from './task-time.js';
@@ -84,11 +85,12 @@ export function TaskActionBar({
   const runner = useTransitionRunner(task, onOpenSubtask);
   const actionRunner = useActionRunner(task);
   const submitPress = useSubmitPress(task.id);
+  const withdrawPress = useWithdrawPress(task.id);
   const [pressOpen, setPressOpen] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const press = task.press;
-  const pressedNames = press
-    ? press.entries.filter((entry) => entry.state === 'pressed').map((entry) => entry.displayName)
+  const pressedParticipants = press
+    ? press.entries.filter((entry) => entry.state === 'pressed')
     : [];
   const pressTransition = press
     ? (transitions?.find((t) => t.id === press.transitionId) ?? null)
@@ -118,8 +120,7 @@ export function TaskActionBar({
   // «В меню» у перехода и у действия = «в конце списка»: значение `display`
   // в данных не меняется, опубликованные маршруты не мигрируются.
   const orderedTransitions = [...visible, ...menu];
-  // Коллективная кнопка никогда не прячется в список: в слоте второстепенных
-  // она занимает видимое место первой, независимо от порядка в маршруте.
+  // Коллективная кнопка никогда не прячется в список — она первая в слоте.
   const secondary =
     press && press.canSubmit
       ? [
@@ -127,14 +128,17 @@ export function TaskActionBar({
           ...orderedTransitions.filter((t) => t.id !== press.transitionId),
         ]
       : orderedTransitions;
-  // Внутри слота действий обычные кнопки идут первыми, «в конце списка» —
-  // последними (серверный порядок внутри групп сохраняется).
+  // После сдачи отзыв — отдельный элемент панели, а не пункт меню.
+  const withdrawItem: ProcessSlotItem | null =
+    press?.canWithdraw && press.labels
+      ? pressWithdrawItem(press, withdrawPress.isPending, () => withdrawPress.mutate())
+      : null;
+  // В слоте действий обычные кнопки первыми, «в конце списка» — последними.
   const orderedActions = [
     ...actionRunner.actions.filter((action) => action.display !== 'menu'),
     ...actionRunner.actions.filter((action) => action.display === 'menu'),
   ];
-  // Главная кнопка одна: переход сильнее; если переходов в панели нет —
-  // главным становится первое действие (как было в #742).
+  // Главная одна: переход сильнее; без переходов — первое действие.
   const mainAction = !primary && secondary.length === 0 ? (orderedActions[0] ?? null) : null;
   const slotActions = mainAction
     ? orderedActions.filter((action) => action.id !== mainAction.id)
@@ -159,28 +163,30 @@ export function TaskActionBar({
 
   const transitionItem = (t: WorkflowTransition, main = false): ProcessSlotItem | null => {
     const isPress = press?.transitionId === t.id;
-    // Коллективная кнопка: уже нажавшему/не-участнику кнопку не показываем —
-    // прогресс остаётся в чипе «Статусы участников».
+    // Коллективная кнопка: уже нажавшему показываем отзыв, остальным —
+    // прогресс в чипе «Статусы участников».
     if (isPress && press) {
-      if (!press.canSubmit) return null;
-      return {
-        id: t.id,
-        name: t.name,
-        icon: <PressRing pressed={press.pressed} total={press.total} />,
-        pressNode: (
-          <TaskPressButton
-            name={t.name}
-            pressed={press.pressed}
-            total={press.total}
-            participants={pressedNames}
-            main={main}
-            onPress={openPress}
-            onOpenStatuses={() => setAnalyticsOpen(true)}
-          />
-        ),
-        title: t.name,
-        onSelect: openPress,
-      };
+      if (press.canSubmit) {
+        return {
+          id: t.id,
+          name: t.name,
+          icon: <PressRing pressed={press.pressed} total={press.total} />,
+          pressNode: (
+            <TaskPressButton
+              name={t.name}
+              pressed={press.pressed}
+              total={press.total}
+              participants={pressedParticipants}
+              main={main}
+              onPress={openPress}
+              onOpenStatuses={() => setAnalyticsOpen(true)}
+            />
+          ),
+          title: t.name,
+          onSelect: openPress,
+        };
+      }
+      return null;
     }
     const blocked = t.blockedBy.length > 0;
     const Icon = transitionIcon(t);
@@ -254,6 +260,11 @@ export function TaskActionBar({
       {mainAction ? (
         <ProcessButtonSlot items={[actionItem(mainAction)]} main slotLabel={mainAction.name} />
       ) : null}
+      {/* Отзыв отметки — отдельной кнопкой, чтобы «Отменить» рядом оставалась
+          видимой, а не уезжала в стрелку того же слота (#965). */}
+      {withdrawItem ? (
+        <ProcessButtonSlot items={[withdrawItem]} slotLabel={withdrawItem.name} />
+      ) : null}
       {/* 2. Второстепенные: первая нажимается сразу, остальные — по стрелке. */}
       {secondaryItems.length > 0 ? (
         <ProcessButtonSlot items={secondaryItems} slotLabel={processSlotLabels.secondary} />
@@ -269,7 +280,7 @@ export function TaskActionBar({
         <TaskPressStatus
           pressed={press.pressed}
           total={press.total}
-          participants={pressedNames}
+          participants={pressedParticipants}
           onOpenStatuses={() => setAnalyticsOpen(true)}
         />
       ) : null}

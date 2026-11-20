@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
-
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { PressService } from './press.service.js';
 
@@ -29,7 +28,6 @@ const entry = (state: string, timeEntryId: string | null = null) => ({
   createdAt: new Date(),
   updatedAt: new Date(),
 });
-
 function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'parallel' }) {
   const round = {
     id: 'r1',
@@ -228,6 +226,33 @@ describe('PressService (#434)', () => {
     await expect(
       service.submit({ id: 'other', permissions: [] } as never, 't1', {}),
     ).rejects.toThrow();
+  });
+
+  it('пустое окно не затирает результат, сохранённый в карточке (#965)', async () => {
+    const { service, repo, round } = setup();
+    repo.findOpenRound.mockResolvedValue({
+      ...round,
+      entries: [
+        {
+          ...entry('waiting'),
+          result: {
+            text: 'Итог из карточки',
+            messageIds: [],
+            fileCount: 0,
+            minutes: null,
+            date: null,
+          } as never,
+        },
+      ],
+    });
+    await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
+    expect(repo.updateEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      'e1',
+      expect.objectContaining({
+        result: expect.objectContaining({ text: 'Итог из карточки' }),
+      }),
+    );
   });
 
   it('сдача: вложения сообщений проверяются и считаются по факту (#434)', async () => {

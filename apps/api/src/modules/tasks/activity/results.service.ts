@@ -10,6 +10,7 @@ import {
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
+import { PressRosterService } from '../press/press-roster.service.js';
 import { ResultRevisions } from './result-revisions.js';
 import { ResultsRepository } from './results.repository.js';
 
@@ -24,6 +25,7 @@ export class ResultsService {
     private readonly revisions: ResultRevisions,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(CHAT_MESSAGE_ACCESS) private readonly messages: ChatMessageAccess,
+    private readonly press: PressRosterService,
   ) {}
 
   async list(user: AuthUser, taskId: string): Promise<TaskResult[]> {
@@ -57,7 +59,24 @@ export class ResultsService {
       if (snaps.length !== messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
-      return this.revisions.create(tx, user.id, row, { text: body.text, messageIds }, snaps);
+      const created = await this.revisions.create(
+        tx,
+        user.id,
+        row,
+        { text: body.text, messageIds },
+        snaps,
+      );
+      // Результат из блока карточки — тот же результат участника для сбора:
+      // таблица «Статусы участников» и CSV должны видеть его без повторного
+      // ввода в окне кнопки (#965).
+      await this.press.syncResult(tx, taskId, user.id, {
+        text: created.result.text,
+        messageIds,
+        fileCount: created.fileCount,
+        minutes: null,
+        date: null,
+      });
+      return created;
     });
     const [author] = await this.profiles.findRefs([user.id]);
     return {

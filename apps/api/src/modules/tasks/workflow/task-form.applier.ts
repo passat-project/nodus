@@ -24,7 +24,7 @@ import { ResultRevisions } from '../activity/result-revisions.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { PressRosterService } from '../press/press-roster.service.js';
 import { TimeService } from '../time/time.service.js';
 
 /**
@@ -46,7 +46,7 @@ export class TaskFormApplier {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
     private readonly eventBus: EventBus,
-    private readonly press: PressRoundsService,
+    private readonly press: PressRosterService,
   ) {}
 
   async apply(
@@ -62,6 +62,7 @@ export class TaskFormApplier {
     const fields: Record<string, { from: unknown; to: unknown }> = {};
     let timeEntryId: string | null = null;
     let result: WorkflowFormApplied['result'] = null;
+    let previousAssigneeId: string | null = null;
 
     // Окно может прислать формульные слоты (always-send) даже актору без
     // права правки. Это не его ручной ввод: переход не блокируем, поля
@@ -97,14 +98,12 @@ export class TaskFormApplier {
       if (input.fields.assigneeId !== undefined && input.fields.assigneeId !== task.assigneeId) {
         // Секретный проект: новый ответственный — только участник проекта;
         // лок строки проекта исключает гонку с open→secret (#541).
-        // Открытый раунд сбора: прежний ответственный не может быть снят
-        // молча — иначе он сохранит доступ и право закрыть задачу (#434).
-        await this.press.assertCanRemove(tx, taskId, [task.assigneeId]);
         if (task.projectId) {
           await this.projects.lockProject(tx, task.projectId);
           await this.projects.assertMembersAllowed(task.projectId, [input.fields.assigneeId]);
         }
         patch.assigneeId = input.fields.assigneeId;
+        previousAssigneeId = task.assigneeId;
         keys.push('assigneeId');
         fields.assignee = { from: task.assigneeId, to: input.fields.assigneeId };
       }
@@ -142,7 +141,11 @@ export class TaskFormApplier {
             written.customFieldChanges.map((change) => change.fieldId),
           );
         }
-        // Новый ответственный входит в открытый раунд, если его даёт источник.
+        // Прежний ответственный уходит из раунда, если его больше не даёт
+        // источник; новый входит, если источник его включает (#965).
+        if (previousAssigneeId) {
+          await this.press.syncRemoved(tx, taskId, [previousAssigneeId], actor);
+        }
         if (patch.assigneeId) await this.press.syncAdded(tx, taskId, patch.assigneeId);
         // Смена ответственного меняет права на СЛЕДУЮЩИЕ разделы: время и
         // итог перепроверяются по свежим ролям (иначе актор, передавший

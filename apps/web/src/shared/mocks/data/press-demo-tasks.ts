@@ -50,7 +50,9 @@ export const pressDemoTasks: TaskListItem[] = [
     priority: 'normal',
     deadline: isoIn(2),
     creator: userRef(userIds.matorin),
-    assignee: userRef(userIds.matorin),
+    // Демо-ответственный — текущий пользователь: на моках видно и управление
+    // раундом (чекбоксы возврата), и собственную кнопку сбора.
+    assignee: userRef(userIds.klimovich),
     participants: [userRef(userIds.klimovich)],
     project: null,
     parentId: null,

@@ -2,6 +2,7 @@ import {
   pressConfigSchema,
   pressEntryResultSchema,
   transitionFormSchema,
+  ui,
   type PressRoundView,
 } from '@nodus/contracts';
 
@@ -17,19 +18,25 @@ export function pressRoundViewOf(
   viewerId: string,
   displayNameOf: (userId: string) => string,
   canManage = false,
+  avatarUrlOf: (userId: string) => string | null = () => null,
 ): PressRoundView {
   const config = pressConfigSchema.parse(round.config);
-  const entries = round.entries.map((entry) => ({
-    userId: entry.userId,
-    displayName: displayNameOf(entry.userId),
-    order: entry.order,
-    state: entry.state as PressRoundView['entries'][number]['state'],
-    pressedAt: entry.pressedAt?.toISOString() ?? null,
-    result: entry.result ? pressEntryResultSchema.parse(entry.result) : null,
-    returnReason: entry.returnReason,
-  }));
+  // Снятые (вручную/при изменении состава задачи) не показываем: их нет ни
+  // в списке жмущих, ни в кворуме. Аудит остаётся в журнале/БД (#965).
+  const entries = round.entries
+    .filter((entry) => entry.state !== 'excluded')
+    .map((entry) => ({
+      userId: entry.userId,
+      displayName: displayNameOf(entry.userId),
+      avatarUrl: avatarUrlOf(entry.userId),
+      order: entry.order,
+      state: entry.state as PressRoundView['entries'][number]['state'],
+      pressedAt: entry.pressedAt?.toISOString() ?? null,
+      result: entry.result ? pressEntryResultSchema.parse(entry.result) : null,
+      returnReason: entry.returnReason,
+    }));
   const myEntry = entries.find((entry) => entry.userId === viewerId) ?? null;
-  const active = entries.filter((entry) => entry.state !== 'excluded');
+  const active = entries;
   const firstWaiting = entries
     .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
     .sort((a, b) => a.order - b.order)[0];
@@ -46,6 +53,11 @@ export function pressRoundViewOf(
     pressed: active.filter((entry) => entry.state === 'pressed').length,
     order: config.order,
     quorum: config.quorum,
+    labels: {
+      waiting: config.labels?.waiting ?? ui.tasks.press.waiting,
+      pressed: config.labels?.pressed ?? ui.tasks.press.submitted,
+      withdraw: config.labels?.withdraw ?? ui.tasks.press.withdraw,
+    },
     form: transitionFormSchema.parse(round.form),
     entries,
     myEntry,

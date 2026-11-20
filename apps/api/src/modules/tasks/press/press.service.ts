@@ -3,6 +3,7 @@ import {
   ErrorCode,
   pressConfigSchema,
   pressEntryResultOf,
+  pressEntryResultSchema,
   transitionFormSchema,
   ui,
   type AuthUser,
@@ -136,7 +137,12 @@ export class PressService {
             input.time,
           )
         : null;
-    const result = pressEntryResultOf(input);
+    let result = pressEntryResultOf(input);
+    // Результат мог быть сохранён в карточке задачи до нажатия кнопки:
+    // пустое окно не должно затирать уже показанный результат (#965).
+    if (!result.text && result.messageIds.length === 0 && entry.result) {
+      result = pressEntryResultSchema.parse(entry.result);
+    }
     if (result.messageIds.length > 0) {
       // Чужие/удалённые/чужая беседа — одинаковый 404 (без оракула), как в
       // каноническом окне перехода: id из тела не доверяем (#434, security).

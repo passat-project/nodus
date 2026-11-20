@@ -24,7 +24,7 @@ import {
   taskDetailOf,
 } from '../../../../shared/mocks/data/tasks.js';
 import { addTaskLocks } from '../../../../shared/mocks/data/task-locks.js';
-import { currentAuthUser } from '../../../../shared/mocks/data/users.js';
+import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import {
   applyForm,
   blockedByOf,
@@ -74,7 +74,7 @@ function applyCollectiveTransition(
   if (transition.form?.enabled) {
     addTaskLocks(task.id, transition.form.locks ?? [], {
       lockedAt: new Date().toISOString(),
-      lockedBy: currentAuthUser.id,
+      lockedBy: getMockActor().id,
       source: { kind: 'transition', transitionId: transition.id, name: transition.name },
     });
   }
@@ -89,7 +89,8 @@ export const tasksPressHandlers = [
   http.post('/api/v1/tasks/:id/press/submit', async ({ params, request }) => {
     const taskId = String(params.id);
     const task = findTask(taskId);
-    const current = pressOf(taskId, currentAuthUser.id, task?.assignee?.id === currentAuthUser.id);
+    const actorId = getMockActor().id;
+    const current = pressOf(taskId, actorId, task?.assignee?.id === actorId);
     if (!current) return notFound();
     if (!current.canSubmit) return noRights();
     const doc = task ? documentOfTask(task) : null;
@@ -121,7 +122,7 @@ export const tasksPressHandlers = [
     const lockedWrite = windowLockDenial(task, sections, parsed.data);
     if (lockedWrite) return lockedWrite;
     const view = transitionsOf(task).find((t) => t.id === transition.id);
-    const press = submitPress(taskId, currentAuthUser.id, parsed.data);
+    const press = submitPress(taskId, actorId, parsed.data);
     if (press?.completed) {
       applyCollectiveTransition(task, press.transitionId, parsed.data, view);
     }
@@ -135,10 +136,11 @@ export const tasksPressHandlers = [
   http.post('/api/v1/tasks/:id/press/withdraw', ({ params }) => {
     const taskId = String(params.id);
     const task = findTask(taskId);
-    const current = pressOf(taskId, currentAuthUser.id, task?.assignee?.id === currentAuthUser.id);
+    const actorId = getMockActor().id;
+    const current = pressOf(taskId, actorId, task?.assignee?.id === actorId);
     if (!current) return notFound();
     if (!current.canWithdraw) return noRights();
-    const press = withdrawPress(taskId, currentAuthUser.id);
+    const press = withdrawPress(taskId, actorId);
     if (!task) return notFound();
     return HttpResponse.json({
       press,
@@ -150,8 +152,9 @@ export const tasksPressHandlers = [
   http.post('/api/v1/tasks/:id/press/return', async ({ params, request }) => {
     const taskId = String(params.id);
     const task = findTask(taskId);
-    const canManage = task?.assignee?.id === currentAuthUser.id;
-    const current = pressOf(taskId, currentAuthUser.id, canManage);
+    const actorId = getMockActor().id;
+    const canManage = task?.assignee?.id === actorId;
+    const current = pressOf(taskId, actorId, canManage);
     if (!current) return notFound();
     if (!current.canReturn) return noRights();
     const parsed = pressReturnBodySchema.safeParse(await request.json().catch(() => ({})));
@@ -161,7 +164,7 @@ export const tasksPressHandlers = [
         { status: 400 },
       );
     }
-    const press = returnPress(taskId, parsed.data.userIds, parsed.data.reason, currentAuthUser.id);
+    const press = returnPress(taskId, parsed.data.userIds, parsed.data.reason, actorId);
     if (!task) return notFound();
     return HttpResponse.json({
       press,
@@ -173,8 +176,9 @@ export const tasksPressHandlers = [
   http.post('/api/v1/tasks/:id/press/exclude', async ({ params, request }) => {
     const taskId = String(params.id);
     const task = findTask(taskId);
-    const canManage = task?.assignee?.id === currentAuthUser.id;
-    const current = pressOf(taskId, currentAuthUser.id, canManage);
+    const actorId = getMockActor().id;
+    const canManage = task?.assignee?.id === actorId;
+    const current = pressOf(taskId, actorId, canManage);
     if (!current) return notFound();
     if (!current.canExclude) return noRights();
     const parsed = pressExcludeBodySchema.safeParse(await request.json().catch(() => ({})));
@@ -184,7 +188,7 @@ export const tasksPressHandlers = [
         { status: 400 },
       );
     }
-    const press = excludePress(taskId, parsed.data.userIds, parsed.data.reason, currentAuthUser.id);
+    const press = excludePress(taskId, parsed.data.userIds, parsed.data.reason, actorId);
     if (!task) return notFound();
     if (press?.completed) {
       const view = transitionsOf(task).find((t) => t.id === press.transitionId);

@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { UsersRound } from 'lucide-react';
+import type { PressEntryView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { PressRing } from './task-press.js';
 
+/** Кто уже нажал: имя и фото для компактной ленты в поповере. */
+export type PressParticipant = Pick<PressEntryView, 'displayName' | 'avatarUrl'>;
+
 function PressStatusContent({
-  pressed,
-  total,
   participants = [],
   onOpenStatuses,
   onMouseEnter,
   onMouseLeave,
   onOpenAutoFocus,
 }: {
-  pressed: number;
-  total: number;
-  participants?: readonly string[];
+  participants?: readonly PressParticipant[];
   onOpenStatuses: () => void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
@@ -28,43 +29,49 @@ function PressStatusContent({
     <PopoverContent
       side="top"
       align="start"
-      className="w-60 p-2"
+      className="w-44 p-2"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onOpenAutoFocus={onOpenAutoFocus}
     >
-      <div className="flex items-baseline justify-between px-1.5 py-1">
-        <span className="text-xs text-muted-foreground">{ui.tasks.press.progressLabel}</span>
-        <span className="font-mono text-sm tabular-nums">
-          {pressed} / {total}
-        </span>
-      </div>
-      {participants.length > 0 ? (
-        <div className="flex flex-wrap gap-1 px-1.5 pb-1.5">
-          {participants.slice(0, 8).map((name, index) => (
-            <span
-              key={`${name}-${index}`}
-              title={name}
-              className="inline-flex size-5 items-center justify-center rounded-full bg-accent text-[10px] font-medium text-foreground"
-            >
-              {name
-                .split(/\s+/)
-                .slice(0, 2)
-                .map((part) => part[0])
-                .join('')}
-            </span>
-          ))}
-        </div>
-      ) : null}
       <Button
         type="button"
         variant="ghost"
-        size="sm"
-        className="h-8 w-full justify-start gap-2 px-1.5 text-sm"
+        className="h-auto w-full flex-row items-center justify-between gap-2 px-2.5 py-2 whitespace-normal"
+        aria-label={ui.tasks.press.analyticsTitle}
+        title={ui.tasks.press.analyticsTitle}
         onClick={onOpenStatuses}
       >
-        <UsersRound className="size-4 shrink-0" strokeWidth={1.75} />
-        {ui.tasks.press.analyticsTitle}
+        <span className="flex shrink-0 items-center self-stretch">
+          <UsersRound className="size-4 shrink-0" strokeWidth={1.75} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+          <span className="text-[12px] font-medium text-muted-foreground">
+            {ui.tasks.press.participants}
+          </span>
+          {participants.length > 0 ? (
+            <span className="flex min-w-0 items-center gap-1">
+              {participants.slice(0, 5).map((participant, index) => (
+                <PersonAvatar
+                  key={`${participant.displayName}-${index}`}
+                  name={participant.displayName}
+                  avatarUrl={participant.avatarUrl}
+                  title={participant.displayName}
+                  className="size-[18px] shrink-0 ring-2 ring-popover"
+                  fallbackClass="text-[9px]"
+                />
+              ))}
+              {participants.length > 5 ? (
+                <span
+                  className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-medium text-muted-foreground ring-2 ring-popover"
+                  title={`${ui.tasks.press.moreParticipants} ${participants.length - 5}`}
+                >
+                  +{participants.length - 5}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
+        </span>
       </Button>
     </PopoverContent>
   );
@@ -83,7 +90,7 @@ export function TaskPressStatus({
 }: {
   pressed: number;
   total: number;
-  participants?: readonly string[];
+  participants?: readonly PressParticipant[];
   onOpenStatuses: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -130,8 +137,6 @@ export function TaskPressStatus({
         </button>
       </PopoverTrigger>
       <PressStatusContent
-        pressed={pressed}
-        total={total}
         participants={participants}
         onOpenStatuses={() => {
           setOpen(false);
@@ -166,7 +171,7 @@ export function TaskPressButton({
   name: string;
   pressed: number;
   total: number;
-  participants?: readonly string[];
+  participants?: readonly PressParticipant[];
   main: boolean;
   onPress: () => void;
   onOpenStatuses: () => void;
@@ -233,8 +238,6 @@ export function TaskPressButton({
           </button>
         </PopoverTrigger>
         <PressStatusContent
-          pressed={pressed}
-          total={total}
           participants={participants}
           onOpenStatuses={() => {
             setOpen(false);

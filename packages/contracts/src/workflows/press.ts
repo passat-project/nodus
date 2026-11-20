@@ -42,6 +42,26 @@ export type PressQuorum = z.infer<typeof pressQuorumSchema>;
 export const pressOrderSchema = z.enum(['parallel', 'sequential']);
 export type PressOrder = z.infer<typeof pressOrderSchema>;
 
+/** Названия статусов отметки в окне «Статусы участников» и CSV (#434).
+ *  Настраиваются на конкретной кнопке; пустое поле — стандартное название. */
+export const pressStatusLabelsSchema = z
+  .object({
+    waiting: z.string().trim().min(1).max(24).optional(),
+    pressed: z.string().trim().min(1).max(24).optional(),
+    /** Подпись действия «Отозвать отметку» в панели задачи. */
+    withdraw: z.string().trim().min(1).max(24).optional(),
+  })
+  .strict();
+export type PressStatusLabels = z.infer<typeof pressStatusLabelsSchema>;
+
+/** Готовые подписи в ответе раунда: сервер уже подставил значения по умолчанию. */
+export const pressStatusLabelsViewSchema = z.object({
+  waiting: z.string().min(1).max(24),
+  pressed: z.string().min(1).max(24),
+  withdraw: z.string().min(1).max(24),
+});
+export type PressStatusLabelsView = z.infer<typeof pressStatusLabelsViewSchema>;
+
 /** Черновик настройки: пустые источники допустимы — их ловит публикация.
  *  Какие поля и блоки заполняет каждый участник, задаёт ОКНО КНОПКИ
  *  (`transition.form`, редактор «Редактировать окно», #496) — отдельной
@@ -53,6 +73,8 @@ export const pressConfigDraftSchema = z
     order: pressOrderSchema.default('parallel'),
     /** Не учитывать автора (постановщика): он не утверждает своё. */
     excludeAuthor: z.boolean().default(true),
+    /** Пользовательские названия статусов «Ждём» и «Сдано». */
+    labels: pressStatusLabelsSchema.optional(),
   })
   .strict();
 export type PressConfigDraft = z.infer<typeof pressConfigDraftSchema>;
@@ -110,6 +132,8 @@ export function pressEntryResultOf(form: TransitionFormInput): PressEntryResult 
 export const pressEntryViewSchema = z.object({
   userId: z.uuid(),
   displayName: z.string().min(1),
+  /** Фото сотрудника из профиля; null/нет — PersonAvatar покажет инициалы. */
+  avatarUrl: z.string().nullable().optional(),
   order: z.number().int().min(0),
   state: pressEntryStateSchema,
   pressedAt: z.iso.datetime().nullable(),
@@ -130,6 +154,8 @@ export const pressRoundViewSchema = z.object({
   pressed: z.number().int().min(0),
   order: pressOrderSchema,
   quorum: pressQuorumSchema,
+  /** Названия статусов, выбранные в настройке кнопки (с дефолтами сервера). */
+  labels: pressStatusLabelsViewSchema,
   /** Снимок окна кнопки на старте раунда: сдача проверяется и рисуется по нему. */
   form: transitionFormSchema,
   entries: z.array(pressEntryViewSchema),
