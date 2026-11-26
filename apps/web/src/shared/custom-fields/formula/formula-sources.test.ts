@@ -312,3 +312,15 @@ describe('formulaSourceGroups: типовое умолчание без выбо
     ).toBe(true);
   });
 });
+
+describe('formulaSourceGroups: атрибуты сотрудников не источники формул (#814)', () => {
+  it('employee-атрибут не попадает ни в одну группу палитры', () => {
+    const employee = def('a0000000-0000-4000-8000-00000000000e', 'Юридическая должность', {
+      isEmployee: true,
+    });
+    const groups = taskGroups({ allDefinitions: [...ALL, employee] });
+    // id определения присутствует в листе источника (leaf.definition.id) —
+    // проверяем весь ответ палитры, включая вложенные группы.
+    expect(JSON.stringify(groups)).not.toContain(employee.id);
+  });
+});

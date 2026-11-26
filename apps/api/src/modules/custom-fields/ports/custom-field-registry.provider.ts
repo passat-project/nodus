@@ -213,13 +213,26 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     removedFieldIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void> {
-    // Инвариант держится на одном слое (#814): employee — не место, и даже
-    // если новый вызывающий обойдёт типовую проверку, привязка не появится.
+    // Инвариант держится на одном слое (#814): employee — не место, и его
+    // определение не может стать слотом формы. Даже если новый вызывающий
+    // обойдёт валидацию формы/типовую проверку, привязка не появится.
     if ((target as { kind: string }).kind === 'employee') {
       throw new Error('employee has no place bindings');
     }
     if (target.kind === 'process_type') {
       throw new Error('process_type has no form slots');
+    }
+    if (fieldIds.length > 0) {
+      const rows = await this.repository.list(tx);
+      const employeeIds = new Set(rows.filter((row) => row.isEmployee).map((row) => row.id));
+      const rejected = fieldIds.filter((fieldId) => employeeIds.has(fieldId));
+      if (rejected.length > 0) {
+        throw new DomainException(
+          ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+          'Employee attribute cannot be a form slot',
+          { reason: 'employee', fieldIds: rejected },
+        );
+      }
     }
     await this.repository.syncTargets(target.kind, target.id, fieldIds, removedFieldIds, tx);
   }

@@ -57,7 +57,7 @@ function makeRegistry(definitions: CustomFieldDefinition[]) {
     hydrator as never,
     logger as never,
   );
-  return { registry };
+  return { registry, repository };
 }
 
 describe('CustomFieldRegistry: атрибуты сотрудников (#814)', () => {

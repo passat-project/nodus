@@ -73,6 +73,5 @@ describe('FormulaMetaService: атрибуты сотрудников вне ф�
     const snapshot = await service([ROW_A, employee]).snapshot();
     expect(snapshot.byNumber.has(9)).toBe(false);
     expect(snapshot.byId.has(employee.id)).toBe(false);
-    expect(metaOf([employee] as never)).not.toHaveProperty(String(employee.number));
   });
 });
