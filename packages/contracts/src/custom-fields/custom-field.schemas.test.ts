@@ -79,4 +79,19 @@ describe('форма определения поля', () => {
       updateCustomFieldBodySchema.safeParse({ settings: { dictionaryId: DICTIONARY } }).success,
     ).toBe(false);
   });
+
+  it('атрибут сотрудника (#814): флаг в создании, вид неизменяем', () => {
+    const created = createCustomFieldBodySchema.safeParse({
+      type: 'text',
+      name: 'Юридическая должность',
+      isEmployee: true,
+    });
+    expect(created.success).toBe(true);
+    expect(created.data?.isEmployee).toBe(true);
+    expect(
+      createCustomFieldBodySchema.safeParse({ type: 'text', name: 'Поле' }).data?.isEmployee,
+    ).toBe(false);
+    // Вид использования после создания не меняется: PATCH отвергает флаг.
+    expect(updateCustomFieldBodySchema.safeParse({ isEmployee: false }).success).toBe(false);
+  });
 });

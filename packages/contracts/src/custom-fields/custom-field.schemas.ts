@@ -21,8 +21,17 @@ import { customFieldRefSchema } from './custom-field-refs.js';
  */
 
 /** Модуль-фильтр реестра: где атрибут используется. `company` — глобальные
- *  переменные; «Реестры» добавит #636, до него не показываются (В6). */
-export const customFieldModuleSchema = z.enum(['task', 'letter', 'project', 'node', 'company']);
+ *  переменные; `employee` — атрибуты карточек сотрудников (#814): действуют
+ *  на всех сотрудников, привязок не имеют; «Реестры» добавит #636, до него
+ *  не показываются (В6). */
+export const customFieldModuleSchema = z.enum([
+  'task',
+  'letter',
+  'project',
+  'node',
+  'company',
+  'employee',
+]);
 export type CustomFieldModule = z.infer<typeof customFieldModuleSchema>;
 
 /** Тип поля (Р1). UI показывает семейства — модификаторы типа («Многострочный»,
@@ -158,6 +167,11 @@ export const customFieldDefinitionSchema = z.object({
    *  Битриксе): значений у записей не принимает, привязок не имеет; значение
    *  одно на компанию, правит администратор из реестра атрибутов. */
   isCompany: z.boolean(),
+  /** Атрибут сотрудника (#814): значения живут в `users.custom_fields`,
+   *  действует на ВСЕХ сотрудников. Привязок не имеет и не может быть
+   *  глобальной переменной; флаг ставится при создании и не меняется
+   *  (как `isCompany`). */
+  isEmployee: z.boolean(),
   /** Значение глобальной переменной (грамматика типа); у обычных атрибутов —
    *  null. Изменение — событие definition_changed {fields:['companyValue']}. */
   companyValue: customFieldValueSchema.nullable(),
@@ -211,6 +225,8 @@ export const customFieldUsageSchema = z.object({
     project: z.number().int().min(0),
     node: z.number().int().min(0),
     counterparty: z.number().int().min(0),
+    /** Карточки сотрудников (#814): значения в `users.custom_fields`. */
+    employee: z.number().int().min(0),
   }),
   /** Формы, где атрибут стоит слотом: формы создания типов процессов
    *  (`task`/`letter`), формы типов проектов и формы видов папок.
@@ -368,6 +384,9 @@ export const createCustomFieldBodySchema = z
     defaultValue: customFieldDefaultSchema.nullable().optional(),
     reportIndexed: z.boolean().default(false),
     isCompany: z.boolean().default(false),
+    /** Атрибут сотрудника (#814): флаг неизменяем после создания, привязок
+     *  не имеет (непустые — доменная 422 на сервере). */
+    isEmployee: z.boolean().default(false),
     /** Привязки сразу (диалог одношаговый): живые цели своих видов
      *  (проверяет сервер — 422 CUSTOM_FIELD_BINDING_INVALID). Глобальной
      *  переменной привязки запрещены — доменная 422 на сервере (не 400
