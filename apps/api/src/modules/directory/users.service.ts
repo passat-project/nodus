@@ -3,10 +3,8 @@ import type { Readable } from 'node:stream';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
-  SystemRole,
   type AuthUser,
   type CreateUserDto,
-  type CustomFieldValues,
   type ListUsersQuery,
   type MyOrganization,
   type Paginated,
@@ -16,7 +14,6 @@ import {
   type UserListItem,
 } from '@nodus/contracts';
 
-import { Prisma } from '../../generated/prisma/client.js';
 import { PasswordService } from '../../core/crypto/password.service.js';
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
@@ -39,21 +36,16 @@ import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { RolesRepository } from './roles.repository.js';
 import { UsersRepository } from './users.repository.js';
 import { buildDisplayName, toUserCard } from './user-dto.js';
-import { cardWithRefs } from './users-custom-fields.js';
+import { updateUserOf } from './users-update.js';
+import { removeMyAvatarOf, setMyAvatarOf, type AvatarDeps } from './users-avatars.js';
 import { assertRolesExist, updateMyProfileOf } from './users-profile.js';
-import { emitAccessChanged } from './users-deactivation.js';
-import { transferUserToDepartment, type UserTransferDeps } from './users-transfer.js';
-import {
-  activateUserOf,
-  adminRoleOf,
-  deactivateUserOf,
-  type LifecycleDeps,
-} from './users-lifecycle.js';
+import type { UserTransferDeps } from './users-transfer.js';
+import { activateUserOf, deactivateUserOf, lifecycleDepsOf } from './users-lifecycle.js';
 import {
   listUsersOf,
   myOrganizationOf,
+  organizationDepsOf,
   userCardOf,
-  type OrganizationDeps,
 } from './users-organization.js';
 
 /**
@@ -86,31 +78,18 @@ export class UsersService {
   private readonly avatarUrlOf = (fileId: string | null): string | null =>
     signAvatarUrl(this.signedUrls, fileId);
 
-  /** Зависимости read-сценариев справочника (список, «Кто я», карточка). */
-  private orgDeps(): OrganizationDeps {
+  /** Зависимости транзакционного ядра перевода (#946). */
+  /** Зависимости конвейера аватара (#186): вынесено в users-avatars.ts. */
+  private avatarDeps(): AvatarDeps {
     return {
       users: this.users,
-      org: this.org,
-      departments: this.departments,
-      avatarUrlOf: this.avatarUrlOf,
-      registry: this.fields,
-    };
-  }
-
-  /** Зависимости жизненного цикла (увольнение/возврат, #923). */
-  private lifecycleDeps(): LifecycleDeps {
-    return {
-      users: this.users,
-      roles: this.roles,
       tx: this.tx,
       eventBus: this.eventBus,
-      departments: this.departments,
-      managers: this.managers,
+      avatars: this.avatars,
       avatarUrlOf: this.avatarUrlOf,
     };
   }
 
-  /** Зависимости транзакционного ядра перевода (#946). */
   private transferDeps(): UserTransferDeps {
     return {
       users: this.users,
@@ -122,16 +101,26 @@ export class UsersService {
   }
 
   async listUsers(query: ListUsersQuery): Promise<Paginated<UserListItem>> {
-    return listUsersOf(query, this.orgDeps());
+    return listUsersOf(
+      query,
+      organizationDepsOf(this.users, this.org, this.departments, this.avatarUrlOf, this.fields),
+    );
   }
 
   /** «Кто я» (#919): профиль, руководитель, подразделение, подчинённые. */
   async myOrganization(userId: string): Promise<MyOrganization> {
-    return myOrganizationOf(userId, this.orgDeps());
+    return myOrganizationOf(
+      userId,
+      organizationDepsOf(this.users, this.org, this.departments, this.avatarUrlOf, this.fields),
+    );
   }
 
   async getUserCard(id: string, actor: AuthUser): Promise<UserCard> {
-    return userCardOf(id, this.orgDeps(), actor);
+    return userCardOf(
+      id,
+      organizationDepsOf(this.users, this.org, this.departments, this.avatarUrlOf, this.fields),
+      actor,
+    );
   }
 
   async createUser(dto: CreateUserDto, actor: AuthUser): Promise<UserCard> {
@@ -191,172 +180,54 @@ export class UsersService {
   }
 
   async updateUser(id: string, dto: UpdateUserDto, actor: AuthUser): Promise<UserCard> {
-    const before = await this.users.findCardById(id);
-    if (!before) {
-      throw DomainException.notFound('User not found');
-    }
-    if (before.status === 'invited' && dto.roleIds !== undefined) {
-      // Роль до активации не выдаётся (#101): базовую «Сотрудник» привязывает
-      // принятие приглашения, остальные права — после входа.
-      throw new DomainException(ErrorCode.CONFLICT, 'Invited user cannot receive roles');
-    }
-    if (dto.roleIds) {
-      await assertRolesExist(this.roles, dto.roleIds);
-    }
-    const names = {
-      lastName: dto.lastName ?? before.lastName,
-      firstName: dto.firstName ?? before.firstName,
-      middleName: dto.middleName === undefined ? before.middleName : dto.middleName,
-    };
-    // displayName — денормализация ФИО: пишем его только когда ФИО реально
-    // прислали. Иначе правка «город/ставка» из устаревшего снимка `before`
-    // откатывала бы имя, изменённое параллельной транзакцией (#923).
-    const namesProvided =
-      dto.lastName !== undefined || dto.firstName !== undefined || dto.middleName !== undefined;
-    // #814: customFields — не колонка «как есть», а патч значений под
-    // валидацией реестра; в сырой `users.update` он не попадает (C18).
-    const { roleIds, departmentId, customFields, ...fields } = dto;
-
-    return this.tx.run(async (tx) => {
-      // #946: перевод карточкой сериализуется advisory-локом дерева с
-      // назначением главы/зама — иначе встречные переводы/назначения одного
-      // сотрудника могли бы оставить руководящую роль в чужом узле.
-      if (departmentId !== undefined) await this.departments.lockTree(tx);
-      // #946: целевой узел — под FOR UPDATE до проверки активности: архивация
-      // не закоммитится между чтением isActive и записью department_id
-      // (порядок замков tree → node → users), TOCTOU «перевод в архивный узел» закрыт.
-      if (departmentId !== undefined && departmentId !== null) {
-        await this.departments.lockForUpdate(departmentId, tx);
-      }
-      // Ссылки оргструктуры (#441): undefined — не трогаем, null — очистка.
-      // Внутри транзакции — без окна TOCTOU между проверкой и записью.
-      // Руководитель здесь не принимается (#923): производное поле, ниже
-      // пересчитывается от подразделения (циклы при этом невозможны — обход
-      // всегда идёт вверх по дереву и пропускает самого сотрудника).
-      await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
-      // Замки должностей до проверки: удаление должности ждёт коммита назначения.
-      await this.references.lockPositions([dto.positionId, dto.legalPositionId], tx);
-      await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
-      await this.references.ensureDepartment(
-        dto.legalDepartmentId,
-        'legal',
-        'legalDepartmentId',
-        tx,
-      );
-      await this.references.ensurePosition(dto.legalPositionId, 'legal', 'legalPositionId', tx);
-      // Замок строки admin (#490): решение о «последнем администраторе» —
-      // по составу, прочитанному ПОД замком, не по снимку вне транзакции
-      // (иначе параллельная выдача роли проходит мимо защиты).
-      let adminRoleId: string | null = null;
-      if (roleIds !== undefined) {
-        const lockedId = await this.roles.lockByCodeForUpdate(SystemRole.ADMIN, tx);
-        if (lockedId !== null) {
-          const current = (await this.users.findCardById(id, tx))!;
-          const adminRole = adminRoleOf(current);
-          if (adminRole !== null && !roleIds.includes(adminRole.id)) {
-            adminRoleId = adminRole.id;
-          }
-        }
-      }
-      // Кастомные атрибуты (#814): read-modify-write JSONB — только под локом
-      // строки сотрудника, иначе два параллельных PATCH теряли ключи (C2), а
-      // PATCH против удаления определения оставлял осиротевший ключ (C1).
-      // Порядок локов: tree → department → positions → adminRole → registry
-      // (431,0) → user — встречного порядка нет (definitions.service.remove
-      // держит реестр, строки users не берёт).
-      let nextCustomFields: CustomFieldValues | undefined;
-      if (customFields !== undefined) {
-        await this.fields.lockRegistry(tx);
-        await this.users.lockForUpdate(id, tx);
-        const fresh = (await this.users.findCardById(id, tx))!;
-        const prepared = await this.fields.prepareUpdate(
-          {
-            current: (fresh.customFields ?? {}) as CustomFieldValues,
-            patch: customFields,
-            actor,
-            target: { kind: 'employee' },
-          },
-          tx,
-        );
-        nextCustomFields = prepared.next;
-      }
-      // #923/#946: один сотрудник — одно место в управленческой структуре.
-      // Перевод — общее транзакционное ядро (снятие роли старого узла, запись
-      // подразделения, пересчёт руководителя, bind, отзыв токенов); событие
-      // `user.updated` здесь одно на запрос — ядро его не дублирует.
-      if (departmentId !== undefined) {
-        const moved = await transferUserToDepartment(
-          {
-            userId: id,
-            departmentId,
-            actor,
-            changedFields: Object.keys(dto),
-            emitUserUpdated: false,
-          },
-          tx,
-          this.transferDeps(),
-        );
-        // Повторная установка того же подразделения — no-op для ролей и
-        // событий, но производный руководитель пересчитывается (поведение
-        // карточки до #946): поле могло устареть после параллельной правки.
-        if (!moved) await this.managers.recomputeUsers([id], tx);
-      }
-      await this.users.update(
-        id,
-        {
-          ...fields,
-          ...(nextCustomFields !== undefined
-            ? { customFields: nextCustomFields as Prisma.InputJsonValue }
-            : {}),
-          ...(namesProvided ? { displayName: buildDisplayName(names) } : {}),
-        },
-        tx,
-      );
-      if (roleIds) {
-        // bind/отзыв — по снимку «до» ЯВНОЙ смены набора ролей: роли от
-        // подразделения уже проверены и отозваны ядром перевода выше.
-        const beforeRoleIds = await this.guard.effectiveRoleIds(id, tx);
-        await this.users.setRoles(id, roleIds, tx);
-        await this.guard.assertEffectiveRolesHeld(actor, id, beforeRoleIds, tx);
-        // #923/AUD-002: состав действующих ролей изменился — access-токены
-        // сотрудника обесцениваются (права из JWT не живут до TTL, #866).
-        await emitAccessChanged(tx, id, beforeRoleIds, actor.id, {
-          guard: this.guard,
-          eventBus: this.eventBus,
-        });
-      }
-      if (
-        adminRoleId !== null &&
-        (await this.roles.countActiveDirectMembers(adminRoleId, tx)) === 0
-      ) {
-        throw new DomainException(ErrorCode.ROLE_LAST_ADMIN, 'Last administrator', {
-          roleId: adminRoleId,
-        });
-      }
-      await this.eventBus.emit(
-        tx,
-        DIRECTORY_EVENTS.USER_UPDATED,
-        { userId: id, changedFields: Object.keys(dto) },
-        { actorId: actor.id, aggregateType: 'user', aggregateId: id },
-      );
-      return cardWithRefs(
-        toUserCard((await this.users.findCardById(id, tx))!, this.avatarUrlOf),
-        this.fields,
-        actor,
-      );
+    return updateUserOf(id, dto, actor, {
+      users: this.users,
+      roles: this.roles,
+      tx: this.tx,
+      eventBus: this.eventBus,
+      guard: this.guard,
+      references: this.references,
+      departments: this.departments,
+      managers: this.managers,
+      fields: this.fields,
+      avatarUrlOf: this.avatarUrlOf,
     });
   }
 
   /** Деактивация (увольнение): статус + событие; сессии отзовёт подписчик auth. */
   async deactivateUser(id: string, actor: AuthUser): Promise<UserCard> {
-    return deactivateUserOf(id, actor, this.lifecycleDeps());
+    return deactivateUserOf(
+      id,
+      actor,
+      lifecycleDepsOf(
+        this.users,
+        this.roles,
+        this.tx,
+        this.eventBus,
+        this.departments,
+        this.managers,
+        this.avatarUrlOf,
+      ),
+    );
   }
 
   /** Возврат в работу (AUD-016): снятие деактивации + парное событие. Сессии
    *  не восстанавливаются — вход заново (стоп-лист допускает новые токены);
    *  роли и история сохраняются. Повторная активация — без записи и события. */
   async activateUser(id: string, actor: AuthUser): Promise<UserCard> {
-    return activateUserOf(id, actor, this.lifecycleDeps());
+    return activateUserOf(
+      id,
+      actor,
+      lifecycleDepsOf(
+        this.users,
+        this.roles,
+        this.tx,
+        this.eventBus,
+        this.departments,
+        this.managers,
+        this.avatarUrlOf,
+      ),
+    );
   }
 
   /** Саморедактирование (#923): ФИО и личные/контактные поля по строгому
@@ -376,52 +247,18 @@ export class UsersService {
     });
   }
 
-  /**
-   * Аватар профиля — ТОЛЬКО свой (#186): чужие карточки — просмотр.
-   * Квадратизация — конвейер модуля files (sharp WebP ≤640), на сотрудника
-   * вешается fileId деривата; событие directory.user.updated обновляет
-   * имя-аватар во всех DTO (чаты, задачи) через подписчиков.
-   */
-  async setMyAvatar(
+  /** Аватар профиля — только СВОЙ (#186): конвейер files → WebP-дериват,
+   *  событие user.updated обновляет копии в DTO (чаты, задачи). */
+  setMyAvatar(
     userId: string,
     input: { name: string; size: number },
     content: Readable,
   ): Promise<UserCard> {
-    const before = await this.users.findCardById(userId);
-    if (!before) {
-      throw DomainException.notFound('User not found');
-    }
-    const { fileId } = await this.avatars.process(
-      { ownerId: userId, name: input.name, size: input.size },
-      content,
-    );
-    return this.tx.run(async (tx) => {
-      await this.users.update(userId, { avatarFileId: fileId }, tx);
-      await this.eventBus.emit(
-        tx,
-        DIRECTORY_EVENTS.USER_UPDATED,
-        { userId, changedFields: ['avatarFileId'] },
-        { actorId: userId, aggregateType: 'user', aggregateId: userId },
-      );
-      return toUserCard((await this.users.findCardById(userId, tx))!, this.avatarUrlOf);
-    });
+    return setMyAvatarOf(userId, input, content, this.avatarDeps());
   }
 
   /** Убрать свой аватар (вернутся инициалы, #186). */
-  async removeMyAvatar(userId: string): Promise<UserCard> {
-    const before = await this.users.findCardById(userId);
-    if (!before) {
-      throw DomainException.notFound('User not found');
-    }
-    return this.tx.run(async (tx) => {
-      await this.users.update(userId, { avatarFileId: null }, tx);
-      await this.eventBus.emit(
-        tx,
-        DIRECTORY_EVENTS.USER_UPDATED,
-        { userId, changedFields: ['avatarFileId'] },
-        { actorId: userId, aggregateType: 'user', aggregateId: userId },
-      );
-      return toUserCard((await this.users.findCardById(userId, tx))!, this.avatarUrlOf);
-    });
+  removeMyAvatar(userId: string): Promise<UserCard> {
+    return removeMyAvatarOf(userId, this.avatarDeps());
   }
 }

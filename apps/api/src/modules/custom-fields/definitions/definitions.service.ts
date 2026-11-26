@@ -43,7 +43,6 @@ import { CounterRuleService } from './counter-rule.service.js';
 import {
   assertBindingsUsable,
   assertDictionaryManage,
-  assertEmployeeShape,
   createBindings,
   assertDefaultUsable,
   assertSettingsUsable,
@@ -53,6 +52,7 @@ import {
   replaceBindings,
   requireDefinition,
 } from './definition-guards.js';
+import { assertEmployeeShape } from './employee-guards.js';
 import { DefinitionsRepository, type FieldDefinitionWriteData } from './definitions.repository.js';
 import { FormulaBindingService } from '../formulas/formula-binding.service.js';
 import { CustomFieldValueValidator } from '../values/value-validator.js';

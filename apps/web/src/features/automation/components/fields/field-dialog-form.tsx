@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
-import { Users } from 'lucide-react';
 import type { CustomFieldDefinition } from '@nodus/contracts';
-import { EMPTY_CUSTOM_FIELD_BINDINGS, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -21,7 +20,7 @@ import { familyModifier, modifierOf } from '../../lib/field-type-families.js';
 import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
 import { CounterPanel } from './counter-panel.js';
 import { FieldDefaultValue } from './field-default-value.js';
-import { KindOption } from './field-kind-option.js';
+import { FieldKindOptions } from './field-kind-picker.js';
 import { FieldOptionsEditor } from './field-options-editor.js';
 import { FieldSettings, SettingRow } from './field-settings.js';
 import { FieldUsagePicker } from './field-usage-picker.js';
@@ -140,72 +139,13 @@ export function FieldDialogForm({
       </Section>
 
       <Section label={ui.customFields.dialog.kind}>
-        <div
-          className="flex flex-col gap-1.5"
-          role="radiogroup"
-          aria-label={ui.customFields.dialog.kind}
-        >
-          <KindOption
-            title={ui.customFields.dialog.kindRecord}
-            hint={ui.customFields.dialog.kindRecordHint}
-            on={!draft.isCompany && !draft.isEmployee}
-            disabled={disabled || kindLocked}
-            onSelect={() => onChange({ isCompany: false, isEmployee: false })}
-          />
-          <KindOption
-            title={ui.customFields.dialog.kindEmployee}
-            hint={ui.customFields.dialog.kindEmployeeHint}
-            on={draft.isEmployee}
-            disabled={disabled || kindLocked}
-            onSelect={() =>
-              onChange({
-                isEmployee: true,
-                isCompany: false,
-                bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
-                defaultMode: 'none',
-                defaultValue: null,
-                defaultRefs: [],
-                defaultOptionIds: [],
-                // Счётчик у атрибута сотрудника недоступен (#814): выбранный
-                // «Счётчик» при смене вида сбрасывается на простой текст.
-                ...(draft.family === 'counter'
-                  ? { family: 'text' as const, modifier: false, settings: {} }
-                  : {}),
-              })
-            }
-          />
-          <KindOption
-            title={ui.customFields.dialog.kindCompany}
-            hint={
-              family === 'counter'
-                ? ui.customFields.dialog.counter.kindCompanyUnavailable
-                : ui.customFields.dialog.kindCompanyHint
-            }
-            on={draft.isCompany}
-            disabled={disabled || kindLocked || family === 'counter'}
-            onSelect={() =>
-              onChange({
-                isCompany: true,
-                isEmployee: false,
-                bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
-                defaultMode: 'none',
-                defaultValue: null,
-                defaultRefs: [],
-                defaultOptionIds: [],
-              })
-            }
-          />
-        </div>
-        {/* Атрибут сотрудника не имеет привязок — секция «Где используется»
-            у него не рендерится. Следствие вида живёт ВНУТРИ выбора вида
-            ступенью тона: иначе строка висела между секциями без хозяина
-            («потерянная» подсказка, #814). */}
-        {draft.isEmployee ? (
-          <div className="flex items-start gap-2 rounded-lg bg-secondary/50 px-2.5 py-2 text-xs text-muted-foreground">
-            <Users className="mt-px size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-            <span className="min-w-0">{ui.customFields.dialog.employeeAllCards}</span>
-          </div>
-        ) : null}
+        <FieldKindOptions
+          draft={draft}
+          family={family}
+          disabled={disabled}
+          kindLocked={kindLocked}
+          onChange={onChange}
+        />
         {draft.isCompany
           ? preview &&
             (definition === null && isListFamily(draft.family) ? (

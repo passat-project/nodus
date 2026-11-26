@@ -22,13 +22,13 @@ import {
   canManageFields,
   definitionValueIssue,
   dto,
-  employeeKindIssue,
   error,
   forbidden,
   nameTaken,
   settingsIssue,
   typeCategorySets,
 } from './custom-fields-mock-utils.js';
+import { employeeKindIssue } from './custom-fields-employee-mock.js';
 import { counterPreview } from '../../mocks/data/numbering-store.js';
 import { invalidTriggers, unreachableTargets } from './numbering-hosts.js';
 import { seedCreatedCounter } from './numbering-responses.js';

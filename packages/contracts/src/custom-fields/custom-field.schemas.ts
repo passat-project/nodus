@@ -1,15 +1,14 @@
 import { z } from 'zod';
 
 import { formulaNodeSchema } from './formula.js';
+import { checkDefinitionShape } from './custom-field-shape.js';
+
+export { checkDefinitionShape, type CustomFieldShapeIssue } from './custom-field-shape.js';
 import { numberSeriesRuleSchema } from '../workflows/number-series.schemas.js';
 import { NUMBER_TEMPLATE_LIMITS } from '../workflows/number-series.schemas.js';
 import { numberIssuerSchema } from '../workflows/number-series-api.schemas.js';
 
-import {
-  customFieldValueSchema,
-  customFieldValueSchemaOf,
-  CUSTOM_FIELD_LIMITS,
-} from './custom-field-values.js';
+import { customFieldValueSchema, CUSTOM_FIELD_LIMITS } from './custom-field-values.js';
 import { customFieldRefSchema } from './custom-field-refs.js';
 
 /**
@@ -264,99 +263,6 @@ export const customFieldUsageSchema = z.object({
     .optional(),
 });
 export type CustomFieldUsage = z.infer<typeof customFieldUsageSchema>;
-
-/** Проблема формы определения: код + поле (тексты — i18n веба/сервера). */
-export interface CustomFieldShapeIssue {
-  code:
-    | 'settings_not_allowed'
-    | 'precision_not_allowed'
-    | 'currency_required'
-    | 'dictionary_required'
-    | 'default_not_allowed'
-    | 'default_invalid';
-  path: 'settings' | 'defaultValue';
-  message: string;
-}
-
-/**
- * Форма определения: какие настройки допустимы типу и годится ли умолчание.
- * Одна функция для superRefine тел API и подсказок формы веба (правило
- * «общая грамматика» — как `checkWorkflowDocument`).
- */
-export function checkDefinitionShape(
-  type: CustomFieldType,
-  settings: CustomFieldSettings,
-  defaultValue: CustomFieldDefault | null,
-): CustomFieldShapeIssue[] {
-  const issues: CustomFieldShapeIssue[] = [];
-  const has = {
-    precision: settings.precision !== undefined,
-    currency: settings.currencyId !== undefined && settings.currencyId !== null,
-    dictionary: settings.dictionaryId !== undefined,
-  };
-
-  if (has.precision && type !== 'number') {
-    issues.push({
-      code: 'precision_not_allowed',
-      path: 'settings',
-      message: 'precision is only allowed for number fields',
-    });
-  }
-  if (has.currency && type !== 'money') {
-    issues.push({
-      code: 'settings_not_allowed',
-      path: 'settings',
-      message: 'currency is only allowed for money fields',
-    });
-  }
-  if (has.dictionary && type !== 'enum' && type !== 'multienum') {
-    issues.push({
-      code: 'settings_not_allowed',
-      path: 'settings',
-      message: 'dictionary is only allowed for list fields',
-    });
-  }
-  if (type === 'money' && !has.currency) {
-    issues.push({
-      code: 'currency_required',
-      path: 'settings',
-      message: 'money field requires currency',
-    });
-  }
-  if ((type === 'enum' || type === 'multienum') && !has.dictionary) {
-    issues.push({
-      code: 'dictionary_required',
-      path: 'settings',
-      message: 'list field requires dictionary',
-    });
-  }
-
-  if (type === 'counter' && defaultValue !== null) {
-    issues.push({
-      code: 'default_not_allowed',
-      path: 'defaultValue',
-      message: 'counter field value is assigned by the workflow engine',
-    });
-  }
-  if (defaultValue?.kind === 'author_department' && type !== 'department') {
-    issues.push({
-      code: 'default_not_allowed',
-      path: 'defaultValue',
-      message: 'author department default is only allowed for department fields',
-    });
-  }
-  if (defaultValue?.kind === 'static') {
-    const parsed = customFieldValueSchemaOf({ type, settings }).safeParse(defaultValue.value);
-    if (!parsed.success) {
-      issues.push({
-        code: 'default_invalid',
-        path: 'defaultValue',
-        message: 'default value does not match field type',
-      });
-    }
-  }
-  return issues;
-}
 
 function refineShape(
   body: {

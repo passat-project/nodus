@@ -252,11 +252,7 @@ export function FieldDialog({
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{definition ? `${title} · ${definition.name}` : title}</DialogTitle>
-          <DialogDescription>
-            {draft?.isEmployee
-              ? ui.customFields.dialog.kindEmployeeHint
-              : ui.customFields.dialog.portalHint}
-          </DialogDescription>
+          <DialogDescription>{ui.customFields.dialog.portalHint}</DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 gap-6">

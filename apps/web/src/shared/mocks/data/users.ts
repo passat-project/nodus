@@ -1,14 +1,7 @@
 import { Permission } from '@nodus/contracts';
-import type {
-  AuthUser,
-  CustomFieldValues,
-  PresenceEntry,
-  UserCard,
-  UserListItem,
-  UserRef,
-} from '@nodus/contracts';
+import type { AuthUser, PresenceEntry, UserCard, UserListItem, UserRef } from '@nodus/contracts';
 
-import { fieldIds } from './field-ids.js';
+import { employeeCustomFieldsOf } from './employee-custom-field-values.js';
 import { departmentIds } from './org-ids.js';
 import { demoPositions } from './positions.js';
 
@@ -245,25 +238,6 @@ function splitName(displayName: string): {
   return { firstName, lastName, middleName: null };
 }
 
-/** Значения кастомных атрибутов сотрудников (#814): у части сотрудников
- *  заполнены, у остальных — пусто (карточка показывает «Не задано»). */
-const demoEmployeeCustomFields: Record<number, CustomFieldValues> = {
-  1: {
-    [fieldIds.employeeLegalPosition]: 'БИМ-менеджер',
-    [fieldIds.employeeLegalDepartment]: 'Группа ГИПов',
-  },
-  2: {
-    [fieldIds.employeeLegalPosition]: 'Инженер-проектировщик 1 категории',
-  },
-  7: {
-    [fieldIds.employeeLegalPosition]: 'Директор',
-    [fieldIds.employeeLegalDepartment]: 'ПассатПроект',
-  },
-};
-
-/** Полные карточки демо-сотрудников (GET /directory/users/:id → UserCard):
- *  профиль из demoProfiles, орг-имена резолвятся списком на клиенте
- *  (departmentId/positionId — с бэкендом M2, в концепте null). */
 export const demoUserCards: UserCard[] = demoUserListItems.map((item) => {
   const n = Number(item.id.slice(-12));
   const profile = demoProfiles[n];
@@ -282,7 +256,7 @@ export const demoUserCards: UserCard[] = demoUserListItems.map((item) => {
     ...profile,
     avatarUrl: item.avatarUrl,
     roles: [],
-    customFields: { ...(demoEmployeeCustomFields[n] ?? {}) },
+    customFields: employeeCustomFieldsOf(n),
     createdAt: `${profile.hiredAt}T09:00:00.000Z`,
     updatedAt: `${profile.hiredAt}T09:00:00.000Z`,
   };

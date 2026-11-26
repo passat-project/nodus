@@ -31,6 +31,17 @@ export interface OrganizationDeps {
   registry: CustomFieldRegistry;
 }
 
+/** Сборка зависимостей read-сценариев (users.service → users-organization, I5). */
+export function organizationDepsOf(
+  users: UsersRepository,
+  org: OrgStructureReader,
+  departments: DepartmentsRepository,
+  avatarUrlOf: (fileId: string | null) => string | null,
+  registry: CustomFieldRegistry,
+): OrganizationDeps {
+  return { users, org, departments, avatarUrlOf, registry };
+}
+
 /** Страница сотрудников с фильтрами: поиск, подразделение, статус. */
 export async function listUsersOf(
   query: ListUsersQuery,

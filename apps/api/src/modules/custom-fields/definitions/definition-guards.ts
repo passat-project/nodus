@@ -17,6 +17,7 @@ import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reade
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import { assertTargetsBindable } from './binding-targets.js';
+import { assertEmployeeShape } from './employee-guards.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
 import type { FieldBindingFormCleaner } from '../../projects/ports/field-binding-form-cleaner.port.js';
@@ -67,68 +68,6 @@ const EMPTY_BINDINGS: CustomFieldBindings = {
   projectTypeIds: [],
   nodeKindIds: [],
 };
-
-function hasBindings(bindings: CustomFieldBindings | undefined): boolean {
-  return (
-    bindings !== undefined &&
-    (bindings.processTypeIds.length > 0 ||
-      bindings.projectTypeIds.length > 0 ||
-      bindings.nodeKindIds.length > 0)
-  );
-}
-
-/**
- * Атрибут сотрудника (#814): вид без привязок и без механик записей.
- * Непустые bindings/company/формулы привязок — `CUSTOM_FIELD_BINDING_INVALID`
- * (422, `reason:'employee'`); счётчик, умолчание, отчёты и нумерация —
- * `VALIDATION_FAILED` с явным 422 и `details.reason` (C17: по умолчанию
- * VALIDATION_FAILED мапится в 400). Пустые bindings/`bindingFormulas` и
- * `defaultValue: null` допустимы — окно их не отправляет (C25).
- */
-export function assertEmployeeShape(
-  isEmployee: boolean,
-  body: {
-    type: string;
-    isCompany?: boolean;
-    defaultValue?: unknown;
-    reportIndexed?: boolean;
-    bindings?: CustomFieldBindings;
-    bindingFormulas?: Record<string, unknown>;
-    numbering?: unknown;
-    numberingOnCreate?: unknown;
-  },
-): void {
-  if (!isEmployee) return;
-  if (
-    body.isCompany ||
-    hasBindings(body.bindings) ||
-    Object.keys(body.bindingFormulas ?? {}).length > 0
-  ) {
-    throw new DomainException(
-      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-      'Employee attribute cannot have bindings',
-      { reason: 'employee' },
-    );
-  }
-  const reason =
-    body.type === 'counter'
-      ? 'employee_counter'
-      : body.defaultValue !== undefined && body.defaultValue !== null
-        ? 'employee_default'
-        : body.reportIndexed === true
-          ? 'employee_reports'
-          : body.numbering !== undefined || body.numberingOnCreate !== undefined
-            ? 'employee_numbering'
-            : null;
-  if (reason !== null) {
-    throw new DomainException(
-      ErrorCode.VALIDATION_FAILED,
-      'Employee attribute option is unavailable',
-      { reason },
-      422,
-    );
-  }
-}
 
 /** Привязки создания (#631): глобальная переменная привязок не имеет —
  *  запрос с ними отвергается 422 (семантика, а не форма запроса). */

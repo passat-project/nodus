@@ -2,9 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CreateDepartmentDto,
   CreatePositionDto,
-  CustomFieldRef,
-  CustomFieldValue,
-  CustomFieldValues,
   Department,
   DepartmentNode,
   OrgUnitKind,
@@ -26,6 +23,7 @@ import { invalidateChatAvatarCaches } from '../../../shared/chat/avatar-cache.js
 import { uploadAvatar } from '../../../shared/chat/avatar-upload.js';
 import { insertDepartment, patchDepartment } from '../lib/department-tree.js';
 import { directoryKeys } from './directory-keys.js';
+import { mergedRefs, patchedValues, type UpdateUserVars } from './user-card-cache.js';
 
 // Канонический хук справочника людей — shared (единый ключ/кэш); реэкспорт
 // для обратной совместимости импортов фичи.
@@ -121,37 +119,6 @@ export function useUserCard(id: string) {
  *  источник значений поля «Должность» в карточке и правке сотрудника.
  *  Хук живёт в shared (#433): его использует и редактор маршрутов. */
 export { usePositions } from '../../../shared/api/positions.js';
-
-/** Переменные правки карточки: тело (`PATCH`) + подсказки имён ссылок для
- *  оптимистичного кэша (#814): редактор значения отдаёт выбранную запись
- *  сразу, не дожидаясь ответа сервера с `customFieldRefs`. */
-export interface UpdateUserVars {
-  body: UpdateUserDto;
-  customFieldRefs?: readonly CustomFieldRef[];
-}
-
-/** Частичный патч значений атрибутов: null удаляет ключ (сервер — так же). */
-function patchedValues(
-  current: CustomFieldValues | undefined,
-  patch: Record<string, CustomFieldValue | null>,
-): CustomFieldValues {
-  const next: CustomFieldValues = { ...(current ?? {}) };
-  for (const [fieldId, value] of Object.entries(patch)) {
-    if (value === null) delete next[fieldId];
-    else next[fieldId] = value;
-  }
-  return next;
-}
-
-/** Свежие ссылки поверх прежних (ключ `kind:id`): выбранное имя видно сразу. */
-function mergedRefs(
-  base: readonly CustomFieldRef[] | undefined,
-  extra: readonly CustomFieldRef[] | undefined,
-): CustomFieldRef[] {
-  const merged = new Map((base ?? []).map((ref) => [`${ref.kind}:${ref.id}`, ref]));
-  for (const ref of extra ?? []) merged.set(`${ref.kind}:${ref.id}`, ref);
-  return [...merged.values()];
-}
 
 /** Правка карточки сотрудника администратором (#441, #923): ФИО, контакты,
  *  HR-поля, подразделение/должность, роли, кастомные атрибуты (#814).

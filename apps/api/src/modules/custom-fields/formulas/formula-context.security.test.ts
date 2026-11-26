@@ -206,7 +206,6 @@ describe('FormulaContextService: видимость источников (Р7)',
       number: 10,
       type: 'text',
       isCompany: true,
-      isEmployee: false,
       companyValue: { value: 'ООО Нодус' },
     });
     const reader = {
