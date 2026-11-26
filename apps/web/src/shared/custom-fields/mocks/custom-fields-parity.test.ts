@@ -5,6 +5,7 @@ import { setupServer } from 'msw/node';
 
 import { useAuthStore } from '../../auth-store.js';
 import { demoFieldById, demoCustomFieldDefinitions } from '../../mocks/data/custom-fields.js';
+import { demoUserCards } from '../../mocks/data/users.js';
 import { fieldIds } from '../../mocks/data/field-ids.js';
 import { creationFormOf, mockTypes } from '../../mocks/data/process-types-store.js';
 import { customFieldsHandlers } from './custom-fields-handlers.js';
@@ -132,5 +133,107 @@ describe('паритет мока реестра с сервером (#655)', ()
       creationSlots(creationFormOf(type)).map((slot) => slot.key),
     );
     expect(keys).not.toContain(`cf.${id}`);
+  });
+});
+
+describe('паритет мока: атрибуты сотрудников (#814)', () => {
+  it('создание атрибута сотрудника — 201, флаг и пустые привязки', async () => {
+    const res = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'text',
+        name: `ЮР-должность ${crypto.randomUUID()}`,
+        isEmployee: true,
+      }),
+    );
+    expect(res.status, await res.clone().text()).toBe(201);
+    const created = (await res.json()) as {
+      isEmployee: boolean;
+      isCompany: boolean;
+      bindings: { processTypeIds: string[] };
+    };
+    expect(created.isEmployee).toBe(true);
+    expect(created.isCompany).toBe(false);
+    expect(created.bindings.processTypeIds).toEqual([]);
+  });
+
+  it('атрибут сотрудника с привязками — 422 reason employee', async () => {
+    const res = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'text',
+        name: `С привязкой ${crypto.randomUUID()}`,
+        isEmployee: true,
+        bindings: {
+          processTypeIds: ['40000000-0000-4000-8000-000000000001'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+        },
+      }),
+    );
+    expect(res.status).toBe(422);
+    expect(await codeOf(res)).toBe(ErrorCode.CUSTOM_FIELD_BINDING_INVALID);
+  });
+
+  it('счётчик/умолчание/отчёты у атрибута сотрудника — 422 VALIDATION_FAILED', async () => {
+    const counter = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'counter',
+        name: `Счётчик сотрудника ${crypto.randomUUID()}`,
+        isEmployee: true,
+      }),
+    );
+    expect(counter.status).toBe(422);
+    expect(await codeOf(counter)).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const withDefault = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'text',
+        name: `С умолчанием ${crypto.randomUUID()}`,
+        isEmployee: true,
+        defaultValue: { kind: 'static', value: 'Юрист' },
+      }),
+    );
+    expect(withDefault.status).toBe(422);
+    expect(await codeOf(withDefault)).toBe(ErrorCode.VALIDATION_FAILED);
+  });
+
+  it('PATCH атрибута сотрудника: isEmployee — 400 (вид неизменяем), привязки — 422', async () => {
+    const field = demoCustomFieldDefinitions.find((entry) => entry.isEmployee)!;
+    const flag = await fetch(definitionUrl(field.id), json('PATCH', { isEmployee: false }));
+    expect(flag.status).toBe(400);
+
+    const bindings = await fetch(
+      definitionUrl(field.id),
+      json('PATCH', {
+        bindings: {
+          processTypeIds: ['40000000-0000-4000-8000-000000000001'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+        },
+      }),
+    );
+    expect(bindings.status).toBe(422);
+    expect(await codeOf(bindings)).toBe(ErrorCode.CUSTOM_FIELD_BINDING_INVALID);
+  });
+
+  it('usage считает карточки сотрудников, удаление чистит их значения', async () => {
+    const field = demoCustomFieldDefinitions.find(
+      (entry) => entry.isEmployee && entry.type === 'text',
+    )!;
+    const holders = demoUserCards.filter(
+      (card) => card.customFields[field.id] !== undefined,
+    ).length;
+    expect(holders).toBeGreaterThan(0);
+
+    const usage = await fetch(`${definitionUrl(field.id)}/usage`);
+    const aggregate = (await usage.json()) as { values: { employee: number } };
+    expect(aggregate.values.employee).toBe(holders);
+
+    const removed = await fetch(definitionUrl(field.id), { method: 'DELETE' });
+    expect(removed.status).toBe(204);
+    expect(demoUserCards.some((card) => card.customFields[field.id] !== undefined)).toBe(false);
   });
 });

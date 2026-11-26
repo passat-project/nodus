@@ -147,9 +147,31 @@ export function FieldDialogForm({
           <KindOption
             title={ui.customFields.dialog.kindRecord}
             hint={ui.customFields.dialog.kindRecordHint}
-            on={!draft.isCompany}
+            on={!draft.isCompany && !draft.isEmployee}
             disabled={disabled || kindLocked}
-            onSelect={() => onChange({ isCompany: false })}
+            onSelect={() => onChange({ isCompany: false, isEmployee: false })}
+          />
+          <KindOption
+            title={ui.customFields.dialog.kindEmployee}
+            hint={ui.customFields.dialog.kindEmployeeHint}
+            on={draft.isEmployee}
+            disabled={disabled || kindLocked}
+            onSelect={() =>
+              onChange({
+                isEmployee: true,
+                isCompany: false,
+                bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
+                defaultMode: 'none',
+                defaultValue: null,
+                defaultRefs: [],
+                defaultOptionIds: [],
+                // Счётчик у атрибута сотрудника недоступен (#814): выбранный
+                // «Счётчик» при смене вида сбрасывается на простой текст.
+                ...(draft.family === 'counter'
+                  ? { family: 'text' as const, modifier: false, settings: {} }
+                  : {}),
+              })
+            }
           />
           <KindOption
             title={ui.customFields.dialog.kindCompany}
@@ -163,6 +185,7 @@ export function FieldDialogForm({
             onSelect={() =>
               onChange({
                 isCompany: true,
+                isEmployee: false,
                 bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
                 defaultMode: 'none',
                 defaultValue: null,
@@ -204,7 +227,7 @@ export function FieldDialogForm({
           : null}
       </Section>
 
-      {family === 'counter' && !draft.isCompany ? (
+      {family === 'counter' && !draft.isCompany && !draft.isEmployee ? (
         <CounterPanel
           draft={draft}
           definition={definition}
@@ -214,7 +237,9 @@ export function FieldDialogForm({
         />
       ) : null}
 
-      {!draft.isCompany && family !== 'counter' ? (
+      {draft.isEmployee ? (
+        <p className="text-sm text-muted-foreground">{ui.customFields.dialog.employeeAllCards}</p>
+      ) : !draft.isCompany && family !== 'counter' ? (
         <Section label={ui.customFields.bind.field}>
           <FieldUsagePicker
             definition={preview}
@@ -228,7 +253,12 @@ export function FieldDialogForm({
       ) : null}
 
       {family ? (
-        <div className={cn('grid gap-5', hasSettings && !draft.isCompany && 'grid-cols-2')}>
+        <div
+          className={cn(
+            'grid gap-5',
+            hasSettings && !draft.isCompany && !draft.isEmployee && 'grid-cols-2',
+          )}
+        >
           {hasSettings ? (
             <Section label={ui.customFields.dialog.settings}>
               <FieldSettings
@@ -242,19 +272,21 @@ export function FieldDialogForm({
               />
             </Section>
           ) : null}
-          <Section label={ui.customFields.dialog.visibility}>
-            <SettingRow
-              label={ui.customFields.dialog.reportIndexed}
-              hint={ui.customFields.dialog.reportIndexedHint}
-            >
-              <Switch
-                checked={draft.reportIndexed}
-                disabled={disabled}
-                aria-label={ui.customFields.dialog.reportIndexed}
-                onCheckedChange={(reportIndexed) => onChange({ reportIndexed })}
-              />
-            </SettingRow>
-          </Section>
+          {!draft.isEmployee ? (
+            <Section label={ui.customFields.dialog.visibility}>
+              <SettingRow
+                label={ui.customFields.dialog.reportIndexed}
+                hint={ui.customFields.dialog.reportIndexedHint}
+              >
+                <Switch
+                  checked={draft.reportIndexed}
+                  disabled={disabled}
+                  aria-label={ui.customFields.dialog.reportIndexed}
+                  onCheckedChange={(reportIndexed) => onChange({ reportIndexed })}
+                />
+              </SettingRow>
+            </Section>
+          ) : null}
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">{ui.customFields.dialog.pickType}</p>
@@ -299,7 +331,12 @@ export function FieldDialogForm({
         </section>
       ) : null}
 
-      {family && !list && family !== 'counter' && !draft.isCompany && preview ? (
+      {family &&
+      !list &&
+      family !== 'counter' &&
+      !draft.isCompany &&
+      !draft.isEmployee &&
+      preview ? (
         <Section label={ui.customFields.dialog.defaultValue}>
           <FieldDefaultValue
             // Ремоунт при смене типа: редактор прежнего типа не держит

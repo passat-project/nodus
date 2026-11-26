@@ -56,6 +56,7 @@ const NODE_ATTRIBUTE: CustomFieldDefinition = {
   defaultRefs: [],
   reportIndexed: false,
   isCompany: false,
+  isEmployee: false,
   companyValue: null,
   bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [NODE_KIND] },
   sortOrder: 0,

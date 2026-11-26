@@ -9,13 +9,15 @@ import type { CustomFieldDefinition, CustomFieldModule } from '@nodus/contracts'
 
 /** Привязан ли атрибут к конкретному типу процесса / типу проекта / виду
  *  папки. Без targetId — привязан хотя бы к одному месту модуля. Глобальные
- *  переменные (company) нигде не показываются — всегда false. */
+ *  переменные (company) нигде не показываются — всегда false. Атрибуты
+ *  сотрудников (#814) — флаг определения `isEmployee`, привязок у них нет. */
 export function boundToModuleTarget(
   definition: CustomFieldDefinition,
   module: Exclude<CustomFieldModule, 'company'>,
   targetId?: string,
 ): boolean {
   if (definition.isCompany) return false;
+  if (module === 'employee') return definition.isEmployee;
   const bindings = bindingsOf(definition);
   switch (module) {
     case 'task':

@@ -16,6 +16,7 @@ import { localDateStr, parseIsoDate } from '../../../shared/ui/date-time-grid.js
 import { TimePicker } from '../../../shared/ui/time-picker.js';
 import { usePositions } from '../api/directory-api.js';
 import type { ProfileDraft } from '../lib/profile-draft.js';
+import { EmployeeProfileCustomFields } from './employee-profile-custom-fields.js';
 import {
   ProfileField as Field,
   ProfileReadonlyValue as ReadonlyValue,
@@ -282,6 +283,13 @@ export function ProfileDialogSections({
           </Field>
         </div>
       </Section>
+
+      <EmployeeProfileCustomFields
+        fields={draft.customFields}
+        refs={draft.customFieldRefs}
+        canManage={canManage}
+        onChange={onChange}
+      />
     </div>
   );
 }

@@ -181,6 +181,7 @@ function nodeDefinition(id: string, name: string): CustomFieldDefinition {
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: KINDS.map((k) => k.id) },
     sortOrder: 0,

@@ -31,6 +31,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [LETTER_TYPE], projectTypeIds: [], nodeKindIds: [] },
     processCategories: ['letter'],

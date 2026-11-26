@@ -68,6 +68,9 @@ export interface FieldDraft {
   defaultOptionIds: string[];
   /** Глобальная переменная (Р7): привязок нет, значение одно на компанию. */
   isCompany: boolean;
+  /** Атрибут сотрудника (#814): действует на всех, привязок нет; вид
+   *  фиксируется при создании (как `isCompany`). */
+  isEmployee: boolean;
   /** Значение глобальной переменной (грамматика типа); null — не задано. */
   companyValue: CustomFieldValue | null;
   /** Ссылки выбранного значения глобальной — имена до ответа сервера
@@ -101,6 +104,7 @@ export const emptyDraft: FieldDraft = {
   options: [],
   defaultOptionIds: [],
   isCompany: false,
+  isEmployee: false,
   companyValue: null,
   companyRefs: [],
   reportIndexed: false,
@@ -156,6 +160,7 @@ export function draftOf(
           ? [value]
           : [],
     isCompany: definition.isCompany,
+    isEmployee: definition.isEmployee,
     companyValue: definition.companyValue,
     companyRefs: [...(definition.companyRefs ?? [])],
     reportIndexed: definition.reportIndexed,
@@ -217,6 +222,7 @@ export function draftDefinition(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: draft.isEmployee,
     companyValue: null,
     bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
     bindingFormulas: draft.bindingFormulas,

@@ -15,7 +15,10 @@ export function ProfileField({
 }) {
   return (
     <label className="flex min-w-0 flex-col gap-1.5">
-      <span className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-muted-foreground">
+      <span
+        className="flex min-w-0 items-baseline gap-1.5 text-xs font-medium text-muted-foreground"
+        title={hint}
+      >
         <span className="truncate">{label}</span>
         {hintShort ? (
           <span className="shrink-0 text-label-xs font-normal text-muted-foreground" title={hint}>

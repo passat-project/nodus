@@ -21,6 +21,7 @@ export const TEST_DEFINITIONS = [
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: {
       processTypeIds: ['20000000-0000-4000-8000-000000000901'],
@@ -43,6 +44,7 @@ export const TEST_DEFINITIONS = [
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 1,

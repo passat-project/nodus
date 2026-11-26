@@ -29,6 +29,7 @@ const fixtures = vi.hoisted(() => ({
       defaultRefs: [],
       reportIndexed: false,
       isCompany: false,
+      isEmployee: false,
       companyValue: null,
       bindings: {
         processTypeIds: ['20000000-0000-4000-8000-000000000901'],

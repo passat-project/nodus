@@ -33,6 +33,7 @@ const definition = {
   defaultRefs: [],
   reportIndexed: false,
   isCompany: false,
+  isEmployee: false,
   companyValue: null,
   companyRefs: [],
   bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },

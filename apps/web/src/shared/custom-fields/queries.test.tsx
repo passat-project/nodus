@@ -24,6 +24,7 @@ const FIELD: CustomFieldDefinition = {
   defaultRefs: [],
   reportIndexed: false,
   isCompany: false,
+  isEmployee: false,
   companyValue: null,
   bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
   sortOrder: 0,

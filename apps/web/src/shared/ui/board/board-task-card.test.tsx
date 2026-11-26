@@ -33,6 +33,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: {
       processTypeIds: ['31000000-0000-4000-8000-000000000001'],

@@ -28,6 +28,7 @@ function definition(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [TYPE_ID], nodeKindIds: [] },
     sortOrder: 0,

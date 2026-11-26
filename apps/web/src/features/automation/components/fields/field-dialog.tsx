@@ -262,6 +262,7 @@ export function FieldDialog({
               locked={definition !== null}
               disabled={readOnly || pending}
               canManageDictionaries={canManageDictionaries}
+              employeeKind={draft?.isEmployee ?? false}
               onChange={(family) =>
                 setDraft((current) => {
                   const next = withFamily(current ?? emptyDraft, family);

@@ -38,6 +38,7 @@ function pickerDefinition(kind: NumberHostKind): CustomFieldDefinition {
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
     sortOrder: 0,

@@ -47,10 +47,12 @@ export function CustomFieldsBlock({
   hostContext,
   formulas,
   locks,
+  title,
 }: {
   module: Exclude<CustomFieldModule, 'company'>;
   /** Тип процесса / тип проекта / вид папки: показываются только его
-   *  атрибуты (Р3, «Где используется»). */
+   *  атрибуты (Р3, «Где используется»); у модуля «Сотрудники» (#814)
+   *  привязок нет — показываются все атрибуты сотрудников. */
   targetId?: string;
   values: CustomFieldValues;
   refs: readonly CustomFieldRef[];
@@ -63,8 +65,12 @@ export function CustomFieldsBlock({
   formulas?: CustomFieldFormulas;
   /** Замки полей задачи (#496): значок у метки и режим только для чтения. */
   locks?: readonly TaskFieldLock[];
+  /** Заголовок группы: карточка сотрудника (#814) показывает «Кастомные
+   *  атрибуты», у записей — прежние «Атрибуты». */
+  title?: string;
 }) {
   const query = useCustomFieldDefinitions(module);
+  const label = title ?? ui.customFields.block.title;
   // Стабильный массив определений (A6-10): он уходит в `useFormulaEditor`
   // как `ownDefinitions` — зависимость `useMemo` дерева источников редактора.
   // Новая ссылка на каждый рендер блока пересобирала дерево целиком.
@@ -76,7 +82,7 @@ export function CustomFieldsBlock({
   if (query.isLoading) {
     return (
       <section className="mt-7 flex flex-col gap-2">
-        <NodeLabel label={ui.customFields.block.title} />
+        <NodeLabel label={label} />
         <Skeleton className="h-8 w-full max-w-md" />
         <Skeleton className="h-8 w-full max-w-sm" />
       </section>
@@ -103,7 +109,7 @@ export function CustomFieldsBlock({
 
   return (
     <section className="mt-7">
-      <NodeLabel label={ui.customFields.block.title} count={definitions.length} />
+      <NodeLabel label={label} count={definitions.length} />
       <div className="mt-1 grid grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2">
         {definitions.map((definition) => {
           const hintId = `cf-hint-${definition.id}`;

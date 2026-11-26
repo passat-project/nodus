@@ -13,6 +13,7 @@ import {
 import { counterUpdateResponse } from './numbering-responses.js';
 
 import { demoCustomFieldDefinitions, demoFieldById } from '../../mocks/data/custom-fields.js';
+import { demoUserCards } from '../../mocks/data/users.js';
 import { demoNodeKinds } from '../../mocks/data/project-nodes.js';
 import { demoProjectTypes } from '../../mocks/data/projects.js';
 import { mockTypes } from '../../mocks/data/process-types-store.js';
@@ -28,6 +29,7 @@ import {
   canManageFields,
   definitionValueIssue,
   dto,
+  employeeKindIssue,
   entitiesWithValue,
   error,
   forbidden,
@@ -69,6 +71,15 @@ export const definitionHandlers = [
         },
       );
     }
+    // Атрибут сотрудника (#814): привязок нет — точечный API тоже отказывает.
+    if (definition.isEmployee) {
+      return error(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Employee attribute has no bindings',
+        422,
+        { reason: 'employee' },
+      );
+    }
     const state = bindingTargetState(kind, targetId);
     if (state === 'missing') {
       // Сервер не раскрывает чужие справочники: неизвестная цель — 404.
@@ -105,6 +116,16 @@ export const definitionHandlers = [
     }
     if (definition.isCompany) {
       return error(ErrorCode.CUSTOM_FIELD_BINDING_INVALID, 'Company variable has no bindings', 422);
+    }
+    if (definition.isEmployee) {
+      return error(
+        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        'Employee attribute has no bindings',
+        422,
+        {
+          reason: 'employee',
+        },
+      );
     }
     if (kind === 'process-type') {
       definition.bindings.processTypeIds = definition.bindings.processTypeIds.filter(
@@ -165,6 +186,19 @@ export const definitionHandlers = [
       return error(ErrorCode.VALIDATION_FAILED, 'Invalid body', 400, parsed.error.issues);
     }
     const body: UpdateCustomFieldBody = parsed.data;
+    // Атрибут сотрудника (#814): механики записей недоступны и на PATCH.
+    if (definition.isEmployee) {
+      const employeeIssue = employeeKindIssue({
+        type: body.type ?? definition.type,
+        defaultValue: body.defaultValue,
+        reportIndexed: body.reportIndexed,
+        bindings: body.bindings,
+        bindingFormulas: body.bindingFormulas,
+        numbering: body.numbering,
+        numberingOnCreate: body.numberingOnCreate,
+      });
+      if (employeeIssue) return employeeIssue;
+    }
     if (body.type && !isCompatibleTypeChange(definition.type, body.type)) {
       return error(
         ErrorCode.CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE,
@@ -265,6 +299,8 @@ export const definitionHandlers = [
         counterparty: 0,
         project: values.project.length,
         node: values.node.length,
+        employee: demoUserCards.filter((card) => card.customFields[definition.id] !== undefined)
+          .length,
       },
       forms: formsUsingField(definition.id),
       workflows: workflowsUsingField(definition.id),
@@ -313,6 +349,14 @@ export const definitionHandlers = [
       const next = { ...node.customFields };
       delete next[definition.id];
       node.customFields = next;
+    }
+    // Карточки сотрудников (#814): значение удалённого атрибута не остаётся
+    // осиротевшим ключом (сервер чистит тем же событием, пачками).
+    for (const card of demoUserCards) {
+      if (card.customFields[definition.id] === undefined) continue;
+      const next = { ...card.customFields };
+      delete next[definition.id];
+      card.customFields = next;
     }
     for (const kind of demoNodeKinds) {
       kind.form = {

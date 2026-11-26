@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldRef } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
 import { emptyDraft, mergeDraftRefs, type FieldDraft } from '../../lib/field-draft.js';
 import { FieldDialogForm } from './field-dialog-form.js';
@@ -20,6 +21,9 @@ vi.mock('../../../../shared/custom-fields/value-editor.js', () => ({
     return null;
   },
 }));
+
+// Панель счётчика в этом файле не проверяется, а ей нужен QueryClient.
+vi.mock('./counter-panel.js', () => ({ CounterPanel: () => null }));
 
 const OLD: CustomFieldRef = {
   kind: 'project',
@@ -85,6 +89,60 @@ describe('окно атрибута: ссылки значения глобал�
       companyValue: PICKED.id,
       companyRefs: [OLD, PICKED],
     });
+  });
+});
+
+describe('вид использования «Атрибут сотрудника» (#814)', () => {
+  const employeeDraft: FieldDraft = {
+    ...emptyDraft,
+    family: 'text',
+    name: 'Юридическая должность',
+    isEmployee: true,
+  };
+
+  function renderWith(draft: FieldDraft) {
+    const onChange = vi.fn();
+    render(
+      <FieldDialogForm
+        draft={draft}
+        definition={null}
+        shared={false}
+        disabled={false}
+        optionsReadOnly={false}
+        errors={{}}
+        issues={[]}
+        currencyFallback={null}
+        removedOptions={0}
+        suggestion={null}
+        onOpenSuggestion={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+    return onChange;
+  }
+
+  it('третья радиокнопка выбрана, привязок и механик записей нет', () => {
+    renderWith(employeeDraft);
+    const radio = screen.getByRole('radio', { name: /Атрибут сотрудника/ });
+    expect(radio.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(ui.customFields.dialog.employeeAllCards)).not.toBeNull();
+    expect(screen.queryByText(ui.customFields.bind.field)).toBeNull();
+    expect(screen.queryByText(ui.customFields.dialog.reportIndexed)).toBeNull();
+    expect(screen.queryByText(ui.customFields.dialog.defaultValue)).toBeNull();
+  });
+
+  it('переключение на «Атрибут записей» снимает флаг сотрудника', () => {
+    const onChange = renderWith(employeeDraft);
+    fireEvent.click(screen.getByRole('radio', { name: /Атрибут записей/ }));
+    expect(onChange).toHaveBeenCalledWith({ isCompany: false, isEmployee: false });
+  });
+
+  it('выбранный «Счётчик» при выборе вида сбрасывается на текст', () => {
+    const onChange = renderWith({ ...emptyDraft, family: 'counter' });
+    fireEvent.click(screen.getByRole('radio', { name: /Атрибут сотрудника/ }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ isEmployee: true, family: 'text' }),
+    );
   });
 });
 

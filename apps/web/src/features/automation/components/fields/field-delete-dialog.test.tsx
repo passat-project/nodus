@@ -24,6 +24,7 @@ function definition(id: string, name: string): CustomFieldDefinition {
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,
@@ -47,7 +48,7 @@ const state = vi.hoisted(() => ({
 
 function usageOf(extra: Partial<CustomFieldUsage>): CustomFieldUsage {
   return {
-    values: { task: 0, letter: 0, counterparty: 0, project: 0, node: 0 },
+    values: { task: 0, letter: 0, counterparty: 0, project: 0, node: 0, employee: 0 },
     forms: [],
     workflows: [],
     bindings: { processTypes: [], projectTypes: [], nodeKinds: [] },
@@ -121,7 +122,7 @@ describe('окно удаления атрибута: последствия и 
 
   it('агрегат последствий: значения, формы, маршруты, привязки, глобальное', () => {
     state.usage[FIELD.id] = {
-      values: { task: 2, letter: 5, counterparty: 4, project: 1, node: 0 },
+      values: { task: 2, letter: 5, counterparty: 4, project: 1, node: 0, employee: 0 },
       forms: [
         { kind: 'task', name: 'Задание сметчикам', draft: false },
         { kind: 'letter', name: 'Регистрация письма', draft: true },

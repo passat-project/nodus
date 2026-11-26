@@ -30,6 +30,7 @@ function definition(partial: Partial<CustomFieldDefinition>): CustomFieldDefinit
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,
@@ -227,5 +228,41 @@ describe('черновик окна атрибута (#431, ревизия UI)',
     // id вариантов уже серверные — умолчание вычисляется без маппинга.
     const defaultValue = listDefault(renamed, 'enum', new Map());
     expect(patchBody(saved, renamed, defaultValue)).toEqual({ name: 'Новое название' });
+  });
+});
+
+describe('атрибут сотрудника (#814): тело создания и правки', () => {
+  const employeeDraft = {
+    ...withFamily(emptyDraft, 'text'),
+    name: 'Юридическая должность',
+    isEmployee: true,
+  };
+
+  it('создание: флаг isEmployee, без привязок, умолчания и отчётов', () => {
+    const body = createBody(employeeDraft, {
+      defaultValue: { kind: 'static', value: 'Юрист' } as never,
+    });
+    expect(body.isEmployee).toBe(true);
+    expect(body.bindings).toBeUndefined();
+    expect(body.bindingFormulas).toBeUndefined();
+    expect(body.defaultValue).toBeUndefined();
+    expect(body.reportIndexed).toBe(false);
+    expect(createCustomFieldBodySchema.safeParse(body).success).toBe(true);
+  });
+
+  it('правка: isEmployee не уходит, скрытые механики не отправляются', () => {
+    const saved = definition({ isEmployee: true, name: 'Юридическая должность' });
+    const draft = {
+      ...employeeDraft,
+      name: 'Юр. должность',
+      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [] },
+      defaultMode: 'static' as const,
+      defaultValue: { kind: 'static' as const, value: 'Юрист' },
+      reportIndexed: true,
+    };
+    const body = patchBody(saved, draft, { kind: 'static', value: 'Юрист' });
+    expect(body).toEqual({ name: 'Юр. должность' });
+    expect(body).not.toHaveProperty('isEmployee');
+    expect(updateCustomFieldBodySchema.safeParse(body).success).toBe(true);
   });
 });

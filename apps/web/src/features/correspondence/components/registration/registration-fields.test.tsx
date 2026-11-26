@@ -70,6 +70,7 @@ function definition(id: string, typeIds: string[]) {
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: typeIds, projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,

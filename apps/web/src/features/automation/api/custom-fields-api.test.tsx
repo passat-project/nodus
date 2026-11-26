@@ -36,6 +36,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [TYPE_TASK], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,
@@ -64,7 +65,7 @@ function hook<T>(qc: QueryClient, fn: () => T) {
 }
 
 const usage: CustomFieldUsage = {
-  values: { task: 3, letter: 0, counterparty: 0, project: 1, node: 0 },
+  values: { task: 3, letter: 0, counterparty: 0, project: 1, node: 0, employee: 0 },
   forms: [{ kind: 'task', name: 'Стандартный', draft: false }],
   workflows: [],
   bindings: { processTypes: [], projectTypes: [], nodeKinds: [] },
@@ -94,6 +95,7 @@ describe('useCreateCustomField', () => {
       defaultValue: null,
       reportIndexed: false,
       isCompany: false,
+      isEmployee: false,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual(FIELD);

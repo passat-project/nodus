@@ -108,6 +108,14 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
       </span>
     );
   }
+  // Атрибут сотрудника (#814): привязок нет — действует на всех.
+  if (definition.isEmployee) {
+    return (
+      <span className="truncate text-sm text-secondary-foreground">
+        {ui.customFields.moduleNames.employee}
+      </span>
+    );
+  }
   const bindings = definition.bindings;
   const taskTypeIds = new Set(
     (processTypes ?? []).filter((type) => type.category === 'task').map((type) => type.id),
@@ -214,7 +222,7 @@ export function fieldColumns(
       defaultWidth: 260,
       render: (definition) => <UsageCell definition={definition} />,
       sortValue: (definition) =>
-        definition.isCompany
+        definition.isCompany || definition.isEmployee
           ? 0
           : definition.bindings.processTypeIds.length +
             definition.bindings.projectTypeIds.length +
@@ -284,5 +292,6 @@ export const FIELD_MODULES: Array<CustomFieldModule | 'all'> = [
   'letter',
   'project',
   'node',
+  'employee',
   'company',
 ];

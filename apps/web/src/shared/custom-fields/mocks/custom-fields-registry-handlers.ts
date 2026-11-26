@@ -22,6 +22,7 @@ import {
   canManageFields,
   definitionValueIssue,
   dto,
+  employeeKindIssue,
   error,
   forbidden,
   nameTaken,
@@ -41,7 +42,10 @@ export const registryHandlers = [
     const url = new URL(request.url);
     const module = url.searchParams.get('module');
     // Неизвестный модуль — 400, как у серверной схемы (не «весь реестр»).
-    if (module !== null && !['company', 'task', 'letter', 'project', 'node'].includes(module)) {
+    if (
+      module !== null &&
+      !['company', 'task', 'letter', 'project', 'node', 'employee'].includes(module)
+    ) {
       return error(ErrorCode.VALIDATION_FAILED, 'Unknown module', 400);
     }
     const { taskTypeIds, letterTypeIds } = typeCategorySets();
@@ -50,6 +54,8 @@ export const registryHandlers = [
         switch (module) {
           case 'company':
             return entry.isCompany;
+          case 'employee':
+            return entry.isEmployee;
           case 'task':
             return entry.bindings.processTypeIds.some((id) => taskTypeIds.has(id));
           case 'letter':
@@ -74,6 +80,12 @@ export const registryHandlers = [
       return error(ErrorCode.VALIDATION_FAILED, 'Invalid body', 400, parsed.error.issues);
     }
     const body: CreateCustomFieldBody = parsed.data;
+    // Атрибут сотрудника (#814): без привязок и механик записей — те же
+    // отказы, что у сервера (422, reason в details).
+    if (body.isEmployee) {
+      const employeeIssue = employeeKindIssue(body);
+      if (employeeIssue) return employeeIssue;
+    }
     // Настройки справочника/валюты (#646) — та же проверка, что на PATCH.
     const settingsRejected = settingsIssue(body.type, body.settings);
     if (settingsRejected) return settingsRejected;
@@ -161,6 +173,7 @@ export const registryHandlers = [
       defaultRefs: [],
       reportIndexed: body.reportIndexed,
       isCompany: body.isCompany,
+      isEmployee: body.isEmployee,
       companyValue: null,
       bindings,
       bindingFormulas: body.bindingFormulas ?? {},

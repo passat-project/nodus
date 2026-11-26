@@ -13,6 +13,7 @@ import {
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { avatarIssueMessage, validateAvatarFile } from '../../../shared/chat/avatar-upload.js';
+import { CustomFieldsBlock } from '../../../shared/custom-fields/custom-fields-block.js';
 import { EntityFields } from '../../../shared/ui/entity-fields.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { useRemoveMyAvatar, useSetMyAvatar } from '../api/directory-api.js';
@@ -188,6 +189,18 @@ export function EmployeeProfileTab({
             />
           </div>
         </div>
+        {/* Кастомные атрибуты (#814): группа внизу блока профиля, после
+            системных полей и перед «Подчинёнными». Только показ: значения
+            правятся администратором в окне «Редактировать профиль»; пустые
+            строки видны всем как «Не задано». */}
+        <CustomFieldsBlock
+          module="employee"
+          values={card.customFields}
+          refs={card.customFieldRefs ?? []}
+          canEdit={false}
+          title={ui.employees.customAttributes}
+          onChange={() => undefined}
+        />
         <div className="mt-9">
           <ProfileSectionHeading label={ui.employees.subordinates} count={subordinates.length} />
         </div>

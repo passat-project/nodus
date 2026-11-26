@@ -38,6 +38,7 @@ function def(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: extra.isCompany ?? false,
+    isEmployee: false,
     companyValue: null,
     bindings: {
       processTypeIds: extra.processTypeIds ?? [],

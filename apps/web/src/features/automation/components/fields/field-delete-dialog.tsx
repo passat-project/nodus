@@ -78,6 +78,9 @@ export function FieldDeleteDialog({
     }
     if (values.project > 0) parts.push(`${values.project} ${plural(values.project, e.project)}`);
     if (values.node > 0) parts.push(`${values.node} ${plural(values.node, e.node)}`);
+    if (values.employee > 0) {
+      parts.push(`${values.employee} ${plural(values.employee, e.employee)}`);
+    }
     return parts;
   });
   const formsLines = usage.flatMap((query) =>

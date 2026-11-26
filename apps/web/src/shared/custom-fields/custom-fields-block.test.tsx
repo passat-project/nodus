@@ -41,6 +41,7 @@ function definition(id: string, extra: Partial<CustomFieldDefinition> = {}) {
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [TYPE_TASK], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,

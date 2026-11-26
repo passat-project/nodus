@@ -38,6 +38,7 @@ export function definition(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: {
       processTypeIds: bindings.processTypeIds ?? [],

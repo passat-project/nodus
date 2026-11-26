@@ -1,4 +1,13 @@
-import type { Gender, UpdateMyProfileDto, UpdateUserDto, UserCard } from '@nodus/contracts';
+import type {
+  CustomFieldRef,
+  CustomFieldValue,
+  CustomFieldValues,
+  Gender,
+  UpdateMyProfileDto,
+  UpdateUserDto,
+  UserCard,
+} from '@nodus/contracts';
+import { sameCustomFieldValue } from '@nodus/contracts';
 
 /**
  * Черновик окна профиля (#923): все редактируемые поля одной формы, а на
@@ -23,6 +32,11 @@ export interface ProfileDraft {
   hiredAt: string;
   departmentId: string | null;
   positionId: string | null;
+  /** Кастомные атрибуты сотрудника (#814): значения по id определения;
+   *  отсутствие ключа — «не задано». Правятся только администратором. */
+  customFields: CustomFieldValues;
+  /** Ссылки значений (имена выбранных записей) — для показа до ответа. */
+  customFieldRefs: CustomFieldRef[];
 }
 
 /** Черновик из карточки: пустая строка — «не задано» для текстовых/датных. */
@@ -42,6 +56,8 @@ export function draftOf(card: UserCard): ProfileDraft {
     hiredAt: card.hiredAt ?? '',
     departmentId: card.departmentId,
     positionId: card.positionId,
+    customFields: { ...card.customFields },
+    customFieldRefs: [...(card.customFieldRefs ?? [])],
   };
 }
 
@@ -86,6 +102,23 @@ function selfPatchOf(card: UserCard, draft: ProfileDraft): UpdateMyProfileDto {
   return patch;
 }
 
+/** Патч кастомных атрибутов: только изменённые ключи, очистка — `null`
+ *  (сервер удаляет ключ). Сравнение — каноническое (#632): деньги и массивы
+ *  сравниваются по значению, не по ссылке (C11). */
+function customFieldsPatchOf(
+  card: UserCard,
+  draft: ProfileDraft,
+): Record<string, CustomFieldValue | null> {
+  const patch: Record<string, CustomFieldValue | null> = {};
+  for (const [fieldId, value] of Object.entries(draft.customFields)) {
+    if (!sameCustomFieldValue(value, card.customFields[fieldId])) patch[fieldId] = value;
+  }
+  for (const fieldId of Object.keys(card.customFields)) {
+    if (draft.customFields[fieldId] === undefined) patch[fieldId] = null;
+  }
+  return patch;
+}
+
 /** Изменившиеся admin-поля карточки (`PATCH /directory/users/:id`). */
 function adminPatchOf(card: UserCard, draft: ProfileDraft, withSelf: boolean): UpdateUserDto {
   const patch: UpdateUserDto = {};
@@ -96,6 +129,8 @@ function adminPatchOf(card: UserCard, draft: ProfileDraft, withSelf: boolean): U
   if (hiredAt !== card.hiredAt) patch.hiredAt = hiredAt;
   if (draft.departmentId !== card.departmentId) patch.departmentId = draft.departmentId;
   if (draft.positionId !== card.positionId) patch.positionId = draft.positionId;
+  const customFields = customFieldsPatchOf(card, draft);
+  if (Object.keys(customFields).length > 0) patch.customFields = customFields;
   return patch;
 }
 

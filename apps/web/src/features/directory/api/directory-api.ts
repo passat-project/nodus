@@ -2,6 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CreateDepartmentDto,
   CreatePositionDto,
+  CustomFieldRef,
+  CustomFieldValue,
+  CustomFieldValues,
   Department,
   DepartmentNode,
   OrgUnitKind,
@@ -119,25 +122,65 @@ export function useUserCard(id: string) {
  *  Хук живёт в shared (#433): его использует и редактор маршрутов. */
 export { usePositions } from '../../../shared/api/positions.js';
 
+/** Переменные правки карточки: тело (`PATCH`) + подсказки имён ссылок для
+ *  оптимистичного кэша (#814): редактор значения отдаёт выбранную запись
+ *  сразу, не дожидаясь ответа сервера с `customFieldRefs`. */
+export interface UpdateUserVars {
+  body: UpdateUserDto;
+  customFieldRefs?: readonly CustomFieldRef[];
+}
+
+/** Частичный патч значений атрибутов: null удаляет ключ (сервер — так же). */
+function patchedValues(
+  current: CustomFieldValues | undefined,
+  patch: Record<string, CustomFieldValue | null>,
+): CustomFieldValues {
+  const next: CustomFieldValues = { ...(current ?? {}) };
+  for (const [fieldId, value] of Object.entries(patch)) {
+    if (value === null) delete next[fieldId];
+    else next[fieldId] = value;
+  }
+  return next;
+}
+
+/** Свежие ссылки поверх прежних (ключ `kind:id`): выбранное имя видно сразу. */
+function mergedRefs(
+  base: readonly CustomFieldRef[] | undefined,
+  extra: readonly CustomFieldRef[] | undefined,
+): CustomFieldRef[] {
+  const merged = new Map((base ?? []).map((ref) => [`${ref.kind}:${ref.id}`, ref]));
+  for (const ref of extra ?? []) merged.set(`${ref.kind}:${ref.id}`, ref);
+  return [...merged.values()];
+}
+
 /** Правка карточки сотрудника администратором (#441, #923): ФИО, контакты,
- *  HR-поля, подразделение/должность, роли. Руководитель не принимается — он
- *  производное поле сервера. Оптимистичный патч карточки (I4), откат при
- *  ошибке, инвалидация дерева и списков после ответа (имена/счётчики считает
- *  сервер). */
+ *  HR-поля, подразделение/должность, роли, кастомные атрибуты (#814).
+ *  Руководитель не принимается — он производное поле сервера. Оптимистичный
+ *  патч карточки (I4), откат при ошибке, инвалидация дерева и списков после
+ *  ответа (имена/счётчики считает сервер). */
 export function useUpdateUser(id: string, options?: { successMessage?: string }) {
   const queryClient = useQueryClient();
   const cardKey = directoryKeys.userCard(id);
   return useMutation({
-    mutationFn: (body: UpdateUserDto) =>
+    mutationFn: ({ body }: UpdateUserVars) =>
       api<UserCard>(`/directory/users/${id}`, { method: 'PATCH', body }),
-    onMutate: async (body) => {
+    onMutate: async ({ body, customFieldRefs }) => {
       await queryClient.cancelQueries({ queryKey: cardKey });
       const previous = queryClient.getQueryData<UserCard>(cardKey);
       if (previous) {
         // roleIds — не поле карточки: в оптимистичный кэш его не кладём.
-        const fields: Record<string, unknown> = { ...body };
+        // customFields — патч ключей, а не весь JSONB: мержим (null удаляет),
+        // иначе правка одного атрибута стирала бы остальные (Р15).
+        const fields: Partial<UpdateUserDto> = { ...body };
         delete fields.roleIds;
-        queryClient.setQueryData(cardKey, { ...previous, ...fields } as UserCard);
+        delete fields.customFields;
+        const next = { ...previous, ...fields } as UserCard;
+        if (body.customFields) {
+          next.customFields = patchedValues(previous.customFields, body.customFields);
+        }
+        const refs = mergedRefs(previous.customFieldRefs, customFieldRefs);
+        if (refs.length > 0) next.customFieldRefs = refs;
+        queryClient.setQueryData(cardKey, next);
       }
       return { previous };
     },

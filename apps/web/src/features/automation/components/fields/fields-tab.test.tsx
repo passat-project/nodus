@@ -33,6 +33,7 @@ function definition(id: string, extra: Partial<CustomFieldDefinition>): CustomFi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,
@@ -41,6 +42,8 @@ function definition(id: string, extra: Partial<CustomFieldDefinition>): CustomFi
     ...extra,
   };
 }
+
+const EMPLOYEE_FIELD = 'c0000000-0000-4000-8000-0000000000d4';
 
 /** Реестр: атрибут задач/писем, глобальная переменная, атрибут вида папок. */
 const definitions: CustomFieldDefinition[] = [
@@ -60,6 +63,7 @@ const definitions: CustomFieldDefinition[] = [
 
 const state = vi.hoisted(() => ({
   search: {} as { module?: string; field?: string },
+  definitions: [] as import('@nodus/contracts').CustomFieldDefinition[],
   processTypes: [
     { id: '20000000-0000-4000-8000-000000000901', name: 'Стандартный', category: 'task' },
     { id: '20000000-0000-4000-8000-000000000910', name: 'Входящее письмо', category: 'letter' },
@@ -82,7 +86,7 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => state.search,
 }));
 vi.mock('../../../../shared/custom-fields/queries.js', () => ({
-  useCustomFieldDefinitions: () => ({ data: definitions, isLoading: false }),
+  useCustomFieldDefinitions: () => ({ data: state.definitions, isLoading: false }),
 }));
 vi.mock('../../../../shared/custom-fields/use-can-manage-fields.js', () => ({
   useCanManageFields: () => state.canManage,
@@ -106,7 +110,7 @@ vi.mock('../../api/custom-fields-api.js', () => ({
   useCustomFieldUsage: (ids: readonly string[]) =>
     ids.map(() => ({
       data: {
-        values: { task: 0, letter: 0, counterparty: 0, project: 0, node: 0 },
+        values: { task: 0, letter: 0, counterparty: 0, project: 0, node: 0, employee: 0 },
         forms: [],
         workflows: [],
         bindings: { processTypes: [], projectTypes: [], nodeKinds: [] },
@@ -157,6 +161,7 @@ beforeEach(() => {
   });
   state.search = {};
   state.canManage = true;
+  state.definitions = definitions;
   spies.createField.mockResolvedValue({ id: 'c0000000-0000-4000-8000-0000000000ff' });
   spies.remove.mockImplementation((_ids: string[], opts?: { onSuccess?: (n: number) => void }) =>
     opts?.onSuccess?.(_ids.length),
@@ -298,5 +303,31 @@ describe('вкладка «Атрибуты»: окно атрибута из р
 
     fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
     await waitFor(() => expect(spies.navigate).toHaveBeenCalled());
+  });
+});
+
+describe('вкладка «Атрибуты»: сотрудники (#814)', () => {
+  it('фильтр «Сотрудники» показывает только атрибуты сотрудника со сводкой', () => {
+    state.definitions = [
+      ...definitions,
+      definition(EMPLOYEE_FIELD, {
+        name: 'Юридическая должность',
+        isEmployee: true,
+        sortOrder: 3,
+      }),
+    ];
+    state.search = { module: 'employee' };
+    renderTab();
+    expect(screen.getByText('Юридическая должность')).toBeTruthy();
+    expect(screen.queryByText('№ накладной')).toBeNull();
+    expect(screen.getAllByText(ui.customFields.moduleNames.employee).length).toBeGreaterThan(0);
+  });
+
+  it('в фильтре модулей есть пункт «Сотрудники»', async () => {
+    renderTab();
+    const trigger = screen.getByText(/Модуль/).closest('button');
+    expect(trigger).not.toBeNull();
+    fireEvent.pointerDown(trigger!, { button: 0, pointerType: 'mouse' });
+    expect(await screen.findByText(ui.customFields.modules.employee)).toBeTruthy();
   });
 });

@@ -30,6 +30,7 @@ function definition(id: string, name: string, type: CustomFieldDefinition['type'
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,
