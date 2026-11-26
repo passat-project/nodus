@@ -237,7 +237,7 @@ export function FormulaAggregateDialog({
                   </SelectTrigger>
                   <SelectContent position="popper">
                     {definitions
-                      .filter((definition) => !definition.isCompany)
+                      .filter((definition) => !definition.isCompany && !definition.isEmployee)
                       .map((definition) => (
                         <SelectItem key={definition.id} value={String(definition.number)}>
                           {definition.name}

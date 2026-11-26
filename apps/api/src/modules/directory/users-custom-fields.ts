@@ -19,6 +19,16 @@ export async function cardWithRefs(
   actor: ProjectActor,
 ): Promise<UserCard> {
   if (Object.keys(card.customFields).length === 0) return card;
-  const refs = await registry.refs(card.customFields, actor);
-  return refs.length > 0 ? { ...card, customFieldRefs: refs } : card;
+  // Осиротевшие ключи (определение удалено, а уборка-событие потерялось) не
+  // отдаём наружу: карточка показывает имена только действующих определений,
+  // сырой JSONB удалённого атрибута — не данные API (#814, security-аудит).
+  const definitions = await registry.definitions({ target: { kind: 'employee' } });
+  const known = new Set(definitions.map((definition) => definition.id));
+  const customFields = Object.fromEntries(
+    Object.entries(card.customFields).filter(([fieldId]) => known.has(fieldId)),
+  );
+  const visible: UserCard = { ...card, customFields };
+  if (Object.keys(customFields).length === 0) return visible;
+  const refs = await registry.refs(customFields, actor);
+  return refs.length > 0 ? { ...visible, customFieldRefs: refs } : visible;
 }

@@ -106,7 +106,11 @@ export function formulaSourceGroups({
   typeDefault?: boolean;
 }): SourceGroup[] {
   const hostKind: FormulaHostKind = host.kind;
-  const normal = allDefinitions.filter((definition) => !definition.isCompany);
+  // Атрибуты записей — всё, кроме глобальных переменных и атрибутов
+  // сотрудников (#814): значения employee у задачи/письма/проекта не живут.
+  const normal = allDefinitions.filter(
+    (definition) => !definition.isCompany && !definition.isEmployee,
+  );
   const company = allDefinitions.filter((definition) => definition.isCompany);
   const projectDefinitions = normal.filter(
     (definition) => definition.bindings.projectTypeIds.length > 0,

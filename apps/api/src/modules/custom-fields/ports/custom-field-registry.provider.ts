@@ -213,6 +213,11 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     removedFieldIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void> {
+    // Инвариант держится на одном слое (#814): employee — не место, и даже
+    // если новый вызывающий обойдёт типовую проверку, привязка не появится.
+    if ((target as { kind: string }).kind === 'employee') {
+      throw new Error('employee has no place bindings');
+    }
     if (target.kind === 'process_type') {
       throw new Error('process_type has no form slots');
     }

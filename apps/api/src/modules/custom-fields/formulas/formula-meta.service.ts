@@ -42,7 +42,9 @@ export class FormulaMetaService {
   }
 
   private async load(tx?: TransactionClient): Promise<FormulaRegistrySnapshot> {
-    const rows = await this.repo.list(tx);
+    // Атрибуты сотрудников в формулах не участвуют (#814): их значения живут
+    // не у записей, а в карточках; ссылка на их номер — неизвестное поле.
+    const rows = (await this.repo.list(tx)).filter((row) => !row.isEmployee);
     const byNumber = new Map<number, FieldDefinitionRow>();
     const byId = new Map<string, FieldDefinitionRow>();
     const bindingFormulas = new Map<string, { definitionId: string; ast: FormulaNode }[]>();

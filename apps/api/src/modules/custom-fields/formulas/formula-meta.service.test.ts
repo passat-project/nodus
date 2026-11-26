@@ -61,3 +61,18 @@ describe('metaOf: мета тайпинга (#632, Р2)', () => {
     expect(meta.byNumber.get(2)?.dictionaryId).toBe('dict-1');
   });
 });
+
+describe('FormulaMetaService: атрибуты сотрудников вне формул (#814)', () => {
+  it('employee-определение не попадает в снимок и мету', async () => {
+    const employee = {
+      ...ROW_A,
+      id: '35560000-0000-4000-8000-00000000008e',
+      number: 9,
+      isEmployee: true,
+    };
+    const snapshot = await service([ROW_A, employee]).snapshot();
+    expect(snapshot.byNumber.has(9)).toBe(false);
+    expect(snapshot.byId.has(employee.id)).toBe(false);
+    expect(metaOf([employee] as never)).not.toHaveProperty(String(employee.number));
+  });
+});

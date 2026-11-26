@@ -19,7 +19,7 @@ let seq = 0;
 function def(
   id: string,
   name: string,
-  extra: Partial<Pick<CustomFieldDefinition, 'type' | 'isCompany'>> & {
+  extra: Partial<Pick<CustomFieldDefinition, 'type' | 'isCompany' | 'isEmployee'>> & {
     processTypeIds?: string[];
     projectTypeIds?: string[];
     nodeKindIds?: string[];
@@ -38,7 +38,7 @@ function def(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: extra.isCompany ?? false,
-    isEmployee: false,
+    isEmployee: extra.isEmployee ?? false,
     companyValue: null,
     bindings: {
       processTypeIds: extra.processTypeIds ?? [],

@@ -166,6 +166,7 @@ export function CounterPanel({
           (entry) =>
             entry.id !== definition?.id &&
             !entry.isCompany &&
+            !entry.isEmployee &&
             (NUMBER_CONTAINER_FIELD_TYPES as readonly string[]).includes(entry.type) &&
             chosen.every((id) => idsOf(entry.bindings).includes(id)),
         )
@@ -179,6 +180,7 @@ export function CounterPanel({
         (entry) =>
           insertable(entry, definition?.id) &&
           !entry.isCompany &&
+          !entry.isEmployee &&
           chosen.length > 0 &&
           chosen.every((id) => idsOf(entry.bindings).includes(id)),
       );

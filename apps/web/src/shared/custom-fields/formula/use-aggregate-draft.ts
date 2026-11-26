@@ -128,10 +128,13 @@ export function useAggregateDraft({
   const needsField = spec?.field === 'required';
   const needsFilter = spec?.filter === 'required';
   const folderDefinitions = definitions.filter(
-    (definition) => !definition.isCompany && definition.bindings.nodeKindIds.length > 0,
+    (definition) =>
+      !definition.isCompany && !definition.isEmployee && definition.bindings.nodeKindIds.length > 0,
   );
   const fieldDefinitions =
-    from === 'folder_chain' ? folderDefinitions : definitions.filter((d) => !d.isCompany);
+    from === 'folder_chain'
+      ? folderDefinitions
+      : definitions.filter((d) => !d.isCompany && !d.isEmployee);
   /** Папка по умолчанию: первый вид, даже если список пришёл после открытия. */
   const effectiveKindId = folderKindId || (kinds[0]?.id ?? '');
   const canApply =

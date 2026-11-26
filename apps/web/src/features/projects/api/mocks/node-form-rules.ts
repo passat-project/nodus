@@ -145,8 +145,12 @@ export function kindFormIssues(
   const issues: { fieldId: string; reason: 'unknown_field' | 'not_bindable' }[] = [];
   for (const slot of formSlots(form)) {
     const definition = byId.get(slot.fieldId);
-    if (!definition) issues.push({ fieldId: slot.fieldId, reason: 'unknown_field' });
-    else if (definition.isCompany) issues.push({ fieldId: slot.fieldId, reason: 'not_bindable' });
+    // Публичный реестр сервера employee не отдаёт — unknown_field (#814).
+    if (!definition || definition.isEmployee) {
+      issues.push({ fieldId: slot.fieldId, reason: 'unknown_field' });
+    } else if (definition.isCompany) {
+      issues.push({ fieldId: slot.fieldId, reason: 'not_bindable' });
+    }
   }
   return issues;
 }

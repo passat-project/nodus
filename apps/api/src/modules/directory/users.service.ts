@@ -39,7 +39,6 @@ import { buildDisplayName, toUserCard } from './user-dto.js';
 import { updateUserOf } from './users-update.js';
 import { removeMyAvatarOf, setMyAvatarOf, type AvatarDeps } from './users-avatars.js';
 import { assertRolesExist, updateMyProfileOf } from './users-profile.js';
-import type { UserTransferDeps } from './users-transfer.js';
 import { activateUserOf, deactivateUserOf, lifecycleDepsOf } from './users-lifecycle.js';
 import {
   listUsersOf,
@@ -78,7 +77,6 @@ export class UsersService {
   private readonly avatarUrlOf = (fileId: string | null): string | null =>
     signAvatarUrl(this.signedUrls, fileId);
 
-  /** Зависимости транзакционного ядра перевода (#946). */
   /** Зависимости конвейера аватара (#186): вынесено в users-avatars.ts. */
   private avatarDeps(): AvatarDeps {
     return {
@@ -87,16 +85,6 @@ export class UsersService {
       eventBus: this.eventBus,
       avatars: this.avatars,
       avatarUrlOf: this.avatarUrlOf,
-    };
-  }
-
-  private transferDeps(): UserTransferDeps {
-    return {
-      users: this.users,
-      departments: this.departments,
-      managers: this.managers,
-      guard: this.guard,
-      eventBus: this.eventBus,
     };
   }
 

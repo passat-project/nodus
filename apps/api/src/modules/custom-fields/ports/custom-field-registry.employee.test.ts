@@ -77,7 +77,7 @@ describe('CustomFieldRegistry: атрибуты сотрудников (#814)', 
     expect(employeeOnly.map((entry) => entry.id)).toEqual(['f-employee']);
   });
 
-  it('prepareUpdate/refs видят employee через приватный реестр', async () => {
+  it('prepareUpdate видит employee через приватный реестр', async () => {
     const { registry } = makeRegistry([employee]);
     const { next, changes } = await registry.prepareUpdate({
       current: {},
@@ -87,6 +87,13 @@ describe('CustomFieldRegistry: атрибуты сотрудников (#814)', 
     });
     expect(next).toEqual({ 'f-employee': 'Юрист' });
     expect(changes).toEqual([{ fieldId: 'f-employee', from: null, to: 'Юрист' }]);
+  });
+
+  it('syncPlaceBindings employee — программная ошибка, привязка не пишется', async () => {
+    const { registry } = makeRegistry([employee]);
+    await expect(registry.syncPlaceBindings({ kind: 'employee' } as never, [], [])).rejects.toThrow(
+      'employee has no place bindings',
+    );
   });
 
   it('без места employee-атрибут писать нельзя — not_in_type, не unknown', async () => {
