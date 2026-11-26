@@ -43,6 +43,7 @@ import { CounterRuleService } from './counter-rule.service.js';
 import {
   assertBindingsUsable,
   assertDictionaryManage,
+  assertEmployeeShape,
   createBindings,
   assertDefaultUsable,
   assertSettingsUsable,
@@ -99,6 +100,8 @@ export class DefinitionsService {
     // #604: список на существующем справочнике — это управление справочником.
     // Проверка ДО существования словаря: 403, а не 404/422-оракул (I8).
     assertDictionaryManage(permissions, null, dto.type, dto.settings);
+    // Атрибут сотрудника (#814): без привязок и механик записей.
+    assertEmployeeShape(dto.isEmployee, dto);
     await assertSettingsUsable(
       this.dictionaries,
       dto.type,
@@ -148,6 +151,7 @@ export class DefinitionsService {
         defaultValue: (dto.defaultValue ?? null) as FieldDefinitionWriteData['defaultValue'],
         reportIndexed: dto.reportIndexed,
         isCompany: dto.isCompany,
+        isEmployee: dto.isEmployee === true,
         sortOrder,
         createdById: actorId,
       };

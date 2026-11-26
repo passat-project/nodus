@@ -20,6 +20,7 @@ const row = (overrides: Partial<FieldDefinitionRow> = {}): FieldDefinitionRow =>
   defaultValue: null,
   reportIndexed: false,
   isCompany: false,
+  isEmployee: false,
   sortOrder: 0,
   createdAt: new Date('2026-11-06T00:00:00.000Z'),
   updatedAt: new Date('2026-11-06T00:00:00.000Z'),
@@ -90,7 +91,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
   it('агрегат: значения по видам, формы, маршруты, имена привязок, глобальное значение', async () => {
     const { service } = makeService();
     expect(await service.usage(row())).toEqual({
-      values: { task: 3, letter: 7, counterparty: 2, project: 5, node: 5 },
+      values: { task: 3, letter: 7, counterparty: 2, project: 5, node: 5, employee: 0 },
       forms: [
         { kind: 'task', name: 'Стандартный', draft: true },
         { kind: 'project_type', name: 'Тендер', draft: false },

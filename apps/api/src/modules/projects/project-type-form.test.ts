@@ -26,6 +26,7 @@ function definition(id: string, isCompany = false): CustomFieldDefinition {
     defaultRefs: [],
     reportIndexed: false,
     isCompany,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,

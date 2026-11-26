@@ -95,7 +95,7 @@ export class UsersController {
     @Body({ schema: updateMyProfileSchema, pipes: [new ZodValidationPipe(updateMyProfileSchema)] })
     dto: UpdateMyProfileDto,
   ): Promise<UserCard> {
-    return this.usersService.updateMyProfile(user.id, dto);
+    return this.usersService.updateMyProfile(user.id, dto, user);
   }
 
   @Post('me/avatar')
@@ -145,8 +145,8 @@ export class UsersController {
   })
   @ApiOkResponse({ standardSchema: userCardSchema })
   @ApiErrors(401, 403, 404)
-  getCard(@Param('id') id: string): Promise<UserCard> {
-    return this.usersService.getUserCard(id);
+  getCard(@Param('id') id: string, @GetUser() actor: AuthUser): Promise<UserCard> {
+    return this.usersService.getUserCard(id, actor);
   }
 
   @Post()

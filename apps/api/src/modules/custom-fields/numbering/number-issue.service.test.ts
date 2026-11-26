@@ -256,6 +256,7 @@ describe('NumberIssueService (#630)', () => {
         name: `Компания ${number}`,
         settings: type === 'enum' ? { dictionaryId: 'dictionary-1' } : {},
         isCompany: true,
+        isEmployee: false,
         companyValue: { value },
         bindings: [],
       });

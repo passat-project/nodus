@@ -6,6 +6,10 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import {
+  EMPLOYEE_FIELD_VALUES_READER,
+  type EmployeeFieldValuesReader,
+} from '../../directory/ports/employee-field-values.port.js';
 import { DefinitionMapper } from './definition.mapper.js';
 import { requireDefinition } from './definition-guards.js';
 import { DefinitionsUsageService } from './definitions-usage.service.js';
@@ -23,6 +27,8 @@ export class DefinitionsQueryService {
     private readonly mapper: DefinitionMapper,
     private readonly usageReader: DefinitionsUsageService,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+    @Inject(EMPLOYEE_FIELD_VALUES_READER)
+    private readonly employeeValues: EmployeeFieldValuesReader,
   ) {}
 
   /** Реестр портала; `module` — фильтр по привязкам/категории (Р11). */
@@ -35,6 +41,13 @@ export class DefinitionsQueryService {
     if (module === 'company') {
       return this.mapper.toDtos(
         rows.filter((row) => row.isCompany),
+        undefined,
+        actor,
+      );
+    }
+    if (module === 'employee') {
+      return this.mapper.toDtos(
+        rows.filter((row) => row.isEmployee),
         undefined,
         actor,
       );
@@ -69,6 +82,13 @@ export class DefinitionsQueryService {
 
   /** Где используется: агрегат последствий для окна удаления (Р8). */
   async usage(id: string): Promise<CustomFieldUsage> {
-    return this.usageReader.usage(await requireDefinition(this.definitions, id));
+    const definition = await requireDefinition(this.definitions, id);
+    const usage = await this.usageReader.usage(definition);
+    // Значения атрибутов сотрудников считает владелец таблицы users через
+    // порт (I3): окно удаления показывает «Сотрудники: N» (#814).
+    if (definition.isEmployee) {
+      usage.values.employee = await this.employeeValues.countValues(definition.id);
+    }
+    return usage;
   }
 }

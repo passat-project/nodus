@@ -16,6 +16,7 @@ const definitionSelect = {
   defaultValue: true,
   reportIndexed: true,
   isCompany: true,
+  isEmployee: true,
   sortOrder: true,
   createdAt: true,
   updatedAt: true,
@@ -36,6 +37,9 @@ export interface FieldDefinitionWriteData {
   defaultValue: Prisma.InputJsonValue | null;
   reportIndexed: boolean;
   isCompany: boolean;
+  /** Атрибут сотрудника (#814): required — create обязан записать флаг
+   *  (optional дал бы молчаливую потерю вида, C23). */
+  isEmployee: boolean;
   sortOrder: number;
   createdById: string | null;
 }
@@ -113,7 +117,9 @@ export class DefinitionsRepository {
 
   async update(
     id: string,
-    data: Partial<Omit<FieldDefinitionWriteData, 'number' | 'isCompany' | 'createdById'>>,
+    data: Partial<
+      Omit<FieldDefinitionWriteData, 'number' | 'isCompany' | 'isEmployee' | 'createdById'>
+    >,
     tx: TransactionClient,
   ): Promise<FieldDefinitionRow> {
     // `default_value` nullable: Prisma различает «не менять» (undefined) и

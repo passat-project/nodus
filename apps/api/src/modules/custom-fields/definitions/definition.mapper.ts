@@ -28,6 +28,8 @@ export interface FieldDefinitionRow {
   defaultValue: unknown;
   reportIndexed: boolean;
   isCompany: boolean;
+  /** Атрибут сотрудника (#814): значения в `users.custom_fields`. */
+  isEmployee: boolean;
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
@@ -157,6 +159,7 @@ export class DefinitionMapper {
       defaultValue: (row.defaultValue ?? null) as CustomFieldDefinition['defaultValue'],
       reportIndexed: row.reportIndexed,
       isCompany: row.isCompany,
+      isEmployee: row.isEmployee,
       companyValue: (row.companyValue?.value ?? null) as CustomFieldDefinition['companyValue'],
       // Привязки по видам целей; порядок детерминирован — id по возрастанию.
       bindings: bindingsOf(row),

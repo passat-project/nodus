@@ -6,6 +6,7 @@ import {
   SystemRole,
   type AuthUser,
   type CreateUserDto,
+  type CustomFieldValues,
   type ListUsersQuery,
   type MyOrganization,
   type Paginated,
@@ -15,6 +16,7 @@ import {
   type UserListItem,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { PasswordService } from '../../core/crypto/password.service.js';
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
@@ -26,6 +28,10 @@ import {
   type OrgStructureReader,
 } from '../../core/ports/org-structure.port.js';
 import { avatarUrlOf as signAvatarUrl } from './avatar-url.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../custom-fields/ports/custom-field-registry.port.js';
 import { DepartmentsRepository } from './departments.repository.js';
 import { ManagerDerivationService } from './manager-derivation.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
@@ -33,6 +39,7 @@ import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { RolesRepository } from './roles.repository.js';
 import { UsersRepository } from './users.repository.js';
 import { buildDisplayName, toUserCard } from './user-dto.js';
+import { cardWithRefs } from './users-custom-fields.js';
 import { assertRolesExist, updateMyProfileOf } from './users-profile.js';
 import { emitAccessChanged } from './users-deactivation.js';
 import { transferUserToDepartment, type UserTransferDeps } from './users-transfer.js';
@@ -71,6 +78,7 @@ export class UsersService {
     private readonly managers: ManagerDerivationService,
     @Inject(AVATAR_PROCESSOR) private readonly avatars: AvatarProcessor,
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
+    @Inject(CUSTOM_FIELD_REGISTRY) private readonly fields: CustomFieldRegistry,
   ) {}
 
   /** Аватар — файл-дериват (#186): подписная ссылка отдачи; null — инициалы.
@@ -85,6 +93,7 @@ export class UsersService {
       org: this.org,
       departments: this.departments,
       avatarUrlOf: this.avatarUrlOf,
+      registry: this.fields,
     };
   }
 
@@ -121,8 +130,8 @@ export class UsersService {
     return myOrganizationOf(userId, this.orgDeps());
   }
 
-  async getUserCard(id: string): Promise<UserCard> {
-    return userCardOf(id, this.orgDeps());
+  async getUserCard(id: string, actor: AuthUser): Promise<UserCard> {
+    return userCardOf(id, this.orgDeps(), actor);
   }
 
   async createUser(dto: CreateUserDto, actor: AuthUser): Promise<UserCard> {
@@ -204,7 +213,9 @@ export class UsersService {
     // откатывала бы имя, изменённое параллельной транзакцией (#923).
     const namesProvided =
       dto.lastName !== undefined || dto.firstName !== undefined || dto.middleName !== undefined;
-    const { roleIds, departmentId, ...fields } = dto;
+    // #814: customFields — не колонка «как есть», а патч значений под
+    // валидацией реестра; в сырой `users.update` он не попадает (C18).
+    const { roleIds, departmentId, customFields, ...fields } = dto;
 
     return this.tx.run(async (tx) => {
       // #946: перевод карточкой сериализуется advisory-локом дерева с
@@ -247,6 +258,28 @@ export class UsersService {
           }
         }
       }
+      // Кастомные атрибуты (#814): read-modify-write JSONB — только под локом
+      // строки сотрудника, иначе два параллельных PATCH теряли ключи (C2), а
+      // PATCH против удаления определения оставлял осиротевший ключ (C1).
+      // Порядок локов: tree → department → positions → adminRole → registry
+      // (431,0) → user — встречного порядка нет (definitions.service.remove
+      // держит реестр, строки users не берёт).
+      let nextCustomFields: CustomFieldValues | undefined;
+      if (customFields !== undefined) {
+        await this.fields.lockRegistry(tx);
+        await this.users.lockForUpdate(id, tx);
+        const fresh = (await this.users.findCardById(id, tx))!;
+        const prepared = await this.fields.prepareUpdate(
+          {
+            current: (fresh.customFields ?? {}) as CustomFieldValues,
+            patch: customFields,
+            actor,
+            target: { kind: 'employee' },
+          },
+          tx,
+        );
+        nextCustomFields = prepared.next;
+      }
       // #923/#946: один сотрудник — одно место в управленческой структуре.
       // Перевод — общее транзакционное ядро (снятие роли старого узла, запись
       // подразделения, пересчёт руководителя, bind, отзыв токенов); событие
@@ -272,6 +305,9 @@ export class UsersService {
         id,
         {
           ...fields,
+          ...(nextCustomFields !== undefined
+            ? { customFields: nextCustomFields as Prisma.InputJsonValue }
+            : {}),
           ...(namesProvided ? { displayName: buildDisplayName(names) } : {}),
         },
         tx,
@@ -303,7 +339,11 @@ export class UsersService {
         { userId: id, changedFields: Object.keys(dto) },
         { actorId: actor.id, aggregateType: 'user', aggregateId: id },
       );
-      return toUserCard((await this.users.findCardById(id, tx))!, this.avatarUrlOf);
+      return cardWithRefs(
+        toUserCard((await this.users.findCardById(id, tx))!, this.avatarUrlOf),
+        this.fields,
+        actor,
+      );
     });
   }
 
@@ -322,12 +362,17 @@ export class UsersService {
   /** Саморедактирование (#923): ФИО и личные/контактные поля по строгому
    *  allowlist (`updateMyProfileSchema`); структура, email, HR-данные, роли и
    *  статус сюда не попадают — сервер отвечает 400 на попытку их прислать. */
-  async updateMyProfile(userId: string, dto: UpdateMyProfileDto): Promise<UserCard> {
-    return updateMyProfileOf(userId, dto, {
+  async updateMyProfile(
+    userId: string,
+    dto: UpdateMyProfileDto,
+    actor: AuthUser,
+  ): Promise<UserCard> {
+    return updateMyProfileOf(userId, dto, actor, {
       users: this.users,
       tx: this.tx,
       eventBus: this.eventBus,
       avatarUrlOf: this.avatarUrlOf,
+      registry: this.fields,
     });
   }
 

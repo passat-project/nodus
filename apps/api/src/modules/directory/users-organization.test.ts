@@ -98,6 +98,7 @@ function makeDeps(overrides: Partial<Record<string, unknown>> = {}) {
     org: org as never,
     departments: departments as never,
     avatarUrlOf: () => null,
+    registry: { refs: vi.fn(async () => []) } as never,
   };
   return { deps, users, org, departments };
 }
@@ -168,9 +169,10 @@ describe('myOrganizationOf: «Кто я» (#919)', () => {
 describe('userCardOf: карточка сотрудника', () => {
   it('отдаёт карточку; отсутствующий — 404', async () => {
     const { deps, users } = makeDeps();
-    await expect(userCardOf(USER_ID, deps)).resolves.toMatchObject({ id: USER_ID });
+    const actor = { id: USER_ID, permissions: [] };
+    await expect(userCardOf(USER_ID, deps, actor)).resolves.toMatchObject({ id: USER_ID });
     users.findCardById.mockResolvedValueOnce(null);
-    await expect(userCardOf(USER_ID, deps)).rejects.toMatchObject({
+    await expect(userCardOf(USER_ID, deps, actor)).rejects.toMatchObject({
       code: expect.stringContaining('NOT_FOUND'),
     });
   });

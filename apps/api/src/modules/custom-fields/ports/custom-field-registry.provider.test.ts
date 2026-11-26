@@ -26,6 +26,7 @@ const definition = (
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,
@@ -314,6 +315,46 @@ describe('invalidValues (#431, Р2)', () => {
     expect(error.code).toBe(ErrorCode.CUSTOM_FIELD_VALUE_INVALID);
     expect(error.details).toEqual({
       issues: [{ fieldId: 'f-a', reason: 'unknown', message: 'Unknown' }],
+    });
+  });
+});
+
+describe('CustomFieldRegistry: атрибуты сотрудников (#814)', () => {
+  const employee = definition({ id: 'f-employee', type: 'text', isEmployee: true });
+
+  it('публичный definitions без места employee не отдаёт; с местом employee — только его', async () => {
+    const { registry } = makeRegistry([
+      employee,
+      definition({ id: 'f-task', type: 'text' }),
+      definition({ id: 'f-company', type: 'text', isCompany: true }),
+    ]);
+    const plain = await registry.definitions();
+    expect(plain.map((entry) => entry.id)).not.toContain('f-employee');
+    expect(plain.map((entry) => entry.id)).toEqual(['f-task', 'f-company']);
+
+    const employeeOnly = await registry.definitions({ target: { kind: 'employee' } });
+    expect(employeeOnly.map((entry) => entry.id)).toEqual(['f-employee']);
+  });
+
+  it('prepareUpdate/refs видят employee через приватный реестр', async () => {
+    const { registry } = makeRegistry([employee]);
+    const { next, changes } = await registry.prepareUpdate({
+      current: {},
+      patch: { 'f-employee': 'Юрист' },
+      actor: ACTOR,
+      target: { kind: 'employee' },
+    });
+    expect(next).toEqual({ 'f-employee': 'Юрист' });
+    expect(changes).toEqual([{ fieldId: 'f-employee', from: null, to: 'Юрист' }]);
+  });
+
+  it('без места employee-атрибут писать нельзя — not_in_type, не unknown', async () => {
+    const { registry } = makeRegistry([employee]);
+    await expect(
+      registry.prepareUpdate({ current: {}, patch: { 'f-employee': 'Юрист' }, actor: ACTOR }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.CUSTOM_FIELD_VALUE_INVALID,
+      details: { issues: [expect.objectContaining({ reason: 'not_in_type' })] },
     });
   });
 });

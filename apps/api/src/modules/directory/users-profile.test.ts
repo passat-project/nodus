@@ -41,7 +41,14 @@ describe('updateMyProfileOf: displayName (#923)', () => {
   const users = { findCardById: vi.fn(), update: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
-  const deps = { users, tx, eventBus, avatarUrlOf: () => null };
+  const deps = {
+    users,
+    tx,
+    eventBus,
+    avatarUrlOf: () => null,
+    registry: { refs: vi.fn(async () => []) },
+  };
+  const actor = { id: 'user-1', permissions: [] };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -49,7 +56,7 @@ describe('updateMyProfileOf: displayName (#923)', () => {
   });
 
   it('правка контактов не перезаписывает displayName', async () => {
-    await updateMyProfileOf('user-1', { mobilePhone: '+375291234567' }, deps as never);
+    await updateMyProfileOf('user-1', { mobilePhone: '+375291234567' }, actor, deps as never);
 
     expect(users.update).toHaveBeenCalledWith(
       'user-1',
@@ -59,7 +66,7 @@ describe('updateMyProfileOf: displayName (#923)', () => {
   });
 
   it('смена имени пересчитывает displayName из ФИО', async () => {
-    await updateMyProfileOf('user-1', { firstName: 'Иван' }, deps as never);
+    await updateMyProfileOf('user-1', { firstName: 'Иван' }, actor, deps as never);
 
     expect(users.update).toHaveBeenCalledWith(
       'user-1',
@@ -69,7 +76,7 @@ describe('updateMyProfileOf: displayName (#923)', () => {
   });
 
   it('событие профиля — в той же транзакции', async () => {
-    await updateMyProfileOf('user-1', { city: 'Минск' }, deps as never);
+    await updateMyProfileOf('user-1', { city: 'Минск' }, actor, deps as never);
 
     expect(eventBus.emit).toHaveBeenCalledWith(
       'tx-handle',

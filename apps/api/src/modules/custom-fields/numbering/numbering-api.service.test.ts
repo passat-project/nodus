@@ -31,6 +31,7 @@ const definition = (overrides: Record<string, unknown> = {}): FieldDefinitionRow
     numberSeriesId: SERIES,
     bindings: [{ targetKind: 'process_type', targetId: TYPE }],
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     ...overrides,
   }) as unknown as FieldDefinitionRow;

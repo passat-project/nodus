@@ -157,6 +157,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         type: 'number',
         name: `Мобилизация ${cf.fx.runId}`,
         isCompany: true,
+        isEmployee: false,
       });
       const put = (value: number) =>
         cf.fx.api(cf.admin, 'PUT', `/custom-fields/definitions/${global.id}/company-value`, {

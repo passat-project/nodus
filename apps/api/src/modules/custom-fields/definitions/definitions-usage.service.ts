@@ -101,6 +101,9 @@ export class DefinitionsUsageService {
         counterparty: counterpartyCount,
         project: projectCount,
         node: nodeCount,
+        // Атрибуты сотрудников (#814): считает владелец users через порт —
+        // DefinitionsQueryService заполняет счётчик (здесь таблицы нет, I3).
+        employee: 0,
       },
       forms: [...processForms, ...projectForms],
       workflows,

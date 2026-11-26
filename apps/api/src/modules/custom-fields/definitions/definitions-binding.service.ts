@@ -154,6 +154,15 @@ function assertNotCompany(
   kind: BindingTargetKind,
   targetId: string,
 ): void {
+  // Атрибут сотрудника (#814): привязок нет — точечный API тоже отказывает
+  // (иначе атрибут молча начал бы жить в задачах/проектах).
+  if (definition.isEmployee) {
+    throw new DomainException(
+      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      'Employee attribute cannot have bindings',
+      { reason: 'employee', targetKind: kind, targetId },
+    );
+  }
   if (definition.isCompany) {
     throw new DomainException(
       ErrorCode.CUSTOM_FIELD_BINDING_INVALID,

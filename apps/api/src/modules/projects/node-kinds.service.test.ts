@@ -36,6 +36,7 @@ const definition = (overrides: Partial<CustomFieldDefinition>): CustomFieldDefin
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    isEmployee: false,
     companyValue: null,
     bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
     sortOrder: 0,

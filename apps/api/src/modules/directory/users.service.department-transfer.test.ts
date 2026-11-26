@@ -110,6 +110,7 @@ describe('UsersService.updateUser: перевод главы/зама (#923)', (
       managers as never,
       { process: vi.fn() } as never,
       { subordinateIds: vi.fn(), managerChainOf: vi.fn() } as never,
+      { refs: vi.fn(), lockRegistry: vi.fn(), prepareUpdate: vi.fn() } as never,
     );
   });
 

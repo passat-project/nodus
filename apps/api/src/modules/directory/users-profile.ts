@@ -8,8 +8,11 @@ import {
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import type { TransactionRunner } from '../../core/database/transaction-runner.js';
+import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import type { ProjectActor } from '../projects/ports/project-reader.port.js';
 import type { RolesRepository } from './roles.repository.js';
 import { buildDisplayName, toUserCard } from './user-dto.js';
+import { cardWithRefs } from './users-custom-fields.js';
 import type { UsersRepository } from './users.repository.js';
 
 /**
@@ -23,6 +26,8 @@ export interface ProfileDeps {
   tx: TransactionRunner;
   eventBus: EventBus;
   avatarUrlOf: (fileId: string | null) => string | null;
+  /** Реестр атрибутов (#814): имена ссылок значений в ответе PATCH /me. */
+  registry: CustomFieldRegistry;
 }
 
 /** Правка своего профиля (#923): только разрешённые поля по strict-allowlist,
@@ -30,6 +35,7 @@ export interface ProfileDeps {
 export async function updateMyProfileOf(
   userId: string,
   dto: UpdateMyProfileDto,
+  actor: ProjectActor,
   deps: ProfileDeps,
 ): Promise<UserCard> {
   const before = await deps.users.findCardById(userId);
@@ -59,7 +65,11 @@ export async function updateMyProfileOf(
       { userId, changedFields: Object.keys(dto) },
       { actorId: userId, aggregateType: 'user', aggregateId: userId },
     );
-    return toUserCard((await deps.users.findCardById(userId, tx))!, deps.avatarUrlOf);
+    return cardWithRefs(
+      toUserCard((await deps.users.findCardById(userId, tx))!, deps.avatarUrlOf),
+      deps.registry,
+      actor,
+    );
   });
 }
 

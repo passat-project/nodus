@@ -8,8 +8,11 @@ import type {
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { OrgStructureReader } from '../../core/ports/org-structure.port.js';
+import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import type { ProjectActor } from '../projects/ports/project-reader.port.js';
 import type { DepartmentsRepository } from './departments.repository.js';
 import { toListItem, toUserCard } from './user-dto.js';
+import { cardWithRefs } from './users-custom-fields.js';
 import type { UsersRepository } from './users.repository.js';
 
 /**
@@ -24,6 +27,8 @@ export interface OrganizationDeps {
   org: OrgStructureReader;
   departments: DepartmentsRepository;
   avatarUrlOf: (fileId: string | null) => string | null;
+  /** Реестр атрибутов (#814): имена ссылок значений карточки (I3 — порт). */
+  registry: CustomFieldRegistry;
 }
 
 /** Страница сотрудников с фильтрами: поиск, подразделение, статус. */
@@ -80,9 +85,14 @@ export async function myOrganizationOf(
   };
 }
 
-/** Карточка сотрудника; отсутствующий — 404 (как и остальные маршруты). */
-export async function userCardOf(id: string, deps: OrganizationDeps): Promise<UserCard> {
+/** Карточка сотрудника; отсутствующий — 404 (как и остальные маршруты).
+ *  Ссылки кастомных атрибутов гидрируются глазами зрителя (#814). */
+export async function userCardOf(
+  id: string,
+  deps: OrganizationDeps,
+  actor: ProjectActor,
+): Promise<UserCard> {
   const row = await deps.users.findCardById(id);
   if (!row) throw DomainException.notFound('User not found');
-  return toUserCard(row, deps.avatarUrlOf);
+  return cardWithRefs(toUserCard(row, deps.avatarUrlOf), deps.registry, actor);
 }

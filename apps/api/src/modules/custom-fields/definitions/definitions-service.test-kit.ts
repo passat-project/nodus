@@ -24,6 +24,7 @@ const row = (overrides: Partial<FieldDefinitionRow> = {}): FieldDefinitionRow =>
   defaultValue: null,
   reportIndexed: false,
   isCompany: false,
+  isEmployee: false,
   sortOrder: 0,
   createdAt: NOW,
   updatedAt: NOW,
@@ -97,6 +98,7 @@ function makeService() {
     mapper as never,
     usageReader as never,
     catalog as never,
+    { countValues: vi.fn(async () => 0) } as never,
   );
   const logger = { setContext: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const bindingFormulas = { applyWithinTx: vi.fn(async () => undefined) };

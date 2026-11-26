@@ -223,4 +223,40 @@ export class UsersRepository {
       select: { id: true, status: true },
     });
   }
+
+  /** Блокировка строки карточки на транзакцию (#814): read-modify-write JSONB
+   *  `custom_fields` без лока терял параллельные ключи. Порядок локов —
+   *  дерево/узел/должности/роль admin ДО строки, реестр (431,0) до неё же
+   *  (см. users.service.updateUser). */
+  async lockForUpdate(id: string, tx: TransactionClient): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
+  }
+
+  /** Сколько карточек имеют значение атрибута (#814): все статусы, включая
+   *  уволенных и приглашённых — удаление определения чистит и их. */
+  async countCustomFieldValues(fieldId: string): Promise<number> {
+    const rows = await this.prisma.$queryRaw<{ count: bigint }[]>`
+      SELECT count(*)::bigint AS count FROM users WHERE jsonb_exists(custom_fields, ${fieldId})
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Уборка значений удалённого атрибута (#814) пачками: `jsonb - key` для
+   *  строк, где ключ ещё есть; идемпотентно (повтор события дочищает).
+   *  Возвращает число очищенных карточек. `updated_at` не двигаем: уборка —
+   *  следствие удаления определения, а не правка карточки. */
+  async removeCustomFieldValues(fieldId: string, batch = 500): Promise<number> {
+    let removed = 0;
+    for (;;) {
+      const count = await this.prisma.$executeRaw`
+        UPDATE users
+        SET custom_fields = custom_fields - ${fieldId}
+        WHERE id IN (
+          SELECT id FROM users WHERE jsonb_exists(custom_fields, ${fieldId}) LIMIT ${batch}
+        )
+      `;
+      removed += count;
+      if (count < batch) return removed;
+    }
+  }
 }

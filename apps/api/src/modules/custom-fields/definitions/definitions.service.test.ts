@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CUSTOM_FIELD_LIMITS, ErrorCode, Permission } from '@nodus/contracts';
 
-import { makeService, ROW } from './definitions-service.test-kit.js';
+import { makeService, ROW, row } from './definitions-service.test-kit.js';
 
 /**
  * Сервис реестра портала (#631): уникальность имени (lower/trim через
@@ -26,6 +26,7 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
         sortOrder: 5,
         name: 'Новое',
         isCompany: false,
+        isEmployee: false,
         createdById: 'actor-1',
       }),
       expect.anything(),
@@ -110,6 +111,7 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
           type: 'text',
           name: 'Ставка НДС',
           isCompany: true,
+          isEmployee: false,
           bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] },
         } as never,
         'actor-1',
@@ -229,5 +231,92 @@ describe('DefinitionsService.update: формулы мест (Г-1 #632)', () =>
     const { service, bindingFormulas } = makeService();
     await service.update(ROW.id, { name: 'Новое имя' } as never, 'actor-1');
     expect(bindingFormulas.applyWithinTx).not.toHaveBeenCalled();
+  });
+});
+
+describe('DefinitionsService: атрибут сотрудника (#814)', () => {
+  const employee = {
+    type: 'text',
+    name: 'Юридическая должность',
+    reportIndexed: false,
+    isCompany: false,
+    isEmployee: true,
+  };
+
+  it('создание пишет флаг isEmployee и событие его несёт', async () => {
+    const { service, definitions, eventBus } = makeService();
+    await service.create(employee as never, 'actor-1');
+    expect(definitions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ isEmployee: true, isCompany: false }),
+      expect.anything(),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'custom_field.definition_changed',
+      expect.objectContaining({ fields: expect.arrayContaining(['isEmployee']) }),
+      expect.anything(),
+    );
+  });
+
+  it('счётчик, умолчание, отчёты и нумерация — 422 VALIDATION_FAILED с reason', async () => {
+    const cases = [
+      [{ ...employee, type: 'counter' }, 'employee_counter'],
+      [{ ...employee, defaultValue: { kind: 'static', value: 'Юрист' } }, 'employee_default'],
+      [{ ...employee, reportIndexed: true }, 'employee_reports'],
+      [{ ...employee, numbering: { containers: [] } }, 'employee_numbering'],
+    ] as const;
+    for (const [body, reason] of cases) {
+      const { service, definitions } = makeService();
+      await expect(service.create(body as never, 'actor-1')).rejects.toMatchObject({
+        code: ErrorCode.VALIDATION_FAILED,
+        details: { reason },
+        httpStatus: 422,
+      });
+      expect(definitions.create).not.toHaveBeenCalled();
+      vi.clearAllMocks();
+    }
+  });
+
+  it('непустые привязки, company и формулы привязок — 422 CUSTOM_FIELD_BINDING_INVALID', async () => {
+    const cases = [
+      { ...employee, isCompany: true },
+      {
+        ...employee,
+        bindings: {
+          processTypeIds: ['t-1'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+        },
+      },
+      { ...employee, bindingFormulas: { 't-1': { kind: 'literal', value: 1 } } },
+    ];
+    for (const body of cases) {
+      const { service, definitions } = makeService();
+      await expect(service.create(body as never, 'actor-1')).rejects.toMatchObject({
+        code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+        details: { reason: 'employee' },
+      });
+      expect(definitions.create).not.toHaveBeenCalled();
+      vi.clearAllMocks();
+    }
+  });
+
+  it('правка employee не принимает скрытые механики', async () => {
+    const { service, definitions } = makeService();
+    definitions.findById.mockResolvedValue(row({ isEmployee: true }));
+    await expect(
+      service.update(ROW.id, { reportIndexed: true } as never, 'actor-1'),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { reason: 'employee_reports' },
+      httpStatus: 422,
+    });
+    await expect(
+      service.update(
+        ROW.id,
+        { bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] } } as never,
+        'actor-1',
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID });
   });
 });

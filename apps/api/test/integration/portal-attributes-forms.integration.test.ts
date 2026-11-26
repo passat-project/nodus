@@ -163,6 +163,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         type: 'text',
         name: `Глобальная ${cf.fx.runId}`,
         isCompany: true,
+        isEmployee: false,
       });
       const created = await api('POST', '/projects/node-kinds', {
         body: { name: `Вид ${cf.fx.runId}`, icon: 'folder', color: 'blue' },
