@@ -192,15 +192,24 @@ export function EmployeeProfileTab({
         {/* Кастомные атрибуты (#814): группа внизу блока профиля, после
             системных полей и перед «Подчинёнными». Только показ: значения
             правятся администратором в окне «Редактировать профиль»; пустые
-            строки видны всем как «Не задано». */}
-        <CustomFieldsBlock
-          module="employee"
-          values={card.customFields}
-          refs={card.customFieldRefs ?? []}
-          canEdit={false}
-          title={ui.employees.customAttributes}
-          onChange={() => undefined}
-        />
+            строки видны всем как «Не задано». Заголовок — тот же
+            `ProfileSectionHeading`, что у «Информации» и «Подчинённых»: в
+            одной карточке не два языка заголовков. `@container` — чтобы
+            сетка группы переключала 1↔2 колонки по ширине ЗОНЫ, как поля. */}
+        <div className="@container">
+          <CustomFieldsBlock
+            module="employee"
+            values={card.customFields}
+            refs={card.customFieldRefs ?? []}
+            canEdit={false}
+            title={ui.employees.customAttributes}
+            className="mt-9"
+            heading={(count) => (
+              <ProfileSectionHeading label={ui.employees.customAttributes} count={count} />
+            )}
+            onChange={() => undefined}
+          />
+        </div>
         <div className="mt-9">
           <ProfileSectionHeading label={ui.employees.subordinates} count={subordinates.length} />
         </div>

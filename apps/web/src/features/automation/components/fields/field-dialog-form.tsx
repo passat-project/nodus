@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Users } from 'lucide-react';
 import type { CustomFieldDefinition } from '@nodus/contracts';
 import { EMPTY_CUSTOM_FIELD_BINDINGS, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
@@ -195,6 +196,16 @@ export function FieldDialogForm({
             }
           />
         </div>
+        {/* Атрибут сотрудника не имеет привязок — секция «Где используется»
+            у него не рендерится. Следствие вида живёт ВНУТРИ выбора вида
+            ступенью тона: иначе строка висела между секциями без хозяина
+            («потерянная» подсказка, #814). */}
+        {draft.isEmployee ? (
+          <div className="flex items-start gap-2 rounded-lg bg-secondary/50 px-2.5 py-2 text-xs text-muted-foreground">
+            <Users className="mt-px size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+            <span className="min-w-0">{ui.customFields.dialog.employeeAllCards}</span>
+          </div>
+        ) : null}
         {draft.isCompany
           ? preview &&
             (definition === null && isListFamily(draft.family) ? (
@@ -237,9 +248,7 @@ export function FieldDialogForm({
         />
       ) : null}
 
-      {draft.isEmployee ? (
-        <p className="text-sm text-muted-foreground">{ui.customFields.dialog.employeeAllCards}</p>
-      ) : !draft.isCompany && family !== 'counter' ? (
+      {!draft.isEmployee && !draft.isCompany && family !== 'counter' ? (
         <Section label={ui.customFields.bind.field}>
           <FieldUsagePicker
             definition={preview}
