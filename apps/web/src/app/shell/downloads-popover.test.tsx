@@ -81,6 +81,8 @@ describe('поповер «Загрузки»', () => {
     await openPopover();
 
     expect(screen.getByText('смета.pdf')).toBeTruthy();
+    // Плашка формата в начале строки (вердикт 27.11.2026, #1071).
+    expect(screen.getByText('pdf')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
     await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(OK.path));
   });

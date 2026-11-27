@@ -1,6 +1,6 @@
-import { Download } from 'lucide-react';
+import { Download, File } from 'lucide-react';
 import { useState } from 'react';
-import { ui, type DownloadEntry } from '@nodus/contracts';
+import { fileExtension, ui, type DownloadEntry } from '@nodus/contracts';
 import { Badge } from '@nodus/ui/components/badge';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -69,20 +69,21 @@ export function DownloadsPopoverButton() {
   );
 }
 
-/** Строка реестра: имя файла (сверхдлинное — truncate с тултипом) и время
- *  завершения (моно — данные) колонкой слева, итог загрузки — справа по
- *  центру высоты строки (вердикт владельца 27.11.2026, #1071); высота строки
- *  прежняя — линия времени держит высоту кнопки (h-6). Разделители — ровная
- *  hairline между строками (вердикт 27.11.2026: «только ровные линии»),
- *  у последней строки линии нет. */
+/** Строка реестра: плашка формата в начале, имя файла (сверхдлинное —
+ *  truncate с тултипом) и время завершения (моно — данные, мельче — вердикт
+ *  владельца 27.11.2026) колонкой, итог загрузки — справа по центру высоты
+ *  строки (#1071); высота строки прежняя — линия времени держит высоту
+ *  кнопки (h-6). Разделители — ровная hairline между строками (вердикт
+ *  27.11.2026: «только ровные линии»), у последней строки линии нет. */
 function DownloadRow({ entry, onReveal }: { entry: DownloadEntry; onReveal: () => void }) {
   return (
     <div className="flex items-center gap-2 border-b border-border px-2 py-1.5 last:border-b-0">
+      <FormatBadge fileName={entry.fileName} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm text-foreground" title={entry.fileName}>
           {entry.fileName}
         </div>
-        <div className="mt-1 flex h-6 items-center font-mono text-[11px] tabular-nums text-muted-foreground">
+        <div className="mt-1 flex h-6 items-center font-mono text-[10px] tabular-nums text-muted-foreground">
           {formatListTimestamp(new Date(entry.finishedAtMs).toISOString())}
         </div>
       </div>
@@ -96,5 +97,20 @@ function DownloadRow({ entry, onReveal }: { entry: DownloadEntry; onReveal: () =
         </Badge>
       ) : null}
     </div>
+  );
+}
+
+/** Плашка формата (вердикт владельца 27.11.2026): расширение крупными
+ *  буквами видно сразу, даже когда длинное имя обрезано; без расширения —
+ *  нейтральный глиф файла. */
+function FormatBadge({ fileName }: { fileName: string }) {
+  const extension = fileExtension(fileName);
+  return (
+    <span
+      aria-hidden
+      className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-muted px-1 font-mono text-[9px] font-semibold tracking-tight text-muted-foreground uppercase"
+    >
+      {extension ? extension.slice(0, 4) : <File className="size-3.5" strokeWidth={1.75} />}
+    </span>
   );
 }
