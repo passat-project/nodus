@@ -100,15 +100,15 @@ function DownloadRow({ entry, onReveal }: { entry: DownloadEntry; onReveal: () =
   );
 }
 
-/** Плашка формата (вердикт владельца 27.11.2026): расширение крупными
- *  буквами видно сразу, даже когда длинное имя обрезано; без расширения —
- *  нейтральный глиф файла. */
+/** Плашка формата (вердикт владельца 27.11.2026): один размер у всех —
+ *  квадрат 28px, расширение по центру; длинное расширение (NWC_, STEP) не
+ *  растягивает плашку и не сдвигает имя. Без расширения — глиф файла. */
 function FormatBadge({ fileName }: { fileName: string }) {
   const extension = fileExtension(fileName);
   return (
     <span
       aria-hidden
-      className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border border-border bg-muted px-1 font-mono text-[9px] font-semibold tracking-tight text-muted-foreground uppercase"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted font-mono text-[9px] leading-none font-semibold tracking-tight text-muted-foreground uppercase"
     >
       {extension ? extension.slice(0, 4) : <File className="size-3.5" strokeWidth={1.75} />}
     </span>
