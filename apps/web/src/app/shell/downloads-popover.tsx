@@ -49,7 +49,7 @@ export function DownloadsPopoverButton() {
             {ui.desktop.downloadsTitle}
           </div>
           {entries.length > 0 ? (
-            <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto" data-downloads-scroll>
+            <div className="flex max-h-80 flex-col overflow-y-auto" data-downloads-scroll>
               {entries.map((entry) => (
                 <DownloadRow
                   key={entry.id}
@@ -72,10 +72,12 @@ export function DownloadsPopoverButton() {
 /** Строка реестра: имя файла (сверхдлинное — truncate с тултипом) и время
  *  завершения (моно — данные) колонкой слева, итог загрузки — справа по
  *  центру высоты строки (вердикт владельца 27.11.2026, #1071); высота строки
- *  прежняя — линия времени держит высоту кнопки (h-6). */
+ *  прежняя — линия времени держит высоту кнопки (h-6). Разделители — ровная
+ *  hairline между строками (вердикт 27.11.2026: «только ровные линии»),
+ *  у последней строки линии нет. */
 function DownloadRow({ entry, onReveal }: { entry: DownloadEntry; onReveal: () => void }) {
   return (
-    <div className="flex items-center gap-2 rounded-lg px-2 py-1.5">
+    <div className="flex items-center gap-2 border-b border-border px-2 py-1.5 last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm text-foreground" title={entry.fileName}>
           {entry.fileName}
