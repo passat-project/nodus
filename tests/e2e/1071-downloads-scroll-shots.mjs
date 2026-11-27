@@ -12,13 +12,20 @@ import { mkdirSync, readFileSync } from 'node:fs';
  *   NODUS_BASE_URL=http://127.0.0.1:4173 SHOT_PREFIX=before node 1071-downloads-scroll-shots.mjs
  *   NODUS_BASE_URL=http://127.0.0.1:4173 SHOT_PREFIX=after EXPECT_FIX=1 node 1071-downloads-scroll-shots.mjs
  *
- * EXPECT_FIX=1 включает проверки «после»: полоса прокрутки занимает место,
+ * Браузер — HEADED (по умолчанию): приложение живёт в WebView2 и рисует
+ * классическую полосу прокрутки, а headless Chromium — ОВЕРЛЕЙНУЮ (в покое
+ * не видна, offsetWidth не растёт), поэтому проверка видимости полосы
+ * в headless — ложный красный. HEADLESS=1 — только для геометрии: проверка
+ * «полоса занимает место» в нём не судит о видимости.
+ *
+ * EXPECT_FIX=1 включает проверки «после»: полоса прокрутки не скрыта,
  * список переполнен, действие выровнено по центру строки, низ поповера в окне.
  */
 const base = (process.env.NODUS_BASE_URL ?? 'http://127.0.0.1:4173').replace(/\/$/, '');
 const out = process.argv[2] ?? 'docs/pr-assets/1071';
 const prefix = process.env.SHOT_PREFIX ?? 'after';
 const expectFix = process.env.EXPECT_FIX === '1';
+const headless = process.env.HEADLESS === '1';
 const VIEW = { width: 1280, height: 800 };
 mkdirSync(out, { recursive: true });
 
@@ -59,7 +66,7 @@ const ENTRIES = [
   finishedAtMs: now - i * 60_000,
 }));
 
-const browser = await chromium.launch({ headless: process.env.HEADED !== '1' });
+const browser = await chromium.launch({ headless });
 const ctx = await browser.newContext({ viewport: VIEW });
 await ctx.addInitScript((entries) => {
   const listeners = new Map();
@@ -197,7 +204,9 @@ if (expectFix) {
   ]) {
     if (m.list.noScrollbarAttr) problems.push(`${theme}: скрыт data-no-scrollbar`);
     if (m.list.scrollHeight <= m.list.clientHeight) problems.push(`${theme}: список не переполнен`);
-    if (m.list.scrollbarPx <= 0) problems.push(`${theme}: полоса прокрутки не занимает место`);
+    // В headless полоса оверлейная — место в layout не занимает (см. шапку файла).
+    if (!headless && m.list.scrollbarPx <= 0)
+      problems.push(`${theme}: полоса прокрутки не занимает место`);
     if (m.list.scrollbarWidth === 'none') problems.push(`${theme}: scrollbar-width none`);
     const offCenter = m.list.actionOffsetFromRowCenter.filter((v) => Math.abs(v) > 1);
     if (offCenter.length > 0) problems.push(`${theme}: действие не по центру (${offCenter})`);
