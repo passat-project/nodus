@@ -8,7 +8,8 @@ import { DownloadsPopoverButton } from './downloads-popover.js';
 /**
  * Кнопка «Загрузки» панели (эпик #1038): поповер реестра — строки, кнопка
  * «Показать в папке» у успешных (мост downloadReveal), бейдж у неуспешных,
- * пустое состояние после ответа моста.
+ * пустое состояние после ответа моста, длинный реестр — прокрутка с видимой
+ * полосой (#1071).
  */
 
 const OK = {
@@ -25,6 +26,15 @@ const FAILED = {
   success: false,
   finishedAtMs: Date.now(),
 };
+
+/** Реестр длиннее видимой части: id — валидные uuid v4, имена разные. */
+function manyEntries(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    ...OK,
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    fileName: `файл-${i}.pdf`,
+  }));
+}
 
 function installBridge(list: unknown) {
   const listeners = new Map<string, ((payload: unknown) => void)[]>();
@@ -91,5 +101,19 @@ describe('поповер «Загрузки»', () => {
 
     expect(screen.getByText('Пока ничего не скачивали')).toBeTruthy();
     expect(screen.queryByText('Показать в папке')).toBeNull();
+  });
+
+  it('длинный реестр — прокручиваемая область с ВИДИМОЙ полосой (#1071)', async () => {
+    installBridge(manyEntries(8));
+    renderButton();
+    await openPopover();
+
+    // Все записи в DOM — список прокручивается, а не обрезается рендером.
+    expect(screen.getByText('файл-7.pdf')).toBeTruthy();
+    const scroll = document.querySelector('[data-downloads-scroll]');
+    expect(scroll).not.toBeNull();
+    expect(scroll!.className).toContain('overflow-y-auto');
+    // Сторож вердикта 27.11.2026: полосу прокрутки не прятать.
+    expect(scroll!.hasAttribute('data-no-scrollbar')).toBe(false);
   });
 });
