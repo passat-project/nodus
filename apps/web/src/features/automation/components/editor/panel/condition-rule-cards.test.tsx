@@ -17,10 +17,15 @@ vi.mock('../../../../../shared/api/node-kinds.js', () => ({
     data: [{ id: 'nk1', name: 'Комплект', archivedAt: null }],
   }),
 }));
+/** Атрибуты по виду записей: у задач — ссылка на папку, у проекта — свой. */
+const DEFINITIONS = vi.hoisted((): Record<string, unknown[]> => ({
+  task: [{ id: 'f1', name: 'Комплект по ссылке', type: 'node', bindings: null }],
+  letter: [{ id: 'f1', name: 'Комплект по ссылке', type: 'node', bindings: null }],
+  project: [{ id: 'p1', name: 'Сметная документация', type: 'bool', bindings: null }],
+  node: [{ id: 'n1', name: 'Марка', type: 'text', bindings: null }],
+}));
 vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
-  useCustomFieldDefinitions: () => ({
-    data: [{ id: 'f1', name: 'Комплект по ссылке', type: 'node', bindings: null }],
-  }),
+  useCustomFieldDefinitions: (module?: string) => ({ data: DEFINITIONS[module ?? 'task'] ?? [] }),
 }));
 vi.mock('../../../../../shared/custom-fields/value-editor.js', () => ({
   CustomFieldEditor: () => <input aria-label="значение" />,
@@ -43,13 +48,14 @@ vi.mock('../../../api/automation-api.js', () => ({
   }),
 }));
 
-import { ConditionRuleCards } from './condition-rule-cards.js';
+import { ChecksList, ShowConditionsList } from './condition-rule-cards.js';
 import { emptyConditionQuery, newRecordsValidator } from '../../../model/condition-rules.js';
 import type { Rules } from '../../../model/transition-rules.js';
 
 afterEach(cleanup);
 
 const t = ui.automation.condition;
+const s = ui.automation.settings;
 
 /** Правила с одним условием-выборкой: карточка редактора уже открыта. */
 const rulesWithQuery = (extra: Partial<Rules> = {}): Rules => ({
@@ -59,20 +65,33 @@ const rulesWithQuery = (extra: Partial<Rules> = {}): Rules => ({
   ...extra,
 });
 
-describe('конструктор условий и проверок (#635)', () => {
+/** Меню Radix открывается с клавиатуры (jsdom не даёт pointer-событий). */
+const openMenu = (name: string) =>
+  fireEvent.keyDown(screen.getByRole('button', { name }), { key: 'Enter' });
+
+/** Список условий, который перерисовывает себя на каждую правку. */
+function renderLive(initial: Rules, category: 'task' | 'letter' = 'task') {
+  let rules = initial;
+  const ui$ = () => (
+    <ShowConditionsList
+      rules={rules}
+      category={category}
+      readOnly={false}
+      patch={(next) => {
+        rules = next;
+        view.rerender(ui$());
+      }}
+    />
+  );
+  const view = render(ui$());
+  return { rules: () => rules };
+}
+
+describe('конструктор условий и проверок (#635, окно — #1076)', () => {
   it('у письма задачные субъекты не предлагаются', () => {
-    render(
-      <ConditionRuleCards
-        rules={rulesWithQuery()}
-        category="letter"
-        scope="letter"
-        readOnly={false}
-        patch={() => undefined}
-      />,
-    );
+    renderLive(rulesWithQuery(), 'letter');
     fireEvent.click(screen.getByRole('combobox', { name: t.subject }));
-    const options = screen.getAllByRole('option');
-    const names = options.map((option) => option.textContent);
+    const names = screen.getAllByRole('option').map((option) => option.textContent);
     expect(names).toContain(t.subjects.self);
     expect(names).toContain(t.subjects.project_tasks);
     expect(names).not.toContain(t.subjects.subtasks);
@@ -82,59 +101,90 @@ describe('конструктор условий и проверок (#635)', () 
   });
 
   it('статус записи выбирается только после типа', () => {
-    render(
-      <ConditionRuleCards
-        rules={rulesWithQuery()}
-        category="task"
-        scope="task"
-        readOnly={false}
-        patch={() => undefined}
-      />,
-    );
-    fireEvent.click(screen.getByRole('combobox', { name: t.addPredicate }));
-    const stageOption = screen
-      .getAllByRole('option')
-      .find((option) => option.textContent === t.predicates.stage_is);
-    expect(stageOption).toBeTruthy();
-    // Без type_is в той же выборке статус недоступен (грамматика публикации).
-    expect(stageOption!.closest('[data-disabled]')).not.toBeNull();
+    renderLive(rulesWithQuery());
+    openMenu(s.addPredicate);
+    const stage = screen.getByRole('menuitem', { name: t.predicates.stage_is });
+    // Без «Тип записи» в той же выборке статус недоступен (грамматика публикации).
+    expect(stage.getAttribute('data-disabled')).not.toBeNull();
   });
 
-  it('подпись проверки обязательна: карточка подсвечивает, публикация отказывает', () => {
+  it('«Сам проект»: только «Значение поля» и атрибуты проекта, условия задач сброшены', () => {
+    const live = renderLive(
+      rulesWithQuery({
+        conditions: [
+          {
+            kind: 'records',
+            query: { ...emptyConditionQuery(), where: [{ kind: 'system_state', state: 'active' }] },
+          },
+        ],
+      }),
+    );
+    fireEvent.click(screen.getByRole('combobox', { name: t.subject }));
+    fireEvent.click(screen.getByRole('option', { name: t.subjects.project }));
+    const query = (live.rules().conditions[0] as { query: { where: unknown[] } }).query;
+    expect(query.where).toEqual([]);
+    openMenu(s.addPredicate);
+    const items = screen.getAllByRole('menuitem').map((item) => item.textContent);
+    expect(items).toEqual([t.predicates.field]);
+    fireEvent.click(screen.getByRole('menuitem', { name: t.predicates.field }));
+    fireEvent.click(screen.getByRole('combobox', { name: t.predicateField }));
+    expect(screen.getByRole('option', { name: 'Сметная документация' })).toBeTruthy();
+  });
+
+  it('папки проекта предлагают тип папки и «любой тип»', () => {
+    renderLive(rulesWithQuery());
+    fireEvent.click(screen.getByRole('combobox', { name: t.subject }));
+    fireEvent.click(screen.getByRole('option', { name: t.subjects.project_folders }));
+    fireEvent.click(screen.getByRole('combobox', { name: t.subjectFolderType }));
+    const options = screen.getAllByRole('option').map((o) => o.textContent);
+    expect(options).toContain('Комплект');
+    expect(options).toContain(t.subjectFolderTypeAny);
+  });
+
+  it('пустые списки объясняют раздел', () => {
+    const empty: Rules = { conditions: [], validators: [], postFunctions: [] };
+    render(
+      <>
+        <ShowConditionsList
+          rules={empty}
+          category="task"
+          readOnly={false}
+          patch={() => undefined}
+        />
+        <ChecksList rules={empty} category="task" readOnly={false} patch={() => undefined} />
+      </>,
+    );
+    expect(screen.getByText(s.showConditionsEmpty)).toBeTruthy();
+    expect(screen.getByText(s.customEmpty)).toBeTruthy();
+  });
+
+  it('подпись проверки обязательна: поле подсвечено, публикация отказывает', () => {
     const check = newRecordsValidator();
     check.title = '';
     render(
-      <ConditionRuleCards
-        rules={{
-          conditions: [],
-          validators: [check, { kind: 'no_open_subtasks' }],
-          postFunctions: [],
-        }}
+      <ChecksList
+        rules={{ conditions: [], validators: [check], postFunctions: [] }}
         category="task"
-        scope="task"
         readOnly={false}
         patch={() => undefined}
       />,
     );
-    expect(screen.getByPlaceholderText(t.checkTitlePlaceholder).getAttribute('aria-invalid')).toBe(
+    expect(screen.getByRole('textbox', { name: t.checkTitle }).getAttribute('aria-invalid')).toBe(
       'true',
     );
-    expect(screen.getByText(t.checkTitleHint)).toBeTruthy();
-
+    const stage = {
+      id: 's1',
+      code: null,
+      name: 'В работе',
+      color: 'neutral',
+      systemState: 'active',
+      outcome: null,
+      resultIssued: false,
+      isInitial: true,
+      sortOrder: 0,
+    };
     const doc = {
-      stages: [
-        {
-          id: 's1',
-          code: null,
-          name: 'В работе',
-          color: 'neutral',
-          systemState: 'active',
-          outcome: null,
-          resultIssued: false,
-          isInitial: true,
-          sortOrder: 0,
-        },
-      ],
+      stages: [stage],
       transitions: [
         {
           id: 't1',
@@ -145,11 +195,7 @@ describe('конструктор условий и проверок (#635)', () 
           display: 'primary',
           intent: 'action',
           sortOrder: 0,
-          rules: {
-            conditions: [],
-            validators: [check, { kind: 'no_open_subtasks' }],
-            postFunctions: [],
-          },
+          rules: { conditions: [], validators: [check], postFunctions: [] },
           form: { enabled: false, sections: [] },
         },
       ],
@@ -158,99 +204,50 @@ describe('конструктор условий и проверок (#635)', () 
     expect(problems.some((problem) => problem.code === 'condition_title_empty')).toBe(true);
   });
 
-  it('обход forbidden не предлагает сотрудников и роль', () => {
+  it('обход запрещён: подсказка запрета, без сотрудников и роли', () => {
     const check = { ...newRecordsValidator(), title: 'Проверка' };
     check.override = { mode: 'forbidden', extraUserIds: [] };
     render(
-      <ConditionRuleCards
+      <ChecksList
         rules={{ conditions: [], validators: [check], postFunctions: [] }}
         category="task"
-        scope="task"
         readOnly={false}
         patch={() => undefined}
       />,
     );
-    // Запрет включён: подсказка видна, пикеры допусков скрыты.
     expect(screen.getByText(t.overrideForbiddenHint)).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: t.overrideRole })).toBeNull();
-    const usersButton = screen
-      .queryAllByRole('button')
-      .find((button) => button.textContent === t.overrideUsersEmpty);
-    expect(usersButton).toBeUndefined();
+    expect(screen.queryByRole('button', { name: t.overrideUsers })).toBeNull();
   });
 
-  it('добавление проверки через селектор пишет records-валидатор в правила', () => {
+  it('«Добавить проверку → По записям» пишет records-валидатор без подписи', () => {
     const patch = vi.fn();
     render(
-      <ConditionRuleCards
+      <ChecksList
         rules={{ conditions: [], validators: [], postFunctions: [] }}
         category="task"
-        scope="task"
         readOnly={false}
         patch={patch}
       />,
     );
-    fireEvent.click(screen.getByRole('combobox', { name: t.addCheck }));
-    fireEvent.click(screen.getByRole('option', { name: t.addKinds.records }));
+    openMenu(s.addCheck);
+    fireEvent.click(screen.getByRole('menuitem', { name: s.addRecords }));
     expect(patch).toHaveBeenCalledTimes(1);
     const rules = patch.mock.calls[0]![0] as { validators: { kind: string; title: string }[] };
     expect(rules.validators[0]!.kind).toBe('records');
     expect(rules.validators[0]!.title).toBe('');
   });
 
-  it('сводка карточек читается по группам «Условия» и «Проверки»', () => {
+  it('только просмотр: ни добавления, ни удаления', () => {
     render(
-      <ConditionRuleCards
-        rules={{ conditions: [], validators: [], postFunctions: [] }}
+      <ShowConditionsList
+        rules={rulesWithQuery()}
         category="task"
-        scope="task"
-        readOnly={false}
+        readOnly
         patch={() => undefined}
       />,
     );
-    expect(screen.getByText(t.groupConditions, { exact: true })).toBeTruthy();
-    expect(screen.getByText(t.groupChecks, { exact: true })).toBeTruthy();
-    expect(screen.getByText(t.groupConditionsHint)).toBeTruthy();
-    expect(screen.getByText(t.groupChecksHint)).toBeTruthy();
-  });
-});
-
-describe('конструктор: пикер субъектов с параметрами (#635)', () => {
-  it('папки проекта предлагают тип папки и «любой тип»', () => {
-    let rules = rulesWithQuery();
-    const view = render(
-      <ConditionRuleCards
-        rules={rules}
-        category="task"
-        scope="task"
-        readOnly={false}
-        patch={(next) => {
-          rules = next;
-          view.rerender(
-            <ConditionRuleCards
-              rules={rules}
-              category="task"
-              scope="task"
-              readOnly={false}
-              patch={(again) => {
-                rules = again;
-              }}
-            />,
-          );
-        }}
-      />,
-    );
-    fireEvent.click(screen.getByRole('combobox', { name: t.subject }));
-    fireEvent.click(screen.getByRole('option', { name: t.subjects.project_folders }));
-    const folderSelect = screen
-      .getAllByRole('combobox')
-      .find((combobox) => combobox.getAttribute('aria-label') === t.subjectFolderType);
-    expect(folderSelect).toBeTruthy();
-    fireEvent.click(folderSelect!);
-    const option = screen.getAllByRole('option').find((o) => o.textContent === 'Комплект');
-    expect(option).toBeTruthy();
-    expect(
-      screen.getAllByRole('option').some((o) => o.textContent === t.subjectFolderTypeAny),
-    ).toBe(true);
+    expect(screen.queryByRole('button', { name: s.addCondition })).toBeNull();
+    expect(screen.queryByRole('button', { name: s.removeRule })).toBeNull();
   });
 });

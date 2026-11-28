@@ -6,6 +6,7 @@ import type {
 } from '@nodus/contracts';
 import { CUSTOM_FIELD_LIMITS, WORKFLOW_VALIDATORS_BY_CATEGORY, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
+import { NodeLabel } from '@nodus/ui/components/node-label';
 import {
   Select,
   SelectContent,
@@ -14,7 +15,6 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
-import { useRouteDocStore } from '../../../model/route-doc-store.js';
 import {
   REQUIRABLE_FIELDS,
   VALIDATOR_KINDS,
@@ -30,43 +30,22 @@ import {
   validatorOf,
 } from '../../../model/transition-rules.js';
 import { ModeChoices, PanelField, SwitchRow } from '../../../../../shared/ui/panel/panel-kit.js';
-import { ConditionRuleCards } from './condition-rule-cards.js';
+import { ChecksList, ShowConditionsList } from './condition-rule-cards.js';
 import { CustomFieldChecks } from './custom-fields-checks.js';
 import { AssignNumberRule } from './assign-number-rule.js';
 import { CheckRow } from './transition-roles-section.js';
+import { usePatchRules } from './use-patch-rules.js';
 
 /**
- * Разделы панели кнопки (#378 ред. 2, «переход внутрь» как в Трекере):
- * «Кто видит», «Условия перехода» (DoD: подзадачи с галочкой «на утверждении
- * не мешают», чек-лист, время, итог, поля), «Особые правила» (route_if).
- * Структура позволяет добавить разделы эпика (окно перехода, утверждающие)
- * без переделки.
+ * Разделы правил кнопки в окне настроек элемента (#378 ред. 2; окно по
+ * центру вместо страниц панели — #1076): «Условия показа», «Проверки»
+ * (готовые: подзадачи с галочкой «на утверждении не мешают», чек-лист,
+ * время, итог, поля, файлы; свои — общая выборка), «Особые правила»
+ * (route_if, «Присвоить номер»).
  */
 
-type Rules = WorkflowDraftTransition['rules'];
-
-/** Правки правил: у кнопки-перехода и действия один раздел (#633, #635). */
-export function usePatchRules(
-  owner: Pick<WorkflowDraftTransition, 'id' | 'rules'>,
-  kind: 'transition' | 'action' = 'transition',
-) {
-  return (next: Rules) => {
-    if (next !== owner.rules) {
-      const store = useRouteDocStore.getState();
-      if (kind === 'action') store.patchAction(owner.id, { rules: next });
-      else store.patchTransition(owner.id, { rules: next });
-    }
-  };
-}
-
-export function ConditionsSection({
-  transition,
-  scope,
-  typeId,
-  readOnly,
-  category = 'task',
-  kind = 'transition',
-}: {
+/** Пропсы разделов правил кнопки и действия в окне настроек (#1076). */
+interface SectionProps {
   /** Кнопка-переход или действие: разделу нужны только правила (#633). */
   transition: Pick<WorkflowDraftTransition, 'id' | 'rules'>;
   scope: CustomFieldModule;
@@ -78,7 +57,44 @@ export function ConditionsSection({
   category?: ProcessCategory;
   /** Действие (#633) правится методом стора `patchAction`. */
   kind?: 'transition' | 'action';
-}) {
+}
+
+/** «Условия показа» (#635, окно — #1076): условия по записям и формулы
+ *  прячут кнопку, пока не выполнены. */
+export function ShowConditionsSection({
+  transition,
+  typeId,
+  readOnly,
+  category = 'task',
+  kind = 'transition',
+}: SectionProps) {
+  const patch = usePatchRules(transition, kind);
+  return (
+    <>
+      <p className="text-sm break-words text-muted-foreground">
+        {ui.automation.settings.showConditionsLead}
+      </p>
+      <ShowConditionsList
+        rules={transition.rules}
+        category={category}
+        typeId={typeId}
+        readOnly={readOnly}
+        patch={patch}
+      />
+    </>
+  );
+}
+
+/** «Проверки» (#635, окно — #1076): шесть готовых проверок-заготовок и свои
+ *  проверки общей выборки — кнопка видна, но не пускает и называет причину. */
+export function ChecksSection({
+  transition,
+  scope,
+  typeId,
+  readOnly,
+  category = 'task',
+  kind = 'transition',
+}: SectionProps) {
   const patch = usePatchRules(transition, kind);
   const rules = transition.rules;
   const subtasks = validatorOf(rules, 'no_open_subtasks');
@@ -152,20 +168,26 @@ export function ConditionsSection({
       </>
     ) : null;
 
+  const s = ui.automation.settings;
   return (
     <>
-      <p className="text-sm break-words text-muted-foreground">
-        {ui.automation.panel.conditionsLead}
-      </p>
-      <ConditionRuleCards
-        rules={rules}
-        category={category}
-        scope={scope}
-        typeId={typeId}
-        readOnly={readOnly}
-        patch={patch}
-        presets={presets}
-      />
+      <p className="text-sm break-words text-muted-foreground">{s.checksLead}</p>
+      {presets ? (
+        <div className="flex min-w-0 flex-col gap-3">
+          <NodeLabel label={s.presets} />
+          <div className="grid min-w-0 grid-cols-2 items-start gap-x-6 gap-y-3">{presets}</div>
+        </div>
+      ) : null}
+      <div className="flex min-w-0 flex-col gap-3">
+        <NodeLabel label={s.custom} />
+        <ChecksList
+          rules={rules}
+          category={category}
+          typeId={typeId}
+          readOnly={readOnly}
+          patch={patch}
+        />
+      </div>
       <p className="text-xs break-words text-muted-foreground">{ui.automation.conditionsHint}</p>
     </>
   );

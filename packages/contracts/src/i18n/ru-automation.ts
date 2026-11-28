@@ -8,6 +8,7 @@ import { intentStrings } from './ru-automation-intent.js';
 import { outcomeStrings } from './ru-automation-outcome.js';
 import { pressStrings } from './ru-press.js';
 import { publishPreviewStrings } from './ru-automation-publish.js';
+import { settingsStrings } from './ru-automation-settings.js';
 
 /** UI-строки раздела «Автоматизация» (#378, эпик #377; «Процессы» — #428,
  *  ADR-0024): библиотека типов процессов, редактор маршрутов на холсте,
@@ -16,6 +17,7 @@ export const automationStrings = {
   ...outcomeStrings,
   ...publishPreviewStrings,
   ...conditionStrings,
+  ...settingsStrings,
   /** Вкладки раздела; «Права доступа» — общая матрица прав (#379, ADR-0034). */
   tabProcesses: 'Процессы',
   /** Реестр атрибутов — кастомных полей сущностей (#431, ADR-0029). */

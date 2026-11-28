@@ -97,8 +97,11 @@ function RouteEditorInner({
 
   // Атрибуты в окне, гейтах и форме создания (#431, #432): неизвестный —
   // ошибка публикации, чужой типу — ошибка; факты — из реестра атрибутов
-  // и привязок типа.
-  const { data: customFieldDefinitions } = useCustomFieldDefinitions(type.category);
+  // и привязок типа. «Существует» — ВЕСЬ реестр портала, как на сервере
+  // (`customFieldFactsOf`): условие «Значение поля» у проекта и папок
+  // ссылается на атрибуты проекта и папок, и редактор не должен считать их
+  // удалёнными (#1076).
+  const { data: customFieldDefinitions } = useCustomFieldDefinitions();
   const customFieldFacts = useMemo(
     () =>
       customFieldDefinitions

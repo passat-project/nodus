@@ -5,7 +5,6 @@ import type {
   ConditionQuery,
   ConditionSubject,
   ConditionSubjectKind,
-  CustomFieldModule,
   ProcessCategory,
 } from '@nodus/contracts';
 import {
@@ -27,6 +26,7 @@ import { useNodeKinds } from '../../../../../shared/api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { workflowDetailOptions } from '../../../../../shared/workflow/workflow-api.js';
 import { useProcessTypes } from '../../../api/automation-api.js';
+import { predicateKindsOf, recordsModuleOf } from '../../../model/condition-records.js';
 import {
   addPredicate,
   removePredicateAt,
@@ -34,82 +34,79 @@ import {
   withPredicateAt,
   withSubject,
 } from '../../../model/condition-rules.js';
+import { AddRuleMenu, PhraseRow } from './condition-phrase.js';
 import { ConditionPredicateRow } from './condition-predicate-row.js';
 import { SubjectParams } from './condition-subject-params.js';
 
 /** Атрибуты-ссылки (записи по ссылке из поля): типы, чьё значение — запись. */
 const REF_FIELD_TYPES = new Set(['task', 'letter', 'node', 'project']);
-const PREDICATE_KINDS = [
-  'type_is',
-  'field',
-  'stage_is',
-  'system_state',
-  'outcome',
-  'result_issued',
-] as const;
 
 /**
- * Конструктор общей выборки (#635, unified-model §7): «какие записи →
- * условие → сколько». Один и тот же редактор у условий (прячут кнопку) и
- * проверок (не пускают): различие — только подпись и обход у проверки.
- * Субъекты — по категории маршрута (у письма нет подзадач и папок задачи:
- * `CONDITION_SUBJECTS_BY_CATEGORY`, у письма задачные субъекты не предложены).
+ * Конструктор общей выборки (#635, unified-model §7) строками фразы (#1076):
+ * «Какие записи [субъект + параметры] → Где [условия по записи, И] →
+ * Сколько [квантор]». Один редактор у условий (прячут кнопку) и проверок
+ * (не пускают). Субъекты — по категории маршрута; атрибуты и виды условий —
+ * по виду записей выборки (`recordsModuleOf`): у «Самого проекта» — атрибуты
+ * проекта, у «Папок проекта» — атрибуты папок. Рендерит строки `PhraseRow`
+ * — сетку `PhraseGrid` задаёт карточка правила.
  */
-export function ConditionQueryEditor({
+export function ConditionQueryRows({
   query,
   category,
-  scope,
   typeId,
   readOnly,
   onChange,
 }: {
   query: ConditionQuery;
   category: ProcessCategory;
-  scope: CustomFieldModule;
   /** Тип маршрута: поле-ссылка выбирается из привязанных к нему атрибутов. */
   typeId?: string;
   readOnly: boolean;
   onChange: (query: ConditionQuery) => void;
 }) {
   const t = ui.automation.condition;
+  const s = ui.automation.settings;
   // Оба списка по умолчанию — только живые (архив фильтрует сервер).
   const typesQuery = useProcessTypes();
   const nodeKindsQuery = useNodeKinds();
-  const { data: definitions = [] } = useCustomFieldDefinitions(scope);
-  const types = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
+  const { data: ownDefinitions = [] } = useCustomFieldDefinitions(category);
   const nodeKinds = useMemo(
     () => (nodeKindsQuery.data ?? []).filter((kind) => kind.archivedAt === null),
     [nodeKindsQuery.data],
   );
-
-  // Стадии для stage_is: активные маршруты типов из type_is ЭТОЙ выборки —
-  // статус выбирают по типу (публикация: stage_is требует type_is рядом).
-  const typeIsIds = query.where.flatMap((p) => (p.kind === 'type_is' ? [p.typeId] : []));
-  const typeById = useMemo(() => new Map(types.map((type) => [type.id, type])), [types]);
-  const stageWorkflows = useQueries({
-    queries: typeIsIds.map((typeId) =>
-      workflowDetailOptions(typeById.get(typeId)?.workflowId ?? ''),
-    ),
-  });
-  const stagesByType = new Map<string, { id: string; name: string }[]>();
-  typeIsIds.forEach((typeId, index) => {
-    const detail = stageWorkflows[index]?.data;
-    if (detail) {
-      stagesByType.set(
-        typeId,
-        detail.document.stages.map((stage) => ({ id: stage.id, name: stage.name })),
-      );
-    }
-  });
-
-  const subjects = CONDITION_SUBJECTS_BY_CATEGORY[category];
-  const refFields = definitions.filter(
+  const refFields = ownDefinitions.filter(
     (definition) =>
       REF_FIELD_TYPES.has(definition.type) &&
       (!typeId || bindingsOf(definition).processTypeIds.includes(typeId)),
   );
-  const atPredicatesLimit = query.where.length >= CONDITION_LIMITS.predicates;
-  const hasTypeIs = typeIsIds.length > 0;
+  const subjectField = query.subject.kind === 'ref_field' ? query.subject.field : null;
+  const refFieldType = ownDefinitions.find((d) => customFieldKey(d.id) === subjectField)?.type;
+  const module = recordsModuleOf(query.subject, category, refFieldType);
+  const kinds = predicateKindsOf(module);
+  const { data: definitions = [] } = useCustomFieldDefinitions(module ?? category);
+  const types = useMemo(
+    () => (typesQuery.data ?? []).filter((type) => type.category === module),
+    [typesQuery.data, module],
+  );
+
+  // Стадии для «Статус»: активные маршруты типов из «Тип записи» ЭТОЙ
+  // выборки — статус выбирают по типу (публикация: stage_is требует type_is).
+  const typeIsIds = query.where.flatMap((p) =>
+    p.kind === 'type_is' && p.typeId ? [p.typeId] : [],
+  );
+  const typeById = useMemo(() => new Map(types.map((type) => [type.id, type])), [types]);
+  const stageWorkflows = useQueries({
+    queries: typeIsIds.map((id) => workflowDetailOptions(typeById.get(id)?.workflowId ?? '')),
+  });
+  const stagesByType = new Map<string, { id: string; name: string }[]>();
+  typeIsIds.forEach((id, index) => {
+    const detail = stageWorkflows[index]?.data;
+    if (detail)
+      stagesByType.set(
+        id,
+        detail.document.stages.map(({ id: sid, name }) => ({ id: sid, name })),
+      );
+  });
 
   const changeSubject = (kind: ConditionSubjectKind) => {
     if (kind === query.subject.kind) return;
@@ -127,15 +124,23 @@ export function ConditionQueryEditor({
       default:
         subject = { kind };
     }
-    onChange(withSubject(query, subject));
+    const nextType = kind === 'ref_field' ? refFields[0]?.type : undefined;
+    const nextModule = recordsModuleOf(subject, category, nextType);
+    onChange(withSubject(query, subject, nextModule !== module));
   };
 
   /** Частичная правка параметров субъекта (вид связи, тип папки, поле). */
   const patchSubject = (patch: Record<string, unknown>) => {
-    onChange(withSubject(query, { ...query.subject, ...patch } as ConditionSubject));
+    const subject = { ...query.subject, ...patch } as ConditionSubject;
+    const nextType =
+      subject.kind === 'ref_field'
+        ? ownDefinitions.find((d) => customFieldKey(d.id) === subject.field)?.type
+        : undefined;
+    onChange(withSubject(query, subject, recordsModuleOf(subject, category, nextType) !== module));
   };
 
-  const addPredicateOf = (kind: ConditionPredicate['kind']): ConditionPredicate => {
+  /** Заготовка условия вида: первый тип, первый атрибут, первый статус. */
+  const make = (kind: ConditionPredicate['kind']): ConditionPredicate => {
     switch (kind) {
       case 'type_is':
         return { kind, typeId: types[0]?.id ?? '' };
@@ -152,106 +157,106 @@ export function ConditionQueryEditor({
     }
   };
 
+  const atLimit = query.where.length >= CONDITION_LIMITS.predicates;
+
   return (
-    <div className="flex min-w-0 flex-col gap-2.5">
-      {/* Какие записи */}
-      <Select
-        value={query.subject.kind}
-        disabled={readOnly}
-        onValueChange={(kind) => changeSubject(kind as ConditionSubjectKind)}
-      >
-        <SelectTrigger className="w-full min-w-0" aria-label={t.subject}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent position="popper" className="nokey">
-          {subjects.map((kind) => (
-            <SelectItem
-              key={kind}
-              value={kind}
-              disabled={kind === 'ref_field' && refFields.length === 0}
-              title={
-                kind === 'ref_field' && refFields.length === 0 ? t.subjectNoRefFields : undefined
-              }
-            >
-              {t.subjects[kind]}
-            </SelectItem>
+    <>
+      <PhraseRow label={s.rowSubject}>
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <Select
+            value={query.subject.kind}
+            disabled={readOnly}
+            onValueChange={(kind) => changeSubject(kind as ConditionSubjectKind)}
+          >
+            <SelectTrigger className="w-64 min-w-0" aria-label={t.subject}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" className="nokey">
+              {CONDITION_SUBJECTS_BY_CATEGORY[category].map((kind) => (
+                <SelectItem
+                  key={kind}
+                  value={kind}
+                  disabled={kind === 'ref_field' && refFields.length === 0}
+                  title={
+                    kind === 'ref_field' && refFields.length === 0
+                      ? t.subjectNoRefFields
+                      : undefined
+                  }
+                >
+                  {t.subjects[kind]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <SubjectParams
+            subject={query.subject}
+            nodeKinds={nodeKinds}
+            refFields={refFields}
+            readOnly={readOnly}
+            patch={patchSubject}
+          />
+        </div>
+      </PhraseRow>
+
+      {kinds.length > 0 || query.where.length > 0 ? (
+        <PhraseRow label={s.rowWhere}>
+          {query.where.length === 0 ? (
+            <span className="flex h-8 items-center text-sm text-muted-foreground">
+              {s.rowWhereEmpty}
+            </span>
+          ) : null}
+          {query.where.map((predicate, index) => (
+            <ConditionPredicateRow
+              key={`${predicate.kind}:${index}`}
+              predicate={predicate}
+              kinds={kinds}
+              types={types}
+              typeIsIds={typeIsIds}
+              stagesByType={stagesByType}
+              definitions={definitions}
+              readOnly={readOnly}
+              make={make}
+              onChange={(next) => onChange(withPredicateAt(query, index, next))}
+              onRemove={() => onChange(removePredicateAt(query, index))}
+            />
           ))}
-        </SelectContent>
-      </Select>
+          {readOnly || atLimit || kinds.length === 0 ? null : (
+            <AddRuleMenu
+              label={s.addPredicate}
+              items={kinds.map((kind) => ({
+                id: kind,
+                label: t.predicates[kind],
+                disabled:
+                  (kind === 'stage_is' && typeIsIds.length === 0) ||
+                  (kind === 'field' && definitions.length === 0),
+                title: kind === 'stage_is' && typeIsIds.length === 0 ? t.stageNeedsType : undefined,
+                onSelect: () => onChange(addPredicate(query, make(kind))),
+              }))}
+            />
+          )}
+        </PhraseRow>
+      ) : null}
 
-      {query.subject.kind === 'self' ? null : (
-        <SubjectParams
-          subject={query.subject}
-          nodeKinds={nodeKinds}
-          refFields={refFields}
-          readOnly={readOnly}
-          patch={patchSubject}
-        />
-      )}
-
-      {/* Условие по записи (И) */}
-      {query.where.map((predicate, index) => (
-        <ConditionPredicateRow
-          key={`${predicate.kind}:${index}`}
-          predicate={predicate}
-          query={query}
-          scope={scope}
-          types={types}
-          stagesByType={stagesByType}
-          readOnly={readOnly}
-          onChange={(next: ConditionPredicate) => onChange(withPredicateAt(query, index, next))}
-          onRemove={() => onChange(removePredicateAt(query, index))}
-        />
-      ))}
-      {atPredicatesLimit ? null : (
+      <PhraseRow label={s.rowQuantifier}>
         <Select
-          key={query.where.length}
-          value={undefined}
+          value={query.quantifier}
           disabled={readOnly}
-          onValueChange={(kind) =>
-            onChange(addPredicate(query, addPredicateOf(kind as ConditionPredicate['kind'])))
+          onValueChange={(quantifier) =>
+            onChange(setQuantifier(query, quantifier as ConditionQuery['quantifier']))
           }
         >
-          <SelectTrigger className="w-full min-w-0" aria-label={t.addPredicate}>
-            <SelectValue placeholder={t.addPredicate} />
+          <SelectTrigger className="w-64 min-w-0" aria-label={t.quantifier}>
+            <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" className="nokey">
-            {PREDICATE_KINDS.map((kind) => (
-              <SelectItem
-                key={kind}
-                value={kind}
-                disabled={
-                  (kind === 'stage_is' && !hasTypeIs) ||
-                  (kind === 'field' && definitions.length === 0)
-                }
-                title={kind === 'stage_is' && !hasTypeIs ? t.stageNeedsType : undefined}
-              >
-                {t.predicates[kind]}
+            {(['all', 'any', 'none'] as const).map((quantifier) => (
+              <SelectItem key={quantifier} value={quantifier}>
+                {t.quantifiers[quantifier]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-      )}
-
-      {/* Сколько записей */}
-      <Select
-        value={query.quantifier}
-        disabled={readOnly}
-        onValueChange={(quantifier) =>
-          onChange(setQuantifier(query, quantifier as ConditionQuery['quantifier']))
-        }
-      >
-        <SelectTrigger className="w-full min-w-0" aria-label={t.quantifier}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent position="popper" className="nokey">
-          {(['all', 'any', 'none'] as const).map((quantifier) => (
-            <SelectItem key={quantifier} value={quantifier}>
-              {t.quantifiers[quantifier]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
+      </PhraseRow>
+    </>
   );
 }

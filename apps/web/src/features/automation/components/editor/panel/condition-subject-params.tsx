@@ -25,9 +25,10 @@ const RELATION_DIRECTIONS = formulaRelationDirectionSchema.options;
 const NO_FOLDER_TYPE = '__any__';
 
 /**
- * Параметры субъекта выборки (#635): вид и направление связи, тип папки
- * (у «папок проекта» — необязательный, «любой тип»), поле-ссылка. Правка
- * частичная — поверх текущего субъекта; у субъектов без параметров молчит.
+ * Параметры субъекта выборки (#635) — в той же строке фразы, правее выбора
+ * «Какие записи» (#1076): вид и направление связи, тип папки (у «папок
+ * проекта» — необязательный, «любой тип»), поле-ссылка. Правка частичная —
+ * поверх текущего субъекта; у субъектов без параметров молчит.
  */
 export function SubjectParams({
   subject,
@@ -47,13 +48,13 @@ export function SubjectParams({
 
   if (subject.kind === 'relations') {
     return (
-      <div className="grid grid-cols-2 gap-2">
+      <>
         <Select
           value={subject.relation}
           disabled={readOnly}
           onValueChange={(relation) => patch({ relation: relation as FormulaRelationKind })}
         >
-          <SelectTrigger className="w-full min-w-0" aria-label={t.subjectRelation}>
+          <SelectTrigger className="w-48 min-w-0" aria-label={t.subjectRelation}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" className="nokey">
@@ -69,7 +70,7 @@ export function SubjectParams({
           disabled={readOnly}
           onValueChange={(direction) => patch({ direction: direction as FormulaRelationDirection })}
         >
-          <SelectTrigger className="w-full min-w-0" aria-label={t.subjectDirection}>
+          <SelectTrigger className="w-44 min-w-0" aria-label={t.subjectDirection}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" className="nokey">
@@ -80,7 +81,7 @@ export function SubjectParams({
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </>
     );
   }
 
@@ -93,7 +94,7 @@ export function SubjectParams({
           patch({ folderTypeId: value === NO_FOLDER_TYPE ? undefined : value })
         }
       >
-        <SelectTrigger className="w-full min-w-0" aria-label={t.subjectFolderType}>
+        <SelectTrigger className="w-56 min-w-0" aria-label={t.subjectFolderType}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" className="nokey">
@@ -117,7 +118,7 @@ export function SubjectParams({
         disabled={readOnly}
         onValueChange={(field) => patch({ field: field as CustomFieldKey })}
       >
-        <SelectTrigger className="w-full min-w-0" aria-label={t.subjectField}>
+        <SelectTrigger className="w-56 min-w-0" aria-label={t.subjectField}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" className="nokey">

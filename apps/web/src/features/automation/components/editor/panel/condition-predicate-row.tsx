@@ -1,20 +1,11 @@
 import type {
-  ConditionFieldOp,
   ConditionPredicate,
-  ConditionQuery,
   CustomFieldDefinition,
-  CustomFieldModule,
-  CustomFieldValue,
   ProcessType,
   StageOutcome,
   TaskSystemState,
 } from '@nodus/contracts';
-import {
-  CONDITION_FIELD_OPS_BY_TYPE,
-  customFieldIdOfKey,
-  customFieldKey,
-  ui,
-} from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Select,
@@ -25,271 +16,197 @@ import {
 } from '@nodus/ui/components/select';
 import { X } from 'lucide-react';
 
-import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
-import { CustomFieldEditor } from '../../../../../shared/custom-fields/value-editor.js';
-
-/** Операторы без значения: поле значения не спрашиваем. */
-const NO_VALUE_OPS = new Set<ConditionFieldOp>(['filled', 'not_filled']);
-
-/** Ключ псевдо-пункта удалённого атрибута (снять ссылку можно здесь же). */
-const UNKNOWN_FIELD = '__unknown__';
-
-type FieldPredicate = Extract<ConditionPredicate, { kind: 'field' }>;
+import { FieldPredicateControls } from './condition-field-predicate.js';
 
 const SYSTEM_STATES = ['backlog', 'active', 'paused', 'done', 'closed'] as const;
 const OUTCOMES = ['success', 'cancelled', 'rejected'] as const;
 
 /**
- * Строка «условие по записи» конструктора выборки (#635): тип записи,
- * значение поля (атрибут + оператор по матрице + значение по типу атрибута),
- * статус выбранного типа, группа статуса, итог, «результат выдан».
- * Статус активен только при type_is в той же выборке (грамматика публикации).
+ * Строка «Где» конструктора выборки (#635; фраза — #1076): что проверить
+ * (тип записи, значение поля, статус, группа статуса, итог, «результат
+ * выдан») → его параметры в той же строке → убрать. Смена «что проверить»
+ * заменяет условие заготовкой нового вида (`make`). Статус активен только
+ * при типе записи в той же выборке (грамматика публикации).
  */
 export function ConditionPredicateRow({
   predicate,
-  query,
-  scope,
+  kinds,
   types,
+  typeIsIds,
   stagesByType,
+  definitions,
   readOnly,
+  make,
   onChange,
   onRemove,
 }: {
   predicate: ConditionPredicate;
-  /** Выборка-хозяин: stage_is предлагается только при type_is в ней. */
-  query: ConditionQuery;
-  scope: CustomFieldModule;
-  /** Живые типы процессов (пикер type_is). */
+  /** Условия, осмысленные у вида записей выборки. */
+  kinds: readonly ConditionPredicate['kind'][];
+  /** Живые типы вида записей (пикер «Тип записи»). */
   types: readonly ProcessType[];
-  /** Стадии по typeId — маршруты типов из type_is этой выборки. */
+  /** Типы из «Тип записи» этой выборки: статус выбирается по ним. */
+  typeIsIds: readonly string[];
   stagesByType: ReadonlyMap<string, readonly { id: string; name: string }[]>;
+  /** Атрибуты вида записей выборки (задач, писем, проекта или папок). */
+  definitions: readonly CustomFieldDefinition[];
   readOnly: boolean;
+  make: (kind: ConditionPredicate['kind']) => ConditionPredicate;
   onChange: (predicate: ConditionPredicate) => void;
   onRemove: () => void;
 }) {
   const t = ui.automation.condition;
-  const { data: definitions = [] } = useCustomFieldDefinitions(scope);
-  const typeIsIds = query.where.flatMap((p) => (p.kind === 'type_is' ? [p.typeId] : []));
+  const shownKinds = kinds.includes(predicate.kind) ? kinds : [...kinds, predicate.kind];
 
   return (
-    <div className="flex min-w-0 flex-col gap-2 rounded-md border border-border/60 p-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate text-[13px] font-medium">
-          {t.predicates[predicate.kind]}
-        </span>
+    <div className="flex w-full min-w-0 items-start gap-1">
+      <div className="flex min-w-0 flex-wrap items-start gap-2">
+        <Select
+          value={predicate.kind}
+          disabled={readOnly}
+          onValueChange={(kind) => onChange(make(kind as ConditionPredicate['kind']))}
+        >
+          <SelectTrigger className="w-44 min-w-0" aria-label={ui.automation.settings.predicateKind}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" className="nokey">
+            {shownKinds.map((kind) => (
+              <SelectItem
+                key={kind}
+                value={kind}
+                disabled={
+                  kind !== predicate.kind &&
+                  ((kind === 'stage_is' && typeIsIds.length === 0) ||
+                    (kind === 'field' && definitions.length === 0))
+                }
+                title={kind === 'stage_is' && typeIsIds.length === 0 ? t.stageNeedsType : undefined}
+              >
+                {t.predicates[kind]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        {predicate.kind === 'type_is' ? (
+          <Select
+            value={predicate.typeId || undefined}
+            disabled={readOnly}
+            onValueChange={(typeId) => onChange({ kind: 'type_is', typeId })}
+          >
+            <SelectTrigger className="w-60 min-w-0" aria-label={t.predicates.type_is}>
+              <SelectValue placeholder={t.predicates.type_is} />
+            </SelectTrigger>
+            <SelectContent position="popper" className="nokey">
+              {types.map((type) => (
+                <SelectItem key={type.id} value={type.id}>
+                  {type.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
+
+        {predicate.kind === 'stage_is' ? (
+          typeIsIds.length === 0 ? (
+            <span className="flex h-8 items-center text-xs text-muted-foreground">
+              {t.stageNeedsType}
+            </span>
+          ) : (
+            <Select
+              value={predicate.stageId || undefined}
+              disabled={readOnly}
+              onValueChange={(stageId) => onChange({ kind: 'stage_is', stageId })}
+            >
+              <SelectTrigger className="w-60 min-w-0" aria-label={t.predicates.stage_is}>
+                <SelectValue placeholder={t.predicates.stage_is} />
+              </SelectTrigger>
+              <SelectContent position="popper" className="nokey">
+                {typeIsIds.flatMap((typeId) =>
+                  (stagesByType.get(typeId) ?? []).map((stage) => (
+                    <SelectItem key={`${typeId}:${stage.id}`} value={stage.id}>
+                      {stage.name}
+                    </SelectItem>
+                  )),
+                )}
+              </SelectContent>
+            </Select>
+          )
+        ) : null}
+
+        {predicate.kind === 'system_state' ? (
+          <Select
+            value={predicate.state}
+            disabled={readOnly}
+            onValueChange={(state) =>
+              onChange({ kind: 'system_state', state: state as TaskSystemState })
+            }
+          >
+            <SelectTrigger className="w-52 min-w-0" aria-label={t.predicates.system_state}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" className="nokey">
+              {SYSTEM_STATES.map((state) => (
+                <SelectItem key={state} value={state}>
+                  {ui.automation.bands[state]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
+
+        {predicate.kind === 'outcome' ? (
+          <Select
+            value={predicate.outcome}
+            disabled={readOnly}
+            onValueChange={(outcome) =>
+              onChange({ kind: 'outcome', outcome: outcome as StageOutcome })
+            }
+          >
+            <SelectTrigger className="w-52 min-w-0" aria-label={t.predicates.outcome}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" className="nokey">
+              {OUTCOMES.map((outcome) => (
+                <SelectItem key={outcome} value={outcome}>
+                  {outcome === 'success'
+                    ? ui.automation.outcomeSuccess
+                    : outcome === 'cancelled'
+                      ? ui.automation.outcomeCancelled
+                      : ui.automation.outcomeRejected}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
+
+        {predicate.kind === 'result_issued' ? (
+          <span className="flex min-h-8 items-center text-xs break-words text-muted-foreground">
+            {ui.automation.resultIssuedHint}
+          </span>
+        ) : null}
+
+        {predicate.kind === 'field' ? (
+          <FieldPredicateControls
+            predicate={predicate}
+            definitions={definitions}
+            readOnly={readOnly}
+            onChange={onChange}
+          />
+        ) : null}
+      </div>
+      {readOnly ? null : (
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
-          disabled={readOnly}
-          aria-label={t.removeRule}
+          size="icon"
+          className="shrink-0 text-muted-foreground"
+          aria-label={ui.automation.settings.removePredicate}
+          title={ui.automation.settings.removePredicate}
           onClick={onRemove}
         >
           <X />
         </Button>
-      </div>
-
-      {predicate.kind === 'type_is' ? (
-        <Select
-          value={predicate.typeId}
-          disabled={readOnly}
-          onValueChange={(typeId) => onChange({ kind: 'type_is', typeId })}
-        >
-          <SelectTrigger className="w-full min-w-0">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" className="nokey">
-            {types.map((type) => (
-              <SelectItem key={type.id} value={type.id}>
-                {type.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : null}
-
-      {predicate.kind === 'stage_is' ? (
-        typeIsIds.length === 0 ? (
-          <p className="text-xs break-words text-muted-foreground">{t.stageNeedsType}</p>
-        ) : (
-          <Select
-            value={predicate.stageId}
-            disabled={readOnly}
-            onValueChange={(stageId) => onChange({ kind: 'stage_is', stageId })}
-          >
-            <SelectTrigger className="w-full min-w-0">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper" className="nokey">
-              {typeIsIds.flatMap((typeId) =>
-                (stagesByType.get(typeId) ?? []).map((stage) => (
-                  <SelectItem key={`${typeId}:${stage.id}`} value={stage.id}>
-                    {stage.name}
-                  </SelectItem>
-                )),
-              )}
-            </SelectContent>
-          </Select>
-        )
-      ) : null}
-
-      {predicate.kind === 'system_state' ? (
-        <Select
-          value={predicate.state}
-          disabled={readOnly}
-          onValueChange={(state) =>
-            onChange({ kind: 'system_state', state: state as TaskSystemState })
-          }
-        >
-          <SelectTrigger className="w-full min-w-0">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" className="nokey">
-            {SYSTEM_STATES.map((state) => (
-              <SelectItem key={state} value={state}>
-                {ui.automation.bands[state]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : null}
-
-      {predicate.kind === 'outcome' ? (
-        <Select
-          value={predicate.outcome}
-          disabled={readOnly}
-          onValueChange={(outcome) =>
-            onChange({ kind: 'outcome', outcome: outcome as StageOutcome })
-          }
-        >
-          <SelectTrigger className="w-full min-w-0">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" className="nokey">
-            {OUTCOMES.map((outcome) => (
-              <SelectItem key={outcome} value={outcome}>
-                {outcome === 'success'
-                  ? ui.automation.outcomeSuccess
-                  : outcome === 'cancelled'
-                    ? ui.automation.outcomeCancelled
-                    : ui.automation.outcomeRejected}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : null}
-
-      {predicate.kind === 'result_issued' ? (
-        <p className="text-xs break-words text-muted-foreground">
-          {ui.automation.resultIssuedHint}
-        </p>
-      ) : null}
-
-      {predicate.kind === 'field' ? (
-        <FieldPredicateBody
-          predicate={predicate}
-          definitions={definitions}
-          readOnly={readOnly}
-          onChange={onChange}
-        />
-      ) : null}
+      )}
     </div>
-  );
-}
-
-/** Атрибут → оператор (по матрице типа атрибута) → значение тем же
- *  редактором, что в карточке (одна грамматика значений). */
-function FieldPredicateBody({
-  predicate,
-  definitions,
-  readOnly,
-  onChange,
-}: {
-  predicate: FieldPredicate;
-  definitions: readonly CustomFieldDefinition[];
-  readOnly: boolean;
-  onChange: (predicate: ConditionPredicate) => void;
-}) {
-  const t = ui.automation.condition;
-  const known = customFieldIdOfKey(predicate.field) !== null;
-  const definition = definitions.find((d) => customFieldIdOfKey(predicate.field) === d.id);
-  const ops = definition ? CONDITION_FIELD_OPS_BY_TYPE[definition.type] : null;
-  const opAllowed = ops === null || ops.includes(predicate.op);
-  const withOp = (op: ConditionFieldOp) =>
-    onChange({
-      kind: 'field',
-      field: predicate.field,
-      op,
-      ...(NO_VALUE_OPS.has(op) ? {} : { value: predicate.value ?? null }),
-    });
-
-  return (
-    <>
-      <Select
-        value={known && definition ? predicate.field : UNKNOWN_FIELD}
-        disabled={readOnly}
-        onValueChange={(field) => {
-          const next = definitions.find((d) => customFieldKey(d.id) === field);
-          const op = CONDITION_FIELD_OPS_BY_TYPE[next?.type ?? 'text'][0] ?? 'eq';
-          onChange({ kind: 'field', field: field as FieldPredicate['field'], op });
-        }}
-      >
-        <SelectTrigger className="w-full min-w-0">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent position="popper" className="nokey">
-          {!definition ? (
-            <SelectItem value={UNKNOWN_FIELD} disabled>
-              {ui.automation.creation.unknownAttribute}
-            </SelectItem>
-          ) : null}
-          {definitions.map((d) => (
-            <SelectItem key={d.id} value={customFieldKey(d.id)}>
-              {d.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
-      <Select
-        value={predicate.op}
-        disabled={readOnly}
-        onValueChange={(op) => withOp(op as ConditionFieldOp)}
-      >
-        <SelectTrigger className="w-full min-w-0">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent position="popper" className="nokey">
-          {(ops ?? (Object.keys(t.predicateOps) as ConditionFieldOp[])).map((op) => (
-            <SelectItem key={op} value={op}>
-              {t.predicateOps[op]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {!opAllowed ? (
-        <p className="text-xs break-words text-danger">
-          {ui.automation.problems.condition_field_op_incompatible}
-        </p>
-      ) : null}
-
-      {definition && !NO_VALUE_OPS.has(predicate.op) ? (
-        <CustomFieldEditor
-          definition={definition}
-          value={predicate.value ?? undefined}
-          refs={[]}
-          disabled={readOnly}
-          variant="form"
-          onCommit={(value: CustomFieldValue | null) =>
-            onChange({
-              kind: 'field',
-              field: predicate.field,
-              op: predicate.op,
-              value: value ?? null,
-            })
-          }
-        />
-      ) : null}
-    </>
   );
 }

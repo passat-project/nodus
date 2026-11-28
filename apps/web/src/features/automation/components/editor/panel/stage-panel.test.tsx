@@ -51,8 +51,6 @@ describe('StagePanel: отметка «Результат выдан» (#635)', 
         taskCount={0}
         readOnly={false}
         autoFocusName={false}
-        onOpenButtons={() => undefined}
-        onOpenActions={() => undefined}
       />,
     );
 
@@ -69,8 +67,6 @@ describe('StagePanel: отметка «Результат выдан» (#635)', 
         taskCount={0}
         readOnly={false}
         autoFocusName={false}
-        onOpenButtons={() => undefined}
-        onOpenActions={() => undefined}
       />,
     );
     const row = screen.getByText(ui.automation.resultIssued).closest('label')!;

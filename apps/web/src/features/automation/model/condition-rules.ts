@@ -117,8 +117,15 @@ export function removeValidatorAt(rules: Rules, index: number): Rules {
 
 // --- Выборка: субъект / предикаты / квантор --------------------------------
 
-export function withSubject(query: ConditionQuery, subject: ConditionSubject): ConditionQuery {
-  return { ...query, subject };
+/** Смена «какие записи». Записи другого вида (задачи → проект, папки) —
+ *  условия по записи сбрасываются: атрибуты и статусы принадлежат виду
+ *  записей и на новый не переносятся (`resetWhere`). */
+export function withSubject(
+  query: ConditionQuery,
+  subject: ConditionSubject,
+  resetWhere = false,
+): ConditionQuery {
+  return { ...query, subject, ...(resetWhere ? { where: [] } : {}) };
 }
 
 export function setQuantifier(
@@ -136,7 +143,22 @@ export function withPredicateAt(
   predicate: ConditionPredicate,
 ): ConditionQuery {
   const where = query.where.map((current, i) => (i === index ? predicate : current));
-  return { ...query, where };
+  return { ...query, where: dropOrphanStages(query.where, where) };
+}
+
+/** Статусы выбираются по типу записи: сменился набор типов (`type_is`) —
+ *  статусы прежних типов уходят вместе с ним, иначе публикация отказала бы
+ *  ссылкой на чужой статус. */
+function dropOrphanStages(
+  before: readonly ConditionPredicate[],
+  after: ConditionPredicate[],
+): ConditionPredicate[] {
+  const types = (list: readonly ConditionPredicate[]) =>
+    list
+      .flatMap((p) => (p.kind === 'type_is' ? [p.typeId] : []))
+      .sort()
+      .join(',');
+  return types(before) === types(after) ? after : after.filter((p) => p.kind !== 'stage_is');
 }
 
 export function addPredicate(query: ConditionQuery, predicate: ConditionPredicate): ConditionQuery {
@@ -145,7 +167,8 @@ export function addPredicate(query: ConditionQuery, predicate: ConditionPredicat
 }
 
 export function removePredicateAt(query: ConditionQuery, index: number): ConditionQuery {
-  return { ...query, where: query.where.filter((_, i) => i !== index) };
+  const where = query.where.filter((_, i) => i !== index);
+  return { ...query, where: dropOrphanStages(query.where, where) };
 }
 
 /** Смена атрибута предиката field: оператор обязан подходить типу атрибута

@@ -1,12 +1,6 @@
-import type { CustomFieldModule, FormulaNode, ProcessCategory } from '@nodus/contracts';
+import type { FormulaNode, ProcessCategory } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
+import { SquareFunction, ListFilter } from 'lucide-react';
 
 import {
   addCondition,
@@ -21,135 +15,111 @@ import {
 } from '../../../model/condition-rules.js';
 import type { Rules } from '../../../model/transition-rules.js';
 import { CheckCard, ConditionCard } from './condition-rule-card.js';
+import { AddRuleMenu } from './condition-phrase.js';
 
-const ADD_KINDS = ['records', 'formula'] as const;
+/** Черновая формула по умолчанию: константа «истина» — заменяется
+ *  настоящей формулой в карточке (редактор формул — тот же, что у слотов). */
+const PENDING_FORMULA: FormulaNode = { kind: 'literal', value: true };
 
-/** Правила общей выборки кнопки (#635), двумя группами: «Условия» (records/
- *  formula прячут кнопку) и «Проверки» (не пускают, причина — подпись
- *  настройщика). Шесть прежних проверок остаются заготовками: их рендерит
- *  ConditionsSection и передаёт в `presets` внутрь группы «Проверки». */
-export function ConditionRuleCards({
-  rules,
-  category,
-  scope,
-  typeId,
-  readOnly,
-  patch,
-  presets = null,
-}: {
+interface ListProps {
   rules: Rules;
   category: ProcessCategory;
-  scope: CustomFieldModule;
   typeId?: string;
   readOnly: boolean;
   patch: (rules: Rules) => void;
-  /** Заготовки-пресеты (шесть прежних видов) — первыми в группе «Проверки». */
-  presets?: React.ReactNode;
-}) {
-  const t = ui.automation.condition;
+}
+
+/** Условия показа (#635; окно настроек — #1076): условия по записям и
+ *  формулы, которые ПРЯЧУТ кнопку, пока не выполнены. */
+export function ShowConditionsList({ rules, category, typeId, readOnly, patch }: ListProps) {
+  const s = ui.automation.settings;
   const conditions = rules.conditions.flatMap((c) =>
     c.kind === 'records' || c.kind === 'formula' ? [c] : [],
   );
-  const validators = rules.validators.flatMap((v) =>
-    v.kind === 'records' || v.kind === 'formula' ? [v] : [],
-  );
-
-  const addRule = (kind: (typeof ADD_KINDS)[number], asCheck: boolean) => {
-    if (kind === 'records') {
-      patch(
-        asCheck
-          ? addValidator(rules, newRecordsValidator())
-          : addCondition(rules, { kind: 'records', query: emptyConditionQuery() }),
-      );
-      return;
-    }
-    // Формула появляется с простейшей константой «истина»: карточка даёт
-    // сразу заменить её настоящей формулой (редактор формул — тот же, что
-    // у слотов окна).
-    patch(
-      asCheck
-        ? addValidator(rules, newFormulaValidator(PENDING_FORMULA))
-        : addCondition(rules, { kind: 'formula', formula: PENDING_FORMULA }),
-    );
-  };
-
   return (
-    <>
-      <span className="text-xs font-medium text-muted-foreground">{t.groupConditions}</span>
-      <p className="mt-0 text-xs break-words text-muted-foreground">{t.groupConditionsHint}</p>
+    <div className="flex min-w-0 flex-col gap-3">
+      {conditions.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{s.showConditionsEmpty}</p>
+      ) : null}
       {conditions.map((rule, index) => (
         <ConditionCard
           key={`${rule.kind}:${index}`}
           rule={rule}
           category={category}
-          scope={scope}
           typeId={typeId}
           readOnly={readOnly}
           onChange={(next) => patch(updateConditionAt(rules, index, next))}
           onRemove={() => patch(removeConditionAt(rules, index))}
         />
       ))}
-      <AddRuleSelect
-        label={t.addCondition}
-        readOnly={readOnly}
-        onPick={(kind) => addRule(kind, false)}
-      />
+      {readOnly ? null : (
+        <AddRuleMenu
+          label={s.addCondition}
+          items={[
+            {
+              id: 'records',
+              label: s.addRecords,
+              icon: ListFilter,
+              onSelect: () =>
+                patch(addCondition(rules, { kind: 'records', query: emptyConditionQuery() })),
+            },
+            {
+              id: 'formula',
+              label: s.addFormula,
+              icon: SquareFunction,
+              onSelect: () =>
+                patch(addCondition(rules, { kind: 'formula', formula: PENDING_FORMULA })),
+            },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
 
-      <span className="pt-1 text-xs font-medium text-muted-foreground">{t.groupChecks}</span>
-      <p className="mt-0 text-xs break-words text-muted-foreground">{t.groupChecksHint}</p>
-      {presets}
+/** Свои проверки (#635): по записям или формулой — кнопка видна, но не
+ *  пускает и называет причину (подпись настройщика). Шесть прежних проверок —
+ *  «Готовые проверки» раздела, не здесь. */
+export function ChecksList({ rules, category, typeId, readOnly, patch }: ListProps) {
+  const s = ui.automation.settings;
+  const validators = rules.validators.flatMap((v) =>
+    v.kind === 'records' || v.kind === 'formula' ? [v] : [],
+  );
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {validators.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{s.customEmpty}</p>
+      ) : null}
       {validators.map((rule, index) => (
         <CheckCard
           key={`${rule.kind}:${index}`}
           rule={rule}
           category={category}
-          scope={scope}
           typeId={typeId}
           readOnly={readOnly}
           onChange={(next) => patch(updateValidatorAt(rules, index, next))}
           onRemove={() => patch(removeValidatorAt(rules, index))}
         />
       ))}
-      <AddRuleSelect
-        label={t.addCheck}
-        readOnly={readOnly}
-        onPick={(kind) => addRule(kind, true)}
-      />
-    </>
-  );
-}
-
-/** Черновая формула по умолчанию: константа «истина» — заменяется
- *  настоящей формулой в карточке (редактор открывается сразу). */
-const PENDING_FORMULA: FormulaNode = { kind: 'literal', value: true };
-
-function AddRuleSelect({
-  label,
-  readOnly,
-  onPick,
-}: {
-  label: string;
-  readOnly: boolean;
-  onPick: (kind: (typeof ADD_KINDS)[number]) => void;
-}) {
-  const t = ui.automation.condition;
-  return (
-    <Select
-      key={label}
-      value={undefined}
-      disabled={readOnly}
-      onValueChange={(v) => onPick(v as 'records' | 'formula')}
-    >
-      <SelectTrigger className="w-full min-w-0" aria-label={label}>
-        <SelectValue placeholder={label} />
-      </SelectTrigger>
-      <SelectContent position="popper" className="nokey">
-        {ADD_KINDS.map((kind) => (
-          <SelectItem key={kind} value={kind}>
-            {t.addKinds[kind]}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      {readOnly ? null : (
+        <AddRuleMenu
+          label={s.addCheck}
+          items={[
+            {
+              id: 'records',
+              label: s.addRecords,
+              icon: ListFilter,
+              onSelect: () => patch(addValidator(rules, newRecordsValidator())),
+            },
+            {
+              id: 'formula',
+              label: s.addFormula,
+              icon: SquareFunction,
+              onSelect: () => patch(addValidator(rules, newFormulaValidator(PENDING_FORMULA))),
+            },
+          ]}
+        />
+      )}
+    </div>
   );
 }

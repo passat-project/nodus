@@ -22,7 +22,13 @@ import {
   Segmented,
   focusName,
 } from '../../../../../shared/ui/panel/panel-kit.js';
-import { actionConditionsSummary, rolesSummary, windowSummary } from './transition-panel.js';
+import type { SettingsSection } from './element-settings-sections.js';
+import {
+  checksSummary,
+  rolesSummary,
+  showConditionsSummary,
+  windowSummary,
+} from './transition-panel.js';
 
 const ANY = 'any';
 const DISPLAYS: readonly TransitionDisplay[] = ['primary', 'button', 'menu'];
@@ -48,7 +54,8 @@ export function ActionPanel({
   readOnly: boolean;
   category?: ProcessCategory;
   autoFocusName: boolean;
-  onOpenSection: (section: 'roles' | 'conditions' | 'window') => void;
+  /** Строка раздела открывает окно настроек действия на разделе (#1076). */
+  onOpenSection: (section: SettingsSection) => void;
 }) {
   const store = useRouteDocStore.getState;
   const patch = (value: Partial<Omit<WorkflowDraftAction, 'id' | 'sortOrder'>>) =>
@@ -132,9 +139,14 @@ export function ActionPanel({
           onClick={() => onOpenSection('roles')}
         />
         <SectionLink
-          title={ui.automation.panel.sectionActionConditions}
-          summary={actionConditionsSummary(action)}
+          title={ui.automation.settings.showConditions}
+          summary={showConditionsSummary(action.rules)}
           onClick={() => onOpenSection('conditions')}
+        />
+        <SectionLink
+          title={ui.automation.settings.checks}
+          summary={checksSummary(action.rules, category)}
+          onClick={() => onOpenSection('checks')}
         />
         <SectionLink
           title={ui.automation.panel.actionWindow}

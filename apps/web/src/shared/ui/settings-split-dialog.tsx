@@ -12,12 +12,26 @@ import {
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Раздел окна настроек: строка навигации слева (иконка + название). */
+/** Раздел окна настроек: строка навигации слева (иконка + название).
+ *  `badge` — сколько в разделе настроено (число справа в строке): навигация
+ *  сразу показывает, где что есть, не открывая раздел. */
 export interface SettingsSplitSection {
   id: string;
   label: string;
   icon: LucideIcon;
+  badge?: number;
 }
+
+/** Габарит окна: `default` — настройки типа (48rem, высота по содержимому);
+ *  `wide` — настройка элемента маршрута (кнопка, действие): условия читаются
+ *  фразой в несколько контролов в ряд — 64rem, высота ФИКСИРОВАННАЯ, чтобы
+ *  окно не прыгало при смене раздела. */
+export type SettingsSplitSize = 'default' | 'wide';
+
+const SIZE_CLASS: Record<SettingsSplitSize, string> = {
+  default: 'max-h-[92vh] min-h-[min(34rem,88vh)] max-w-[48rem] sm:max-w-[48rem]',
+  wide: 'h-[min(46rem,92vh)] max-w-[64rem] sm:max-w-[64rem]',
+};
 
 /**
  * Каркас окна настроек типа (ревизия UI v3, #857) — грамматика окна атрибута
@@ -40,6 +54,9 @@ export interface SettingsSplitSection {
  */
 export function SettingsSplitDialog({
   title,
+  subtitle,
+  size = 'default',
+  className,
   sectionsLabel,
   sections,
   active,
@@ -49,6 +66,11 @@ export function SettingsSplitDialog({
   children,
 }: {
   title: ReactNode;
+  /** Строка под заголовком: чей это раздел и когда правки вступают в силу. */
+  subtitle?: ReactNode;
+  size?: SettingsSplitSize;
+  /** Доп. классы окна (например `nokey`: клавиши ввода не уходят холсту). */
+  className?: string;
   /** Доступное имя навигации и подпись её заголовка. */
   sectionsLabel: string;
   sections: readonly SettingsSplitSection[];
@@ -65,10 +87,12 @@ export function SettingsSplitDialog({
       <DialogContent
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
-        className="flex max-h-[92vh] min-h-[min(34rem,88vh)] max-w-[48rem] flex-col gap-5 overflow-hidden p-5 sm:max-w-[48rem]"
+        aria-describedby={undefined}
+        className={cn('flex flex-col gap-5 overflow-hidden p-5', SIZE_CLASS[size], className)}
       >
-        <DialogHeader className="shrink-0">
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader className="shrink-0 gap-1.5">
+          <DialogTitle className="min-w-0 truncate">{title}</DialogTitle>
+          {subtitle ? <p className="text-xs text-muted-foreground">{subtitle}</p> : null}
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 gap-6">
@@ -127,7 +151,12 @@ export function SettingsSplitDialog({
                       strokeWidth={1.75}
                       aria-hidden
                     />
-                    <span className="min-w-0 truncate">{section.label}</span>
+                    <span className="min-w-0 flex-1 truncate">{section.label}</span>
+                    {section.badge ? (
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
+                        {section.badge}
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}

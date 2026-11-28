@@ -16,6 +16,7 @@ import {
   withOverridePolicy,
   withSubject,
   asyncRulesOf,
+  withPredicateAt,
 } from './condition-rules.js';
 import type { Rules } from './transition-rules.js';
 
@@ -100,5 +101,36 @@ describe('condition-rules: правила общей выборки кнопки
     });
     expect(withRole.override.projectRole).toBe('manager');
     expect(withRole.override.mode).toBe('default');
+  });
+});
+
+describe('condition-rules: связность выборки при правке (#1076)', () => {
+  const TYPE_A = '00000000-0000-4000-8000-00000000000a';
+  const TYPE_B = '00000000-0000-4000-8000-00000000000b';
+  const STAGE = '00000000-0000-4000-8000-0000000000c1';
+  const base = {
+    ...emptyConditionQuery(),
+    where: [
+      { kind: 'type_is', typeId: TYPE_A },
+      { kind: 'stage_is', stageId: STAGE },
+      { kind: 'outcome', outcome: 'success' },
+    ],
+  } as ReturnType<typeof emptyConditionQuery>;
+
+  it('смена типа записи снимает статусы прежнего типа, остальное остаётся', () => {
+    const next = withPredicateAt(base, 0, { kind: 'type_is', typeId: TYPE_B });
+    expect(next.where.map((p) => p.kind)).toEqual(['type_is', 'outcome']);
+  });
+
+  it('правка не-типа статусы не трогает; снятие типа уносит статусы', () => {
+    const same = withPredicateAt(base, 2, { kind: 'outcome', outcome: 'cancelled' });
+    expect(same.where.map((p) => p.kind)).toEqual(['type_is', 'stage_is', 'outcome']);
+    const removed = removePredicateAt(base, 0);
+    expect(removed.where.map((p) => p.kind)).toEqual(['outcome']);
+  });
+
+  it('смена «какие записи» на другой вид сбрасывает условия по записи', () => {
+    expect(withSubject(base, { kind: 'subtasks' }).where).toHaveLength(3);
+    expect(withSubject(base, { kind: 'project' }, true).where).toEqual([]);
   });
 });
