@@ -112,7 +112,9 @@ export function FilterPanelExtSections({
             { value: '', label: t.groupNone },
             ...groupFields.map((f) => ({ value: f.value, label: f.label })),
           ]}
-          value={state.group?.field}
+          // '' — пункт «Без группировки»: пустое значение показало бы
+          // подсказку фильтра «Все», а здесь не фильтр, а выбор поля.
+          value={state.group?.field ?? ''}
           onChange={(v) => state.setGroup(v ? { field: v as ListField } : undefined)}
           ariaLabel={t.groupBy}
         />

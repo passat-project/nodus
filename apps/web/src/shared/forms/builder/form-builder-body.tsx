@@ -52,7 +52,7 @@ export function BuilderSheet<X>({
   if (fill) {
     return (
       <div className="mx-auto flex min-h-0 w-full max-w-2xl min-w-0 flex-col overflow-hidden rounded-xl bg-popover ring-1 ring-foreground/10">
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-6 pb-6">
+        <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto px-6 pt-6 pb-6">
           {host.fixedTop}
           <div className="pt-3">{canvas}</div>
           {host.footer}

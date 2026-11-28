@@ -113,7 +113,9 @@ export function ProjectCard({ projectId }: { projectId: string }) {
   const panel = (tabId: string): ReactNode => {
     if (isProjectViewTabId(tabId)) {
       const view = viewsById.get(savedViewIdOfTab(tabId) ?? '');
-      return view ? <ProjectViewTab projectId={project.id} view={view} /> : null;
+      return view ? (
+        <ProjectViewTab projectId={project.id} view={view} canManage={project.access.canManage} />
+      ) : null;
     }
     switch (tabId as ProjectTabId) {
       case 'structure':

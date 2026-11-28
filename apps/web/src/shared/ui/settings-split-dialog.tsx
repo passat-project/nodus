@@ -102,7 +102,7 @@ export function SettingsSplitDialog({
               role="tablist"
               aria-orientation="vertical"
               aria-label={sectionsLabel}
-              className="-mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto px-1"
+              className="-mx-1 flex min-h-0 scroll-fade-y flex-col gap-0.5 overflow-y-auto px-1"
             >
               {sections.map((section) => {
                 const Icon = section.icon;
@@ -172,7 +172,7 @@ export function SettingsSplitDialog({
             role="tabpanel"
             id={`${id}-${active}-panel`}
             aria-labelledby={`${id}-${active}-tab`}
-            className="-m-1.5 min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-1.5"
+            className="-m-1.5 min-h-0 min-w-0 flex-1 scroll-fade-y overflow-x-hidden overflow-y-auto p-1.5"
           >
             <div className="flex min-w-0 flex-col gap-5">{children}</div>
           </div>

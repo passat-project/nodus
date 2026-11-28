@@ -1,4 +1,4 @@
-import type { ConditionPredicate, CustomFieldDefinition } from '@nodus/contracts';
+import type { ConditionPredicate, CustomFieldDefinition, TaskSystemState } from '@nodus/contracts';
 import { customFieldIdOfKey, customFieldKey } from '@nodus/contracts';
 
 import { isActiveFilter, type FilterState, type FilterValue } from '../list-filters.js';
@@ -185,4 +185,41 @@ export function sanitizeSavedViewExt<
       (t) => t.fn === 'count' || (t.field !== undefined && isLiveField(t.field, definitions)),
     ),
   };
+}
+
+/** Поля журнала, которые вид умеет СОХРАНИТЬ (#435, #1076): кроме атрибутов
+ *  cf.* — «Стадия» (stage_is) и «Состояние» (system_state), ровно то, что
+ *  читает обратно `predicatesToFilterState`. Прочие поля панели
+ *  (ответственный, срок, приоритет…) — фильтр сессии, в вид не пишутся. */
+export const PERSISTABLE_JOURNAL_FIELDS: ReadonlySet<string> = new Set(['stage', 'systemState']);
+
+export function isPersistableFilterField(fieldId: string): boolean {
+  return customFieldIdOfKey(fieldId) !== null || PERSISTABLE_JOURNAL_FIELDS.has(fieldId);
+}
+
+/** Условия панели, которые сохраняются в вид: атрибуты + стадия + состояние. */
+export function persistablePredicates(
+  state: FilterState,
+  definitions: readonly CustomFieldDefinition[],
+): ConditionPredicate[] {
+  const predicates = [...splitAttributeFilter(state, definitions).predicates];
+  const stage = state.stage;
+  if (typeof stage === 'string' && stage) predicates.push({ kind: 'stage_is', stageId: stage });
+  const systemState = state.systemState;
+  if (typeof systemState === 'string' && systemState) {
+    predicates.push({ kind: 'system_state', state: systemState as TaskSystemState });
+  }
+  return predicates;
+}
+
+/** База вида, которую панель не показывает (тип записи и т.п., #665):
+ *  при сохранении панели она остаётся, а представимое панелью заменяется
+ *  её состоянием — без дублей (панель сама открыта из сохранённого). */
+export function viewBasePredicates(filter: readonly ConditionPredicate[]): ConditionPredicate[] {
+  return filter.filter(
+    (predicate) =>
+      predicate.kind !== 'stage_is' &&
+      predicate.kind !== 'system_state' &&
+      !(predicate.kind === 'field' && customFieldIdOfKey(predicate.field) !== null),
+  );
 }

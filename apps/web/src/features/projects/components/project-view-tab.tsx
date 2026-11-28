@@ -1,47 +1,25 @@
-/* eslint-disable nodus-internal/max-lines-warn -- вкладка-список проекта #435: три таблицы сущностей (задачи/письма/папки) одной рамкой — общий тулбар и применение вида, разрезание дублировало бы его */
+/* eslint-disable nodus-internal/max-lines-warn -- вкладка-список проекта #435: применение вида, несохранённые правки, сохранение и права — один поток состояния панели; таблицы сущностей вынесены в project-view-tables.tsx (#1076) */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  FolderListItem,
-  LetterListItem,
-  ListViewColumn,
-  SavedView,
-  TaskListItem,
-  ViewSort,
-} from '@nodus/contracts';
+import type { ListViewColumn, SavedView, ViewSort } from '@nodus/contracts';
 import { listsStrings } from '@nodus/contracts';
 import { toast } from 'sonner';
-import { Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@nodus/ui/components/button';
 
-import { useOpenCard } from '../../../app/shell/use-card-stack.js';
-import { letterRows, useLettersInfinite } from '../../../shared/api/letters-list.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
-import {
-  customFieldValuesOf,
-  useCustomFieldDefinitions,
-} from '../../../shared/custom-fields/queries.js';
-import { useCustomFieldFilterDefs } from '../../../shared/custom-fields/filter-defs.js';
+import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
-import { DataTable } from '../../../shared/views/data-table.js';
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
-import type {
-  ActiveListFilter,
-  FilterFieldDef,
-  FilterState,
-} from '../../../shared/views/list-filters.js';
-import {
-  folderRowValue,
-  letterRowValue,
-  taskRowValue,
-} from '../../../shared/views/list-ext/list-field-values.js';
+import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import {
   listFieldOfColumn,
   type ListExtParams,
 } from '../../../shared/views/list-ext/list-ext-query.js';
 import {
+  persistablePredicates,
   sanitizeSavedViewExt,
   splitAttributeFilter,
+  viewBasePredicates,
 } from '../../../shared/views/list-ext/list-ext-predicates.js';
 import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
 import {
@@ -51,20 +29,23 @@ import {
 import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
 import {
+  useCreateSavedView,
   useDeleteSavedView,
   useUpdateSavedView,
 } from '../../../shared/views/list-ext/saved-views-api.js';
-import { useGroupKeyLabeler } from '../../../shared/views/list-ext/use-list-lookups.js';
 import { useLetterTableFields } from '../../../shared/views/letter-table-fields.js';
-import { useLetterFilterDefs } from '../../../shared/views/letter-filter-fields.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
-import { taskBuiltinPresets, useTaskFilterDefs } from '../../../shared/views/task-filter-fields.js';
+import { taskBuiltinPresets } from '../../../shared/views/task-filter-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
-import { useFilteredList, useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { useViewStore } from '../../../shared/views/view-store.js';
-import { useProjectTaskPages } from '../api/projects-api.js';
-import { useProjectFolderPages } from '../api/project-folders-api.js';
+import { ProjectViewTabMenu } from './project-view-tab-menu.js';
+import {
+  ProjectViewFoldersTable,
+  ProjectViewLettersTable,
+  ProjectViewTasksTable,
+} from './project-view-tables.js';
 import { ProjectAddListTabDialog } from './project-add-list-tab-dialog.js';
 import { useFilterDefsOfEntity } from '../lib/view-tab-filter-defs.js';
 
@@ -78,7 +59,20 @@ import { useFilterDefsOfEntity } from '../lib/view-tab-filter-defs.js';
  * ext-конвейер с рамкой projectId держит строки, группы и итоги по всей
  * выборке (у писем — `?projectId=` в ext-списке).
  */
-export function ProjectViewTab({ projectId, view }: { projectId: string; view: SavedView }) {
+export function ProjectViewTab({
+  projectId,
+  view,
+  canManage,
+}: {
+  projectId: string;
+  view: SavedView;
+  /** Руководство проекта: правит и удаляет ОБЩИЕ списки (права решает сервер). */
+  canManage: boolean;
+}) {
+  // Кто правит этот список (#1076): личный — его автор (чужих личных сервер
+  // не отдаёт), общий — руководство проекта; списки типов (#665) правятся в
+  // «Процессах». Остальным — фильтр сессии и скрытие вкладки у себя («+»).
+  const canEdit = view.level === 'personal' || (view.level === 'project' && canManage);
   const viewKey = `projects.view.${view.id}`;
   const { data: definitions } = useCustomFieldDefinitions(
     view.entity === 'folder' ? 'node' : view.entity,
@@ -137,10 +131,27 @@ export function ProjectViewTab({ projectId, view }: { projectId: string; view: S
   );
   // База вида (type_is и др., непереводимые панелью) + панельные предикаты
   // (потолок конъюнкции — 10, как у выборки #635).
+  // Без дублей (#1076): панель открыта из сохранённого вида, поэтому
+  // представимое панелью (атрибуты, стадия, состояние) берётся из НЕЁ, а из
+  // вида — только база, которой в панели нет (тип записи и т.п.).
+  const basePredicates = useMemo(() => viewBasePredicates(saved.filter), [saved.filter]);
   const filterPredicates = useMemo(
-    () => [...saved.filter, ...split.predicates].slice(0, 10),
-    [saved.filter, split.predicates],
+    () => [...basePredicates, ...split.predicates].slice(0, 10),
+    [basePredicates, split.predicates],
   );
+  // Что сохранится в вид: база + атрибуты + стадия + состояние панели.
+  const persistedFilter = useMemo(
+    () =>
+      [...basePredicates, ...persistablePredicates(toolbar.filters, definitionList)].slice(0, 10),
+    [basePredicates, toolbar.filters, definitionList],
+  );
+  const dirty =
+    settingsKeyOf(persistedFilter, ext.sort, ext.group, ext.totals) !==
+    settingsKeyOf(saved.filter, saved.sort, saved.group, saved.totals);
+  const resetChanges = () => {
+    toolbar.setFilters(predicatesToFilterState(saved.filter));
+    ext.applyViewExt(saved);
+  };
   const clientDefs = useMemo(
     () => defs.filter((def) => !split.serverFieldIds.has(def.id)),
     [defs, split.serverFieldIds],
@@ -163,6 +174,35 @@ export function ProjectViewTab({ projectId, view }: { projectId: string; view: S
   // Удаление списка — в его же панели (в меню «+» только видимость вкладок):
   // настройка живёт там, где настраивается.
   const deleteView = useDeleteSavedView();
+  const restoreView = useCreateSavedView();
+  // Удаление — после подтверждения, и всё равно с «Вернуть» в тосте: список
+  // пересоздаётся тем же содержимым (новая вкладка у всех, кому доступен).
+  const removeView = () =>
+    deleteView.mutate(view.id, {
+      onSuccess: () =>
+        toast.success(listsStrings.tabs.deleted, {
+          description: view.name,
+          action: {
+            label: listsStrings.tabs.restore,
+            onClick: () =>
+              restoreView.mutate(
+                {
+                  name: view.name,
+                  entity: view.entity,
+                  scope: { kind: 'project', projectId },
+                  level: view.level === 'project' ? 'project' : 'personal',
+                  filter: view.filter,
+                  sort: view.sort,
+                  ...(view.group ? { group: view.group } : {}),
+                  totals: view.totals,
+                  columns: view.columns,
+                },
+                { onError: () => toast.error(listsStrings.tabs.restoreError) },
+              ),
+          },
+        }),
+      onError: () => toast.error(listsStrings.tabs.deleteError),
+    });
   // Окно правки настроек (карандаш тулбара): те же разделы, что при создании.
   const [editOpen, setEditOpen] = useState(false);
   // Правка настроек созданного списка: текущее состояние панели (условия
@@ -174,7 +214,7 @@ export function ProjectViewTab({ projectId, view }: { projectId: string; view: S
       {
         id: view.id,
         body: {
-          filter: filterPredicates,
+          filter: persistedFilter,
           sort: ext.sort,
           // null — снять группировку: пропуск ключа означал бы «не трогать»,
           // и снятая группировка молча возвращалась при повторном открытии.
@@ -230,41 +270,35 @@ export function ProjectViewTab({ projectId, view }: { projectId: string; view: S
           }}
           right={
             <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={listsStrings.tabs.editSettings}
-                title={listsStrings.tabs.editSettings}
-                onClick={() => setEditOpen(true)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Pencil className="size-4" strokeWidth={1.75} />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={listsStrings.tabs.saveChanges}
-                title={listsStrings.tabs.saveChanges}
-                disabled={updateView.isPending}
-                onClick={saveChanges}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Save className="size-4" strokeWidth={1.75} />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={listsStrings.tabs.deleteTab}
-                title={listsStrings.tabs.deleteTab}
-                disabled={deleteView.isPending}
-                onClick={() => deleteView.mutate(view.id)}
-                className="text-muted-foreground hover:text-danger"
-              >
-                <Trash2 className="size-4" strokeWidth={1.75} />
-              </Button>
+              {dirty && canEdit ? (
+                <>
+                  <Button type="button" variant="ghost" size="sm" onClick={resetChanges}>
+                    {listsStrings.tabs.resetChanges}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={updateView.isPending}
+                    title={listsStrings.tabs.saveChanges}
+                    onClick={saveChanges}
+                  >
+                    {listsStrings.tabs.saveChangesShort}
+                  </Button>
+                </>
+              ) : null}
+              {dirty && !canEdit ? (
+                <Button type="button" variant="ghost" size="sm" onClick={resetChanges}>
+                  {listsStrings.tabs.resetChanges}
+                </Button>
+              ) : null}
+              {canEdit ? (
+                <ProjectViewTabMenu
+                  view={view}
+                  deleting={deleteView.isPending}
+                  onEdit={() => setEditOpen(true)}
+                  onDelete={removeView}
+                />
+              ) : null}
               <ViewSettings viewKey={viewKey} defs={fields} />
             </>
           }
@@ -319,208 +353,26 @@ export function ProjectViewTab({ projectId, view }: { projectId: string; view: S
   );
 }
 
-/** Общие пропсы таблиц вкладки. */
-interface ViewTableProps {
-  projectId: string;
-  search?: string;
-  extParams: ListExtParams;
-  viewKey: string;
-  serverSort: ViewSort | null;
-  ext: ReturnType<typeof useListExt>;
-  /** Поля фильтра, не переведённые в предикаты (клиентский остаток). */
-  clientDefs: readonly { id: string }[];
-  filterState: FilterState;
-}
-
-function ProjectViewTasksTable({
-  projectId,
-  search,
-  extParams,
-  viewKey,
-  serverSort,
-  ext,
-  clientDefs,
-  filterState,
-}: ViewTableProps) {
-  const query = useProjectTaskPages(projectId, search, extParams);
-  const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
-  const defs = useTaskFilterDefs({ projectVisible: false });
-  const filter = useMemo<ActiveListFilter<TaskListItem>>(
-    () => ({
-      defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),
-      state: filterState,
-      query: '',
-    }),
-    [defs, clientDefs, filterState],
-  );
-  const rows = useFilteredList(items, filter);
-  const openCard = useOpenCard();
-  const fields = useTaskTableFields({ projectVisible: false });
-  const { data: definitions } = useCustomFieldDefinitions('task');
-  const labeler = useGroupKeyLabeler('task', definitions);
-  return (
-    <DataTable
-      viewKey={viewKey}
-      selectable={false}
-      defs={fields}
-      rows={rows}
-      rowKey={(task) => task.id}
-      isLoading={query.isLoading}
-      hasNextPage={query.hasNextPage}
-      isFetchingNextPage={query.isFetchingNextPage}
-      onLoadMore={() => void query.fetchNextPage()}
-      onOpenRow={(task, rowEl) =>
-        openCard({ kind: 'task', id: task.id }, rowEl.getBoundingClientRect())
-      }
-      ext={{
-        serverSort,
-        onServerSortCycle: (fieldId) =>
-          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'task')),
-        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'task') !== null,
-        groups: extParams.group
-          ? {
-              buckets: query.data?.pages[0]?.groups ?? [],
-              keyOf: (task) => taskRowValue(task, extParams.group!.field),
-              labelOf: (key) => labeler(extParams.group!.field, key),
-            }
-          : undefined,
-        totals:
-          extParams.totals.length > 0
-            ? { values: query.data?.pages[0]?.totals ?? [], defs: extParams.totals }
-            : undefined,
-      }}
-    />
-  );
-}
-
-function ProjectViewLettersTable({
-  projectId,
-  search,
-  extParams,
-  viewKey,
-  serverSort,
-  ext,
-  clientDefs,
-  filterState,
-}: ViewTableProps) {
-  // Рамка проекта (#435): сервер — `?projectId=` в `GET /letters` держит
-  // строки и группы/итоги по всей выборке проекта, запросом не снимается.
-  const query = useLettersInfinite(
-    null,
-    { projectId, search: search || undefined },
-    { ext: extParams },
-  );
-  const serverRows = useMemo(() => letterRows(query.data), [query.data]);
-  const defs = useLetterFilterDefs(serverRows, {});
-  const filter = useMemo<ActiveListFilter<LetterListItem>>(
-    () => ({
-      defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),
-      state: filterState,
-      query: '',
-    }),
-    [defs, clientDefs, filterState],
-  );
-  const rows = useFilteredList(serverRows, filter);
-  const openCard = useOpenCard();
-  const fields = useLetterTableFields({});
-  const { data: definitions } = useCustomFieldDefinitions('letter');
-  const labeler = useGroupKeyLabeler('letter', definitions);
-  return (
-    <DataTable
-      viewKey={viewKey}
-      selectable={false}
-      defs={fields}
-      rows={rows}
-      rowKey={(letter) => letter.id}
-      isLoading={query.isLoading}
-      hasNextPage={query.hasNextPage}
-      isFetchingNextPage={query.isFetchingNextPage}
-      onLoadMore={() => void query.fetchNextPage()}
-      onOpenRow={(letter, rowEl) =>
-        openCard({ kind: 'letter', id: letter.id }, rowEl.getBoundingClientRect())
-      }
-      ext={{
-        serverSort,
-        onServerSortCycle: (fieldId) =>
-          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'letter')),
-        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'letter') !== null,
-        groups: extParams.group
-          ? {
-              buckets: query.data?.pages[0]?.groups ?? [],
-              keyOf: (letter) => letterRowValue(letter, extParams.group!.field),
-              labelOf: (key) => labeler(extParams.group!.field, key),
-            }
-          : undefined,
-      }}
-    />
-  );
-}
-
-function ProjectViewFoldersTable({
-  projectId,
-  extParams,
-  viewKey,
-  serverSort,
-  ext,
-  clientDefs,
-  filterState,
-}: ViewTableProps) {
-  const query = useProjectFolderPages(projectId, extParams);
-  const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
-  const defs = useCustomFieldFilterDefs('node', customFieldValuesOf);
-  const filter = useMemo<ActiveListFilter<FolderListItem>>(
-    () => ({
-      defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),
-      state: filterState,
-      query: '',
-    }),
-    [defs, clientDefs, filterState],
-  );
-  const rows = useFilteredList(items, filter);
-  const fields = useFolderTableFields();
-  const { data: definitions } = useCustomFieldDefinitions('node');
-  const labeler = useGroupKeyLabeler('folder', definitions);
-  // Папка без карточки-слайдера: свойства живут в дереве структуры — клик по
-  // строке вкладки-списка ничего не открывает (список читает папки).
-  const noopOpen = () => undefined;
-  return (
-    <DataTable
-      viewKey={viewKey}
-      selectable={false}
-      defs={fields}
-      rows={rows}
-      rowKey={(folder) => folder.id}
-      isLoading={query.isLoading}
-      hasNextPage={query.hasNextPage}
-      isFetchingNextPage={query.isFetchingNextPage}
-      onLoadMore={() => void query.fetchNextPage()}
-      onOpenRow={noopOpen}
-      label={listsStrings.listEntityLabels.folder}
-      ext={{
-        serverSort,
-        onServerSortCycle: (fieldId) =>
-          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'folder')),
-        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'folder') !== null,
-        groups: extParams.group
-          ? {
-              buckets: query.data?.pages[0]?.groups ?? [],
-              keyOf: (folder) => folderRowValue(folder, extParams.group!.field),
-              labelOf: (key) => labeler(extParams.group!.field, key),
-            }
-          : undefined,
-        totals:
-          extParams.totals.length > 0
-            ? { values: query.data?.pages[0]?.totals ?? [], defs: extParams.totals }
-            : undefined,
-      }}
-    />
-  );
-}
-
 /** Реестры колонок по сущности вкладки. */
 function useFieldsOf(entity: 'task' | 'letter' | 'folder') {
   const taskFields = useTaskTableFields({ projectVisible: false });
   const letterFields = useLetterTableFields({});
   const folderFields = useFolderTableFields();
   return entity === 'task' ? taskFields : entity === 'letter' ? letterFields : folderFields;
+}
+
+/** Ключ сравнения настроек вида (#1076): порядок условий не важен — иначе
+ *  открытый без правок список считался бы изменённым. */
+function settingsKeyOf(
+  filter: readonly unknown[],
+  sort: readonly unknown[],
+  group: unknown,
+  totals: readonly unknown[],
+): string {
+  return JSON.stringify([
+    filter.map((predicate) => JSON.stringify(predicate)).sort(),
+    sort,
+    group ?? null,
+    totals,
+  ]);
 }

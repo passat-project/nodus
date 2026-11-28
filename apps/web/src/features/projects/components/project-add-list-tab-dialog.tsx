@@ -28,7 +28,11 @@ import {
   groupFieldOptions,
   numericFieldOptions,
 } from '../../../shared/views/list-ext/list-field-options.js';
-import { splitAttributeFilter } from '../../../shared/views/list-ext/list-ext-predicates.js';
+import {
+  isPersistableFilterField,
+  persistablePredicates,
+  viewBasePredicates,
+} from '../../../shared/views/list-ext/list-ext-predicates.js';
 import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
 import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import {
@@ -122,8 +126,11 @@ export function ProjectAddListTabDialog({
   );
   const createView = useCreateSavedView();
   const updateView = useUpdateSavedView();
-  const split = useMemo(
-    () => splitAttributeFilter(toolbar.filters, definitionList),
+  // Сохраняется только то, что вид умеет хранить (атрибуты, стадия,
+  // состояние): прочие поля журнала окно не показывает — иначе условие
+  // «Ответственный» молча терялось бы при сохранении.
+  const predicates = useMemo(
+    () => persistablePredicates(toolbar.filters, definitionList),
     [toolbar.filters, definitionList],
   );
 
@@ -159,7 +166,7 @@ export function ProjectAddListTabDialog({
           id: editView.id,
           body: {
             name: trimmed,
-            filter: split.predicates,
+            filter: [...viewBasePredicates(editView.filter), ...predicates].slice(0, 10),
             sort: ext.sort,
             group: ext.group ?? null,
             totals: ext.totals,
@@ -182,7 +189,7 @@ export function ProjectAddListTabDialog({
         entity,
         scope: { kind: 'project', projectId },
         level,
-        filter: split.predicates,
+        filter: predicates,
         sort: ext.sort,
         group: ext.group,
         totals: ext.totals,
@@ -219,7 +226,7 @@ export function ProjectAddListTabDialog({
         <DialogHeader className="shrink-0">
           <DialogTitle>{editView ? t.editListTitle : t.addListTitle}</DialogTitle>
         </DialogHeader>
-        <div className="-m-1.5 flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto p-1.5">
+        <div className="-m-1.5 flex min-h-0 flex-1 scroll-fade-y flex-col gap-5 overflow-x-hidden overflow-y-auto p-1.5">
           <label className="flex min-w-0 flex-col gap-1.5">
             <span className="text-[13px] text-muted-foreground">{t.tabName}</span>
             <Input
@@ -265,7 +272,7 @@ export function ProjectAddListTabDialog({
             <NodeLabel label={t.conditions} />
             <div className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-2.5">
               {(defs as FilterFieldDef<never>[])
-                .filter((def) => !def.hidden)
+                .filter((def) => !def.hidden && isPersistableFilterField(def.id))
                 .map((def) => (
                   <FilterFieldControl
                     key={def.id}
