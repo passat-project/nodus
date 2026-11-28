@@ -85,7 +85,7 @@ export const listsStrings = {
   /** Вкладки-списки карточки проекта (#435): создание из «+». */
   tabs: {
     addList: 'Новый список',
-    addListTitle: 'Новая вкладка-список',
+    addListTitle: 'Новый список',
     whatToShow: 'Что показывать',
     entityTask: 'Задачи этого проекта',
     entityLetter: 'Письма проекта',
@@ -94,8 +94,11 @@ export const listsStrings = {
     tabNamePlaceholder: 'Например, Переработки',
     access: 'Кому доступна вкладка',
     accessPersonal: 'Личная — только мне',
+    accessPersonalHint: 'Вкладку видите только вы',
     accessProject: 'Общая — всему проекту',
-    saveTab: 'Сохранить вкладкой',
+    accessProjectHint: 'Вкладку видят все участники проекта',
+    conditions: 'Условия',
+    saveTab: 'Создать список',
     saveTabError: 'Не удалось сохранить вкладку',
     listTab: 'Список',
     deleteTab: 'Удалить вкладку-список',

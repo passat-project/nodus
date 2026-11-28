@@ -93,7 +93,7 @@ describe('ProjectAddListTabDialog: что показывать → панель 
     fireEvent.change(screen.getByPlaceholderText('Например, Переработки'), {
       target: { value: 'Переписка' },
     });
-    fireEvent.click(screen.getByText('Сохранить вкладкой'));
+    fireEvent.click(screen.getByText('Создать список'));
     expect(mutate).toHaveBeenCalledTimes(1);
     expect(created.current).toMatchObject({
       name: 'Переписка',
@@ -110,7 +110,7 @@ describe('ProjectAddListTabDialog: что показывать → панель 
       target: { value: 'Сметы' },
     });
     fireEvent.click(screen.getByText('Общая — всему проекту'));
-    fireEvent.click(screen.getByText('Сохранить вкладкой'));
+    fireEvent.click(screen.getByText('Создать список'));
     expect(created.current).toMatchObject({ level: 'project' });
   });
 
@@ -120,7 +120,7 @@ describe('ProjectAddListTabDialog: что показывать → панель 
     fireEvent.change(screen.getByPlaceholderText('Например, Переработки'), {
       target: { value: 'Мои переработки' },
     });
-    fireEvent.click(screen.getByText('Сохранить вкладкой'));
+    fireEvent.click(screen.getByText('Создать список'));
     expect(created.current).toMatchObject({ level: 'personal' });
   });
 

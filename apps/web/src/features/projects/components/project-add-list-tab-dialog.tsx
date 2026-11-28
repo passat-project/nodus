@@ -4,13 +4,20 @@ import { ListTodo, Mail, FolderTree } from 'lucide-react';
 import type { ListEntity, SavedView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
-import { FilterPanel } from '../../../shared/views/filter-panel.js';
+import { ModeChoices } from '../../../shared/ui/panel/panel-kit.js';
+import { FilterFieldControl } from '../../../shared/views/filter-field-control.js';
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
 import type {
   FilterFieldDef,
@@ -199,35 +206,48 @@ export function ProjectAddListTabDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {/* Высота ФИКСИРОВАННАЯ (канон многошаговых окон): шапка/футер и кнопки
-          не меняют положения при смене «что показывать» — растёт только
-          скроллящееся тело. */}
-      <DialogContent className="flex h-[85vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-        {/* h-11 — центр строки совпадает с центром крестика окна (top-2 +
-            icon-sm 28px → 22px), волна владельца: «выровнять по крестику». */}
-        <DialogHeader className="flex h-11 shrink-0 flex-row items-center border-b border-border px-4">
-          <DialogTitle className="text-base font-semibold">
-            {editView ? t.editListTitle : t.addListTitle}
-          </DialogTitle>
+      {/* Грамматика окон с пополняемыми данными (#1076): мимо-клик не теряет
+          настройку, углового крестика нет — «Отмена» или Esc; линий-разделителей
+          у шапки и футера нет. Высота ФИКСИРОВАННАЯ: кнопки не прыгают при смене
+          «что показывать» — скроллится только тело. */}
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        onInteractOutside={(event) => event.preventDefault()}
+        className="flex h-[min(46rem,90vh)] w-full flex-col gap-5 overflow-hidden p-5 sm:max-w-3xl"
+      >
+        <DialogHeader className="shrink-0">
+          <DialogTitle>{editView ? t.editListTitle : t.addListTitle}</DialogTitle>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
+        <div className="-m-1.5 flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto p-1.5">
+          <label className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-[13px] text-muted-foreground">{t.tabName}</span>
+            <Input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t.tabNamePlaceholder}
+            />
+          </label>
+
           {/* Выбор сущности — только созданию: у существующего списка сущность
               менять нельзя (рамка и настройки принадлежат ей). */}
           {editView ? null : (
-            <>
-              <NodeLabel label={t.whatToShow} />
-              <div className="grid grid-cols-3 gap-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <span className="text-[13px] text-muted-foreground">{t.whatToShow}</span>
+              <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.whatToShow}>
                 {ENTITY_CHOICES.map((choice) => (
                   <button
                     key={choice.entity}
                     type="button"
+                    role="radio"
+                    aria-checked={entity === choice.entity}
                     onClick={() => setEntity(choice.entity)}
-                    aria-pressed={entity === choice.entity}
                     className={cn(
-                      'flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-left text-sm transition-colors',
+                      'flex h-10 min-w-0 items-center gap-2 rounded-lg border px-3 text-left text-sm transition-colors',
                       entity === choice.entity
-                        ? 'border-ring bg-accent text-foreground'
-                        : 'text-secondary-foreground hover:bg-accent/50',
+                        ? 'border-primary bg-primary/5 text-foreground'
+                        : 'border-border text-secondary-foreground hover:bg-accent/60',
                     )}
                   >
                     <choice.icon className="size-4 shrink-0" strokeWidth={1.75} />
@@ -235,73 +255,63 @@ export function ProjectAddListTabDialog({
                   </button>
                 ))}
               </div>
-            </>
+            </div>
           )}
 
-          {/* Та же панель фильтра, что в журналах: условия + группировка/итоги.
-              shrink-0 обязателен: flex-body иначе СЖИМАЕТ панель до огрызка,
-              а обёртка с overflow-hidden режет нижние поля без всякого
-              скролла (волна владельца 28.11); при природной высоте панели
-              переполняется и скроллится ТЕЛО окна. */}
-          <div className="shrink-0 overflow-hidden rounded-lg border border-border">
-            <FilterPanel
-              toolbar={toolbar}
-              defs={defs as FilterFieldDef<never>[]}
-              builtinPresets={[]}
-              ext={{
-                sections: (
-                  <FilterPanelExtSections
-                    state={ext}
-                    groupFields={groupFields}
-                    numericFields={numericFields}
+          {/* Условия — те же поля, что в панели фильтра журналов, но без колонки
+              пресетов (сохранять фильтр внутри окна сохранения списка — лишнее):
+              двумя колонками, ниже — группировка и итоги. */}
+          <section className="flex min-w-0 flex-col gap-3">
+            <NodeLabel label={t.conditions} />
+            <div className="grid min-w-0 grid-cols-2 gap-x-6 gap-y-2.5">
+              {(defs as FilterFieldDef<never>[])
+                .filter((def) => !def.hidden)
+                .map((def) => (
+                  <FilterFieldControl
+                    key={def.id}
+                    def={def}
+                    value={toolbar.filters[def.id]}
+                    onChange={(value) => toolbar.setFilter(def.id, value)}
                   />
-                ),
-                removedFieldIds: [...split.removedFieldIds],
-                onReset: () => ext.reset(),
-              }}
+                ))}
+            </div>
+            <FilterPanelExtSections
+              state={ext}
+              groupFields={groupFields}
+              numericFields={numericFields}
             />
-          </div>
+          </section>
 
-          <NodeLabel label={t.tabName} />
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t.tabNamePlaceholder}
-            className="h-8"
-          />
           {/* Уровень доступа — только созданию: у существующего списка уровень
               не меняется (права и место хранения). */}
           {canManage && !editView ? (
-            <>
+            <section className="flex min-w-0 flex-col gap-3">
               <NodeLabel label={t.access} />
-              <div className="flex flex-col gap-1.5">
-                {(['project', 'personal'] as const).map((value) => (
-                  <label key={value} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="radio"
-                      name="list-tab-level"
-                      checked={level === value}
-                      onChange={() => setLevel(value)}
-                      className="size-4"
-                    />
-                    {value === 'project' ? t.accessProject : t.accessPersonal}
-                  </label>
-                ))}
-              </div>
-            </>
+              <ModeChoices<'project' | 'personal'>
+                value={level}
+                disabled={false}
+                ariaLabel={t.access}
+                options={[
+                  { value: 'project', label: t.accessProject, hint: t.accessProjectHint },
+                  { value: 'personal', label: t.accessPersonal, hint: t.accessPersonalHint },
+                ]}
+                onChange={setLevel}
+              />
+            </section>
           ) : null}
-          <p className="text-body-xs text-muted-foreground">{t.configure}</p>
+          <p className="text-xs text-muted-foreground">{t.configure}</p>
         </div>
-        {/* Футер закреплён (канон окна-пикера): длинная панель фильтра
-            скроллится телом, кнопка сохранения всегда доступна. */}
-        <div className="flex h-14 shrink-0 items-center justify-end gap-2 border-t border-border px-4">
+        <DialogFooter className="shrink-0">
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            {ui.common.cancel}
+          </Button>
           <Button
             disabled={!name.trim() || (editView ? updateView : createView).isPending}
             onClick={save}
           >
             {editView ? t.saveTabEdit : t.saveTab}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

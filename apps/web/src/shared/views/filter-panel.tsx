@@ -7,14 +7,13 @@ import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { FilterCombobox } from './filter-combobox.js';
+import { FilterFieldControl } from './filter-field-control.js';
 import {
   FilterPanelExportButton,
   FilterPanelSavedViews,
   FilterPanelSaveView,
 } from './filter-panel-ext.js';
-import { NumberRangeControl } from './filter-number-range.js';
-import type { DateRangeValue, FilterFieldDef, FilterValue } from './list-filters.js';
+import type { FilterFieldDef } from './list-filters.js';
 import { sameFilterState } from './list-filters.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
@@ -244,68 +243,5 @@ export function FilterPanel<T>({
         </div>
       </div>
     </div>
-  );
-}
-
-/** Контрол одного поля фильтра по его типу: справочники — комбобокс с
- *  подсказками (модель Битрикс24), даты — диапазон, строка — инпут. */
-function FilterFieldControl<T>({
-  def,
-  value,
-  onChange,
-}: {
-  def: FilterFieldDef<T>;
-  value: FilterValue;
-  onChange: (v: FilterValue) => void;
-}) {
-  if (def.type === 'select' || def.type === 'person') {
-    return (
-      <label className="flex items-center gap-2">
-        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        <FilterCombobox
-          options={def.options ?? []}
-          value={typeof value === 'string' ? value : undefined}
-          onChange={(v) => onChange(v)}
-          ariaLabel={def.label}
-        />
-      </label>
-    );
-  }
-  if (def.type === 'dateRange') {
-    const range: DateRangeValue =
-      typeof value === 'object' && value !== undefined ? (value as DateRangeValue) : {};
-    return (
-      <div className="flex items-center gap-2">
-        <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-        <Input
-          type="date"
-          aria-label={`${def.label}: ${ui.filters.dateFrom}`}
-          value={range.from ?? ''}
-          onChange={(e) => onChange({ ...range, from: e.target.value || undefined })}
-          className="h-8 flex-1 text-sm"
-        />
-        <Input
-          type="date"
-          aria-label={`${def.label}: ${ui.filters.dateTo}`}
-          value={range.to ?? ''}
-          onChange={(e) => onChange({ ...range, to: e.target.value || undefined })}
-          className="h-8 flex-1 text-sm"
-        />
-      </div>
-    );
-  }
-  if (def.type === 'numberRange') {
-    return <NumberRangeControl def={def} value={value} onChange={onChange} />;
-  }
-  return (
-    <label className="flex items-center gap-2">
-      <span className="w-28 shrink-0 text-body-xs text-muted-foreground">{def.label}</span>
-      <Input
-        value={typeof value === 'string' ? value : ''}
-        onChange={(e) => onChange(e.target.value || undefined)}
-        placeholder={def.placeholder}
-        className="h-8 flex-1 text-sm"
-      />
-    </label>
   );
 }
