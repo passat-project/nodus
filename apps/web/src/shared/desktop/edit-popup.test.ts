@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { NotificationSnapshot } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+
+const h = vi.hoisted(() => ({ api: vi.fn(), show: vi.fn(() => Promise.resolve('sent')) }));
+
+vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
+vi.mock('./desktop-bridge.js', () => ({
+  desktopShowPopup: (...args: unknown[]) => h.show(...(args as [])),
+  desktopFlashTaskbar: vi.fn(),
+  isDesktopShell: () => true,
+}));
+
+import { showEditPopup } from './edit-popup.js';
+import { resetPopupTargets, takePopupTarget } from './popup-targets.js';
+
+const CONV = '33333333-3333-4333-8333-333333333333';
+const MSG = '44444444-4444-4444-8444-444444444444';
+const ROOT = '55555555-5555-4555-8555-555555555555';
+
+function snap(over: Partial<NotificationSnapshot> = {}): NotificationSnapshot {
+  return {
+    notificationId: '66666666-6666-4666-8666-666666666666',
+    userId: '22222222-2222-4222-8222-222222222222',
+    priority: 'normal',
+    kind: 'chat.message_edited',
+    sourceId: CONV,
+    conversationId: CONV,
+    conversationTitle: 'Беседа',
+    messageId: MSG,
+    threadRootId: null,
+    preview: 'новый текст',
+    actorName: 'Петров Иван Сергеевич',
+    ...over,
+  };
+}
+
+function payload(): Record<string, unknown> {
+  return h.show.mock.calls[0]![0] as unknown as Record<string, unknown>;
+}
+
+afterEach(() => {
+  h.api.mockReset();
+  h.show.mockClear();
+  resetPopupTargets();
+});
+
+describe('попап о правке (#1079)', () => {
+  it('аватар и имя автора из самого сообщения, текст — «Изменено: …»', async () => {
+    h.api.mockResolvedValue({
+      items: [
+        {
+          id: MSG,
+          author: {
+            id: 'a',
+            displayName: 'Петров Иван Сергеевич',
+            avatarUrl: '/api/v1/files/f/content?exp=1&sig=s',
+          },
+        },
+      ],
+    });
+
+    await showEditPopup(snap(), CONV);
+
+    expect(h.api).toHaveBeenCalledWith(`/chat/conversations/${CONV}/messages/lookup?ids=${MSG}`);
+    expect(payload()).toMatchObject({
+      id: `edit:${MSG}`,
+      title: 'Петров Иван',
+      avatarUrl: `${window.location.origin}/api/v1/files/f/content?exp=1&sig=s`,
+      preview: ui.desktop.popupEdited('новый текст'),
+      urgent: false,
+    });
+  });
+
+  it('lookup не ответил — попап приходит с именем из снимка, без аватара', async () => {
+    h.api.mockRejectedValue(new Error('offline'));
+
+    await showEditPopup(snap(), CONV);
+
+    expect(payload().title).toBe('Петров Иван');
+    expect(payload().avatarUrl).toBeUndefined();
+  });
+
+  it('без имени и сообщения — прежний заголовок вида события, без запроса', async () => {
+    await showEditPopup(snap({ actorName: null, messageId: null }), CONV);
+
+    expect(h.api).not.toHaveBeenCalled();
+    expect(payload().title).toBe(ui.notifications.kindTitles['chat.message_edited']);
+  });
+
+  it('правка ответа в обсуждении запоминает тред для быстрого ответа (#1077)', async () => {
+    h.api.mockResolvedValue({ items: [] });
+
+    await showEditPopup(snap({ threadRootId: ROOT }), CONV);
+
+    expect(takePopupTarget(`edit:${MSG}`)).toEqual({
+      conversationId: CONV,
+      threadRootId: ROOT,
+      messageId: MSG,
+      seq: null,
+    });
+    expect(payload().threadRootId).toBe(ROOT);
+  });
+});

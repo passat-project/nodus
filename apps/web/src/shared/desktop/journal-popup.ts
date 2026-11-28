@@ -9,6 +9,7 @@ import { chatKeys } from '../chat/chat-keys.js';
 import { getOpenConversation } from '../chat/open-conversation.js';
 import { isOpenThreadMatch } from '../chat/open-thread.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
+import { showEditPopup } from './edit-popup.js';
 import { notifyDesktopLetter } from './letter-popup.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
@@ -41,7 +42,7 @@ export function notifyDesktopJournal(
     return;
   }
   if (snapshot.kind === 'chat.message_edited') {
-    showEditPopup(snapshot, queryClient);
+    gateEditPopup(snapshot, queryClient);
     return;
   }
   if (snapshot.kind === 'urgent.message' && attempt > 0) {
@@ -52,14 +53,14 @@ export function notifyDesktopJournal(
   // колокольчик (попапы задач — отдельный задел, вне скоупа #880).
 }
 
-/** Попап о правке: заголовок — вид события, превью — кто и новый текст.
+/** Гейт попапа о правке (сам попап — `edit-popup.ts`, #1079).
  *  Трэд-гейт наблюдателей (threadNotifyAllowed) здесь НЕ применяется — это
  *  осознанно: аудитория правки решена сервером (#974: правка в обсуждении —
  *  только наблюдателям треда, правка ленты — всем членам), попап согласован
  *  с журналом/колокольчиком. Правила тишины «смотрю в беседу»/mute/snooze —
  *  применяются; правка ответа в треде (#1072) гасится только открытым окном
  *  ЭТОГО треда, как у живого пути. */
-function showEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
+function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
   const conversationId = snapshot.conversationId;
   if (!conversationId) return;
   if (
@@ -73,29 +74,7 @@ function showEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
   }
   const flags = conversationFlags(queryClient, conversationId);
   if (flags?.muted || flags?.snoozed) return;
-  const text = (snapshot.preview ?? '').slice(0, 200);
-  const preview = snapshot.actorName ? `${snapshot.actorName}: ${text}` : text;
-  // Неймспейс edit: — иначе id=messageId совпал бы с живым попапом того же
-  // сообщения и дедуп стека swallowed бы правку, пока оригинал висит (#880,
-  // замечание валидатора): «отошёл, собеседник правит» — правка обязана прийти.
-  const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
-  // Цель быстрого ответа (#1077): ответ на правку в обсуждении — в обсуждение.
-  rememberPopupTarget(id, {
-    conversationId,
-    threadRootId: snapshot.threadRootId,
-    messageId: snapshot.messageId,
-    seq: null,
-  });
-  void desktopShowPopup({
-    id,
-    conversationId,
-    threadRootId: snapshot.threadRootId ?? undefined,
-    title: ui.notifications.kindTitles['chat.message_edited'],
-    preview,
-    urgent: false,
-    canReply: true,
-  });
-  void desktopFlashTaskbar(false);
+  void showEditPopup(snapshot, conversationId);
 }
 
 /** Повтор срочного: статичный попап (urgent), критичное мигание таскбара.

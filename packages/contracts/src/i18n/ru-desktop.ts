@@ -27,6 +27,8 @@ export const desktopStrings = {
   popupOpen: 'Открыть',
   popupSend: 'Отправить',
   popupReplyPlaceholder: 'Сообщение…',
+  /** Текст попапа о правке сообщения (#1079): видно, что это правка. */
+  popupEdited: (text: string): string => `Изменено: ${text}`,
   urgentLabel: 'Важное',
   hideAll: 'Скрыть все',
   downloadTitle: 'Файл скачан',
