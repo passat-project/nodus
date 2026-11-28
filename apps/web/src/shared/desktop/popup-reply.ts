@@ -2,8 +2,10 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ChatMessage, MessageLookupResult, PopupReplyEvent } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
+import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { enqueueSend } from '../chat/send-queue.js';
+import { settleReadReceipt } from '../chat/use-viewport-read.js';
 import { isEntityId } from '../lib/entity-id.js';
 import { takePopupTarget, type PopupTarget } from './popup-targets.js';
 
@@ -16,7 +18,8 @@ const EDIT_PREFIX = 'edit:';
  * (в канале «Ответить» всегда ведёт в тред), в личной и групповой беседе —
  * в ленту. Отправка — через очередь беседы (сериализация #243,
  * идемпотентность #48); сбой — `onFailure` открывает место ответа, чтобы
- * пользователь повторил в композере.
+ * пользователь повторил в композере. Отправленный ответ гасит
+ * непрочитанность отвеченного сообщения (#1078).
  */
 export async function sendPopupReply(
   queryClient: QueryClient,
@@ -25,8 +28,9 @@ export async function sendPopupReply(
 ): Promise<void> {
   const target = await resolvePopupTarget(event);
   const threadRootId = replyThreadRootId(queryClient, target);
+  let sent: ChatMessage;
   try {
-    await enqueueSend(event.conversationId, () =>
+    sent = await enqueueSend(event.conversationId, () =>
       api<ChatMessage>(`/chat/conversations/${event.conversationId}/messages`, {
         method: 'POST',
         idempotencyKey: crypto.randomUUID(),
@@ -37,7 +41,33 @@ export async function sendPopupReply(
     );
   } catch {
     onFailure(event.conversationId, threadRootId);
+    return;
   }
+  markRepliedRead(queryClient, target, sent.seq);
+}
+
+/**
+ * Ответ из попапа = прочитано (#1078): квитанция до сообщения, на которое
+ * ответили (seq из реестра; неизвестен — seq самого ответа), в ОБЛАСТИ этого
+ * сообщения — ответ треда квитируется с `threadRootId` (гаснет и точка
+ * «есть новые» на посте). Пришедшее позже отвеченного остаётся
+ * непрочитанным. Действие явное — модель внимания (#770) его не гейтит;
+ * квитанция фоновая: сбой догонит лента при открытии беседы.
+ */
+function markRepliedRead(queryClient: QueryClient, target: PopupTarget, replySeq: number): void {
+  const upToSeq = target.seq ?? replySeq;
+  const { conversationId, threadRootId } = target;
+  void api(`/chat/conversations/${conversationId}/read`, {
+    method: 'POST',
+    body: { upToSeq, ...(threadRootId ? { threadRootId } : {}) },
+  })
+    .then(() => {
+      settleReadReceipt(queryClient, conversationId, upToSeq);
+      if (threadRootId) {
+        void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
+      }
+    })
+    .catch(() => undefined);
 }
 
 /**

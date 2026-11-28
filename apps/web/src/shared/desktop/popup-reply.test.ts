@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   api: vi.fn(),
+  settle: vi.fn(),
   conversationType: undefined as string | undefined,
 }));
 
 vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
+vi.mock('../chat/use-viewport-read.js', () => ({
+  settleReadReceipt: (...args: unknown[]) => h.settle(...args),
+}));
 vi.mock('../chat/chat-queries.js', () => ({
   cachedConversation: (_client: unknown, id: string) =>
     h.conversationType ? { id, type: h.conversationType } : undefined,
@@ -22,7 +26,13 @@ const ROOT = '33333333-3333-4333-8333-333333333333';
 type Call = [string, { method?: string; body?: Record<string, unknown> } | undefined];
 
 function sendCall(): Call | undefined {
-  return (h.api.mock.calls as Call[]).find(([, init]) => init?.method === 'POST');
+  return (h.api.mock.calls as Call[]).find(
+    ([path, init]) => init?.method === 'POST' && path.endsWith('/messages'),
+  );
+}
+
+function readCall(): Call | undefined {
+  return (h.api.mock.calls as Call[]).find(([path]) => path.endsWith('/read'));
 }
 
 describe('sendPopupReply — адресат ответа из попапа (#1077)', () => {
@@ -36,6 +46,7 @@ describe('sendPopupReply — адресат ответа из попапа (#107
 
   afterEach(() => {
     h.api.mockReset();
+    h.settle.mockReset();
     h.conversationType = undefined;
     resetPopupTargets();
   });
@@ -122,5 +133,81 @@ describe('sendPopupReply — адресат ответа из попапа (#107
     await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, onFailure);
 
     expect(onFailure).toHaveBeenCalledWith(CONV, ROOT);
+  });
+});
+
+describe('sendPopupReply — ответ гасит непрочитанность (#1078)', () => {
+  const client = new QueryClient();
+
+  beforeEach(() => {
+    h.api.mockImplementation(async (path: string) =>
+      path.includes('/lookup') ? { items: [] } : { id: 'sent', seq: 50 },
+    );
+  });
+
+  afterEach(() => {
+    h.api.mockReset();
+    h.settle.mockReset();
+    h.conversationType = undefined;
+    resetPopupTargets();
+  });
+
+  it('ответ в обсуждении квитирует тред до отвеченного сообщения', async () => {
+    rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: ROOT, messageId: MSG, seq: 7 });
+
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
+
+    const [path, init] = readCall()!;
+    expect(path).toBe(`/chat/conversations/${CONV}/read`);
+    expect(init?.body).toEqual({ upToSeq: 7, threadRootId: ROOT });
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith(client, CONV, 7));
+  });
+
+  it('пост канала: ответ ушёл в обсуждение, квитанция — ленты до поста', async () => {
+    h.conversationType = 'project_channel';
+    rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: null, messageId: MSG, seq: 12 });
+
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
+
+    expect(sendCall()![1]?.body).toMatchObject({ threadRootId: MSG });
+    expect(readCall()![1]?.body).toEqual({ upToSeq: 12 });
+  });
+
+  it('seq отвеченного неизвестен (попап из журнала) — квитанция до самого ответа', async () => {
+    rememberPopupTarget(`edit:${MSG}`, {
+      conversationId: CONV,
+      threadRootId: null,
+      messageId: MSG,
+      seq: null,
+    });
+
+    await sendPopupReply(client, { id: `edit:${MSG}`, conversationId: CONV, text: 'Ок' }, vi.fn());
+
+    expect(readCall()![1]?.body).toEqual({ upToSeq: 50 });
+  });
+
+  it('сбой отправки — квитанции нет', async () => {
+    rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: null, messageId: MSG, seq: 7 });
+    h.api.mockRejectedValue(new Error('500'));
+
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
+
+    expect(readCall()).toBeUndefined();
+    expect(h.settle).not.toHaveBeenCalled();
+  });
+
+  it('сбой квитанции тих: кэш не трогается, ответ уже отправлен', async () => {
+    rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: null, messageId: MSG, seq: 7 });
+    h.api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/read')) throw new Error('offline');
+      return { id: 'sent', seq: 50 };
+    });
+    const onFailure = vi.fn();
+
+    await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, onFailure);
+    await Promise.resolve();
+
+    expect(onFailure).not.toHaveBeenCalled();
+    expect(h.settle).not.toHaveBeenCalled();
   });
 });
