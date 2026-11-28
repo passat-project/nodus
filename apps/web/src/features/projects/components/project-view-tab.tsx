@@ -109,10 +109,14 @@ export function ProjectViewTab({
   }, [applyKey]);
 
   // Колонки вида — стартовый состав (правки — шестерёнкой, в сессии); вид
-  // без колонок — колонки по умолчанию (`startColumnsOf`, #1076).
+  // без колонок — колонки по умолчанию (`startColumnsOf`, #1076). Сброс, а не
+  // «не трогать»: хранилище видов переживает перезагрузку, и у списка,
+  // открытого прежней версией, там осталось «все колонки скрыты».
   useEffect(() => {
     const order = startColumnsOf(savedRef.current.columns, fieldsRef.current);
-    if (order) useViewStore.getState().applyOrder(viewKey, order);
+    const store = useViewStore.getState();
+    if (order) store.applyOrder(viewKey, order);
+    else store.resetView(viewKey);
   }, [applyKey, viewKey]);
 
   const defs = useFilterDefsOfEntity(view.entity);
