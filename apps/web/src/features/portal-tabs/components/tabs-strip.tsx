@@ -187,7 +187,7 @@ export function TabsStrip(): ReactNode {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const { overflow, canLeft, canRight, page } = useTabsOverflow(scrollerRef, activeId, tabs.length);
+  const { overflow, canLeft, canRight, page } = useTabsOverflow(scrollerRef, activeId, tabs);
 
   const clearDrag = () => {
     setDragId(null);

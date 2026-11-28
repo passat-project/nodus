@@ -14,7 +14,7 @@ const PAGE = 0.8;
 export function useTabsOverflow(
   scrollerRef: RefObject<HTMLDivElement | null>,
   activeId: string | null,
-  tabsCount: number,
+  tabs: readonly unknown[],
 ): { overflow: boolean; canLeft: boolean; canRight: boolean; page: (dir: -1 | 1) => void } {
   const [edges, setEdges] = useState({ overflow: false, canLeft: false, canRight: false });
 
@@ -63,7 +63,8 @@ export function useTabsOverflow(
   }, [scrollerRef, measure]);
 
   // Активная вкладка — целиком в видимой зоне (переключение, новая,
-  // восстановление после запуска); прокрутка только при необходимости.
+  // восстановление после запуска); прокрутка только при необходимости. Любая
+  // смена вкладок (закрепление, заголовок) пересчитывает и края стрелок.
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el || !activeId) return;
@@ -71,12 +72,16 @@ export function useTabsOverflow(
       (node) => node.dataset.tabId === activeId,
     );
     if (!tab) return;
-    const left = tab.offsetLeft;
-    const right = left + tab.offsetWidth;
+    // Координаты контента скроллера (offsetLeft считается от positioned-предка
+    // — панели оболочки, не от скроллера; замечание валидатора).
+    const box = el.getBoundingClientRect();
+    const rect = tab.getBoundingClientRect();
+    const left = rect.left - box.left + el.scrollLeft;
+    const right = left + rect.width;
     if (left < el.scrollLeft) el.scrollLeft = left;
     else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
     measure();
-  }, [scrollerRef, activeId, tabsCount, measure]);
+  }, [scrollerRef, activeId, tabs, measure]);
 
   const page = useCallback(
     (dir: -1 | 1) => {
