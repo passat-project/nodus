@@ -47,6 +47,7 @@ import {
   ProjectViewTasksTable,
 } from './project-view-tables.js';
 import { ProjectAddListTabDialog } from './project-add-list-tab-dialog.js';
+import { startColumnsOf } from '../lib/view-tab-columns.js';
 import { useFilterDefsOfEntity } from '../lib/view-tab-filter-defs.js';
 
 /**
@@ -107,21 +108,11 @@ export function ProjectViewTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- применение вида
   }, [applyKey]);
 
-  // Колонки вида — стартовый состав (правки — шестерёнкой, в сессии).
+  // Колонки вида — стартовый состав (правки — шестерёнкой, в сессии); вид
+  // без колонок — колонки по умолчанию (`startColumnsOf`, #1076).
   useEffect(() => {
-    const current = savedRef.current;
-    const visible = new Set<string>(current.columns.map((column) => column.field));
-    const byId = new Map(fieldsRef.current.map((f) => [f.id, f] as const));
-    const ordered = [
-      ...current.columns.flatMap((column: ListViewColumn) => byId.get(column.field) ?? []),
-      ...fieldsRef.current.filter((f) => !visible.has(f.id)),
-    ];
-    if (ordered.length > 0) {
-      useViewStore.getState().applyOrder(
-        viewKey,
-        ordered.map((f) => ({ id: f.id, visible: visible.has(f.id) })),
-      );
-    }
+    const order = startColumnsOf(savedRef.current.columns, fieldsRef.current);
+    if (order) useViewStore.getState().applyOrder(viewKey, order);
   }, [applyKey, viewKey]);
 
   const defs = useFilterDefsOfEntity(view.entity);
