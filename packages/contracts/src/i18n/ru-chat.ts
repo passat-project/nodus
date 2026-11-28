@@ -237,6 +237,8 @@ export const chatStrings = {
   membersSearchPlaceholder: 'Поиск участников…',
   membersEmpty: 'Никого не найдено',
   membersAddMore: 'Добавить участников',
+  /** Главная кнопка окна добавления (#1084): число выбранных. */
+  membersAddCount: (count: number): string => `Добавить (${count})`,
   membersLimitReached: 'В беседе уже максимум участников (200)',
   memberMenu: 'Действия с участником',
   /** #728: аватар автора в ленте и строка участника открывают карточку
