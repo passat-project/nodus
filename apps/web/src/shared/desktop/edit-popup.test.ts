@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotificationSnapshot } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 const h = vi.hoisted(() => ({
   api: vi.fn(),
-  show: vi.fn((_payload: unknown) => Promise.resolve('sent')),
+  show: vi.fn<(payload: unknown) => Promise<string>>(async () => 'sent'),
 }));
 
 vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
@@ -15,6 +16,7 @@ vi.mock('./desktop-bridge.js', () => ({
   isDesktopShell: () => true,
 }));
 
+import { chatKeys } from '../chat/chat-keys.js';
 import { showEditPopup } from './edit-popup.js';
 import { resetPopupTargets, takePopupTarget } from './popup-targets.js';
 
@@ -38,6 +40,8 @@ function snap(over: Partial<NotificationSnapshot> = {}): NotificationSnapshot {
     ...over,
   };
 }
+
+const qc = new QueryClient();
 
 function payload(): Record<string, unknown> {
   return h.show.mock.calls[0]![0] as unknown as Record<string, unknown>;
@@ -64,7 +68,7 @@ describe('попап о правке (#1079)', () => {
       ],
     });
 
-    await showEditPopup(snap(), CONV);
+    await showEditPopup(qc, snap(), CONV);
 
     expect(h.api).toHaveBeenCalledWith(`/chat/conversations/${CONV}/messages/lookup?ids=${MSG}`);
     expect(payload()).toMatchObject({
@@ -79,23 +83,37 @@ describe('попап о правке (#1079)', () => {
   it('lookup не ответил — попап приходит с именем из снимка, без аватара', async () => {
     h.api.mockRejectedValue(new Error('offline'));
 
-    await showEditPopup(snap(), CONV);
+    await showEditPopup(qc, snap(), CONV);
 
     expect(payload().title).toBe('Петров Иван');
     expect(payload().avatarUrl).toBeUndefined();
   });
 
   it('без имени и сообщения — прежний заголовок вида события, без запроса', async () => {
-    await showEditPopup(snap({ actorName: null, messageId: null }), CONV);
+    await showEditPopup(qc, snap({ actorName: null, messageId: null }), CONV);
 
     expect(h.api).not.toHaveBeenCalled();
     expect(payload().title).toBe(ui.notifications.kindTitles['chat.message_edited']);
   });
 
+  it('правка в группе (#1080): название беседы в заголовке, автор перед текстом', async () => {
+    h.api.mockRejectedValue(new Error('offline'));
+    const group = new QueryClient();
+    group.setQueryData(chatKeys.conversations(), {
+      items: [{ id: CONV, type: 'group', title: 'Проект Альфа', membersPreview: [] }],
+      nextCursor: null,
+    });
+
+    await showEditPopup(group, snap(), CONV);
+
+    expect(payload().title).toBe('Проект Альфа');
+    expect(payload().preview).toBe(ui.desktop.popupEditedBy('Петров Иван', 'новый текст'));
+  });
+
   it('правка ответа в обсуждении запоминает тред для быстрого ответа (#1077)', async () => {
     h.api.mockResolvedValue({ items: [] });
 
-    await showEditPopup(snap({ threadRootId: ROOT }), CONV);
+    await showEditPopup(qc, snap({ threadRootId: ROOT }), CONV);
 
     expect(takePopupTarget(`edit:${MSG}`)).toEqual({
       conversationId: CONV,

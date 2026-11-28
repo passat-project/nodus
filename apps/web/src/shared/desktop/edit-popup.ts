@@ -1,11 +1,12 @@
+import type { QueryClient } from '@tanstack/react-query';
 import type { MessageLookupResult, NotificationSnapshot, UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { isEntityId } from '../lib/entity-id.js';
-import { withoutPatronymic } from '../lib/format.js';
 import { desktopFlashTaskbar, desktopShowPopup } from './desktop-bridge.js';
 import { resolveAvatarUrl } from './desktop-notify.js';
+import { popupHeading } from './popup-heading.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
 /**
@@ -19,6 +20,7 @@ import { rememberPopupTarget } from './popup-targets.js';
  * (`journal-popup.ts`).
  */
 export async function showEditPopup(
+  queryClient: QueryClient,
   snapshot: NotificationSnapshot,
   conversationId: string,
 ): Promise<void> {
@@ -34,14 +36,23 @@ export async function showEditPopup(
     seq: null,
   });
   const author = await editAuthor(conversationId, snapshot.messageId);
-  const name = author?.displayName ?? snapshot.actorName;
+  // Откуда правка (#1080): в группе/канале/задаче — название беседы в
+  // заголовке, автор — перед текстом.
+  const heading = popupHeading(queryClient, {
+    conversationId,
+    threadRootId: snapshot.threadRootId,
+    authorName: author?.displayName ?? snapshot.actorName,
+  });
+  const text = (snapshot.preview ?? '').slice(0, 200);
   void desktopShowPopup({
     id,
     conversationId,
     threadRootId: snapshot.threadRootId ?? undefined,
-    title: name ? withoutPatronymic(name) : ui.notifications.kindTitles['chat.message_edited'],
+    title: heading.title || ui.notifications.kindTitles['chat.message_edited'],
     avatarUrl: resolveAvatarUrl(author?.avatarUrl),
-    preview: ui.desktop.popupEdited((snapshot.preview ?? '').slice(0, 200)),
+    preview: heading.byline
+      ? ui.desktop.popupEditedBy(heading.byline, text)
+      : ui.desktop.popupEdited(text),
     urgent: false,
     canReply: true,
   });

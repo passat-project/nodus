@@ -16,6 +16,7 @@ import {
   isDesktopShell,
 } from './desktop-bridge.js';
 import { recordPopupDecision, type PopupGateReason } from './popup-diagnostics.js';
+import { popupHeading } from './popup-heading.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
 /**
@@ -128,14 +129,21 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       messageId: incoming.id,
       seq: incoming.seq,
     });
+    // Откуда сообщение (#1080): группа/канал/задача — название беседы в
+    // заголовке, автор — перед текстом.
+    const heading = popupHeading(queryClient, {
+      conversationId,
+      threadRootId: incoming.threadRootId,
+      authorName: incoming.author.displayName,
+    });
     void desktopShowPopup({
       id: incoming.id,
       conversationId,
       // Клик по попапу раскрывает окно треда, если попап об ответе в нём (#300).
       threadRootId: incoming.threadRootId ?? undefined,
-      title: withoutPatronymic(incoming.author.displayName),
+      title: heading.title || withoutPatronymic(incoming.author.displayName),
       avatarUrl: resolveAvatarUrl(incoming.author.avatarUrl),
-      preview,
+      preview: heading.byline ? ui.desktop.popupByline(heading.byline, preview) : preview,
       previewAttachment,
       urgent,
       canReply: true,

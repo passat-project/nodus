@@ -29,6 +29,10 @@ export const desktopStrings = {
   popupReplyPlaceholder: 'Сообщение…',
   /** Текст попапа о правке сообщения (#1079): видно, что это правка. */
   popupEdited: (text: string): string => `Изменено: ${text}`,
+  /** Источник попапа (#1080): группа, канал, чат задачи — автор перед текстом. */
+  popupByline: (name: string, text: string): string => `${name}: ${text}`,
+  popupEditedBy: (name: string, text: string): string => `${name} · изменено: ${text}`,
+  popupThreadTitle: (chat: string): string => `Обсуждение · ${chat}`,
   urgentLabel: 'Важное',
   hideAll: 'Скрыть все',
   downloadTitle: 'Файл скачан',

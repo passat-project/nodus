@@ -11,6 +11,7 @@ import { isOpenThreadMatch } from '../chat/open-thread.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
 import { showEditPopup } from './edit-popup.js';
 import { notifyDesktopLetter } from './letter-popup.js';
+import { popupHeading } from './popup-heading.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
 /**
@@ -46,7 +47,7 @@ export function notifyDesktopJournal(
     return;
   }
   if (snapshot.kind === 'urgent.message' && attempt > 0) {
-    showUrgentRepeat(snapshot);
+    showUrgentRepeat(snapshot, queryClient);
     return;
   }
   // Прочие kinds: новые сообщения покрыты живым путём; task/action — журнал и
@@ -74,12 +75,12 @@ function gateEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
   }
   const flags = conversationFlags(queryClient, conversationId);
   if (flags?.muted || flags?.snoozed) return;
-  void showEditPopup(snapshot, conversationId);
+  void showEditPopup(queryClient, snapshot, conversationId);
 }
 
 /** Повтор срочного: статичный попап (urgent), критичное мигание таскбара.
  * Дедуп по messageId — в стеке оболочки: висящий не дублируется. */
-function showUrgentRepeat(snapshot: NotificationSnapshot): void {
+function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClient): void {
   const conversationId = snapshot.conversationId;
   // Полная тишина при активном просмотре беседы (#300, включая «Важное») —
   // как у живого пути: повтор не всплывает поверх читаемой беседы (#880,
@@ -101,12 +102,22 @@ function showUrgentRepeat(snapshot: NotificationSnapshot): void {
       seq: null,
     });
   }
+  // Откуда повтор (#1080): группа — название беседы, автор перед текстом.
+  const heading = conversationId
+    ? popupHeading(queryClient, {
+        conversationId,
+        threadRootId: snapshot.threadRootId,
+        authorName: snapshot.actorName,
+      })
+    : null;
+  const text = (snapshot.preview ?? '').slice(0, 200);
   void desktopShowPopup({
     id,
     conversationId: conversationId ?? undefined,
     threadRootId: snapshot.threadRootId ?? undefined,
-    title: snapshot.conversationTitle ?? ui.notifications.kindTitles['urgent.message'],
-    preview: (snapshot.preview ?? '').slice(0, 200),
+    title:
+      heading?.title || snapshot.conversationTitle || ui.notifications.kindTitles['urgent.message'],
+    preview: heading?.byline ? ui.desktop.popupByline(heading.byline, text) : text,
     urgent: true,
     canReply: true,
   });

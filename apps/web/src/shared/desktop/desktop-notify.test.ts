@@ -43,6 +43,15 @@ beforeEach(() => {
 });
 
 describe('notifyDesktopMessage', () => {
+  it('групповая беседа (#1080): заголовок — название, автор перед текстом', () => {
+    setShellVisibleFromShell(false);
+    const client = queryClientWith({}, {}, { type: 'group', title: 'Проект Альфа' });
+    notifyDesktopMessage(messagePayload(), client);
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Проект Альфа', preview: 'Иван Петрович: Доброе утро' }),
+    );
+  });
+
   it('чужое сообщение в фоне → попап с именем без отчества и миганием', () => {
     setShellVisibleFromShell(false);
     notifyDesktopMessage(messagePayload(), queryClientWith({}));
