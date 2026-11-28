@@ -8,6 +8,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useReactionToggle } from './reaction-mutations.js';
 import { ReactionGlyph } from './reaction-glyph.js';
 import { REACTION_BASE, REACTION_MORE, REACTION_QUICK } from './reaction-presets.js';
+import { currentReactionRanking, recordReactionUse } from './reaction-usage.js';
 
 /** Задержка закрытия при уходе курсора с пилюли/панели (hover-intent).
  *  Эталон — NN/g (timing exposing content): намерение свернуть контент,
@@ -60,8 +61,11 @@ export function ReactionPicker({
   ariaLabel?: string;
 }) {
   const toggle = useReactionToggle(message?.conversationId ?? '');
-  const QUICK = quickItems ?? REACTION_QUICK;
-  const MORE = moreItems ?? REACTION_MORE;
+  // Личный порядок публичных реакций (#1082): снимок на открытие панели —
+  // ряд не перестраивается под курсором, пока панель открыта.
+  const [ranked, setRanked] = useState<{ quick: string[]; more: string[] } | null>(null);
+  const QUICK = quickItems ?? ranked?.quick ?? REACTION_QUICK;
+  const MORE = moreItems ?? ranked?.more ?? REACTION_MORE;
   const BASE = baseEmoji ?? REACTION_BASE;
   const label = ariaLabel ?? ui.chat.addReaction;
   const [open, setOpen] = useState(false);
@@ -107,6 +111,7 @@ export function ReactionPicker({
   }
 
   function openPanel() {
+    if (!open && !quickItems) setRanked(currentReactionRanking());
     if (closeActivePanel && closeActivePanel !== closePanel) closeActivePanel();
     closeActivePanel = closePanel;
     cancelClose();
@@ -122,7 +127,9 @@ export function ReactionPicker({
 
   function pick(emoji: string) {
     if (message) {
-      toggle.mutate({ messageId: message.id, emoji, remove: mineOf(emoji) });
+      const remove = mineOf(emoji);
+      toggle.mutate({ messageId: message.id, emoji, remove });
+      if (!remove) recordReactionUse(emoji);
       return;
     }
     onPick?.(emoji);

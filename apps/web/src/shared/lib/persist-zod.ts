@@ -49,6 +49,22 @@ export const whatsNewEnvelopeSchema = z.object({
   seen: z.record(z.string(), z.string()).catch({}),
 });
 
+/** Частота реакций (#1082): userId → эмодзи → очки с моментом обновления
+ *  (затухание считается при чтении); сломанная карта пользователя → {}. */
+export const reactionUsageEnvelopeSchema = z.object({
+  byUser: z
+    .record(
+      z.string(),
+      z
+        .record(
+          z.string(),
+          z.object({ score: z.number().nonnegative(), at: z.number().int().nonnegative() }),
+        )
+        .catch({}),
+    )
+    .catch({}),
+});
+
 /** Настройки ленты чата. */
 export const chatPrefsEnvelopeSchema = z.object({
   align: z.enum(['one', 'both']).catch('one'),

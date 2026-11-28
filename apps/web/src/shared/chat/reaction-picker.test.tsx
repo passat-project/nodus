@@ -7,6 +7,7 @@ import type { ChatMessage, Paginated, UserRef } from '@nodus/contracts';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { ReactionPicker } from './reaction-picker.js';
+import { useReactionUsageStore } from './reaction-usage.js';
 
 /**
  * Ховер-пилюля реакций (#132, вердикт владельца 28.09): пилюля = сама базовая
@@ -270,5 +271,32 @@ describe('ReactionPicker (#132: пилюля = базовая реакция, п
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('ReactionPicker — личный порядок быстрого ряда (#1082)', () => {
+  afterEach(() => {
+    cleanup();
+    useReactionUsageStore.setState({ byUser: {} });
+  });
+
+  it('частая реакция — сразу за 👍; поставленная реакция идёт в учёт', async () => {
+    const now = Date.now();
+    useReactionUsageStore.setState({ byUser: { me: { '✅': { score: 3, at: now } } } });
+    const { container } = setup();
+    fireEvent.mouseEnter(container.querySelector('[data-slot="reaction-picker-trigger"]')!);
+
+    const pop = await vi.waitFor(() => {
+      const found = document.body.querySelector('[data-slot="reaction-pop"]');
+      expect(found).not.toBeNull();
+      return found as Element;
+    });
+    const row = Array.from(pop.querySelectorAll('button[aria-pressed]'))
+      .slice(0, 3)
+      .map((button) => button.getAttribute('aria-label'));
+    expect(row).toEqual(['👍', '✅', '❤️']);
+
+    fireEvent.click(emojiButton('❤️')!);
+    expect(useReactionUsageStore.getState().byUser.me?.['❤️']?.score).toBe(1);
   });
 });
