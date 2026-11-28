@@ -10,6 +10,7 @@ import { getOpenConversation } from '../chat/open-conversation.js';
 import { isOpenThreadMatch } from '../chat/open-thread.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
 import { notifyDesktopLetter } from './letter-popup.js';
+import { rememberPopupTarget } from './popup-targets.js';
 
 /**
  * Попапы оболочки из ЖУРНАЛА уведомлений (#880): kinds, у которых НЕТ живого
@@ -74,11 +75,19 @@ function showEditPopup(snapshot: NotificationSnapshot, queryClient: QueryClient)
   if (flags?.muted || flags?.snoozed) return;
   const text = (snapshot.preview ?? '').slice(0, 200);
   const preview = snapshot.actorName ? `${snapshot.actorName}: ${text}` : text;
+  // Неймспейс edit: — иначе id=messageId совпал бы с живым попапом того же
+  // сообщения и дедуп стека swallowed бы правку, пока оригинал висит (#880,
+  // замечание валидатора): «отошёл, собеседник правит» — правка обязана прийти.
+  const id = `edit:${snapshot.messageId ?? snapshot.notificationId}`;
+  // Цель быстрого ответа (#1077): ответ на правку в обсуждении — в обсуждение.
+  rememberPopupTarget(id, {
+    conversationId,
+    threadRootId: snapshot.threadRootId,
+    messageId: snapshot.messageId,
+    seq: null,
+  });
   void desktopShowPopup({
-    // Неймспейс edit: — иначе id=messageId совпал бы с живым попапом того же
-    // сообщения и дедуп стека swallowed бы правку, пока оригинал висит (#880,
-    // замечание валидатора): «отошёл, собеседник правит» — правка обязана прийти.
-    id: `edit:${snapshot.messageId ?? snapshot.notificationId}`,
+    id,
     conversationId,
     threadRootId: snapshot.threadRootId ?? undefined,
     title: ui.notifications.kindTitles['chat.message_edited'],
@@ -104,8 +113,17 @@ function showUrgentRepeat(snapshot: NotificationSnapshot): void {
   ) {
     return;
   }
+  const id = snapshot.messageId ?? snapshot.notificationId;
+  if (conversationId) {
+    rememberPopupTarget(id, {
+      conversationId,
+      threadRootId: snapshot.threadRootId,
+      messageId: snapshot.messageId,
+      seq: null,
+    });
+  }
   void desktopShowPopup({
-    id: snapshot.messageId ?? snapshot.notificationId,
+    id,
     conversationId: conversationId ?? undefined,
     threadRootId: snapshot.threadRootId ?? undefined,
     title: snapshot.conversationTitle ?? ui.notifications.kindTitles['urgent.message'],

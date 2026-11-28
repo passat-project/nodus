@@ -16,6 +16,7 @@ import {
   isDesktopShell,
 } from './desktop-bridge.js';
 import { recordPopupDecision, type PopupGateReason } from './popup-diagnostics.js';
+import { rememberPopupTarget } from './popup-targets.js';
 
 /**
  * Попапы десктоп-оболочки по WS-событию chat.message_sent (ADR-0019): правила
@@ -119,6 +120,14 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       preview = ui.chat.notificationEmpty;
     }
 
+    // Цель быстрого ответа (#1077): тред и seq сообщения — ответ из попапа
+    // уходит туда же, куда ответ из интерфейса.
+    rememberPopupTarget(incoming.id, {
+      conversationId,
+      threadRootId: incoming.threadRootId,
+      messageId: incoming.id,
+      seq: incoming.seq,
+    });
     void desktopShowPopup({
       id: incoming.id,
       conversationId,
