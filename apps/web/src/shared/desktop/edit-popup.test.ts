@@ -3,11 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NotificationSnapshot } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-const h = vi.hoisted(() => ({ api: vi.fn(), show: vi.fn(() => Promise.resolve('sent')) }));
+const h = vi.hoisted(() => ({
+  api: vi.fn(),
+  show: vi.fn((_payload: unknown) => Promise.resolve('sent')),
+}));
 
 vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
 vi.mock('./desktop-bridge.js', () => ({
-  desktopShowPopup: (...args: unknown[]) => h.show(...(args as [])),
+  desktopShowPopup: (payload: unknown) => h.show(payload),
   desktopFlashTaskbar: vi.fn(),
   isDesktopShell: () => true,
 }));
@@ -23,7 +26,7 @@ function snap(over: Partial<NotificationSnapshot> = {}): NotificationSnapshot {
   return {
     notificationId: '66666666-6666-4666-8666-666666666666',
     userId: '22222222-2222-4222-8222-222222222222',
-    priority: 'normal',
+    priority: 'medium',
     kind: 'chat.message_edited',
     sourceId: CONV,
     conversationId: CONV,
