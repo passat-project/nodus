@@ -1,5 +1,5 @@
-import { Globe, Pin, PinOff, Plus, X } from 'lucide-react';
-import { useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Globe, Pin, PinOff, Plus, X } from 'lucide-react';
+import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -13,14 +13,16 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { navModuleForPath } from '../../../app/shell/nav-registry.js';
 import { usePortalTabsStore, type PortalTab } from '../model/tabs-store.js';
+import { useTabsOverflow } from './use-tabs-overflow.js';
 
 /**
  * Полоса вкладок браузерного типа (#1038 фаза C, ADR-0055): живёт в ЗОНЕ
  * вкладок панели оболочки (shell-panel), поэтому весь компонент виден только
  * в оболочке. Вкладка — иконка модуля (единый реестр навигации) + заголовок
  * (сессионный «Чат·Имя» фичи чата || метка модуля) + ✕ по ховеру; закреплённая
- * — только иконка, ведущая группа слева; переполнение — горизонтальный скролл
- * (вкладки не сжимаются); «+» — новая вкладка. Средний клик закрывает вкладку,
+ * — только иконка, ведущая группа слева; переполнение (#1083) — вкладки
+ * сжимаются до минимальной ширины, дальше полоса листается стрелками по краям
+ * и колесом, активная докручивается в вид; «+» — вне прокрутки, всегда виден. Средний клик закрывает вкладку,
  * ПКМ — закрепить/закрыть, перетаскивание незакреплённых (HTML5 DnD без
  * библиотек) переупорядочивает — сброс отмечается мягкой пунктирной зоной на
  * кромке вставки (канон владельца).
@@ -77,6 +79,7 @@ function TabButton({
       <ContextMenuTrigger asChild>
         <div
           role="tab"
+          data-tab-id={tab.id}
           aria-selected={active}
           tabIndex={0}
           title={title}
@@ -106,6 +109,9 @@ function TabButton({
           className={cn(
             // items-stretch родителя: вкладка во всю высоту полосы минус поля.
             'group/tab relative my-1 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            // Сжатие при нехватке места (#1083): незакреплённые — до минимума
+            // «иконка + несколько букв»; закреплённые и активная — нет.
+            tab.pinned || active ? 'shrink-0' : 'min-w-[4.5rem] shrink',
             active
               ? 'bg-accent text-foreground'
               : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
@@ -116,7 +122,7 @@ function TabButton({
           {dropAfter ? <DropZone side="right" /> : null}
           <Icon className="size-3.5 shrink-0" strokeWidth={1.75} />
           {!tab.pinned ? (
-            <span className="max-w-40 truncate whitespace-nowrap">{title}</span>
+            <span className="min-w-0 max-w-40 truncate whitespace-nowrap">{title}</span>
           ) : null}
           {!tab.pinned ? (
             <button
@@ -180,6 +186,8 @@ export function TabsStrip(): ReactNode {
   const activeId = usePortalTabsStore((s) => s.activeId);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const { overflow, canLeft, canRight, page } = useTabsOverflow(scrollerRef, activeId, tabs.length);
 
   const clearDrag = () => {
     setDragId(null);
@@ -213,50 +221,84 @@ export function TabsStrip(): ReactNode {
 
   return (
     <div
-      data-portal-tabs
-      role="tablist"
-      aria-label={ui.desktop.tabStripLabel}
-      className="h-full min-w-0 max-w-full overflow-x-auto overflow-y-hidden"
-      data-no-scrollbar
+      className="flex h-full min-w-0 max-w-full items-stretch"
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={(event) => {
-        event.preventDefault();
-        clearDrag();
-      }}
     >
-      <div className="flex h-full w-max items-stretch gap-0.5 pr-1">
-        {tabs.map((tab, index) => (
-          <TabButton
-            key={tab.id}
-            tab={tab}
-            index={index}
-            active={tab.id === activeId}
-            dragging={dragId === tab.id}
-            dropBefore={dropIndex === index && dragId !== tab.id}
-            dropAfter={dropIndex === index + 1 && dragId !== tab.id}
-            onDragStart={(event) => {
-              setDragId(tab.id);
-              event.dataTransfer.setData('text/plain', tab.id);
-              event.dataTransfer.effectAllowed = 'move';
-            }}
-            onDragOver={handleDragOver}
-            onDrop={handleDrop}
-            onDragEnd={clearDrag}
-          />
-        ))}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={ui.desktop.tabNew}
-          title={ui.desktop.tabNew}
-          className="shrink-0 self-center text-muted-foreground hover:bg-accent hover:text-foreground"
-          onClick={() => usePortalTabsStore.getState().openTab('/home')}
-        >
-          <Plus className="size-4" strokeWidth={1.75} />
-        </Button>
+      {overflow ? <ScrollArrow dir={-1} disabled={!canLeft} onClick={() => page(-1)} /> : null}
+      <div
+        ref={scrollerRef}
+        data-portal-tabs
+        role="tablist"
+        aria-label={ui.desktop.tabStripLabel}
+        className="h-full min-w-0 overflow-x-auto overflow-y-hidden"
+        data-no-scrollbar
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          clearDrag();
+        }}
+      >
+        <div className="flex h-full items-stretch gap-0.5 pr-1">
+          {tabs.map((tab, index) => (
+            <TabButton
+              key={tab.id}
+              tab={tab}
+              index={index}
+              active={tab.id === activeId}
+              dragging={dragId === tab.id}
+              dropBefore={dropIndex === index && dragId !== tab.id}
+              dropAfter={dropIndex === index + 1 && dragId !== tab.id}
+              onDragStart={(event) => {
+                setDragId(tab.id);
+                event.dataTransfer.setData('text/plain', tab.id);
+                event.dataTransfer.effectAllowed = 'move';
+              }}
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
+              onDragEnd={clearDrag}
+            />
+          ))}
+        </div>
       </div>
+      {overflow ? <ScrollArrow dir={1} disabled={!canRight} onClick={() => page(1)} /> : null}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={ui.desktop.tabNew}
+        title={ui.desktop.tabNew}
+        className="shrink-0 self-center text-muted-foreground hover:bg-accent hover:text-foreground"
+        onClick={() => usePortalTabsStore.getState().openTab('/home')}
+      >
+        <Plus className="size-4" strokeWidth={1.75} />
+      </Button>
     </div>
+  );
+}
+
+/** Стрелка листания полосы (#1083): видна только при переполнении, гаснет у края. */
+function ScrollArrow({
+  dir,
+  disabled,
+  onClick,
+}: {
+  dir: -1 | 1;
+  disabled: boolean;
+  onClick: () => void;
+}): ReactNode {
+  const Icon = dir < 0 ? ChevronLeft : ChevronRight;
+  const label = dir < 0 ? ui.desktop.tabScrollLeft : ui.desktop.tabScrollRight;
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      className="shrink-0 self-center text-muted-foreground hover:bg-accent hover:text-foreground"
+      onClick={onClick}
+    >
+      <Icon className="size-4" strokeWidth={1.75} />
+    </Button>
   );
 }
