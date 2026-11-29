@@ -51,6 +51,10 @@ export const STEP_LIMITS = {
 export const recordSelectionSchema = z.object({
   subject: conditionSubjectSchema,
   where: z.array(conditionPredicateSchema).max(CONDITION_LIMITS.predicates).default([]),
+  /** Не трогать запись, из-за которой сработало: у кнопки — нажатая, у
+   *  правила — запись события. «Прежние выданные закрыть» не должно
+   *  закрывать ту, которую только что выдали. Не задано — трогать. */
+  excludeHost: z.boolean().optional(),
 });
 export type RecordSelection = z.infer<typeof recordSelectionSchema>;
 

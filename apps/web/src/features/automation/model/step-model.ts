@@ -67,8 +67,8 @@ export function moveCatalogStep(rules: Rules, from: number, to: number): Rules {
   return withCatalog(rules, catalog);
 }
 
-const SELF: RecordSelection = { subject: { kind: 'self' }, where: [] };
-const SUBTASKS: RecordSelection = { subject: { kind: 'subtasks' }, where: [] };
+const SELF: RecordSelection = { subject: { kind: 'self' }, where: [], excludeHost: false };
+const SUBTASKS: RecordSelection = { subject: { kind: 'subtasks' }, where: [], excludeHost: false };
 
 function newId(): string {
   return globalThis.crypto.randomUUID();
@@ -86,7 +86,7 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
       return {
         kind,
         ...base,
-        target: { subject: { kind: 'folder_tasks' }, where: [] },
+        target: { subject: { kind: 'folder_tasks' }, where: [], excludeHost: false },
         relation: 'relates',
         direction: 'out',
       };
@@ -94,7 +94,10 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
       return {
         kind,
         ...base,
-        target: category === 'task' ? SUBTASKS : { subject: { kind: 'project_tasks' }, where: [] },
+        target:
+          category === 'task'
+            ? SUBTASKS
+            : { subject: { kind: 'project_tasks' }, where: [], excludeHost: false },
         to: { kind: 'outcome', outcome: 'success' },
         writes: [],
         comment: '',
@@ -104,7 +107,10 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
       return {
         kind,
         ...base,
-        target: category === 'task' ? SUBTASKS : { subject: { kind: 'project_tasks' }, where: [] },
+        target:
+          category === 'task'
+            ? SUBTASKS
+            : { subject: { kind: 'project_tasks' }, where: [], excludeHost: false },
         steps: [],
       };
     case 'notify':
@@ -152,8 +158,8 @@ export function selectionAsQuery(selection: RecordSelection): ConditionQuery {
   return { ...selection, quantifier: 'all' };
 }
 
-export function queryAsSelection(query: ConditionQuery): RecordSelection {
-  return { subject: query.subject, where: query.where };
+export function queryAsSelection(query: ConditionQuery, excludeHost = false): RecordSelection {
+  return { subject: query.subject, where: query.where, excludeHost };
 }
 
 /** Новое условие «если» шага по записям; формула-условие появляется только

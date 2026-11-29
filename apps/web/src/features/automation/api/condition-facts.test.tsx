@@ -126,7 +126,7 @@ describe('useConditionFacts: type_is правил (#448)', () => {
     const nested: WorkflowStep = {
       kind: 'for_each',
       condition: null,
-      target: { subject: { kind: 'self' }, where: [] },
+      target: { subject: { kind: 'self' }, where: [], excludeHost: false },
       steps: [message(recordsCondition(TYPE_C))],
     };
     const document = documentOf([

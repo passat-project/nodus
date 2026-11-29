@@ -51,15 +51,30 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
   const onChange = (next: CatalogStep | WorkflowNestedStep) => props.onChange(next as S);
   const target =
     'target' in step ? (
-      <ConditionQueryRows
-        query={selectionAsQuery(step.target)}
-        category={category}
-        typeId={typeId}
-        readOnly={readOnly}
-        subjects={subjectsOf(step.kind)}
-        hideQuantifier
-        onChange={(query) => onChange({ ...step, target: queryAsSelection(query) })}
-      />
+      <>
+        <ConditionQueryRows
+          query={selectionAsQuery(step.target)}
+          category={category}
+          typeId={typeId}
+          readOnly={readOnly}
+          subjects={subjectsOf(step.kind)}
+          hideQuantifier
+          onChange={(query) =>
+            onChange({ ...step, target: queryAsSelection(query, step.target.excludeHost === true) })
+          }
+        />
+        <PhraseRow label={s.rowExcludeHost}>
+          <SwitchRow
+            title={s.excludeHost}
+            hint={s.excludeHostHint}
+            checked={step.target.excludeHost === true}
+            disabled={readOnly}
+            onChange={(excludeHost) =>
+              onChange({ ...step, target: { ...step.target, excludeHost } })
+            }
+          />
+        </PhraseRow>
+      </>
     ) : null;
 
   switch (step.kind) {

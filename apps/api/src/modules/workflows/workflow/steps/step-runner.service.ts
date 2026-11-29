@@ -414,7 +414,9 @@ export class StepRunner {
     if (overflowed || records.length > STEP_LIMITS.records) {
       throw await this.failure(tx, ctx, path, kind, 'too_many_records', null);
     }
-    return records;
+    // «Не трогать запись, из-за которой сработало» (#448): «прежние выданные
+    // закрыть» не закрывает ту, которую только что выдали.
+    return selection.excludeHost ? records.filter((record) => record.id !== ctx.host.id) : records;
   }
 
   /** Значения полей шага: формулы считаются по записи-хозяину шага. */

@@ -34,8 +34,8 @@ const lookups: StepPhraseLookups = {
   templateName: (id) => (id === TEMPLATE_ID ? 'Поручение' : null),
 };
 
-const self = { subject: { kind: 'self' } as const, where: [] };
-const subtasks = { subject: { kind: 'subtasks' } as const, where: [] };
+const self = { subject: { kind: 'self' } as const, where: [], excludeHost: false };
+const subtasks = { subject: { kind: 'subtasks' } as const, where: [], excludeHost: false };
 
 describe('stepPhrase — шаг словами (#634)', () => {
   it('ветвление и номер — «до смены статуса»', () => {
@@ -79,7 +79,7 @@ describe('stepPhrase — шаг словами (#634)', () => {
     const step: WorkflowStep = {
       kind: 'link_records',
       condition: null,
-      target: { subject: { kind: 'folder_tasks' }, where: [] },
+      target: { subject: { kind: 'folder_tasks' }, where: [], excludeHost: false },
       relation: 'relates',
       direction: 'out',
     };
@@ -211,7 +211,7 @@ describe('stepPhrase — шаг словами (#634)', () => {
       `${p.assignNumber} «${p.deletedField}»`,
     );
     expect(
-      selectionPhrase({ subject: { kind: 'ref_field', field: OTHER_FIELD }, where: [] }, lookups),
+      selectionPhrase({ subject: { kind: 'ref_field', field: OTHER_FIELD }, where: [], excludeHost: false }, lookups),
     ).toContain(`«${p.deletedField}»`);
   });
 
