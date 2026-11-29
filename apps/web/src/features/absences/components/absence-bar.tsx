@@ -7,7 +7,9 @@ import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
 import type { DragEdge } from '../lib/drag-math.js';
 import { BAR_HEIGHT, barTop } from '../lib/timeline-geometry.js';
+import type { TimelineScale } from '../lib/timeline-scale.js';
 import type { RowBar } from '../lib/timeline-rows.js';
+import { DAY_HOURS, hourOf } from '../lib/timeline-hours.js';
 
 const HANDLE =
   'absolute inset-y-0 w-1.5 cursor-ew-resize opacity-0 transition-opacity group-hover/bar:opacity-100 bg-current/30';
@@ -25,6 +27,7 @@ export function AbsenceBar({
   item,
   dayCount,
   today,
+  scale,
   employeeName,
   dragging = false,
   onOpen,
@@ -34,6 +37,8 @@ export function AbsenceBar({
   item: RowBar;
   dayCount: number;
   today: string;
+  /** Дневной масштаб: полоса частичного дня встаёт по часам. */
+  scale: TimelineScale;
   employeeName: string;
   /** Полоса сейчас перетаскивается — показывает будущие даты. */
   dragging?: boolean;
@@ -65,8 +70,15 @@ export function AbsenceBar({
       aria-label={ui.absences.barLabel(employeeName, fullLabel, period)}
       title={`${fullLabel} · ${period}`}
       style={{
-        left: `${(bar.startIndex / dayCount) * 100}%`,
-        width: `${((bar.endIndex - bar.startIndex + 1) / dayCount) * 100}%`,
+        ...(scale === 'day' && absence.startTime && absence.endTime
+          ? {
+              left: `${(hourOf(absence.startTime) / DAY_HOURS) * 100}%`,
+              width: `${((hourOf(absence.endTime) - hourOf(absence.startTime)) / DAY_HOURS) * 100}%`,
+            }
+          : {
+              left: `${(bar.startIndex / dayCount) * 100}%`,
+              width: `${((bar.endIndex - bar.startIndex + 1) / dayCount) * 100}%`,
+            }),
         top: barTop(lane),
         height: BAR_HEIGHT,
         // Открытый период (болезнь без даты выхода) не обрывается обрезком:

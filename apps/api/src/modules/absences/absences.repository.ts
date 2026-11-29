@@ -16,6 +16,8 @@ const absenceSelect = {
   type: true,
   status: true,
   startDate: true,
+  startTime: true,
+  endTime: true,
   endDate: true,
   comment: true,
   substituteId: true,
@@ -33,6 +35,8 @@ export interface AbsenceRecord {
   type: AbsenceType;
   status: AbsenceStatus;
   startDate: string;
+  startTime: string | null;
+  endTime: string | null;
   endDate: string | null;
   comment: string | null;
   substituteId: string | null;
@@ -46,6 +50,8 @@ export interface AbsenceWriteData {
   type: AbsenceType;
   status: AbsenceStatus;
   startDate: string;
+  startTime: string | null;
+  endTime: string | null;
   endDate: string | null;
   comment: string | null;
   substituteId: string | null;
@@ -68,16 +74,20 @@ function toRecord(row: AbsenceRow): AbsenceRecord {
     type: type.success ? type.data : 'other',
     status: status.success ? status.data : 'confirmed',
     startDate: toDay(row.startDate),
+    startTime: row.startTime,
+    endTime: row.endTime,
     endDate: row.endDate ? toDay(row.endDate) : null,
   };
 }
 
 function toColumns(patch: AbsencePatch): Prisma.AbsenceUncheckedUpdateInput {
-  const { startDate, endDate, ...rest } = patch;
+  const { startDate, endDate, startTime, endTime, ...rest } = patch;
   return {
     ...rest,
     ...(startDate !== undefined ? { startDate: toDate(startDate) } : {}),
     ...(endDate !== undefined ? { endDate: endDate === null ? null : toDate(endDate) } : {}),
+    ...(startTime !== undefined ? { startTime } : {}),
+    ...(endTime !== undefined ? { endTime } : {}),
   };
 }
 
@@ -128,6 +138,8 @@ export class AbsencesRepository {
       data: {
         ...data,
         startDate: toDate(data.startDate),
+        startTime: data.startTime ?? null,
+        endTime: data.endTime ?? null,
         endDate: data.endDate === null ? null : toDate(data.endDate),
       },
       select: absenceSelect,

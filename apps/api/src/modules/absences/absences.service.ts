@@ -31,7 +31,16 @@ import {
   type AbsenceRecord,
 } from './absences.repository.js';
 
-const PATCH_KEYS = ['type', 'status', 'startDate', 'endDate', 'comment', 'substituteId'] as const;
+const PATCH_KEYS = [
+  'type',
+  'status',
+  'startDate',
+  'endDate',
+  'startTime',
+  'endTime',
+  'comment',
+  'substituteId',
+] as const;
 
 /** Нарушение уникального индекса (второй открытый период) — Prisma P2002. */
 const isUniqueViolation = (error: unknown): boolean =>
@@ -88,6 +97,8 @@ export class AbsencesService {
             type: dto.type,
             status: dto.status ?? 'confirmed',
             startDate: dto.startDate,
+            startTime: dto.startTime ?? null,
+            endTime: dto.endTime ?? null,
             endDate: dto.endDate,
             comment: normalizeComment(dto.comment),
             substituteId,

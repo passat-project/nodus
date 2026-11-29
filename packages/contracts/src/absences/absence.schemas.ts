@@ -13,6 +13,9 @@ import {
   type AbsenceType,
 } from './absence-types.js';
 
+/** Время суток `HH:MM` (24 часа). */
+export const timeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'time');
+
 /** Наибольшая длина комментария к отсутствию. */
 export const ABSENCE_COMMENT_MAX = 500;
 
@@ -30,6 +33,10 @@ export const absenceSchema = z.object({
   status: absenceStatusSchema,
   startDate: z.iso.date(),
   endDate: z.iso.date().nullable(),
+  /** Время начала и конца (HH:MM) — только для однодневного отсутствия;
+   *  `null` у обоих — весь день. */
+  startTime: timeSchema.nullable(),
+  endTime: timeSchema.nullable(),
   comment: z.string().nullable(),
   /** Кто замещает на время отсутствия (подсказка коллегам; переадресация — #442). */
   substitute: userRefSchema.nullable(),
@@ -78,6 +85,23 @@ export function checkAbsencePeriod(period: {
   return null;
 }
 
+/**
+ * Правила частичного дня: время задаётся только для ОДНОГО дня (отсутствие
+ * «сегодня с 15:00 до 17:00»), обе границы вместе и конец позже начала.
+ * Весь день — `null` у обоих. Возвращает причину отказа или `null`.
+ */
+export function checkAbsenceTime(period: {
+  startDate: string;
+  endDate: string | null;
+  startTime: string | null;
+  endTime: string | null;
+}): 'time_pair' | 'time_range' | 'time_multi_day' | null {
+  if (!period.startTime && !period.endTime) return null;
+  if (!period.startTime || !period.endTime) return 'time_pair';
+  if (period.endDate !== null && period.endDate !== period.startDate) return 'time_multi_day';
+  return period.endTime > period.startTime ? null : 'time_range';
+}
+
 /** Окно графика: обе границы включительно, не шире `ABSENCE_WINDOW_MAX_DAYS`. */
 export const listAbsencesQuerySchema = z
   .object({
@@ -111,6 +135,8 @@ export const createAbsenceBodySchema = z
     status: absenceStatusSchema.optional(),
     startDate: z.iso.date(),
     endDate: z.iso.date().nullable(),
+    startTime: timeSchema.nullable().optional(),
+    endTime: timeSchema.nullable().optional(),
     comment: commentInputSchema.nullable().optional(),
     substituteId: z.uuid().nullable().optional(),
     vacationAdjust: vacationAdjustSchema.optional(),
@@ -140,6 +166,8 @@ export const updateAbsenceBodySchema = z
     status: absenceStatusSchema.optional(),
     startDate: z.iso.date().optional(),
     endDate: z.iso.date().nullable().optional(),
+    startTime: timeSchema.nullable().optional(),
+    endTime: timeSchema.nullable().optional(),
     comment: commentInputSchema.nullable().optional(),
     substituteId: z.uuid().nullable().optional(),
   })

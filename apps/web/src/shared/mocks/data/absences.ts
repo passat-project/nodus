@@ -11,6 +11,9 @@ export interface MockAbsence {
   status: AbsenceStatus;
   startDate: string;
   endDate: string | null;
+  /** Время частичного дня (HH:MM); null у обоих — весь день. */
+  startTime: string | null;
+  endTime: string | null;
   comment: string | null;
   substituteId: string | null;
   createdById: string | null;
@@ -29,7 +32,12 @@ function mk(
   type: AbsenceType,
   from: number,
   to: number | null,
-  extra: Partial<Pick<MockAbsence, 'status' | 'comment' | 'substituteId' | 'createdById'>> = {},
+  extra: Partial<
+    Pick<
+      MockAbsence,
+      'status' | 'comment' | 'substituteId' | 'createdById' | 'startTime' | 'endTime'
+    >
+  > = {},
 ): MockAbsence {
   seq += 1;
   const stamp = isoAgo(Math.max(1, 20 - seq));
@@ -40,6 +48,8 @@ function mk(
     status: extra.status ?? 'confirmed',
     startDate: isoDateIn(from),
     endDate: to === null ? null : isoDateIn(to),
+    startTime: extra.startTime ?? null,
+    endTime: extra.endTime ?? null,
     comment: extra.comment ?? null,
     substituteId: extra.substituteId ?? null,
     // По умолчанию запись вносит отдел кадров (О. Карпович).

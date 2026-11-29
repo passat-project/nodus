@@ -36,6 +36,8 @@ export function toAbsenceDto(
     type: publicAbsenceType(record.type, details),
     status: record.status,
     startDate: record.startDate,
+    startTime: record.startTime,
+    endTime: record.endTime,
     endDate: record.endDate,
     comment: details ? record.comment : null,
     substitute: record.substituteId ? (refs.get(record.substituteId) ?? null) : null,

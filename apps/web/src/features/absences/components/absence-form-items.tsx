@@ -14,6 +14,7 @@ import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/seg
 import { withType, type AbsenceFormState } from '../lib/absence-form.js';
 import {
   DateField,
+  TimeField,
   EmployeeField,
   StaticField,
   SubstituteField,
@@ -130,6 +131,22 @@ export function absenceFormItems({
       ),
     },
   ];
+  // Время — только для отсутствия в один день: «сегодня с 15:00 до 17:00».
+  if (form.startDate === form.endDate && !form.openEnd) {
+    items.push({
+      id: 'time',
+      width: 'full',
+      node: (
+        <FormFieldShell label={ui.absences.fieldTime}>
+          <TimeField
+            startTime={form.startTime}
+            endTime={form.endTime}
+            onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+          />
+        </FormFieldShell>
+      ),
+    });
+  }
   if (meta.openEnded) {
     items.push({
       id: 'open-end',

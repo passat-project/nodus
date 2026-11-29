@@ -189,6 +189,16 @@ export const absencesStrings = {
   errorOpenEnd: 'Для этой причины нужна дата окончания',
   errorStatus: 'По графику можно внести только трудовой отпуск с датой окончания',
   errorSubstituteSame: 'Заместитель не может совпадать с сотрудником',
+  // Время частичного дня
+  fieldTime: 'Время',
+  timeAllDay: 'Весь день',
+  hoursLabel: 'часы',
+  minutesLabel: 'минуты',
+  timeFrom: 'С',
+  timeTo: 'По',
+  errorTimePair: 'Укажите и начало, и конец времени — или оставьте весь день',
+  errorTimeRange: 'Конец времени должен быть позже начала',
+  errorTimeMultiDay: 'Время задаётся только для отсутствия в один день',
   // Результаты действий
   toastCreated: 'Отсутствие добавлено',
   toastAdjusted: (count: number): string =>

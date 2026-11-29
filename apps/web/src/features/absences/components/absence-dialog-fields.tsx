@@ -203,3 +203,97 @@ export function SubstituteField({
     </div>
   );
 }
+
+const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
+const MINUTES = Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0'));
+
+/**
+ * Время частичного дня (#1097): часы и минуты — двумя списками, а не ручным
+ * вводом «1700» (баг общего пикера — #1100). Пусто у обоих — весь день.
+ */
+export function TimeField({
+  startTime,
+  endTime,
+  onChange,
+}: {
+  startTime: string;
+  endTime: string;
+  onChange: (next: { startTime: string; endTime: string }) => void;
+}) {
+  const [fromHour = '', fromMinute = ''] = startTime.split(':');
+  const [toHour = '', toMinute = ''] = endTime.split(':');
+  const pair = (hour: string, minute: string, fallback: string) =>
+    hour ? `${hour}:${minute || '00'}` : fallback;
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <TimePair
+        label={ui.absences.timeFrom}
+        hour={fromHour}
+        minute={fromMinute}
+        onChange={(hour, minute) => onChange({ startTime: pair(hour, minute, ''), endTime })}
+      />
+      <span className="text-muted-foreground">–</span>
+      <TimePair
+        label={ui.absences.timeTo}
+        hour={toHour}
+        minute={toMinute}
+        onChange={(hour, minute) => onChange({ startTime, endTime: pair(hour, minute, '') })}
+      />
+      {startTime || endTime ? (
+        <button
+          type="button"
+          onClick={() => onChange({ startTime: '', endTime: '' })}
+          className="ml-1 shrink-0 rounded px-1 text-label-sm text-muted-foreground hover:text-foreground"
+        >
+          {ui.absences.timeAllDay}
+        </button>
+      ) : (
+        <span className="ml-1 shrink-0 text-label-sm text-muted-foreground">
+          {ui.absences.timeAllDay}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function TimePair({
+  label,
+  hour,
+  minute,
+  onChange,
+}: {
+  label: string;
+  hour: string;
+  minute: string;
+  onChange: (hour: string, minute: string) => void;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-0.5">
+      <Select value={hour} onValueChange={(next) => onChange(next, minute)}>
+        <SelectTrigger className="h-8 w-16" aria-label={`${label}: ${ui.absences.hoursLabel}`}>
+          <SelectValue placeholder="--" />
+        </SelectTrigger>
+        <SelectContent position="popper" className="max-h-64">
+          {HOURS.map((item) => (
+            <SelectItem key={item} value={item}>
+              {item}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <span className="text-muted-foreground">:</span>
+      <Select value={minute} onValueChange={(next) => onChange(hour, next)}>
+        <SelectTrigger className="h-8 w-16" aria-label={`${label}: ${ui.absences.minutesLabel}`}>
+          <SelectValue placeholder="--" />
+        </SelectTrigger>
+        <SelectContent position="popper" className="max-h-64">
+          {MINUTES.map((item) => (
+            <SelectItem key={item} value={item}>
+              {item}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </span>
+  );
+}

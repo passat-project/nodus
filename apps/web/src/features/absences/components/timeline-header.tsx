@@ -1,6 +1,7 @@
 import { cn } from '@nodus/ui/lib/utils';
 
 import { HEADER_DAY_HEIGHT, HEADER_HEIGHT, HEADER_MONTH_HEIGHT } from '../lib/timeline-geometry.js';
+import { DAY_HOURS, DAY_HOUR_LABELS } from '../lib/timeline-hours.js';
 import type { Timeline } from '../lib/timeline-scale.js';
 
 const WEEKDAY = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
@@ -50,30 +51,40 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
       ) : null}
       {showDays ? (
         <div className="flex" style={{ height: showMonths ? HEADER_DAY_HEIGHT : HEADER_HEIGHT }}>
-          {timeline.days.map((day) => (
-            <div
-              key={day.date}
-              style={{ width: `${dayWidth}%` }}
-              className={cn(
-                'flex min-w-0 flex-col items-center justify-center border-l border-border font-mono text-label-sm leading-tight tabular-nums first:border-l-0',
-                day.weekend && 'bg-foreground/[0.04]',
-                day.date === today
-                  ? 'bg-primary/10 font-semibold text-primary'
-                  : day.weekend
-                    ? 'text-muted-foreground/70'
-                    : 'text-muted-foreground',
-              )}
-            >
-              {scale === 'month' ? (
-                day.day
-              ) : (
-                <>
-                  <span className="text-[0.9em] opacity-70">{WEEKDAY[day.weekday]}</span>
-                  <span>{day.day}</span>
-                </>
-              )}
-            </div>
-          ))}
+          {scale === 'day'
+            ? DAY_HOUR_LABELS.map((hour) => (
+                <div
+                  key={hour}
+                  style={{ width: `${100 / DAY_HOURS}%` }}
+                  className="flex min-w-0 items-center justify-center border-l border-border font-mono text-label-sm text-muted-foreground tabular-nums first:border-l-0"
+                >
+                  {String(hour).padStart(2, '0')}
+                </div>
+              ))
+            : timeline.days.map((day) => (
+                <div
+                  key={day.date}
+                  style={{ width: `${dayWidth}%` }}
+                  className={cn(
+                    'flex min-w-0 flex-col items-center justify-center border-l border-border font-mono text-label-sm leading-tight tabular-nums first:border-l-0',
+                    day.weekend && 'bg-foreground/[0.04]',
+                    day.date === today
+                      ? 'bg-primary/10 font-semibold text-primary'
+                      : day.weekend
+                        ? 'text-muted-foreground/70'
+                        : 'text-muted-foreground',
+                  )}
+                >
+                  {scale === 'month' ? (
+                    day.day
+                  ) : (
+                    <>
+                      <span className="text-[0.9em] opacity-70">{WEEKDAY[day.weekday]}</span>
+                      <span>{day.day}</span>
+                    </>
+                  )}
+                </div>
+              ))}
         </div>
       ) : null}
     </div>

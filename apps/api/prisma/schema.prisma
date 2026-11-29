@@ -2799,6 +2799,8 @@ model Absence {
   status       String    @default("confirmed")
   startDate    DateTime  @map("start_date") @db.Date
   endDate      DateTime? @map("end_date") @db.Date
+  startTime    String?   @map("start_time") @db.VarChar(5)
+  endTime      String?   @map("end_time") @db.VarChar(5)
   comment      String?
   /// Кто замещает на время отсутствия (подсказка; переадресация — #442).
   substituteId String?   @map("substitute_id") @db.Uuid

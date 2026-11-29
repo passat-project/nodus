@@ -30,6 +30,8 @@ const absence = (patch: Partial<Absence> = {}): Absence => ({
   status: 'confirmed',
   startDate: '2026-12-10',
   endDate: '2026-12-14',
+  startTime: null,
+  endTime: null,
   comment: null,
   substitute: null,
   createdBy: null,

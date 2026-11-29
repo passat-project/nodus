@@ -16,6 +16,8 @@ const record = (patch: Partial<AbsenceRecord> = {}): AbsenceRecord => ({
   status: 'confirmed',
   startDate: '2026-12-10',
   endDate: '2026-12-11',
+  startTime: null,
+  endTime: null,
   comment: 'не вышел на работу',
   substituteId: SUB,
   createdById: HR,

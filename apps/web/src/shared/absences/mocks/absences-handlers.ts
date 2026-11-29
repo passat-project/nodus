@@ -107,6 +107,8 @@ export const absencesHandlers = [
       status: dto.status ?? 'confirmed',
       startDate: dto.startDate,
       endDate: dto.endDate,
+      startTime: dto.startTime ?? null,
+      endTime: dto.endTime ?? null,
       comment: dto.comment ? dto.comment : null,
       substituteId: dto.substituteId ?? null,
       createdById: scope.actorId,

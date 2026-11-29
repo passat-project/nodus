@@ -91,6 +91,8 @@ export function optimisticAbsence(body: CreateAbsenceBody): Absence {
     status: body.status ?? 'confirmed',
     startDate: body.startDate,
     endDate: body.endDate,
+    startTime: body.startTime ?? null,
+    endTime: body.endTime ?? null,
     comment: body.comment ? body.comment : null,
     substitute: null,
     createdBy: null,

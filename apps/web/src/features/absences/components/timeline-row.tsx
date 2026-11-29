@@ -141,6 +141,7 @@ export const TimelineRowView = memo(function TimelineRowView({
               item={shown}
               dayCount={dayCount}
               today={today}
+              scale={timeline.scale}
               employeeName={user.displayName}
               dragging={shown !== item}
               onOpen={handlers.onOpenAbsence}

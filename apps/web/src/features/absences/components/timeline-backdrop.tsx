@@ -1,3 +1,4 @@
+import { DAY_HOURS } from '../lib/timeline-hours.js';
 import { dayIndexOf, type Timeline } from '../lib/timeline-scale.js';
 
 /**
@@ -15,8 +16,22 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
   const dayWidth = 100 / dayCount;
   const todayIndex = dayIndexOf(timeline, today);
   const todayVisible = todayIndex >= 0 && todayIndex < dayCount;
+  // День — часовая сетка рабочего окна, остальные масштабы — дни и месяцы.
+  if (scale === 'day') {
+    return (
+      <div className="pointer-events-none absolute inset-0" aria-hidden>
+        {Array.from({ length: DAY_HOURS }, (_, index) => index + 1).map((hour) => (
+          <div
+            key={hour}
+            className="absolute inset-y-0 w-px bg-border"
+            style={{ left: `${(hour / DAY_HOURS) * 100}%` }}
+          />
+        ))}
+      </div>
+    );
+  }
   const lineIndices =
-    scale === 'month' || scale === 'week' || scale === 'day'
+    scale === 'month' || scale === 'week'
       ? timeline.days.filter((day) => day.index > 0).map((day) => day.index)
       : timeline.months.filter((month) => month.startIndex > 0).map((month) => month.startIndex);
   return (

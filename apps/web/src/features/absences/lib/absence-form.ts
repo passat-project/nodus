@@ -5,6 +5,7 @@ import {
   absenceOverlapDays,
   canAddAbsence,
   checkAbsencePeriod,
+  checkAbsenceTime,
   errorMessages,
   planVacationAdjust,
   ui,
@@ -25,6 +26,9 @@ export interface AbsenceFormState {
   status: AbsenceStatus;
   startDate: string;
   endDate: string;
+  /** Время частичного дня (HH:MM); пусто у обоих — весь день. */
+  startTime: string;
+  endTime: string;
   openEnd: boolean;
   substituteId: string | null;
   comment: string;
@@ -61,6 +65,8 @@ export function initialAbsenceForm(prefill: AbsenceFormPrefill, today: string): 
     status: prefill.status ?? 'confirmed',
     startDate,
     endDate: prefill.endDate ?? startDate,
+    startTime: '',
+    endTime: '',
     openEnd: false,
     substituteId: null,
     comment: '',
@@ -76,6 +82,8 @@ export function absenceFormFromRecord(absence: Absence): AbsenceFormState {
     status: absence.status,
     startDate: absence.startDate,
     endDate: absence.endDate ?? absence.startDate,
+    startTime: absence.startTime ?? '',
+    endTime: absence.endTime ?? '',
     openEnd: absence.endDate === null,
     substituteId: absence.substitute?.id ?? null,
     comment: absence.comment ?? '',
@@ -93,6 +101,12 @@ export function allowedAbsenceTypes(
   if (!userId) return [];
   return ABSENCE_TYPE_ORDER.filter((type) => canAddAbsence(scope, userId, type));
 }
+
+const TIME_ISSUES = {
+  time_pair: ui.absences.errorTimePair,
+  time_range: ui.absences.errorTimeRange,
+  time_multi_day: ui.absences.errorTimeMultiDay,
+} as const;
 
 const PERIOD_ISSUES = {
   end_before_start: ui.absences.errorEndBeforeStart,
@@ -115,6 +129,13 @@ export function absenceFormIssue(
   if (!form.userId) return ui.absences.pickEmployee;
   const issue = checkAbsencePeriod({ ...form, endDate: endOf(form) });
   if (issue) return PERIOD_ISSUES[issue];
+  const timeIssue = checkAbsenceTime({
+    startDate: form.startDate,
+    endDate: endOf(form),
+    startTime: form.startTime || null,
+    endTime: form.endTime || null,
+  });
+  if (timeIssue) return TIME_ISSUES[timeIssue];
   if (form.substituteId && form.substituteId === form.userId) {
     return ui.absences.errorSubstituteSame;
   }
@@ -194,6 +215,8 @@ export function toCreateBody(
     status: form.status,
     startDate: form.startDate,
     endDate: endOf(form),
+    startTime: form.startTime || null,
+    endTime: form.endTime || null,
     ...(comment ? { comment } : {}),
     ...(form.substituteId ? { substituteId: form.substituteId } : {}),
     ...(adjust !== 'none' ? { vacationAdjust: adjust } : {}),
@@ -207,6 +230,10 @@ export function toUpdatePatch(form: AbsenceFormState, original: Absence): Update
   if (form.status !== original.status) patch.status = form.status;
   if (form.startDate !== original.startDate) patch.startDate = form.startDate;
   if (endOf(form) !== original.endDate) patch.endDate = endOf(form);
+  const startTime = form.startTime || null;
+  const endTime = form.endTime || null;
+  if (startTime !== original.startTime) patch.startTime = startTime;
+  if (endTime !== original.endTime) patch.endTime = endTime;
   const comment = form.comment.trim() || null;
   if (comment !== original.comment) patch.comment = comment;
   if (form.substituteId !== (original.substitute?.id ?? null)) {
