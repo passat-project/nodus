@@ -1,7 +1,7 @@
 import { absenceDayCount, absenceDayNumber, shiftAbsenceDate, ui } from '@nodus/contracts';
 
 /** Масштаб графика: период целиком вписан в ширину экрана. */
-export type TimelineScale = 'month' | 'quarter' | 'year';
+export type TimelineScale = 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 export interface TimelineDay {
   date: string;
@@ -47,6 +47,13 @@ const lastDay = (year: number, month: number): number =>
 /** Границы периода, в который попадает опорная дата. */
 export function periodOf(scale: TimelineScale, anchor: string): { from: string; to: string } {
   const { year, month } = parts(anchor);
+  if (scale === 'day') return { from: anchor, to: anchor };
+  if (scale === 'week') {
+    // Неделя — с понедельника по воскресенье (производственный календарь).
+    const weekday = new Date(`${anchor}T00:00:00.000Z`).getUTCDay();
+    const from = shiftAbsenceDate(anchor, -((weekday + 6) % 7));
+    return { from, to: shiftAbsenceDate(from, 6) };
+  }
   if (scale === 'year') return { from: iso(year, 1, 1), to: iso(year, 12, 31) };
   if (scale === 'month') {
     return { from: iso(year, month, 1), to: iso(year, month, lastDay(year, month)) };
@@ -57,6 +64,8 @@ export function periodOf(scale: TimelineScale, anchor: string): { from: string; 
 
 /** Опорная дата соседнего периода: шаг — месяц, квартал или год. */
 export function shiftPeriod(scale: TimelineScale, anchor: string, direction: -1 | 1): string {
+  if (scale === 'day') return shiftAbsenceDate(anchor, direction);
+  if (scale === 'week') return shiftAbsenceDate(anchor, direction * 7);
   const { year, month } = parts(anchor);
   const step = scale === 'year' ? 12 : scale === 'quarter' ? 3 : 1;
   const index = year * 12 + (month - 1) + direction * step;
@@ -82,6 +91,24 @@ export function monthShortName(year: number, month: number): string {
 /** Подпись периода в шапке: «Декабрь 2026», «4 квартал 2026», «2026». */
 export function periodLabel(scale: TimelineScale, anchor: string): string {
   const { year, month } = parts(anchor);
+  if (scale === 'day') {
+    return new Date(`${anchor}T00:00:00.000Z`).toLocaleDateString('ru-RU', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+  }
+  if (scale === 'week') {
+    const { from, to } = periodOf('week', anchor);
+    const format = (date: string, withMonth: boolean) =>
+      new Date(`${date}T00:00:00.000Z`).toLocaleDateString('ru-RU', {
+        day: 'numeric',
+        ...(withMonth ? { month: 'long' } : {}),
+        timeZone: 'UTC',
+      });
+    return ui.absences.weekRange(format(from, false), `${format(to, true)} ${year}`);
+  }
   if (scale === 'year') return String(year);
   if (scale === 'quarter') return ui.absences.quarter(Math.floor((month - 1) / 3) + 1, year);
   return `${monthName(year, month)} ${year}`;

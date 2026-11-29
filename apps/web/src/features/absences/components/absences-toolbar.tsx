@@ -2,11 +2,17 @@ import { CalendarDays, Plus } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Switch } from '@nodus/ui/components/switch';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
 
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
-import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import type { DepartmentOption } from '../../../shared/api/departments-list.js';
 import { AbsencesDepartmentMenu } from './absences-department-menu.js';
 import { ABSENCE_FILTER_PRESETS } from '../lib/absence-filter-fields.js';
@@ -14,6 +20,8 @@ import type { AbsenceSubject } from '../lib/timeline-rows.js';
 import type { TimelineScale } from '../lib/timeline-scale.js';
 
 const SCALE_OPTIONS: readonly { value: TimelineScale; label: string }[] = [
+  { value: 'day', label: ui.absences.scaleDay },
+  { value: 'week', label: ui.absences.scaleWeek },
   { value: 'month', label: ui.absences.scaleMonth },
   { value: 'quarter', label: ui.absences.scaleQuarter },
   { value: 'year', label: ui.absences.scaleYear },
@@ -83,16 +91,20 @@ export function AbsencesToolbar({
               <CalendarDays className="size-3.5 @min-[62rem]:hidden" />
               <span className="hidden @min-[62rem]:inline">{ui.absences.today}</span>
             </Button>
-            {/* Узкая шапка: масштаб переезжает в меню подписи периода. */}
-            <SegmentedControl
-              value={scale}
-              options={SCALE_OPTIONS}
-              onChange={onScale}
-              ariaLabel={ui.absences.scaleLabel}
-              activeClassName={SEGMENTED_ACTIVE_TONAL}
-              layout="grid"
-              className="ml-1 hidden shrink-0 @min-[58rem]:grid"
-            />
+            {/* Масштаб — выпадающий список (день/неделя/месяц/квартал/год):
+                пять сегментов не влезали в шапку и прятались в узком окне. */}
+            <Select value={scale} onValueChange={(next) => onScale(next as TimelineScale)}>
+              <SelectTrigger className="ml-1 h-8 w-28 shrink-0" aria-label={ui.absences.scaleLabel}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {SCALE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <label
               title={ui.absences.vacationPlanHint}
               className="ml-1 flex shrink-0 cursor-pointer items-center gap-2 text-xs text-secondary-foreground"

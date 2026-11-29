@@ -97,6 +97,8 @@ export const absencesStrings = {
   substitute: (name: string): string => `Замещает: ${name}`,
   // Шапка графика
   scaleLabel: 'Масштаб графика',
+  scaleDay: 'День',
+  scaleWeek: 'Неделя',
   scaleMonth: 'Месяц',
   scaleQuarter: 'Квартал',
   scaleYear: 'Год',
@@ -106,6 +108,8 @@ export const absencesStrings = {
   pickPeriod: 'Перейти к дате',
   nextPeriod: 'Следующий период',
   quarter: (n: number, year: number): string => `${n} квартал ${year}`,
+  /** Подпись дня и недели в листалке периода. */
+  weekRange: (from: string, to: string): string => `${from} – ${to}`,
   noDepartment: 'Без подразделения',
   /** Кнопка выбора подразделения в шапке (как «Портфели» в проектах). */
   departmentMenu: 'Подразделение',

@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
@@ -6,8 +6,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { localDay } from '../../../shared/absences/absence-status-store.js';
-import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
+import { AbsencesPeriodPicker } from './absences-period-picker.js';
 
 import {
   EMPLOYEE_COLUMN_CLASS,
@@ -99,23 +98,12 @@ export function AbsencesTimeline({
             </Button>
             {/* Подпись периода открывает календарь: прыжок к любой дате вместо
                 листания стрелками. Масштаб — переключателем справа. */}
-            <DateTimePicker
-              value={new Date(`${anchor}T00:00:00`)}
-              onChange={(date) => date && onPickDate(localDay(date))}
-              ariaLabel={`${ui.absences.pickPeriod}: ${periodLabel}`}
-              withTime={false}
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 py-0.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                <span className="min-w-0 truncate">{periodLabel}</span>
-                <CalendarDays
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  strokeWidth={1.75}
-                />
-              </button>
-            </DateTimePicker>
+            <AbsencesPeriodPicker
+              scale={timeline.scale}
+              anchor={anchor}
+              label={periodLabel}
+              onPick={onPickDate}
+            />
             <Button
               size="icon-sm"
               variant="ghost"

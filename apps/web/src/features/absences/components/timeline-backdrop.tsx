@@ -16,7 +16,7 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
   const todayIndex = dayIndexOf(timeline, today);
   const todayVisible = todayIndex >= 0 && todayIndex < dayCount;
   const lineIndices =
-    scale === 'month'
+    scale === 'month' || scale === 'week' || scale === 'day'
       ? timeline.days.filter((day) => day.index > 0).map((day) => day.index)
       : scale === 'quarter'
         ? weekSpans(timeline)
