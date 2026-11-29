@@ -254,20 +254,32 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: действие без см�
     ).toBe(0);
   });
 
-  it('шаги не исполняются: 422 WORKFLOW_INVALID, статус и журнал не тронуты', async () => {
+  it('действие с шагами нажимается: журнал и шаг исполнены, статус не тронут (#634)', async () => {
     const taskId = await createTask('steps');
     const newStage = await stageOf('new');
+    const deadline = new Date(Date.now() + 86_400_000).toISOString();
     const actionId = await addAction({
       name: 'С шагом',
       stageId: newStage,
-      steps: [{ kind: 'assign_number', fieldId: undefined }],
+      steps: [
+        {
+          kind: 'set_fields',
+          target: { subject: { kind: 'self' }, where: [] },
+          writes: [{ field: 'deadline', value: { kind: 'value', value: deadline } }],
+        },
+      ],
     });
     const res = await pressAction(bob, taskId, actionId, {}, `it-act-steps-${fx.runId}`);
-    expect(res.status).toBe(422);
-    expect(apiErrorResponseSchema.parse(await res.json()).code).toBe(ErrorCode.WORKFLOW_INVALID);
+    expect(res.status).toBe(200);
     expect(
       await fx.prisma.transitionRecord.count({ where: { entityId: taskId, recordKind: 'action' } }),
-    ).toBe(0);
+    ).toBe(1);
+    const task = await fx.prisma.task.findUniqueOrThrow({
+      where: { id: taskId },
+      select: { deadline: true, stageId: true },
+    });
+    expect(task.deadline?.toISOString()).toBe(deadline);
+    expect(task.stageId).toBe(await stageOf('new'));
   });
 
   it('чужая роль и чужой статус: 409 без записи; чужой задаче — 404', async () => {
