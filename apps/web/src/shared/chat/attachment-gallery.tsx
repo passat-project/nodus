@@ -5,6 +5,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useViewerHost } from '../files/viewer-host.js';
 import { formatVideoDuration } from '../lib/format.js';
+import { LetterboxedImage } from './attachment-letterbox.js';
 import { ImageLightbox } from './image-lightbox.js';
 import { VideoPlayGlyph } from './video-play-glyph.js';
 import { uiPx } from '../ui/ui-scale.js';
@@ -33,6 +34,11 @@ const ROW_HEIGHT = uiPx(150);
 /** Пол читаемости микро-картинок (Telegram minPhotoSize): сырые CSS-px БЕЗ
  *  uiPx — картинки ≥100px не должны подтягиваться масштабом интерфейса. */
 const SINGLE_MIN_W = 100;
+/** Вытянутые картинки (#1088): соотношение сторон больше FILL_RATIO —
+ *  короткая сторона плитки не меньше FILL_MIN_SIDE (сырые px, как пол
+ *  читаемости), картинка — по центру в своём размере, поля — размытая копия. */
+const FILL_RATIO = 3;
+const FILL_MIN_SIDE = 120;
 const FALLBACK_W = uiPx(320);
 
 /**
@@ -47,7 +53,7 @@ const FALLBACK_W = uiPx(320);
 export function fitSingleBox(
   width?: number | null,
   height?: number | null,
-): { width: number; height: number } {
+): { width: number; height: number; inner?: { width: number; height: number } } {
   if (!width || width <= 0 || !height || height <= 0) {
     return { width: Math.round(FALLBACK_W), height: Math.round(FALLBACK_W * 0.75) };
   }
@@ -57,6 +63,15 @@ export function fitSingleBox(
   if (h > MEDIA_MAX_H) {
     h = MEDIA_MAX_H;
     w = h * ratio;
+  }
+  // Скриншот строки (900×30): пол по длинной стороне дал бы бокс 100×3 px —
+  // вместо этого плитка с полями, картинка внутри в своём вписанном размере.
+  if (Math.max(ratio, 1 / ratio) > FILL_RATIO && Math.min(w, h) < FILL_MIN_SIDE) {
+    return {
+      width: Math.round(Math.max(w, FILL_MIN_SIDE)),
+      height: Math.round(Math.max(h, FILL_MIN_SIDE)),
+      inner: { width: Math.round(w), height: Math.round(h) },
+    };
   }
   if (w < SINGLE_MIN_W || h < SINGLE_MIN_W) {
     if (ratio >= 1) {
@@ -106,7 +121,16 @@ function GalleryTile({
       )}
       style={single ? { aspectRatio: `${box.width} / ${box.height}` } : { height: ROW_HEIGHT }}
     >
-      {src ? (
+      {src && single && box.inner ? (
+        <LetterboxedImage
+          src={src}
+          name={image.name}
+          box={box}
+          inner={box.inner}
+          loaded={loaded}
+          onLoad={() => setLoaded(true)}
+        />
+      ) : src ? (
         <img
           src={src}
           alt={image.name}

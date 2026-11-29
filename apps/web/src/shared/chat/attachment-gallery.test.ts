@@ -89,3 +89,27 @@ describe('fitSingleBox — детерминированный бокс плит�
     expect(Number.isInteger(box.height)).toBe(true);
   });
 });
+
+describe('fitSingleBox — вытянутые картинки с полями (#1088)', () => {
+  it('скриншот строки: плитка 120 px высотой, картинка внутри в своём размере', () => {
+    expect(fitSingleBox(900, 30)).toEqual({
+      width: Math.round(MEDIA_MAX_W),
+      height: 120,
+      inner: { width: Math.round(MEDIA_MAX_W), height: Math.round(MEDIA_MAX_W / 30) },
+    });
+  });
+
+  it('узкая вертикальная полоса — плитка 120 px шириной', () => {
+    const box = fitSingleBox(30, 900);
+    expect(box.width).toBe(120);
+    expect(box.height).toBe(Math.round(MEDIA_MAX_H));
+    expect(box.inner).toEqual({
+      width: Math.round(MEDIA_MAX_H / 30),
+      height: Math.round(MEDIA_MAX_H),
+    });
+  });
+
+  it('обычные пропорции — без полей', () => {
+    expect(fitSingleBox(600, 300).inner).toBeUndefined();
+  });
+});
