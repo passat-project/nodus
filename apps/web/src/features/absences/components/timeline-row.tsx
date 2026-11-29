@@ -23,7 +23,12 @@ import { AbsenceBar } from './absence-bar.js';
 export interface TimelineRowHandlers {
   onOpenAbsence: (absenceId: string) => void;
   onOpenEmployee: (userId: string, rect: DOMRect) => void;
-  onBarDragStart: (absenceId: string, edge: DragEdge, event: PointerEvent<HTMLElement>) => void;
+  onBarDragStart: (
+    userId: string,
+    absenceId: string,
+    edge: DragEdge,
+    event: PointerEvent<HTMLElement>,
+  ) => void;
   onBarNudge: (absenceId: string, edge: DragEdge, delta: -1 | 1) => void;
   onCreateStart: (userId: string, event: PointerEvent<HTMLElement>) => void;
 }
@@ -138,7 +143,9 @@ export const TimelineRowView = memo(function TimelineRowView({
               dragging={shown !== item}
               onOpen={handlers.onOpenAbsence}
               onDragStart={
-                canEdit ? (edge, event) => handlers.onBarDragStart(id, edge, event) : undefined
+                canEdit
+                  ? (edge, event) => handlers.onBarDragStart(user.id, id, edge, event)
+                  : undefined
               }
               onNudge={canEdit ? (edge, delta) => handlers.onBarNudge(id, edge, delta) : undefined}
             />

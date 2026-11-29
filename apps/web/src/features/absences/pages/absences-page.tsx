@@ -1,18 +1,155 @@
-import { ui } from '@nodus/contracts';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import { canManageAbsencesOf, ui } from '@nodus/contracts';
+
+import {
+  useAbsenceStatusStore,
+  useAbsenceToday,
+} from '../../../shared/absences/absence-status-store.js';
+import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { isOptimisticAbsenceId, useUpdateAbsence } from '../api/absences-api.js';
+import { AbsenceDialog, type AbsenceDialogMode } from '../components/absence-dialog.js';
+import { AbsencesLegend } from '../components/absences-legend.js';
+import { AbsencesTimeline } from '../components/absences-timeline.js';
+import { AbsencesToolbar } from '../components/absences-toolbar.js';
+import type { TimelineRowHandlers } from '../components/timeline-row.js';
+import {
+  absenceViewSearch,
+  parseAbsenceView,
+  type AbsenceViewState,
+} from '../lib/absence-view-state.js';
+import { applyDrag, type DragEdge } from '../lib/drag-math.js';
+import { buildTimeline, periodLabel, shiftPeriod } from '../lib/timeline-scale.js';
+import { useAbsenceBoard } from '../lib/use-absence-board.js';
+import { useTimelineGestures } from '../lib/use-timeline-gestures.js';
 
 /**
- * Вкладка «Отсутствия» раздела «Сотрудники» (#1097): график отсутствий —
- * сотрудники слева, даты сверху, полосы с причиной. Каркас страницы;
- * таймлайн, окно отсутствия и режим «График отпусков» — в компонентах фичи.
+ * Вкладка «Отсутствия» раздела «Сотрудники» (#1097): график — сотрудники
+ * слева, даты сверху, полосы отсутствий с причиной. Вид (масштаб, период,
+ * режим «График отпусков») живёт в адресе: ссылку можно переслать, F5 и
+ * открытая карточка сотрудника вид не сбрасывают. Запись добавляют кнопкой
+ * «Создать» или проведя по строке сотрудника; полосу двигают мышью и
+ * стрелками — правка оптимистична.
  */
 export function AbsencesPage() {
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  const navigate = useNavigate();
+  const today = useAbsenceToday();
+  const view = useMemo(
+    () => parseAbsenceView({ scale: search.scale, date: search.date, plan: search.plan }, today),
+    [search.scale, search.date, search.plan, today],
+  );
+  const setView = useCallback(
+    (patch: Partial<AbsenceViewState>) => {
+      const next = { ...view, ...patch };
+      void navigate({
+        to: '/employees',
+        replace: true,
+        search: (prev) => absenceViewSearch(prev, next, today),
+      });
+    },
+    [navigate, today, view],
+  );
+
+  const timeline = useMemo(() => buildTimeline(view.scale, view.anchor), [view.scale, view.anchor]);
+  const board = useAbsenceBoard(view, timeline, today);
+  const { scope, absenceById } = board;
+  const updateAbsence = useUpdateAbsence();
+  const [dialog, setDialog] = useState<AbsenceDialogMode | null>(null);
+  const absentNow = useAbsenceStatusStore(
+    (state) => Object.values(state.byUser).filter((item) => item.state === 'active').length,
+  );
+
+  const commitDrag = useCallback(
+    (absenceId: string, edge: DragEdge, delta: number) => {
+      const absence = absenceById.get(absenceId);
+      if (!absence || !absence.canEdit || isOptimisticAbsenceId(absenceId)) return null;
+      const next = applyDrag(absence, edge, delta);
+      const patch = {
+        ...(next.startDate !== absence.startDate ? { startDate: next.startDate } : {}),
+        ...(next.endDate !== absence.endDate ? { endDate: next.endDate } : {}),
+      };
+      if (Object.keys(patch).length === 0) return null;
+      updateAbsence.mutate({ id: absenceId, patch });
+      return next;
+    },
+    [absenceById, updateAbsence],
+  );
+
+  const openCreate = useCallback(
+    (userId: string | null, startDate?: string, endDate?: string) =>
+      setDialog({
+        kind: 'create',
+        prefill: { userId, startDate, endDate, status: view.plan ? 'planned' : 'confirmed' },
+      }),
+    [view.plan],
+  );
+
+  const gestures = useTimelineGestures({ timeline, onBarCommit: commitDrag, onCreate: openCreate });
+  const { settle, consumeClick, startBarDrag, startCreate } = gestures;
+  // Записи окна обновились — отпущенная полоса больше не держит предпросмотр.
+  useEffect(() => settle(), [board.absences, settle]);
+
+  const handlers = useMemo<TimelineRowHandlers>(
+    () => ({
+      onOpenAbsence: (absenceId) => {
+        if (consumeClick() || isOptimisticAbsenceId(absenceId)) return;
+        const absence = absenceById.get(absenceId);
+        if (absence) setDialog({ kind: 'edit', absence });
+      },
+      onOpenEmployee: (userId, rect) => openCardViaBridge({ kind: 'employee', id: userId }, rect),
+      onBarDragStart: startBarDrag,
+      onBarNudge: (absenceId, edge, delta) => void commitDrag(absenceId, edge, delta),
+      onCreateStart: startCreate,
+    }),
+    [absenceById, commitDrag, consumeClick, startBarDrag, startCreate],
+  );
+
+  const canAddFor = useCallback(
+    (userId: string) => userId === scope.actorId || canManageAbsencesOf(scope, userId),
+    [scope],
+  );
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 px-6">
-        <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
-          {ui.absences.title}
-        </h1>
-      </header>
+    <div data-absences-page className="flex h-full min-h-0 flex-col">
+      <AbsencesToolbar
+        absentNow={absentNow}
+        toolbar={board.toolbar}
+        filterDefs={board.filterDefs}
+        scale={view.scale}
+        vacationPlan={view.plan}
+        // Кадры выбирают сотрудника в окне; остальным подставляется он сам.
+        onCreate={() => openCreate(scope.all ? null : scope.actorId)}
+        onToday={() => setView({ anchor: today })}
+        onScale={(scale) => setView({ scale })}
+        onVacationPlan={(plan) => setView({ plan, scale: plan ? 'year' : 'month' })}
+      />
+      <AbsencesTimeline
+        groups={board.groups}
+        timeline={timeline}
+        today={today}
+        periodLabel={periodLabel(view.scale, view.anchor)}
+        onShiftPeriod={(direction) =>
+          setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
+        }
+        canAddFor={canAddFor}
+        vacationByUser={board.vacationByUser}
+        gesture={gestures.gesture}
+        handlers={handlers}
+        isLoading={board.isLoading}
+        isError={board.isError}
+        onRetry={board.refetch}
+      />
+      <AbsencesLegend shownTypes={board.shownTypes} hint={ui.absences.hintCreate} />
+      {dialog ? (
+        <AbsenceDialog
+          mode={dialog}
+          users={board.users}
+          scope={scope}
+          today={today}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
     </div>
   );
 }

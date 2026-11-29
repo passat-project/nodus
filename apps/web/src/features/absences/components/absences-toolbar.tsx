@@ -1,0 +1,96 @@
+import { Plus } from 'lucide-react';
+import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Switch } from '@nodus/ui/components/switch';
+
+import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
+import { ListToolbar } from '../../../shared/views/list-toolbar.js';
+import type { ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
+import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
+import { ABSENCE_FILTER_PRESETS } from '../lib/absence-filter-fields.js';
+import type { AbsenceSubject } from '../lib/timeline-rows.js';
+import type { TimelineScale } from '../lib/timeline-scale.js';
+
+const SCALE_OPTIONS: readonly { value: TimelineScale; label: string }[] = [
+  { value: 'month', label: ui.absences.scaleMonth },
+  { value: 'quarter', label: ui.absences.scaleQuarter },
+  { value: 'year', label: ui.absences.scaleYear },
+];
+
+/**
+ * Шапка вкладки «Отсутствия» (#1097) — одна строка по стандарту журналов:
+ * заголовок со счётчиком «кого сейчас нет», «Создать», поиск с панелью
+ * фильтра (подразделение, причина, наличие отсутствий), справа — «Сегодня»,
+ * масштаб периода и режим «График отпусков» (год, только трудовые отпуска,
+ * счётчик дней у сотрудника).
+ */
+export function AbsencesToolbar({
+  absentNow,
+  toolbar,
+  filterDefs,
+  scale,
+  vacationPlan,
+  onCreate,
+  onToday,
+  onScale,
+  onVacationPlan,
+}: {
+  absentNow: number;
+  toolbar: ListToolbarState;
+  filterDefs: FilterFieldDef<AbsenceSubject>[];
+  scale: TimelineScale;
+  vacationPlan: boolean;
+  onCreate: () => void;
+  onToday: () => void;
+  onScale: (scale: TimelineScale) => void;
+  onVacationPlan: (on: boolean) => void;
+}) {
+  return (
+    <div className="flex h-14 shrink-0 items-center gap-3 pr-4 pl-6">
+      <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+        {ui.absences.title}
+        <span
+          title={ui.absences.absentNow(absentNow)}
+          className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums"
+        >
+          {absentNow}
+        </span>
+      </h1>
+      <ListToolbar
+        className="min-w-0 flex-1 px-0"
+        toolbar={toolbar}
+        defs={filterDefs}
+        builtinPresets={ABSENCE_FILTER_PRESETS}
+        left={
+          // Закон кнопки создания: первой в строке, подпись всегда «Создать».
+          <Button onClick={onCreate}>
+            <Plus data-icon="inline-start" />
+            {ui.common.create}
+          </Button>
+        }
+        right={
+          <>
+            <Button variant="ghost" onClick={onToday}>
+              {ui.absences.today}
+            </Button>
+            <SegmentedControl
+              value={scale}
+              options={SCALE_OPTIONS}
+              onChange={onScale}
+              ariaLabel={ui.absences.scaleLabel}
+              activeClassName={SEGMENTED_ACTIVE_TONAL}
+              className="ml-1"
+            />
+            <label
+              title={ui.absences.vacationPlanHint}
+              className="ml-2 flex shrink-0 cursor-pointer items-center gap-2 text-xs text-secondary-foreground"
+            >
+              <Switch checked={vacationPlan} onCheckedChange={onVacationPlan} />
+              {ui.absences.vacationPlan}
+            </label>
+          </>
+        }
+      />
+    </div>
+  );
+}

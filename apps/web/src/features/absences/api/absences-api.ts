@@ -21,11 +21,12 @@ import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 
 /** График за окно дат; при листании периодов держит прежние полосы до ответа. */
-export function useAbsencesWindow(from: string, to: string) {
+export function useAbsencesWindow(from: string, to: string, options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: absencesKeys.window(from, to),
     queryFn: () => api<AbsenceList>(`/absences?from=${from}&to=${to}`),
     placeholderData: keepPreviousData,
+    enabled: options.enabled ?? true,
   });
 }
 
@@ -73,11 +74,18 @@ function restore(queryClient: QueryClient, snapshot: WindowSnapshot | undefined)
 const touches = (item: Pick<Absence, 'startDate' | 'endDate'>, from: string, to: string) =>
   item.startDate <= to && (item.endDate === null || item.endDate >= from);
 
+const OPTIMISTIC_PREFIX = 'optimistic-';
+
+/** Запись ещё не подтверждена сервером: открыть и двигать её пока нельзя. */
+export function isOptimisticAbsenceId(id: string): boolean {
+  return id.startsWith(OPTIMISTIC_PREFIX);
+}
+
 /** Запись до ответа сервера: полоса появляется сразу, id — временный. */
 export function optimisticAbsence(body: CreateAbsenceBody): Absence {
   const now = new Date().toISOString();
   return {
-    id: `optimistic-${crypto.randomUUID()}`,
+    id: `${OPTIMISTIC_PREFIX}${crypto.randomUUID()}`,
     userId: body.userId,
     type: body.type,
     status: body.status ?? 'confirmed',
@@ -92,11 +100,15 @@ export function optimisticAbsence(body: CreateAbsenceBody): Absence {
   };
 }
 
+/** Ключ мутаций графика: по нему видно, что правки ещё в полёте. */
+export const ABSENCE_MUTATION_KEY = ['absences', 'mutation'] as const;
+
 /** Общий хвост мутаций: откат снимком, тост причины, сверка с сервером. */
 function useAbsenceMutationTail() {
   const queryClient = useQueryClient();
   return {
     queryClient,
+    mutationKey: ABSENCE_MUTATION_KEY,
     begin: () => queryClient.cancelQueries({ queryKey: absencesKeys.windows() }),
     onError: (
       error: unknown,
@@ -106,13 +118,19 @@ function useAbsenceMutationTail() {
       restore(queryClient, context?.snapshot);
       toastApiError(error);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: absencesKeys.all }),
+    // Сверка — после ПОСЛЕДНЕЙ правки серии (полосу двигают стрелками по дню):
+    // промежуточный ответ сервера вернул бы полосу на шаг назад.
+    onSettled: () => {
+      if (queryClient.isMutating({ mutationKey: ABSENCE_MUTATION_KEY }) > 1) return;
+      return queryClient.invalidateQueries({ queryKey: absencesKeys.all });
+    },
   };
 }
 
 export function useCreateAbsence() {
-  const { queryClient, begin, onError, onSettled } = useAbsenceMutationTail();
+  const { queryClient, mutationKey, begin, onError, onSettled } = useAbsenceMutationTail();
   return useMutation({
+    mutationKey,
     mutationFn: (body: CreateAbsenceBody) =>
       api<CreateAbsenceResult>('/absences', { method: 'POST', body }),
     onMutate: async (body) => {
@@ -142,8 +160,9 @@ export function useCreateAbsence() {
 }
 
 export function useUpdateAbsence() {
-  const { queryClient, begin, onError, onSettled } = useAbsenceMutationTail();
+  const { queryClient, mutationKey, begin, onError, onSettled } = useAbsenceMutationTail();
   return useMutation({
+    mutationKey,
     mutationFn: ({ id, patch }: { id: string; patch: UpdateAbsenceBody }) =>
       api<Absence>(`/absences/${id}`, { method: 'PATCH', body: patch }),
     onMutate: async ({ id, patch }) => {
@@ -165,8 +184,9 @@ export function useUpdateAbsence() {
 }
 
 export function useDeleteAbsence() {
-  const { queryClient, begin, onError, onSettled } = useAbsenceMutationTail();
+  const { queryClient, mutationKey, begin, onError, onSettled } = useAbsenceMutationTail();
   return useMutation({
+    mutationKey,
     mutationFn: (id: string) => api<void>(`/absences/${id}`, { method: 'DELETE' }),
     onMutate: async (id) => {
       await begin();
