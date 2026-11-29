@@ -27,6 +27,15 @@ const TYPE = '00000000-0000-4000-8000-0000000000a1';
 const TEMPLATE = '00000000-0000-4000-8000-0000000000b1';
 const FIELD = '00000000-0000-4000-8000-0000000000c1';
 const ACTOR = '00000000-0000-4000-8000-0000000000d1';
+/** Подразделения шага — галочки «кому направить задание». */
+const DEPT_1 = '00000000-0000-4000-8000-0000000000e1';
+const DEPT_2 = '00000000-0000-4000-8000-0000000000e2';
+const DEPT_3 = '00000000-0000-4000-8000-0000000000e3';
+const DEPT_4 = '00000000-0000-4000-8000-0000000000e4';
+/** Сотрудники: отмеченные галочки и исполнители из окна. */
+const USER_1 = '00000000-0000-4000-8000-0000000000f1';
+const USER_2 = '00000000-0000-4000-8000-0000000000f2';
+const USER_3 = '00000000-0000-4000-8000-0000000000f3';
 
 const template = (extra: Partial<TaskTemplate> = {}): TaskTemplate => ({
   id: TEMPLATE,
@@ -64,7 +73,11 @@ const step = (extra: Record<string, unknown> = {}): CreateTasksStep =>
     ...extra,
   }) as CreateTasksStep;
 
-const perValue = { kind: 'per_value', source: { kind: 'departments' } };
+const perValue = { kind: 'per_value', source: { kind: 'departments', ids: [DEPT_1, DEPT_2] } };
+/** Варианты галочек окна: значения источника и их подписи. */
+const PICK_LABELS = new Map(
+  [DEPT_1, DEPT_2, USER_1, USER_2].map((value) => [value, `label:${value}`] as const),
+);
 
 function harness(
   overrides: Partial<CreateTasksDeps> = {},
@@ -82,15 +95,11 @@ function harness(
     creator,
     template: vi.fn(async () => (opts.template === undefined ? template() : opts.template)),
     source: source(),
-    pickOptions: vi.fn(
-      async () =>
-        new Map(
-          ['d1', 'd2', 'user-1', 'user-2'].map((value) => [value, `label:${value}`] as const),
-        ),
-    ),
+    pickOptions: vi.fn(async () => PICK_LABELS),
     title: vi.fn(async () => 'Проверить смету'),
     fields: vi.fn(async () => ({ deadline: null, customFields: {} })),
     people: vi.fn(async () => null),
+    heads: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, `head:${id}`]))),
     refNode: vi.fn(async () => null),
     creatorId: ACTOR,
     origin: { ownerKind: 'button', ownerId: 'button-1', ownerName: 'Создать задания' },
@@ -144,15 +153,15 @@ describe('runCreateTasks — одна задача (#436)', () => {
     const created = await runCreateTasks(
       TX,
       step({ mode: perValue }),
-      { picks: ['d1', 'd2', 'd1'] },
+      { picks: [DEPT_1, DEPT_2, DEPT_1] },
       deps,
     );
 
     expect(created).toHaveLength(2);
-    expect(createdInput(creator, 0).title).toBe('Проверить смету → label:d1');
-    expect(createdInput(creator, 1).title).toBe('Проверить смету → label:d2');
-    expect(createdInput(creator, 0).origin.valueKey).toBe('d1');
-    expect(createdInput(creator, 1).origin.valueKey).toBe('d2');
+    expect(createdInput(creator, 0).title).toBe(`Проверить смету → label:${DEPT_1}`);
+    expect(createdInput(creator, 1).title).toBe(`Проверить смету → label:${DEPT_2}`);
+    expect(createdInput(creator, 0).origin.valueKey).toBe(DEPT_1);
+    expect(createdInput(creator, 1).origin.valueKey).toBe(DEPT_2);
   });
 
   it('«по каждому» без отмеченных — step_input_missing, ничего не создано', async () => {
@@ -168,20 +177,18 @@ describe('runCreateTasks — одна задача (#436)', () => {
 
   it('«по каждому» с чужим значением — step_input_missing (подделка ввода)', async () => {
     const { deps, creator } = harness();
-    await expect(
-      runCreateTasks(TX, step({ mode: perValue }), { picks: ['d1', 'fake'] }, deps),
-    ).rejects.toMatchObject({
-      code: ErrorCode.WORKFLOW_STEP_FAILED,
-      details: { reason: 'step_input_missing' },
-    });
-    expect(creator.create).not.toHaveBeenCalled();
-  });
-
-  it('«по каждому» с одним чужим значением — не создаёт и годные значения', async () => {
-    const { deps, creator } = harness();
-    await expect(
-      runCreateTasks(TX, step({ mode: perValue }), { picks: ['fake', 'd1'] }, deps),
-    ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
+    const forged = [
+      [DEPT_1, USER_3],
+      [USER_3, DEPT_1],
+    ];
+    for (const picks of forged) {
+      await expect(
+        runCreateTasks(TX, step({ mode: perValue }), { picks }, deps),
+      ).rejects.toMatchObject({
+        code: ErrorCode.WORKFLOW_STEP_FAILED,
+        details: { reason: 'step_input_missing' },
+      });
+    }
     expect(creator.create).not.toHaveBeenCalled();
   });
 });
@@ -216,12 +223,12 @@ describe('runCreateTasks — защита от повтора (#436)', () => {
   it('«по каждому»: отмеченное уже выданное значение — still_open', async () => {
     const { deps, creator } = harness();
     creator.openOrigins.mockResolvedValue([
-      { taskId: 'open-1', name: 'АР', valueKey: 'd1' },
-      { taskId: 'open-2', name: 'ВК', valueKey: 'd9' },
+      { taskId: 'open-1', name: 'АР', valueKey: DEPT_1 },
+      { taskId: 'open-2', name: 'ВК', valueKey: DEPT_4 },
     ]);
 
     await expect(
-      runCreateTasks(TX, step({ mode: perValue }), { picks: ['d1', 'd2'] }, deps),
+      runCreateTasks(TX, step({ mode: perValue }), { picks: [DEPT_1, DEPT_2] }, deps),
     ).rejects.toMatchObject({
       details: { reason: 'still_open', record: { id: 'open-1', name: 'АР' } },
     });
@@ -230,12 +237,12 @@ describe('runCreateTasks — защита от повтора (#436)', () => {
 
   it('«по каждому»: неотмеченное открытое значение не мешает', async () => {
     const { deps, creator } = harness();
-    creator.openOrigins.mockResolvedValue([{ taskId: 'open-2', name: 'ВК', valueKey: 'd9' }]);
+    creator.openOrigins.mockResolvedValue([{ taskId: 'open-2', name: 'ВК', valueKey: DEPT_4 }]);
 
-    const created = await runCreateTasks(TX, step({ mode: perValue }), { picks: ['d1'] }, deps);
+    const created = await runCreateTasks(TX, step({ mode: perValue }), { picks: [DEPT_1] }, deps);
 
     expect(created).toHaveLength(1);
-    expect(createdInput(creator).origin.valueKey).toBe('d1');
+    expect(createdInput(creator).origin.valueKey).toBe(DEPT_1);
   });
 
   it('untilClosed=false: открытые задачи не мешают и не читаются', async () => {
@@ -252,54 +259,46 @@ describe('runCreateTasks — защита от повтора (#436)', () => {
 });
 
 describe('runCreateTasks — шаблон (#436)', () => {
-  it('архивный шаблон — template_missing', async () => {
-    const { deps, creator } = harness(
+  it('архивный и удалённый шаблон — template_missing', async () => {
+    const archived = harness(
       {},
       { template: template({ archivedAt: '2026-11-01T00:00:00.000Z' }) },
     );
-    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
+    await expect(runCreateTasks(TX, step(), undefined, archived.deps)).rejects.toMatchObject({
       details: { reason: 'template_missing' },
     });
-    expect(creator.create).not.toHaveBeenCalled();
-  });
-
-  it('удалённый шаблон — template_missing', async () => {
-    const { deps } = harness({}, { template: null });
-    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
+    expect(archived.creator.create).not.toHaveBeenCalled();
+    const gone = harness({}, { template: null });
+    await expect(runCreateTasks(TX, step(), undefined, gone.deps)).rejects.toMatchObject({
       details: { reason: 'template_missing' },
     });
   });
 });
 
 describe('runCreateTasks — место задачи (#436)', () => {
-  it('папка этой записи — узел исходной записи', async () => {
+  const windowFolder = step({ place: { kind: 'window_folder' } });
+  const refFolder = step({ place: { kind: 'ref_field', field: `cf.${FIELD}` } });
+
+  it('папка этой записи — узел исходной записи, у записи-папки — её id', async () => {
     const { deps, creator } = harness();
     await runCreateTasks(TX, step(), undefined, deps);
     expect(createdInput(creator).nodeId).toBe('folder-1');
+    const node = harness({ source: source({ kind: 'node', id: 'node-1', nodeId: null }) });
+    await runCreateTasks(TX, step(), undefined, node.deps);
+    expect(createdInput(node.creator).nodeId).toBe('node-1');
   });
 
-  it('папка этой записи — у записи-папки её собственный id', async () => {
-    const { deps, creator } = harness({
-      source: source({ kind: 'node', id: 'node-1', nodeId: null }),
-    });
-    await runCreateTasks(TX, step(), undefined, deps);
-    expect(createdInput(creator).nodeId).toBe('node-1');
-  });
-
-  it('папка из окна без выбранной папки — step_input_missing', async () => {
+  it('папка из окна без выбранной папки или у записи без проекта — step_input_missing', async () => {
     const { deps, creator } = harness();
-    await expect(
-      runCreateTasks(TX, step({ place: { kind: 'window_folder' } }), {}, deps),
-    ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
+    await expect(runCreateTasks(TX, windowFolder, {}, deps)).rejects.toMatchObject({
+      details: { reason: 'step_input_missing' },
+    });
     expect(creator.create).not.toHaveBeenCalled();
-  });
-
-  it('папка из окна у записи без проекта — step_input_missing', async () => {
-    const { deps, creator } = harness({ source: source({ projectId: null }) });
+    const noProject = harness({ source: source({ projectId: null }) });
     await expect(
-      runCreateTasks(TX, step({ place: { kind: 'window_folder' } }), { nodeId: 'node-7' }, deps),
+      runCreateTasks(TX, windowFolder, { nodeId: 'node-7' }, noProject.deps),
     ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
-    expect(creator.create).not.toHaveBeenCalled();
+    expect(noProject.creator.create).not.toHaveBeenCalled();
   });
 
   it('папка из поля у записи без проекта — record_unsupported', async () => {
@@ -307,37 +306,22 @@ describe('runCreateTasks — место задачи (#436)', () => {
       source: source({ projectId: null }),
       refNode: vi.fn(async () => 'folder-9'),
     });
-    await expect(
-      runCreateTasks(
-        TX,
-        step({ place: { kind: 'ref_field', field: `cf.${FIELD}` } }),
-        undefined,
-        deps,
-      ),
-    ).rejects.toMatchObject({ details: { reason: 'record_unsupported' } });
+    await expect(runCreateTasks(TX, refFolder, undefined, deps)).rejects.toMatchObject({
+      details: { reason: 'record_unsupported' },
+    });
     expect(deps.refNode).not.toHaveBeenCalled();
     expect(creator.create).not.toHaveBeenCalled();
   });
 
   it('папка из окна — узел из ввода кнопки', async () => {
     const { deps, creator } = harness();
-    await runCreateTasks(
-      TX,
-      step({ place: { kind: 'window_folder' } }),
-      { nodeId: 'node-7' },
-      deps,
-    );
+    await runCreateTasks(TX, windowFolder, { nodeId: 'node-7' }, deps);
     expect(createdInput(creator).nodeId).toBe('node-7');
   });
 
   it('папка из поля — значение ссылки исходной записи', async () => {
     const { deps, creator } = harness({ refNode: vi.fn(async () => 'folder-9') });
-    await runCreateTasks(
-      TX,
-      step({ place: { kind: 'ref_field', field: `cf.${FIELD}` } }),
-      undefined,
-      deps,
-    );
+    await runCreateTasks(TX, refFolder, undefined, deps);
     expect(deps.refNode).toHaveBeenCalledWith(`cf.${FIELD}`);
     expect(createdInput(creator).nodeId).toBe('folder-9');
   });
@@ -369,81 +353,145 @@ describe('runCreateTasks — место задачи (#436)', () => {
   });
 });
 
-describe('runCreateTasks — исполнитель (#436)', () => {
-  it('«выбирают в окне» без исполнителя — step_input_missing', async () => {
-    const { deps, creator } = harness({}, { template: template({ assignee: { kind: 'window' } }) });
+describe('runCreateTasks — исполнитель каждой задачи (#436)', () => {
+  const peopleRule = {
+    kind: 'people' as const,
+    people: { kind: 'record' as const, role: 'creator' as const },
+  };
+  /** Окружение с правилом исполнителя шаблона. */
+  const withRule = (assignee: TaskTemplate['assignee'], overrides: Partial<CreateTasksDeps> = {}) =>
+    harness(overrides, { template: template({ assignee }) });
+  /** Окружение с правилом «из записи» и человеком источника. */
+  const withPeople = (person: string | null, editable = false) =>
+    withRule({ ...peopleRule, editable }, { people: vi.fn(async () => person) });
+
+  it('«выбирают в окне» без ввода — step_input_missing', async () => {
+    const { deps, creator } = withRule({ kind: 'ask' });
     await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
       details: { reason: 'step_input_missing' },
     });
     expect(creator.create).not.toHaveBeenCalled();
   });
 
-  it('«выбирают в окне» — исполнитель из ввода кнопки', async () => {
-    const { deps, creator } = harness({}, { template: template({ assignee: { kind: 'window' } }) });
-    await runCreateTasks(TX, step(), { assigneeId: 'user-1' }, deps);
-    expect(createdInput(creator).assigneeId).toBe('user-1');
+  it('«выбирают в окне» — исполнитель из ввода окна (ключ одиночной — "")', async () => {
+    const { deps, creator } = withRule({ kind: 'ask' });
+    await runCreateTasks(TX, step(), { assignees: { '': USER_1 } }, deps);
+    expect(createdInput(creator).assigneeId).toBe(USER_1);
+  });
+
+  it('«выбирают в окне»: свой у каждой задачи, без ввода хотя бы у одной — отказ', async () => {
+    const { deps, creator } = withRule({ kind: 'ask' });
+    await runCreateTasks(
+      TX,
+      step({ mode: perValue }),
+      { picks: [DEPT_1, DEPT_2], assignees: { [DEPT_1]: USER_1, [DEPT_2]: USER_2 } },
+      deps,
+    );
+    expect(createdInput(creator, 0).assigneeId).toBe(USER_1);
+    expect(createdInput(creator, 1).assigneeId).toBe(USER_2);
+    // Отказ шага — исключение: созданное до него откатывает транзакция нажатия.
+    await expect(
+      runCreateTasks(
+        TX,
+        step({ mode: perValue }),
+        { picks: [DEPT_1, DEPT_2], assignees: { [DEPT_1]: USER_1 } },
+        deps,
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
   });
 
   it('«отмеченный сотрудник» — исполнитель равен значению', async () => {
-    const { deps, creator } = harness({}, { template: template({ assignee: { kind: 'picked' } }) });
-    await runCreateTasks(TX, step({ mode: perValue }), { picks: ['user-1', 'user-2'] }, deps);
-    expect(createdInput(creator, 0).assigneeId).toBe('user-1');
-    expect(createdInput(creator, 1).assigneeId).toBe('user-2');
+    const { deps, creator } = withRule({ kind: 'picked', editable: false });
+    await runCreateTasks(TX, step({ mode: perValue }), { picks: [USER_1, USER_2] }, deps);
+    expect(createdInput(creator, 0).assigneeId).toBe(USER_1);
+    expect(createdInput(creator, 1).assigneeId).toBe(USER_2);
   });
 
-  it('«из записи, поля или роли» — человек источника', async () => {
-    const { deps, creator } = harness(
-      { people: vi.fn(async () => 'user-7') },
-      {
-        template: template({
-          assignee: { kind: 'people', people: { kind: 'record', role: 'creator' } },
-        }),
-      },
-    );
-    await runCreateTasks(TX, step(), undefined, deps);
-    expect(createdInput(creator).assigneeId).toBe('user-7');
+  it('«из записи, поля или роли» — человек источника на все задачи', async () => {
+    const { deps, creator } = withPeople(USER_3);
+    await runCreateTasks(TX, step({ mode: perValue }), { picks: [DEPT_1, DEPT_2] }, deps);
+    expect(deps.people).toHaveBeenCalledTimes(1);
+    expect(createdInput(creator, 0).assigneeId).toBe(USER_3);
+    expect(createdInput(creator, 1).assigneeId).toBe(USER_3);
   });
 
   it('«из записи» без человека — people_empty, постановщик не подставляется', async () => {
-    const { deps, creator } = harness(
-      {},
-      {
-        template: template({
-          assignee: { kind: 'people', people: { kind: 'record', role: 'assignee' } },
-        }),
-      },
-    );
+    const { deps, creator } = withPeople(null);
     await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
       details: { reason: 'people_empty' },
     });
     expect(creator.create).not.toHaveBeenCalled();
   });
-});
 
-describe('runCreateTasks — тип не разрешён в месте (#665)', () => {
-  it('PROCESS_TYPE_PROJECT_REQUIRED — причина шага type_not_allowed', async () => {
-    const { deps, creator } = harness();
-    creator.create.mockRejectedValue(
-      new DomainException(
-        ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED,
-        'Process type is not allowed here',
-      ),
+  it('правило без замены в окне — ввод исполнителя игнорируется', async () => {
+    const { deps, creator } = withPeople(USER_3);
+    await runCreateTasks(TX, step(), { assignees: { '': USER_1 } }, deps);
+    expect(createdInput(creator).assigneeId).toBe(USER_3);
+  });
+
+  it('editable — окно заменяет исполнителя только у отмеченной задачи', async () => {
+    const { deps, creator } = withRule({ kind: 'picked_head', editable: true });
+    await runCreateTasks(
+      TX,
+      step({ mode: perValue }),
+      { picks: [DEPT_1, DEPT_2], assignees: { [DEPT_2]: USER_1 } },
+      deps,
     );
+    expect(createdInput(creator, 0).assigneeId).toBe(`head:${DEPT_1}`);
+    expect(createdInput(creator, 1).assigneeId).toBe(USER_1);
+  });
 
-    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
-      details: { reason: 'type_not_allowed' },
+  it('«руководитель подразделения»: четыре галочки — четыре задачи с разными руководителями', async () => {
+    const departments = [DEPT_1, DEPT_2, DEPT_3, DEPT_4];
+    const { deps, creator } = withRule(
+      { kind: 'picked_head', editable: false },
+      {
+        pickOptions: vi.fn(async () => new Map(departments.map((id) => [id, `label:${id}`]))),
+      },
+    );
+    const created = await runCreateTasks(
+      TX,
+      step({ mode: { kind: 'per_value', source: { kind: 'departments', ids: departments } } }),
+      { picks: departments },
+      deps,
+    );
+    expect(created).toHaveLength(4);
+    expect(deps.heads).toHaveBeenCalledTimes(1);
+    expect(deps.heads).toHaveBeenCalledWith(departments);
+    departments.forEach((id, index) => {
+      expect(createdInput(creator, index).assigneeId).toBe(`head:${id}`);
     });
   });
 
-  it('PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT — причина шага type_not_allowed', async () => {
+  it('«руководитель подразделения»: у подразделения нет руководителя — people_empty', async () => {
+    const { deps, creator } = withRule(
+      { kind: 'picked_head', editable: false },
+      {
+        heads: vi.fn(async () => new Map()),
+      },
+    );
+    await expect(
+      runCreateTasks(TX, step({ mode: perValue }), { picks: [DEPT_1] }, deps),
+    ).rejects.toMatchObject({ details: { reason: 'people_empty' } });
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('runCreateTasks — тип не разрешён в месте (#665)', () => {
+  it('PROCESS_TYPE_PROJECT_REQUIRED и NOT_ALLOWED_IN_PROJECT — причина шага type_not_allowed', async () => {
     const { deps, creator } = harness();
+    creator.create.mockRejectedValue(
+      new DomainException(ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED, 'Process type is not allowed'),
+    );
+    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
+      details: { reason: 'type_not_allowed' },
+    });
     creator.create.mockRejectedValue(
       new DomainException(
         ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT,
         'Process type is not allowed in this project',
       ),
     );
-
     await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
       details: { reason: 'type_not_allowed' },
     });
@@ -509,10 +557,7 @@ describe('createTasksStep — постановщик (#436)', () => {
     expect(h.runner.people).toHaveBeenCalledWith(
       TX,
       { kind: 'task', id: 'task-1' },
-      {
-        kind: 'record',
-        role: 'assignee',
-      },
+      { kind: 'record', role: 'assignee' },
     );
     expect(createdInput(h.creator).creatorId).toBe('owner-1');
   });
