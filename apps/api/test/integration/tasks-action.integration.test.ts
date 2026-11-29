@@ -112,10 +112,9 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: действие без см�
         rules: {
           conditions: [{ kind: 'role_in', roles: [args.role ?? 'assignee'] }],
           validators: [],
-          postFunctions: [],
+          steps: args.steps ?? [],
         } as never,
         form: (args.form ?? { enabled: false, sections: [] }) as never,
-        steps: (args.steps ?? []) as never,
       },
     });
     actionIds.push(row.id);
@@ -315,7 +314,7 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: действие без см�
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [{ kind: 'time_logged' }],
-          postFunctions: [],
+          steps: [],
         } as never,
       },
     });

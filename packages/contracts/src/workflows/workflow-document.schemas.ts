@@ -261,7 +261,7 @@ export const workflowProblemCodeSchema = z.enum([
   'role_not_in_category',
   'section_not_in_category',
   'gate_not_in_category',
-  'post_function_not_in_category',
+  'step_not_in_category',
   'numbering_not_configured',
   'registration_without_number',
   /** «Присвоить номер» задачи (#630, Р5): поле-цель не выбрано или не
@@ -342,6 +342,24 @@ export const workflowProblemCodeSchema = z.enum([
    *  человеком в редакторе до публикации. */
   'condition_title_empty',
   'condition_formula_missing',
+  /** Шаги кнопок (#634): шаг «только для перехода» (ветвление) у действия;
+   *  пустой шаг (ни поля, ни людей, ни текста, ни вложенных шагов); выборка,
+   *  которую шаг не умеет менять (папка или проект у участников, связи,
+   *  перевода); системное поле у записи без него; кнопка цели, которой нет
+   *  в опубликованном маршруте типа; источник людей — поле не «Сотрудник». */
+  'step_not_for_action',
+  'step_empty',
+  'step_target_unsupported',
+  'step_field_unsupported',
+  /** Окно перевода письма полей не несёт (любое поле шага — ошибка шага);
+   *  окно перевода не меняет приоритет — только срок. */
+  'step_window_fields_letter',
+  'step_window_priority',
+  'step_transition_unknown',
+  'step_people_field_not_user',
+  /** Люди шага из роли, которой у записи категории нет: у письма нет
+   *  постановщика/соисполнителей/наблюдателей и руководителя автора. */
+  'step_people_not_in_category',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;
 

@@ -52,6 +52,7 @@ import { ProjectFoldersService } from './project-folders.service.js';
 import { ProjectStructureService } from './project-structure.service.js';
 import { ProjectStructureMoveService } from './project-structure-move.service.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
+import { NodeStepTarget, ProjectStepTarget } from './ports/project-step-target.provider.js';
 import {
   TaskAssignedProjectHandler,
   TaskCreatedProjectHandler,
@@ -106,6 +107,10 @@ import {
     // Формулы ячеек атрибутов (#632): сервис формул проекта/папки и писатель
     // значений (материализация результата — штатным путём, Р4).
     ProjectValuesWriter,
+    // Цели шагов кнопок «Процессов» для проекта и папки (#634): шаг меняет
+    // записи через порт, реализации реестр находит по `stepRecordKind`.
+    ProjectStepTarget,
+    NodeStepTarget,
     ProjectFormulaEvents,
     ProjectFormulaService,
     ProjectFormulaRecalcService,

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import { AutomationContext } from '../automation/automation-context.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
 
 /** Метаданные события (не часть payload). */
@@ -19,6 +20,10 @@ export interface EmitEventMeta {
  * сущности (I9). Payload минимальный (id + ключевые поля — api-conventions.md).
  * Самодельные публикации мимо outbox запрещены.
  * Доставку подписчикам выполняет `EventDispatcher`.
+ *
+ * Изменения, сделанные шагом кнопки или правилом (#634/#448), получают
+ * отметку источника `payload.via` из `AutomationContext` — писатели модулей
+ * о ней не знают. Явный `via` в payload не перезаписывается.
  */
 @Injectable()
 export class EventBus {
@@ -28,13 +33,15 @@ export class EventBus {
     payload: Record<string, unknown>,
     meta: EmitEventMeta = {},
   ): Promise<void> {
+    const via = AutomationContext.current();
+    const body = via && !('via' in payload) ? { ...payload, via } : payload;
     await tx.event.create({
       data: {
         type,
         actorId: meta.actorId ?? null,
         aggregateType: meta.aggregateType ?? null,
         aggregateId: meta.aggregateId ?? null,
-        payload: payload as Prisma.InputJsonValue,
+        payload: body as Prisma.InputJsonValue,
       },
     });
   }

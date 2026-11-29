@@ -94,13 +94,12 @@ export const standardDocument: WorkflowDocument = {
       stageId: stageInProgress.id,
       display: 'button',
       sortOrder: 0,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: {
         enabled: true,
         title: 'Уточнение по задаче',
         sections: [{ kind: 'comment', label: 'Что уточнить', required: true }],
       },
-      steps: [],
     },
   ],
   transitions: [
@@ -113,7 +112,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -128,7 +127,7 @@ export const standardDocument: WorkflowDocument = {
       rules: {
         conditions: [executor],
         validators: [noOpenSubtasks],
-        postFunctions: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: stageDone.id }],
+        steps: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: stageDone.id }],
       },
       // Окно «Завершение»: участник сдаёт результат; реквизиты карточки
       // (описание, № накладной) здесь не спрашиваются — их правят в карточке.
@@ -160,7 +159,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'service',
       sortOrder: 1,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -172,7 +171,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -184,7 +183,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'service',
       sortOrder: 1,
-      rules: { conditions: [owners], validators: [], postFunctions: [] },
+      rules: { conditions: [owners], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -196,7 +195,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [allHands], validators: [], postFunctions: [] },
+      rules: { conditions: [allHands], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -208,7 +207,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [creator], validators: [noOpenSubtasks], postFunctions: [] },
+      rules: { conditions: [creator], validators: [noOpenSubtasks], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -220,7 +219,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 1,
-      rules: { conditions: [creator], validators: [], postFunctions: [] },
+      rules: { conditions: [creator], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -232,7 +231,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [owners], validators: [], postFunctions: [] },
+      rules: { conditions: [owners], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -244,7 +243,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'menu',
       intent: 'service',
       sortOrder: 0,
-      rules: { conditions: [creator], validators: [], postFunctions: [] },
+      rules: { conditions: [creator], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -256,7 +255,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [creator], validators: [], postFunctions: [] },
+      rules: { conditions: [creator], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
   ],
@@ -277,7 +276,7 @@ export const quickDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [executor], validators: [noOpenSubtasks], postFunctions: [] },
+      rules: { conditions: [executor], validators: [noOpenSubtasks], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -289,7 +288,7 @@ export const quickDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 1,
-      rules: { conditions: [executor], validators: [noOpenSubtasks], postFunctions: [] },
+      rules: { conditions: [executor], validators: [noOpenSubtasks], steps: [] },
       form: { enabled: false, sections: [] },
     },
     ...(
@@ -329,7 +328,7 @@ export const simpleDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [executor], validators: [], postFunctions: [] },
+      rules: { conditions: [executor], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -341,7 +340,7 @@ export const simpleDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [executor], validators: [], postFunctions: [] },
+      rules: { conditions: [executor], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
   ],

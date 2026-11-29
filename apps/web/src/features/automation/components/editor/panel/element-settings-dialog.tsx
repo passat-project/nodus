@@ -21,7 +21,8 @@ import {
 import { TransitionPressSection } from './transition-press-section.js';
 import { DecidersSection } from './transition-deciders-section.js';
 import { RolesSection } from './transition-roles-section.js';
-import { ChecksSection, RulesSection, ShowConditionsSection } from './transition-sections.js';
+import { StepsSection } from './steps-section.js';
+import { ChecksSection, ShowConditionsSection } from './transition-sections.js';
 import { WindowSection } from './window-section.js';
 
 export type SettingsTarget =
@@ -108,8 +109,8 @@ export function ElementSettingsDialog({
       {active === 'roles' ? (
         <RolesSection transition={element} readOnly={readOnly} category={category} kind={owner} />
       ) : null}
-      {active === 'deciders' && target.kind === 'transition' ? (
-        <DecidersSection transition={target.transition} readOnly={readOnly} />
+      {active === 'deciders' ? (
+        <DecidersSection transition={element} readOnly={readOnly} kind={owner} />
       ) : null}
       {active === 'press' && target.kind === 'transition' ? (
         <TransitionPressSection
@@ -120,13 +121,14 @@ export function ElementSettingsDialog({
       ) : null}
       {active === 'conditions' ? <ShowConditionsSection transition={element} {...common} /> : null}
       {active === 'checks' ? <ChecksSection transition={element} {...common} /> : null}
-      {active === 'rules' && target.kind === 'transition' ? (
-        <RulesSection
-          transition={target.transition}
+      {active === 'steps' ? (
+        <StepsSection
+          owner={element}
+          kind={owner}
           document={doc}
-          readOnly={readOnly}
           category={category}
           typeId={type.id}
+          readOnly={readOnly}
         />
       ) : null}
       {active === 'window' ? (

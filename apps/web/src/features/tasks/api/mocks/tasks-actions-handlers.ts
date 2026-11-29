@@ -27,13 +27,11 @@ import { stripValidatorOverride } from '../../../../shared/workflow/transition-w
  * переходов ради лимита файла (I5).
  */
 
-/** Действия статуса: свои раньше «из любого», действия с шагами пока не
- *  исполняются и в карточку не попадают (как на сервере). */
+/** Действия статуса: свои раньше «из любого» (как на сервере). */
 function actionsOf(task: TaskListItem): WorkflowAction[] {
   const route = documentOfTask(task);
   return (route.actions ?? [])
     .filter((a) => a.stageId === null || a.stageId === task.stage.id)
-    .filter((a) => a.steps.length === 0)
     .sort(
       (a, b) =>
         Number(a.stageId === null) - Number(b.stageId === null) || a.sortOrder - b.sortOrder,

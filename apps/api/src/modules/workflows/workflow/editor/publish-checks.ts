@@ -6,6 +6,7 @@ import {
   type ProcessCategory,
   type WorkflowDocument,
   type WorkflowMigration,
+  type WorkflowStep,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
@@ -153,6 +154,9 @@ export async function checkDocumentForPublish(
         ctx.tx,
       )
     : undefined;
+  // Шаги (#634): цель «Перевести по кнопке» обязана быть живой кнопкой
+  // опубликованного маршрута своего типа. Без таких шагов — без чтений.
+  const stepTransitionFacts = await stepTransitionFactsOf(deps, ctx.document, ctx.tx);
   const problems = checkWorkflowDocument(ctx.document, {
     customFields,
     category: ctx.category,
@@ -165,6 +169,7 @@ export async function checkDocumentForPublish(
     ...(customFieldIds ? { customFieldIds } : {}),
     ...(counterFieldIds ? { counterFieldIds } : {}),
     ...(conditionFacts ?? {}),
+    ...(stepTransitionFacts ? { stepTransitionFacts } : {}),
   });
   // Формулы слотов (#632, Р12; A8-1): форма AST проверена общей грамматикой,
   // типы и совместимость с типом поля выводит движок — для этого нужен реестр
@@ -200,4 +205,45 @@ export async function assertPublishable(
   const loaded = await ctx.load();
   serverChecksOf(loaded, ctx.document, ctx.migrations);
   return loaded;
+}
+
+/**
+ * Факты шагов (#634): для каждого типа из цели «Перевести по кнопке» — id
+ * живых переходов его опубликованного маршрута. Документ с шагом на кнопку
+ * чужого/удалённого маршрута ловится здесь (`step_transition_unknown`), а не
+ * в рантайме нажатия. Читается один раз на публикацию; без таких шагов
+ * (в том числе вложенных в «для каждой записи») — ни одного запроса.
+ */
+async function stepTransitionFactsOf(
+  deps: { types: ProcessTypesRepository; workflows: WorkflowRepository },
+  document: WorkflowDocument,
+  tx: TransactionClient,
+): Promise<ReadonlyMap<string, ReadonlySet<string>> | undefined> {
+  const typeIds = buttonTypeIdsOf(document);
+  if (typeIds.length === 0) return undefined;
+  const facts = new Map<string, ReadonlySet<string>>();
+  for (const typeId of typeIds) {
+    const workflowId = await deps.types.workflowIdOf(typeId);
+    const workflow = workflowId ? await deps.workflows.load(workflowId, tx) : null;
+    facts.set(typeId, new Set((workflow?.transitions ?? []).map((transition) => transition.id)));
+  }
+  return facts;
+}
+
+/** typeId кнопок-целей шагов `transition` документа (вложенные — тоже). */
+function buttonTypeIdsOf(document: WorkflowDocument): string[] {
+  const ids = new Set<string>();
+  const collect = (steps: readonly WorkflowStep[]): void => {
+    for (const step of steps) {
+      if (step.kind === 'for_each') {
+        collect(step.steps);
+      } else if (step.kind === 'transition' && step.to.kind === 'button' && step.to.typeId) {
+        ids.add(step.to.typeId);
+      }
+    }
+  };
+  for (const owner of [...document.transitions, ...(document.actions ?? [])]) {
+    collect(owner.rules.steps);
+  }
+  return [...ids];
 }

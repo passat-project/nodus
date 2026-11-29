@@ -4,6 +4,7 @@ import type {
   WorkflowActorSubject,
 } from '../../../../core/ports/workflow-entity.port.js';
 import { WorkflowEngine } from './workflow-engine.js';
+import type { StepRunner } from '../steps/step-runner.service.js';
 
 /** Движок «Процессов» на поддельном адаптере: только ветка решающих (#433). */
 
@@ -11,6 +12,8 @@ const TX = { tx: true };
 const STAGE_ACTIVE = '00000000-0000-4000-8000-000000000001';
 const STAGE_DONE = '00000000-0000-4000-8000-000000000003';
 const TRANSITION = '00000000-0000-4000-8000-000000000011';
+const ACTION = '00000000-0000-4000-8000-000000000021';
+const FIELD = '33333333-3333-4333-8333-333333333333';
 const USER: WorkflowActor = { id: 'bob', permissions: [] };
 
 const workflow = {
@@ -53,10 +56,12 @@ const workflow = {
       rules: {
         conditions: [{ kind: 'decider_in', source: { kind: 'employees', userIds: ['alice'] } }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
     },
   ],
+  // Действия статуса (#633) — пусто; тест решающего действия кладёт своё.
+  actions: [] as unknown[],
 };
 
 const facts = {
@@ -117,6 +122,7 @@ function makeEngine(subject: Partial<WorkflowActorSubject> = {}) {
       { nextForType: vi.fn() } as never,
       { runtime: vi.fn() } as never,
       { plan: vi.fn(async () => ({ ok: true, issue: async () => ({}) })) } as never,
+      { run: vi.fn().mockResolvedValue([]) } as unknown as StepRunner,
     ),
     adapter,
     workflows,
@@ -198,5 +204,37 @@ describe('WorkflowEngine — решающие (#433)', () => {
     const buttons = await engine.available(TX as never, 't1', 'task', USER);
     expect(buttons).toHaveLength(1);
     expect(buttons[0]!.blockedBy).toEqual([]);
+  });
+
+  it('решающий по полю видит действие и может нажать (#634)', async () => {
+    const doc = structuredClone(workflow);
+    doc.actions = [
+      {
+        id: ACTION,
+        name: 'Запросить уточнение',
+        stageId: STAGE_ACTIVE,
+        display: 'button',
+        sortOrder: 0,
+        rules: {
+          conditions: [{ kind: 'decider_in', source: { kind: 'field', field: `cf.${FIELD}` } }],
+          validators: [],
+          steps: [],
+        },
+        form: { enabled: false, sections: [] },
+      },
+    ];
+    const { engine, workflows, adapter } = makeEngine({
+      deciderFacts: {
+        ...deciderFacts('bob'),
+        fieldUserIds: { [FIELD]: ['bob'] },
+        userFieldIds: new Set([FIELD]),
+      },
+    });
+    workflows.load.mockImplementation(async () => structuredClone(doc));
+
+    const actions = await engine.availableActions(TX as never, 't1', 'task', USER);
+    expect(actions.map((action) => action.id)).toEqual([ACTION]);
+    await engine.pressAction(TX as never, 't1', 'task', USER, ACTION);
+    expect(adapter.lock).toHaveBeenCalledWith(TX, 't1');
   });
 });

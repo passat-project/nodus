@@ -309,7 +309,7 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: окно перехода (in
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [{ kind: 'no_open_subtasks' }, { kind: 'result_files', min: 1 }],
-          postFunctions: [],
+          steps: [],
         },
       } as never,
     });
@@ -440,7 +440,7 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: окно перехода (in
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [{ kind: 'checklist_complete' }],
-          postFunctions: [],
+          steps: [],
         },
       } as never,
     });

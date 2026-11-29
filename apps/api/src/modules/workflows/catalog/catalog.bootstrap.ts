@@ -235,7 +235,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       sortOrder: index,
       rules: parseRules({
         ...t.rules,
-        postFunctions: catalogPostFunctions(t, stageIds),
+        steps: catalogPostFunctions(t, stageIds),
       }),
       form: parseForm(t.form ?? {}),
     };

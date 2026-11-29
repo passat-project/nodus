@@ -175,24 +175,24 @@ export function toggleField(rules: Rules, field: WorkflowFieldKey): Rules {
 }
 
 export function routeIfOf(rules: Rules): string | null {
-  const rule = rules.postFunctions.find((p) => p.kind === 'route_if');
+  const rule = rules.steps.find((p) => p.kind === 'route_if');
   return rule && rule.kind === 'route_if' ? rule.toStageId : null;
 }
 
 /** Условие пропуска (#430): по полям (старое) или по актору (новое). */
 export function routeIfWhenOf(rules: Rules): 'creator_is_assignee' | 'approver_is_actor' | null {
-  const rule = rules.postFunctions.find((p) => p.kind === 'route_if');
+  const rule = rules.steps.find((p) => p.kind === 'route_if');
   return rule && rule.kind === 'route_if' ? rule.when : null;
 }
 
 /** Особое правило: цель или выкл (null). Новое правило по умолчанию —
  *  акторное; существующее условие сохраняется при правке цели. */
 export function setRouteIf(rules: Rules, toStageId: string | null): Rules {
-  const rest = rules.postFunctions.filter((p) => p.kind !== 'route_if');
+  const rest = rules.steps.filter((p) => p.kind !== 'route_if');
   const when = routeIfWhenOf(rules) ?? 'approver_is_actor';
   return {
     ...rules,
-    postFunctions: toStageId === null ? rest : [...rest, { kind: 'route_if', when, toStageId }],
+    steps: toStageId === null ? rest : [...rest, { kind: 'route_if', when, toStageId }],
   };
 }
 
@@ -205,8 +205,8 @@ export function setRouteIfWhen(
   if (target === null) return rules;
   return {
     ...rules,
-    postFunctions: [
-      ...rules.postFunctions.filter((p) => p.kind !== 'route_if'),
+    steps: [
+      ...rules.steps.filter((p) => p.kind !== 'route_if'),
       { kind: 'route_if', when, toStageId: target },
     ],
   };
@@ -214,7 +214,7 @@ export function setRouteIfWhen(
 
 /** Поля-цели «Присвоить номер» (#630, Р4): по пост-функции на counter-поле. */
 export function assignNumberFieldsOf(rules: Rules): string[] {
-  return rules.postFunctions.flatMap((p) =>
+  return rules.steps.flatMap((p) =>
     p.kind === 'assign_number' && p.fieldId ? [p.fieldId] : [],
   );
 }
@@ -222,10 +222,10 @@ export function assignNumberFieldsOf(rules: Rules): string[] {
 /** Заменить набор полей-целей «Присвоить номер» (Р4, пусто — выключить);
  *  одна кнопка может выдавать номера в несколько counter-полей (К3). */
 export function setAssignNumbers(rules: Rules, fieldIds: readonly string[]): Rules {
-  const rest = rules.postFunctions.filter((p) => p.kind !== 'assign_number');
+  const rest = rules.steps.filter((p) => p.kind !== 'assign_number');
   return {
     ...rules,
-    postFunctions: [
+    steps: [
       ...rest,
       ...fieldIds.map((fieldId) => ({ kind: 'assign_number', fieldId }) as const),
     ],

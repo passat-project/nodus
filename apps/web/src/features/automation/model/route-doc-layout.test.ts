@@ -16,7 +16,7 @@ import { setStagePosition } from './route-doc-ops.js';
 const A = '00000000-0000-4000-8000-000000000001';
 const B = '00000000-0000-4000-8000-000000000002';
 const C = '00000000-0000-4000-8000-000000000003';
-const rules = { conditions: [], validators: [], postFunctions: [] };
+const rules = { conditions: [], validators: [], steps: [] };
 
 const stage = (id: string, name: string, isInitial = false) => ({
   id,

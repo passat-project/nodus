@@ -6,6 +6,7 @@ const LETTER = '00000000-0000-4000-8000-000000000301';
 const ADDRESSEE = '00000000-0000-4000-8000-000000000302';
 const REGISTRAR = '00000000-0000-4000-8000-000000000303';
 const COLLEAGUE = '00000000-0000-4000-8000-000000000304';
+const PROJECT = '00000000-0000-4000-8000-000000000305';
 
 function setup(
   row: { addresseeId: string | null; registeredAt: Date | null } | null,
@@ -124,5 +125,20 @@ describe('поиск бесед писем по названию (#956)', () => 
     const provider = new LetterChatReaderProvider(letters as never);
     await expect(provider.searchIds('Смета', 200)).resolves.toEqual([LETTER]);
     expect(letters.findIdsBySearch).toHaveBeenCalledWith('Смета', 200);
+  });
+});
+
+describe('проект письма для канала записи (#634)', () => {
+  it('делегирует чтение project_id репозиторию', async () => {
+    const letters = { projectIdOf: vi.fn(async () => PROJECT) };
+    const provider = new LetterChatReaderProvider(letters as never);
+    await expect(provider.projectIdOf(LETTER)).resolves.toBe(PROJECT);
+    expect(letters.projectIdOf).toHaveBeenCalledWith(LETTER);
+  });
+
+  it('письмо без проекта — null', async () => {
+    const letters = { projectIdOf: vi.fn(async () => null) };
+    const provider = new LetterChatReaderProvider(letters as never);
+    await expect(provider.projectIdOf(LETTER)).resolves.toBeNull();
   });
 });

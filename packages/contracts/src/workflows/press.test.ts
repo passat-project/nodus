@@ -33,7 +33,7 @@ describe('сбор отметок (#434)', () => {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [], validators: [], postFunctions: [] },
+      rules: { conditions: [], validators: [], steps: [] },
       press: { sources: [source], quorum: { kind: 'all' } },
     });
     expect(transition.press?.sources).toEqual([source]);

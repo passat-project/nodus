@@ -1,4 +1,5 @@
 import { deciderProblemStrings } from './ru-automation-deciders.js';
+import { stepProblemStrings } from './ru-automation-steps.js';
 
 /** Тексты проблем схемы маршрута (#378/#430/#433): код → строка. */
 export const problemStrings = {
@@ -54,7 +55,6 @@ export const problemStrings = {
   role_not_in_category: 'В условии роль другой категории процесса',
   section_not_in_category: 'В окне раздел, которого у этой категории процесса нет',
   gate_not_in_category: 'Условие перехода не работает в этой категории процесса',
-  post_function_not_in_category: 'Особое правило не работает в этой категории процесса',
   numbering_not_configured: 'Кнопка присваивает номер, а у типа нет серии номеров',
   registration_without_number: 'Окно регистрации без присвоения номера — номер не выдастся',
   number_field_not_in_type: 'Кнопка присваивает номер в поле, которого нет у этого типа процесса',
@@ -90,4 +90,5 @@ export const problemStrings = {
     'Коллективная кнопка должна быть обычной кнопкой-действием из конкретного статуса и вести в другой статус',
   // Решающие (#433): тексты — ru-automation-deciders.ts.
   ...deciderProblemStrings,
+  ...stepProblemStrings,
 } as const;

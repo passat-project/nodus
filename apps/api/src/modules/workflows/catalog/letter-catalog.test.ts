@@ -35,7 +35,7 @@ function documentOf(
       rules: {
         conditions: transition.rules.conditions ?? [],
         validators: transition.rules.validators ?? [],
-        postFunctions: catalogPostFunctions(transition, stageIdByCode),
+        steps: catalogPostFunctions(transition, stageIdByCode),
       },
       form: transition.form ?? { enabled: false, sections: [] },
     })),

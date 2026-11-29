@@ -8,7 +8,7 @@ const A = '00000000-0000-4000-8000-000000000001';
 const B = '00000000-0000-4000-8000-000000000002';
 const C = '00000000-0000-4000-8000-000000000003';
 
-const rules = { conditions: [], validators: [], postFunctions: [] };
+const rules = { conditions: [], validators: [], steps: [] };
 
 const doc = (layout?: WorkflowDraftDocument['layout']): WorkflowDraftDocument => ({
   stages: [
@@ -169,7 +169,6 @@ describe('route-graph: холст из документа (#378 ред. 2)', () 
           sortOrder: 0,
           rules,
           form: { enabled: true, sections: [] },
-          steps: [],
         },
         {
           id: 'a2',
@@ -180,7 +179,6 @@ describe('route-graph: холст из документа (#378 ред. 2)', () 
           sortOrder: 1,
           rules,
           form: { enabled: true, sections: [] },
-          steps: [],
         },
       ],
     };

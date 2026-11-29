@@ -29,7 +29,7 @@ export function resolvePublishedDocument(
     toStageId: resolve(t.toStageId),
     rules: {
       ...t.rules,
-      postFunctions: t.rules.postFunctions.map((p) =>
+      steps: t.rules.steps.map((p) =>
         p.kind === 'route_if' ? { ...p, toStageId: resolve(p.toStageId) } : p,
       ),
     },

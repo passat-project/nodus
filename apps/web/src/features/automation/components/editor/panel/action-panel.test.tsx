@@ -31,14 +31,13 @@ const action = (extra: Partial<WorkflowDraftAction> = {}): WorkflowDraftAction =
   rules: {
     conditions: [{ kind: 'role_in', roles: ['assignee'] }],
     validators: [],
-    postFunctions: [],
+    steps: [],
   },
   form: {
     enabled: true,
     title: 'Уточнение по задаче',
     sections: [{ kind: 'comment', label: 'Что уточнить', required: true }],
   },
-  steps: [],
   ...extra,
 });
 
@@ -94,7 +93,7 @@ describe('ActionPanel (#633)', () => {
     expect(open).toHaveBeenCalledWith('window');
   });
 
-  it('шаги: при действии с окном блок скрыт, без окна — показан с предупреждением', () => {
+  it('шаги: у действия с окном подсказки нет, без окна и шагов — предупреждение', () => {
     const { rerender } = render(
       <ActionPanel
         action={action()}
@@ -104,7 +103,8 @@ describe('ActionPanel (#633)', () => {
         onOpenSection={vi.fn()}
       />,
     );
-    expect(screen.queryByText(ui.automation.panel.actionSteps)).toBeNull();
+    expect(screen.getByText(ui.automation.steps.section)).toBeTruthy();
+    expect(screen.queryByText(ui.automation.panel.actionNeedsFormOrSteps)).toBeNull();
 
     rerender(
       <ActionPanel
@@ -115,9 +115,8 @@ describe('ActionPanel (#633)', () => {
         onOpenSection={vi.fn()}
       />,
     );
-    expect(screen.getByText(ui.automation.panel.actionSteps)).toBeTruthy();
     expect(screen.getByText(ui.automation.panel.actionNeedsFormOrSteps)).toBeTruthy();
-    expect(screen.getByText(ui.automation.panel.actionStepsEmpty)).toBeTruthy();
+    expect(screen.getByText(ui.automation.steps.summaryEmpty)).toBeTruthy();
   });
 
   it('удаление действия и статус «в любом» в списке статусов', () => {

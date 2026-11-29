@@ -14,7 +14,7 @@ const transition = (press: WorkflowDraftTransition['press']): WorkflowDraftTrans
     display: 'primary',
     intent: 'action',
     sortOrder: 0,
-    rules: { conditions: [], validators: [], postFunctions: [] },
+    rules: { conditions: [], validators: [], steps: [] },
     form: { enabled: false, sections: [] },
     press,
   }) as WorkflowDraftTransition;

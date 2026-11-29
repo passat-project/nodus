@@ -36,7 +36,7 @@ const doc = (
   rules: {
     conditions: roles.length > 0 ? [{ kind: 'role_in', roles }] : [],
     validators: [],
-    postFunctions: [],
+    steps: [],
   },
   form: { enabled: false, sections: [] },
 });

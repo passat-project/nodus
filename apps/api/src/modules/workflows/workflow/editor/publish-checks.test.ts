@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import { ErrorCode, type WorkflowProblem } from '@nodus/contracts';
 
 import type { LoadedWorkflow } from '../workflow.repository.js';
-import { serverChecksOf } from './publish-checks.js';
+import { checkDocumentForPublish, serverChecksOf } from './publish-checks.js';
 
 /** Серверные проверки публикации: ссылки документа — только свои (#378). */
 
@@ -50,9 +50,8 @@ const loaded = (): LoadedWorkflow => ({
       stageId: S1,
       display: 'button',
       sortOrder: 0,
-      rules: { conditions: [], validators: [], postFunctions: [] },
+      rules: { conditions: [], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
-      steps: [],
     },
   ],
 });
@@ -97,10 +96,9 @@ const action = (partial: Record<string, unknown> = {}) => ({
   rules: {
     conditions: [{ kind: 'role_in', roles: ['assignee'] }],
     validators: [],
-    postFunctions: [],
+    steps: [],
   },
   form: { enabled: true, sections: [] },
-  steps: [],
   ...partial,
 });
 
@@ -133,5 +131,104 @@ describe('serverChecksOf — действия (#633)', () => {
     expect(() =>
       serverChecksOf(loaded(), document({ actions: [action({ id: A1 })] }), []),
     ).not.toThrow();
+  });
+});
+
+/** Шаги (#634): цель «Перевести по кнопке» — живая кнопка маршрута типа. */
+
+const TYPE = '00000000-0000-4000-8000-0000000000c1';
+const LIVE_BUTTON = '00000000-0000-4000-8000-0000000000c2';
+const GONE_BUTTON = '00000000-0000-4000-8000-0000000000c3';
+
+const publishDeps = () => ({
+  registry: { definitions: vi.fn(async () => []) },
+  profiles: { filterActiveUserIds: vi.fn(async () => []) },
+  types: {
+    list: vi.fn(async () => [{ id: TYPE }]),
+    workflowIdOf: vi.fn(async () => WF),
+  },
+  workflows: {
+    findStages: vi.fn(async () => []),
+    load: vi.fn(async () => ({
+      id: WF,
+      stages: [],
+      transitions: [{ id: LIVE_BUTTON }],
+      actions: [],
+    })),
+  },
+  nodeKinds: { nodeKinds: vi.fn(async () => []) },
+});
+
+/** Документ с кнопкой-переходом и шагом «перевести по кнопке» типа TYPE
+ *  (null — без шагов вовсе). */
+const stepDocument = (transitionId: string | null) =>
+  document({
+    transitions: [
+      {
+        id: 'new:00000000-0000-4000-8000-0000000000c9',
+        code: null,
+        name: 'Разрешить',
+        fromStageId: S1,
+        toStageId: S2,
+        display: 'primary',
+        intent: 'action',
+        sortOrder: 0,
+        rules: {
+          conditions: [{ kind: 'role_in', roles: ['assignee'] }],
+          validators: [],
+          steps:
+            transitionId === null
+              ? []
+              : [
+                  {
+                    kind: 'transition',
+                    condition: null,
+                    target: { subject: { kind: 'self' }, where: [] },
+                    to: { kind: 'button', typeId: TYPE, transitionId },
+                    writes: [],
+                    comment: '',
+                    runTargetSteps: false,
+                  },
+                ],
+        },
+        form: { enabled: false, sections: [] },
+      },
+    ],
+  });
+
+async function publishProblemsOf(transitionId: string): Promise<WorkflowProblem[] | null> {
+  const deps = publishDeps();
+  try {
+    await checkDocumentForPublish(deps as never, {
+      document: stepDocument(transitionId),
+      category: 'task',
+      tx: {} as never,
+    });
+    return null;
+  } catch (error) {
+    expect((error as { code: string }).code).toBe(ErrorCode.WORKFLOW_INVALID);
+    return (error as { details: { problems: WorkflowProblem[] } }).details.problems;
+  }
+}
+
+describe('checkDocumentForPublish — шаги (#634)', () => {
+  it('шаг на живую кнопку типа публикуется', async () => {
+    await expect(publishProblemsOf(LIVE_BUTTON)).resolves.toBeNull();
+  });
+
+  it('шаг на несуществующую кнопку — 422 step_transition_unknown', async () => {
+    const problems = await publishProblemsOf(GONE_BUTTON);
+    expect(problems?.map((problem) => problem.code)).toContain('step_transition_unknown');
+  });
+
+  it('без шагов-переводов маршрут типа не читается', async () => {
+    const deps = publishDeps();
+    await checkDocumentForPublish(deps as never, {
+      document: stepDocument(null),
+      category: 'task',
+      tx: {} as never,
+    });
+    expect(deps.types.workflowIdOf).not.toHaveBeenCalled();
+    expect(deps.workflows.load).not.toHaveBeenCalled();
   });
 });

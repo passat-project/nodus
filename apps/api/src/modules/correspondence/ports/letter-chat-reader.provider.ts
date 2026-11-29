@@ -69,4 +69,10 @@ export class LetterChatReaderProvider implements LetterChatReader {
       : undefined;
     return canViewLetter(viewer, row, participants);
   }
+
+  /** projectId живого письма (#634): канал проекта записи у шага «Написать
+   *  в чат» — модуль chat не читает `letters` (I3/I6). */
+  projectIdOf(letterId: string): Promise<string | null> {
+    return this.letters.projectIdOf(letterId);
+  }
 }

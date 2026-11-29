@@ -76,7 +76,6 @@ export function documentOf(
         enabled: false,
         sections: [],
       },
-      steps: (a.steps as WorkflowDraftAction['steps']) ?? [],
     })),
     layout: liveLayout(layout, {
       stageIds: new Set(row.stages.map((s) => s.id)),

@@ -15,7 +15,7 @@ const T1 = '00000000-0000-4000-8000-000000000011';
 const RULES = {
   conditions: [{ kind: 'role_in', roles: ['assignee'] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 };
 
 function snapshot(overrides: Partial<PlannerSnapshot> = {}): PlannerSnapshot {
@@ -141,7 +141,7 @@ describe('planWorkflowPublish (#378)', () => {
 
   it('те же правила с другим порядком ключей — без обновления', () => {
     const shuffled = {
-      postFunctions: [],
+      steps: [],
       validators: [],
       conditions: [{ roles: ['assignee'], kind: 'role_in' }],
     };
@@ -283,14 +283,14 @@ describe('planWorkflowPublish (#378)', () => {
     const rules = {
       conditions: [],
       validators: [],
-      postFunctions: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:gip' }],
+      steps: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:gip' }],
     } as never;
     const resolved = resolveRules(rules, created) as {
-      postFunctions: { toStageId: string }[];
+      steps: { toStageId: string }[];
     };
-    expect(resolved.postFunctions[0]!.toStageId).toBe(S3);
+    expect(resolved.steps[0]!.toStageId).toBe(S3);
     // Без new:* правила не копируются зря (та же ссылка).
-    const plain = { conditions: [], validators: [], postFunctions: [] } as never;
+    const plain = { conditions: [], validators: [], steps: [] } as never;
     expect(resolveRules(plain, created)).toBe(plain);
   });
 });

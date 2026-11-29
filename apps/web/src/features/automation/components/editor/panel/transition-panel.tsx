@@ -16,16 +16,12 @@ import {
 import { ArrowRight } from 'lucide-react';
 
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
-import {
-  deciderSourcesOf,
-  rolesOf,
-  routeIfOf,
-  routeIfWhenOf,
-} from '../../../model/transition-rules.js';
+import { deciderSourcesOf, rolesOf } from '../../../model/transition-rules.js';
 import { pluralRu } from '../../../lib/plural-ru.js';
 import {
   checkLabels,
   showConditionCount,
+  stepsSummary,
   type SettingsSection,
 } from './element-settings-sections.js';
 import {
@@ -94,7 +90,6 @@ export function sectionSummaries(
   category: ProcessCategory = 'task',
 ) {
   const deciderSources = deciderSourcesOf(transition.rules);
-  const routeIf = routeIfOf(transition.rules);
   return {
     roles: rolesSummary(transition.rules, category),
     press: pressSummary(transition),
@@ -119,14 +114,7 @@ export function sectionSummaries(
             .join(', '),
     conditions: showConditionsSummary(transition.rules),
     checks: checksSummary(transition.rules, category),
-    rules:
-      routeIf !== null
-        ? `${
-            routeIfWhenOf(transition.rules) === 'approver_is_actor'
-              ? ui.automation.panel.routeIfSummaryApprover
-              : ui.automation.panel.routeIfSummaryCreator
-          } ${doc.stages.find((s) => s.id === routeIf)?.name ?? ''}`
-        : ui.automation.panel.noRules,
+    steps: stepsSummary(transition.rules),
     window: windowSummary(transition.form),
   };
 }
@@ -300,9 +288,9 @@ export function TransitionPanel({
           />
         ) : null}
         <SectionLink
-          title={ui.automation.panel.sectionRules}
-          summary={summaries.rules}
-          onClick={() => onOpenSection('rules')}
+          title={ui.automation.steps.section}
+          summary={summaries.steps}
+          onClick={() => onOpenSection('steps')}
         />
         <SectionLink
           title={ui.automation.panel.sectionWindow}

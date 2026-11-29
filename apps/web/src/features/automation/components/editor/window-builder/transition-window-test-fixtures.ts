@@ -66,7 +66,7 @@ export function transitionWindow(
     rules: {
       conditions: [],
       validators: [{ kind: 'fields_required', fields: ['assignee'] }, { kind: 'time_logged' }],
-      postFunctions: [],
+      steps: [],
     },
     form: {
       enabled: true,

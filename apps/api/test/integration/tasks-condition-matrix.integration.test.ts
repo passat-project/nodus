@@ -119,7 +119,7 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
           display: 'button',
           intent: 'action',
           sortOrder: 900 + transitionIds.length,
-          rules: { conditions, validators, postFunctions: [] } as never,
+          rules: { conditions, validators, steps: [] } as never,
           form: { enabled: false, sections: [] } as never,
         },
       });
@@ -193,7 +193,7 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
                 override: { mode: 'default', extraUserIds: [] },
               },
             ],
-            postFunctions: [],
+            steps: [],
           } as never,
           form: { enabled: false, sections: [] } as never,
         },

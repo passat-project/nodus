@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { CustomFieldValues, ProjectRole } from '@nodus/contracts';
+import type { CustomFieldValues, ProjectRole, TransitionFormInput } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -21,7 +21,7 @@ import { LettersRepository } from '../letters/letters.repository.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
-import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
+import { CORRESPONDENCE_EVENTS, ErrorCode } from '@nodus/contracts';
 import { LetterFormApplier } from './letter-form.applier.js';
 import { LetterStageMover } from './letter-stage.mover.js';
 
@@ -98,8 +98,20 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     tx: TransactionClient,
     letterId: string,
     actor: WorkflowActor,
-    input: { registration?: unknown },
+    input: TransitionFormInput,
   ): Promise<WorkflowFormApplied> {
+    // Окно письма пишет только раздел «Регистрация»: поля задачи и трудозатраты
+    // адаптер не применяет, поэтому непустой `fields` — ошибка ввода (422), а
+    // не тихий пропуск настроенного шага. Комментарий окна применяет движок
+    // (`meta.comment` → история и блок перехода), его здесь не трогаем.
+    const fieldKeys = Object.keys(input.fields ?? {});
+    if (fieldKeys.length > 0) {
+      throw new DomainException(
+        ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+        'Letter window does not accept fields',
+        { unexpected: fieldKeys.map((key) => `fields.${key}`), missing: [] },
+      );
+    }
     const letter = await this.letters.findDetailById(letterId, tx);
     if (!letter) throw DomainException.notFound('Letter not found');
     return this.applier.apply(tx, letter, actor, input);

@@ -23,7 +23,7 @@ const transition = (conditions: WorkflowDraftTransition['rules']['conditions']) 
   ({
     id: 't1',
     name: 'Разрешить',
-    rules: { conditions, validators: [], postFunctions: [] },
+    rules: { conditions, validators: [], steps: [] },
   }) as unknown as WorkflowDraftTransition;
 
 const DECIDER = [

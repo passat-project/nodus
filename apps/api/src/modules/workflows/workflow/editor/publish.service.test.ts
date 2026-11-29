@@ -23,7 +23,7 @@ const rules = (extra: Record<string, unknown> = {}) =>
   parseRules({
     conditions: [{ kind: 'role_in', roles: ['assignee'] }],
     validators: [],
-    postFunctions: [],
+    steps: [],
     ...extra,
   });
 
@@ -112,7 +112,7 @@ function document(): WorkflowDocument {
         sortOrder: 0,
         form: { enabled: false, sections: [] },
         rules: rules({
-          postFunctions: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:done' }],
+          steps: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:done' }],
         }),
       },
       {
@@ -266,10 +266,10 @@ describe('WorkflowEditorService.publish (#378)', () => {
     // Существующая «Завершить» обновлена: цель new:ctrl и route_if-цель
     // new:done — обе резолвнуты в созданный uuid (security: схема = исполняемая).
     const updateCall = (calls.transitionUpdate.mock.calls as unknown as [unknown[]])[0]![0] as {
-      data: { toStageId: string; rules: { postFunctions: { toStageId: string }[] } };
+      data: { toStageId: string; rules: { steps: { toStageId: string }[] } };
     };
     expect(updateCall.data.toStageId).toBe(CREATED);
-    expect(updateCall.data.rules.postFunctions[0]!.toStageId).toBe(CREATED);
+    expect(updateCall.data.rules.steps[0]!.toStageId).toBe(CREATED);
     // Архив вместо удаления: stageUpdate с archivedAt для S3.
     const archiveCall = (calls.stageUpdate.mock.calls as unknown as [unknown[]]).at(-1)![0] as {
       where: { id: string };

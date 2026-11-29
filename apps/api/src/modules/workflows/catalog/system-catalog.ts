@@ -3,7 +3,7 @@ import type {
   TransitionDisplay,
   TransitionForm,
   WorkflowCondition,
-  WorkflowPostFunction,
+  WorkflowStep,
   WorkflowTransitionIntent,
   WorkflowTransitionRules,
   WorkflowValidator,
@@ -53,7 +53,7 @@ export interface CatalogTransition {
   /** Окно при нажатии (#380, ревизия 4); пусто — окно выключено. */
   form?: TransitionForm;
   /** Пост-действия сверх route_if (#55: `assign_number` у регистрации). */
-  postFunctions?: WorkflowPostFunction[];
+  steps?: WorkflowStep[];
 }
 
 export interface CatalogWorkflow {
@@ -316,8 +316,8 @@ export const CATALOG_PROCESS_TYPES: readonly {
 export function catalogPostFunctions(
   t: CatalogTransition,
   stageIdByCode: Map<string, string>,
-): WorkflowTransitionRules['postFunctions'] {
-  const explicit = t.postFunctions ?? [];
+): WorkflowTransitionRules['steps'] {
+  const explicit = t.steps ?? [];
   if (!t.routeTo) return [...explicit];
   const target = stageIdByCode.get(t.routeTo);
   if (!target) return [...explicit];

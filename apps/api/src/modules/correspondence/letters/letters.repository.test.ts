@@ -48,3 +48,29 @@ describe('LettersRepository.findIdsBySearch (#956)', () => {
     );
   });
 });
+
+describe('LettersRepository.projectIdOf (#634)', () => {
+  const PROJECT = '63400000-0000-4000-8000-000000000001';
+
+  it('живое письмо отдаёт project_id', async () => {
+    const findUnique = vi.fn().mockResolvedValue({ projectId: PROJECT, deletedAt: null });
+    const repo = new LettersRepository({ letter: { findUnique } } as never);
+
+    await expect(repo.projectIdOf('letter-1')).resolves.toBe(PROJECT);
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { id: 'letter-1' },
+      select: { projectId: true, deletedAt: true },
+    });
+  });
+
+  it('надгробие и отсутствующее письмо — null (канала нет)', async () => {
+    const deleted = vi.fn().mockResolvedValue({ projectId: PROJECT, deletedAt: new Date() });
+    await expect(
+      new LettersRepository({ letter: { findUnique: deleted } } as never).projectIdOf('letter-1'),
+    ).resolves.toBeNull();
+    const missing = vi.fn().mockResolvedValue(null);
+    await expect(
+      new LettersRepository({ letter: { findUnique: missing } } as never).projectIdOf('letter-1'),
+    ).resolves.toBeNull();
+  });
+});

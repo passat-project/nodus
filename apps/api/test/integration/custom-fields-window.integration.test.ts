@@ -176,7 +176,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
           rules: {
             conditions: [],
             validators: [{ kind: 'fields_required', fields: [key] }],
-            postFunctions: [],
+            steps: [],
           } as never,
         },
       });

@@ -61,7 +61,7 @@ const s = ui.automation.settings;
 const rulesWithQuery = (extra: Partial<Rules> = {}): Rules => ({
   conditions: [{ kind: 'records', query: emptyConditionQuery() }],
   validators: [],
-  postFunctions: [],
+  steps: [],
   ...extra,
 });
 
@@ -142,7 +142,7 @@ describe('конструктор условий и проверок (#635, ок�
   });
 
   it('пустые списки объясняют раздел', () => {
-    const empty: Rules = { conditions: [], validators: [], postFunctions: [] };
+    const empty: Rules = { conditions: [], validators: [], steps: [] };
     render(
       <>
         <ShowConditionsList
@@ -163,7 +163,7 @@ describe('конструктор условий и проверок (#635, ок�
     check.title = '';
     render(
       <ChecksList
-        rules={{ conditions: [], validators: [check], postFunctions: [] }}
+        rules={{ conditions: [], validators: [check], steps: [] }}
         category="task"
         readOnly={false}
         patch={() => undefined}
@@ -195,7 +195,7 @@ describe('конструктор условий и проверок (#635, ок�
           display: 'primary',
           intent: 'action',
           sortOrder: 0,
-          rules: { conditions: [], validators: [check], postFunctions: [] },
+          rules: { conditions: [], validators: [check], steps: [] },
           form: { enabled: false, sections: [] },
         },
       ],
@@ -209,7 +209,7 @@ describe('конструктор условий и проверок (#635, ок�
     check.override = { mode: 'forbidden', extraUserIds: [] };
     render(
       <ChecksList
-        rules={{ conditions: [], validators: [check], postFunctions: [] }}
+        rules={{ conditions: [], validators: [check], steps: [] }}
         category="task"
         readOnly={false}
         patch={() => undefined}
@@ -224,7 +224,7 @@ describe('конструктор условий и проверок (#635, ок�
     const patch = vi.fn();
     render(
       <ChecksList
-        rules={{ conditions: [], validators: [], postFunctions: [] }}
+        rules={{ conditions: [], validators: [], steps: [] }}
         category="task"
         readOnly={false}
         patch={patch}

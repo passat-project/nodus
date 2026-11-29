@@ -212,13 +212,13 @@ export function RulesSection({
   const patch = usePatchRules(transition);
   const target = routeIfOf(transition.rules);
   if (category !== 'task') {
-    const posts = transition.rules.postFunctions;
+    const posts = transition.rules.steps;
     return (
       <>
         {posts.length > 0 ? (
           posts.map((post) => (
             <p key={post.kind} className="text-sm">
-              {ui.automation.postFunctions[post.kind as keyof typeof ui.automation.postFunctions]}
+              {ui.automation.steps.kinds[post.kind]}
             </p>
           ))
         ) : (

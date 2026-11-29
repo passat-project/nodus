@@ -47,7 +47,7 @@ export const requestDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [], validators: [], postFunctions: [] },
+      rules: { conditions: [], validators: [], steps: [] },
       // Окно кнопки настраивается отдельно («Редактировать окно», #496):
       // у ознакомления каждый оставляет короткую отметку; поле не обязательное.
       form: {
@@ -74,7 +74,7 @@ export const requestDocument: WorkflowDocument = {
       rules: {
         conditions: [{ kind: 'role_in', roles: ['creator'] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
       form: {
         enabled: true,

@@ -6,6 +6,7 @@ import type {
   WorkflowActorSubject,
 } from '../../../../core/ports/workflow-entity.port.js';
 import { WorkflowEngine } from './workflow-engine.js';
+import type { StepRunner } from '../steps/step-runner.service.js';
 
 /** Движок «Процессов» с поддельным адаптером (ADR-0024): кнопки несут показ
  *  и итог цели, условия «кто» решает субъект адаптера, обход гейта требует
@@ -54,7 +55,7 @@ const workflow = {
       display: 'primary' as const,
       intent: 'action' as const,
       sortOrder: 0,
-      rules: { conditions: [], validators: [], postFunctions: [] },
+      rules: { conditions: [], validators: [], steps: [] },
     },
   ],
 };
@@ -111,6 +112,7 @@ function makeEngine(subject: Partial<WorkflowActorSubject> = {}) {
       numbers as never,
       { runtime: vi.fn() } as never,
       { plan: vi.fn(async () => ({ ok: true, issue: async () => ({}) })) } as never,
+      { run: vi.fn().mockResolvedValue([]) } as unknown as StepRunner,
     ),
     adapter,
     registry,
@@ -153,7 +155,7 @@ describe('WorkflowEngine (#428, ADR-0024)', () => {
     numbered.transitions[0]!.rules = {
       conditions: [],
       validators: [],
-      postFunctions: [{ kind: 'assign_number' }],
+      steps: [{ kind: 'assign_number' }],
     } as never;
     workflows.load.mockResolvedValueOnce(numbered);
 
@@ -175,7 +177,7 @@ describe('WorkflowEngine (#428, ADR-0024)', () => {
     gated.transitions[0]!.rules = {
       conditions: [],
       validators: [{ kind: 'result_present' }],
-      postFunctions: [],
+      steps: [],
     } as never;
     workflows.load.mockResolvedValueOnce(gated);
     await engine.execute(
@@ -205,7 +207,7 @@ describe('WorkflowEngine (#428, ADR-0024)', () => {
     gated.transitions[0]!.rules = {
       conditions: [],
       validators: [{ kind: 'result_present' }],
-      postFunctions: [],
+      steps: [],
     } as never;
     workflows.load.mockResolvedValueOnce(gated);
     await expect(
@@ -222,7 +224,7 @@ describe('WorkflowEngine (#428, ADR-0024)', () => {
     gated.transitions[0]!.rules = {
       conditions: [{ kind: 'permission', permission: Permission.TASK_MANAGE_ANY }],
       validators: [],
-      postFunctions: [],
+      steps: [],
     } as never;
     workflows.load.mockResolvedValue(gated);
     const actor = { id: 'bob', permissions: [Permission.TASK_MANAGE_ANY] };
@@ -256,12 +258,12 @@ describe('WorkflowEngine (#428, ADR-0024)', () => {
       toStageId: cancelledStage,
       display: 'button',
       sortOrder: 1,
-      rules: { conditions: [], validators: [], postFunctions: [] },
+      rules: { conditions: [], validators: [], steps: [] },
     } as never);
     gated.transitions[0]!.rules = {
       conditions: [],
       validators: [{ kind: 'result_present' }],
-      postFunctions: [],
+      steps: [],
     } as never;
     workflows.load.mockResolvedValue(gated);
 

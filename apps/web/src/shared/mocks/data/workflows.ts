@@ -140,7 +140,7 @@ export const demoWorkflowDetails: Record<string, WorkflowDetail> = {
                 override: { mode: 'default', extraUserIds: [] },
               },
             ],
-            postFunctions: [{ kind: 'assign_number', fieldId: fieldIds.waybillNumber }],
+            steps: [{ kind: 'assign_number', fieldId: fieldIds.waybillNumber }],
           },
           // Окно кнопки (#496, сценарий «Комплект»): «Файл» спрашивается и
           // закрепляется — после выдачи руками не поменять (замок «никто»).

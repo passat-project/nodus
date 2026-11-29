@@ -318,7 +318,7 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): п
                 override: { mode: 'default', extraUserIds: [] },
               },
             ],
-            postFunctions: [],
+            steps: [],
           } as never,
           form: { enabled: false, sections: [] } as never,
         },

@@ -33,7 +33,7 @@ const mkStage = (
 const roles = (...list: WorkflowActorRole[]): WorkflowTransitionRules => ({
   conditions: [{ kind: 'role_in', roles: [...list] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 });
 
 const mkTransition = (
@@ -68,7 +68,6 @@ const mkAction = (id: string, name: string, extra: Partial<WorkflowDraftAction> 
     enabled: true,
     sections: [{ kind: 'comment' as const, label: 'Что уточнить', required: false }],
   },
-  steps: [],
   ...extra,
 });
 
@@ -94,7 +93,6 @@ describe('действия маршрута (#633)', () => {
     const doc = baseDocument([
       mkAction('a-empty', 'Добавить замечание', {
         form: { enabled: false, sections: [] },
-        steps: [],
       }),
     ]);
     const problem = checkWorkflowDocument(doc).find(
@@ -138,7 +136,7 @@ describe('действия маршрута (#633)', () => {
     const doc = baseDocument([
       mkAction('a-steps', 'Взять номер', {
         form: { enabled: false, sections: [] },
-        steps: [{ kind: 'assign_number' }],
+        rules: { ...roles('assignee'), steps: [{ kind: 'assign_number' }] },
       }),
     ]);
     expect(codes(doc)).not.toContain('action_without_form_and_steps');
@@ -162,7 +160,7 @@ describe('действия маршрута (#633)', () => {
 
   it('действие без условий «кто видит» — ошибка no_roles', () => {
     const doc = baseDocument([
-      mkAction('a1', 'Замечание', { rules: { conditions: [], validators: [], postFunctions: [] } }),
+      mkAction('a1', 'Замечание', { rules: { conditions: [], validators: [], steps: [] } }),
     ]);
     expect(codes(doc)).toContain('no_roles');
   });
@@ -173,7 +171,7 @@ describe('действия маршрута (#633)', () => {
         rules: {
           conditions: [{ kind: 'permission', permission: 'workflow.manage' }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
       }),
     ]);
@@ -257,7 +255,6 @@ describe('действия маршрута (#633)', () => {
           sortOrder: 0,
           rules,
           form: { enabled: true, sections: [] },
-          steps: [],
         },
       ],
     };

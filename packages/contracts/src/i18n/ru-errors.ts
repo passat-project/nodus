@@ -47,6 +47,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: 'Таймер не запущен',
   [ErrorCode.WORKFLOW_VERSION_CONFLICT]: 'Маршрут уже изменили — загрузите свежую версию',
   [ErrorCode.WORKFLOW_INVALID]: 'Схема маршрута содержит проблемы — исправьте их',
+  [ErrorCode.WORKFLOW_STEP_FAILED]: 'Шаг кнопки не выполнился — нажатие отменено',
   [ErrorCode.WORKFLOW_MIGRATION_REQUIRED]:
     'Удаляемые статусы содержат задачи — выберите, куда их перенести',
   [ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED]: 'Системный тип так изменить нельзя',

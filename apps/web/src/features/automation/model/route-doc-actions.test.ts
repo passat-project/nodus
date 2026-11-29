@@ -52,7 +52,7 @@ const detail = (): WorkflowDetail => ({
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
         form: { enabled: false, sections: [] },
       },
@@ -152,7 +152,7 @@ describe('route-doc-store: действия маршрута (#633)', () => {
       rules: {
         conditions: [{ kind: 'role_in' as const, roles: ['assignee' as const] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
       form: { enabled: true, sections: [] },
       steps: [],

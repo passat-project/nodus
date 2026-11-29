@@ -55,6 +55,8 @@ export function ConditionQueryRows({
   category,
   typeId,
   readOnly,
+  subjects,
+  hideQuantifier = false,
   onChange,
 }: {
   query: ConditionQuery;
@@ -62,6 +64,10 @@ export function ConditionQueryRows({
   /** Тип маршрута: поле-ссылка выбирается из привязанных к нему атрибутов. */
   typeId?: string;
   readOnly: boolean;
+  /** Сужение субъектов (выборка шага #634 — только то, что шаг умеет менять). */
+  subjects?: readonly ConditionSubjectKind[];
+  /** Выборка шага (#634): «сколько» не спрашивается — шаг берёт все подошедшие. */
+  hideQuantifier?: boolean;
   onChange: (query: ConditionQuery) => void;
 }) {
   const t = ui.automation.condition;
@@ -172,20 +178,22 @@ export function ConditionQueryRows({
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper" className="nokey">
-              {CONDITION_SUBJECTS_BY_CATEGORY[category].map((kind) => (
-                <SelectItem
-                  key={kind}
-                  value={kind}
-                  disabled={kind === 'ref_field' && refFields.length === 0}
-                  title={
-                    kind === 'ref_field' && refFields.length === 0
-                      ? t.subjectNoRefFields
-                      : undefined
-                  }
-                >
-                  {t.subjects[kind]}
-                </SelectItem>
-              ))}
+              {CONDITION_SUBJECTS_BY_CATEGORY[category]
+                .filter((kind) => subjects === undefined || subjects.includes(kind))
+                .map((kind) => (
+                  <SelectItem
+                    key={kind}
+                    value={kind}
+                    disabled={kind === 'ref_field' && refFields.length === 0}
+                    title={
+                      kind === 'ref_field' && refFields.length === 0
+                        ? t.subjectNoRefFields
+                        : undefined
+                    }
+                  >
+                    {t.subjects[kind]}
+                  </SelectItem>
+                ))}
             </SelectContent>
           </Select>
           <SubjectParams
@@ -237,26 +245,28 @@ export function ConditionQueryRows({
         </PhraseRow>
       ) : null}
 
-      <PhraseRow label={s.rowQuantifier}>
-        <Select
-          value={query.quantifier}
-          disabled={readOnly}
-          onValueChange={(quantifier) =>
-            onChange(setQuantifier(query, quantifier as ConditionQuery['quantifier']))
-          }
-        >
-          <SelectTrigger className="w-64 min-w-0" aria-label={t.quantifier}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" className="nokey">
-            {(['all', 'any', 'none'] as const).map((quantifier) => (
-              <SelectItem key={quantifier} value={quantifier}>
-                {t.quantifiers[quantifier]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </PhraseRow>
+      {hideQuantifier ? null : (
+        <PhraseRow label={s.rowQuantifier}>
+          <Select
+            value={query.quantifier}
+            disabled={readOnly}
+            onValueChange={(quantifier) =>
+              onChange(setQuantifier(query, quantifier as ConditionQuery['quantifier']))
+            }
+          >
+            <SelectTrigger className="w-64 min-w-0" aria-label={t.quantifier}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" className="nokey">
+              {(['all', 'any', 'none'] as const).map((quantifier) => (
+                <SelectItem key={quantifier} value={quantifier}>
+                  {t.quantifiers[quantifier]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </PhraseRow>
+      )}
     </>
   );
 }

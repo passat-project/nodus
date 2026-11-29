@@ -4,7 +4,6 @@ import { customFieldValueSchema } from '../custom-fields/custom-field-values.js'
 import { transitionFormDraftSchema, transitionFormSchema } from './transition-form.schemas.js';
 import {
   transitionBlockReasonSchema,
-  workflowPostFunctionSchema,
   workflowTransitionRulesSchema,
   workflowValidatorDtoSchema,
 } from './workflow.schemas.js';
@@ -30,13 +29,11 @@ export const workflowDraftActionSchema = z.object({
   stageId: docIdSchema.nullable(),
   display: transitionDisplaySchema,
   sortOrder: z.number().int().min(0),
-  /** Кто видит и кто может нажать: те же условия, что у перехода (#430/#433). */
+  /** Кто видит и кто может нажать, проверки и шаги (#634): те же правила,
+   *  что у перехода (#430/#433) — шаги живут в одном месте, `rules.steps`. */
   rules: workflowTransitionRulesSchema,
   /** Окно при нажатии (конструктор форм #496), публикуется вместе с действием. */
   form: transitionFormDraftSchema.default({ enabled: false, sections: [] }),
-  /** Шаги действия — пост-функции ядра; каталог шагов — отдельный issue.
-   *  Потолок — предохранитель от раздувания документа (действия ≤ 40). */
-  steps: z.array(workflowPostFunctionSchema).max(20).default([]),
 });
 export type WorkflowDraftAction = z.infer<typeof workflowDraftActionSchema>;
 
@@ -63,7 +60,7 @@ export type WorkflowDocAction = z.infer<typeof workflowDocActionSchema>;
 
 /** Действие в панели процесса карточки (#633): что показать нажавшему.
  *  Условия «кто видит» и шаги на клиент не уходят — сервер уже отфильтровал
- *  по видимости и исполняемости. */
+ *  по видимости. */
 export const workflowActionSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1),

@@ -39,7 +39,7 @@ const mkStage = (
 const roles = (...list: WorkflowActorRole[]): WorkflowTransitionRules => ({
   conditions: [{ kind: 'role_in', roles: [...list] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 });
 
 const mkTransition = (

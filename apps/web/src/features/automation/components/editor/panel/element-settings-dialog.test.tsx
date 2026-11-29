@@ -67,7 +67,7 @@ const transition = {
         override: { mode: 'default', extraUserIds: [] },
       },
     ],
-    postFunctions: [],
+    steps: [],
   },
   form: { enabled: false, sections: [] },
 } as unknown as WorkflowDraftTransition;

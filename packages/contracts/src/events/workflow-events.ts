@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { processCategorySchema } from '../workflows/process-type.schemas.js';
+import { automationViaSchema } from '../workflows/workflow-steps.schemas.js';
 
 /**
  * Каталог доменных событий модуля «Процессы» (ADR-0024, I9; каталог
@@ -17,6 +18,11 @@ export const WORKFLOW_EVENTS = {
   TYPE_ARCHIVED: 'workflow.type_archived',
   PUBLISHED: 'workflow.published',
   LAYOUT_CHANGED: 'workflow.layout_changed',
+  /** Шаг «Уведомить» (#634): кого и что уведомить — пишет модуль уведомлений. */
+  STEP_NOTICE: 'workflow.step_notice',
+  /** Шаг «Написать в чат» (#634): сообщение в чат записи или канал проекта —
+   *  пишет модуль чатов. */
+  STEP_MESSAGE: 'workflow.step_message',
 } as const;
 
 export type WorkflowEventType = (typeof WORKFLOW_EVENTS)[keyof typeof WORKFLOW_EVENTS];
@@ -70,3 +76,25 @@ export const workflowLayoutChangedPayloadSchema = z.object({
   workflowId: z.uuid(),
 });
 export type WorkflowLayoutChangedPayload = z.infer<typeof workflowLayoutChangedPayloadSchema>;
+
+/** Шаг «Уведомить» (#634): получатели уже развёрнуты движком шагов (активные
+ *  сотрудники); запись — источник уведомления (ссылка в колокольчике). */
+export const workflowStepNoticePayloadSchema = z.object({
+  recordKind: z.enum(['task', 'letter']),
+  recordId: z.uuid(),
+  recipientIds: z.array(z.uuid()).min(1),
+  text: z.string().min(1),
+  via: automationViaSchema,
+});
+export type WorkflowStepNoticePayload = z.infer<typeof workflowStepNoticePayloadSchema>;
+
+/** Шаг «Написать в чат» (#634): автор — нажавший (или владелец правила). */
+export const workflowStepMessagePayloadSchema = z.object({
+  to: z.enum(['record_chat', 'project_channel']),
+  recordKind: z.enum(['task', 'letter']),
+  recordId: z.uuid(),
+  authorId: z.uuid(),
+  text: z.string().min(1),
+  via: automationViaSchema,
+});
+export type WorkflowStepMessagePayload = z.infer<typeof workflowStepMessagePayloadSchema>;

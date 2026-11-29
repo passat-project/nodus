@@ -145,6 +145,28 @@ describe('TaskFormApplier — окно перехода задачи (#380)', ()
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 
+  it('автоматизация: окно шага пишет поля без права правки нажавшего (#634)', async () => {
+    const { applier, writer } = setup();
+    // Перевод шагом кнопки/правила — от имени системы: настройку задал автор
+    // маршрута, права нажавшего на раздел «Поля» не спрашиваем.
+    const applied = await applier.apply(
+      TX,
+      't1',
+      actor('carol'),
+      { fields: { description: 'Новое' } },
+      { writableKeys: new Set(['description']), automation: true },
+    );
+    expect(writer.apply).toHaveBeenCalledWith(
+      TX,
+      expect.objectContaining({ id: 'carol' }),
+      expect.objectContaining({ id: 't1' }),
+      { description: 'Новое' },
+      ['description'],
+      { writableKeys: new Set(['description']) },
+    );
+    expect(applied.fields).toEqual({ description: { from: 'Старое', to: 'Новое' } });
+  });
+
   it('права разделов: наблюдатель — поля игнорируются, время и итог — 403', async () => {
     const { applier } = setup();
     const observer = actor('carol');

@@ -1,10 +1,12 @@
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, lockFieldFilled, windowWritableKeys } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type {
   WorkflowActor,
   WorkflowFormApplied,
+  WorkflowFormMeta,
+  WorkflowGateFacts,
   WorkflowStageChangeMeta,
 } from '../../../../core/ports/workflow-entity.port.js';
 import type { NumberSeriesService } from '../../numbering/number-series.service.js';
@@ -16,7 +18,7 @@ import type {
 import type { TransitionDef } from '../transition-rules.js';
 import { checkFormInput, windowOf } from '../transition-form.js';
 import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
-import type { TransitionFormInput } from '@nodus/contracts';
+import type { ProcessCategory, TransitionFormInput } from '@nodus/contracts';
 import type { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 
 export const EMPTY_APPLIED: WorkflowFormApplied = {
@@ -69,7 +71,10 @@ export function assertFormAllowed(t: TransitionDef, form: TransitionFormInput | 
 }
 
 /** Выбор кнопки (#378): явная (transitionId) — она; DnD/«Мой план» — первая
- *  без обязательного окна, иначе 422 (жест окно не открывает). */
+ *  без обязательного окна, иначе 422 (жест окно не открывает). Форма,
+ *  переданная с выбором «статус/исход» (шаг перевода #634), сверяется с
+ *  окном выбранной кнопки так же, как у явной: лишнее — 422, а не тихая
+ *  запись мимо окна. */
 export function pickTransition(
   candidates: readonly TransitionDef[],
   choice: TransitionChoice,
@@ -93,7 +98,68 @@ export function pickTransition(
       { transitionId: picked.id, missing, unexpected: [] },
     );
   }
+  // Жест окна не открывает: пустая/отсутствующая форма — прежнее поведение
+  // DnD, непустая — обязана укладываться в окно исполняемой кнопки.
+  if (form && Object.keys(form).length > 0) assertFormAllowed(picked, form);
   return picked;
+}
+
+/** Окно перехода (#380): одна граница у перехода и действия — состав ввода
+ *  сверяет вызывающий (`assertFormAllowed`), здесь запись значений адаптером
+ *  с ключами мимо замка записи (#496, Р4, В10). `subjectOf` — перечитать
+ *  субъект в той же транзакции (права актора добавляет движок). */
+export async function applyWindowForm(
+  adapter: ReturnType<WorkflowEntityRegistry['get']>,
+  subjectOf: (
+    tx: TransactionClient,
+    entityId: string,
+    category: ProcessCategory,
+    actor: WorkflowActor,
+  ) => Promise<{ facts: WorkflowGateFacts }>,
+  category: ProcessCategory,
+  tx: TransactionClient,
+  entityId: string,
+  actor: WorkflowActor,
+  t: TransitionDef,
+  form: TransitionFormInput | undefined,
+  facts: WorkflowGateFacts,
+  pressCompletion = false,
+  automation = false,
+): Promise<WorkflowFormApplied> {
+  if (!form || Object.keys(form).length === 0) return EMPTY_APPLIED;
+  const meta = formMetaOf(t, facts, pressCompletion, automation);
+  // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по
+  // факту, а не по вере клиента (запись времени не задваивается).
+  if (form.time && t.form?.enabled) {
+    const section = t.form.sections.find((s) => s.kind === 'time');
+    if (section?.kind === 'time' && section.mode === 'if_empty') {
+      const subject = await subjectOf(tx, entityId, category, actor);
+      if (subject.facts.spentMinutes > 0) {
+        const rest = { ...form };
+        delete rest.time;
+        if (Object.keys(rest).length === 0) return EMPTY_APPLIED;
+        return adapter.applyForm(tx, entityId, actor, rest, meta);
+      }
+    }
+  }
+  return adapter.applyForm(tx, entityId, actor, form, meta);
+}
+
+/** Ключи окна, которые оно пишет мимо замка записи (#496, Р4, В10):
+ *  настроенный раздел «Поля» и пустые поля из условия «Заполнены поля».
+ *  Факты — состояние ДО окна (окно не даёт права писать закреплённое). */
+export function formMetaOf(
+  t: TransitionDef,
+  facts: WorkflowGateFacts,
+  pressCompletion = false,
+  automation = false,
+): WorkflowFormMeta {
+  const { sections } = windowOf(t.form, t.rules);
+  return {
+    writableKeys: windowWritableKeys(sections, (key) => lockFieldFilled(key, facts)),
+    ...(pressCompletion ? { pressCompletion: true } : {}),
+    ...(automation ? { automation: true } : {}),
+  };
 }
 
 /** Пост-функция «Присвоить номер» письма: номер из серии типа сущности.
@@ -105,7 +171,7 @@ export async function assignNumber(
   subject: { typeId: string },
   t: TransitionDef,
 ): Promise<WorkflowStageChangeMeta['numbering']> {
-  if (!t.rules.postFunctions.some((pf) => pf.kind === 'assign_number' && !pf.fieldId)) {
+  if (!t.rules.steps.some((pf) => pf.kind === 'assign_number' && !pf.fieldId)) {
     return undefined;
   }
   return numbers.nextForType(tx, subject.typeId);
@@ -145,7 +211,7 @@ export async function planTransitionNumbers(
   opts: { confirmEmptyNumberParts?: boolean },
   actor: WorkflowActor,
 ): Promise<NumberPlan> {
-  const fieldIds = picked.rules.postFunctions
+  const fieldIds = picked.rules.steps
     .filter(
       (pf): pf is { kind: 'assign_number'; fieldId: string } =>
         pf.kind === 'assign_number' && pf.fieldId !== undefined,
@@ -168,4 +234,25 @@ export async function planTransitionNumbers(
   });
   if (!plan.ok) throw numberingException(plan.failure);
   return plan;
+}
+
+/** Номера кнопки (#630/#634) — один блок у перехода и у действия: план ВСЕХ
+ *  номеров ИСПОЛНЯЕМОЙ кнопки — после окна (его значения видны вставкам),
+ *  до смены стадии; нет места/пустая вставка — 409, действие откатывается
+ *  целиком. Письмо-серия — отдельный путь `assignNumber` (без fieldId). */
+export async function issueButtonNumbers(
+  tx: TransactionClient,
+  numberIssue: NumberIssue,
+  adapter: ReturnType<WorkflowEntityRegistry['get']>,
+  entityId: string,
+  t: TransitionDef,
+  opts: { confirmEmptyNumberParts?: boolean },
+  actor: WorkflowActor,
+): Promise<Record<string, string>> {
+  const plan = await planTransitionNumbers(tx, numberIssue, adapter, entityId, t, opts, actor);
+  const assigned = plan.ok ? await plan.issue(tx, entityId) : {};
+  if (plan.ok && Object.keys(assigned).length > 0) {
+    await adapter.applyNumbers?.(tx, entityId, actor.id, assigned);
+  }
+  return assigned;
 }

@@ -13,6 +13,27 @@ const item = (overrides: Partial<TaskHistoryItem> = {}): TaskHistoryItem =>
     ...overrides,
   }) as TaskHistoryItem;
 
+const ID = '00000000-0000-4000-8000-000000000001';
+const VIA_STEP = {
+  kind: 'step',
+  buttonKind: 'transition',
+  buttonId: ID,
+  buttonName: 'Завершить',
+  sourceKind: 'task',
+  sourceId: ID,
+  actorId: ID,
+  cascade: false,
+} as const;
+const VIA_RULE = {
+  kind: 'rule',
+  ruleId: ID,
+  ruleName: 'Автоперевод',
+  sourceKind: 'task',
+  sourceId: ID,
+  cascade: false,
+} as const;
+const history = ui.automation.steps.history;
+
 describe('actionHistoryRows — нажатия действий в «Истории» (#633, аудит Б3)', () => {
   it('нажатие действия — строка «Действие: X · в статусе Y» с автором и временем', () => {
     expect(actionHistoryRows([item()])).toEqual([
@@ -37,5 +58,47 @@ describe('actionHistoryRows — нажатия действий в «Истор�
     const [row] = actionHistoryRows([item({ actor: null })]);
     expect(row?.actor).toBe('');
     expect(row?.text).toContain('Добавить замечание');
+  });
+
+  it('изменение шагом кнопки — строка с кнопкой, что изменилось и кто нажал (#634)', () => {
+    const [row] = actionHistoryRows([
+      item({ id: 'v1', type: TASK_EVENTS.UPDATED, payload: { via: VIA_STEP } }),
+    ]);
+    expect(row).toEqual({
+      id: 'v1',
+      text: `${history.viaStep} «Завершить» · ${history.events.updated} · ${history.pressed} Администратор`,
+      at: '2026-11-16T10:00:00.000Z',
+      actor: 'Администратор',
+    });
+  });
+
+  it('изменение правилом — строка с правилом и без «нажал»; смена статуса — с именем', () => {
+    const [row] = actionHistoryRows([
+      item({
+        type: TASK_EVENTS.STAGE_CHANGED,
+        payload: { via: VIA_RULE, toStageName: 'Готово' },
+      }),
+    ]);
+    expect(row?.text).toBe(
+      `${history.viaRule} «Автоперевод» · ${history.events.stageChanged}: Готово`,
+    );
+    expect(row?.text).not.toContain(history.pressed);
+  });
+
+  it('шаг без известного автора — без хвоста «нажал»', () => {
+    const [row] = actionHistoryRows([
+      item({ type: TASK_EVENTS.ASSIGNED, actor: null, payload: { via: VIA_STEP } }),
+    ]);
+    expect(row?.text).toBe(`${history.viaStep} «Завершить» · ${history.events.assigned}`);
+    expect(row?.actor).toBe('');
+  });
+
+  it('via у прочих событий журнала строку не создаёт', () => {
+    expect(
+      actionHistoryRows([
+        item({ id: 'x1', type: TASK_EVENTS.TIME_LOGGED, payload: { via: VIA_STEP } }),
+        item({ id: 'x2', type: TASK_EVENTS.UPDATED, payload: { via: { kind: 'broken' } } }),
+      ]),
+    ).toEqual([]);
   });
 });

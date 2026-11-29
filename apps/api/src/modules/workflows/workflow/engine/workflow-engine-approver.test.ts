@@ -6,6 +6,7 @@ import type {
   WorkflowActorSubject,
 } from '../../../../core/ports/workflow-entity.port.js';
 import { WorkflowEngine } from './workflow-engine.js';
+import type { StepRunner } from '../steps/step-runner.service.js';
 
 /** Оконные сценарии движка (#430): роли/факты до и после окна, legacy-правило
  *  creator_is_assignee, режим времени if_empty и выбор колонки по systemState.
@@ -77,7 +78,7 @@ const approvalWorkflow = {
       rules: {
         conditions: [{ kind: 'role_in' as const, roles: ['assignee', 'creator', 'coexecutor'] }],
         validators: [],
-        postFunctions: [
+        steps: [
           { kind: 'route_if' as const, when: 'approver_is_actor' as const, toStageId: STAGE_DONE },
         ],
       },
@@ -93,7 +94,7 @@ const approvalWorkflow = {
       rules: {
         conditions: [{ kind: 'role_in' as const, roles: ['creator' as const] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
     },
   ],
@@ -112,7 +113,7 @@ const simpleWorkflow = {
       display: 'primary' as const,
       intent: 'action' as const,
       sortOrder: 0,
-      rules: { conditions: [], validators: [], postFunctions: [] },
+      rules: { conditions: [], validators: [], steps: [] },
     },
   ],
 };
@@ -152,6 +153,7 @@ function makeEngine(
       { nextForType: vi.fn() } as never,
       conditions as never,
       { plan: vi.fn(async () => ({ ok: true, issue: async () => ({}) })) } as never,
+      { run: vi.fn().mockResolvedValue([]) } as unknown as StepRunner,
     ),
     adapter,
     workflows,
@@ -207,7 +209,7 @@ describe('WorkflowEngine: approver_is_actor (#430)', () => {
               override: { mode: 'default', extraUserIds: [] },
             },
           ],
-          postFunctions: [],
+          steps: [],
         },
       },
     );
@@ -304,7 +306,7 @@ describe('WorkflowEngine: окно перехода (#430)', () => {
       form: { enabled: true, sections: [{ kind: 'fields', fields: ['assignee'] }] },
       rules: {
         ...submit.rules,
-        postFunctions: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: STAGE_DONE }],
+        steps: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: STAGE_DONE }],
       },
     });
     workflows.load.mockResolvedValueOnce(legacy as never);

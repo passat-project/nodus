@@ -52,7 +52,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
                 override: { mode: 'default', extraUserIds: [] },
               },
             ],
-            postFunctions: [],
+            steps: [],
           } as never,
         },
       });
@@ -93,7 +93,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
               },
             ],
             validators: [],
-            postFunctions: [],
+            steps: [],
           } as never,
         },
       });

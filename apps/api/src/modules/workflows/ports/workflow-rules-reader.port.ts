@@ -8,13 +8,18 @@ import type { DeciderSource, ProcessCategory } from '@nodus/contracts';
  * документы и стадии — не здесь (`PROCESS_CATALOG_READER`).
  */
 
-/** Живой переход с условиями `decider_in`. `fromStageId: null` — «из любого». */
+/** Живая кнопка с условиями `decider_in`: переход (#433) или действие без
+ *  смены статуса (#633/#634). `fromStageId: null` — «из любого». */
 export interface WorkflowDeciderTransition {
   workflowId: string;
+  /** Вид кнопки: у действия нет смены статуса, поэтому цели нет. */
+  kind: 'transition' | 'action';
+  /** id кнопки — перехода или действия: единый ключ вакансии и видимости. */
   transitionId: string;
   fromStageId: string | null;
   /** Цель перехода и её состояние: правило «из любого» не действует
-   *  между двумя «Итогами», self-loop держателя не создаёт. */
+   *  между двумя «Итогами», self-loop держателя не создаёт. У действия
+   *  цели нет — null. */
   toStageId: string | null;
   toStageSystemState: string | null;
   /** Кнопку жмёт человек (`action`) или служебная (`service`) — решающих
@@ -24,8 +29,9 @@ export interface WorkflowDeciderTransition {
 }
 
 export interface WorkflowRulesReader {
-  /** Все живые переходы категории, у которых есть хотя бы один источник
-   *  решающих. Битые правила пропускаются (warn), а не роняют чтение задач. */
+  /** Все живые кнопки категории (переходы и действия), у которых есть хотя
+   *  бы один источник решающих. Битые правила пропускаются (warn), а не
+   *  роняют чтение задач. */
   deciderTransitions(category: ProcessCategory): Promise<WorkflowDeciderTransition[]>;
 }
 

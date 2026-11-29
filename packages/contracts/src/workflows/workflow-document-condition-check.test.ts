@@ -68,7 +68,7 @@ const validator = (query: unknown, override?: unknown) => ({
       override: override ?? { mode: 'default', extraUserIds: [] },
     },
   ],
-  postFunctions: [],
+  steps: [],
 });
 
 const codes = (doc: WorkflowDraftDocument, checkOpts = opts()): string[] => {
@@ -242,7 +242,7 @@ describe('hasConditionRules / hasConditionFormulas (#635)', () => {
           override: { mode: 'default', extraUserIds: [] },
         },
       ],
-      postFunctions: [],
+      steps: [],
     });
     expect(hasConditionRules(withFormula)).toBe(true);
     expect(hasConditionFormulas(withFormula)).toBe(true);
@@ -250,7 +250,7 @@ describe('hasConditionRules / hasConditionFormulas (#635)', () => {
     const plain = docWith({
       conditions: [{ kind: 'role_in', roles: ['assignee'] }],
       validators: [{ kind: 'time_logged' }],
-      postFunctions: [],
+      steps: [],
     });
     expect(hasConditionRules(plain)).toBe(false);
     expect(hasConditionFormulas(plain)).toBe(false);

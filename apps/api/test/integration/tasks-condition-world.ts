@@ -277,7 +277,7 @@ export async function setupConditionWorld(): Promise<ConditionWorld> {
         display: 'button',
         intent: 'action',
         sortOrder: 960 + world.cleanupIds.transitions.length,
-        rules: { conditions, validators, postFunctions: [] } as never,
+        rules: { conditions, validators, steps: [] } as never,
         form: { enabled: false, sections: [] } as never,
       },
     });

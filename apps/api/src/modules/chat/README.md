@@ -485,4 +485,6 @@ SILO (без хотлинков); кэш `link_previews` (нормализова
 
 Блоки отметок сбора (#434): `task.press_submitted` → `kind='task_press'` («Иванов сдал результат», текст результата, число файлов), `task.press_returned` → тот же вид с состоянием `returned` (причина и число возвращённых). `client_message_id = task-press:<event.id>`; для раундов «Все сотрудники» (`broadcast=true`) блоки не пишутся — анти-спам на весь штат.
 
+Сообщение шага кнопки (#634): `workflow.step_message` → `WorkflowStepMessageHandler` (`task-chat/workflow-step-message.handler.ts`) → `WorkflowStepMessageService` пишет сообщение `kind='step_message'` в чат записи (`record_chat`: беседа задачи или письма) или в канал проекта (`project_channel`); автор — нажавший, отметка источника (`via`) — в payload, идемпотентность — `client_message_id = workflow-step:<event.id>`.
+
 `GET /chat/conversations/:id/messages/lookup?ids=` — живые сообщения беседы по id (≤50, только участник, иначе 404): окну перехода нужны файлы/сообщения итога вне загруженной ленты. Read-порт `CHAT_MESSAGE_ACCESS` получил `attachmentCount`, батч `taskMessages` (один SQL с членством и `task_id`) и `countAttachments` (факт задачи, без проверки зрителя); методы принимают `tx`, чтобы чтение шло клиентом транзакции (gotcha realtime).

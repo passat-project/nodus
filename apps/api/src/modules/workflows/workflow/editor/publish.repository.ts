@@ -27,7 +27,6 @@ export interface ActionRow {
   sortOrder: number;
   rules: Prisma.InputJsonValue;
   form: Prisma.InputJsonValue;
-  steps: Prisma.InputJsonValue;
 }
 
 /**

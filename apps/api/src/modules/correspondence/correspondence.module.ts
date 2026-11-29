@@ -60,6 +60,7 @@ import { MailPollJob } from './mail/mail-poll.job.js';
 import { SmtpOutboxTransport } from './mail/smtp-outbox.transport.js';
 import { LetterFormApplier } from './workflow/letter-form.applier.js';
 import { LetterStageMover } from './workflow/letter-stage.mover.js';
+import { LetterStepTarget } from './workflow/letter-step-target.js';
 import { LetterTransitionsService } from './workflow/letter-transitions.service.js';
 import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
 
@@ -134,6 +135,9 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterFormApplier,
     LetterStageMover,
     LetterWorkflowAdapter,
+    // Цель шагов кнопок «Процессов» для письма (#634): шаг меняет письмо
+    // через порт, реализацию реестр находит по `stepRecordKind`.
+    LetterStepTarget,
     LettersMutationService,
     LettersManualCreateService,
     LettersMainDocumentService,

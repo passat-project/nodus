@@ -65,6 +65,9 @@ export const notificationKindSchema = z.enum([
   'mail.sync_failed',
   /** Исходящее письмо не отправлено (#56, Р7 → #464). */
   'letter.send_failed',
+  /** Шаг «Уведомить» кнопки или правила (#634): системное сообщение по
+   *  записи (задача/письмо) — текст шага, источник — сама запись. */
+  'step_notice',
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
 

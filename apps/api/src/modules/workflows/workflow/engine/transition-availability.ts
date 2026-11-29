@@ -103,9 +103,8 @@ export function transitionOptions(
 
 /**
  * Действия статуса для панели процесса (#633): видимые актору, свои — раньше
- * «из любого», по sortOrder. Действия с шагами пока не исполняются (каталог
- * шагов ядра — отдельная задача) и в карточку не попадают: кнопка, которая
- * всегда падает, хуже отсутствующей.
+ * «из любого», по sortOrder. Шаги действия (#634) исполняет движок при
+ * нажатии — действие с шагами видно, как любое другое.
  *
  * «В любом статусе» — во всех, КРОМЕ завершённых и отменённых (решение
  * владельца 16.11): закрытую запись действие не двигает, а поля и время в неё
@@ -122,10 +121,7 @@ export function actionOptions(
     .filter((action) =>
       action.stageId === null ? !currentFinal : action.stageId === subject.stageId,
     )
-    .filter(
-      (action) =>
-        (action.steps as unknown[]).length === 0 && canShow(action, subject, gates?.conditionsPass),
-    )
+    .filter((action) => canShow(action, subject, gates?.conditionsPass))
     .sort(
       (a, b) =>
         Number(a.stageId === null) - Number(b.stageId === null) || a.sortOrder - b.sortOrder,
@@ -135,8 +131,13 @@ export function actionOptions(
       name: action.name,
       display: action.display,
       form: action.form?.enabled ? action.form : null,
-      // Гейты (#740): кнопка видна и объясняет причину до нажатия.
-      blockedBy: evaluateValidators(action.rules, subject.facts, gates?.validatorReason),
+      // Гейты (#740): кнопка видна и объясняет причину до нажатия; вакансия
+      // решающих — та же причина, что у перехода (#433/#634), и та же
+      // оговорка: условия, прошедшие асинхронно, вакансию снимают.
+      blockedBy: [
+        ...evaluateValidators(action.rules, subject.facts, gates?.validatorReason),
+        ...vacancyReasons(action, subject, gates?.conditionsPass),
+      ],
       validators: action.rules.validators.map(stripOverride),
     }));
 }

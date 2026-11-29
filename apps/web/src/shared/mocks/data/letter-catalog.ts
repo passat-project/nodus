@@ -125,7 +125,7 @@ export const incomingLetterDocument: WorkflowDocument = {
       rules: {
         conditions: [registrar],
         validators: [],
-        postFunctions: [{ kind: 'assign_number' }],
+        steps: [{ kind: 'assign_number' }],
       },
       form: { enabled: true, title: 'Регистрация письма', sections: [{ kind: 'registration' }] },
     },
@@ -138,7 +138,7 @@ export const incomingLetterDocument: WorkflowDocument = {
       display: 'button',
       intent: 'service',
       sortOrder: 1,
-      rules: { conditions: [registrar], validators: [], postFunctions: [] },
+      rules: { conditions: [registrar], validators: [], steps: [] },
       form: { enabled: true, sections: [reason] },
     },
     {
@@ -150,7 +150,7 @@ export const incomingLetterDocument: WorkflowDocument = {
       display: 'menu',
       intent: 'service',
       sortOrder: 0,
-      rules: { conditions: [registrar], validators: [], postFunctions: [] },
+      rules: { conditions: [registrar], validators: [], steps: [] },
       form: { enabled: true, sections: [reason] },
     },
   ],
@@ -187,7 +187,7 @@ export const outgoingLetterDocument: WorkflowDocument = {
       rules: {
         conditions: [{ kind: 'role_in', roles: ['author'] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
       form: { enabled: true, sections: [reason] },
     },

@@ -31,7 +31,7 @@ const mkStage = (
 const roles = (...list: WorkflowActorRole[]): WorkflowTransitionRules => ({
   conditions: [{ kind: 'role_in', roles: [...list] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 });
 
 const mkTransition = (
@@ -70,7 +70,7 @@ function baseDocument(): WorkflowDraftDocument {
       rules: {
         conditions: [{ kind: 'role_in', roles: ['assignee'] }],
         validators: [{ kind: 'no_open_subtasks' }],
-        postFunctions: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 's5' }],
+        steps: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 's5' }],
       },
     }),
     mkTransition('t-pause', 'Приостановить', 's2', 's3'),
@@ -195,7 +195,7 @@ describe('checkWorkflowDocument: ошибки публикации', () => {
     const doc = baseDocument();
     doc.transitions.push(
       mkTransition('t-noroles', 'В никуда', 's2', 's3', {
-        rules: { conditions: [], validators: [], postFunctions: [] },
+        rules: { conditions: [], validators: [], steps: [] },
       }),
     );
     const problems = checkWorkflowDocument(doc);
@@ -221,7 +221,7 @@ describe('checkWorkflowDocument: ошибки публикации', () => {
   it('route_if_invalid — цель особого случая не существует', () => {
     const doc = baseDocument();
     const complete = doc.transitions.find((t) => t.id === 't-complete')!;
-    complete.rules.postFunctions = [
+    complete.rules.steps = [
       { kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:ghost' },
     ];
     const problems = checkWorkflowDocument(doc);
@@ -233,9 +233,7 @@ describe('checkWorkflowDocument: ошибки публикации', () => {
   it('route_if_invalid — цель особого случая совпадает с целью кнопки', () => {
     const doc = baseDocument();
     const complete = doc.transitions.find((t) => t.id === 't-complete')!;
-    complete.rules.postFunctions = [
-      { kind: 'route_if', when: 'creator_is_assignee', toStageId: 's4' },
-    ];
+    complete.rules.steps = [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 's4' }];
     expect(codes(checkWorkflowDocument(doc))).toContain('route_if_invalid');
   });
 

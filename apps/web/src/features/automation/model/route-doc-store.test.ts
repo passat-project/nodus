@@ -54,7 +54,7 @@ const detail = (): WorkflowDetail => ({
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
         form: { enabled: false, sections: [] },
       },

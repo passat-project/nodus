@@ -60,7 +60,6 @@ export interface PlannerAction {
   sortOrder: number;
   rules?: unknown;
   form: unknown;
-  steps: unknown;
 }
 
 export interface StageCreate {
@@ -115,7 +114,6 @@ export interface ActionWrite {
   sortOrder: number;
   rules: unknown;
   form: unknown;
-  steps: unknown;
 }
 
 export interface WorkflowPublishPlan {
@@ -242,7 +240,6 @@ export function planWorkflowPublish(
       sortOrder: a.sortOrder,
       rules: a.rules,
       form: a.form,
-      steps: a.steps,
     };
     if (isNew(a.id) || !currentActionsById.has(a.id)) {
       actionCreates.push(write);
@@ -255,8 +252,7 @@ export function planWorkflowPublish(
       existing.display === write.display &&
       existing.sortOrder === write.sortOrder &&
       sameRules(existing.rules, a.rules) &&
-      sameForm(existing.form, write.form) &&
-      JSON.stringify(existing.steps) === JSON.stringify(write.steps);
+      sameForm(existing.form, write.form);
     if (!unchanged) actionUpdates.push(write);
   }
   const docActionIds = new Set((document.actions ?? []).map((a) => a.id));
@@ -330,11 +326,11 @@ export function resolveDocId(docId: string, createdIds: Map<string, string>): st
 /** Правила перехода к публикации: цели route_if `new:*` резолвятся в
  *  созданные uuid — иначе опубликованная схема ≠ исполняемая (security
  *  #378, целостность: пост-функция молча не находила цель). */
-export function resolveRules<T extends { postFunctions: readonly unknown[] }>(
+export function resolveRules<T extends { steps: readonly unknown[] }>(
   rules: T,
   createdIds: Map<string, string>,
 ): T {
-  const posts = rules.postFunctions as readonly { kind?: string; toStageId?: string }[];
+  const posts = rules.steps as readonly { kind?: string; toStageId?: string }[];
   const needsResolve = posts.some(
     (pf) =>
       pf.kind === 'route_if' && typeof pf.toStageId === 'string' && pf.toStageId.startsWith('new:'),
@@ -342,7 +338,7 @@ export function resolveRules<T extends { postFunctions: readonly unknown[] }>(
   if (!needsResolve) return rules;
   return {
     ...rules,
-    postFunctions: (posts as readonly Record<string, unknown>[]).map((pf) =>
+    steps: (posts as readonly Record<string, unknown>[]).map((pf) =>
       pf.kind === 'route_if' && typeof pf.toStageId === 'string'
         ? { ...pf, toStageId: resolveDocId(pf.toStageId, createdIds) ?? pf.toStageId }
         : pf,

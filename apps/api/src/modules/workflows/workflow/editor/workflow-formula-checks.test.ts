@@ -112,7 +112,7 @@ function baseDocument(): WorkflowDocument {
       display: display as 'primary',
       intent: 'action' as const,
       sortOrder: 0,
-      rules: { ...assignee, validators: [], postFunctions: [] },
+      rules: { ...assignee, validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     })),
   };
@@ -353,7 +353,7 @@ describe('checkWorkflowFormulas: формулы-условия и проверк
         { kind: 'formula', formula: numberFormula() },
       ],
       validators: [],
-      postFunctions: [],
+      steps: [],
     } as never;
     const [problem] = problemsOf(doc);
     expect(problem).toMatchObject({
@@ -378,7 +378,7 @@ describe('checkWorkflowFormulas: формулы-условия и проверк
           override: { mode: 'default', extraUserIds: [] },
         },
       ],
-      postFunctions: [],
+      steps: [],
     } as never;
     expect(problemsOf(doc)).toEqual([]);
   });

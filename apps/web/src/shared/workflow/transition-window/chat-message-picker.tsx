@@ -32,7 +32,8 @@ export function ChatMessagePicker({
           m.kind !== 'task_transition' &&
           m.kind !== 'letter_transition' &&
           m.kind !== 'task_action' &&
-          m.kind !== 'task_press',
+          m.kind !== 'task_press' &&
+          m.kind !== 'step_message',
       )
       .filter(
         (m) =>

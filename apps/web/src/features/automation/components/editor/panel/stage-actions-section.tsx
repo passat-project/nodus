@@ -37,7 +37,7 @@ export function stageActionsSummary(doc: WorkflowDraftDocument, stageId: string)
 function actionSummary(action: WorkflowDraftAction): string {
   const parts: string[] = [ui.automation.panel.displaySegments[action.display]];
   if (action.form.enabled) parts.push(ui.automation.panel.actionWindow);
-  if (action.steps.length > 0) parts.push(ui.automation.panel.actionSteps);
+  if (action.rules.steps.length > 0) parts.push(ui.automation.steps.section);
   return parts.join(' · ');
 }
 

@@ -7,6 +7,7 @@ import {
   customFieldValueSchema,
 } from '../custom-fields/custom-field-values.js';
 import { deciderSourceSchema } from './decider.js';
+import { STEP_LIMITS } from './workflow-steps.schemas.js';
 import {
   CONDITION_LIMITS,
   conditionQuerySchema,
@@ -18,7 +19,6 @@ import { formulaNodeSchema } from '../custom-fields/formula.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { transitionFormInputSchema, transitionFormSchema } from './transition-form.schemas.js';
 import {
-  docIdSchema,
   stageColorSchema,
   stageOutcomeSchema,
   taskSystemStateSchema,
@@ -158,43 +158,14 @@ export const workflowValidatorDtoSchema = z.discriminatedUnion('kind', [
 ]);
 export type WorkflowValidatorDto = z.infer<typeof workflowValidatorDtoSchema>;
 
-/** Пост-действия — что сделать после перехода (в той же транзакции).
- *  Встроенное (не правило): completedAt ставится входом в «Итог» (closed)
- *  и снимается выходом из него — «Утверждение» (done) не завершение;
- *  личные доски участников переезжают по состоянию. */
-export const workflowPostFunctionSchema = z.discriminatedUnion('kind', [
-  /** УСТАРЕВШИЙ (#378): ветвление по флагу задачи «принять после завершения»
-   *  (accept_required уходит, ADR-0020 дополнение); остаётся только в
-   *  архивных переходах истории — новые маршруты его не несут. */
-  z.object({ kind: z.literal('route_if_accept_required'), stageCode: z.string().min(1) }),
-  /** Если условие выполнено, цель подменяется стадией `toStageId` —
-   *  утверждение пропускается. `creator_is_assignee` — старое правило по
-   *  полям (совместимость каталога); `approver_is_actor` — по актору (#430,
-   *  ADR-0025 п.2): пропуск, только если нажавший сам является утверждающим
-   *  целевого статуса. docId: в черновике цель может быть новой стадией
-   *  `new:*` (разрешается в uuid при публикации); uuid-only рвал rehydrate
-   *  черновика. */
-  z.object({
-    kind: z.literal('route_if'),
-    when: z.enum(['creator_is_assignee', 'approver_is_actor']),
-    toStageId: docIdSchema,
-  }),
-  /** Присвоить номер (#55 Р1/O8 → #630 Р4): письмо (без `fieldId`) берёт
-   *  серию из `config.numbering` типа и пишет рег-поля; задача (task)
-   *  указывает counter-поле-цель `fieldId` — серия тянется из атрибута,
-   *  номер пишется в поле той же транзакцией. Выдача без пропусков; нет
-   *  серии/поля — 409 WORKFLOW_NUMBERING_NOT_CONFIGURED (письмо) или
-   *  ошибка публикации `number_field_*` (задача, Р5). */
-  z.object({ kind: z.literal('assign_number'), fieldId: z.uuid().optional() }),
-]);
-export type WorkflowPostFunction = z.infer<typeof workflowPostFunctionSchema>;
-
-/** Пост-действия, допустимые в маршруте категории (Р6): `assign_number`
- *  у задач — номер в поле-атрибут (#630, Р4), у писем — рег-номер (#55). */
-export const WORKFLOW_POST_FUNCTIONS_BY_CATEGORY = {
-  task: ['route_if_accept_required', 'route_if', 'assign_number'],
-  letter: ['assign_number'],
-} as const satisfies Record<ProcessCategory, readonly WorkflowPostFunction['kind'][]>;
+// Каталог шагов кнопок и правил (#634) — `workflow-steps.schemas.ts`;
+// реэкспорт сохраняет импорты `@nodus/contracts`.
+export {
+  workflowStepSchema,
+  WORKFLOW_STEPS_BY_CATEGORY,
+  type WorkflowStep,
+} from './workflow-steps.schemas.js';
+import { workflowStepSchema } from './workflow-steps.schemas.js';
 
 /** Гейты, допустимые в маршруте категории: у писем задачные факты (подзадачи,
  *  чек-лист, время, итог) не считаются — но проверки общей выборки (#635)
@@ -213,11 +184,21 @@ export const WORKFLOW_VALIDATORS_BY_CATEGORY = {
   letter: ['records', 'formula'],
 } as const satisfies Record<ProcessCategory, readonly WorkflowValidator['kind'][]>;
 
-export const workflowTransitionRulesSchema = z.object({
-  conditions: z.array(workflowConditionSchema).default([]),
-  validators: z.array(workflowValidatorSchema).default([]),
-  postFunctions: z.array(workflowPostFunctionSchema).default([]),
-});
+/** Правила кнопки: кто видит и жмёт, проверки, шаги (#634 — один список
+ *  шагов у кнопки). Прежнее имя списка `postFunctions` читается как `steps`:
+ *  так приходят черновики в браузере, сохранённые до переименования. */
+export const workflowTransitionRulesSchema = z.preprocess(
+  (raw) => {
+    if (raw === null || typeof raw !== 'object' || !('postFunctions' in raw)) return raw;
+    const { postFunctions, ...rest } = raw as Record<string, unknown>;
+    return 'steps' in rest ? rest : { ...rest, steps: postFunctions };
+  },
+  z.object({
+    conditions: z.array(workflowConditionSchema).default([]),
+    validators: z.array(workflowValidatorSchema).default([]),
+    steps: z.array(workflowStepSchema).max(STEP_LIMITS.steps).default([]),
+  }),
+);
 export type WorkflowTransitionRules = z.infer<typeof workflowTransitionRulesSchema>;
 
 /** Причина, по которой переход недоступен/заблокирован (UI — подпись

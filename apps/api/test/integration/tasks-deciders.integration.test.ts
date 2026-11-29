@@ -63,7 +63,7 @@ describe.skipIf(!process.env.DATABASE_URL)('решающие #433 (integration)'
             },
           ],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
       },
     });

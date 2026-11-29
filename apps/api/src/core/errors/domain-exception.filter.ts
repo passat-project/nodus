@@ -113,6 +113,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.WORKFLOW_VERSION_CONFLICT]: HttpStatus.CONFLICT,
   [ErrorCode.WORKFLOW_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.WORKFLOW_MIGRATION_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Шаг кнопки (#634): состояние записей не дало выполнить шаг — конфликт.
+  [ErrorCode.WORKFLOW_STEP_FAILED]: HttpStatus.CONFLICT,
   [ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.PROCESS_TYPE_NAME_TAKEN]: HttpStatus.CONFLICT,
   // Типы процессов (#432): доступ к типу — 403; не хватает обязательных при

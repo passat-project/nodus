@@ -72,6 +72,9 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'letter.arrived': 'medium',
   'mail.sync_failed': 'medium',
   'letter.send_failed': 'medium',
+  // Шаг «Уведомить» (#634): системное сообщение по записи — обычный
+  // приоритет, как поручение по ней; срочность настраивает не шаг.
+  step_notice: 'medium',
 };
 
 /** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel). */

@@ -81,6 +81,7 @@ import { TimeService } from './time/time.service.js';
 import { TaskTypeChangeService } from './types/task-type-change.service.js';
 import { StageMover } from './workflow/stage-mover.js';
 import { TaskFormApplier } from './workflow/task-form.applier.js';
+import { TaskStepTarget } from './workflow/task-step-target.js';
 import { TaskTransitionsService } from './workflow/task-transitions.service.js';
 import { TaskWorkflowAdapter } from './workflow/task-workflow.adapter.js';
 import { PressRepository } from './press/press.repository.js';
@@ -170,6 +171,9 @@ import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
     // Адаптер задач для движка «Процессов» (ADR-0024): регистрируется
     // DiscoveryService по статическому workflowCategory.
     TaskWorkflowAdapter,
+    // Цель шагов кнопок «Процессов» (#634): пишет поля, состав и связи задачи
+    // от имени системы; регистрируется DiscoveryService по stepRecordKind.
+    TaskStepTarget,
     TaskTransitionsService,
     TaskTypeChangeService,
     Placements,
