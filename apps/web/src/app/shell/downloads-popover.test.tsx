@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
+import { ui } from '@nodus/contracts';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DownloadsPopoverButton } from './downloads-popover.js';
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 
 /**
  * Кнопка «Загрузки» панели (эпик #1038): поповер реестра — строки, кнопка
@@ -66,6 +70,7 @@ async function openPopover() {
 
 beforeEach(() => {
   delete window.nodusDesktop;
+  vi.clearAllMocks();
 });
 
 afterEach(() => {
@@ -85,6 +90,17 @@ describe('поповер «Загрузки»', () => {
     expect(screen.getByText('pdf')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
     await waitFor(() => expect(bridge.downloadReveal).toHaveBeenCalledWith(OK.path));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('файл пропал — кнопка не молчит: тост с причиной (вердикт 27.11.2026)', async () => {
+    const bridge = installBridge([OK]);
+    bridge.downloadReveal.mockRejectedValueOnce(new Error('gone'));
+    renderButton();
+    await openPopover();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать в папке' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(ui.desktop.downloadsRevealFailed));
   });
 
   it('неуспех — бейдж «Не удалось скачать», кнопки показа нет', async () => {

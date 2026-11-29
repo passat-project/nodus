@@ -1,6 +1,7 @@
 import { Download, File } from 'lucide-react';
 import { useState } from 'react';
 import { fileExtension, ui, type DownloadEntry } from '@nodus/contracts';
+import { toast } from 'sonner';
 import { Badge } from '@nodus/ui/components/badge';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -51,11 +52,7 @@ export function DownloadsPopoverButton() {
           {entries.length > 0 ? (
             <div className="flex max-h-80 flex-col overflow-y-auto" data-downloads-scroll>
               {entries.map((entry) => (
-                <DownloadRow
-                  key={entry.id}
-                  entry={entry}
-                  onReveal={() => void reveal(entry.path)}
-                />
+                <DownloadRow key={entry.id} entry={entry} onReveal={() => reveal(entry.path)} />
               ))}
             </div>
           ) : ready ? (
@@ -74,8 +71,24 @@ export function DownloadsPopoverButton() {
  *  владельца 27.11.2026) колонкой, итог загрузки — справа по центру высоты
  *  строки (#1071); высота строки прежняя — линия времени держит высоту
  *  кнопки (h-6). Разделители — ровная hairline между строками (вердикт
- *  27.11.2026: «только ровные линии»), у последней строки линии нет. */
-function DownloadRow({ entry, onReveal }: { entry: DownloadEntry; onReveal: () => void }) {
+ *  27.11.2026: «только ровные линии»), у последней строки линии нет.
+ *  «Показать в папке» отдаёт результат моста: файл пропал (удалили/
+ *  переместили) — тост с причиной, а не молчаливое ничто (вердикт 27.11). */
+function DownloadRow({
+  entry,
+  onReveal,
+}: {
+  entry: DownloadEntry;
+  onReveal: () => Promise<boolean>;
+}) {
+  const [revealing, setRevealing] = useState(false);
+  async function handleReveal() {
+    if (revealing) return;
+    setRevealing(true);
+    const opened = await onReveal();
+    setRevealing(false);
+    if (!opened) toast.error(ui.desktop.downloadsRevealFailed);
+  }
   return (
     <div className="flex items-center gap-2 border-b border-border px-2 py-1.5 last:border-b-0">
       <FormatBadge fileName={entry.fileName} />
@@ -88,7 +101,13 @@ function DownloadRow({ entry, onReveal }: { entry: DownloadEntry; onReveal: () =
         </div>
       </div>
       {entry.success && entry.path ? (
-        <Button variant="ghost" size="sm" className="h-6 shrink-0 px-2 text-xs" onClick={onReveal}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 shrink-0 px-2 text-xs"
+          disabled={revealing}
+          onClick={() => void handleReveal()}
+        >
           {ui.desktop.downloadsShowInFolder}
         </Button>
       ) : !entry.success ? (
