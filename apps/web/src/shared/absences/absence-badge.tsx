@@ -1,6 +1,11 @@
 import type { ReactNode } from 'react';
 import { ui, type CurrentAbsence } from '@nodus/contracts';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { withoutPatronymic } from '../lib/format.js';
@@ -42,29 +47,33 @@ export function AbsenceBadge({
   const Icon = ABSENCE_ICONS[status.type];
   const text = absenceStatusText(status, today);
   const substitute = substituteText(status);
+  // Свой провайдер: значок живёт в любых поверхностях (порталы, окна,
+  // галерея компонентов) и не должен зависеть от провайдера оболочки.
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span
-          role="img"
-          aria-label={text}
-          data-absence={status.type}
-          className={cn(
-            'inline-flex size-3.5 shrink-0 items-center justify-center',
-            status.state === 'active' ? absenceTone(status.type).glyph : 'text-muted-foreground',
-            className,
-          )}
-        >
-          <Icon className="size-full" strokeWidth={1.75} aria-hidden />
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>
-        <span className="flex flex-col gap-0.5 text-left">
-          <span>{text}</span>
-          {substitute ? <span className="opacity-80">{substitute}</span> : null}
-        </span>
-      </TooltipContent>
-    </Tooltip>
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            role="img"
+            aria-label={text}
+            data-absence={status.type}
+            className={cn(
+              'inline-flex size-3.5 shrink-0 items-center justify-center',
+              status.state === 'active' ? absenceTone(status.type).glyph : 'text-muted-foreground',
+              className,
+            )}
+          >
+            <Icon className="size-full" strokeWidth={1.75} aria-hidden />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>
+          <span className="flex flex-col gap-0.5 text-left">
+            <span>{text}</span>
+            {substitute ? <span className="opacity-80">{substitute}</span> : null}
+          </span>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 
@@ -110,8 +119,28 @@ export function AbsenceStatusLine({
   );
 }
 
-/** Есть ли у сотрудника статус отсутствия — когда вызывающему нужно выбрать,
- *  что рисовать второй строкой (статус или должность). */
-export function useHasAbsenceStatus(userId: string | null | undefined): boolean {
-  return useAbsenceStatus(userId) !== null;
+/**
+ * Вторая строка человека в списках выбора: статус отсутствия, а когда
+ * сотрудник на месте — то, что передал вызывающий (обычно должность). Тому,
+ * кто выбирает исполнителя или адресата, «в отпуске по 24 декабря» важнее
+ * должности.
+ */
+export function AbsenceStatusOr({
+  userId,
+  activeOnly = false,
+  full = false,
+  className,
+  children,
+}: {
+  userId: string | null | undefined;
+  /** Только тех, кого нет сегодня: предстоящее отсутствие строку не заменяет. */
+  activeOnly?: boolean;
+  full?: boolean;
+  /** Классы строки статуса (кегль — как у заменяемой строки). */
+  className?: string;
+  children: ReactNode;
+}): ReactNode {
+  const status = useAbsenceStatus(userId);
+  if (!status || (activeOnly && status.state !== 'active')) return children;
+  return <AbsenceStatusLine userId={userId} full={full} className={className} />;
 }

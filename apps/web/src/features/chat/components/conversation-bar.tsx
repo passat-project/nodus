@@ -15,6 +15,7 @@ import { useAuthStore } from '../../../shared/auth-store.js';
 import { avatarIssueMessage, validateAvatarFile } from '../../../shared/chat/avatar-upload.js';
 import { ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { openEmployeeCardFromChat } from '../../../shared/chat/employee-card-nav.js';
+import { AbsenceStatusOr } from '../../../shared/absences/absence-badge.js';
 import { buildSubtitle, findPeer, memberName } from '../../../shared/chat/conversation-subtitle.js';
 import {
   canAddMembers,
@@ -238,11 +239,20 @@ export function ConversationBar({
       <div className="min-w-0">
         {titleNode}
         <div className="truncate text-xs font-medium text-muted-foreground">
-          {buildSubtitle(conversation, meId, {
-            typingName,
-            peerOnline,
-            onOpenMembers,
-          })}
+          {/* Собеседника нет на месте (#1097): под именем — «В отпуске с 1 по
+              24 декабря» и кто замещает; «печатает…» важнее и остаётся. */}
+          <AbsenceStatusOr
+            userId={typingName ? null : peerLink?.id}
+            activeOnly
+            full
+            className="text-xs font-medium"
+          >
+            {buildSubtitle(conversation, meId, {
+              typingName,
+              peerOnline,
+              onOpenMembers,
+            })}
+          </AbsenceStatusOr>
         </div>
       </div>
     </>
