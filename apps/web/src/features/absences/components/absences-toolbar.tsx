@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { CalendarDays, Plus } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Switch } from '@nodus/ui/components/switch';
@@ -46,7 +46,7 @@ export function AbsencesToolbar({
   onVacationPlan: (on: boolean) => void;
 }) {
   return (
-    <div className="flex h-14 shrink-0 items-center gap-3 pr-4 pl-6">
+    <div className="@container flex h-14 shrink-0 items-center gap-3 pr-4 pl-6">
       <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
         {ui.absences.title}
       </h1>
@@ -72,9 +72,12 @@ export function AbsencesToolbar({
         }
         right={
           <>
-            <Button variant="ghost" onClick={onToday}>
-              {ui.absences.today}
+            {/* Узкая шапка: подпись уступает место масштабу и режиму плана. */}
+            <Button variant="ghost" onClick={onToday} aria-label={ui.absences.today}>
+              <CalendarDays className="size-3.5 @min-[56rem]:hidden" />
+              <span className="hidden @min-[56rem]:inline">{ui.absences.today}</span>
             </Button>
+            {/* Узкая шапка: масштаб переезжает в меню подписи периода. */}
             <SegmentedControl
               value={scale}
               options={SCALE_OPTIONS}
@@ -82,13 +85,17 @@ export function AbsencesToolbar({
               ariaLabel={ui.absences.scaleLabel}
               activeClassName={SEGMENTED_ACTIVE_TONAL}
               layout="grid"
-              className="ml-1 shrink-0"
+              className="ml-1 hidden shrink-0 @min-[58rem]:grid"
             />
             <label
               title={ui.absences.vacationPlanHint}
-              className="ml-2 flex shrink-0 cursor-pointer items-center gap-2 text-xs text-secondary-foreground"
+              className="ml-1 flex shrink-0 cursor-pointer items-center gap-2 text-xs text-secondary-foreground"
             >
-              <Switch checked={vacationPlan} onCheckedChange={onVacationPlan} />
+              <Switch
+                checked={vacationPlan}
+                onCheckedChange={onVacationPlan}
+                aria-label={ui.absences.vacationPlan}
+              />
               {ui.absences.vacationPlan}
             </label>
           </>

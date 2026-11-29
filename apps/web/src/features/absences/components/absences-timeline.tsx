@@ -1,6 +1,13 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@nodus/ui/components/dropdown-menu';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -16,7 +23,7 @@ import {
   rowHeight,
 } from '../lib/timeline-geometry.js';
 import type { TimelineGroup } from '../lib/timeline-rows.js';
-import type { Timeline } from '../lib/timeline-scale.js';
+import type { Timeline, TimelineScale } from '../lib/timeline-scale.js';
 import type { TimelineGesture } from '../lib/use-timeline-gestures.js';
 import type { VacationDays } from '../lib/vacation-days.js';
 import { TimelineBackdrop } from './timeline-backdrop.js';
@@ -39,6 +46,7 @@ export function AbsencesTimeline({
   today,
   periodLabel,
   onShiftPeriod,
+  onScale,
   canAddFor,
   vacationByUser,
   gesture,
@@ -52,6 +60,8 @@ export function AbsencesTimeline({
   today: string;
   periodLabel: string;
   onShiftPeriod: (direction: -1 | 1) => void;
+  /** Смена масштаба из подписи периода (в узкой шапке переключатель скрыт). */
+  onScale: (scale: TimelineScale) => void;
   canAddFor: (userId: string) => boolean;
   /** Дни отпуска по сотрудникам — только в режиме «График отпусков». */
   vacationByUser: ReadonlyMap<string, VacationDays> | null;
@@ -88,12 +98,40 @@ export function AbsencesTimeline({
             >
               <ChevronLeft />
             </Button>
-            <span
-              aria-live="polite"
-              className="min-w-0 flex-1 truncate text-center text-sm font-medium"
-            >
-              {periodLabel}
-            </span>
+            {/* Подпись периода — ещё и меню масштаба: в узком окне
+                сегментированный переключатель шапки скрыт, а вид менять надо. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-live="polite"
+                  aria-label={`${ui.absences.scaleLabel}: ${periodLabel}`}
+                  className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 py-0.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <span className="min-w-0 truncate">{periodLabel}</span>
+                  <ChevronDown
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                  />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-40">
+                <DropdownMenuRadioGroup
+                  value={timeline.scale}
+                  onValueChange={(next) => onScale(next as TimelineScale)}
+                >
+                  <DropdownMenuRadioItem value="month">
+                    {ui.absences.scaleMonth}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="quarter">
+                    {ui.absences.scaleQuarter}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="year">
+                    {ui.absences.scaleYear}
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button
               size="icon-sm"
               variant="ghost"
@@ -126,10 +164,13 @@ export function AbsencesTimeline({
             : groups.map((group) => (
                 <section key={group.id} aria-label={group.name}>
                   <div className="relative flex" style={{ height: GROUP_HEIGHT }}>
+                    {/* Заголовок группы — непрозрачная полоса на всю ширину:
+                        иначе сквозь него просвечивают полосы выходных. */}
+                    <div aria-hidden className="absolute inset-0 bg-card" />
                     <div
                       className={cn(
                         STICKY_CELL_CLASS,
-                        'flex max-w-full items-end pb-1 pl-4 whitespace-nowrap',
+                        'relative flex max-w-full items-end pb-1 pl-4 whitespace-nowrap',
                       )}
                     >
                       <NodeLabel label={group.name} count={group.rows.length} />

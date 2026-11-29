@@ -137,6 +137,7 @@ export function AbsencesPage() {
         onShiftPeriod={(direction) =>
           setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
         }
+        onScale={(scale) => setView({ scale })}
         canAddFor={canAddFor}
         vacationByUser={board.vacationByUser}
         gesture={gestures.gesture}

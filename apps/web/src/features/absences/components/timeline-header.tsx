@@ -12,7 +12,9 @@ import type { Timeline } from '../lib/timeline-scale.js';
  */
 export function TimelineHeader({ timeline, today }: { timeline: Timeline; today: string }) {
   const showDays = timeline.scale !== 'year';
-  const everyDay = timeline.scale === 'month';
+  // Квартал: дней в колонке ~7px — числа по понедельникам (иначе цифры
+  // слипаются в сплошную строку).
+  const numbered = (day: { weekday: number }) => timeline.scale === 'month' || day.weekday === 1;
   return (
     <div className="border-b border-border" style={{ height: HEADER_HEIGHT }} aria-hidden>
       <div className="flex" style={{ height: showDays ? HEADER_MONTH_HEIGHT : HEADER_HEIGHT }}>
@@ -43,8 +45,7 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
                 day.date === today && 'font-semibold text-primary',
               )}
             >
-              {/* Квартал: числа через одно — иначе цифры слипаются. */}
-              {everyDay || day.day % 2 === 1 ? day.day : null}
+              {numbered(day) ? day.day : null}
             </div>
           ))}
         </div>

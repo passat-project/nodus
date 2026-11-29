@@ -8,6 +8,8 @@ export interface TimelineDay {
   index: number;
   /** Число месяца. */
   day: number;
+  /** День недели: 0 — воскресенье, 1 — понедельник. */
+  weekday: number;
   /** Суббота или воскресенье (производственный календарь РБ — #445). */
   weekend: boolean;
 }
@@ -98,6 +100,7 @@ export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
       date,
       index,
       day: Number(date.slice(8, 10)),
+      weekday,
       weekend: weekday === 0 || weekday === 6,
     });
     const key = date.slice(0, 7);
