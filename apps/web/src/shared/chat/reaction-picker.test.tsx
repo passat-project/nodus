@@ -300,3 +300,36 @@ describe('ReactionPicker — личный порядок быстрого ряд
     expect(useReactionUsageStore.getState().byUser.me?.['❤️']?.score).toBe(1);
   });
 });
+
+describe('ReactionPicker — стрелка «Ещё реакции» (#1086)', () => {
+  afterEach(cleanup);
+
+  it('клик по стрелке раскрывает сетку, панель остаётся; повторное открытие — свёрнутой', async () => {
+    const { container } = setup();
+    const trigger = container.querySelector('[data-slot="reaction-picker-trigger"]')!;
+    fireEvent.mouseEnter(trigger);
+    const more = await vi.waitFor(() => {
+      const found = document.body.querySelector('button[aria-expanded]');
+      expect(found).not.toBeNull();
+      return found as Element;
+    });
+
+    fireEvent.pointerDown(more);
+    fireEvent.click(more);
+
+    expect(document.body.querySelector('[data-slot="reaction-pop"]')).not.toBeNull();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('[data-slot="reaction-pop"]')).toBeNull(),
+    );
+    fireEvent.mouseEnter(trigger);
+    const reopened = await vi.waitFor(() => {
+      const found = document.body.querySelector('button[aria-expanded]');
+      expect(found).not.toBeNull();
+      return found as Element;
+    });
+    expect(reopened.getAttribute('aria-expanded')).toBe('false');
+  });
+});

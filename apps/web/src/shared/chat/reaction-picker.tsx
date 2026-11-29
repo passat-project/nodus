@@ -111,7 +111,11 @@ export function ReactionPicker({
   }
 
   function openPanel() {
-    if (!open && !quickItems) setRanked(currentReactionRanking());
+    if (!open) {
+      // Открытие — всегда со свёрнутой сеткой (#1086).
+      setExpanded(false);
+      if (!quickItems) setRanked(currentReactionRanking());
+    }
     if (closeActivePanel && closeActivePanel !== closePanel) closeActivePanel();
     closeActivePanel = closePanel;
     cancelClose();
@@ -211,6 +215,13 @@ export function ReactionPicker({
         // (role=dialog); при закрытии фокус падал в body. Фокус отсюда
         // вообще не должен уходить в панель.
         onOpenAutoFocus={(event) => event.preventDefault()}
+        // #1086: панель ховерная — уход фокуса её не закрывает (Esc и клик
+        // снаружи закрывают как раньше); события панели не всплывают через
+        // портал к пузырю (его обработчики закрывали панель на клике по
+        // стрелке, а раскрытие сетки переживало закрытие).
+        onFocusOutside={(event) => event.preventDefault()}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
         onMouseEnter={cancelClose}
         onMouseLeave={scheduleClose}
         className="relative w-auto p-1"
