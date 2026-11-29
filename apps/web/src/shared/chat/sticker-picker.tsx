@@ -13,6 +13,7 @@ import {
 } from './sticker-api.js';
 import { PackCells, SectionTitle } from './sticker-pack-cells.js';
 import { LazyStickerGlyph } from './sticker-lazy-glyph.js';
+import { StickerPreviewOverlay, useStickerPreview } from './sticker-preview.js';
 import {
   pruneRecentStickers,
   pushRecentSticker,
@@ -49,6 +50,7 @@ export function StickerPanel({
   disabled?: boolean;
 }) {
   const packsQuery = useStickerPacks();
+  const preview = useStickerPreview();
   const [recent, setRecent] = useState<ResolvedRecentSticker[]>([]);
   // Активная вкладка — ВИЗУАЛЬНЫЙ синхрон прокрутки (не фильтр списка).
   const [activeId, setActiveId] = useState<string>(RECENT_TAB);
@@ -242,6 +244,11 @@ export function StickerPanel({
                       type="button"
                       aria-label={entry.pack.title}
                       title={entry.pack.title}
+                      {...preview.bind({
+                        url: entry.sticker.url,
+                        mime: entry.sticker.mime,
+                        emojis: entry.sticker.emojis,
+                      })}
                       onClick={() => pickRecentSticker(entry)}
                       className="flex cursor-pointer items-center justify-center rounded-lg p-1 transition-colors hover:bg-accent"
                     >
@@ -275,13 +282,19 @@ export function StickerPanel({
                     {ui.chat.stickerPackEmpty}
                   </div>
                 ) : (
-                  <PackCells pack={pack} disabled={disabled} onPick={pickPackSticker} />
+                  <PackCells
+                    pack={pack}
+                    disabled={disabled}
+                    onPick={pickPackSticker}
+                    preview={preview.bind}
+                  />
                 )}
               </section>
             ))}
           </>
         )}
       </div>
+      <StickerPreviewOverlay sticker={preview.sticker} />
     </div>
   );
 }
