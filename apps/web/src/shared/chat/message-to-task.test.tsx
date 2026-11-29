@@ -61,9 +61,10 @@ describe('useMessageToTask (#863): «Создать задачу» — всег�
     expect(prefill.sourceMessageId).toBe(MESSAGE_ID);
     expect(prefill.contextLabel).toBe(ui.taskCreate.contextFromMessage);
     expect(prefill.description).toBe(
-      `${ui.chat.toTaskDescriptionHeader}\n\n` +
-        `> Проверить узел\n> подробности ниже\n\n` +
-        `${ui.chat.toTaskSourceLink} ${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
+      `${ui.chat.toTaskDescriptionHeader}\n\n> Проверить узел\n> подробности ниже`,
+    );
+    expect(prefill.sourceMessageUrl).toBe(
+      `${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
     );
   });
 
@@ -71,9 +72,9 @@ describe('useMessageToTask (#863): «Создать задачу» — всег�
     const prefill = await open('');
 
     expect(prefill.title).toBe(ui.chat.toTaskUntitled);
-    expect(prefill.description).toBe(
-      `${ui.chat.toTaskDescriptionHeader}\n\n` +
-        `${ui.chat.toTaskSourceLink} ${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
+    expect(prefill.description).toBe(ui.chat.toTaskDescriptionHeader);
+    expect(prefill.sourceMessageUrl).toBe(
+      `${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
     );
   });
 
@@ -84,7 +85,7 @@ describe('useMessageToTask (#863): «Создать задачу» — всег�
     });
 
     expect(prefill.projectId).toBe(PROJECT_ID);
-    expect(prefill.description).toContain(
+    expect(prefill.sourceMessageUrl).toContain(
       `${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
     );
   });

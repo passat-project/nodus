@@ -1,41 +1,26 @@
 import { ui } from '@nodus/contracts';
 
-import { chatMessageUrl } from './messenger-nav.js';
-
 /** Лимит описания задачи — тот же, что в схеме создания (`CreateTaskBody`). */
 const DESCRIPTION_LIMIT = 5000;
 
-export interface MessageTaskSource {
-  id: string;
-  conversationId: string;
-  threadRootId: string | null;
-}
-
 /**
  * Описание задачи, созданной из сообщения чата (#863): шапка «Задача создана
- * на основе сообщения», цитата текста и кликабельная ссылка на само сообщение
- * (открывает беседу, тред и подсвечивает сообщение — deep-link `?message=`).
- * Длинный текст обрезается так, чтобы шапка и ссылка остались целиком:
- * описание уходит в `CreateTaskBody.description` (лимит 5000).
+ * на основе сообщения» и цитата текста. Ссылка-связка в поле НЕ кладётся —
+ * длинный URL занимал бы весь textarea; она добавляется при отправке
+ * (`buildCreateBody`) и живёт в карточке задачи, а в окне показывается
+ * компактной строкой «Открыть сообщение в чате». Цитата обрезается с запасом
+ * под эту ссылку, чтобы итоговое описание уложилось в 5000.
  */
-export function messageTaskDescription(
-  message: MessageTaskSource,
-  text: string,
-  conversationType: string | null | undefined,
-): string {
-  const url = `${window.location.origin}${chatMessageUrl(message.conversationId, message.id, {
-    type: conversationType,
-    threadRootId: message.threadRootId,
-  })}`;
+export function messageTaskDescription(text: string, sourceMessageUrl: string): string {
   const header = `${ui.chat.toTaskDescriptionHeader}\n\n`;
-  const link = `\n\n${ui.chat.toTaskSourceLink} ${url}`;
+  const link = `\n\n${ui.chat.toTaskSourceLink} ${sourceMessageUrl}`;
   const quote = quoteText(text);
-  if (!quote) return `${header.trimEnd()}${link}`;
+  if (!quote) return header.trimEnd();
   const available = DESCRIPTION_LIMIT - header.length - link.length;
-  if (available <= 0) return `${header.trimEnd()}${link}`;
+  if (available <= 0) return header.trimEnd();
   const clipped =
     quote.length > available ? `${quote.slice(0, Math.max(0, available - 1)).trimEnd()}…` : quote;
-  return `${header}${clipped}${link}`;
+  return `${header}${clipped}`;
 }
 
 /** Цитата как в ответе чата: каждая строка — с «>». */

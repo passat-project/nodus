@@ -1,17 +1,44 @@
 /* global window */
 import { chromium } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
+import users from './e2e-users.json' with { type: 'json' };
 
 /**
- * Кадры #863: «Создать задачу» из сообщения — пункт меню и окно создания с
- * заполненным описанием (шапка + цитата + ссылка). Контур — dev :5173 (моки
- * chat/tasks из .env); non-mock :4173 занят чужим процессом, поэтому UI-срез
- * снят на моковом контуре владельца. Обе темы.
+ * Кадры #863 на полноценной песочнице :4173 (non-mock, night-БД): «Создать
+ * задачу» из сообщения — меню, окно с чистой цитатой и компактной ссылкой
+ * «Открыть сообщение в чате», создание, переход по ссылке. Обе темы.
+ *   NODUS_BASE_URL=http://127.0.0.1:4173 node tests/e2e/863-shots.mjs
  */
-const base = 'http://localhost:5173';
+const base = (process.env.NODUS_BASE_URL ?? 'http://127.0.0.1:4173').replace(/\/$/, '');
 const out = process.argv[2] ?? 'docs/pr-assets/863';
-const MESSAGE_ID = 'b0000000-0000-4000-8000-000000000004';
+const USER = users.nightA;
 mkdirSync(out, { recursive: true });
+
+// Беседа и живое сообщение — из night-БД через REST (без UI-поиска по списку).
+const login = await fetch(`${base}/api/v1/auth/login`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ email: USER.email, password: USER.password }),
+}).then((r) => r.json());
+const auth = { authorization: `Bearer ${login.accessToken}` };
+const list = await fetch(`${base}/api/v1/chat/conversations?limit=30`, { headers: auth }).then(
+  (r) => r.json(),
+);
+let conversation;
+let message;
+for (const item of list.items) {
+  const page = await fetch(`${base}/api/v1/chat/conversations/${item.id}/messages?limit=30`, {
+    headers: auth,
+  }).then((r) => r.json());
+  const found = page.items.find((m) => m.text?.trim() && !m.deletedAt);
+  if (found) {
+    conversation = item;
+    message = found;
+    break;
+  }
+}
+if (!conversation || !message) throw new Error('в night-БД нет беседы с текстовым сообщением');
+console.log(`conversation ${conversation.id} (${conversation.type}), message ${message.id}`);
 
 const browser = await chromium.launch();
 try {
@@ -25,17 +52,13 @@ try {
     }, theme);
     const page = await ctx.newPage();
     await page.route('**/version.json', (route) => route.fulfill({ json: { version: '0.0.0' } }));
-
-    await page.goto(`${base}/`);
-    if (page.url().includes('/login')) {
-      await page.getByLabel('Рабочая почта').fill('demo@passatproekt.by');
-      await page.getByLabel('Пароль').fill('demo');
-      await page.getByRole('button', { name: 'Войти' }).click();
-      await page.waitForURL(/\/$/);
-    }
-    await page.goto(`${base}/chat`);
-    await page.getByText('BIM-команда', { exact: true }).first().click();
-    const row = page.locator('[data-message-key="demo-4"]');
+    await page.goto(`${base}/login`);
+    await page.getByLabel('Рабочая почта').fill(USER.email);
+    await page.getByLabel('Пароль').fill(USER.password);
+    await page.getByRole('button', { name: 'Войти' }).click();
+    await page.waitForURL(/\/home/, { timeout: 30_000 });
+    await page.goto(`${base}/chat/${conversation.id}`);
+    const row = page.locator(`[data-message-key="${message.clientMessageId}"]`);
     await row.waitFor({ timeout: 20_000 });
     await row.click({ button: 'right' });
     const item = page.getByRole('menuitem', { name: 'Создать задачу' });
@@ -47,27 +70,24 @@ try {
     await dialog.waitFor({ timeout: 10_000 });
     const description = dialog.locator('textarea').first();
     await description.waitFor({ timeout: 10_000 });
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: `${out}/window-${theme}.png` });
-
-    // Окно открыто — задачи ещё нет: мгновенного создания не случилось.
+    const sourceLink = dialog.getByRole('link', { name: 'Открыть сообщение в чате' });
+    await sourceLink.waitFor({ timeout: 10_000 });
     const createdToast = page.locator('[data-sonner-toast]', { hasText: 'Задача создана' });
     await page.waitForTimeout(400);
     if ((await createdToast.count()) > 0) {
       throw new Error(`[${theme}] задача создана ДО нажатия «Создать»`);
     }
+    await page.screenshot({ path: `${out}/window-${theme}.png` });
+
     const value = await description.inputValue();
     console.log(`[${theme}] description:\n${value}`);
     if (!value.includes('Задача создана на основе сообщения:')) {
       throw new Error(`[${theme}] нет шапки описания`);
     }
-    if (!value.includes('> Кто тестировал SmartCon на 2026-м Revit? Есть нюансы с API.')) {
-      throw new Error(`[${theme}] нет цитаты сообщения`);
-    }
-    const url = value.match(/https?:\/\/\S+/)?.[0];
-    if (!url || !url.includes(MESSAGE_ID)) {
-      throw new Error(`[${theme}] нет ссылки на сообщение`);
-    }
+    if (/https?:\/\//.test(value)) throw new Error(`[${theme}] в поле описания остался URL`);
+
+    const url = await sourceLink.getAttribute('href');
+    if (!url || !url.includes(message.id)) throw new Error(`[${theme}] нет ссылки на сообщение`);
     console.log(`[${theme}] link: ${url}`);
 
     const createdResponse = page.waitForResponse(
@@ -82,12 +102,10 @@ try {
     await dialog.waitFor({ state: 'hidden', timeout: 10_000 });
     await page.screenshot({ path: `${out}/created-${theme}.png` });
 
-    // Ссылка-связка: открыть в том же контексте и убедиться, что лента
-    // докрутилась к сообщению и подсветила его.
     const jump = await ctx.newPage();
     await jump.route('**/version.json', (route) => route.fulfill({ json: { version: '0.0.0' } }));
     await jump.goto(url);
-    const target = jump.locator('[data-message-key="demo-4"]');
+    const target = jump.locator(`[data-message-id="${message.id}"]`).first();
     await target.waitFor({ timeout: 20_000 });
     await jump.waitForTimeout(600);
     await jump.screenshot({ path: `${out}/jump-${theme}.png` });

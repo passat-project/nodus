@@ -34,6 +34,7 @@ import { TaskCreateFormBody } from './task-create-form-body.js';
 import { FormSkeleton } from './task-create-skeleton.js';
 import { TaskCreateFailure } from './task-create-secret-members.js';
 import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
+import { TaskCreateSourceLink } from './task-create-source-link.js';
 import { TaskCreateStructure, useTaskCreateStructure } from './task-create-structure.js';
 import { taskCreateSubmit } from './task-create-submit.js';
 import { useCreationFormulaPrefill } from './use-creation-formula-prefill.js';
@@ -245,9 +246,10 @@ export function TaskCreateWindow({
               </DialogClose>
             </div>
 
-            {prefill?.contextLabel ? (
-              <p className="text-xs text-muted-foreground">{prefill.contextLabel}</p>
-            ) : null}
+            <TaskCreateSourceLink
+              contextLabel={prefill?.contextLabel}
+              url={prefill?.sourceMessageUrl}
+            />
 
             <div className="flex min-w-0 flex-col gap-1.5">
               <NodeLabel label={ui.taskCreate.typeLabel} />

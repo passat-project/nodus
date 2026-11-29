@@ -19,6 +19,7 @@ import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { messageTaskDescription } from './message-task-description.js';
+import { chatMessageUrl } from './messenger-nav.js';
 
 /** Мутации беседы вне отправки: состояние беседы, «Следить» за тредом,
  *  сообщение → задача / результат задачи (#252). */
@@ -96,10 +97,16 @@ export function useMessageToTask() {
     const firstLine = text.split('\n')[0]?.trim() ?? '';
     const conversation = cachedConversation(queryClient, message.conversationId);
     const projectId = await projectIdOfConversation(queryClient, conversation);
+    const sourceMessageUrl = `${window.location.origin}${chatMessageUrl(
+      message.conversationId,
+      message.id,
+      { type: conversation?.type, threadRootId: message.threadRootId },
+    )}`;
     openTaskCreate({
       title: (firstLine || ui.chat.toTaskUntitled).slice(0, 200),
-      description: messageTaskDescription(message, text, conversation?.type),
+      description: messageTaskDescription(text, sourceMessageUrl),
       sourceMessageId: message.id,
+      sourceMessageUrl,
       contextLabel: ui.taskCreate.contextFromMessage,
       ...(projectId ? { projectId } : {}),
     });
