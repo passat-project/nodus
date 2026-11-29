@@ -14,7 +14,6 @@ import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/seg
 import { withType, type AbsenceFormState } from '../lib/absence-form.js';
 import {
   DateField,
-  TimeField,
   EmployeeField,
   StaticField,
   SubstituteField,
@@ -53,6 +52,8 @@ export function absenceFormItems({
   onPickEmployee: (userId: string) => void;
 }): FormGridItem[] {
   const meta = ABSENCE_TYPES[form.type];
+  /** Один день — можно задать время внутри пикера даты. */
+  const singleDay = form.startDate === form.endDate && !form.openEnd;
   const patch = (next: Partial<AbsenceFormState>) => setForm((prev) => ({ ...prev, ...next }));
   const items: FormGridItem[] = [
     {
@@ -90,6 +91,8 @@ export function absenceFormItems({
           <DateField
             value={form.startDate}
             label={ui.absences.fieldFrom}
+            time={singleDay ? form.startTime : undefined}
+            onTimeChange={(startTime) => patch({ startTime })}
             onChange={(startDate) =>
               // Начало ушло за конец — конец следует за ним (однодневный период).
               setForm((prev) => ({
@@ -124,6 +127,8 @@ export function absenceFormItems({
             <DateField
               value={form.endDate}
               label={ui.absences.fieldTo}
+              time={singleDay ? form.endTime : undefined}
+              onTimeChange={(endTime) => patch({ endTime })}
               onChange={(endDate) => patch({ endDate })}
             />
           )}
@@ -131,22 +136,6 @@ export function absenceFormItems({
       ),
     },
   ];
-  // Время — только для отсутствия в один день: «сегодня с 15:00 до 17:00».
-  if (form.startDate === form.endDate && !form.openEnd) {
-    items.push({
-      id: 'time',
-      width: 'full',
-      node: (
-        <FormFieldShell label={ui.absences.fieldTime}>
-          <TimeField
-            startTime={form.startTime}
-            endTime={form.endTime}
-            onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
-          />
-        </FormFieldShell>
-      ),
-    });
-  }
   if (meta.openEnded) {
     items.push({
       id: 'open-end',
