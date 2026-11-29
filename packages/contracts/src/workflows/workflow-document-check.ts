@@ -10,6 +10,7 @@ import { checkExtraRules } from './workflow-document-extra-checks.js';
 import { checkPressRules } from './workflow-document-press-check.js';
 import { checkConditionRules } from './workflow-document-condition-check.js';
 import { checkFormulaSlots } from './workflow-document-formula-check.js';
+import { checkRuleProblems } from './workflow-document-rules-check.js';
 import { checkStepProblems, type WorkflowStepFacts } from './workflow-document-steps-check.js';
 import { windowFieldKeys } from './transition-form.schemas.js';
 import { checkWindowLayoutAndLocks } from './workflow-document-window-check.js';
@@ -88,14 +89,14 @@ export interface WorkflowCheckOptions {
 
 function error(
   code: WorkflowProblem['code'],
-  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId'> = {},
+  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId' | 'ruleId'> = {},
 ): WorkflowProblem {
   return { code, severity: 'error', ...refs };
 }
 
 function warning(
   code: WorkflowProblem['code'],
-  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId'> = {},
+  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId' | 'ruleId'> = {},
 ): WorkflowProblem {
   return { code, severity: 'warning', ...refs };
 }
@@ -245,6 +246,10 @@ export function checkWorkflowDocument(
   // --- Шаги кнопок (#634) --------------------------------------------------
 
   problems.push(...checkStepProblems(doc, opts));
+
+  // --- Правила процесса (#448): события, условия, пересечения ---------------
+
+  problems.push(...checkRuleProblems(doc, opts));
 
   // --- Конструктор окна: оформление и замки (#496, Р8) --------------------
 

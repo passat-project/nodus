@@ -75,6 +75,9 @@ export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   // Шаг «Уведомить» (#634): системное сообщение по записи — обычный
   // приоритет, как поручение по ней; срочность настраивает не шаг.
   step_notice: 'medium',
+  // Автоотключение правила (#448): настройка перестала работать — владельцу
+  // нужно действие (журнал → исправить → включить), поэтому high.
+  rule_disabled: 'high',
 };
 
 /** Приоритет kind при пересечении правил (urgent > mention > thread > direct > channel). */

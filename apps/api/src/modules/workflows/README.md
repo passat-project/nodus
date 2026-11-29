@@ -186,6 +186,68 @@
 (`step_transition_unknown`; факты `stepTransitionFacts` собирает
 `editor/publish-checks.ts`).
 
+## Правила (#448)
+
+Правило — «событие → условия → шаги» без нажатия (ADR-0037 п.7). Живёт в
+документе маршрута типа (`WorkflowDraftDocument.rules`), публикуется вместе с
+ним и хранится в `workflows.rules` (jsonb, часть версии — как форма создания):
+одна история версий, одна проверка публикации, одно окно настроек. Документ
+без раздела `rules` («старый» клиент, скрипт по API) опубликованные правила НЕ
+трогает; чтение документа (`document-of.ts`) отдаёт разобранный общей схемой
+раздел (пустой — явное «правил нет»).
+
+- **События** (`workflowRuleEventSchema`): `record_created`, `stage_reached
+{stageId}`, `result_issued` (достигнут статус с отметкой «результат выдан»),
+  `field_changed {field}`. `field_changed` читается из правки записи
+  (`task.updated.fields` / `letter_updated.changes`): окно перехода и действие
+  меняют поля, но в их событиях (`stage_changed`, `action_pressed`) списка
+  изменённых полей нет — такие изменения правило «поле изменилось» не видит.
+  Проектные события (`node_created`, `node_field_changed`,
+  `project_status_changed`) в контракте есть, но источников у маршрута
+  задачи/письма нет — публикация их отвергает
+  (`rule_event_not_in_category`).
+- **Запуск**: обработчики outbox `task.created` / `task.stage_changed` /
+  `task.updated` и письма (`correspondence.letter_received` /
+  `letter_stage_changed` / `letter_updated`) — `rules/workflow-rule-events.handler.ts`.
+  Тип записи и её стадия читаются портом общей выборки (`self`), маршрут типа —
+  `ProcessTypesRepository.workflowIdOf`; чужих таблиц модуль не читает (I3).
+  Задание BullMQ `workflow-rules` ставится на каждое подошедшее правило,
+  `jobId = <ruleId>__<recordId>__<eventId>` (двоеточия запрещены BullMQ, урок
+  #150): повтор события не даёт второго запуска. Пачки — `addBulk` по
+  `RULE_LIMITS.batch` (100).
+- **Исполнение** (`rules/workflow-rules.worker.ts`): своя транзакция на запуск —
+  дедуп по `(rule_id, record_id, event_id)` → правило включено (документ и
+  `disabled_at`) → изменение не от автоматики (`payload.via` при
+  `onAutomation: false` → пропуск) → условия по порядку общей выборкой #635
+  (`ConditionEvaluator.runtime`, актор — владелец правила, нет владельца —
+  системный) → шаги тем же `StepRunner`, что у кнопок (`owner {kind:'rule'}`,
+  отметка источника `payload.via.kind === 'rule'`, перевод записей — через
+  `WORKFLOW_ENGINE.execute` с `automation`). Ошибка шага откатывает транзакцию
+  шагов; журнал `failed` пишется ОТДЕЛЬНОЙ транзакцией, счётчик серии +1.
+- **Журнал** — `workflow_rule_runs` (уникальный ключ запуска): `done` с
+  отчётом шагов, `skipped` с причиной (`condition {index}`, `automation`,
+  `disabled`), `failed` (`step {details}` отказа `WORKFLOW_STEP_FAILED` или
+  `error {message}`). Имена записей гидрируются при чтении портами ссылок
+  задач/писем и отдаются только видимым смотрящему (иначе `null`).
+- **Автоотключение** — `workflow_rule_states` (`failures`, `disabled_at`):
+  `RULE_LIMITS.failuresToDisable` (5) сбоев подряд → правило выключено,
+  событие `workflow.rule_disabled` → уведомление владельцу
+  (`notifications/events/workflow-rule-disabled.handler.ts`,
+  `kind = rule_disabled`, источник — маршрут). Успех и ручное включение
+  сбрасывают серию.
+- **API** (`rules/workflow-rules.controller.ts`, право `workflow.manage`):
+  `GET /workflows/:workflowId/rules/:ruleId/runs?limit=50`,
+  `GET /workflows/:workflowId/rules/states`,
+  `POST /workflows/:workflowId/rules/:ruleId/enable` (сброс сбоев и
+  автоотключения; правило обязано быть в опубликованном документе).
+- **Публикация** (`workflow-document-rules-check.ts`): пустые шаги, событие вне
+  категории, статус события не из документа, удалённый атрибут события,
+  формула-условие вне грамматики — ошибки; два включённых правила на одно
+  событие с одинаковыми условиями — предупреждение (`rule_overlap`). Шаги
+  правила проверяются грамматикой действия (без `route_if` и «Присвоить
+  номер»), путь шага — с номером правила («1.2»). Факты шагов (кнопка цели,
+  шаблон задачи) собираются по всем владельцам, включая правила.
+
 ## Общая выборка — один вход вычисления (#635)
 
 «Какие записи → условие → сколько» описывается ОДНИМ способом

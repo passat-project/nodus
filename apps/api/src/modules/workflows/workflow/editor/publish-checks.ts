@@ -249,10 +249,20 @@ function buttonTypeIdsOf(document: WorkflowDocument): string[] {
       }
     }
   };
-  for (const owner of [...document.transitions, ...(document.actions ?? [])]) {
-    collect(owner.rules.steps);
+  for (const steps of stepListsOf(document)) {
+    collect(steps);
   }
   return [...ids];
+}
+
+/** Шаги всех владельцев документа: кнопки-переходы, действия (#633) и
+ *  правила (#448) — факты шагов собираются по всем. */
+function stepListsOf(document: WorkflowDocument): readonly (readonly WorkflowStep[])[] {
+  return [
+    ...document.transitions.map((transition) => transition.rules.steps),
+    ...(document.actions ?? []).map((action) => action.rules.steps),
+    ...(document.rules ?? []).map((rule) => rule.steps),
+  ];
 }
 
 /**
@@ -290,8 +300,8 @@ function templateIdsOf(document: WorkflowDocument): string[] {
       }
     }
   };
-  for (const owner of [...document.transitions, ...(document.actions ?? [])]) {
-    collect(owner.rules.steps);
+  for (const steps of stepListsOf(document)) {
+    collect(steps);
   }
   return [...ids];
 }

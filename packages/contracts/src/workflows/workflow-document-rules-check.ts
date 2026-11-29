@@ -1,0 +1,139 @@
+import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
+import type { CustomFieldDefinition } from '../custom-fields/custom-field.schemas.js';
+import type { FormulaHostKind } from '../custom-fields/formula.js';
+import { checkFormulaShape } from '../custom-fields/formula-validation.js';
+import { ui } from '../i18n/ru.js';
+import { checkQuery } from './workflow-document-condition-check.js';
+import type { WorkflowCheckOptions } from './workflow-document-check.js';
+import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
+import {
+  RECORD_RULE_EVENTS,
+  type WorkflowRule,
+  type WorkflowRuleEvent,
+} from './workflow-rules.schemas.js';
+
+/**
+ * Проверки правил процесса (#448) — часть общей проверки
+ * `checkWorkflowDocument` (одна грамматика редактора и сервера): пустые шаги,
+ * событие вне категории маршрута, статус события не из документа, удалённый
+ * атрибут события, формула-условие вне грамматики. Два включённых правила на
+ * одно событие с одинаковыми условиями — предупреждение: сработают оба, это
+ * законно, но настройщик должен видеть пересечение.
+ *
+ * Шаги правил проверяются общей грамматикой шагов (`checkStepProblems`):
+ * у правила нет «до смены статуса», поэтому шаги правила — как шаги действия.
+ * Условия правила — общая выборка #635 и формула (тот же язык, что у шага).
+ */
+export function checkRuleProblems(
+  doc: WorkflowDraftDocument,
+  opts: WorkflowCheckOptions,
+): WorkflowProblem[] {
+  const rules = doc.rules ?? [];
+  if (rules.length === 0 || !opts.category) return [];
+  const problems: WorkflowProblem[] = [];
+  const definitionsById = new Map(
+    (opts.definitions ?? []).map((definition) => [definition.id, definition]),
+  );
+  const stageIds = new Set(doc.stages.map((stage) => stage.id as string));
+  const host: FormulaHostKind = opts.category === 'letter' ? 'letter' : 'task';
+
+  for (const rule of rules) {
+    const refs = { ruleId: rule.id };
+    if (rule.steps.length === 0) {
+      problems.push({ code: 'rule_steps_empty', severity: 'error', ...refs });
+    }
+    checkRuleEvent(rule, { stageIds, definitionsById, opts, problems });
+    for (const condition of rule.conditions) {
+      if (condition.kind === 'records') {
+        checkQuery(condition.query, refs, opts, definitionsById, problems);
+        continue;
+      }
+      const issue = checkFormulaShape(condition.formula, host)[0];
+      if (issue) {
+        problems.push({
+          code: 'formula_invalid',
+          severity: 'error',
+          ...refs,
+          detail: `${ruleLabel(rule)}: ${ui.formulas.shapeIssues[issue.code]}`,
+        });
+      }
+    }
+  }
+
+  // Пересечение правил: событие совпадает (вид и параметры) и условия
+  // совместимы — оба без условий или одинаковые. Предупреждение, не ошибка.
+  const enabled = rules.filter((rule) => rule.enabled !== false);
+  for (let i = 0; i < enabled.length; i += 1) {
+    for (let j = i + 1; j < enabled.length; j += 1) {
+      const first = enabled[i]!;
+      const second = enabled[j]!;
+      if (sameEvent(first.event, second.event) && sameConditions(first, second)) {
+        problems.push({ code: 'rule_overlap', severity: 'warning', ruleId: second.id });
+      }
+    }
+  }
+  return problems;
+}
+
+/** Факты события правила: категория, статусы документа, атрибуты. */
+interface RuleEventContext {
+  stageIds: ReadonlySet<string>;
+  definitionsById: ReadonlyMap<string, Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>>;
+  opts: WorkflowCheckOptions;
+  problems: WorkflowProblem[];
+}
+
+function checkRuleEvent(rule: WorkflowRule, ctx: RuleEventContext): void {
+  const event = rule.event;
+  const refs = { ruleId: rule.id };
+  // Проектные события (#38/#856) в маршруте задачи/письма исполнить нечем —
+  // источников у них нет: настройка, которую движок принял бы, но не
+  // исполнил, — ошибка публикации (unified-model §7).
+  if (!(RECORD_RULE_EVENTS as readonly string[]).includes(event.kind)) {
+    ctx.problems.push({ code: 'rule_event_not_in_category', severity: 'error', ...refs });
+    return;
+  }
+  if (event.kind === 'stage_reached' && !ctx.stageIds.has(event.stageId)) {
+    ctx.problems.push({ code: 'rule_stage_unknown', severity: 'error', ...refs });
+  }
+  if (event.kind === 'field_changed' && !fieldKnown(event.field, ctx)) {
+    ctx.problems.push({ code: 'rule_field_unknown', severity: 'error', ...refs });
+  }
+}
+
+/** Атрибут события существует: без фактов реестра проверка толерантна
+ *  (старые вызовы и редактор до загрузки справочника). */
+function fieldKnown(field: string, ctx: RuleEventContext): boolean {
+  const id = customFieldIdOfKey(field);
+  if (id === null) return false;
+  if (ctx.opts.customFields) return ctx.opts.customFields.active.has(id);
+  return ctx.definitionsById.size === 0 || ctx.definitionsById.has(id);
+}
+
+/** Событие совпадает целиком: вид и параметры (ключи схемы фиксированы). */
+function sameEvent(first: WorkflowRuleEvent, second: WorkflowRuleEvent): boolean {
+  return eventKey(first) === eventKey(second);
+}
+
+function eventKey(event: WorkflowRuleEvent): string {
+  return [
+    event.kind,
+    'stageId' in event ? event.stageId : '',
+    'field' in event ? event.field : '',
+    'kindId' in event ? event.kindId : '',
+    'statusId' in event ? event.statusId : '',
+  ].join('\u0000');
+}
+
+/** Условия совместимы: оба правила без условий или условия одинаковы. */
+function sameConditions(first: WorkflowRule, second: WorkflowRule): boolean {
+  if (first.conditions.length === 0 && second.conditions.length === 0) return true;
+  if (first.conditions.length !== second.conditions.length) return false;
+  return JSON.stringify(first.conditions) === JSON.stringify(second.conditions);
+}
+
+/** Подпись правила в детали проблемы: имя (пустое — id черновика). */
+function ruleLabel(rule: WorkflowRule): string {
+  const name = rule.name.trim();
+  return name.length > 0 ? name : rule.id;
+}

@@ -103,7 +103,7 @@ export function checkWorkflowFormulas(
   const check = (
     ast: FormulaNode,
     target: SlotTarget,
-    refs: Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'creationField'>,
+    refs: Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'creationField' | 'ruleId'>,
   ): void => {
     const validation = validateFormula(ast, {
       hostKind,
@@ -192,6 +192,18 @@ export function checkWorkflowFormulas(
         validator.formula,
         { label: validator.title, type: 'bool', typeDefault: false },
         { actionId: a.id },
+      );
+    }
+  }
+  // Правила процесса (#448): формула-условие тоже обязана давать истину/ложь —
+  // её считает тот же вычислитель условий, что у шага и кнопки.
+  for (const rule of doc.rules ?? []) {
+    for (const condition of rule.conditions) {
+      if (condition.kind !== 'formula') continue;
+      check(
+        condition.formula,
+        { label: rule.name, type: 'bool', typeDefault: false },
+        { ruleId: rule.id },
       );
     }
   }

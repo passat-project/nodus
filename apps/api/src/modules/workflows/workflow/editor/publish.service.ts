@@ -121,10 +121,16 @@ export class WorkflowEditorService {
       version: workflow.version,
       publishedAt: workflow.publishedAt?.toISOString() ?? null,
       publishedBy: refs[0] ?? null,
-      document: documentOf(row, workflow.layout, workflow.creation, {
-        maskPresets: reader,
-        maskOverride: reader,
-      }),
+      document: documentOf(
+        row,
+        workflow.layout,
+        workflow.creation,
+        {
+          maskPresets: reader,
+          maskOverride: reader,
+        },
+        workflow.rules,
+      ),
       stageEntityCounts,
     };
   }
@@ -226,6 +232,11 @@ export class WorkflowEditorService {
         // Форма создания — часть документа: публикуется тем же шагом, что
         // стадии и кнопки (ADR-0024 п.5). null — форма по умолчанию.
         creation: (body.document.creation ?? null) as Prisma.InputJsonValue | null,
+        // Правила процесса (#448) — тоже часть документа: без раздела
+        // («старый» клиент, скрипт по API) опубликованные правила не трогаем.
+        ...(body.document.rules === undefined
+          ? {}
+          : { rules: body.document.rules as Prisma.InputJsonValue }),
       });
       const moves = plan.moves.map((m) => ({
         fromStageId: m.fromStageId,

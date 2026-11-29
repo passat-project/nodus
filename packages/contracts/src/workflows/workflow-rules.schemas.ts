@@ -49,7 +49,8 @@ export const RECORD_RULE_EVENTS = [
 ] as const satisfies readonly WorkflowRuleEventKind[];
 
 export const workflowRuleSchema = z.object({
-  id: z.string().min(1).max(64),
+  /** uuid: попадает в `payload.via.ruleId` событий, сделанных правилом. */
+  id: z.uuid(),
   name: z.string().trim().max(80),
   enabled: z.boolean().default(true),
   /** Владелец: отвечает за правило, получает уведомление об автоотключении;
@@ -110,3 +111,15 @@ export const workflowRuleStateSchema = z.object({
   disabledAt: z.iso.datetime().nullable(),
 });
 export type WorkflowRuleState = z.infer<typeof workflowRuleStateSchema>;
+
+/** `GET /workflows/:id/rules/:ruleId/runs?limit=50` — последние запуски. */
+export const workflowRuleRunsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+export type WorkflowRuleRunsQuery = z.infer<typeof workflowRuleRunsQuerySchema>;
+
+/** Ответы журнала и состояний правил (#448). */
+export const workflowRuleRunsSchema = z.array(workflowRuleRunSchema);
+export type WorkflowRuleRuns = z.infer<typeof workflowRuleRunsSchema>;
+export const workflowRuleStatesSchema = z.array(workflowRuleStateSchema);
+export type WorkflowRuleStates = z.infer<typeof workflowRuleStatesSchema>;

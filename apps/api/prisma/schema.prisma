@@ -1152,6 +1152,11 @@ model Workflow {
   /// Форма создания — окно узла «Создание» (#432): слоты и чипы. null —
   /// форма по умолчанию (нынешняя экспресс-форма). Публикуется версией.
   creation        Json?
+  /// Правила процесса (#448): опубликованный раздел документа `rules` —
+  /// «событие → условия → шаги» (схема `workflowRuleSchema`). Часть версии
+  /// маршрута, как форма создания: публикуется одним шагом, читается
+  /// обработчиками событий и журналом запусков.
+  rules           Json      @default("[]")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -1159,9 +1164,54 @@ model Workflow {
   transitions   WorkflowTransition[]
   actions       WorkflowAction[]
   schemeEntries WorkflowSchemeEntry[]
+  ruleRuns      WorkflowRuleRun[]
+  ruleStates    WorkflowRuleState[]
 
   @@index([kind, ownerId])
   @@map("workflows")
+}
+
+/// Запуск правила (#448): журнал отвечает «почему не сработало». Один запуск
+/// на ключ (rule_id, record_id, event_id) — повтор события (at-least-once
+/// outbox) и повтор задания очереди не дают второго запуска.
+model WorkflowRuleRun {
+  id         String   @id @default(uuid()) @db.Uuid
+  workflowId String   @map("workflow_id") @db.Uuid
+  /// id правила из документа маршрута (строка, не uuid: редактор выдаёт
+  /// устойчивый ключ правила).
+  ruleId     String   @map("rule_id")
+  /// task | letter (проектные записи — #38/#856).
+  recordKind String   @map("record_kind")
+  recordId   String   @map("record_id") @db.Uuid
+  /// Событие-источник запуска: id строки `events`.
+  eventId    String   @map("event_id") @db.Uuid
+  /// done | skipped | failed (workflowRuleRunStatusSchema).
+  status     String
+  /// Почему не сработало или упало (workflowRuleRunReasonSchema) — null у done.
+  reason     Json?
+  /// Что сделали шаги: номер шага и затронутые записи (StepReportEntry[]).
+  report     Json     @default("[]")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, recordId, eventId])
+  @@index([workflowId, ruleId, createdAt(sort: Desc)])
+  @@map("workflow_rule_runs")
+}
+
+/// Состояние правила вне документа (#448): сбои подряд и автоотключение после
+/// `RULE_LIMITS.failuresToDisable`. Включение сбрасывает счётчик.
+model WorkflowRuleState {
+  workflowId String    @map("workflow_id") @db.Uuid
+  ruleId     String    @map("rule_id")
+  failures   Int       @default(0)
+  disabledAt DateTime? @map("disabled_at") @db.Timestamptz()
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([workflowId, ruleId])
+  @@map("workflow_rule_states")
 }
 
 /// Стадия маршрута = колонка канбана. Удаление = архивация (I15): задачи и

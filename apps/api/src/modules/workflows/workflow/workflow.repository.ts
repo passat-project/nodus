@@ -114,6 +114,7 @@ export class WorkflowRepository {
     publishedById: string | null;
     layout: unknown;
     creation: unknown;
+    rules: unknown;
   } | null> {
     return (tx ?? this.prisma).workflow.findUnique({
       where: { id: workflowId },
@@ -124,6 +125,7 @@ export class WorkflowRepository {
         publishedById: true,
         layout: true,
         creation: true,
+        rules: true,
       },
     });
   }

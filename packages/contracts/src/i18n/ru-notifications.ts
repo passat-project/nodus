@@ -72,6 +72,7 @@ export const notificationsStrings = {
     'mail.sync_failed': 'Почта не принимается',
     'letter.send_failed': 'Исходящее не отправлено',
     step_notice: 'Уведомление по записи',
+    rule_disabled: 'Правило отключено',
   } satisfies Record<NotificationKind, string>,
   /** Колокольчик-поповер (быстрые последние 5–7; массового прочтения нет —
    *   важное гасится осознанно: входом в источник / «Ознакомлен», фидбек 01.10). */

@@ -1,0 +1,205 @@
+import { Injectable, Logger } from '@nestjs/common';
+import {
+  workflowRuleSchema,
+  type WorkflowRule,
+  type WorkflowRuleRunReason,
+  type WorkflowRuleRunStatus,
+} from '@nodus/contracts';
+
+import { Prisma } from '../../../generated/prisma/client.js';
+import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
+/** Строка журнала запусков правила (#448). */
+export interface RuleRunRow {
+  id: string;
+  workflowId: string;
+  ruleId: string;
+  recordKind: string;
+  recordId: string;
+  eventId: string;
+  status: string;
+  reason: unknown;
+  report: unknown;
+  createdAt: Date;
+}
+
+/** Состояние правила вне документа: сбои подряд и автоотключение. */
+export interface RuleStateRow {
+  ruleId: string;
+  failures: number;
+  disabledAt: Date | null;
+}
+
+/** Запись запуска: итог правила и что сделали шаги. */
+export interface RuleRunWrite {
+  workflowId: string;
+  ruleId: string;
+  recordKind: 'task' | 'letter';
+  recordId: string;
+  eventId: string;
+  status: WorkflowRuleRunStatus;
+  reason: WorkflowRuleRunReason | null;
+  /** `StepReportEntry[]` — имена записей гидрирует чтение журнала. */
+  report: readonly unknown[];
+}
+
+const RUN_COLUMNS = {
+  id: true,
+  workflowId: true,
+  ruleId: true,
+  recordKind: true,
+  recordId: true,
+  eventId: true,
+  status: true,
+  reason: true,
+  report: true,
+  createdAt: true,
+} as const;
+
+/**
+ * Таблицы правил процесса (#448): опубликованный раздел `workflows.rules`,
+ * журнал запусков и состояние вне документа. Единственная точка доступа к
+ * этим таблицам (patterns.md); правила разбираются общей схемой контракта —
+ * битое правило пропускается с warn, а не роняет обработчик события и
+ * карточку журнала.
+ */
+@Injectable()
+export class WorkflowRulesRepository {
+  private readonly logger = new Logger(WorkflowRulesRepository.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Опубликованные правила маршрута — по порядку документа (sortOrder — это
+   *  порядок массива: правила документа, не отдельная колонка). */
+  async publishedRules(workflowId: string, tx?: TransactionClient): Promise<WorkflowRule[]> {
+    const row = await (tx ?? this.prisma).workflow.findUnique({
+      where: { id: workflowId },
+      select: { rules: true },
+    });
+    const raw = row?.rules;
+    if (!Array.isArray(raw)) return [];
+    const rules: WorkflowRule[] = [];
+    for (const item of raw) {
+      const parsed = workflowRuleSchema.safeParse(item);
+      if (!parsed.success) {
+        this.logger.warn(
+          { workflowId, err: parsed.error },
+          'Правило маршрута не проходит схему — пропущено',
+        );
+        continue;
+      }
+      rules.push(parsed.data);
+    }
+    return rules;
+  }
+
+  /** Событие-источник запуска: отметка `payload.via` и факт существования
+   *  строки (retention чистит старые события — запускать нечего). */
+  async eventPayload(eventId: string): Promise<Record<string, unknown> | null> {
+    const row = await this.prisma.event.findUnique({
+      where: { id: eventId },
+      select: { payload: true },
+    });
+    if (!row) return null;
+    return (row.payload ?? {}) as Record<string, unknown>;
+  }
+
+  /** Запуск по ключу (rule_id, record_id, event_id) — дедуп повтора. */
+  async findRun(
+    ruleId: string,
+    recordId: string,
+    eventId: string,
+    tx?: TransactionClient,
+  ): Promise<{ id: string } | null> {
+    return (tx ?? this.prisma).workflowRuleRun.findUnique({
+      where: { ruleId_recordId_eventId: { ruleId, recordId, eventId } },
+      select: { id: true },
+    });
+  }
+
+  /** Запись запуска: уникальный ключ защищает от гонки двух заданий. */
+  async insertRun(tx: TransactionClient, run: RuleRunWrite): Promise<void> {
+    await tx.workflowRuleRun.createMany({
+      data: [
+        {
+          workflowId: run.workflowId,
+          ruleId: run.ruleId,
+          recordKind: run.recordKind,
+          recordId: run.recordId,
+          eventId: run.eventId,
+          status: run.status,
+          reason: run.reason === null ? Prisma.DbNull : (run.reason as Prisma.InputJsonValue),
+          report: run.report as Prisma.InputJsonValue,
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
+
+  /** Последние запуски правила — для журнала «почему не сработало». */
+  async runs(workflowId: string, ruleId: string, limit: number): Promise<RuleRunRow[]> {
+    return this.prisma.workflowRuleRun.findMany({
+      where: { workflowId, ruleId },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      select: RUN_COLUMNS,
+    });
+  }
+
+  async stateOf(
+    workflowId: string,
+    ruleId: string,
+    tx?: TransactionClient,
+  ): Promise<RuleStateRow | null> {
+    return (tx ?? this.prisma).workflowRuleState.findUnique({
+      where: { workflowId_ruleId: { workflowId, ruleId } },
+      select: { ruleId: true, failures: true, disabledAt: true },
+    });
+  }
+
+  /** Состояния всех правил маршрута (список «отключено после сбоев»). */
+  async statesOf(workflowId: string): Promise<RuleStateRow[]> {
+    return this.prisma.workflowRuleState.findMany({
+      where: { workflowId },
+      orderBy: { ruleId: 'asc' },
+      select: { ruleId: true, failures: true, disabledAt: true },
+    });
+  }
+
+  /** Сбой правила: счётчик подряд увеличивается и возвращается. */
+  async incrementFailures(
+    tx: TransactionClient,
+    workflowId: string,
+    ruleId: string,
+  ): Promise<number> {
+    const row = await tx.workflowRuleState.upsert({
+      where: { workflowId_ruleId: { workflowId, ruleId } },
+      create: { workflowId, ruleId, failures: 1 },
+      update: { failures: { increment: 1 } },
+      select: { failures: true },
+    });
+    return row.failures;
+  }
+
+  /** Автоотключение после серии сбоев подряд. */
+  async disable(
+    tx: TransactionClient,
+    workflowId: string,
+    ruleId: string,
+    at: Date,
+  ): Promise<void> {
+    await tx.workflowRuleState.updateMany({
+      where: { workflowId, ruleId },
+      data: { disabledAt: at },
+    });
+  }
+
+  /** Успешный запуск и ручное включение сбрасывают серию сбоев. */
+  async resetState(tx: TransactionClient, workflowId: string, ruleId: string): Promise<void> {
+    await tx.workflowRuleState.updateMany({
+      where: { workflowId, ruleId },
+      data: { failures: 0, disabledAt: null },
+    });
+  }
+}

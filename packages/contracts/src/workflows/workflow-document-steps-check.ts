@@ -22,19 +22,20 @@ import {
 } from './workflow-steps.schemas.js';
 
 /**
- * Проверки шагов кнопок (#634) — часть общей проверки `checkWorkflowDocument`
- * (одна грамматика редактора и сервера): шаг чужой категории или «только для
- * перехода» у действия, пустой шаг, выборка, которую шаг не умеет менять,
- * поле, которого у записей нет, кнопка цели, которой нет, источник людей не
- * из поля «Сотрудник», формула вне грамматики. Настройка, которую движок
- * принял бы, но не исполнил, — ошибка публикации (unified-model §7).
+ * Проверки шагов кнопок и правил (#634, #448) — часть общей проверки
+ * `checkWorkflowDocument` (одна грамматика редактора и сервера): шаг чужой
+ * категории или «только для перехода» у действия и правила, пустой шаг,
+ * выборка, которую шаг не умеет менять, поле, которого у записей нет, кнопка
+ * цели, которой нет, источник людей не из поля «Сотрудник», формула вне
+ * грамматики. Настройка, которую движок принял бы, но не исполнил, — ошибка
+ * публикации (unified-model §7).
  *
  * Хозяин шага — не только категория кнопки: выборка «по ссылке из поля»
  * может дать записи другой категории, поэтому шаг проверяется по виду
  * записей своей ЦЕЛИ (`targetKind`).
  */
 
-type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId'>;
+type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'ruleId'>;
 
 /** Факты шагов, которые собирает сервер (без них проверки пропускаются). */
 export interface WorkflowStepFacts {
@@ -113,11 +114,23 @@ export function checkStepProblems(
       steps: t.rules.steps,
       ref: { transitionId: t.id },
       action: false,
+      // У кнопки-перехода путь шага — просто номер.
+      prefix: '',
     })),
     ...(doc.actions ?? []).map((a) => ({
       steps: a.rules.steps,
       ref: { actionId: a.id },
       action: true,
+      prefix: '',
+    })),
+    // Правила (#448) — как действия: «до смены статуса» у правила нет.
+    // Путь шага несёт номер правила («1.2») — проблем несколько, и
+    // настройщик ищет шаг по списку правил.
+    ...(doc.rules ?? []).map((rule, index) => ({
+      steps: rule.steps,
+      ref: { ruleId: rule.id },
+      action: true,
+      prefix: `${index + 1}.`,
     })),
   ];
   for (const owner of owners) {
@@ -129,7 +142,7 @@ export function checkStepProblems(
       ref: owner.ref,
     };
     owner.steps.forEach((step, index) => {
-      checkStep(step, String(index + 1), hostOf(category), owner.action, ctx);
+      checkStep(step, `${owner.prefix}${index + 1}`, hostOf(category), owner.action, ctx);
     });
   }
   return problems;

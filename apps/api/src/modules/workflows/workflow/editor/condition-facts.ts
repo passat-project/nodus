@@ -50,12 +50,17 @@ export interface ConditionFacts {
   conditionNodeKindFacts: ReadonlySet<string>;
 }
 
-/** typeId из предикатов type_is всех выборок документа. */
+/** typeId из предикатов type_is всех выборок документа (условия кнопок,
+ *  действий и правил #448). */
 function typeIsIdsOf(document: WorkflowDocument): string[] {
   const ids: string[] = [];
-  const owners = [
+  const owners: readonly Pick<
+    WorkflowDocument['transitions'][number]['rules'],
+    'conditions' | 'validators'
+  >[] = [
     ...document.transitions.map((t) => t.rules),
     ...(document.actions ?? []).map((a) => a.rules),
+    ...(document.rules ?? []).map((rule) => ({ conditions: rule.conditions, validators: [] })),
   ];
   for (const rules of owners) {
     const queries = [

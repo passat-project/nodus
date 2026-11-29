@@ -1,0 +1,179 @@
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  workflowRuleRunReasonSchema,
+  workflowRuleRunStatusSchema,
+  type AuthUser,
+  type WorkflowRuleRun,
+  type WorkflowRuleRunsQuery,
+  type WorkflowRuleState,
+} from '@nodus/contracts';
+import { z } from 'zod';
+
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  LETTER_REF_READER,
+  type LetterRefReader,
+} from '../../correspondence/ports/letter-ref-reader.port.js';
+import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
+import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import {
+  WorkflowRulesRepository,
+  type RuleRunRow,
+  type RuleStateRow,
+} from './workflow-rules.repository.js';
+
+/** Что шаг записал в журнал: номер шага и затронутые записи (без имён). */
+const storedReportSchema = z.array(
+  z.object({
+    step: z.string(),
+    kind: z.string(),
+    skipped: z.boolean(),
+    records: z.array(z.object({ kind: z.string(), id: z.uuid() })),
+  }),
+);
+
+/** Имена записей журнала: «имя или null» — невидимое смотрящему не раскрывается. */
+interface RecordNames {
+  task: Map<string, string>;
+  letter: Map<string, string>;
+}
+
+/**
+ * Журнал правил и их включение (#448): последние запуски («почему не
+ * сработало»), состояния вне документа и ручное включение после
+ * автоотключения. Имена записей отдаются только видимым смотрящему — журнал
+ * не оракул доступа (видимость одна, #635): невидимая запись — `null`.
+ */
+@Injectable()
+export class WorkflowRulesService {
+  constructor(
+    private readonly repo: WorkflowRulesRepository,
+    private readonly workflows: WorkflowRepository,
+    private readonly txRunner: TransactionRunner,
+    @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
+    @Inject(LETTER_REF_READER) private readonly letters: LetterRefReader,
+  ) {}
+
+  /** `GET /workflows/:id/rules/:ruleId/runs` — последние запуски правила. */
+  async runs(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    workflowId: string,
+    ruleId: string,
+    query: WorkflowRuleRunsQuery,
+  ): Promise<WorkflowRuleRun[]> {
+    await this.assertWorkflow(workflowId);
+    const rows = await this.repo.runs(workflowId, ruleId, query.limit);
+    const names = await this.namesOf(user, rows);
+    return rows.map((row) => this.runOf(row, names));
+  }
+
+  /** `GET /workflows/:id/rules/states` — сбои и автоотключение правил. */
+  async states(workflowId: string): Promise<WorkflowRuleState[]> {
+    await this.assertWorkflow(workflowId);
+    return (await this.repo.statesOf(workflowId)).map(stateOf);
+  }
+
+  /** `POST /workflows/:id/rules/:ruleId/enable` — сброс сбоев и
+   *  автоотключения. Правило обязано быть в опубликованном документе: иначе
+   *  включать нечего. */
+  async enable(workflowId: string, ruleId: string): Promise<WorkflowRuleState> {
+    await this.assertWorkflow(workflowId);
+    const rules = await this.repo.publishedRules(workflowId);
+    if (!rules.some((rule) => rule.id === ruleId)) {
+      throw DomainException.notFound('Rule not found');
+    }
+    await this.txRunner.run((tx) => this.repo.resetState(tx, workflowId, ruleId));
+    const state = await this.repo.stateOf(workflowId, ruleId);
+    return stateOf(state ?? { ruleId, failures: 0, disabledAt: null });
+  }
+
+  /** Маршрут журнала — маршрут типа (как редактор): личные доски и шаблон
+   *  недоступны, неизвестный маршрут — 404. */
+  private async assertWorkflow(workflowId: string): Promise<void> {
+    const workflow = await this.workflows.findMeta(workflowId);
+    if (!workflow || !['task', 'letter'].includes(workflow.kind)) {
+      throw DomainException.notFound('Workflow not found');
+    }
+  }
+
+  private runOf(row: RuleRunRow, names: RecordNames): WorkflowRuleRun {
+    // Вид записи ограничен CHECK-ом таблицы (task | letter | project | node).
+    const recordKind = row.recordKind as WorkflowRuleRun['recordKind'];
+    const report = storedReportSchema.safeParse(row.report);
+    const reason = row.reason === null ? null : workflowRuleRunReasonSchema.safeParse(row.reason);
+    const status = workflowRuleRunStatusSchema.safeParse(row.status);
+    return {
+      id: row.id,
+      ruleId: row.ruleId,
+      recordKind,
+      recordId: row.recordId,
+      recordName:
+        recordKind === 'task' || recordKind === 'letter'
+          ? (names[recordKind].get(row.recordId) ?? null)
+          : null,
+      eventId: row.eventId,
+      status: status.success ? status.data : 'failed',
+      reason: reason && reason.success ? reason.data : null,
+      report: report.success
+        ? report.data.map((entry) => ({
+            ...entry,
+            records: entry.records.map((record) => ({
+              kind: record.kind,
+              id: record.id,
+              name: namesOfKind(names, record.kind).get(record.id) ?? null,
+            })),
+          }))
+        : [],
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  /** Имена записей журнала пачкой: ссылки владельцев + видимость смотрящего. */
+  private async namesOf(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    rows: readonly RuleRunRow[],
+  ): Promise<RecordNames> {
+    const taskIds = new Set<string>();
+    const letterIds = new Set<string>();
+    const collect = (kind: string, id: string): void => {
+      if (kind === 'task') taskIds.add(id);
+      else if (kind === 'letter') letterIds.add(id);
+    };
+    for (const row of rows) {
+      collect(row.recordKind, row.recordId);
+      const report = storedReportSchema.safeParse(row.report);
+      if (!report.success) continue;
+      for (const entry of report.data) {
+        for (const record of entry.records) collect(record.kind, record.id);
+      }
+    }
+    const viewer = { id: user.id, permissions: user.permissions };
+    const [taskRefs, taskVisible, letterRefs, letterVisible] = await Promise.all([
+      taskIds.size > 0 ? this.tasks.refs([...taskIds]) : [],
+      taskIds.size > 0 ? this.tasks.visibleForMany([...taskIds], viewer) : new Set<string>(),
+      letterIds.size > 0 ? this.letters.refs([...letterIds]) : [],
+      letterIds.size > 0 ? this.letters.visibleForMany([...letterIds], viewer) : new Set<string>(),
+    ]);
+    const names: RecordNames = { task: new Map(), letter: new Map() };
+    for (const ref of taskRefs) {
+      if (taskVisible.has(ref.id)) names.task.set(ref.id, ref.name);
+    }
+    for (const ref of letterRefs) {
+      if (letterVisible.has(ref.id)) names.letter.set(ref.id, ref.name);
+    }
+    return names;
+  }
+}
+
+function namesOfKind(names: RecordNames, kind: string): Map<string, string> {
+  return kind === 'letter' ? names.letter : names.task;
+}
+
+function stateOf(row: RuleStateRow): WorkflowRuleState {
+  return {
+    ruleId: row.ruleId,
+    failures: row.failures,
+    disabledAt: row.disabledAt?.toISOString() ?? null,
+  };
+}
