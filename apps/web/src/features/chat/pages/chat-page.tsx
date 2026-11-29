@@ -6,6 +6,7 @@ import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { cachedConversation, useConversationById } from '../../../shared/chat/chat-queries.js';
 import { conversationTitle } from '../../../shared/chat/conversations.js';
+import { requestMessageJump } from '../../../shared/chat/jump-store.js';
 import {
   messengerTabForType,
   messengerTabSearch,
@@ -24,7 +25,7 @@ function selectSearch(
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(prev)) {
-    if (key === 'thread') continue;
+    if (key === 'thread' || key === 'message') continue;
     if (key === 'tab' && type) continue;
     next[key] = value;
   }
@@ -41,7 +42,7 @@ function targetSearch(
 ): Record<string, unknown> {
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(prev)) {
-    if (key === 'thread' || key === 'tab') continue;
+    if (key === 'thread' || key === 'tab' || key === 'message') continue;
     next[key] = value;
   }
   if (type) Object.assign(next, messengerTabSearch(type));
@@ -62,7 +63,11 @@ function targetSearch(
  */
 export function ChatPage() {
   const { conversationId } = useParams({ strict: false }) as { conversationId?: string };
-  const search = useSearch({ strict: false }) as { thread?: string; tab?: string };
+  const search = useSearch({ strict: false }) as {
+    thread?: string;
+    tab?: string;
+    message?: string;
+  };
   const conversation = useConversationById(conversationId);
   const tab: ChatTab = resolveChatTab(search.tab, conversation?.type);
   const navigate = useNavigate();
@@ -81,6 +86,21 @@ export function ChatPage() {
       replace: true,
     });
   }, [conversation, conversationId, navigate, search.tab]);
+
+  // Deep-link к сообщению (#863): ссылка из описания задачи открывает беседу
+  // (и тред, если он есть в адресе) и подсвечивает сообщение. Параметр
+  // одноразовый — снимаем replace'ом, иначе смена треда или беседы тянула бы
+  // прыжок к чужому сообщению.
+  useEffect(() => {
+    if (!conversationId || !search.message) return;
+    requestMessageJump(conversationId, search.message, search.thread ?? null);
+    void navigate({
+      to: '/chat/$conversationId',
+      params: { conversationId },
+      search: (prev) => ({ ...prev, message: undefined }),
+      replace: true,
+    });
+  }, [conversationId, navigate, search.message, search.thread]);
 
   // Заголовок вкладки портала (#1038 фаза C): «Чат·Имя» — сессионный
   // кастом АКТИВНОЙ вкладки; deep-link беседа не в первой странице списка

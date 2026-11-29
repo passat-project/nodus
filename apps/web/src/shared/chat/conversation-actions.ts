@@ -11,10 +11,12 @@ import { stripMentionTokens, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { api } from '../api-client.js';
-import { useQuickCreate } from '../tasks/quick-create.js';
+import { openTaskCreate } from '../tasks/task-create-store.js';
 import { tasksKeys } from '../api/tasks-keys.js';
+import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
+import { messageTaskDescription } from './message-task-description.js';
 
 /** Мутации беседы вне отправки: состояние беседы, «Следить» за тредом,
  *  сообщение → задача / результат задачи (#252). */
@@ -50,22 +52,27 @@ export function useWatchThread(conversationId: string) {
   });
 }
 
-/** Поток Б: «В задачу» из сообщения чата (#252, #432 Р10) — быстрый вход
- *  единого окна создания: первая строка — название, весь текст — описание,
- *  источник — сообщение (сервер проверяет доступ и дедуплицирует: одна
- *  задача на сообщение у постановщика, #37). Форма типа без обязательных
- *  полей создаёт сразу, иначе открывается окно с заполнением.
+/** Поток Б: «Создать задачу» из сообщения чата (#252, #432 Р10, #863) —
+ *  ВСЕГДА окно создания, не мгновенное создание: человек видит тип, название,
+ *  описание, исполнителя и срок. Первая строка — название, описание — шапка
+ *  «Задача создана на основе сообщения», цитата и ссылка на сообщение
+ *  (связка живёт в карточке задачи). Источник — id сообщения: сервер
+ *  проверяет доступ и дедуплицирует (одна задача на сообщение у постановщика,
+ *  #37). Проект канала подставляется из контекста; чат задачи и личный —
+ *  без проекта (место решает окно, #665).
  */
 export function useMessageToTask() {
-  const quick = useQuickCreate();
-  return (message: Pick<ChatMessage, 'id' | 'text'>) => {
+  const queryClient = useQueryClient();
+  return (message: Pick<ChatMessage, 'id' | 'text' | 'conversationId' | 'threadRootId'>) => {
     const text = stripMentionTokens(message.text).trim();
     const firstLine = text.split('\n')[0]?.trim() ?? '';
-    quick.run({
+    const conversation = cachedConversation(queryClient, message.conversationId);
+    openTaskCreate({
       title: (firstLine || ui.chat.toTaskUntitled).slice(0, 200),
-      ...(text ? { description: text.slice(0, 5000) } : {}),
+      description: messageTaskDescription(message, text, conversation?.type),
       sourceMessageId: message.id,
       contextLabel: ui.taskCreate.contextFromMessage,
+      ...(conversation?.project ? { projectId: conversation.project.id } : {}),
     });
   };
 }

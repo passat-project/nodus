@@ -23,7 +23,7 @@ import type { DraftChecklistItem } from './task-checklist-sheet.js';
  * сервере (`missingCreateFields`).
  */
 
-/** Заполнение окна конкретным входом (плюсик колонки, подзадача, «В задачу»). */
+/** Заполнение окна конкретным входом (плюсик колонки, подзадача, «Создать задачу»). */
 export interface TaskCreatePrefill {
   typeId?: string;
   title?: string;
@@ -40,7 +40,7 @@ export interface TaskCreatePrefill {
   /** «Задача» на узле дерева структуры (#467): узел подставлен пресетом;
    *  при обычном создании с проектом поле «Структура» спрашивает узел само. */
   nodeId?: string;
-  /** «В задачу» из сообщения чата. */
+  /** «Создать задачу» из сообщения чата (#863). */
   sourceMessageId?: string;
   /** Строка контекста окна («Подзадача к ПП-123», «Из сообщения»). */
   contextLabel?: string;

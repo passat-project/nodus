@@ -98,6 +98,9 @@ export const chatStrings = {
   toTaskDone: 'Задача создана из сообщения',
   /** Название задачи из сообщения без текста (только вложения). */
   toTaskUntitled: 'Задача из сообщения',
+  /** Описание задачи из сообщения (#863): шапка, цитата и ссылка-связка. */
+  toTaskDescriptionHeader: 'Задача создана на основе сообщения:',
+  toTaskSourceLink: 'Сообщение в чате:',
   markResultDone: 'Сообщение отмечено результатом задачи',
   discussion: 'Обсуждение',
   repliesOne: 'ответ',
@@ -322,7 +325,7 @@ export const chatStrings = {
     copy: 'Копировать',
     edit: 'Редактировать',
     forward: 'Переслать',
-    createTask: 'В задачу',
+    createTask: 'Создать задачу',
     markResult: 'Отметить как результат',
     pin: 'Закрепить',
     copyLink: 'Копировать ссылку',

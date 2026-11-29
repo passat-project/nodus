@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   cache: {} as Record<string, { type: string }>,
   bodyProps: undefined as unknown as BodyProps,
   tabs: [] as string[],
+  jump: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -29,6 +30,7 @@ vi.mock('../../../shared/chat/chat-queries.js', () => ({
 vi.mock('../../../shared/chat/conversations.js', () => ({
   conversationTitle: () => 'Задача №1',
 }));
+vi.mock('../../../shared/chat/jump-store.js', () => ({ requestMessageJump: h.jump }));
 vi.mock('../../../shared/desktop/desktop-bridge.js', () => ({ isDesktopShell: () => false }));
 vi.mock('../../../shared/lib/tab-bridge.js', () => ({ setPortalTabTitle: vi.fn() }));
 vi.mock('../components/messenger-body.js', () => ({
@@ -55,6 +57,7 @@ function mount() {
 
 afterEach(() => {
   h.navigate.mockReset();
+  h.jump.mockReset();
   h.search = {};
   h.conversation = undefined;
   h.cache = {};
@@ -108,7 +111,9 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
       search: (prev: Record<string, unknown>) => Record<string, unknown>;
     };
     // `cards` (стек карточек) живёт, `thread`/старый `tab` — нет.
-    expect(call.search({ cards: 'messenger:c-next', thread: 'old', tab: 'chats' })).toEqual({
+    expect(
+      call.search({ cards: 'messenger:c-next', thread: 'old', tab: 'chats', message: 'm-1' }),
+    ).toEqual({
       cards: 'messenger:c-next',
       tab: 'tasks',
     });
@@ -118,6 +123,25 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
       search: (prev: Record<string, unknown>) => Record<string, unknown>;
     };
     expect(direct.search({ cards: 'x', tab: 'tasks' })).toEqual({ cards: 'x' });
+  });
+
+  it('deep-link ?message= (#863): прыжок к сообщению, параметр снимается', async () => {
+    const MESSAGE = '60000000-0000-4000-8000-000000000001';
+    h.search = { message: MESSAGE };
+    h.conversation = { id: 'c-task', type: 'direct' };
+    mount();
+
+    expect(h.jump).toHaveBeenCalledWith('c-task', MESSAGE, null);
+    await waitFor(() => expect(h.navigate).toHaveBeenCalled());
+    const call = h.navigate.mock.calls.at(-1)![0] as {
+      replace?: boolean;
+      search: (prev: Record<string, unknown>) => Record<string, unknown>;
+    };
+    expect(call.replace).toBe(true);
+    expect(call.search({ cards: 'x', message: MESSAGE })).toEqual({
+      cards: 'x',
+      message: undefined,
+    });
   });
 
   it('внутренний переход (пересылка/цитата): вкладка типа цели и её тред', () => {
@@ -130,7 +154,7 @@ describe('ChatPage — вкладка по типу беседы (#1062)', () =>
     const call = h.navigate.mock.calls[0]![0] as {
       search: (prev: Record<string, unknown>) => Record<string, unknown>;
     };
-    expect(call.search({ cards: 'messenger:x', tab: 'chats' })).toEqual({
+    expect(call.search({ cards: 'messenger:x', tab: 'chats', message: 'm-1' })).toEqual({
       cards: 'messenger:x',
       tab: 'tasks',
       thread: 'root-1',
