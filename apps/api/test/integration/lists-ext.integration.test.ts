@@ -353,8 +353,12 @@ describe.skipIf(!process.env.DATABASE_URL)('ext-списки (#435)', () => {
     expect(framedBody.items.map((i) => i.id).sort()).toEqual(ids.map((i) => i.id).sort());
     const plain = await w.fx.api(w.alice, 'GET', '/letters?limit=100');
     const plainBody = (await plain.json()) as Paginated<{ id: string }>;
-    // Без рамки — общий журнал (режим журнала, не утечка): там есть и другие.
-    expect(plainBody.items.length).toBeGreaterThan(1);
+    // Без рамки — общий журнал (режим журнала, не утечка): письмо проекта в
+    // нём тоже есть. Сколько ещё писем видит alice, зависит от данных мира
+    // (в чистой БД CI — ни одного), поэтому счёт «больше одного» не проверяем:
+    // то, что рамка ничего не добавила сверх писем проекта, доказано выше.
+    expect(plain.status).toBe(200);
+    expect(plainBody.items.some((i) => i.id === inProject.id)).toBe(true);
   });
 
   it('папки проекта: рамка пути + группировка по виду', async () => {
