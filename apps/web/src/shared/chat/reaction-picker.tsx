@@ -216,11 +216,12 @@ export function ReactionPicker({
         // вообще не должен уходить в панель.
         onOpenAutoFocus={(event) => event.preventDefault()}
         // #1086: панель ховерная — уход фокуса её не закрывает (Esc и клик
-        // снаружи закрывают как раньше); события панели не всплывают через
-        // портал к пузырю (его обработчики закрывали панель на клике по
-        // стрелке, а раскрытие сетки переживало закрытие).
+        // снаружи закрывают как раньше). Клик внутри не всплывает через
+        // портал к пузырю: его document-click уводил фокус в композер
+        // (stealFocus → focusin снаружи → закрытие), а раскрытие сетки
+        // переживало закрытие. pointerdown НЕ гасим — на нём DismissableLayer
+        // отличает клик внутри от клика снаружи.
         onFocusOutside={(event) => event.preventDefault()}
-        onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
         onMouseEnter={cancelClose}
         onMouseLeave={scheduleClose}

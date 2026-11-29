@@ -316,6 +316,11 @@ describe('ReactionPicker — стрелка «Ещё реакции» (#1086)', 
 
     fireEvent.pointerDown(more);
     fireEvent.click(more);
+    // Путь бага: клик уводил фокус в композер (stealFocus) — focusin снаружи
+    // слоя закрывал панель.
+    const outside = document.createElement('textarea');
+    document.body.append(outside);
+    fireEvent.focusIn(outside);
 
     expect(document.body.querySelector('[data-slot="reaction-pop"]')).not.toBeNull();
     expect(more.getAttribute('aria-expanded')).toBe('true');
@@ -331,5 +336,6 @@ describe('ReactionPicker — стрелка «Ещё реакции» (#1086)', 
       return found as Element;
     });
     expect(reopened.getAttribute('aria-expanded')).toBe('false');
+    outside.remove();
   });
 });
