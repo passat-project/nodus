@@ -1,5 +1,6 @@
 import { BellOff, BellRing, Clock, EyeOff, Pin, PinOff } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { toast } from 'sonner';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
@@ -30,6 +31,18 @@ export function ConversationMenu({
   function patch(body: Parameters<typeof update.mutate>[0]['body']) {
     update.mutate({ id: conversation.id, body });
   }
+  // #1092: скрытие не выглядит удалением — подсказка, как вернуть, и отмена.
+  function hide() {
+    update.mutate(
+      { id: conversation.id, body: { hidden: true } },
+      {
+        onSuccess: () =>
+          toast(ui.chat.convHiddenToast, {
+            action: { label: ui.chat.convHiddenUndo, onClick: () => patch({ hidden: false }) },
+          }),
+      },
+    );
+  }
 
   return (
     <ContextMenu>
@@ -55,7 +68,7 @@ export function ConversationMenu({
           )}
           {conversation.muted ? ui.chat.convMenuUnmute : ui.chat.convMenuMute}
         </ContextMenuItem>
-        <ContextMenuItem onClick={() => patch({ hidden: true })}>
+        <ContextMenuItem onClick={hide}>
           <EyeOff className="size-4" strokeWidth={1.75} />
           {ui.chat.convMenuHide}
         </ContextMenuItem>

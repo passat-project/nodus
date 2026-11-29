@@ -44,9 +44,31 @@ export function useCanManageStickerPacks(): boolean {
 export function useStickerPacks(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: stickerKeys.packs(),
-    queryFn: () => api<StickerPackList>('/chat/stickers/packs'),
+    queryFn: fetchStickerPacks,
     enabled: options?.enabled ?? true,
+    staleTime: STICKER_PACKS_STALE_MS,
   });
+}
+
+/** Паки меняются редко (добавить/убрать стикер — свои мутации инвалидируют
+ *  кэш): свежесть 5 минут — вкладка не перезапрашивает их каждым открытием
+ *  (#1094). */
+const STICKER_PACKS_STALE_MS = 5 * 60_000;
+
+function fetchStickerPacks(): Promise<StickerPackList> {
+  return api<StickerPackList>('/chat/stickers/packs');
+}
+
+/** Паки заранее (#1094): панель эмодзи открылась — к переходу на вкладку
+ *  стикеров данные уже в кэше (модель Telegram: стикеры видны сразу). */
+export function prefetchStickerPacks(queryClient: ReturnType<typeof useQueryClient>): void {
+  void queryClient
+    .prefetchQuery({
+      queryKey: stickerKeys.packs(),
+      queryFn: fetchStickerPacks,
+      staleTime: STICKER_PACKS_STALE_MS,
+    })
+    .catch(() => undefined);
 }
 
 /** Деталь пака — поповер из чата: пак может быть не в «моих». */

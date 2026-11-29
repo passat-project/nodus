@@ -1,4 +1,4 @@
-﻿import { MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import type { ConversationListItem, ConversationMember } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -8,7 +8,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
-import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { withoutPatronymic } from '../lib/format.js';
@@ -26,10 +25,11 @@ import { useRemoveMember, useUpdateMemberRole } from './manage-api.js';
  * сиблингом кнопки — вложенных интерактивов нет.
  */
 
-/** Чип роли строки участника: владелец/модератор; участник — без чипа. */
-function RoleChip({ role }: { role: ConversationMember['role'] }) {
-  if (role === 'owner') return <NodeChip tone="info">{ui.chat.roleChipOwner}</NodeChip>;
-  if (role === 'admin') return <NodeChip tone="muted">{ui.chat.roleChipAdmin}</NodeChip>;
+/** Роль под фамилией (#1084): владелец/модератор; участник — без строки.
+ *  Чип справа съедал ширину строки и спорил с меню «⋯». */
+function roleLabel(role: ConversationMember['role']): string | null {
+  if (role === 'owner') return ui.chat.roleChipOwner;
+  if (role === 'admin') return ui.chat.roleChipAdmin;
   return null;
 }
 
@@ -74,6 +74,7 @@ export function MemberRow({
   const actions = memberRowActions({ conversation, member, meId });
   const hasMenu = actions.makeAdmin || actions.demoteAdmin || actions.remove;
   const self = member.user.id === meId;
+  const role = roleLabel(member.role);
   // Единая геометрия строки: пилюля-переход с полями px-2 py-2 внутри
   // строки px-2 pr-4 — высота (48px) и отступы (16px слева/справа) прежние,
   // но пилюля получила свою подложку и фокус-рамку.
@@ -95,6 +96,7 @@ export function MemberRow({
             <span className="font-normal text-muted-foreground"> ({ui.common.you})</span>
           ) : null}
         </div>
+        {role ? <div className="truncate text-xs text-muted-foreground">{role}</div> : null}
       </div>
     </>
   );
@@ -127,7 +129,6 @@ export function MemberRow({
           {person}
         </button>
       )}
-      <RoleChip role={member.role} />
       {hasMenu ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

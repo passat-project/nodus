@@ -16,6 +16,9 @@ vi.mock('./desktop-bridge.js', () => ({
   desktopFlashTaskbar: vi.fn(),
 }));
 vi.mock('./letter-popup.js', () => ({ notifyDesktopLetter: vi.fn() }));
+vi.mock('../api-client.js', () => ({
+  api: vi.fn(() => Promise.reject(new Error('lookup недоступен'))),
+}));
 vi.mock('../auth-store.js', () => ({
   useAuthStore: { getState: () => ({ user: { id: ME } }) },
 }));
@@ -52,15 +55,18 @@ beforeEach(() => {
 });
 
 describe('notifyDesktopJournal: kinds без живого попапа (#880)', () => {
-  it('правка сообщения показывает попап (не urgent) и мигает таскбаром', () => {
+  it('правка сообщения показывает попап (не urgent) и мигает таскбаром', async () => {
     notifyDesktopJournal(snap('chat.message_edited'), 0, qc);
-    expect(desktopShowPopup).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(desktopShowPopup).toHaveBeenCalledTimes(1));
     const payload = vi.mocked(desktopShowPopup).mock.calls[0]![0] as Record<string, unknown>;
     // Неймспейс edit: — не collides с живым попапом сообщения (дедуп стека).
     expect(payload.id).toBe(`edit:${MSG}`);
     expect(payload.conversationId).toBe(CONV);
     expect(payload.urgent).toBe(false);
-    expect(payload.title).toBe(ui.notifications.kindTitles['chat.message_edited']);
+    // #1079: имя автора — заголовком, текст — «Изменено: …» (lookup недоступен
+    // — имя из снимка, без аватара).
+    expect(payload.title).toBe('Иван Петров');
+    expect(payload.preview).toBe(ui.desktop.popupEdited('новый текст'));
     expect(desktopFlashTaskbar).toHaveBeenCalledWith(false);
   });
 

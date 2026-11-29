@@ -8,7 +8,8 @@ import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fi
  * чужая отправка, пересылка) раскрывает беседу у ВСЕХ скрывших её участников
  * — в той же транзакции; клик по человеку в поиске людей возвращает личку в
  * список (PATCH hidden:false после find-or-create). Серверный ?search=
- * скрытые по-прежнему исключает.
+ * находит и скрытые — с флагом hidden (#1092): вернуть группу или канал
+ * можно поиском, не дожидаясь активности.
  */
 describe.skipIf(!process.env.DATABASE_URL)(
   'chat: скрытая беседа раскрывается активностью (integration)',
@@ -135,7 +136,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect((await listIds(alice)).includes(conversation.id)).toBe(true);
     });
 
-    it('серверный ?search= скрытые по-прежнему исключает (скрытое не ищется)', async () => {
+    it('серверный ?search= находит скрытую беседу с флагом hidden, список без поиска — нет (#1092)', async () => {
       const conv = await createGroup(`Reveal search ${fx.runId}`);
       await send(alice, conv, 'search-warm');
       await fx.api(alice, 'PATCH', `/chat/conversations/${conv}`, {
@@ -147,7 +148,10 @@ describe.skipIf(!process.env.DATABASE_URL)(
         `/chat/conversations?search=${encodeURIComponent(`Reveal search ${fx.runId}`)}`,
       );
       const page = paginatedSchema(conversationListItemSchema).parse(await res.json());
-      expect(page.items.some((c) => c.id === conv)).toBe(false);
+      expect(page.items.find((c) => c.id === conv)?.hidden).toBe(true);
+      const list = await fx.api(alice, 'GET', '/chat/conversations?limit=100');
+      const all = paginatedSchema(conversationListItemSchema).parse(await list.json());
+      expect(all.items.some((c) => c.id === conv)).toBe(false);
     });
   },
 );

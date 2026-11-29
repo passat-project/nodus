@@ -1,6 +1,7 @@
 import type { ClipboardEvent, KeyboardEvent, RefObject } from 'react';
 import { Textarea } from '@nodus/ui/components/textarea';
 
+import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
 import { emitTyping } from '../socket/typing-emitter.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { MentionAutocompletePanel, useComposerMentions } from './composer-mention-autocomplete.js';
@@ -99,6 +100,8 @@ export function ComposerTextField({
         }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
+        // Оболочка: без браузерного меню WebView2 (#1081).
+        onContextMenu={suppressShellContextMenu}
         placeholder={placeholder}
         rows={1}
       />

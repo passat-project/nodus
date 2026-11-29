@@ -4,13 +4,12 @@ import { useNavigate } from '@tanstack/react-router';
 
 import type { OpenLetterEvent } from '@nodus/contracts';
 
-import { api } from '../api-client.js';
 import { cachedConversation } from '../chat/chat-queries.js';
 import { chatConversationUrl } from '../chat/messenger-nav.js';
 import { requestMessageJump } from '../chat/jump-store.js';
-import { enqueueSend } from '../chat/send-queue.js';
 import { openOrFocusTab } from '../lib/tab-bridge.js';
 import { bindDesktopShellEvents, isDesktopShell } from './desktop-bridge.js';
+import { sendPopupReply } from './popup-reply.js';
 
 /**
  * Хост моста оболочки (монтируется в app-shell рядом с useUnreadTitle):
@@ -53,26 +52,13 @@ export function useDesktopBridge(handlers: {
   useEffect(() => {
     if (!isDesktopShell()) return;
     return bindDesktopShellEvents({
-      // Быстрый ответ из попапа: прямая отправка через очередь беседы
-      // (серриализация #243, идемпотентность #48); сбой — открыть беседу,
-      // чтобы пользователь повторил в композере.
-      onPopupReply: ({ conversationId, text }) => {
-        const tempId = crypto.randomUUID();
-        enqueueSend(conversationId, () =>
-          api(`/chat/conversations/${conversationId}/messages`, {
-            method: 'POST',
-            idempotencyKey: tempId,
-            // Optional-поля не шлём вовсе: серверная zod-схема ждёт
-            // отсутствующий ключ (undefined), а не null (400, как у хука).
-            body: {
-              text,
-              urgent: false,
-            },
-          }),
-        )
-          .then(() => undefined)
-          .catch(() => openConversation(conversationId));
-      },
+      // Быстрый ответ из попапа (#1077): в тред сообщения или обсуждение
+      // поста канала, как из интерфейса; сбой — открыть место ответа, чтобы
+      // пользователь повторил в композере.
+      onPopupReply: (event) =>
+        void sendPopupReply(queryClient, event, (conversationId, threadRootId) =>
+          openConversation(conversationId, threadRootId),
+        ),
       // «Открыть» из попапа и deep link nodus://chat/<id>; трэд — окном трэда;
       // messageId попапа — прыжок к сообщению-причине (#1072).
       onOpenConversation: ({ conversationId, threadRootId, messageId }) =>
