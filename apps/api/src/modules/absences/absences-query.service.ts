@@ -7,6 +7,7 @@ import {
   shiftAbsenceDate,
   type Absence,
   type AbsenceList,
+  type AbsenceManageScope,
   type AuthUser,
   type CurrentAbsence,
   type CurrentAbsences,
@@ -86,6 +87,13 @@ export class AbsencesQueryService {
         substitute: record.substituteId ? (refs.get(record.substituteId) ?? null) : null,
       })),
     };
+  }
+
+  /** Чьи отсутствия ведёт сотрудник: интерфейс включает добавление там, где
+   *  сервер его примет (все / подчинённые; своё — всегда). */
+  async scope(actor: AuthUser): Promise<AbsenceManageScope> {
+    const scope = await this.access.scopeOf(actor);
+    return { all: scope.all, subordinateIds: [...scope.subordinateIds] };
   }
 
   /** DTO записей для зрителя; `tx` — чтение имён по соединению транзакции. */

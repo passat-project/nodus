@@ -70,6 +70,13 @@ describe('AbsencesQueryService (#1097)', () => {
     expect(profiles.findRefs).not.toHaveBeenCalled();
   });
 
+  it('scope: область ведения отдаётся списком подчинённых', async () => {
+    access.scopeOf.mockResolvedValue(scope({ subordinateIds: new Set([ANNA, BORIS]) }));
+    expect(await service.scope(ACTOR)).toEqual({ all: false, subordinateIds: [ANNA, BORIS] });
+    access.scopeOf.mockResolvedValue(scope({ all: true }));
+    expect(await service.scope(ACTOR)).toEqual({ all: true, subordinateIds: [] });
+  });
+
   it('current: «сегодня» — день компании, окно — на две недели вперёд', async () => {
     repo.findWindow.mockResolvedValue([]);
     // 09.12 22:30 UTC — в Минске уже 10 декабря.

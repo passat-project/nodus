@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ABSENCE_EVENTS, ErrorCode, absenceSchema, currentAbsencesSchema } from '@nodus/contracts';
+import {
+  ABSENCE_EVENTS,
+  ErrorCode,
+  absenceManageScopeSchema,
+  absenceSchema,
+  currentAbsencesSchema,
+} from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
 import { companyDate } from '../../src/core/time/company-time.js';
@@ -153,6 +159,13 @@ describe.skipIf(!process.env.DATABASE_URL)('absences: график и права
     });
     expect(foreign.status).toBe(403);
     expect((await errorOf(foreign)).code).toBe(ErrorCode.FORBIDDEN);
+
+    // Область ведения для интерфейса: у руководителя — подчинённые, у кадров — все.
+    const scopeOf = async (actor: typeof head) =>
+      absenceManageScopeSchema.parse(await (await fx.api(actor, 'GET', '/absences/scope')).json());
+    expect(await scopeOf(head)).toEqual({ all: false, subordinateIds: [employee.id] });
+    expect(await scopeOf(hr)).toEqual({ all: true, subordinateIds: [] });
+    expect(await scopeOf(employee)).toEqual({ all: false, subordinateIds: [] });
 
     // Запись, внесённую самой сотрудницей, руководитель тоже может поправить.
     const own = await add(employee, {

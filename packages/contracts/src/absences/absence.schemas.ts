@@ -156,6 +156,19 @@ export const createAbsenceResultSchema = absenceSchema.extend({
 });
 export type CreateAbsenceResult = z.infer<typeof createAbsenceResultSchema>;
 
+/**
+ * Чьи отсутствия ведёт текущий сотрудник — по этому интерфейс решает, где
+ * доступно добавление (своё отсутствие сотрудник добавляет всегда). Истина
+ * остаётся на сервере: мутация проверяет право заново (I8).
+ */
+export const absenceManageScopeSchema = z.object({
+  /** Ведёт отсутствия всех сотрудников (отдел кадров). */
+  all: z.boolean(),
+  /** Подчинённые по оргструктуре, чьи отсутствия он ведёт как руководитель. */
+  subordinateIds: z.array(z.uuid()),
+});
+export type AbsenceManageScope = z.infer<typeof absenceManageScopeSchema>;
+
 /** `active` — отсутствует сегодня; `upcoming` — уйдёт в ближайшие дни. */
 export const absenceStateSchema = z.enum(['active', 'upcoming']);
 export type AbsenceState = z.infer<typeof absenceStateSchema>;

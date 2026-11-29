@@ -11,6 +11,7 @@ import { z } from 'zod';
 import {
   Permission,
   absenceListSchema,
+  absenceManageScopeSchema,
   absenceSchema,
   createAbsenceBodySchema,
   createAbsenceResultSchema,
@@ -19,6 +20,7 @@ import {
   updateAbsenceBodySchema,
   type Absence,
   type AbsenceList,
+  type AbsenceManageScope,
   type AuthUser,
   type CreateAbsenceBody,
   type CreateAbsenceResult,
@@ -79,6 +81,15 @@ export class AbsencesController {
   @ApiErrors(401, 403)
   current(@GetUser() actor: AuthUser): Promise<CurrentAbsences> {
     return this.queries.current(actor);
+  }
+
+  @Get('scope')
+  @RequirePermissions(Permission.DIRECTORY_READ)
+  @ApiOperation({ summary: 'Чьи отсутствия ведёт текущий сотрудник: всех или подчинённых' })
+  @ApiOkResponse({ standardSchema: absenceManageScopeSchema })
+  @ApiErrors(401, 403)
+  scope(@GetUser() actor: AuthUser): Promise<AbsenceManageScope> {
+    return this.queries.scope(actor);
   }
 
   @Post()
