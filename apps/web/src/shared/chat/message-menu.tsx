@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 
 import { cachedConversation } from './chat-queries.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
+import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { startMessageEdit } from './message-edit.js';
 import { focusComposerWhenFree } from './composer-focus.js';
@@ -230,7 +231,16 @@ export function MessageMenu({
             focusComposerWhenFree(scope);
           },
           copyLink: () => {
-            toast(ui.chat.actionSoon);
+            // Ссылка на сообщение (#863): открывает беседу/тред и
+            // подсвечивает сообщение — тот же deep-link, что в описании задачи.
+            const url = `${window.location.origin}${chatMessageUrl(conversationId, message.id, {
+              type: ownerConversation?.type,
+              threadRootId: message.threadRootId,
+            })}`;
+            navigator.clipboard
+              .writeText(url)
+              .then(() => toast.success(ui.common.linkCopied))
+              .catch(() => toast.error(ui.common.copyError));
             focusComposerWhenFree(scope);
           },
           favorite: () => {
