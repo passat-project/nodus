@@ -1,8 +1,14 @@
-import type { Absence, AbsenceType, UserListItem } from '@nodus/contracts';
+import type { Absence, UserListItem } from '@nodus/contracts';
 
 import type { DepartmentOption } from '../../../shared/api/departments-list.js';
 import { assignLanes, clipBar, type TimelineBar } from './timeline-bars.js';
 import type { Timeline } from './timeline-scale.js';
+
+/** Сотрудник и его отсутствия за окно графика — единица фильтрации и строка. */
+export interface AbsenceSubject {
+  user: UserListItem;
+  absences: Absence[];
+}
 
 /** Полоса в строке сотрудника: запись, её место на шкале и дорожка. */
 export interface RowBar {
@@ -23,16 +29,6 @@ export interface TimelineGroup {
   id: string;
   name: string;
   rows: TimelineRow[];
-}
-
-export interface TimelineFilters {
-  search: string;
-  /** Подразделение вместе с вложенными; `null` — все. */
-  departmentId: string | null;
-  /** Причины; `null` — все. */
-  types: ReadonlySet<AbsenceType> | null;
-  /** Только сотрудники, у которых в периоде есть отсутствия. */
-  onlyAbsent: boolean;
 }
 
 /** Группа сотрудников без подразделения — всегда последняя. */
@@ -56,43 +52,42 @@ export function departmentScope(
   return scope;
 }
 
-/**
- * Строки графика: сотрудники по подразделениям (порядок — как в оргструктуре,
- * внутри — по имени), у каждого — полосы отсутствий, попавшие в окно шкалы и
- * разложенные по дорожкам. Чистая функция: фильтры, шкала и данные — входом.
- */
-export function buildTimelineGroups(input: {
-  users: readonly UserListItem[];
-  departments: readonly DepartmentOption[];
-  absences: readonly Absence[];
-  timeline: Timeline;
-  today: string;
-  filters: TimelineFilters;
-  noDepartmentLabel: string;
-}): TimelineGroup[] {
-  const { users, departments, absences, timeline, today, filters } = input;
-  const query = filters.search.trim().toLowerCase();
-  const scope = filters.departmentId ? departmentScope(departments, filters.departmentId) : null;
-
+/** Сотрудники с их отсутствиями: все записи окна, разложенные по людям. */
+export function buildSubjects(
+  users: readonly UserListItem[],
+  absences: readonly Absence[],
+): AbsenceSubject[] {
   const byUser = new Map<string, Absence[]>();
   for (const absence of absences) {
-    if (filters.types && !filters.types.has(absence.type)) continue;
     const list = byUser.get(absence.userId);
     if (list) list.push(absence);
     else byUser.set(absence.userId, [absence]);
   }
+  return users.map((user) => ({ user, absences: byUser.get(user.id) ?? [] }));
+}
 
+/**
+ * Строки графика: сотрудники по подразделениям (порядок — как в оргструктуре,
+ * внутри — по имени), у каждого — полосы отсутствий, попавшие в окно шкалы и
+ * разложенные по дорожкам. Чистая функция: кого показывать и какие записи
+ * рисовать, решает вызывающий (фильтры строки инструментов).
+ */
+export function buildTimelineGroups(input: {
+  subjects: readonly AbsenceSubject[];
+  departments: readonly DepartmentOption[];
+  timeline: Timeline;
+  today: string;
+  noDepartmentLabel: string;
+}): TimelineGroup[] {
+  const { subjects, departments, timeline, today } = input;
   const known = new Set(departments.map((item) => item.id));
   const rowsByGroup = new Map<string, TimelineRow[]>();
-  for (const user of users) {
-    if (query && !user.displayName.toLowerCase().includes(query)) continue;
-    if (scope && !(user.departmentId && scope.has(user.departmentId))) continue;
+  for (const { user, absences } of subjects) {
     const clipped: { absence: Absence; bar: TimelineBar }[] = [];
-    for (const absence of byUser.get(user.id) ?? []) {
+    for (const absence of absences) {
       const bar = clipBar(absence, timeline, today);
       if (bar) clipped.push({ absence, bar });
     }
-    if (filters.onlyAbsent && clipped.length === 0) continue;
     const { lanes, laneCount } = assignLanes(clipped.map((item) => item.bar));
     const row: TimelineRow = {
       user,

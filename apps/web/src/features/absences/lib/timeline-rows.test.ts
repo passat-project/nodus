@@ -4,9 +4,9 @@ import type { Absence, UserListItem } from '@nodus/contracts';
 import type { DepartmentOption } from '../../../shared/api/departments-list.js';
 import {
   NO_DEPARTMENT_GROUP,
+  buildSubjects,
   buildTimelineGroups,
   departmentScope,
-  type TimelineFilters,
 } from './timeline-rows.js';
 import { buildTimeline } from './timeline-scale.js';
 
@@ -48,22 +48,12 @@ const absence = (id: string, userId: string, patch: Partial<Absence> = {}): Abse
     ...patch,
   }) as Absence;
 
-const filters = (patch: Partial<TimelineFilters> = {}): TimelineFilters => ({
-  search: '',
-  departmentId: null,
-  types: null,
-  onlyAbsent: false,
-  ...patch,
-});
-
-const build = (absences: Absence[], patch: Partial<TimelineFilters> = {}) =>
+const build = (absences: Absence[]) =>
   buildTimelineGroups({
-    users,
+    subjects: buildSubjects(users, absences),
     departments,
-    absences,
     timeline: buildTimeline('month', '2026-12-10'),
     today: '2026-12-10',
-    filters: filters(patch),
     noDepartmentLabel: 'Без подразделения',
   });
 
@@ -88,24 +78,31 @@ describe('buildTimelineGroups (#1097)', () => {
     ]);
   });
 
-  it('фильтр подразделения включает вложенные; поиск — по имени', () => {
-    expect(build([], { departmentId: 'bim' }).map((group) => group.id)).toEqual(['bim', 'gr']);
-    expect(departmentScope(departments, 'co').size).toBe(4);
-    const found = build([], { search: 'серый' });
-    expect(found.flatMap((group) => group.rows.map((row) => row.user.id))).toEqual(['u3']);
+  it('запись вне окна шкалы полосы не даёт, строка сотрудника остаётся', () => {
+    const groups = build([
+      absence('old', 'u4', { startDate: '2026-10-01', endDate: '2026-10-05' }),
+    ]);
+    const row = groups.find((group) => group.id === 'pr')?.rows[0];
+    expect(row?.bars).toEqual([]);
+    expect(row?.laneCount).toBe(1);
+  });
+});
+
+describe('buildSubjects / departmentScope', () => {
+  it('раскладывает записи окна по сотрудникам; чужие записи не теряют строк', () => {
+    const subjects = buildSubjects(users, [
+      absence('a', 'u1'),
+      absence('b', 'u1'),
+      absence('c', 'x'),
+    ]);
+    expect(subjects).toHaveLength(5);
+    expect(subjects[0]?.absences.map((item) => item.id)).toEqual(['a', 'b']);
+    expect(subjects[1]?.absences).toEqual([]);
   });
 
-  it('фильтр причин и «только с отсутствиями»', () => {
-    const data = [absence('vac', 'u1'), absence('trip', 'u4', { type: 'business_trip' })];
-    const onlyTrips = build(data, { types: new Set(['business_trip']), onlyAbsent: true });
-    expect(onlyTrips.flatMap((group) => group.rows.map((row) => row.user.id))).toEqual(['u4']);
-    // Отсутствие вне окна шкалы строку «с отсутствиями» не создаёт.
-    const outside = build(
-      [absence('old', 'u2', { startDate: '2026-10-01', endDate: '2026-10-05' })],
-      {
-        onlyAbsent: true,
-      },
-    );
-    expect(outside).toEqual([]);
+  it('подразделение включает вложенные', () => {
+    expect([...departmentScope(departments, 'bim')]).toEqual(['bim', 'gr']);
+    expect(departmentScope(departments, 'co').size).toBe(4);
+    expect(departmentScope(departments, 'missing').size).toBe(0);
   });
 });
