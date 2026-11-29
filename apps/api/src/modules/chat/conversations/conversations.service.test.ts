@@ -31,6 +31,7 @@ function makeListRow(overrides: Partial<ConversationListRow> = {}): Conversation
     pinned: false,
     muted: false,
     snoozed: false,
+    hidden: false,
     draft_text: null,
     draft_revision: null,
     draft_updated_at: null,

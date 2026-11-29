@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
-import type { StickerSubmitPayload } from './sticker-api.js';
+import { prefetchStickerPacks, type StickerSubmitPayload } from './sticker-api.js';
 import { EmojiPanel } from './emoji-picker.js';
 import { StickerPanel } from './sticker-picker.js';
 import { DeletePackDialog, RenamePackDialog, type PackDialogRequest } from './sticker-pack-menu.js';
@@ -59,6 +60,10 @@ export function MediaPickerButton({
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<MediaTab>('emoji');
+  // #1094: вкладка стикеров после первого открытия остаётся смонтированной
+  // (скрыта CSS) — возврат мгновенный, прокрутка цела, ячейки не грузятся заново.
+  const [stickersMounted, setStickersMounted] = useState(false);
+  if (tab === 'stickers' && !stickersMounted) setStickersMounted(true);
   const [packDialog, setPackDialog] = useState<PackDialogRequest | null>(null);
   // Наведение (#288, канон Telegram): openVia различает «открыта кликом» —
   // такая живёт до явного закрытия — и «наведением» — такая гаснет, когда
@@ -73,7 +78,10 @@ export function MediaPickerButton({
   useEffect(() => clearHoverTimers, []);
 
   // Все переключения open — через обёртку с наружным зеркалом.
+  const queryClient = useQueryClient();
   const setOpenBoth = (open: boolean) => {
+    // #1094: паки — заранее, к переходу на вкладку стикеров они уже в кэше.
+    if (open) prefetchStickerPacks(queryClient);
     setOpen(open);
     onOpenChange?.(open);
   };
@@ -158,15 +166,17 @@ export function MediaPickerButton({
               между вкладками (канон пикеров). */}
           <div className="flex h-80 flex-col overflow-hidden">
             {tab === 'emoji' ? <EmojiPanel onPick={onPickEmoji} /> : null}
-            {tab === 'stickers' ? (
-              <StickerPanel
-                onPick={(payload) => {
-                  onPickSticker(payload);
-                  if (closeOnStickerPick) setOpenBoth(false);
-                }}
-                onHostDialog={setPackDialog}
-                disabled={stickersDisabled}
-              />
+            {stickersMounted ? (
+              <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'stickers' && 'hidden')}>
+                <StickerPanel
+                  onPick={(payload) => {
+                    onPickSticker(payload);
+                    if (closeOnStickerPick) setOpenBoth(false);
+                  }}
+                  onHostDialog={setPackDialog}
+                  disabled={stickersDisabled}
+                />
+              </div>
             ) : null}
           </div>
         </PopoverContent>

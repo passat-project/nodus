@@ -330,3 +330,10 @@ describe('галки отправлено/прочитано в строке с�
     expect(ticks(view).read).not.toBeNull();
   });
 });
+
+describe('ConversationList — скрытая беседа в поиске (#1092)', () => {
+  it('строка скрытой беседы помечена «скрыт», обычная — нет', () => {
+    const view = renderList([row('spare', { hidden: true }), row('live')]);
+    expect(view.getAllByLabelText(ui.chat.convHiddenMark)).toHaveLength(1);
+  });
+});

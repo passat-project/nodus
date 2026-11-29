@@ -141,6 +141,7 @@ export class ConversationItemMapper {
         pinned: row.pinned,
         muted: row.muted,
         snoozed: row.snoozed,
+        hidden: row.hidden,
       });
     }
     return items;

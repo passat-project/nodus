@@ -31,6 +31,7 @@ export interface ConversationListRow {
   pinned: boolean;
   muted: boolean;
   snoozed: boolean;
+  hidden: boolean;
   draft_text: string | null;
   draft_revision: number | null;
   draft_updated_at: Date | null;
@@ -111,7 +112,7 @@ const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
     c.project_id,
     c.last_message_at,
     ${ACTIVITY_EXPR(userId)} AS last_activity_at,
-    cm.role, cm.pinned, cm.muted, cm.snoozed, cm.last_read_seq AS my_last_read_seq,
+    cm.role, cm.pinned, cm.muted, cm.snoozed, cm.hidden, cm.last_read_seq AS my_last_read_seq,
     d.text AS draft_text, d.revision AS draft_revision, d.updated_at AS draft_updated_at,
     ${UNREAD_COUNT_EXPR(userId)} AS unread_count,
     lm.id AS lm_id, lm.seq AS lm_seq, lm.author_id AS lm_author_id,
@@ -148,7 +149,7 @@ export const LIST_SELECT_AS_READER = (userId: string, conversationId: string): P
   ${LIST_COLUMNS(userId)}
   FROM (
     SELECT ${userId}::uuid AS user_id, 'member'::text AS role, false AS pinned,
-           false AS muted, false AS snoozed,
+           false AS muted, false AS snoozed, false AS hidden,
            COALESCE((SELECT c2.last_seq FROM conversations c2 WHERE c2.id = ${conversationId}::uuid), 0)::bigint AS last_read_seq,
            'infinity'::timestamptz AS last_read_at
   ) cm
