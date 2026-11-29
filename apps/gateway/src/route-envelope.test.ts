@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сценарии маршрутизации одним набором (#1097): общие фикстуры envelope/fakeIo и сверка «событие → комната» рядом */
 import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';

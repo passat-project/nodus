@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- таблица «код → HTTP» одним блоком (#1097): разбивка по файлам разорвала бы сверку с каталогом ErrorCode и спрятала бы пропущенный код */
 import {
   type ArgumentsHost,
   Catch,

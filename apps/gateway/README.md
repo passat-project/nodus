@@ -2,7 +2,8 @@
 
 WebSocket-gateway портала (I1: отдельный процесс): Socket.IO — auth-хендшейк,
 комнаты бесед, fanout доменных событий всех модулей (`chat.*` включая стикеры, `task.*`,
-`workflow.*`, `notification.*`, `directory.user.deactivated`,
+`workflow.*`, `notification.*`, `absence.*` (график отсутствий, ADR-0057 — всем:
+`presence`), `directory.user.deactivated`,
 `directory.user.password_reset_issued`) из Redis Stream,
 «печатает…», presence. Спека — issue #104 (трек M13).
 
