@@ -2,6 +2,8 @@
 name: "security-reviewer"
 description: "Специализированный security-аудит diff ветки Nodus — параллельно с code-reviewer (workflow п.6). Фокус: IDOR/принадлежность ресурсов, права и матрицы доступа, инъекции, секреты и утечки, файлы и подписанные URL, WS-gateway. Запуск УСЛОВНЫЙ: только когда diff затрагивает поверхность рисков (карта срабатывания — DoD, раздел «Валидация субагентом»); чистая верстка без логики данных, docs, тесты без изменения продукта — не звать."
 color: red
+model: "account:zai-individual-coding-plan/GLM-5.3-Flash"
+thoughtLevel: max
 tools:
   - Read
   - Grep
