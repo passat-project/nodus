@@ -138,16 +138,16 @@ export function ProjectViewTab({
     [saved.filter, definitionList],
   );
   const basePredicates = viewFilter.base;
-  const filterPredicates = useMemo(
-    () => [...basePredicates, ...split.predicates].slice(0, 10),
-    [basePredicates, split.predicates],
-  );
-  // Что сохранится в вид: база + атрибуты + стадия + состояние панели.
+  // Что сохранится в вид И что уходит в серверную выборку — один набор:
+  // база + атрибуты + стадия + состояние панели. Иначе стадия и состояние
+  // фильтровались бы только на клиенте, а итоги, группы, страницы и CSV
+  // считались бы по нефильтрованной выборке (#1076, ревью).
   const persistedFilter = useMemo(
     () =>
       [...basePredicates, ...persistablePredicates(toolbar.filters, definitionList)].slice(0, 10),
     [basePredicates, toolbar.filters, definitionList],
   );
+  const filterPredicates = persistedFilter;
   const dirty =
     settingsKeyOf(persistedFilter, ext.sort, ext.group, ext.totals) !==
     settingsKeyOf(saved.filter, saved.sort, saved.group, saved.totals);
