@@ -1,67 +1,144 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+import { tasksKeys } from '../api/tasks-keys.js';
+import type { TaskCreatePrefill } from '../tasks/task-create-draft.js';
+import { useTaskCreateStore } from '../tasks/task-create-store.js';
+import { chatKeys } from './chat-keys.js';
 import { useMessageToTask } from './conversation-actions.js';
 
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-
 const MESSAGE_ID = '60000000-0000-4000-8000-000000000001';
+const CONVERSATION_ID = '60000000-0000-4000-8000-000000000002';
+const TASK_ID = '70000000-0000-4000-8000-000000000001';
+const PROJECT_ID = '70000000-0000-4000-8000-000000000002';
 
-function wrapper({ children }: { children: ReactNode }) {
-  return createElement(
-    QueryClientProvider,
-    { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-    children,
-  );
+interface ConversationSeed {
+  type: string;
+  project: { id: string } | null;
+  task?: { id: string; number: number; title: string } | null;
 }
 
-async function sentBody(text: string): Promise<Record<string, unknown>> {
-  const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
-    async (input) => {
-      // Библиотека типов пуста: быстрый вход создаёт задачу сразу (#432).
-      if (String(input).includes('/workflows/types')) {
-        return new Response(JSON.stringify([]), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-      return new Response(JSON.stringify({ id: 't1' }), {
-        status: 201,
-        headers: { 'content-type': 'application/json' },
-      });
-    },
-  );
-  vi.stubGlobal('fetch', fetchMock);
-  const { result } = renderHook(() => useMessageToTask(), { wrapper });
+/** Вызов «Создать задачу»; кэш бесед — пустой, если тест не положил строку. */
+async function open(text: string, conversation?: ConversationSeed): Promise<TaskCreatePrefill> {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (conversation) {
+    queryClient.setQueryData(chatKeys.conversations(), {
+      items: [{ id: CONVERSATION_ID, ...conversation }],
+      nextCursor: null,
+    });
+  }
+  const localWrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+  useTaskCreateStore.getState().close();
+  const { result } = renderHook(() => useMessageToTask(), { wrapper: localWrapper });
   await act(async () => {
-    result.current({ id: MESSAGE_ID, text });
-  });
-  const call = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/tasks'));
-  expect(call).toBeTruthy();
-  const [input, init] = call!;
-  expect(String(input)).toMatch(/\/tasks$/);
-  expect(init?.method).toBe('POST');
-  return JSON.parse(String(init?.body)) as Record<string, unknown>;
-}
-
-describe('useMessageToTask (#252): «В задачу» — быстрый вход единого окна', () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('название — первая строка, описание — весь текст, происхождение — id сообщения', async () => {
-    const body = await sentBody('Проверить узел\nподробности ниже');
-    expect(body).toEqual({
-      title: 'Проверить узел',
-      description: 'Проверить узел\nподробности ниже',
-      sourceMessageId: MESSAGE_ID,
+    await result.current({
+      id: MESSAGE_ID,
+      text,
+      conversationId: CONVERSATION_ID,
+      threadRootId: null,
     });
   });
+  const prefill = useTaskCreateStore.getState().prefill;
+  expect(prefill).not.toBeNull();
+  return prefill!;
+}
 
-  it('сообщение без текста (только вложения) — название-заглушка без описания', async () => {
-    const body = await sentBody('');
-    expect(body).toEqual({ title: ui.chat.toTaskUntitled, sourceMessageId: MESSAGE_ID });
+afterEach(() => {
+  useTaskCreateStore.getState().close();
+  vi.unstubAllGlobals();
+});
+
+describe('useMessageToTask (#863): «Создать задачу» — всегда окно создания', () => {
+  it('не создаёт задачу сразу: открывает окно с названием и описанием', async () => {
+    const prefill = await open('Проверить узел\nподробности ниже');
+
+    expect(prefill.title).toBe('Проверить узел');
+    expect(prefill.sourceMessageId).toBe(MESSAGE_ID);
+    expect(prefill.contextLabel).toBe(ui.taskCreate.contextFromMessage);
+    expect(prefill.description).toBe(
+      `${ui.chat.toTaskDescriptionHeader}\n\n> Проверить узел\n> подробности ниже`,
+    );
+    expect(prefill.sourceMessageUrl).toBe(
+      `${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
+    );
+  });
+
+  it('сообщение без текста — название-заглушка, описание из шапки и ссылки', async () => {
+    const prefill = await open('');
+
+    expect(prefill.title).toBe(ui.chat.toTaskUntitled);
+    expect(prefill.description).toBe(ui.chat.toTaskDescriptionHeader);
+    expect(prefill.sourceMessageUrl).toBe(
+      `${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
+    );
+  });
+
+  it('канал проекта — проект из строки беседы', async () => {
+    const prefill = await open('Задача из канала', {
+      type: 'project_channel',
+      project: { id: PROJECT_ID },
+    });
+
+    expect(prefill.projectId).toBe(PROJECT_ID);
+    expect(prefill.sourceMessageUrl).toContain(
+      `${window.location.origin}/chat/${CONVERSATION_ID}?message=${MESSAGE_ID}`,
+    );
+  });
+
+  it('чат задачи — проект берётся из детали задачи (кэш), если в строке его нет', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(tasksKeys.detail(TASK_ID), { project: { id: PROJECT_ID } });
+    // Кэш задачи живёт в том же клиенте, что и список бесед: собираем wrapper
+    // руками, чтобы проверить именно кэшевый путь без сети.
+    const localWrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    queryClient.setQueryData(chatKeys.conversations(), {
+      items: [
+        {
+          id: CONVERSATION_ID,
+          type: 'task',
+          project: null,
+          task: { id: TASK_ID, number: 7, title: 'Задача' },
+        },
+      ],
+      nextCursor: null,
+    });
+    const { result } = renderHook(() => useMessageToTask(), { wrapper: localWrapper });
+    await act(async () => {
+      await result.current({
+        id: MESSAGE_ID,
+        text: 'Из чата задачи',
+        conversationId: CONVERSATION_ID,
+        threadRootId: null,
+      });
+    });
+
+    expect(useTaskCreateStore.getState().prefill?.projectId).toBe(PROJECT_ID);
+  });
+
+  it('чат задачи без кэша — проект запрашивается деталью задачи', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith(`/tasks/${TASK_ID}`)
+        ? new Response(JSON.stringify({ id: TASK_ID, project: { id: PROJECT_ID } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const prefill = await open('Из чата задачи', {
+      type: 'task',
+      project: null,
+      task: { id: TASK_ID, number: 7, title: 'Задача' },
+    });
+
+    expect(prefill.projectId).toBe(PROJECT_ID);
+    expect(fetchMock).toHaveBeenCalled();
   });
 });

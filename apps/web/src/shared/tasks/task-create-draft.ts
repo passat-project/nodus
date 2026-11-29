@@ -11,6 +11,7 @@ import {
   slotLabel,
   withCreateBodyValue,
   creationSlots,
+  ui,
 } from '@nodus/contracts';
 
 import type { DraftChecklistItem } from './task-checklist-sheet.js';
@@ -23,7 +24,7 @@ import type { DraftChecklistItem } from './task-checklist-sheet.js';
  * сервере (`missingCreateFields`).
  */
 
-/** Заполнение окна конкретным входом (плюсик колонки, подзадача, «В задачу»). */
+/** Заполнение окна конкретным входом (плюсик колонки, подзадача, «Создать задачу»). */
 export interface TaskCreatePrefill {
   typeId?: string;
   title?: string;
@@ -40,8 +41,11 @@ export interface TaskCreatePrefill {
   /** «Задача» на узле дерева структуры (#467): узел подставлен пресетом;
    *  при обычном создании с проектом поле «Структура» спрашивает узел само. */
   nodeId?: string;
-  /** «В задачу» из сообщения чата. */
+  /** «Создать задачу» из сообщения чата (#863). */
   sourceMessageId?: string;
+  /** Адрес сообщения-источника: компактная ссылка в окне, в описание
+   *  добавляется при отправке (поле остаётся чистым). */
+  sourceMessageUrl?: string;
   /** Строка контекста окна («Подзадача к ПП-123», «Из сообщения»). */
   contextLabel?: string;
   onCreated?: (task: TaskListItem) => void;
@@ -223,8 +227,21 @@ export function buildCreateBody(
     Object.entries(draft.values).filter(([key]) => allowed.has(key as CreationFieldKey)),
   );
   const body = draftBody({ ...draft, values: visibleValues });
+  // Ссылка-связка из окна «Создать задачу»: в поле описания её нет (длинный
+  // URL занимал весь textarea), но в сохранённую задачу она попадает — иначе
+  // связка с сообщением пропала бы из карточки (#863).
+  const description = [
+    body.description,
+    prefill.sourceMessageUrl
+      ? `${ui.chat.toTaskSourceLink} ${prefill.sourceMessageUrl}`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, 5000);
   const withPrefill: CreateTaskBody = {
     ...body,
+    ...(description ? { description } : {}),
     ...(prefill.personalStageId ? { personalStageId: prefill.personalStageId } : {}),
     ...(prefill.stageId ? { stageId: prefill.stageId } : {}),
     ...(prefill.parentId ? { parentId: prefill.parentId } : {}),

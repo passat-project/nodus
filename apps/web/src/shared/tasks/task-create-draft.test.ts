@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { CreationForm } from '@nodus/contracts';
 
 import {
   applyFormulaPrefill,
@@ -104,5 +105,31 @@ describe('applyFormulaPrefill — подстановка формулы в ок�
     const reopened = applyFormulaPrefill(draft(), { description: 'Формула' }, trace());
     expect(reopened.draft.values).toEqual(filled.draft.values);
     expect(reopened.auto).toEqual({ description: 'Формула' });
+  });
+});
+
+describe('buildCreateBody — ссылка-связка из сообщения (#863)', () => {
+  it('в поле описания ссылки нет, в сохранённое тело она добавляется', async () => {
+    const { buildCreateBody } = await import('./task-create-draft.js');
+    const form: CreationForm = {
+      fields: [{ key: 'description', label: null, required: false, preset: null }],
+      chips: [],
+    };
+    const body = buildCreateBody(
+      {
+        ...emptyDraft(),
+        title: 'Задача',
+        values: { description: 'Задача создана на основе сообщения:' },
+      },
+      {
+        sourceMessageId: '60000000-0000-4000-8000-000000000001',
+        sourceMessageUrl: 'http://localhost:5173/chat/a?message=b',
+      },
+      form,
+    );
+
+    expect(body.description).toBe(
+      'Задача создана на основе сообщения:\n\nСообщение в чате: http://localhost:5173/chat/a?message=b',
+    );
   });
 });
