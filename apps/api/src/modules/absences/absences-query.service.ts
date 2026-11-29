@@ -56,8 +56,11 @@ export class AbsencesQueryService {
       this.absences.findWindow(today, shiftAbsenceDate(today, ABSENCE_UPCOMING_DAYS)),
       this.access.scopeOf(actor),
     ]);
+    // «По графику» — план, а не отсутствие: человек работает, пока отпуск не
+    // оформлен приказом. Значки по всему порталу врут, если пустить план сюда.
     const byUser = new Map<string, AbsenceRecord[]>();
     for (const record of records) {
+      if (record.status !== 'confirmed') continue;
       const list = byUser.get(record.userId);
       if (list) list.push(record);
       else byUser.set(record.userId, [record]);

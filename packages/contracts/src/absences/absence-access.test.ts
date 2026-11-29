@@ -32,9 +32,12 @@ describe('правила доступа к отсутствиям (#1097)', () =
     expect(canAddAbsence(scope(), ME, 'vacation')).toBe(true);
     expect(canAddAbsence(scope(), ME, 'absenteeism')).toBe(false);
     expect(canAddAbsence(scope(), OTHER, 'vacation')).toBe(false);
+    // Руководитель ведёт отпуска и больничные, но отметку нарушения
+    // (прогул) ставит только отдел кадров.
     expect(canAddAbsence(scope({ subordinateIds: new Set([OTHER]) }), OTHER, 'absenteeism')).toBe(
-      true,
+      false,
     );
+    expect(canAddAbsence(scope({ all: true }), OTHER, 'absenteeism')).toBe(true);
   });
 
   it('сотрудник правит только своё отсутствие, которое внёс сам', () => {
@@ -47,10 +50,12 @@ describe('правила доступа к отсутствиям (#1097)', () =
     expect(canEditAbsence(scope(), { ...mine, userId: OTHER })).toBe(false);
   });
 
-  it('прогул сотрудник не правит, кадры — правят', () => {
+  it('прогул сотрудник не правит, кадры — правят; руководитель — нет', () => {
     const truancy = { userId: ME, type: 'absenteeism', createdById: ME } as const;
     expect(canEditAbsence(scope(), truancy)).toBe(false);
     expect(canEditAbsence(scope({ all: true }), truancy)).toBe(true);
+    // Подчинённый под руководителем: дисциплинарную отметку не снимает и он.
+    expect(canEditAbsence(scope({ subordinateIds: new Set([ME]) }), truancy)).toBe(false);
   });
 
   it('подробности видят сам сотрудник и ведущие его отсутствия', () => {

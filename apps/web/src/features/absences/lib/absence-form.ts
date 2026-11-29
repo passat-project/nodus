@@ -132,6 +132,10 @@ export interface SickVacationOverlap {
   days: number;
   /** Отпуск уже идёт к началу болезни — его можно закончить накануне. */
   canCut: boolean;
+  /** Сколько ЕЩЁ отпусков задето: сервер сдвигает все, окно говорит о первом. */
+  others: number;
+  /** Отпуск правит этот зритель: чужую кадровую запись сдвинет только кадры. */
+  canAdjust: boolean;
 }
 
 /**
@@ -147,15 +151,17 @@ export function sickVacationOverlap(
   if (form.type !== 'sick' || editingId !== null || !form.userId) return null;
   const sick = { startDate: form.startDate, endDate: endOf(form) };
   if (sick.endDate !== null && sick.endDate < sick.startDate) return null;
+  let found: SickVacationOverlap | null = null;
   for (const vacation of existing) {
     if (vacation.type !== 'vacation' || vacation.userId !== form.userId) continue;
     if (vacation.endDate === null) continue;
     const days = absenceOverlapDays(sick, vacation.startDate, vacation.endDate);
     if (days === 0) continue;
     const canCut = planVacationAdjust('cut', sick, [vacation]).length > 0;
-    return { vacation, days, canCut };
+    if (!found) found = { vacation, days, canCut, others: 0, canAdjust: vacation.canEdit };
+    else found.others += 1;
   }
-  return null;
+  return found;
 }
 
 /**

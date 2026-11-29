@@ -88,6 +88,12 @@ export const absencesStrings = {
   onDay: (phrase: string, day: string): string => `${phrase} ${day}`,
   todayOnly: (phrase: string): string => `${phrase} сегодня`,
   openEnded: 'дата выхода не указана',
+  // Период без слов: открытый конец — «с 8 декабря».
+  periodFrom: (day: string): string => `с ${day}`,
+  // Срок отсутствия без слов — рядом со значком причины («по 2 дек»).
+  compactSince: (day: string): string => `с ${day}`,
+  compactUntil: (day: string): string => `по ${day}`,
+  compactToday: 'сегодня',
   substitute: (name: string): string => `Замещает: ${name}`,
   // Шапка графика
   scaleLabel: 'Масштаб графика',
@@ -156,6 +162,11 @@ export const absencesStrings = {
   overlapCutHint: 'Отпуск закончится накануне больничного, остаток вносится отдельно',
   overlapKeep: 'Оставить как есть',
   overlapKeepHint: 'Отпуск и больничный останутся в графике оба',
+  /** Отпуск внесён кадрами — сдвинуть его вправе только они. */
+  overlapHrOnly: 'Отпуск оформил отдел кадров — продление или перенос сделают кадры',
+  /** Кроме первого отпуска под больничным задеты ещё: они изменятся так же. */
+  overlapOthers: (count: number): string =>
+    `Задеты ещё ${count} ${plural(count, ['отпуск', 'отпуска', 'отпусков'])} — изменятся так же`,
   // Отказы формы
   errorEndBeforeStart: 'Окончание раньше начала',
   errorTooLong: 'Слишком длинный период',

@@ -114,6 +114,23 @@ describe('AbsencesQueryService (#1097)', () => {
     expect(result.items[0]).toMatchObject({ absenceId: 'near', state: 'upcoming', userId: BORIS });
   });
 
+  it('current: план «по графику» отсутствием не считается (значков не даёт)', async () => {
+    repo.findWindow.mockResolvedValue([
+      record({
+        id: 'plan',
+        userId: BORIS,
+        status: 'planned',
+        startDate: '2026-12-15',
+        endDate: '2026-12-20',
+      }),
+      record({ id: 'sick', userId: BORIS, type: 'sick', startDate: '2026-12-16', endDate: null }),
+    ]);
+    const result = await service.current(ACTOR, new Date('2026-12-10T09:00:00.000Z'));
+    // Запланированный отпуск не делает человека отсутствующим: показываем
+    // только подтверждённый больничный (он начинается позже — «уходит»).
+    expect(result.items.map((item) => item.absenceId)).toEqual(['sick']);
+  });
+
   it('current: прогул постороннему — «Другое», отделу кадров — как есть; заместитель гидратируется', async () => {
     repo.findWindow.mockResolvedValue([
       record({

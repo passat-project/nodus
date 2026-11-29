@@ -44,7 +44,7 @@ export function formatAbsencePeriod(
   endDate: string | null,
   today: string,
 ): string {
-  if (endDate === null) return `с ${formatAbsenceDay(startDate, today)}`;
+  if (endDate === null) return ui.absences.periodFrom(formatAbsenceDay(startDate, today));
   if (startDate === endDate) return formatAbsenceDay(startDate, today);
   const [from, to] = rangeParts(startDate, endDate, today);
   return monthKey(startDate) === monthKey(endDate) ? `${from}–${to}` : `${from} – ${to}`;
@@ -97,10 +97,10 @@ function dayMonthShort(date: string, today: string): string {
  */
 export function absenceStatusCompactText(period: AbsencePeriodLike, today: string): string {
   if (period.state === 'upcoming' || period.endDate === null) {
-    return `с ${dayMonthShort(period.startDate, today)}`;
+    return ui.absences.compactSince(dayMonthShort(period.startDate, today));
   }
-  if (period.endDate === today) return 'сегодня';
-  return `по ${dayMonthShort(period.endDate, today)}`;
+  if (period.endDate === today) return ui.absences.compactToday;
+  return ui.absences.compactUntil(dayMonthShort(period.endDate, today));
 }
 
 /** Полный статус для карточки сотрудника: «В отпуске с 10 по 24 декабря». */

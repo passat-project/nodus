@@ -37,6 +37,9 @@ export function canAddAbsence(
   userId: string,
   type: AbsenceType,
 ): boolean {
+  // Дисциплинарную причину (прогул) ставит только отдел кадров: руководитель
+  // ведёт отпуска и больничные, но не отмечает нарушения.
+  if (ABSENCE_TYPES[type].restricted && !scope.all) return false;
   if (canManageAbsencesOf(scope, userId)) return true;
   return userId === scope.actorId && ABSENCE_TYPES[type].selfService;
 }
@@ -48,6 +51,8 @@ export function canAddAbsence(
  * отпуске или прогуле он не меняет).
  */
 export function canEditAbsence(scope: AbsenceViewerScope, absence: AbsenceOwnership): boolean {
+  // Отметку нарушения не правит и не снимает никто, кроме отдела кадров.
+  if (ABSENCE_TYPES[absence.type].restricted && !scope.all) return false;
   if (canManageAbsencesOf(scope, absence.userId)) return true;
   return (
     absence.userId === scope.actorId &&

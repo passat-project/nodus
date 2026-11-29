@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ABSENCE_EVENTS,
-  ABSENCE_TYPES,
   ErrorCode,
+  canAddAbsence,
   canEditAbsence,
   canManageAbsencesOf,
   checkAbsencePeriod,
@@ -70,11 +70,11 @@ export class AbsencesService {
 
   async create(dto: CreateAbsenceBody, actor: AuthUser): Promise<CreateAbsenceResult> {
     const scope = await this.access.scopeOf(actor);
-    if (!canManageAbsencesOf(scope, dto.userId)) {
-      if (dto.userId !== actor.id) {
+    if (!canAddAbsence(scope, dto.userId, dto.type)) {
+      if (dto.userId !== actor.id && !canManageAbsencesOf(scope, dto.userId)) {
         throw DomainException.forbidden('Cannot manage absences of this employee');
       }
-      if (!ABSENCE_TYPES[dto.type].selfService) throw typeNotAllowed(dto.type);
+      throw typeNotAllowed(dto.type);
     }
     const substituteId = dto.substituteId ?? null;
     await this.assertEmployees(dto.userId, substituteId, true);
@@ -122,8 +122,8 @@ export class AbsencesService {
     if (Object.keys(patch).length === 0) return this.dtoOf(before, scope);
 
     const next = { ...before, ...patch };
-    if (patch.type && !ABSENCE_TYPES[next.type].selfService) {
-      if (!canManageAbsencesOf(scope, before.userId)) throw typeNotAllowed(next.type);
+    if (patch.type && !canAddAbsence(scope, before.userId, next.type)) {
+      throw typeNotAllowed(next.type);
     }
     const issue = checkAbsencePeriod(next);
     if (issue) {
@@ -135,6 +135,12 @@ export class AbsencesService {
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, before.userId);
+        // Повторная сверка на свежей записи: пока ждали лок, кадры могли
+        // сменить причину на закрытую — право считается по актуальной.
+        const fresh = await this.absences.findById(id, tx);
+        if (!fresh || !canEditAbsence(scope, fresh)) {
+          throw DomainException.forbidden('Cannot edit this absence');
+        }
         if (next.endDate === null) await this.assertNoOpenEnded(before.userId, id, tx);
         const updated = await this.absences.update(id, patch, tx);
         await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, actor.id);
@@ -206,7 +212,10 @@ export class AbsencesService {
       tx,
     );
     const shifted: AbsenceRecord[] = [];
-    for (const shift of planVacationAdjust(mode, sick, vacations)) {
+    // Сдвигаем только отпуска, которые актор вправе менять: иначе сотрудник
+    // своим больничным продлевал бы отпуск, оформленный кадрами.
+    const editable = vacations.filter((vacation) => canEditAbsence(scope, vacation));
+    for (const shift of planVacationAdjust(mode, sick, editable)) {
       const updated = await this.absences.update(shift.id, { endDate: shift.endDate }, tx);
       await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, scope.actorId);
       shifted.push(updated);

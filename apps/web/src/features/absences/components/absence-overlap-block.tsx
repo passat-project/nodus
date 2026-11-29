@@ -27,11 +27,13 @@ export function AbsenceOverlapBlock({
 }) {
   const { vacation, days, canCut } = overlap;
   const value = effectiveVacationAdjust(form, overlap);
-  const options: { value: VacationAdjust; label: string }[] = [
-    ...(form.openEnd ? [] : [{ value: 'extend' as const, label: ui.absences.overlapExtend }]),
-    ...(canCut ? [{ value: 'cut' as const, label: ui.absences.overlapCut }] : []),
-    { value: 'none', label: ui.absences.overlapKeep },
-  ];
+  const options: { value: VacationAdjust; label: string }[] = overlap.canAdjust
+    ? [
+        ...(form.openEnd ? [] : [{ value: 'extend' as const, label: ui.absences.overlapExtend }]),
+        ...(canCut ? [{ value: 'cut' as const, label: ui.absences.overlapCut }] : []),
+        { value: 'none', label: ui.absences.overlapKeep },
+      ]
+    : [{ value: 'none', label: ui.absences.overlapKeep }];
   const consequence =
     value === 'extend'
       ? ui.absences.overlapExtendHint(days)
@@ -66,6 +68,9 @@ export function AbsenceOverlapBlock({
       <p className="text-xs text-secondary-foreground">
         {consequence}
         {form.openEnd ? ` ${ui.absences.overlapExtendNeedsEnd}.` : null}
+        {/* Сервер сдвигает ВСЕ отпуска под больничным — говорим об этом сразу. */}
+        {overlap.others > 0 ? ` ${ui.absences.overlapOthers(overlap.others)}.` : null}
+        {overlap.canAdjust ? null : ` ${ui.absences.overlapHrOnly}.`}
       </p>
     </section>
   );

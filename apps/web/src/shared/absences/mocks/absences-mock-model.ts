@@ -98,6 +98,8 @@ export function mockCurrentAbsences(scope: AbsenceViewerScope): CurrentAbsences 
     today,
     shiftAbsenceDate(today, ABSENCE_UPCOMING_DAYS),
   )) {
+    // План («по графику») — не отсутствие: те же правила, что на сервере.
+    if (record.status !== 'confirmed') continue;
     const list = byUser.get(record.userId);
     if (list) list.push(record);
     else byUser.set(record.userId, [record]);
