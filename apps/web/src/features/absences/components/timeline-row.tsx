@@ -40,7 +40,15 @@ function previewBar(
   gesture: TimelineGesture | null,
   timeline: Timeline,
   today: string,
+  preview: { absenceId: string; startDate: string; endDate: string | null } | null,
 ): RowBar | null {
+  // Ожидающее подтверждение важнее жеста: таймер предпросмотра истекает, а
+  // полоса должна стоять там, куда её сдвинули, пока не решат.
+  if (preview && preview.absenceId === item.absence.id) {
+    const period = { startDate: preview.startDate, endDate: preview.endDate };
+    const bar = clipBar(period, timeline, today);
+    return bar ? { ...item, absence: { ...item.absence, ...period }, bar } : null;
+  }
   if (gesture?.kind !== 'bar' || gesture.absenceId !== item.absence.id) return item;
   // Отпущенная полоса держит конечные даты: данные могут уже прийти — второй
   // раз сдвиг не применяется.
@@ -63,6 +71,7 @@ export const TimelineRowView = memo(function TimelineRowView({
   canAdd,
   vacation,
   gesture,
+  preview,
   handlers,
 }: {
   row: TimelineRow;
@@ -137,7 +146,7 @@ export const TimelineRowView = memo(function TimelineRowView({
         )}
       >
         {row.bars.map((item) => {
-          const shown = previewBar(item, gesture, timeline, today);
+          const shown = previewBar(item, gesture, timeline, today, preview);
           if (!shown) return null;
           const { id, canEdit } = item.absence;
           return (
