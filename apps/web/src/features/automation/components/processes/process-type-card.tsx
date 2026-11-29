@@ -73,11 +73,15 @@ export function ProcessTypeCard({
   const [tab, setTab] = useState<ProcessTab>('route');
   /** Поле формы, чьи настройки открыть на вкладке (пришли из проблемы публикации). */
   const [focusField, setFocusField] = useState<string | null>(null);
+  /** Выбранное правило на вкладке «Правила»: им же открывается проблема
+   *  публикации правила (#448) — выбор живёт здесь, как фокус поля формы. */
+  const [selectedRule, setSelectedRule] = useState<string | null>(null);
   const [shownId, setShownId] = useState(type.id);
   if (type.id !== shownId) {
     setShownId(type.id);
     setTab('route');
     setFocusField(null);
+    setSelectedRule(null);
   }
 
   /** Вкладка формы пишет в тот же стор, что и холст. Уходя с холста и стоя на
@@ -93,6 +97,12 @@ export function ProcessTypeCard({
     useRouteDocStore.getState().select(null);
     setFocusField(field ?? null);
     setTab('form');
+  };
+  /** Проблема правила (#448) — вкладка «Правила» с этим правилом. */
+  const openRule = (ruleId: string) => {
+    useRouteDocStore.getState().select(null);
+    setSelectedRule(ruleId);
+    setTab('rules');
   };
 
   const prefix = idPrefix ?? `process-type-${type.id}`;
@@ -171,6 +181,7 @@ export function ProcessTypeCard({
                 primary: primaryHost,
               }}
               onOpenForm={openForm}
+              onOpenRule={openRule}
               form={
                 tab === 'rules' ? (
                   <RulesTab
@@ -178,6 +189,8 @@ export function ProcessTypeCard({
                     category={type.category}
                     typeId={type.id}
                     readOnly={!canManage || locked}
+                    selectedRuleId={selectedRule}
+                    onSelectRule={setSelectedRule}
                   />
                 ) : tab === 'form' ? (
                   <CreationFormTab

@@ -18,6 +18,7 @@ vi.mock('../editor/route-editor.js', () => ({
     barHosts: { tools: unknown; status: unknown; primary: unknown } | null;
     form?: ReactNode;
     onOpenForm?: (field?: string) => void;
+    onOpenRule?: (ruleId: string) => void;
   }) => (
     <div
       data-testid="route-editor"
@@ -28,14 +29,27 @@ vi.mock('../editor/route-editor.js', () => ({
       data-finish={props.barHosts?.status && props.barHosts?.primary ? 'yes' : 'no'}
       data-form={props.form !== undefined ? 'yes' : 'no'}
     >
-      {/* Узел холста «Создание» и проблема формы в чипе проблем. */}
+      {/* Узел холста «Создание» и проблемы формы в чипе проблем. */}
       <button type="button" onClick={() => props.onOpenForm?.()}>
         node-creation
       </button>
       <button type="button" onClick={() => props.onOpenForm?.('f1')}>
         problem-field
       </button>
+      {/* Проблема правила в чипе проблем (#448). */}
+      <button type="button" onClick={() => props.onOpenRule?.('r1')}>
+        problem-rule
+      </button>
       {props.form}
+    </div>
+  ),
+}));
+vi.mock('../editor/rules/rules-tab.js', () => ({
+  RulesTab: (props: { selectedRuleId: string | null; onSelectRule: (ruleId: string) => void }) => (
+    <div data-testid="rules-tab" data-selected={props.selectedRuleId ?? ''}>
+      <button type="button" onClick={() => props.onSelectRule('r2')}>
+        select-rule
+      </button>
     </div>
   ),
 }));
@@ -66,6 +80,7 @@ import { ProcessTypeCard } from './process-type-card.js';
 const TAB = {
   route: ui.automation.typeSettings.tabRoute,
   form: ui.automation.entry.formTab,
+  rules: ui.automation.rulesUi.tab,
   creation: ui.automation.typeSettings.sections.creation,
 };
 
@@ -152,14 +167,14 @@ afterEach(() => {
 });
 
 describe('карточка типа процесса — рама с вкладками (#857, ревизия UI v3)', () => {
-  it('вкладки «Маршрут» · «Форма создания» · «Где создаётся»; «Маршрут» по умолчанию с тремя хостами бара', () => {
+  it('вкладки «Маршрут» · «Форма создания» · «Правила» · «Где создаётся»; «Маршрут» по умолчанию с тремя хостами бара', () => {
     setup();
     const list = screen.getByRole('tablist', { name: ui.automation.entry.typeTabsAria });
     expect(
       within(list)
         .getAllByRole('tab')
         .map((item) => item.textContent?.trim()),
-    ).toEqual([TAB.route, TAB.form, TAB.creation]);
+    ).toEqual([TAB.route, TAB.form, TAB.rules, TAB.creation]);
     expect(selected(TAB.route)).toBe(true);
     // Инструменты, состояние и главная кнопка живут в едином баре — редактор
     // получает все три хоста.
@@ -172,7 +187,10 @@ describe('карточка типа процесса — рама с вклад�
     expect(
       screen
         .getAllByRole('button')
-        .filter((button) => !['node-creation', 'problem-field'].includes(button.textContent ?? ''))
+        .filter(
+          (button) =>
+            !['node-creation', 'problem-field', 'problem-rule'].includes(button.textContent ?? ''),
+        )
         .map((button) => button.getAttribute('aria-label')),
     ).toEqual([ui.automation.menuSettingsType]);
   });
@@ -212,6 +230,21 @@ describe('карточка типа процесса — рама с вклад�
     fireEvent.click(screen.getByText('problem-field'));
     expect(selected(TAB.form)).toBe(true);
     expect(screen.getByTestId('form-tab').getAttribute('data-focus')).toBe('f1');
+  });
+
+  it('проблема правила в чипе ведёт на вкладку «Правила» с выбранным правилом (#448)', () => {
+    setup();
+    // Выделение узла от холста не должно остаться: правая панель закрыта.
+    act(() => useRouteDocStore.getState().select({ kind: 'stage', id: 's1' }));
+
+    fireEvent.click(screen.getByText('problem-rule'));
+    expect(selected(TAB.rules)).toBe(true);
+    expect(screen.getByTestId('rules-tab').getAttribute('data-selected')).toBe('r1');
+    expect(useRouteDocStore.getState().selection).toBeNull();
+
+    // Дальше выбор правила — обычный клик по списку вкладки.
+    fireEvent.click(screen.getByText('select-rule'));
+    expect(screen.getByTestId('rules-tab').getAttribute('data-selected')).toBe('r2');
   });
 
   it('возврат с формы на «Маршрут» снимает выделение узла', () => {

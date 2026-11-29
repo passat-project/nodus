@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { ProcessCategory, WorkflowRule, WorkflowRuleRun } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -17,26 +16,32 @@ import { RuleEditor } from './rule-editor.js';
  * холст, — правила публикуются вместе с маршрутом (чип проблем и
  * «Опубликовать» общие). Слева — список по порядку выполнения (вкл./выкл.,
  * отметка автоотключения), справа — настройка выбранного правила и его
- * журнал. Ручного тест-запуска нет (#860).
+ * журнал. Выбор правила — состояние карточки (`selectedRuleId`): проблема
+ * публикации правила открывает вкладку сразу с нужным правилом (#448).
+ * Ручного тест-запуска нет (#860).
  */
 export function RulesTab({
   workflowId,
   category,
   typeId,
   readOnly,
+  selectedRuleId,
+  onSelectRule,
 }: {
   workflowId: string;
   category: ProcessCategory;
   typeId: string;
   readOnly: boolean;
+  /** Выбранное правило; null — первое в списке (порядок выполнения). */
+  selectedRuleId: string | null;
+  onSelectRule: (ruleId: string) => void;
 }) {
   const r = ui.automation.rulesUi;
   const document = useRouteDocStore((state) => state.document);
   const rules = document.rules ?? [];
   const store = useRouteDocStore.getState;
   const states = useRuleStates(workflowId).data ?? [];
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = rules.find((rule) => rule.id === selectedId) ?? rules[0];
+  const selected = rules.find((rule) => rule.id === selectedRuleId) ?? rules[0];
   const disabledIds = new Set(
     states.filter((state) => state.disabledAt !== null).map((state) => state.ruleId),
   );
@@ -59,7 +64,7 @@ export function RulesTab({
                 active={rule.id === selected?.id}
                 autoDisabled={disabledIds.has(rule.id)}
                 readOnly={readOnly}
-                onSelect={() => setSelectedId(rule.id)}
+                onSelect={() => onSelectRule(rule.id)}
                 onMove={(to) => store().moveRule(rule.id, to)}
               />
             ))}
@@ -68,7 +73,7 @@ export function RulesTab({
                 icon={Plus}
                 onClick={() => {
                   const id = store().addRule();
-                  if (id) setSelectedId(id);
+                  if (id) onSelectRule(id);
                 }}
               >
                 {r.add}
