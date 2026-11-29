@@ -312,7 +312,7 @@ function stepListsOf(document: WorkflowDocument): readonly (readonly WorkflowSte
 interface TemplateFact {
   typeId: string;
   archived: boolean;
-  assigneeKind: 'people' | 'window' | 'picked' | null;
+  assigneeKind: 'people' | 'picked' | 'picked_head' | 'ask' | null;
 }
 
 /**

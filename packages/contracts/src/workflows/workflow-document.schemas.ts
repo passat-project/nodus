@@ -379,6 +379,7 @@ export const workflowProblemCodeSchema = z.enum([
   'step_pick_field_invalid',
   'step_input_nested',
   'step_picked_not_people',
+  'step_picked_not_departments',
   /** Коллективная кнопка (#434) целью шага перевода: отметки ставят люди —
    *  шаг правила или кнопки её не нажимает (движок ответил бы `blocked`). */
   'step_transition_collective',

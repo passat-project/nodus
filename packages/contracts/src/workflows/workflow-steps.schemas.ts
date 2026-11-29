@@ -249,7 +249,9 @@ export type CreateTasksPlace = z.infer<typeof createTasksPlaceSchema>;
  *  поля исходной записи (Сотрудник(и), Список, ссылки) или подразделения. */
 export const createTasksPickSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('field'), field: customFieldKeySchema }),
-  z.object({ kind: z.literal('departments') }),
+  /** Подразделения — те, что настройщик перечислил в шаге (смежники этой
+   *  работы), а не вся оргструктура: корень и чужие ветки в окне не нужны. */
+  z.object({ kind: z.literal('departments'), ids: z.array(z.uuid()).max(50) }),
 ]);
 export type CreateTasksPickSource = z.infer<typeof createTasksPickSourceSchema>;
 

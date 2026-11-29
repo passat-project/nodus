@@ -52,9 +52,10 @@ function scalarIds(value: CustomFieldValue): string[] {
 
 /**
  * Варианты галочек режима «по задаче на каждое отмеченное» (#436): откуда
- * окно берёт список — подразделения компании или значения поля исходной
- * записи. Модули-владельцы читаются только через порты (I3), видимость —
- * та же, что у карточек: невидимая нажавшему запись в галочки не попадает.
+ * окно берёт список — подразделения, перечисленные в шаге, или значения поля
+ * исходной записи. Модули-владельцы читаются только через порты (I3),
+ * видимость — та же, что у карточек: невидимая нажавшему запись в галочки не
+ * попадает.
  *
  * Правила источников: сотрудники — действующие; варианты справочника —
  * действующие плюс те, что уже стоят в записи (архивный вариант не должен
@@ -81,10 +82,14 @@ export class StepPickOptions {
     actor: ProjectActor,
   ): Promise<PickOption[]> {
     if (pick.kind === 'departments') {
-      const departments = await this.org.activeDepartments();
-      return departments
-        .slice(0, PICK_OPTIONS_LIMIT)
-        .map((department) => ({ value: department.id, label: department.name }));
+      // Подразделения — перечисленные в шаге (смежники этой работы), а не вся
+      // оргструктура; порядок — порядок шага, архивные и удалённые пропущены.
+      const refs = await this.org.departmentRefs(pick.ids, tx);
+      const byId = new Map(refs.map((ref) => [ref.id, ref]));
+      return [...new Set(pick.ids)].flatMap((id) => {
+        const ref = byId.get(id);
+        return ref?.isActive ? [{ value: ref.id, label: ref.name }] : [];
+      });
     }
     const definition = await this.definitionOf(pick.field, tx);
     if (!definition) return [];
@@ -92,6 +97,13 @@ export class StepPickOptions {
     if (value === undefined || value === null) return [];
     const ids = scalarIds(value);
     return (await this.labelsOf(definition, ids, actor, tx)).slice(0, PICK_OPTIONS_LIMIT);
+  }
+
+  /** Руководители подразделений пачкой (#436): исполнитель задачи «отмеченному
+   *  подразделению». Тот же порт, что у галочек: шаг создания задач получает его
+   *  этим сервисом, своего чтения оргструктуры не заводит. */
+  headsOf(departmentIds: readonly string[], tx: TransactionClient): Promise<Map<string, string>> {
+    return this.org.headsOf(departmentIds, tx);
   }
 
   /** Определение атрибута по ключу `cf.<uuid>`; нет у реестра — источник пуст. */

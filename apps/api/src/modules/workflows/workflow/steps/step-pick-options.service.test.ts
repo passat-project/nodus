@@ -29,10 +29,12 @@ const definition = (type: string, settings: Record<string, unknown> = {}): Custo
 
 function harness(opts: { definition?: CustomFieldDefinition | null } = {}) {
   const org = {
-    activeDepartments: vi.fn(async () => [
-      { id: 'd1', name: 'АР' },
-      { id: 'd2', name: 'КЖ' },
-    ]),
+    departmentRefs: vi.fn(async (ids: string[]) =>
+      ids
+        .filter((id) => id !== 'gone')
+        .map((id) => ({ id, name: `Отдел ${id}`, isActive: id !== 'archived' })),
+    ),
+    headsOf: vi.fn(async () => new Map<string, string>()),
   };
   const users = {
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids.filter((id) => id !== 'gone')),
@@ -77,27 +79,32 @@ function harness(opts: { definition?: CustomFieldDefinition | null } = {}) {
   return { service, org, users, dictionaries, registry, tasks, letters, nodes };
 }
 
-describe('StepPickOptions — подразделения (#436)', () => {
-  it('все действующие подразделения: value — id, label — название', async () => {
+describe('StepPickOptions — подразделения шага (#436)', () => {
+  const pick = (ids: string[]) => ({ kind: 'departments' as const, ids });
+
+  it('только перечисленные в шаге, порядок шага, value — id, label — название', async () => {
     const { service, org } = harness();
-    await expect(service.options(TX, source(), { kind: 'departments' }, ACTOR)).resolves.toEqual([
-      { value: 'd1', label: 'АР' },
-      { value: 'd2', label: 'КЖ' },
+    await expect(service.options(TX, source(), pick(['d2', 'd1']), ACTOR)).resolves.toEqual([
+      { value: 'd2', label: 'Отдел d2' },
+      { value: 'd1', label: 'Отдел d1' },
     ]);
-    expect(org.activeDepartments).toHaveBeenCalledTimes(1);
+    expect(org.departmentRefs).toHaveBeenCalledWith(['d2', 'd1'], TX);
   });
 
-  it('больше потолка — обрезаем с сохранением порядка', async () => {
+  it('архивное, удалённое и повторённое подразделение пропущены', async () => {
+    const { service } = harness();
+    await expect(
+      service.options(TX, source(), pick(['d1', 'archived', 'gone', 'd2', 'd1']), ACTOR),
+    ).resolves.toEqual([
+      { value: 'd1', label: 'Отдел d1' },
+      { value: 'd2', label: 'Отдел d2' },
+    ]);
+  });
+
+  it('headsOf — руководители подразделений через тот же порт', async () => {
     const { service, org } = harness();
-    org.activeDepartments.mockResolvedValue(
-      Array.from({ length: PICK_OPTIONS_LIMIT + 10 }, (_row, index) => ({
-        id: `d${index}`,
-        name: `Отдел ${index}`,
-      })),
-    );
-    const options = await service.options(TX, source(), { kind: 'departments' }, ACTOR);
-    expect(options).toHaveLength(PICK_OPTIONS_LIMIT);
-    expect(options[0]).toEqual({ value: 'd0', label: 'Отдел 0' });
+    org.headsOf.mockResolvedValue(new Map([['d1', 'u1']]));
+    await expect(service.headsOf(['d1'], TX)).resolves.toEqual(new Map([['d1', 'u1']]));
   });
 });
 

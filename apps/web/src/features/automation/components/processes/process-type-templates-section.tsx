@@ -18,9 +18,10 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 import { Archive, ArchiveRestore, FileStack, Plus } from 'lucide-react';
 
+import { useCanManageWorkflows } from '../../../../shared/api/use-can-manage-workflows.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { TypeFormulaControl } from '../../../../shared/custom-fields/formula/type-formula-control.js';
-import { PanelAction, PanelField } from '../../../../shared/ui/panel/panel-kit.js';
+import { PanelAction, PanelField, SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
 import {
   useArchiveTaskTemplate,
   useCreateTaskTemplate,
@@ -44,6 +45,19 @@ function literalTitle(text: string): FormulaNode {
  * разделы окна; удаление — архив (на шаблон ссылаются кнопки).
  */
 export function ProcessTypeTemplatesSection({ type }: { type: ProcessType }) {
+  // Шаблоны настраивает и читает только администратор процессов: без права
+  // сервер отвечает 403 — честное объяснение вместо пустого списка и ошибки.
+  if (!useCanManageWorkflows()) {
+    return (
+      <p className="rounded-lg bg-muted/50 px-3 py-2 text-[13px] break-words text-muted-foreground">
+        {t().noRights}
+      </p>
+    );
+  }
+  return <TemplatesEditor type={type} />;
+}
+
+function TemplatesEditor({ type }: { type: ProcessType }) {
   const { data: templates = [] } = useTaskTemplates(type.id, 'include');
   const create = useCreateTaskTemplate(type.id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -151,32 +165,52 @@ function TemplateEditor({ template }: { template: TaskTemplate }) {
           onChange={(fields) => patch({ fields })}
         />
       </PanelField>
-      <PanelField label={t().assignee}>
+      <PanelField label={t().assignee} hint={t().assigneeHint}>
         <div className="flex min-w-0 flex-col gap-2">
           <Select
             value={assigneeKind}
             disabled={readOnly}
             onValueChange={(kind) =>
-              patch({ assignee: assigneeOf(kind as TaskTemplateAssignee['kind'] | 'none') })
+              patch({ assignee: assigneeOf(kind as AssigneeChoice, template.assignee) })
             }
           >
-            <SelectTrigger className="w-64 min-w-0" aria-label={t().assignee}>
+            <SelectTrigger className="w-80 min-w-0" aria-label={t().assignee}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper" className="nokey">
-              {(['none', 'people', 'window', 'picked'] as const).map((kind) => (
-                <SelectItem key={kind} value={kind}>
+              {ASSIGNEE_CHOICES.map((kind) => (
+                <SelectItem key={kind} value={kind} title={t().assigneeKindHints[kind]}>
                   {t().assigneeKinds[kind]}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
+          <p className="text-xs break-words text-muted-foreground">
+            {t().assigneeKindHints[assigneeKind]}
+          </p>
           {template.assignee?.kind === 'people' ? (
             <StepPeopleEditor
               value={template.assignee.people}
               readOnly={readOnly}
               ariaLabel={t().assignee}
-              onChange={(people) => people && patch({ assignee: { kind: 'people', people } })}
+              onChange={(people) =>
+                people &&
+                template.assignee?.kind === 'people' &&
+                patch({ assignee: { ...template.assignee, people } })
+              }
+            />
+          ) : null}
+          {template.assignee && template.assignee.kind !== 'ask' ? (
+            <SwitchRow
+              title={t().editable}
+              hint={t().editableHint}
+              checked={template.assignee.editable}
+              disabled={readOnly}
+              onChange={(editable) =>
+                template.assignee &&
+                template.assignee.kind !== 'ask' &&
+                patch({ assignee: { ...template.assignee, editable } })
+              }
             />
           ) : null}
         </div>
@@ -206,14 +240,30 @@ function TemplateEditor({ template }: { template: TaskTemplate }) {
   );
 }
 
-function assigneeOf(kind: TaskTemplateAssignee['kind'] | 'none'): TaskTemplateAssignee | null {
+type AssigneeChoice = TaskTemplateAssignee['kind'] | 'none';
+const ASSIGNEE_CHOICES: readonly AssigneeChoice[] = [
+  'picked_head',
+  'picked',
+  'ask',
+  'people',
+  'none',
+];
+
+/** Смена правила исполнителя сохраняет «можно заменить в окне». */
+function assigneeOf(
+  kind: AssigneeChoice,
+  current: TaskTemplateAssignee | null,
+): TaskTemplateAssignee | null {
+  const editable = current && current.kind !== 'ask' ? current.editable : true;
   switch (kind) {
     case 'none':
       return null;
     case 'people':
-      return { kind, people: { kind: 'record', role: 'assignee' } };
-    case 'window':
+      return { kind, people: { kind: 'record', role: 'assignee' }, editable };
     case 'picked':
+    case 'picked_head':
+      return { kind, editable };
+    case 'ask':
       return { kind };
   }
 }

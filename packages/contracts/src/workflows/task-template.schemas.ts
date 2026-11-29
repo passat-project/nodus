@@ -16,13 +16,26 @@ import {
  * Формулы считаются по исходной записи (#632); в режиме «по задаче на
  * каждое отмеченное» доступна подстановка отмеченного значения.
  */
+/**
+ * Исполнитель — свойство КАЖДОЙ создаваемой задачи, а не шага: в режиме «по
+ * задаче на каждое отмеченное» у каждой задачи свой исполнитель (задание АР —
+ * руководителю АР, задание КЖ — руководителю КЖ). Правило даёт исполнителя
+ * по умолчанию для каждой задачи; `editable` — нажавший видит его в окне
+ * рядом с каждой галочкой и может заменить. Нет исполнителя по правилу
+ * (уволен, пустая роль, у подразделения нет руководителя) → в окне поле
+ * пустое и обязательное; без окна (правило, вложенный шаг) — отказ шага
+ * `people_empty`, а не молчаливая подстановка нажавшего.
+ */
 export const taskTemplateAssigneeSchema = z.discriminatedUnion('kind', [
-  /** Исполнитель — из исходной записи / поля / роли (как у шагов #634). */
-  z.object({ kind: z.literal('people'), people: stepPeopleSchema }),
-  /** Нажавший выбирает исполнителя в окне кнопки. */
-  z.object({ kind: z.literal('window') }),
-  /** Отмеченное значение (режим «по каждому», значения — сотрудники). */
-  z.object({ kind: z.literal('picked') }),
+  /** Из исходной записи / её поля / роли (как у шагов #634) — один и тот же
+   *  человек для всех задач шага: осознанный выбор настройщика. */
+  z.object({ kind: z.literal('people'), people: stepPeopleSchema, editable: z.boolean() }),
+  /** Отмеченный сотрудник (галочки — сотрудники). */
+  z.object({ kind: z.literal('picked'), editable: z.boolean() }),
+  /** Руководитель отмеченного подразделения (галочки — подразделения). */
+  z.object({ kind: z.literal('picked_head'), editable: z.boolean() }),
+  /** Без правила: нажавший выбирает в окне — для каждой задачи своего. */
+  z.object({ kind: z.literal('ask') }),
 ]);
 export type TaskTemplateAssignee = z.infer<typeof taskTemplateAssigneeSchema>;
 
@@ -66,9 +79,15 @@ export type RecordOrigin = z.infer<typeof recordOriginSchema>;
 /** Отмечаемое значение окна дозаполнения (#436): «уже выдано» — незакрытая
  *  задача, созданная этим шагом за это значение (имя — только если её
  *  видит нажавший). */
+/** Исполнитель по умолчанию одной создаваемой задачи — для окна. */
+export const stepDefaultAssigneeSchema = z.object({ id: z.uuid(), name: z.string() }).nullable();
+
 export const stepPickOptionSchema = z.object({
   value: z.string().min(1).max(200),
   label: z.string(),
+  /** Исполнитель этой задачи по правилу шаблона (null — правило пусто или
+   *  шаблон без правила): окно подставляет его рядом с галочкой. */
+  assignee: stepDefaultAssigneeSchema,
   issued: z.object({ taskId: z.uuid().nullable(), name: z.string().nullable() }).nullable(),
 });
 export type StepPickOption = z.infer<typeof stepPickOptionSchema>;
@@ -79,7 +98,12 @@ export const stepInputDescriptorSchema = z.object({
   stepId: z.string().min(1).max(64),
   templateName: z.string(),
   picks: z.array(stepPickOptionSchema).nullable(),
-  assignee: z.boolean(),
+  /** Исполнитель в окне: `null` — не спрашивать (правило без замены);
+   *  `editable` — по умолчанию из правила, можно заменить; `required` —
+   *  выбрать обязательно. В режиме «по каждому» — у каждой галочки свой. */
+  assignee: z.enum(['editable', 'required']).nullable(),
+  /** Исполнитель по умолчанию одиночной задачи (режим «одна задача»). */
+  defaultAssignee: stepDefaultAssigneeSchema,
   folder: z.boolean(),
   /** Проект исходной записи — дерево папок для выбора «папки из окна». */
   projectId: z.uuid().nullable(),

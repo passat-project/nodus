@@ -193,7 +193,7 @@ describe('TaskStepCreator.create (#436)', () => {
     expect(f.relations.ensure).not.toHaveBeenCalled();
   });
 
-  it('без исполнителя шаблона ответственный — постановщик', async () => {
+  it('без исполнителя шаблона ответственный — постановщик, уволенный — отказ', async () => {
     const f = setup();
 
     await f.creator.create(TX, { ...INPUT, assigneeId: null });
@@ -201,6 +201,11 @@ describe('TaskStepCreator.create (#436)', () => {
     expect(f.tasks.create.mock.calls[0]![0]).toMatchObject({
       creatorId: 'alice',
       assigneeId: 'alice',
+    });
+    // Исполнитель каждой задачи приходит из окна: уволенного шаг не назначает.
+    f.profiles.filterActiveUserIds.mockResolvedValue([]);
+    await expect(f.creator.create(TX, INPUT)).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
     });
   });
 

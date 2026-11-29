@@ -256,10 +256,10 @@ describe('stepInputsComplete (#436)', () => {
     const second = descriptor({ stepId: 's2', assignee: 'required' });
     expect(stepInputsComplete([perValue, second], { s1: { picks: ['d-ar'] } })).toBe(false);
     expect(
-      stepInputsComplete(
-        [perValue, second],
-        { s1: { picks: ['d-ar'] }, s2: { assignees: { '': 'u-1' } } },
-      ),
+      stepInputsComplete([perValue, second], {
+        s1: { picks: ['d-ar'] },
+        s2: { assignees: { '': 'u-1' } },
+      }),
     ).toBe(true);
   });
 });

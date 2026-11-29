@@ -15,15 +15,24 @@ vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
 vi.mock('./use-all-task-templates.js', () => ({
   useAllTaskTemplates: vi.fn(),
 }));
+// Список подразделений — справочник оргструктуры: шагу важны только выбранные id.
+vi.mock('../../../../../shared/api/departments-list.js', () => ({
+  useDepartmentsList: vi.fn(),
+}));
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
+import {
+  useDepartmentsList,
+  type DepartmentOption,
+} from '../../../../../shared/api/departments-list.js';
 import { CreateTasksRows } from './step-create-tasks.js';
 import { useAllTaskTemplates } from './use-all-task-templates.js';
 
 /**
  * Карточка шага «Создать задачи по шаблону» (#436): шаблон, место, режим
- * «сколько» и защита от повтора пишутся в форму шага; у письма нет мест
- * задачи — «подзадачей» и «рядом, со связью».
+ * «сколько» (галочки — по умолчанию подразделения из списка шага) и защита
+ * от повтора пишутся в форму шага; у письма нет мест задачи — «подзадачей»
+ * и «рядом, со связью».
  */
 
 const t = ui.automation.templates;
@@ -33,12 +42,30 @@ type CreateTasks = Extract<CatalogStep, { kind: 'create_tasks' }>;
 const F_USERS = '00000000-0000-4000-8000-0000000000f1';
 const F_NODE = '00000000-0000-4000-8000-0000000000f2';
 const F_TEXT = '00000000-0000-4000-8000-0000000000f3';
+const D_AR = '00000000-0000-4000-8000-0000000000d1';
+const D_KZH = '00000000-0000-4000-8000-0000000000d2';
+const D_OLD = '00000000-0000-4000-8000-0000000000d3';
 
 const DEFINITIONS = [
   { id: F_USERS, name: 'Сотрудники', type: 'users' },
   { id: F_NODE, name: 'Папка', type: 'node' },
   { id: F_TEXT, name: 'Текст', type: 'text' },
 ] as unknown as CustomFieldDefinition[];
+
+const department = (id: string, name: string, isActive = true): DepartmentOption => ({
+  id,
+  name,
+  depth: 1,
+  isActive,
+  headId: null,
+  deputyIds: [],
+});
+
+const DEPARTMENTS = [
+  department(D_AR, 'АР'),
+  department(D_KZH, 'КЖ'),
+  department(D_OLD, 'Старая ветка', false),
+];
 
 const type = (id: string, name: string, category: 'task' | 'letter'): ProcessType =>
   ({ id, name, category, archivedAt: null }) as unknown as ProcessType;
@@ -86,6 +113,7 @@ const choose = (label: string, option: string) => {
 beforeEach(() => {
   vi.mocked(useCustomFieldDefinitions).mockReturnValue({ data: DEFINITIONS } as never);
   vi.mocked(useAllTaskTemplates).mockReturnValue([TEMPLATE]);
+  vi.mocked(useDepartmentsList).mockReturnValue(DEPARTMENTS);
 });
 
 afterEach(() => {
@@ -118,12 +146,13 @@ describe('шаг «Создать задачи по шаблону» (#436)', ()
     });
   });
 
-  it('режим: «по задаче на каждое» берёт первый источник галочек', () => {
+  it('режим: «по задаче на каждое» — подразделения с пустым списком', () => {
     const { onChange, current } = setup();
     fireEvent.click(screen.getByRole('radio', { name: new RegExp(t.step.modes.per_value) }));
+    // Список смежников настройщик заполняет ниже: по умолчанию он пуст.
     expect(onChange).toHaveBeenCalledWith({
       ...current,
-      mode: { kind: 'per_value', source: { kind: 'field', field: `cf.${F_USERS}` } },
+      mode: { kind: 'per_value', source: { kind: 'departments', ids: [] } },
     });
   });
 
@@ -134,17 +163,37 @@ describe('шаг «Создать задачи по шаблону» (#436)', ()
     choose(t.step.pickSource, t.step.pickDepartments);
     expect(byField.onChange).toHaveBeenCalledWith({
       ...byField.current,
-      mode: { kind: 'per_value', source: { kind: 'departments' } },
+      mode: { kind: 'per_value', source: { kind: 'departments', ids: [] } },
     });
 
     cleanup();
     const byDepartments = setup({
-      step: { mode: { kind: 'per_value', source: { kind: 'departments' } } },
+      step: { mode: { kind: 'per_value', source: { kind: 'departments', ids: [D_AR] } } },
     });
     choose(t.step.pickSource, 'Сотрудники');
     expect(byDepartments.onChange).toHaveBeenCalledWith({
       ...byDepartments.current,
       mode: { kind: 'per_value', source: { kind: 'field', field: `cf.${F_USERS}` } },
+    });
+  });
+
+  it('список подразделений: добавление в конец и удаление из списка', () => {
+    const { onChange, current } = setup({
+      step: { mode: { kind: 'per_value', source: { kind: 'departments', ids: [D_AR] } } },
+    });
+    // В выпадающем списке — только активные подразделения, выбранных нет.
+    fireEvent.click(screen.getByRole('combobox', { name: t.step.pickDepartmentsAdd }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['КЖ']);
+    fireEvent.click(screen.getByRole('option', { name: 'КЖ' }));
+    expect(onChange).toHaveBeenCalledWith({
+      ...current,
+      mode: { kind: 'per_value', source: { kind: 'departments', ids: [D_AR, D_KZH] } },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: `${ui.common.remove} АР` }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...current,
+      mode: { kind: 'per_value', source: { kind: 'departments', ids: [] } },
     });
   });
 

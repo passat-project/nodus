@@ -19,11 +19,16 @@ const S5 = '00000000-0000-4000-8000-000000000005';
 const TEMPLATE = '00000000-0000-4000-8000-0000000000e1';
 const GONE_TEMPLATE = '00000000-0000-4000-8000-0000000000e2';
 const PICKED_TEMPLATE = '00000000-0000-4000-8000-0000000000e3';
-const WINDOW_TEMPLATE = '00000000-0000-4000-8000-0000000000e4';
+const ASK_TEMPLATE = '00000000-0000-4000-8000-0000000000e4';
+const HEAD_TEMPLATE = '00000000-0000-4000-8000-0000000000e5';
 const USER_FIELD = '00000000-0000-4000-8000-0000000000f1';
 const NODE_FIELD = '00000000-0000-4000-8000-0000000000f2';
 const NUMBER_FIELD = '00000000-0000-4000-8000-0000000000f3';
 const SELECT_FIELD = '00000000-0000-4000-8000-0000000000f4';
+const DEPARTMENTS = [
+  '00000000-0000-4000-8000-0000000000d1',
+  '00000000-0000-4000-8000-0000000000d2',
+];
 
 const mkStage = (
   id: string,
@@ -108,8 +113,16 @@ const templateFacts: ReadonlyMap<string, WorkflowTemplateFacts> = new Map([
     { typeId: '00000000-0000-4000-8000-0000000000a1', archived: false, assigneeKind: 'picked' },
   ],
   [
-    WINDOW_TEMPLATE,
-    { typeId: '00000000-0000-4000-8000-0000000000a1', archived: false, assigneeKind: 'window' },
+    ASK_TEMPLATE,
+    { typeId: '00000000-0000-4000-8000-0000000000a1', archived: false, assigneeKind: 'ask' },
+  ],
+  [
+    HEAD_TEMPLATE,
+    {
+      typeId: '00000000-0000-4000-8000-0000000000a1',
+      archived: false,
+      assigneeKind: 'picked_head',
+    },
   ],
 ]);
 const definitions = [
@@ -221,9 +234,15 @@ describe('шаг «Создать задачи по шаблону» — ист�
   });
 
   it('подразделения — не поле, проверки нет', () => {
-    const step = createStep({ mode: { kind: 'per_value', source: { kind: 'departments' } } });
+    const step = createStep({ mode: { kind: 'per_value', source: departments() } });
     expect(codesOf(step)).toEqual([]);
   });
+});
+
+/** Источник галочек «подразделения»: те, что настройщик перечислил в шаге. */
+const departments = (ids: readonly string[] = DEPARTMENTS): Record<string, unknown> => ({
+  kind: 'departments',
+  ids: [...ids],
 });
 
 /** Шаг внутри «для каждой записи»: его хозяин — запись цикла, окно у такого
@@ -235,7 +254,7 @@ const nestedIn = (step: Record<string, unknown>): Record<string, unknown> => ({
 });
 
 describe('шаг «Создать задачи по шаблону» — вложенный шаг (#436)', () => {
-  const perValue = { kind: 'per_value', source: { kind: 'departments' } };
+  const perValue = { kind: 'per_value', source: departments() };
 
   it('галочки «по каждому» у вложенного — step_input_nested', () => {
     expect(codesOf(nestedIn(createStep({ mode: perValue })))).toContain('step_input_nested');
@@ -247,8 +266,8 @@ describe('шаг «Создать задачи по шаблону» — вло�
     );
   });
 
-  it('исполнитель из окна у вложенного — step_input_nested', () => {
-    expect(codesOf(nestedIn(createStep({ templateId: WINDOW_TEMPLATE })))).toContain(
+  it('исполнитель «выбирают в окне» у вложенного — step_input_nested', () => {
+    expect(codesOf(nestedIn(createStep({ templateId: ASK_TEMPLATE })))).toContain(
       'step_input_nested',
     );
   });
@@ -259,17 +278,17 @@ describe('шаг «Создать задачи по шаблону» — вло�
 
   it('тот же шаг верхнего уровня — окно допустимо', () => {
     expect(codesOf(createStep({ place: { kind: 'window_folder' } }))).toEqual([]);
-    expect(codesOf(createStep({ templateId: WINDOW_TEMPLATE }))).toEqual([]);
+    expect(codesOf(createStep({ templateId: ASK_TEMPLATE }))).toEqual([]);
   });
 });
 
-describe('шаг «Создать задачи по шаблону» — исполнитель «отмеченный» (#436)', () => {
+describe('шаг «Создать задачи по шаблону» — исполнитель «отмеченный сотрудник» (#436)', () => {
   const picked = (field?: string): Record<string, unknown> =>
     createStep({
       templateId: PICKED_TEMPLATE,
       mode: {
         kind: 'per_value',
-        source: field ? { kind: 'field', field: `cf.${field}` } : { kind: 'departments' },
+        source: field ? { kind: 'field', field: `cf.${field}` } : departments(),
       },
     });
 
@@ -289,5 +308,41 @@ describe('шаг «Создать задачи по шаблону» — исп�
     const codes = codesOf(picked(USER_FIELD), { definitions: [] });
     expect(codes).toContain('step_pick_field_invalid');
     expect(codes).not.toContain('step_picked_not_people');
+  });
+
+  it('одиночная задача — отмеченного значения нет, step_picked_not_people', () => {
+    const codes = codesOf(createStep({ templateId: PICKED_TEMPLATE, mode: { kind: 'single' } }));
+    expect(codes).toContain('step_picked_not_people');
+  });
+});
+
+describe('шаг «Создать задачи по шаблону» — исполнитель «руководитель подразделения» (#436)', () => {
+  const head = (mode: Record<string, unknown>): Record<string, unknown> =>
+    createStep({ templateId: HEAD_TEMPLATE, mode });
+
+  it('галочки из подразделений — допустимо', () => {
+    expect(codesOf(head({ kind: 'per_value', source: departments() }))).not.toContain(
+      'step_picked_not_departments',
+    );
+  });
+
+  it('галочки из поля «Сотрудник» — step_picked_not_departments', () => {
+    const step = head({
+      kind: 'per_value',
+      source: { kind: 'field', field: `cf.${USER_FIELD}` },
+    });
+    expect(codesOf(step)).toContain('step_picked_not_departments');
+  });
+
+  it('галочки из списка — step_picked_not_departments', () => {
+    const step = head({
+      kind: 'per_value',
+      source: { kind: 'field', field: `cf.${SELECT_FIELD}` },
+    });
+    expect(codesOf(step)).toContain('step_picked_not_departments');
+  });
+
+  it('одиночная задача — руководителя отмеченного нет, step_picked_not_departments', () => {
+    expect(codesOf(head({ kind: 'single' }))).toContain('step_picked_not_departments');
   });
 });

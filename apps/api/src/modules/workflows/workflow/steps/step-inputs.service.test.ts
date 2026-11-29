@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- окно дозаполнения (#436): галочки × исполнитель × папка — один сценарий кнопки */
 import { describe, expect, it, vi } from 'vitest';
 import {
   workflowStepSchema,
@@ -18,6 +19,11 @@ import { StepInputs } from './step-inputs.service.js';
 const TX = { tx: true } as never;
 const TEMPLATE = '00000000-0000-4000-8000-0000000000b1';
 const ACTOR: WorkflowActor = { id: 'bob', permissions: [] };
+/** Подразделения шага — галочки окна. */
+const DEPT_1 = '00000000-0000-4000-8000-0000000000e1';
+const DEPT_2 = '00000000-0000-4000-8000-0000000000e2';
+const DEPT_3 = '00000000-0000-4000-8000-0000000000e3';
+const USER_1 = '00000000-0000-4000-8000-0000000000f1';
 
 const source = (extra: Partial<ConditionRecordData> = {}): ConditionRecordData => ({
   kind: 'task',
@@ -51,7 +57,7 @@ const step = (raw: Record<string, unknown> = {}): WorkflowStep =>
     id: 'step-1',
     templateId: TEMPLATE,
     place: { kind: 'same_folder' },
-    mode: { kind: 'per_value', source: { kind: 'departments' } },
+    mode: { kind: 'per_value', source: { kind: 'departments', ids: [DEPT_1, DEPT_2, DEPT_3] } },
     ...raw,
   });
 
@@ -64,6 +70,8 @@ function harness(
     origins?: StepOpenOrigin[];
     options?: { value: string; label: string }[];
     source?: Partial<ConditionRecordData>;
+    heads?: Map<string, string>;
+    people?: string[];
   } = {},
 ) {
   const runtime = {
@@ -88,11 +96,15 @@ function harness(
     options: vi.fn(
       async () =>
         opts.options ?? [
-          { value: 'd1', label: 'АР' },
-          { value: 'd2', label: 'КЖ' },
-          { value: 'd3', label: 'ВК' },
+          { value: DEPT_1, label: 'АР' },
+          { value: DEPT_2, label: 'КЖ' },
+          { value: DEPT_3, label: 'ВК' },
         ],
     ),
+    headsOf: vi.fn(async () => opts.heads ?? new Map<string, string>()),
+  };
+  const targets = {
+    find: vi.fn(() => ({ resolvePeople: vi.fn(async () => opts.people ?? []) })),
   };
   const creator = {
     create: vi.fn(),
@@ -102,16 +114,23 @@ function harness(
     visibleForMany: vi.fn(async () => new Set(['open-1'])),
     refs: vi.fn(async () => []),
   };
+  const profiles = {
+    findRefs: vi.fn(async (ids: string[]) =>
+      ids.map((id) => ({ id, displayName: `Сотрудник ${id}`, avatarUrl: null })),
+    ),
+  };
   const service = new StepInputs(
     conditions as never,
     workflows as never,
     adapters as never,
     templates as never,
     picks as never,
+    targets as never,
     creator as never,
     tasks as never,
+    profiles as never,
   );
-  return { service, workflows, templates, picks, creator, tasks };
+  return { service, workflows, templates, picks, targets, creator, tasks, profiles };
 }
 
 const decorate = (
@@ -126,8 +145,8 @@ describe('StepInputs — галочки «уже выдано» (#436)', () => {
   it('выданное видимое — с задачей, невидимое — без id и имени, остальное пусто', async () => {
     const { service } = harness({
       origins: [
-        { taskId: 'open-1', name: 'Задание → АР', valueKey: 'd1' },
-        { taskId: 'open-2', name: 'Задание → КЖ', valueKey: 'd2' },
+        { taskId: 'open-1', name: 'Задание → АР', valueKey: DEPT_1 },
+        { taskId: 'open-2', name: 'Задание → КЖ', valueKey: DEPT_2 },
       ],
     });
 
@@ -138,11 +157,17 @@ describe('StepInputs — галочки «уже выдано» (#436)', () => {
         stepId: 'step-1',
         templateName: 'Задание сметчику',
         picks: [
-          { value: 'd1', label: 'АР', issued: { taskId: 'open-1', name: 'Задание → АР' } },
-          { value: 'd2', label: 'КЖ', issued: { taskId: null, name: null } },
-          { value: 'd3', label: 'ВК', issued: null },
+          {
+            value: DEPT_1,
+            label: 'АР',
+            assignee: null,
+            issued: { taskId: 'open-1', name: 'Задание → АР' },
+          },
+          { value: DEPT_2, label: 'КЖ', assignee: null, issued: { taskId: null, name: null } },
+          { value: DEPT_3, label: 'ВК', assignee: null, issued: null },
         ],
-        assignee: false,
+        assignee: null,
+        defaultAssignee: null,
         folder: false,
         projectId: 'project-1',
       },
@@ -165,7 +190,7 @@ describe('StepInputs — галочки «уже выдано» (#436)', () => {
   it('untilClosed=false — открытые задачи шага не читаются', async () => {
     const { service, creator } = harness({
       steps: [step({ untilClosed: false })],
-      origins: [{ taskId: 'open-1', name: 'Задание → АР', valueKey: 'd1' }],
+      origins: [{ taskId: 'open-1', name: 'Задание → АР', valueKey: DEPT_1 }],
     });
 
     const [transition] = (await decorate(service)).transitions;
@@ -184,10 +209,10 @@ describe('StepInputs — какие шаги попадают в окно (#436)
     expect(transition?.stepInputs).toBeUndefined();
   });
 
-  it('single с исполнителем из окна — попадает без галочек', async () => {
+  it('single с исполнителем «выбирают в окне» — попадает без галочек', async () => {
     const { service } = harness({
       steps: [step({ mode: { kind: 'single' } })],
-      template: template({ assignee: { kind: 'window' } }),
+      template: template({ assignee: { kind: 'ask' } }),
     });
 
     const [transition] = (await decorate(service)).transitions;
@@ -197,7 +222,8 @@ describe('StepInputs — какие шаги попадают в окно (#436)
         stepId: 'step-1',
         templateName: 'Задание сметчику',
         picks: null,
-        assignee: true,
+        assignee: 'required',
+        defaultAssignee: null,
         folder: false,
         projectId: 'project-1',
       },
@@ -213,7 +239,7 @@ describe('StepInputs — какие шаги попадают в окно (#436)
 
     expect(transition?.stepInputs?.[0]).toMatchObject({
       folder: true,
-      assignee: false,
+      assignee: null,
       projectId: 'project-1',
     });
   });
@@ -233,14 +259,14 @@ describe('StepInputs — какие шаги попадают в окно (#436)
     const { service } = harness({
       source: { projectId: null },
       steps: [step({ mode: { kind: 'single' }, place: { kind: 'window_folder' } })],
-      template: template({ assignee: { kind: 'window' } }),
+      template: template({ assignee: { kind: 'ask' } }),
     });
 
     const [transition] = (await decorate(service)).transitions;
 
     expect(transition?.stepInputs?.[0]).toMatchObject({
       folder: false,
-      assignee: true,
+      assignee: 'required',
       projectId: null,
     });
   });
@@ -315,5 +341,120 @@ describe('StepInputs — действия и пустые кнопки (#436)', 
       }),
     ).resolves.toEqual({ transitions: [], actions: [] });
     expect(workflows.load).not.toHaveBeenCalled();
+  });
+});
+
+describe('StepInputs — исполнитель каждой задачи (#436)', () => {
+  const peopleRule = {
+    kind: 'people' as const,
+    people: { kind: 'record' as const, role: 'creator' as const },
+  };
+  const person = (id: string) => ({ id, name: `Сотрудник ${id}` });
+
+  it('правило без замены — исполнителя не спрашиваем, шаг в окно не попадает', async () => {
+    const { service } = harness({
+      steps: [step({ mode: { kind: 'single' } })],
+      template: template({ assignee: { ...peopleRule, editable: false } }),
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs).toBeUndefined();
+  });
+
+  it('editable в одиночной задаче — исполнитель по правилу и замена', async () => {
+    const { service, targets } = harness({
+      people: [USER_1],
+      steps: [step({ mode: { kind: 'single' } })],
+      template: template({ assignee: { ...peopleRule, editable: true } }),
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]).toMatchObject({
+      picks: null,
+      assignee: 'editable',
+      defaultAssignee: person(USER_1),
+    });
+    expect(targets.find).toHaveBeenCalledWith('task');
+  });
+
+  it('«из записи» — один человек на все задачи, у каждой галочки свой по умолчанию', async () => {
+    const { service } = harness({
+      people: [USER_1],
+      template: template({ assignee: { ...peopleRule, editable: true } }),
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]?.picks?.map((pick) => pick.assignee)).toEqual([
+      person(USER_1),
+      person(USER_1),
+      person(USER_1),
+    ]);
+  });
+
+  it('«из записи» без человека — у галочек пусто, окно попросит выбрать', async () => {
+    const { service } = harness({
+      people: [],
+      template: template({ assignee: { ...peopleRule, editable: true } }),
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]?.picks?.map((pick) => pick.assignee)).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it('«отмеченный сотрудник» — по умолчанию сам отмеченный', async () => {
+    const { service } = harness({
+      template: template({ assignee: { kind: 'picked', editable: true } }),
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]?.picks?.map((pick) => pick.assignee)).toEqual([
+      person(DEPT_1),
+      person(DEPT_2),
+      person(DEPT_3),
+    ]);
+  });
+
+  it('«руководитель подразделения» — по умолчанию руководитель, без него пусто', async () => {
+    const { service, picks } = harness({
+      heads: new Map([
+        [DEPT_1, USER_1],
+        [DEPT_2, 'user-2'],
+      ]),
+      template: template({ assignee: { kind: 'picked_head', editable: true } }),
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(picks.headsOf).toHaveBeenCalledWith([DEPT_1, DEPT_2, DEPT_3], TX);
+    expect(transition?.stepInputs?.[0]?.picks?.map((pick) => pick.assignee)).toEqual([
+      person(USER_1),
+      person('user-2'),
+      null,
+    ]);
+  });
+
+  it('«выбирают в окне» — исполнителя спрашиваем обязательно, по умолчанию пусто', async () => {
+    const { service } = harness({ template: template({ assignee: { kind: 'ask' } }) });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]).toMatchObject({
+      assignee: 'required',
+      defaultAssignee: null,
+    });
+    expect(transition?.stepInputs?.[0]?.picks?.map((pick) => pick.assignee)).toEqual([
+      null,
+      null,
+      null,
+    ]);
   });
 });

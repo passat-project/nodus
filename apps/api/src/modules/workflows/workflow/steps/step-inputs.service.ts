@@ -1,8 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { StepInputDescriptor, StepPickOption, WorkflowStep } from '@nodus/contracts';
+import type {
+  StepInputDescriptor,
+  StepPickOption,
+  StepPeople,
+  TaskTemplate,
+  WorkflowStep,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../../core/ports/user-profile.port.js';
 import {
   WORKFLOW_TASK_CREATOR,
   type WorkflowTaskCreator,
@@ -18,16 +28,22 @@ import { TaskTemplatesRepository } from '../../templates/task-templates.reposito
 import { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
 import { WorkflowRepository } from '../workflow.repository.js';
-import { StepPickOptions } from './step-pick-options.service.js';
+import { StepPickOptions, type PickOption } from './step-pick-options.service.js';
+import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 
 type CreateTasksStep = Extract<WorkflowStep, { kind: 'create_tasks' }>;
+
+/** Исполнитель по умолчанию одной задачи (`{id, name}`; null — правила нет
+ *  или оно пусто) — как у галочки окна. */
+type StepDefaultAssignee = StepPickOption['assignee'];
 
 /**
  * Окно дозаполнения шагов создания задач (#436): сервер собирает по шагам
  * кнопки, что спросить у нажавшего — какие значения отметить, кого назначить
- * исполнителем, в какую папку положить задачу. Клиенту шаги не уходят, только
- * вопросы окна; спрашиваются только шаги верхнего уровня (вложенные в «для
- * каждой записи» не задаются: их запись цикла выбирает настройка).
+ * исполнителем (исполнитель свой у каждой отмеченной задачи), в какую папку
+ * положить задачу. Клиенту шаги не уходят, только вопросы окна;
+ * спрашиваются только шаги верхнего уровня (вложенные в «для каждой записи»
+ * не задаются: их запись цикла выбирает настройка).
  */
 @Injectable()
 export class StepInputs implements WorkflowStepInputsReader {
@@ -37,8 +53,10 @@ export class StepInputs implements WorkflowStepInputsReader {
     private readonly adapters: WorkflowEntityRegistry,
     private readonly templates: TaskTemplatesRepository,
     private readonly picks: StepPickOptions,
+    private readonly targets: WorkflowStepTargetRegistry,
     @Inject(WORKFLOW_TASK_CREATOR) private readonly creator: WorkflowTaskCreator,
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
+    @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
 
   /** Дописать `stepInputs` кнопкам записи: маршрут типа записи читается
@@ -109,19 +127,37 @@ export class StepInputs implements WorkflowStepInputsReader {
       if (step.kind !== 'create_tasks') continue;
       const template = step.templateId ? await this.templates.findById(step.templateId, tx) : null;
       if (!template || template.archivedAt !== null) continue;
+      // Исполнитель в окне (#436): `ask` — правила нет, выбрать обязательно;
+      // `editable` — правило подставляет, нажавший может заменить; иначе не
+      // спрашиваем вовсе (исполнителя задаёт правило).
+      const assignee = assigneeAskOf(template.assignee);
+      const options =
+        step.mode.kind === 'per_value'
+          ? await this.picks.options(tx, source, step.mode.source, actor)
+          : [];
+      // Исполнитель по умолчанию — свой у каждой задачи: ключ — отмеченное
+      // значение, у одиночной задачи — `''`.
+      const defaults = await this.assigneeDefaults(
+        tx,
+        template.assignee,
+        source,
+        step.mode.kind === 'per_value' ? options.map((option) => option.value) : [''],
+      );
       const picks =
-        step.mode.kind === 'per_value' ? await this.picksOf(tx, step, source, actor) : null;
-      const assignee = template.assignee?.kind === 'window';
+        step.mode.kind === 'per_value'
+          ? await this.picksOf(tx, step, source, actor, options, defaults)
+          : null;
       // Папку выбирают только в проекте: у записи без проекта папок нет, и
       // дерево окну показать нечего — шаг откажет на нажатии понятной
       // причиной (публикация проекта не знает).
       const folder = step.place.kind === 'window_folder' && source.projectId !== null;
-      if (picks === null && !assignee && !folder) continue;
+      if (picks === null && assignee === null && !folder) continue;
       descriptors.push({
         stepId: step.id,
         templateName: template.name,
         picks,
         assignee,
+        defaultAssignee: step.mode.kind === 'single' ? (defaults.get('') ?? null) : null,
         folder,
         projectId: source.projectId,
       });
@@ -129,20 +165,85 @@ export class StepInputs implements WorkflowStepInputsReader {
     return descriptors;
   }
 
-  /** Варианты галочек с отметкой «уже выдано»: у шага с защитой от повтора
-   *  выданное значение помечается незакрытой задачей (её имя — только если
-   *  нажавший её видит). */
+  /**
+   * Исполнители задач по правилу шаблона (#436): `people` — один человек на
+   * все задачи шага, `picked` — сам отмеченный сотрудник, `picked_head` —
+   * руководитель отмеченного подразделения. Ключ — значение галочки (`''` —
+   * одиночная задача). Нет пары (уволен, у подразделения нет руководителя) —
+   * значения нет: окно покажет пустое обязательное поле.
+   */
+  private async assigneeDefaults(
+    tx: TransactionClient,
+    rule: TaskTemplate['assignee'],
+    source: ConditionRecordData,
+    keys: readonly string[],
+  ): Promise<ReadonlyMap<string, StepDefaultAssignee>> {
+    if (rule === null || rule.kind === 'ask') return new Map();
+    if (rule.kind === 'people') {
+      const person = await this.peopleOf(tx, rule.people, source);
+      return new Map(keys.map((key) => [key, person] as const));
+    }
+    // Отмеченное значение — id сотрудника или подразделения; у одиночной
+    // задачи его нет (публикация такие правила с одиночным режимом не
+    // пропускает) — пустой ключ не превращаем в запрос по id.
+    const values = keys.filter((key) => key !== '');
+    if (rule.kind === 'picked') {
+      const names = await this.namesOf(values, tx);
+      return new Map(values.map((key) => [key, names.get(key) ?? null] as const));
+    }
+    const heads = await this.picks.headsOf(values, tx);
+    const names = await this.namesOf([...heads.values()], tx);
+    return new Map(
+      values.map((key) => {
+        const head = heads.get(key);
+        return [key, head ? (names.get(head) ?? null) : null] as const;
+      }),
+    );
+  }
+
+  /** Человек правила «из записи/поля/роли» — первый подходящий: та же
+   *  выборка владельца записи, что у исполнителя шагов. */
+  private async peopleOf(
+    tx: TransactionClient,
+    people: StepPeople,
+    source: ConditionRecordData,
+  ): Promise<StepDefaultAssignee> {
+    const resolved = await this.targets.find(source.kind)?.resolvePeople?.(tx, source.id, people);
+    const [id] = resolved ?? [];
+    return id ? ((await this.namesOf([id], tx)).get(id) ?? null) : null;
+  }
+
+  /** Исполнители по умолчанию с именами — `{id, name}` для окна. */
+  private async namesOf(
+    userIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<ReadonlyMap<string, StepDefaultAssignee>> {
+    const ids = [...new Set(userIds)];
+    if (ids.length === 0) return new Map();
+    const refs = await this.profiles.findRefs(ids, tx);
+    return new Map(refs.map((ref) => [ref.id, { id: ref.id, name: ref.displayName }] as const));
+  }
+
+  /** Варианты галочек с отметкой «уже выдано» и исполнителем по умолчанию:
+   *  у шага с защитой от повтора выданное значение помечается незакрытой
+   *  задачей (её имя — только если нажавший её видит). */
   private async picksOf(
     tx: TransactionClient,
     step: CreateTasksStep,
     source: ConditionRecordData,
     actor: ProjectActor,
+    options: readonly PickOption[],
+    defaults: ReadonlyMap<string, StepDefaultAssignee>,
   ): Promise<StepPickOption[]> {
     if (step.mode.kind !== 'per_value') return [];
-    const options = await this.picks.options(tx, source, step.mode.source, actor);
-    if (!step.untilClosed) return options.map((option) => ({ ...option, issued: null }));
-    const issued = await this.issuedOf(tx, source, step.id, actor);
-    return options.map((option) => ({ ...option, issued: issued.get(option.value) ?? null }));
+    const issued = step.untilClosed
+      ? await this.issuedOf(tx, source, step.id, actor)
+      : new Map<string, StepPickOption['issued']>();
+    return options.map((option) => ({
+      ...option,
+      assignee: defaults.get(option.value) ?? null,
+      issued: issued.get(option.value) ?? null,
+    }));
   }
 
   /** Незакрытые задачи, созданные этим шагом из этой записи, по значениям:
@@ -177,4 +278,13 @@ export class StepInputs implements WorkflowStepInputsReader {
       ]),
     );
   }
+}
+
+/** Вопрос исполнителя окну по правилу шаблона (#436): `ask` — правила нет,
+ *  выбрать обязательно; `editable` — правило подставляет своего, нажавший
+ *  может заменить; иначе окно исполнителя не спрашивает. */
+function assigneeAskOf(rule: TaskTemplate['assignee']): StepInputDescriptor['assignee'] {
+  if (rule === null) return null;
+  if (rule.kind === 'ask') return 'required';
+  return rule.editable ? 'editable' : null;
 }

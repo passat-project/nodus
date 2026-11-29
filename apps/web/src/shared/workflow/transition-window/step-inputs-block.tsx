@@ -7,33 +7,57 @@ import { FileStack } from 'lucide-react';
 import { TaskCreateStructure, useTaskCreateStructure } from '../../tasks/task-create-structure.js';
 import { PeopleField } from '../../ui/people-field.js';
 
-/** Ввод окна по шагу: `TransitionFormInput.steps[stepId]`. */
+/** Ввод окна по шагу: `TransitionFormInput.steps[stepId]`. Исполнитель —
+ *  у каждой создаваемой задачи свой: ключ — отмеченное значение, у одиночной
+ *  задачи — `''`. Не задан — по правилу шаблона (умолчание дескриптора). */
 export interface StepInputValue {
   picks?: string[];
-  assigneeId?: string;
+  assignees?: Readonly<Record<string, string>>;
   nodeId?: string;
 }
 export type StepInputsValue = Readonly<Record<string, StepInputValue>>;
 
-/** Заполнено ли всё, что спрашивает окно (иначе «Применить» недоступна). */
+const SINGLE = '';
+
+/** Исполнитель задачи: выбранный в окне, иначе — умолчание правила. */
+function assigneeOf(
+  input: StepInputValue,
+  key: string,
+  fallback: StepInputDescriptor['defaultAssignee'],
+): string | null {
+  return input.assignees?.[key] ?? fallback?.id ?? null;
+}
+
+/** Заполнено ли всё, что спрашивает окно (иначе «Применить» недоступна):
+ *  у каждой задачи, которую создаст шаг, должен быть исполнитель. */
 export function stepInputsComplete(
   descriptors: readonly StepInputDescriptor[],
   value: StepInputsValue,
 ): boolean {
   return descriptors.every((descriptor) => {
-    const input = value[descriptor.stepId];
-    if (descriptor.picks && (input?.picks?.length ?? 0) === 0) return false;
-    if (descriptor.assignee && !input?.assigneeId) return false;
-    if (descriptor.folder && !input?.nodeId) return false;
-    return true;
+    const input = value[descriptor.stepId] ?? {};
+    if (descriptor.folder && !input.nodeId) return false;
+    if (descriptor.picks) {
+      const picked = new Set(input.picks ?? []);
+      if (picked.size === 0) return false;
+      if (descriptor.assignee === null) return true;
+      return descriptor.picks
+        .filter((option) => picked.has(option.value))
+        .every((option) => assigneeOf(input, option.value, option.assignee) !== null);
+    }
+    return (
+      descriptor.assignee === null || assigneeOf(input, SINGLE, descriptor.defaultAssignee) !== null
+    );
   });
 }
 
 /**
- * Окно дозаполнения (#436): «Следующая задача: <шаблон>» — галочки «Кому
- * выдать» (выданное и незакрытое — отмечено «уже выдано» и недоступно),
- * исполнитель, если шаблон его спрашивает. Блок на шаг, в порядке шагов.
- * Папку «из окна» выбирают тем же деревом, что в окне создания задачи.
+ * Окно дозаполнения (#436): «Следующая задача: <шаблон>». Галочки «Кому
+ * выдать» — по задаче на каждую; у каждой отмеченной строки — СВОЙ
+ * исполнитель (руководитель отмеченного подразделения, отмеченный сотрудник
+ * или выбранный здесь), заменить можно, если шаблон это разрешает.
+ * Выданное и незакрытое — «уже выдано», недоступно. Папку «из окна»
+ * выбирают тем же деревом, что в окне создания задачи.
  */
 export function StepInputsBlock({
   descriptors,
@@ -49,12 +73,19 @@ export function StepInputsBlock({
   const w = ui.automation.templates.window;
   const patch = (stepId: string, next: StepInputValue) =>
     onChange({ ...value, [stepId]: { ...value[stepId], ...next } });
+  const setAssignee = (stepId: string, key: string, userId: string | undefined) => {
+    const current = { ...(value[stepId]?.assignees ?? {}) };
+    if (userId) current[key] = userId;
+    else delete current[key];
+    patch(stepId, { assignees: current });
+  };
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {descriptors.map((descriptor) => {
         const input = value[descriptor.stepId] ?? {};
         const picks = new Set(input.picks ?? []);
+        const asks = descriptor.assignee !== null;
         return (
           <section
             key={descriptor.stepId}
@@ -67,51 +98,64 @@ export function StepInputsBlock({
             </p>
             {descriptor.picks ? (
               <fieldset className="flex min-w-0 flex-col gap-1">
-                <legend className="mb-1 text-xs text-muted-foreground">{w.picks}</legend>
+                <legend className="mb-1 flex w-full justify-between text-xs text-muted-foreground">
+                  <span>{w.picks}</span>
+                  {asks ? <span>{w.assignee}</span> : null}
+                </legend>
                 {descriptor.picks.map((option) => {
                   const issued = option.issued !== null;
+                  const checked = !issued && picks.has(option.value);
                   return (
-                    <label
+                    <div
                       key={option.value}
                       className={cn(
-                        'flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm',
-                        issued ? 'text-muted-foreground' : 'cursor-pointer hover:bg-muted',
+                        'flex min-h-9 min-w-0 items-center gap-2 rounded-md px-1.5 text-sm',
+                        issued ? 'text-muted-foreground' : 'hover:bg-muted',
                       )}
                     >
-                      <Checkbox
-                        checked={issued || picks.has(option.value)}
-                        disabled={disabled || issued}
-                        onCheckedChange={(checked) => {
-                          const next = new Set(picks);
-                          if (checked === true) next.add(option.value);
-                          else next.delete(option.value);
-                          patch(descriptor.stepId, { picks: [...next] });
-                        }}
-                      />
-                      <span className="min-w-0 truncate">{option.label}</span>
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                        <Checkbox
+                          checked={issued || checked}
+                          disabled={disabled || issued}
+                          onCheckedChange={(next) => {
+                            const set = new Set(picks);
+                            if (next === true) set.add(option.value);
+                            else set.delete(option.value);
+                            patch(descriptor.stepId, { picks: [...set] });
+                          }}
+                        />
+                        <span className="min-w-0 truncate">{option.label}</span>
+                      </label>
                       {issued ? (
-                        <span className="ml-auto shrink-0 text-xs">
+                        <span className="shrink-0 text-xs">
                           {option.issued?.name ? `${w.issued} · ${option.issued.name}` : w.issued}
                         </span>
+                      ) : asks && checked ? (
+                        <AssigneeInput
+                          userId={assigneeOf(input, option.value, option.assignee)}
+                          label={`${w.assignee}: ${option.label}`}
+                          disabled={disabled}
+                          onChange={(userId) =>
+                            setAssignee(descriptor.stepId, option.value, userId)
+                          }
+                        />
+                      ) : asks && option.assignee ? (
+                        <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
+                          {option.assignee.name}
+                        </span>
                       ) : null}
-                    </label>
+                    </div>
                   );
                 })}
               </fieldset>
-            ) : null}
-            {descriptor.assignee ? (
-              <div className="flex min-w-0 flex-col gap-1">
+            ) : asks ? (
+              <div className="flex min-w-0 items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">{w.assignee}</span>
-                <PeopleField
-                  selectedIds={input.assigneeId ? [input.assigneeId] : []}
-                  placeholder={w.assignee}
-                  ariaLabel={w.assignee}
+                <AssigneeInput
+                  userId={assigneeOf(input, SINGLE, descriptor.defaultAssignee)}
+                  label={w.assignee}
                   disabled={disabled}
-                  onToggle={(userId) =>
-                    patch(descriptor.stepId, {
-                      assigneeId: input.assigneeId === userId ? undefined : userId,
-                    })
-                  }
+                  onChange={(userId) => setAssignee(descriptor.stepId, SINGLE, userId)}
                 />
               </div>
             ) : null}
@@ -125,6 +169,32 @@ export function StepInputsBlock({
           </section>
         );
       })}
+    </div>
+  );
+}
+
+/** Исполнитель одной задачи: один сотрудник; пусто — подсказка «выберите». */
+function AssigneeInput({
+  userId,
+  label,
+  disabled,
+  onChange,
+}: {
+  userId: string | null;
+  label: string;
+  disabled: boolean;
+  onChange: (userId: string | undefined) => void;
+}) {
+  const w = ui.automation.templates.window;
+  return (
+    <div className="w-60 max-w-[55%] min-w-0 shrink-0">
+      <PeopleField
+        selectedIds={userId ? [userId] : []}
+        placeholder={w.assigneeMissing}
+        ariaLabel={label}
+        disabled={disabled}
+        onToggle={(next) => onChange(next === userId ? undefined : next)}
+      />
     </div>
   );
 }

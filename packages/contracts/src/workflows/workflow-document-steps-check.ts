@@ -55,9 +55,9 @@ export interface WorkflowStepFacts {
 export interface WorkflowTemplateFacts {
   typeId: string;
   archived: boolean;
-  /** Откуда берётся исполнитель: люди записи, окно кнопки, отмеченное
-   *  значение; null — исполнителя нет (ответственный — постановщик). */
-  assigneeKind: 'people' | 'window' | 'picked' | null;
+  /** Правило исполнителя шаблона (`TaskTemplateAssignee['kind']`); null —
+   *  правила нет (ответственный — постановщик). */
+  assigneeKind: 'people' | 'picked' | 'picked_head' | 'ask' | null;
 }
 
 /** Выборки, которые дают задачи: участники, связи и «для каждой записи»
@@ -426,7 +426,7 @@ function checkCreateTasks(
     nested &&
     (step.mode.kind === 'per_value' ||
       step.place.kind === 'window_folder' ||
-      template?.assigneeKind === 'window')
+      template?.assigneeKind === 'ask')
   ) {
     push(ctx, 'step_input_nested', path);
   }
@@ -443,6 +443,22 @@ function checkCreateTasks(
     (step.mode.kind === 'single' || !picksArePeople(step.mode.source, ctx))
   ) {
     push(ctx, 'step_picked_not_people', path);
+  }
+  // Галочки-подразделения без списка — в окне нечего отметить.
+  if (
+    step.mode.kind === 'per_value' &&
+    step.mode.source.kind === 'departments' &&
+    step.mode.source.ids.length === 0
+  ) {
+    push(ctx, 'step_pick_field_invalid', path);
+  }
+  // «Руководитель отмеченного подразделения»: галочки обязаны быть
+  // подразделениями — у сотрудника или варианта списка руководителя нет.
+  if (
+    template?.assigneeKind === 'picked_head' &&
+    (step.mode.kind === 'single' || step.mode.source.kind !== 'departments')
+  ) {
+    push(ctx, 'step_picked_not_departments', path);
   }
   // Без определений атрибутов области проверять ссылки нечем (старые
   // вызовы и редактор до загрузки справочника) — как у людей шага.

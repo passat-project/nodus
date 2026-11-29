@@ -341,7 +341,9 @@ export const transitionFormInputSchema = z
         z
           .object({
             picks: z.array(z.string().min(1).max(200)).max(50).optional(),
-            assigneeId: z.uuid().optional(),
+            /** Исполнитель каждой задачи: ключ — отмеченное значение, у
+             *  одиночной задачи — `''`. Не задано — по правилу шаблона. */
+            assignees: z.record(z.string().max(200), z.uuid()).optional(),
             nodeId: z.uuid().optional(),
           })
           .strict(),

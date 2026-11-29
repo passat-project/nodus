@@ -220,22 +220,7 @@ describe('runCreateTasks — защита от повтора (#436)', () => {
     expect(creator.create).not.toHaveBeenCalled();
   });
 
-  it('«по каждому»: отмеченное уже выданное значение — still_open', async () => {
-    const { deps, creator } = harness();
-    creator.openOrigins.mockResolvedValue([
-      { taskId: 'open-1', name: 'АР', valueKey: DEPT_1 },
-      { taskId: 'open-2', name: 'ВК', valueKey: DEPT_4 },
-    ]);
-
-    await expect(
-      runCreateTasks(TX, step({ mode: perValue }), { picks: [DEPT_1, DEPT_2] }, deps),
-    ).rejects.toMatchObject({
-      details: { reason: 'still_open', record: { id: 'open-1', name: 'АР' } },
-    });
-    expect(creator.create).not.toHaveBeenCalled();
-  });
-
-  it('«по каждому»: неотмеченное открытое значение не мешает', async () => {
+  it('«по каждому»: мешает только отмеченное выданное значение', async () => {
     const { deps, creator } = harness();
     creator.openOrigins.mockResolvedValue([{ taskId: 'open-2', name: 'ВК', valueKey: DEPT_4 }]);
 
@@ -243,6 +228,12 @@ describe('runCreateTasks — защита от повтора (#436)', () => {
 
     expect(created).toHaveLength(1);
     expect(createdInput(creator).origin.valueKey).toBe(DEPT_1);
+    creator.openOrigins.mockResolvedValue([{ taskId: 'open-1', name: 'АР', valueKey: DEPT_1 }]);
+    await expect(
+      runCreateTasks(TX, step({ mode: perValue }), { picks: [DEPT_1, DEPT_2] }, deps),
+    ).rejects.toMatchObject({
+      details: { reason: 'still_open', record: { id: 'open-1', name: 'АР' } },
+    });
   });
 
   it('untilClosed=false: открытые задачи не мешают и не читаются', async () => {

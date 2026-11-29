@@ -178,6 +178,22 @@
 (`correspondence/workflow/letter-step-target.ts`), `project` и `node`
 (`projects/ports/project-step-target.provider.ts`).
 
+Шаг «Создать задачи по шаблону» (`create_tasks`, #436): одна задача или по
+одной на каждое отмеченное значение, место шага, происхождение в
+`record_origins`, защита от повтора под замком исходной записи. **Исполнитель —
+свойство каждой задачи, а не шага**: шаблон задаёт правило (`assignee` в
+`task-templates.schemas.ts`) — `people` (человек исходной записи/поля/роли,
+один на все задачи шага), `picked` (отмеченный сотрудник; галочки —
+сотрудники), `picked_head` (руководитель отмеченного подразделения; галочки —
+`departments.ids` шага), `ask` (правила нет — нажавший выбирает в окне) или
+`null` (постановщик). `editable` у правила — окно показывает исполнителя рядом
+с каждой галочкой и разрешает замену (`form.steps[stepId].assignees:
+Record<значение | '', userId>`); правило дало пусто (уволен, пустая роль, у
+подразделения нет руководителя) — отказ шага `people_empty`, нажавшего молча не
+подставляем. Руководителей подразделений отдаёт `ORG_STRUCTURE_READER.headsOf`
+(то же поле `departments.head_id`, что у `managerChainOf`, без подъёма по
+дереву), вопросы окна собирает `workflow/steps/step-inputs.service.ts`.
+
 События: `workflow.step_notice` пишет `StepRunner`, адресатов разносит
 `notifications/events/workflow-step-notice.handler.ts`; `workflow.step_message`
 пишет `StepRunner`, сообщение в чат записи/канал проекта —

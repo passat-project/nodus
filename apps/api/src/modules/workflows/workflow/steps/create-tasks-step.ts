@@ -24,7 +24,9 @@ type CreateTasksStep = Extract<CatalogStep, { kind: 'create_tasks' }>;
 /** Ввод окна дозаполнения шага (`TransitionFormInput.steps[stepId]`). */
 export interface CreateTasksInput {
   picks?: string[];
-  assigneeId?: string;
+  /** Исполнитель каждой задачи: ключ — отмеченное значение, у одиночной
+   *  задачи — `''`. Принимается только правилом `ask` или `editable`. */
+  assignees?: Record<string, string>;
   nodeId?: string;
 }
 
@@ -45,6 +47,9 @@ export interface CreateTasksDeps {
   }>;
   /** Исполнитель шаблона «из записи/поля/роли» (первый подходящий). */
   people(template: TaskTemplate): Promise<string | null>;
+  /** Руководители подразделений пачкой (`Map<подразделение, руководитель>`):
+   *  исполнитель задачи «руководителю отмеченного подразделения». */
+  heads(departmentIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Значение папки из поля-ссылки исходной записи. */
   refNode(field: string): Promise<string | null>;
   creatorId: string;
@@ -102,26 +107,25 @@ export async function runCreateTasks(
   }
 
   const place = await placeOf(step, input, deps);
-  const assigneeFixed =
-    template.assignee?.kind === 'window'
-      ? (input?.assigneeId ?? null)
-      : template.assignee?.kind === 'people'
-        ? await deps.people(template)
-        : null;
-  if (template.assignee?.kind === 'window' && assigneeFixed === null) {
-    throw await deps.fail('step_input_missing');
-  }
-  // Исполнитель «из записи/поля/роли» пуст (#436): постановщика молча не
-  // подставляем — задача без назначенного человека не должна рождаться.
-  if (template.assignee?.kind === 'people' && assigneeFixed === null) {
-    throw await deps.fail('people_empty');
-  }
+  const rule = template.assignee;
+  // Исполнитель по умолчанию от правила шаблона (#436): `people` — один
+  // человек на все задачи шага, `picked` — отмеченный сотрудник,
+  // `picked_head` — руководитель отмеченного подразделения. Считается до
+  // создания: пустое правило — отказ, а не задача без назначенного человека.
+  const defaults: AssigneeDefaults = {
+    people: rule?.kind === 'people' ? await deps.people(template) : null,
+    heads:
+      rule?.kind === 'picked_head'
+        ? await deps.heads(values.filter((value): value is string => value !== null))
+        : new Map<string, string>(),
+  };
   const baseTitle = await deps.title(template);
   const fields = await deps.fields(template);
 
   const created: { id: string; name: string }[] = [];
   for (const value of values) {
     const label = value === null ? null : (options.get(value) ?? null);
+    const assigneeId = await assigneeOf(rule, value ?? '', value, input, defaults, deps);
     created.push(
       await createGuarded(tx, deps, {
         typeId: template.typeId,
@@ -129,7 +133,7 @@ export async function runCreateTasks(
         projectId: source.projectId,
         nodeId: place.nodeId,
         parentId: place.parentId,
-        assigneeId: template.assignee?.kind === 'picked' ? value : assigneeFixed,
+        assigneeId,
         deadline: fields.deadline,
         ...(fields.priority ? { priority: fields.priority } : {}),
         customFields: fields.customFields,
@@ -146,6 +150,50 @@ export async function runCreateTasks(
     );
   }
   return created;
+}
+
+/** Исполнители по правилу шаблона, посчитанные до создания задач. */
+interface AssigneeDefaults {
+  /** Человек правила «из записи/поля/роли» (один на все задачи шага). */
+  people: string | null;
+  /** Руководители отмеченных подразделений: значение галочки → сотрудник. */
+  heads: ReadonlyMap<string, string>;
+}
+
+/**
+ * Исполнитель одной создаваемой задачи (#436): ввод окна (только у правила
+ * `ask` или `editable` — иначе ввод игнорируется) → правило шаблона →
+ * `null` (постановщик). Правило дало пусто (уволен, пустая роль, у
+ * подразделения нет руководителя) — отказ `people_empty`; `ask` без ввода —
+ * `step_input_missing`: нажавшего молча не подставляем.
+ */
+async function assigneeOf(
+  rule: TaskTemplate['assignee'],
+  key: string,
+  value: string | null,
+  input: CreateTasksInput | undefined,
+  defaults: AssigneeDefaults,
+  deps: CreateTasksDeps,
+): Promise<string | null> {
+  if (rule !== null && (rule.kind === 'ask' || rule.editable)) {
+    const replaced = input?.assignees?.[key];
+    if (replaced) return replaced;
+  }
+  if (rule === null) return null;
+  const fromRule =
+    rule.kind === 'people'
+      ? defaults.people
+      : rule.kind === 'picked'
+        ? value
+        : rule.kind === 'picked_head'
+          ? value === null
+            ? null
+            : (defaults.heads.get(value) ?? null)
+          : null;
+  if (fromRule === null) {
+    throw await deps.fail(rule.kind === 'ask' ? 'step_input_missing' : 'people_empty');
+  }
+  return fromRule;
 }
 
 /** Отказы применимости типа к месту (#665): шаг называет причину человеком. */
@@ -214,7 +262,8 @@ async function placeOf(
 export interface CreateTasksServices {
   creator: WorkflowTaskCreator;
   templates: Pick<TaskTemplatesRepository, 'findById'>;
-  /** Варианты галочек источника (#436): подписи и проверка подделки ввода. */
+  /** Варианты галочек источника (#436): подписи и проверка подделки ввода;
+   *  он же отдаёт руководителей подразделений (тот же порт оргструктуры). */
   picks: StepPickOptions;
 }
 
@@ -266,6 +315,7 @@ export async function createTasksStep(
       template.assignee?.kind === 'people'
         ? ((await runner.people(tx, ctx.host, template.assignee.people))[0] ?? null)
         : null,
+    heads: async (departmentIds) => services.picks.headsOf(departmentIds, tx),
     refNode: async (field) => {
       const value = source.values[field.replace(/^cf\./, '')];
       return typeof value === 'string' ? value : null;

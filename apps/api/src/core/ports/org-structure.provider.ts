@@ -65,15 +65,24 @@ export class OrgStructureProvider implements OrgStructureReader {
     });
   }
 
-  /** Действующие управленческие подразделения (#436): архивные не
-   *  предлагаются, юридические (`kind='legal'`) — не оргструктура компании;
-   *  порядок по названию — стабильные галочки окна. */
-  async activeDepartments(): Promise<{ id: string; name: string }[]> {
-    return this.prisma.department.findMany({
-      where: { isActive: true, kind: 'management' },
-      select: { id: true, name: true },
-      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+  /** Руководители подразделений пачкой (#436): то же поле, что берёт
+   *  `managerChainOf` (`head_id`), но без подъёма по дереву — «руководитель
+   *  отмеченного подразделения». Архивное подразделение и уволенный
+   *  руководитель пары не дают: задачу такому исполнителю не назначить. */
+  async headsOf(
+    departmentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string>> {
+    if (departmentIds.length === 0) return new Map();
+    const rows = await this.db(tx).department.findMany({
+      where: {
+        id: { in: [...new Set(departmentIds)] },
+        isActive: true,
+        head: { is: { status: 'active' } },
+      },
+      select: { id: true, headId: true },
     });
+    return new Map(rows.flatMap((row) => (row.headId ? [[row.id, row.headId] as const] : [])));
   }
 
   /**

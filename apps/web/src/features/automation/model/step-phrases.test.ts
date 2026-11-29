@@ -177,7 +177,7 @@ describe('stepPhrase — шаг словами (#634)', () => {
     expect(
       stepPhrase(
         step({
-          mode: { kind: 'per_value', source: { kind: 'departments' } },
+          mode: { kind: 'per_value', source: { kind: 'departments', ids: [] } },
           untilClosed: true,
         }),
         lookups,

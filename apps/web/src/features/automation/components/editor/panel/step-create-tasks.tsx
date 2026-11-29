@@ -16,6 +16,7 @@ import {
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { ModeChoices, SwitchRow } from '../../../../../shared/ui/panel/panel-kit.js';
 import { PhraseRow } from './condition-phrase.js';
+import { StepDepartmentsPicker } from './step-departments-picker.js';
 import { useAllTaskTemplates } from './use-all-task-templates.js';
 
 type CreateTasks = Extract<CatalogStep | WorkflowNestedStep, { kind: 'create_tasks' }>;
@@ -185,9 +186,9 @@ export function CreateTasksRows({
                   ? { kind }
                   : {
                       kind,
-                      source: pickFields[0]
-                        ? { kind: 'field', field: customFieldKey(pickFields[0].id) }
-                        : { kind: 'departments' },
+                      // Задание смежникам — основной случай: подразделения
+                      // (список настройщик заполняет ниже), поле — по выбору.
+                      source: { kind: 'departments', ids: [] },
                     },
             })
           }
@@ -203,7 +204,7 @@ export function CreateTasksRows({
                   kind: 'per_value',
                   source:
                     value === DEPARTMENTS
-                      ? { kind: 'departments' }
+                      ? { kind: 'departments', ids: [] }
                       : { kind: 'field', field: value as never },
                 },
               })
@@ -223,6 +224,20 @@ export function CreateTasksRows({
           </Select>
         ) : null}
       </PhraseRow>
+      {step.mode.kind === 'per_value' && step.mode.source.kind === 'departments' ? (
+        <PhraseRow label={t.step.pickDepartmentsList}>
+          <StepDepartmentsPicker
+            ids={step.mode.source.ids}
+            readOnly={readOnly}
+            onChange={(ids) =>
+              onChange({
+                ...step,
+                mode: { kind: 'per_value', source: { kind: 'departments', ids } },
+              })
+            }
+          />
+        </PhraseRow>
+      ) : null}
 
       <PhraseRow label={t.step.rowGuard}>
         <SwitchRow
