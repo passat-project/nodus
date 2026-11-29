@@ -65,6 +65,7 @@ const message: WorkflowStep = {
   kind: 'post_message',
   to: 'record_chat',
   text: { kind: 'text', text: 'Запись создана' },
+  condition: null,
 };
 
 const mkRule = (id: string, extra: Partial<WorkflowRule> = {}): WorkflowRule => ({
