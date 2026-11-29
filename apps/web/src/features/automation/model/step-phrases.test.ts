@@ -211,7 +211,10 @@ describe('stepPhrase — шаг словами (#634)', () => {
       `${p.assignNumber} «${p.deletedField}»`,
     );
     expect(
-      selectionPhrase({ subject: { kind: 'ref_field', field: OTHER_FIELD }, where: [], excludeHost: false }, lookups),
+      selectionPhrase(
+        { subject: { kind: 'ref_field', field: OTHER_FIELD }, where: [], excludeHost: false },
+        lookups,
+      ),
     ).toContain(`«${p.deletedField}»`);
   });
 
