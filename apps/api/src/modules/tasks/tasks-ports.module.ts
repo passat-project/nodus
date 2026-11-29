@@ -64,7 +64,9 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
   imports: [
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => CustomFieldsPortsModule),
-    WorkflowsPortsModule,
+    // Цикл портов разорван forwardRef: «Процессы» берут у задач
+    // WORKFLOW_TASK_CREATOR (#436), а задачи — движок и каталог «Процессов».
+    forwardRef(() => WorkflowsPortsModule),
   ],
   providers: [
     OrgStructureProvider,

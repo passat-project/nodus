@@ -1,4 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
+
+import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { DiscoveryModule } from '@nestjs/core';
 
 import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
@@ -49,7 +51,13 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
   // при bootstrap (тот же приём, что eventType у обработчиков событий).
   // NUMBER_ISSUE движка выдачи (#630) живёт в custom-fields; цикл портов
   // разорван forwardRef (оба модуля — тонкие адаптеры, не домены).
-  imports: [DiscoveryModule, forwardRef(() => CustomFieldsPortsModule)],
+  // Создатель задач для шага «Создать задачи по шаблону» (#436) живёт в
+  // порт-модуле задач, который сам импортирует этот модуль — цикл forwardRef.
+  imports: [
+    DiscoveryModule,
+    forwardRef(() => CustomFieldsPortsModule),
+    forwardRef(() => TasksPortsModule),
+  ],
   providers: [
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },

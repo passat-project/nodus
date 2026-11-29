@@ -30,10 +30,6 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import {
-  WORKFLOW_ENGINE,
-  type WorkflowEnginePort,
-} from '../../workflows/ports/workflow-engine.port.js';
 import { audienceIds, planHolderIds } from '../access/task-access.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
@@ -78,7 +74,6 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(NUMBER_ISSUE) private readonly numberIssues: NumberIssue,
-    @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
 
@@ -134,7 +129,6 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       press: this.press,
       projects: this.projects,
       policy: this.policy,
-      engine: this.engine,
       events: this.eventBus,
     };
     // Личные маршруты держателей не готовим: `placements.prepare` — отдельная

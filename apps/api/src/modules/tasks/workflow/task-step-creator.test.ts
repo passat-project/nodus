@@ -118,7 +118,6 @@ function setup() {
   const numbers = {
     planOnCreate: vi.fn(async () => ({ ok: true, issue: async () => ({}) })),
   };
-  const engine = { execute: vi.fn(async () => ({ stage: STAGE, recordId: 'rec-1' })) };
   const profiles = {
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
   };
@@ -137,7 +136,6 @@ function setup() {
     projects as never,
     customFields as never,
     numbers as never,
-    engine as never,
     profiles as never,
   );
   return {

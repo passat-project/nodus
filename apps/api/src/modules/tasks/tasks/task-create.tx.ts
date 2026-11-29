@@ -73,7 +73,13 @@ export interface TaskCreateDeps {
   press: PressRoundsService;
   projects: ProjectReader;
   policy: TaskCreatePolicy;
-  engine: WorkflowEnginePort;
+  /**
+   * Движок нужен только запрошенной цели перехода (дверь создания с канбана).
+   * Шаг «Создать задачи по шаблону» его не передаёт — и не должен: движок
+   * зависит от исполнителя шагов, а тот от создателя задач (#436) — цикл
+   * провайдеров, который forwardRef модулей не разрывает.
+   */
+  engine?: WorkflowEnginePort;
   events: EventBus;
 }
 
@@ -161,6 +167,9 @@ export async function createTaskInTx(
   }
   let finalStage: { id: string; systemState: string; outcome: string | null } = plan.initial;
   if (!plan.targetIsInitial && plan.requested) {
+    if (!deps.engine) {
+      throw new Error('Task creation requests a stage, but the workflow engine is not provided');
+    }
     const execution = await deps.engine.execute(tx, task.id, 'task', plan.actor, plan.requested, {
       confirmEmptyNumberParts: body.confirmEmptyNumberParts,
     });
