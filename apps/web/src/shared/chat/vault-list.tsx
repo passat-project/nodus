@@ -11,7 +11,7 @@ import { ui } from '@nodus/contracts';
 
 import { FileTypeIcon } from '../files/file-type-icon.js';
 import { formatBytes, formatDateTimeShort, formatVideoDuration } from '../lib/format.js';
-import { useJumpStore } from './jump-store.js';
+import { useVaultJump, withThreadMark } from './use-vault-jump.js';
 import { VideoPlayGlyph } from './video-play-glyph.js';
 
 /**
@@ -129,7 +129,8 @@ export function VaultRow({
   onOpen?: () => void;
   downloadUrl?: string;
 }) {
-  const jump = () => useJumpStore.getState().request(conversationId, messageId, threadRootId);
+  const vaultJump = useVaultJump(conversationId);
+  const jump = () => vaultJump(messageId, threadRootId);
   return (
     <button
       type="button"
@@ -203,7 +204,8 @@ export function VaultLinkCard({
   messageId: string;
   threadRootId: string | null;
 }) {
-  const jump = () => useJumpStore.getState().request(conversationId, messageId, threadRootId);
+  const vaultJump = useVaultJump(conversationId);
+  const jump = () => vaultJump(messageId, threadRootId);
   let domain = url;
   try {
     domain = new URL(url).host;
@@ -239,7 +241,7 @@ export function VaultLinkCard({
           {ready && preview.title ? preview.title : url}
         </span>
         <span className="block truncate text-xs text-muted-foreground tabular-nums">
-          {author} · {formatDateTimeShort(createdAt)}
+          {withThreadMark(`${author} · ${formatDateTimeShort(createdAt)}`, threadRootId)}
         </span>
       </span>
       <span
