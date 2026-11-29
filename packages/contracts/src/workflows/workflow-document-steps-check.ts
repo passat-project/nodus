@@ -153,9 +153,16 @@ export function checkStepProblems(
       ref: owner.ref,
     };
     owner.steps.forEach((step, index) => {
-      // Путь шага — с номером правила у правил (#448); вложенность (#436)
-      // здесь всегда ложная: верхний уровень владельца — не цикл.
-      checkStep(step, `${owner.prefix}${index + 1}`, hostOf(category), owner.action, false, ctx);
+      // Путь шага — с номером правила у правил (#448). Окна у правила нет:
+      // его шаги, как вложенные в цикл, не могут спрашивать ввод (#436).
+      checkStep(
+        step,
+        `${owner.prefix}${index + 1}`,
+        hostOf(category),
+        owner.action,
+        'ruleId' in owner.ref,
+        ctx,
+      );
     });
   }
   return problems;
