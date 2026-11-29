@@ -71,6 +71,7 @@ function setup() {
     create: vi.fn<(data: Record<string, unknown>, tx?: unknown) => Promise<typeof CREATED>>(
       async () => CREATED,
     ),
+    lock: vi.fn(async () => void 0),
     updateFields: vi.fn(async () => void 0),
     findWithParticipants: vi.fn(async () => ({ customFields: {} })),
     findLiveRoster: vi.fn(async (id: string) => ({
@@ -237,6 +238,57 @@ describe('TaskStepCreator.create (#436)', () => {
       ([, type]) => type === TASK_EVENTS.RELATION_CHANGED,
     );
     expect(relationEvents).toHaveLength(2);
+  });
+
+  it('папка с проектом — узел проверен принадлежностью проекту', async () => {
+    const f = setup();
+
+    await f.creator.create(TX, { ...INPUT, projectId: 'project-1', nodeId: 'node-1' });
+
+    expect(f.projects.lockNodeStructure).toHaveBeenCalledWith(TX, 'project-1');
+    expect(f.projects.assertNodeAllowed).toHaveBeenCalledWith('project-1', 'node-1');
+  });
+
+  it('папка без проекта — отказ «nodeId requires projectId», задача не пишется', async () => {
+    const f = setup();
+
+    await expect(
+      f.creator.create(TX, { ...INPUT, projectId: null, nodeId: 'node-1' }),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+    expect(f.tasks.create).not.toHaveBeenCalled();
+    expect(f.origins.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe('TaskStepCreator.lockSource (#436)', () => {
+  it('задача — замок строки задачи', async () => {
+    const f = setup();
+
+    await f.creator.lockSource(TX, { kind: 'task', id: 't1' });
+
+    expect(f.tasks.lock).toHaveBeenCalledWith(TX, 't1');
+  });
+
+  it('письмо — строка письма под FOR UPDATE', async () => {
+    const execute = vi.fn(async () => 1);
+    const f = setup();
+
+    await f.creator.lockSource({ $executeRaw: execute } as never, { kind: 'letter', id: 'l1' });
+
+    const [chunks, id] = execute.mock.calls[0] as unknown as [string[], string];
+    expect(chunks.join('?')).toContain('FROM letters');
+    expect(chunks.join('?')).toContain('FOR UPDATE');
+    expect(id).toBe('l1');
+    expect(f.tasks.lock).not.toHaveBeenCalled();
+  });
+
+  it('папка и проект — не задачи, лок не берётся', async () => {
+    const f = setup();
+
+    await f.creator.lockSource(TX, { kind: 'node', id: 'n1' });
+    await f.creator.lockSource(TX, { kind: 'project', id: 'p1' });
+
+    expect(f.tasks.lock).not.toHaveBeenCalled();
   });
 });
 

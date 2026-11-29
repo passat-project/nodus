@@ -63,10 +63,11 @@ function harness(
     template?: TaskTemplate | null;
     origins?: StepOpenOrigin[];
     options?: { value: string; label: string }[];
+    source?: Partial<ConditionRecordData>;
   } = {},
 ) {
   const runtime = {
-    matching: vi.fn(async () => ({ records: [source()], overflowed: false })),
+    matching: vi.fn(async () => ({ records: [source(opts.source)], overflowed: false })),
   };
   const conditions = { runtime: vi.fn(async () => runtime) };
   const workflows = {
@@ -214,6 +215,33 @@ describe('StepInputs — какие шаги попадают в окно (#436)
       folder: true,
       assignee: false,
       projectId: 'project-1',
+    });
+  });
+
+  it('папка из окна у записи без проекта — окно её не спрашивает', async () => {
+    const { service } = harness({
+      source: { projectId: null },
+      steps: [step({ mode: { kind: 'single' }, place: { kind: 'window_folder' } })],
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs).toBeUndefined();
+  });
+
+  it('у записи без проекта шаг с папкой и исполнителем — без папки', async () => {
+    const { service } = harness({
+      source: { projectId: null },
+      steps: [step({ mode: { kind: 'single' }, place: { kind: 'window_folder' } })],
+      template: template({ assignee: { kind: 'window' } }),
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]).toMatchObject({
+      folder: false,
+      assignee: true,
+      projectId: null,
     });
   });
 

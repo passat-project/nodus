@@ -6,6 +6,7 @@ import type {
   WorkflowDraftStage,
   WorkflowDraftTransition,
 } from './workflow-document.schemas.js';
+import type { WorkflowTemplateFacts } from './workflow-document-steps-check.js';
 import { workflowStepSchema } from './workflow-steps.schemas.js';
 import type { WorkflowActorRole, WorkflowTransitionRules } from './workflow.schemas.js';
 
@@ -17,6 +18,8 @@ const S2 = '00000000-0000-4000-8000-000000000002';
 const S5 = '00000000-0000-4000-8000-000000000005';
 const TEMPLATE = '00000000-0000-4000-8000-0000000000e1';
 const GONE_TEMPLATE = '00000000-0000-4000-8000-0000000000e2';
+const PICKED_TEMPLATE = '00000000-0000-4000-8000-0000000000e3';
+const WINDOW_TEMPLATE = '00000000-0000-4000-8000-0000000000e4';
 const USER_FIELD = '00000000-0000-4000-8000-0000000000f1';
 const NODE_FIELD = '00000000-0000-4000-8000-0000000000f2';
 const NUMBER_FIELD = '00000000-0000-4000-8000-0000000000f3';
@@ -91,9 +94,23 @@ const stepCodes = (doc: WorkflowDraftDocument, opts: WorkflowCheckOptions = {}):
     .filter((code) => code.startsWith('step_'));
 
 /** Живой шаблон типа и определения атрибутов области. */
-const templateFacts = new Map([
-  [TEMPLATE, { typeId: '00000000-0000-4000-8000-0000000000a1', archived: false }],
-  [GONE_TEMPLATE, { typeId: '00000000-0000-4000-8000-0000000000a1', archived: true }],
+const templateFacts: ReadonlyMap<string, WorkflowTemplateFacts> = new Map([
+  [
+    TEMPLATE,
+    { typeId: '00000000-0000-4000-8000-0000000000a1', archived: false, assigneeKind: null },
+  ],
+  [
+    GONE_TEMPLATE,
+    { typeId: '00000000-0000-4000-8000-0000000000a1', archived: true, assigneeKind: null },
+  ],
+  [
+    PICKED_TEMPLATE,
+    { typeId: '00000000-0000-4000-8000-0000000000a1', archived: false, assigneeKind: 'picked' },
+  ],
+  [
+    WINDOW_TEMPLATE,
+    { typeId: '00000000-0000-4000-8000-0000000000a1', archived: false, assigneeKind: 'window' },
+  ],
 ]);
 const definitions = [
   { id: USER_FIELD, type: 'user', settings: {} },
@@ -206,5 +223,71 @@ describe('шаг «Создать задачи по шаблону» — ист�
   it('подразделения — не поле, проверки нет', () => {
     const step = createStep({ mode: { kind: 'per_value', source: { kind: 'departments' } } });
     expect(codesOf(step)).toEqual([]);
+  });
+});
+
+/** Шаг внутри «для каждой записи»: его хозяин — запись цикла, окно у такого
+ *  шага не спрашивается вовсе. */
+const nestedIn = (step: Record<string, unknown>): Record<string, unknown> => ({
+  kind: 'for_each',
+  target: { subject: { kind: 'subtasks' } },
+  steps: [step],
+});
+
+describe('шаг «Создать задачи по шаблону» — вложенный шаг (#436)', () => {
+  const perValue = { kind: 'per_value', source: { kind: 'departments' } };
+
+  it('галочки «по каждому» у вложенного — step_input_nested', () => {
+    expect(codesOf(nestedIn(createStep({ mode: perValue })))).toContain('step_input_nested');
+  });
+
+  it('папка из окна у вложенного — step_input_nested', () => {
+    expect(codesOf(nestedIn(createStep({ place: { kind: 'window_folder' } })))).toContain(
+      'step_input_nested',
+    );
+  });
+
+  it('исполнитель из окна у вложенного — step_input_nested', () => {
+    expect(codesOf(nestedIn(createStep({ templateId: WINDOW_TEMPLATE })))).toContain(
+      'step_input_nested',
+    );
+  });
+
+  it('вложенный шаг без вопросов окна — допустим', () => {
+    expect(codesOf(nestedIn(createStep()))).toEqual([]);
+  });
+
+  it('тот же шаг верхнего уровня — окно допустимо', () => {
+    expect(codesOf(createStep({ place: { kind: 'window_folder' } }))).toEqual([]);
+    expect(codesOf(createStep({ templateId: WINDOW_TEMPLATE }))).toEqual([]);
+  });
+});
+
+describe('шаг «Создать задачи по шаблону» — исполнитель «отмеченный» (#436)', () => {
+  const picked = (field?: string): Record<string, unknown> =>
+    createStep({
+      templateId: PICKED_TEMPLATE,
+      mode: {
+        kind: 'per_value',
+        source: field ? { kind: 'field', field: `cf.${field}` } : { kind: 'departments' },
+      },
+    });
+
+  it('галочки из подразделений — step_picked_not_people', () => {
+    expect(codesOf(picked())).toContain('step_picked_not_people');
+  });
+
+  it('галочки из поля «Сотрудник» — допустимо', () => {
+    expect(codesOf(picked(USER_FIELD))).not.toContain('step_picked_not_people');
+  });
+
+  it('галочки из списка — step_picked_not_people', () => {
+    expect(codesOf(picked(SELECT_FIELD))).toContain('step_picked_not_people');
+  });
+
+  it('удалённое поле — только step_pick_field_invalid', () => {
+    const codes = codesOf(picked(USER_FIELD), { definitions: [] });
+    expect(codes).toContain('step_pick_field_invalid');
+    expect(codes).not.toContain('step_picked_not_people');
   });
 });

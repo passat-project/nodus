@@ -123,6 +123,14 @@ export async function createTaskInTx(
     actorId: plan.authorId,
   });
   if (!numberPlan.ok) throw numberingFailureException(numberPlan.failure);
+  // Папка без проекта (#436): узел структуры принадлежит проекту, «задача в
+  // папке без проекта» не существует. Та же проверка, что у двери создания
+  // (`TasksService.create`), — шаг кнопки не обходит её своим путём.
+  if (body.nodeId && !body.projectId) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'nodeId requires projectId', {
+      nodeId: body.nodeId,
+    });
+  }
   // Узел проверен до транзакции; под advisory-локом структуры
   // перепроверяем — параллельное удаление узла не оставит висячий node_id.
   if (body.nodeId && body.projectId) {
