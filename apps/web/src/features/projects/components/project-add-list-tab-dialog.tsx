@@ -31,7 +31,7 @@ import {
 import {
   isPersistableFilterField,
   persistablePredicates,
-  viewBasePredicates,
+  splitViewFilter,
 } from '../../../shared/views/list-ext/list-ext-predicates.js';
 import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
 import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
@@ -136,12 +136,19 @@ export function ProjectAddListTabDialog({
 
   // Правка: подставить настройки существующего списка (условия в форму
   // панели, сортировку/группировку/итоги — в состояние расширения).
+  // Панель — только из условий, которые она выражает без потерь; остальное
+  // (тип записи, деньги, ne/filled…) остаётся базой и сохраняется как есть
+  // (`splitViewFilter`, #1076). Ждём реестр атрибутов: без него условия по
+  // атрибутам не перевести, и они ушли бы в базу недоступными для правки.
+  const definitionsReady = definitions !== undefined;
   useEffect(() => {
-    if (!open || !editView) return;
-    toolbar.setFilters(predicatesToFilterState(editView.filter));
+    if (!open || !editView || !definitionsReady) return;
+    toolbar.setFilters(
+      predicatesToFilterState(splitViewFilter(editView.filter, definitionList).panel),
+    );
     ext.applyViewExt(editView);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- подстановка при открытии
-  }, [open, editView]);
+  }, [open, editView, definitionsReady]);
 
   // Смена «что показывать» — новый список: прежние условия принадлежат
   // другой сущности и не переносятся (иначе атрибут задач у писем читался
@@ -166,7 +173,10 @@ export function ProjectAddListTabDialog({
           id: editView.id,
           body: {
             name: trimmed,
-            filter: [...viewBasePredicates(editView.filter), ...predicates].slice(0, 10),
+            filter: [...splitViewFilter(editView.filter, definitionList).base, ...predicates].slice(
+              0,
+              10,
+            ),
             sort: ext.sort,
             group: ext.group ?? null,
             totals: ext.totals,

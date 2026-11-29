@@ -19,7 +19,7 @@ import {
   persistablePredicates,
   sanitizeSavedViewExt,
   splitAttributeFilter,
-  viewBasePredicates,
+  splitViewFilter,
 } from '../../../shared/views/list-ext/list-ext-predicates.js';
 import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
 import {
@@ -91,6 +91,10 @@ export function ProjectViewTab({
   // в ключ, refetch без изменений тот же ключ даёт.
   const savedRef = useRef(saved);
   savedRef.current = saved;
+  // Панель открывается только из того, что она выражает без потерь
+  // (`splitViewFilter`); остальное — база вида (#1076, ревью).
+  const viewFilterRef = useRef(splitViewFilter(saved.filter, definitionList));
+  viewFilterRef.current = splitViewFilter(saved.filter, definitionList);
   const savedSettingsKey = JSON.stringify([
     saved.filter,
     saved.sort,
@@ -103,7 +107,7 @@ export function ProjectViewTab({
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   useEffect(() => {
-    toolbar.setFilters(predicatesToFilterState(savedRef.current.filter));
+    toolbar.setFilters(predicatesToFilterState(viewFilterRef.current.panel));
     ext.applyViewExt(savedRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- применение вида
   }, [applyKey]);
@@ -129,7 +133,11 @@ export function ProjectViewTab({
   // Без дублей (#1076): панель открыта из сохранённого вида, поэтому
   // представимое панелью (атрибуты, стадия, состояние) берётся из НЕЁ, а из
   // вида — только база, которой в панели нет (тип записи и т.п.).
-  const basePredicates = useMemo(() => viewBasePredicates(saved.filter), [saved.filter]);
+  const viewFilter = useMemo(
+    () => splitViewFilter(saved.filter, definitionList),
+    [saved.filter, definitionList],
+  );
+  const basePredicates = viewFilter.base;
   const filterPredicates = useMemo(
     () => [...basePredicates, ...split.predicates].slice(0, 10),
     [basePredicates, split.predicates],
@@ -144,7 +152,7 @@ export function ProjectViewTab({
     settingsKeyOf(persistedFilter, ext.sort, ext.group, ext.totals) !==
     settingsKeyOf(saved.filter, saved.sort, saved.group, saved.totals);
   const resetChanges = () => {
-    toolbar.setFilters(predicatesToFilterState(saved.filter));
+    toolbar.setFilters(predicatesToFilterState(viewFilter.panel));
     ext.applyViewExt(saved);
   };
   const clientDefs = useMemo(

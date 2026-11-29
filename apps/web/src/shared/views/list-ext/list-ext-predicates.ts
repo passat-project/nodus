@@ -2,6 +2,7 @@ import type { ConditionPredicate, CustomFieldDefinition, TaskSystemState } from 
 import { customFieldIdOfKey, customFieldKey } from '@nodus/contracts';
 
 import { isActiveFilter, type FilterState, type FilterValue } from '../list-filters.js';
+import { predicatesToFilterState } from './predicates-to-filter-state.js';
 
 /**
  * Перевод значений атрибутных полей панели фильтра в предикаты общей выборки
@@ -212,14 +213,41 @@ export function persistablePredicates(
   return predicates;
 }
 
-/** База вида, которую панель не показывает (тип записи и т.п., #665):
- *  при сохранении панели она остаётся, а представимое панелью заменяется
- *  её состоянием — без дублей (панель сама открыта из сохранённого). */
-export function viewBasePredicates(filter: readonly ConditionPredicate[]): ConditionPredicate[] {
-  return filter.filter(
-    (predicate) =>
-      predicate.kind !== 'stage_is' &&
-      predicate.kind !== 'system_state' &&
-      !(predicate.kind === 'field' && customFieldIdOfKey(predicate.field) !== null),
-  );
+/**
+ * Раздел сохранённых условий вида (#1076, ревью): `panel` — то, что панель
+ * фильтра выражает БЕЗ потерь (из него строится её состояние), `base` — всё
+ * остальное: тип записи (#665), деньги `{amount,currencyId}`, операторы, которых
+ * у панели нет (`ne`, `filled`…), второй статус. База остаётся в выборке и в
+ * сохранении как есть — иначе условие молча терялось бы. Критерий — точный
+ * обратный перевод: условие попадает в панель, только если панель вернёт ровно
+ * его; не сошлось и со второго захода — панель пустая, всё в базе.
+ */
+export function splitViewFilter(
+  filter: readonly ConditionPredicate[],
+  definitions: readonly CustomFieldDefinition[],
+): { panel: ConditionPredicate[]; base: ConditionPredicate[] } {
+  const key = (predicate: ConditionPredicate) => canonicalJson(predicate);
+  const roundTrip = (list: readonly ConditionPredicate[]) =>
+    new Set(persistablePredicates(predicatesToFilterState([...list]), definitions).map(key));
+  const reproduced = roundTrip(filter);
+  let panel = filter.filter((predicate) => reproduced.has(key(predicate)));
+  const again = roundTrip(panel);
+  if (again.size !== panel.length || panel.some((predicate) => !again.has(key(predicate)))) {
+    panel = [];
+  }
+  const inPanel = new Set(panel.map(key));
+  return { panel, base: filter.filter((predicate) => !inPanel.has(key(predicate))) };
+}
+
+/** JSON с упорядоченными ключами на всех уровнях: одно и то же условие,
+ *  собранное в другом порядке полей, сравнивается как равное. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, item]) => `${JSON.stringify(k)}:${canonicalJson(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
 }
