@@ -19,23 +19,28 @@ beforeEach(() => {
   // Данные — public JSON (fetch): в jsdom сети нет, отдаём мини-набор.
   vi.stubGlobal(
     'fetch',
-    vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            groups: [
-              {
-                id: 'smileys',
-                emojis: [
-                  { e: '🔥', n: 'fire', s: 'огонь пламя', t: 'огонь' },
-                  { e: '😀', n: 'grinning face', s: 'улыбка', t: 'широко улыбается' },
-                  { e: '🎉', n: 'party popper' },
-                ],
-              },
-            ],
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
+    vi.fn(async (input: RequestInfo | URL) =>
+      // Паки стикеров запрашиваются заранее при открытии панели (#1094).
+      String(input).includes('/chat/stickers/packs')
+        ? new Response(JSON.stringify({ items: [] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response(
+            JSON.stringify({
+              groups: [
+                {
+                  id: 'smileys',
+                  emojis: [
+                    { e: '🔥', n: 'fire', s: 'огонь пламя', t: 'огонь' },
+                    { e: '😀', n: 'grinning face', s: 'улыбка', t: 'широко улыбается' },
+                    { e: '🎉', n: 'party popper' },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
     ),
   );
 });
