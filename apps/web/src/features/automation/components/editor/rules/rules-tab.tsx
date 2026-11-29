@@ -1,5 +1,5 @@
 import type { ProcessCategory, WorkflowRule, WorkflowRuleRun } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { stepFailureDetailsSchema, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 import { CircleAlert, CircleCheck, CircleSlash, Plus, Trash2, Zap } from 'lucide-react';
@@ -283,6 +283,13 @@ function runDetail(run: WorkflowRuleRun): string {
       return ` · ${r.runReasons.condition}${run.reason.index + 1}`;
     case 'error':
       return ` · ${r.runReasons.error}: ${run.reason.message}`;
+    case 'step': {
+      // Номер и причина упавшего шага — те же детали, что у отказа кнопки.
+      const details = stepFailureDetailsSchema.safeParse(run.reason.details);
+      if (!details.success) return ` · ${r.runReasons.step}`;
+      const d = details.data;
+      return ` · ${r.runReasons.step} ${d.step}: ${ui.automation.steps.failure.reasons[d.reason]}`;
+    }
     default:
       return ` · ${r.runReasons[run.reason.kind]}`;
   }
