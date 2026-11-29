@@ -83,10 +83,13 @@ export const absencesStrings = {
   phrases,
   upcoming,
   days,
-  // Строка статуса: «В отпуске до 24 декабря», «В отпуске с 10 по 24 декабря».
-  until: (phrase: string, to: string): string => `${phrase} до ${to}`,
+  // Строка статуса. Окончание — включительно, поэтому «по», а не «до»:
+  // «В отпуске по 24 декабря», «В отпуске с 10 по 24 декабря».
+  until: (phrase: string, to: string): string => `${phrase} по ${to}`,
   range: (phrase: string, from: string, to: string): string => `${phrase} с ${from} по ${to}`,
   since: (phrase: string, from: string): string => `${phrase} с ${from}`,
+  onDay: (phrase: string, day: string): string => `${phrase} ${day}`,
+  todayOnly: (phrase: string): string => `${phrase} сегодня`,
   openEnded: 'дата выхода не указана',
   substitute: (name: string): string => `Замещает: ${name}`,
   // Шапка графика
@@ -171,6 +174,7 @@ export const absencesStrings = {
     count === 1 ? 'Отпуск изменён вместе с больничным' : 'Отпуска изменены вместе с больничным',
   toastError: 'Не удалось сохранить отсутствие',
   // Значок отсутствия по порталу
-  badgeLabel: (phrase: string): string => `${phrase}`,
-  awayNote: (name: string, status: string): string => `${name}: ${status.toLowerCase()}`,
+  /** Строка-предупреждение у выбранного человека: «Алина Воронина в отпуске по 24 декабря». */
+  awayNote: (name: string, status: string): string =>
+    `${name} ${status.charAt(0).toLowerCase()}${status.slice(1)}`,
 } as const;

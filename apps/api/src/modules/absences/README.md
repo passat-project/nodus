@@ -17,6 +17,8 @@
   `listAbsencesQuerySchema`, `createAbsenceBodySchema`,
   `updateAbsenceBodySchema`, `createAbsenceResultSchema`,
   `currentAbsencesSchema`, `checkAbsencePeriod`.
+- `absences/vacation-adjust.ts` — `planVacationAdjust`: что сделать с отпуском
+  под больничным (чистая функция).
 - `events/absence-events.ts` — `ABSENCE_EVENTS`, `ABSENCE_BROADCAST_EVENTS`.
 
 ## Маршруты (`/api/v1/absences`)
@@ -53,7 +55,8 @@
 - **Пересечения разрешены.** Больничный поверх трудового отпуска (ст. 171 ТК
   РБ): `vacationAdjust: 'extend'` продлевает отпуск на дни болезни, `'cut'`
   заканчивает его накануне болезни, `'none'` оставляет как есть — в одной
-  транзакции с созданием (`vacation-adjust.ts`), под advisory-локом сотрудника.
+  транзакции с созданием (`planVacationAdjust` из контрактов — та же функция
+  в моках веба), под advisory-локом сотрудника.
 - **Статус дня**: из нескольких действующих отсутствий главное — по
   приоритету причины (больничный важнее командировки и отпуска). «Сегодня» —
   день по часовому поясу компании (`companyDate`).

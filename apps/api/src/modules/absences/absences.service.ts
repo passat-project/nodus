@@ -4,6 +4,7 @@ import {
   ABSENCE_TYPES,
   ErrorCode,
   checkAbsencePeriod,
+  planVacationAdjust,
   type Absence,
   type AbsenceEventType,
   type AuthUser,
@@ -32,7 +33,6 @@ import {
   type AbsencePatch,
   type AbsenceRecord,
 } from './absences.repository.js';
-import { planVacationAdjust } from './vacation-adjust.js';
 
 const PATCH_KEYS = ['type', 'status', 'startDate', 'endDate', 'comment', 'substituteId'] as const;
 
