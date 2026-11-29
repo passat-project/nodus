@@ -12,7 +12,7 @@ import {
   buildStickerAttachment,
 } from './sticker-api.js';
 import { PackCells, SectionTitle } from './sticker-pack-cells.js';
-import { StickerGlyph } from './sticker-message.js';
+import { LazyStickerGlyph } from './sticker-lazy-glyph.js';
 import {
   pruneRecentStickers,
   pushRecentSticker,
@@ -168,7 +168,7 @@ export function StickerPanel({
               )}
             >
               {cover ? (
-                <StickerGlyph
+                <LazyStickerGlyph
                   url={cover.url}
                   mime={cover.mime}
                   alt={pack.title}
@@ -245,7 +245,7 @@ export function StickerPanel({
                       onClick={() => pickRecentSticker(entry)}
                       className="flex cursor-pointer items-center justify-center rounded-lg p-1 transition-colors hover:bg-accent"
                     >
-                      <StickerGlyph
+                      <LazyStickerGlyph
                         url={entry.sticker.url}
                         mime={entry.sticker.mime}
                         alt={entry.pack.title}

@@ -6,7 +6,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/pop
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useCanManageStickerPacks, useRemoveSticker } from './sticker-api.js';
-import { StickerGlyph } from './sticker-message.js';
+import { LazyStickerGlyph } from './sticker-lazy-glyph.js';
 
 /** Секция и ячейки пака вынесены из sticker-picker (#409, I5): пикер держит
  *  скролл/вкладки, ячейки — свою popover-логику удаления. */
@@ -67,7 +67,7 @@ export function PackCells({
                 }
                 className="flex cursor-pointer items-center justify-center rounded-lg p-1 transition-colors hover:bg-accent"
               >
-                <StickerGlyph
+                <LazyStickerGlyph
                   url={sticker.url}
                   mime={sticker.mime}
                   alt={sticker.emojis.join(' ')}
