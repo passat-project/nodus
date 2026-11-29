@@ -1,8 +1,9 @@
 import { memo, type PointerEvent } from 'react';
-import { ui } from '@nodus/contracts';
+import { shiftAbsenceDate, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
+import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { applyDrag, type DragEdge } from '../lib/drag-math.js';
@@ -126,7 +127,7 @@ export const TimelineRowView = memo(function TimelineRowView({
         data-absence-track
         onPointerDown={canAdd ? (event) => handlers.onCreateStart(user.id, event) : undefined}
         className={cn(
-          'relative min-w-0 flex-1 group-hover/row:bg-accent/40',
+          'relative min-w-0 flex-1 select-none group-hover/row:bg-accent/40',
           canAdd && 'cursor-cell',
         )}
       >
@@ -156,14 +157,24 @@ export const TimelineRowView = memo(function TimelineRowView({
           <div
             aria-hidden
             data-absence-selection
-            className="pointer-events-none absolute rounded-md border border-dashed border-ring bg-accent/60"
+            className="pointer-events-none absolute flex items-center justify-center overflow-hidden rounded-md border border-dashed border-ring bg-accent/70 px-1.5"
             style={{
               left: `${(Math.min(selection.fromIndex, selection.toIndex) / dayCount) * 100}%`,
               width: `${((Math.abs(selection.toIndex - selection.fromIndex) + 1) / dayCount) * 100}%`,
               top: barTop(0),
               height: BAR_HEIGHT,
             }}
-          />
+          >
+            {/* Даты прямо в фантомной ячейке: тянешь — они меняются, целиться
+                в колонку по цифрам шапки не нужно. */}
+            <span className="truncate text-label-sm font-medium text-foreground">
+              {formatAbsencePeriod(
+                shiftAbsenceDate(timeline.from, Math.min(selection.fromIndex, selection.toIndex)),
+                shiftAbsenceDate(timeline.from, Math.max(selection.fromIndex, selection.toIndex)),
+                today,
+              )}
+            </span>
+          </div>
         ) : null}
       </div>
     </div>

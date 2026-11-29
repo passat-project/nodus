@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -68,6 +69,11 @@ export function AbsenceBar({
         width: `${((bar.endIndex - bar.startIndex + 1) / dayCount) * 100}%`,
         top: barTop(lane),
         height: BAR_HEIGHT,
+        // Открытый период (болезнь без даты выхода) не обрывается обрезком:
+        // правый край тает — «человека всё ещё нет, конец неизвестен».
+        ...(bar.openEnded && !bar.clippedEnd
+          ? { maskImage: 'linear-gradient(to right, #000 calc(100% - 14px), transparent)' }
+          : {}),
       }}
       className={cn(
         'group/bar @container absolute min-w-1 overflow-hidden border text-left text-xs transition-colors select-none',
@@ -90,6 +96,15 @@ export function AbsenceBar({
           {period}
         </span>
       </span>
+      {/* Запись продолжается за краем окна (следующий месяц, год): шеврон
+          говорит «дальше», а не «тут закончилось и обрезалось». */}
+      {bar.clippedEnd && !bar.openEnded ? (
+        <ChevronRight
+          aria-hidden
+          className="absolute top-1/2 right-0.5 size-3 -translate-y-1/2 opacity-70"
+          strokeWidth={2}
+        />
+      ) : null}
       {draggable && !bar.clippedStart ? (
         <span
           aria-hidden

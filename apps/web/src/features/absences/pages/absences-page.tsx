@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { canManageAbsencesOf, ui } from '@nodus/contracts';
 
-import {
-  useAbsenceStatusStore,
-  useAbsenceToday,
-} from '../../../shared/absences/absence-status-store.js';
+import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { isOptimisticAbsenceId, useUpdateAbsence } from '../api/absences-api.js';
 import { AbsenceDialog, type AbsenceDialogMode } from '../components/absence-dialog.js';
@@ -56,9 +53,6 @@ export function AbsencesPage() {
   const { scope, absenceById } = board;
   const updateAbsence = useUpdateAbsence();
   const [dialog, setDialog] = useState<AbsenceDialogMode | null>(null);
-  const absentNow = useAbsenceStatusStore(
-    (state) => Object.values(state.byUser).filter((item) => item.state === 'active').length,
-  );
 
   const commitDrag = useCallback(
     (absenceId: string, edge: DragEdge, delta: number) => {
@@ -113,9 +107,17 @@ export function AbsencesPage() {
   return (
     <div data-absences-page className="flex h-full min-h-0 flex-col">
       <AbsencesToolbar
-        absentNow={absentNow}
         toolbar={board.toolbar}
         filterDefs={board.filterDefs}
+        departments={board.departments}
+        departmentId={
+          typeof board.toolbar.filters.department === 'string'
+            ? board.toolbar.filters.department
+            : null
+        }
+        onDepartment={(departmentId) =>
+          board.toolbar.setFilter('department', departmentId ?? undefined)
+        }
         scale={view.scale}
         vacationPlan={view.plan}
         // Кадры выбирают сотрудника в окне; остальным подставляется он сам.

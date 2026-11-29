@@ -7,6 +7,8 @@ import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
+import type { DepartmentOption } from '../../../shared/api/departments-list.js';
+import { AbsencesDepartmentMenu } from './absences-department-menu.js';
 import { ABSENCE_FILTER_PRESETS } from '../lib/absence-filter-fields.js';
 import type { AbsenceSubject } from '../lib/timeline-rows.js';
 import type { TimelineScale } from '../lib/timeline-scale.js';
@@ -25,9 +27,11 @@ const SCALE_OPTIONS: readonly { value: TimelineScale; label: string }[] = [
  * счётчик дней у сотрудника).
  */
 export function AbsencesToolbar({
-  absentNow,
   toolbar,
   filterDefs,
+  departments,
+  departmentId,
+  onDepartment,
   scale,
   vacationPlan,
   onCreate,
@@ -35,9 +39,12 @@ export function AbsencesToolbar({
   onScale,
   onVacationPlan,
 }: {
-  absentNow: number;
   toolbar: ListToolbarState;
   filterDefs: FilterFieldDef<AbsenceSubject>[];
+  departments: readonly DepartmentOption[];
+  /** Выбранный отдел (фильтр `department`); `null` — вся компания. */
+  departmentId: string | null;
+  onDepartment: (departmentId: string | null) => void;
   scale: TimelineScale;
   vacationPlan: boolean;
   onCreate: () => void;
@@ -50,14 +57,6 @@ export function AbsencesToolbar({
       <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
         {ui.absences.title}
       </h1>
-      {/* Счётчик «кого сейчас нет» — плашка при заголовке: число без подписи
-          читалось бы как часть названия раздела. */}
-      <span
-        title={ui.absences.absentNow(absentNow)}
-        className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-label-sm text-muted-foreground tabular-nums"
-      >
-        {absentNow}
-      </span>
       <ListToolbar
         className="min-w-0 flex-1 px-0"
         toolbar={toolbar}
@@ -65,17 +64,24 @@ export function AbsencesToolbar({
         builtinPresets={ABSENCE_FILTER_PRESETS}
         left={
           // Закон кнопки создания: первой в строке, подпись всегда «Создать».
-          <Button onClick={onCreate}>
-            <Plus data-icon="inline-start" />
-            {ui.common.create}
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button onClick={onCreate}>
+              <Plus data-icon="inline-start" />
+              {ui.common.create}
+            </Button>
+            <AbsencesDepartmentMenu
+              departments={departments}
+              value={departmentId}
+              onChange={onDepartment}
+            />
+          </div>
         }
         right={
           <>
             {/* Узкая шапка: подпись уступает место масштабу и режиму плана. */}
             <Button variant="ghost" onClick={onToday} aria-label={ui.absences.today}>
-              <CalendarDays className="size-3.5 @min-[56rem]:hidden" />
-              <span className="hidden @min-[56rem]:inline">{ui.absences.today}</span>
+              <CalendarDays className="size-3.5 @min-[62rem]:hidden" />
+              <span className="hidden @min-[62rem]:inline">{ui.absences.today}</span>
             </Button>
             {/* Узкая шапка: масштаб переезжает в меню подписи периода. */}
             <SegmentedControl
@@ -96,7 +102,7 @@ export function AbsencesToolbar({
                 onCheckedChange={onVacationPlan}
                 aria-label={ui.absences.vacationPlan}
               />
-              {ui.absences.vacationPlan}
+              <span className="hidden @min-[58rem]:inline">{ui.absences.vacationPlan}</span>
             </label>
           </>
         }

@@ -116,6 +116,7 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
 
   return {
     users,
+    departments,
     scope,
     toolbar,
     filterDefs,

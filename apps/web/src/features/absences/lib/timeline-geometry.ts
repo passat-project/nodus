@@ -12,10 +12,12 @@ export const LANE_HEIGHT = uiPx(24);
 export const BAR_HEIGHT = uiPx(20);
 /** Поле строки сверху и снизу. */
 export const ROW_PADDING = uiPx(5);
-/** Высота шапки шкалы: строка месяцев и строка дней. */
-export const HEADER_MONTH_HEIGHT = uiPx(22);
-export const HEADER_DAY_HEIGHT = uiPx(20);
-export const HEADER_HEIGHT = HEADER_MONTH_HEIGHT + HEADER_DAY_HEIGHT;
+/** Шапка шкалы — постоянной высоты во всех масштабах (переключение вида не
+ *  двигает строки): месяц — одна строка дней, квартал — месяцы + дни, год —
+ *  только месяцы. */
+export const HEADER_HEIGHT = uiPx(40);
+export const HEADER_MONTH_HEIGHT = uiPx(20);
+export const HEADER_DAY_HEIGHT = HEADER_HEIGHT - HEADER_MONTH_HEIGHT;
 /** Высота заголовка группы-подразделения. */
 export const GROUP_HEIGHT = uiPx(28);
 
