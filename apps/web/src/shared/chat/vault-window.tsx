@@ -117,7 +117,6 @@ export function VaultWindow({
               </span>
             </div>
             <VaultWindowBody
-              conversationId={conversationId}
               type={opened}
               items={cardItems ?? vaultItems(query)}
               isLoading={cardMode ? false : query.isLoading}
@@ -142,7 +141,6 @@ export function VaultWindow({
  * догрузки у дна.
  */
 function VaultWindowBody({
-  conversationId,
   type,
   items,
   isLoading,
@@ -150,7 +148,6 @@ function VaultWindowBody({
   sentinelRef,
   onOpenFile,
 }: {
-  conversationId: string;
   type: VaultItemType;
   items: VaultItem[];
   isLoading: boolean;
@@ -158,7 +155,7 @@ function VaultWindowBody({
   sentinelRef: RefObject<HTMLDivElement | null>;
   onOpenFile: (target: ViewerTarget) => void;
 }) {
-  const jump = useVaultJump(conversationId);
+  const jump = useVaultJump();
   const [lightbox, setLightbox] = useState<number | null>(null);
   const groups = useMemo(() => groupByDay(items), [items]);
   const imageItems = useMemo(
@@ -194,7 +191,7 @@ function VaultWindowBody({
                         )}
                         src={item.attachment.thumbnailUrl ?? undefined}
                         onOpen={() => setLightbox(images.indexOf(item.attachment))}
-                        onJump={() => jump(item.messageId, item.threadRootId)}
+                        onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
                       />
                     ) : item.type === 'video' ? (
                       // Видео в витрине — плиткой с постером (#250): play и
@@ -210,7 +207,7 @@ function VaultWindowBody({
                         isVideo
                         durationMs={item.attachment.durationMs ?? null}
                         onOpen={() => onOpenFile(toViewerTarget(item.attachment))}
-                        onJump={() => jump(item.messageId, item.threadRootId)}
+                        onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
                       />
                     ) : null,
                   )}
@@ -224,7 +221,7 @@ function VaultWindowBody({
                       preview={item.preview}
                       author={item.author.displayName}
                       createdAt={item.createdAt}
-                      conversationId={conversationId}
+                      conversationId={item.conversationId}
                       messageId={item.messageId}
                       threadRootId={item.threadRootId}
                     />
@@ -241,7 +238,7 @@ function VaultWindowBody({
                           title={item.attachment.name}
                           meta={withThreadMark(vaultRowMeta(item), item.threadRootId)}
                           downloadUrl={item.attachment.url ?? undefined}
-                          conversationId={conversationId}
+                          conversationId={item.conversationId}
                           messageId={item.messageId}
                           threadRootId={item.threadRootId}
                           onOpen={() => onOpenFile(toViewerTarget(item.attachment))}

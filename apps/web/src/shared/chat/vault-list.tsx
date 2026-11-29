@@ -129,8 +129,8 @@ export function VaultRow({
   onOpen?: () => void;
   downloadUrl?: string;
 }) {
-  const vaultJump = useVaultJump(conversationId);
-  const jump = () => vaultJump(messageId, threadRootId);
+  const vaultJump = useVaultJump();
+  const jump = () => vaultJump(conversationId, messageId, threadRootId);
   return (
     <button
       type="button"
@@ -204,8 +204,8 @@ export function VaultLinkCard({
   messageId: string;
   threadRootId: string | null;
 }) {
-  const vaultJump = useVaultJump(conversationId);
-  const jump = () => vaultJump(messageId, threadRootId);
+  const vaultJump = useVaultJump();
+  const jump = () => vaultJump(conversationId, messageId, threadRootId);
   let domain = url;
   try {
     domain = new URL(url).host;

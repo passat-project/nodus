@@ -10,11 +10,15 @@ import { useJumpStore } from './jump-store.js';
  * (`favorite-menu.tsx`); раньше переход к файлу из обсуждения молчал.
  * Работает и у удалённого поста: надгробие держит обсуждение (#163).
  */
-export function useVaultJump(
+export function useVaultJump(): (
   conversationId: string,
-): (messageId: string, threadRootId: string | null) => void {
+  messageId: string,
+  threadRootId: string | null,
+) => void {
   const nav = useChatHostNavigation();
-  return (messageId, threadRootId) => {
+  // conversationId — беседа-ОРИГИНАЛ элемента: в карточном режиме панели
+  // («Избранное», #215) элементы несут чужие беседы, не id окна.
+  return (conversationId, messageId, threadRootId) => {
     useJumpStore.getState().request(conversationId, messageId, threadRootId);
     if (threadRootId && nav) nav.openConversation(conversationId, threadRootId);
   };
