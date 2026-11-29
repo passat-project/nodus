@@ -1,6 +1,7 @@
-import { Download } from 'lucide-react';
+import { Download, File } from 'lucide-react';
 import { useState } from 'react';
-import { ui, type DownloadEntry } from '@nodus/contracts';
+import { fileExtension, ui, type DownloadEntry } from '@nodus/contracts';
+import { toast } from 'sonner';
 import { Badge } from '@nodus/ui/components/badge';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -21,6 +22,9 @@ const PANEL_BUTTON_CLASS =
  * гвард каталога в Rust), у неуспешных — бейдж «Не удалось скачать».
  * Пусто (или старая оболочка без команды реестра) — «Пока ничего не
  * скачивали»: показываем только после ответа моста, без вспышки пустоты.
+ * Список — с ВИДИМОЙ полосой прокрутки (вердикт владельца 27.11.2026):
+ * реестр помнит до сотни записей, спрятанная полоса читалась как «список
+ * оборван», поэтому `data-no-scrollbar` здесь не ставим (#1071).
  */
 export function DownloadsPopoverButton() {
   const { entries, ready, reveal } = useDownloadsRegistry();
@@ -46,13 +50,9 @@ export function DownloadsPopoverButton() {
             {ui.desktop.downloadsTitle}
           </div>
           {entries.length > 0 ? (
-            <div className="flex max-h-80 flex-col gap-0.5 overflow-y-auto" data-no-scrollbar>
+            <div className="flex max-h-80 flex-col overflow-y-auto" data-downloads-scroll>
               {entries.map((entry) => (
-                <DownloadRow
-                  key={entry.id}
-                  entry={entry}
-                  onReveal={() => void reveal(entry.path)}
-                />
+                <DownloadRow key={entry.id} entry={entry} onReveal={() => reveal(entry.path)} />
               ))}
             </div>
           ) : ready ? (
@@ -66,26 +66,70 @@ export function DownloadsPopoverButton() {
   );
 }
 
-/** Строка реестра: имя файла (сверхдлинное — truncate с тултипом), время
- *  завершения (моно — данные) и действие по итогу загрузки. */
-function DownloadRow({ entry, onReveal }: { entry: DownloadEntry; onReveal: () => void }) {
+/** Строка реестра: плашка формата в начале, имя файла (сверхдлинное —
+ *  truncate с тултипом) и время завершения (моно — данные, мельче — вердикт
+ *  владельца 27.11.2026) колонкой, итог загрузки — справа по центру высоты
+ *  строки (#1071); высота строки прежняя — линия времени держит высоту
+ *  кнопки (h-6). Разделители — ровная hairline между строками (вердикт
+ *  27.11.2026: «только ровные линии»), у последней строки линии нет.
+ *  «Показать в папке» отдаёт результат моста: файл пропал (удалили/
+ *  переместили) — тост с причиной, а не молчаливое ничто (вердикт 27.11). */
+function DownloadRow({
+  entry,
+  onReveal,
+}: {
+  entry: DownloadEntry;
+  onReveal: () => Promise<boolean>;
+}) {
+  const [revealing, setRevealing] = useState(false);
+  async function handleReveal() {
+    if (revealing) return;
+    setRevealing(true);
+    const opened = await onReveal();
+    setRevealing(false);
+    if (!opened) toast.error(ui.desktop.downloadsRevealFailed);
+  }
   return (
-    <div className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
-      <div className="truncate text-sm text-foreground" title={entry.fileName}>
-        {entry.fileName}
-      </div>
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+    <div className="flex items-center gap-2 border-b border-border px-2 py-1.5 last:border-b-0">
+      <FormatBadge fileName={entry.fileName} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm text-foreground" title={entry.fileName}>
+          {entry.fileName}
+        </div>
+        <div className="mt-1 flex h-6 items-center font-mono text-[10px] tabular-nums text-muted-foreground">
           {formatListTimestamp(new Date(entry.finishedAtMs).toISOString())}
-        </span>
-        {entry.success && entry.path ? (
-          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onReveal}>
-            {ui.desktop.downloadsShowInFolder}
-          </Button>
-        ) : !entry.success ? (
-          <Badge variant="destructive">{ui.desktop.downloadFailedShort}</Badge>
-        ) : null}
+        </div>
       </div>
+      {entry.success && entry.path ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 shrink-0 px-2 text-xs"
+          disabled={revealing}
+          onClick={() => void handleReveal()}
+        >
+          {ui.desktop.downloadsShowInFolder}
+        </Button>
+      ) : !entry.success ? (
+        <Badge variant="destructive" className="shrink-0">
+          {ui.desktop.downloadFailedShort}
+        </Badge>
+      ) : null}
     </div>
+  );
+}
+
+/** Плашка формата (вердикт владельца 27.11.2026): один размер у всех —
+ *  квадрат 28px, расширение по центру; длинное расширение (NWC_, STEP) не
+ *  растягивает плашку и не сдвигает имя. Без расширения — глиф файла. */
+function FormatBadge({ fileName }: { fileName: string }) {
+  const extension = fileExtension(fileName);
+  return (
+    <span
+      aria-hidden
+      className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted font-mono text-[9px] leading-none font-semibold tracking-tight text-muted-foreground uppercase"
+    >
+      {extension ? extension.slice(0, 4) : <File className="size-3.5" strokeWidth={1.75} />}
+    </span>
   );
 }
