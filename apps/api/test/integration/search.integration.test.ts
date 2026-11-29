@@ -2,7 +2,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   Permission,
   SEARCH_LIMITS,
@@ -530,8 +530,14 @@ describe('Поиск по порталу (#952, P2)', () => {
   it('аналитика записывается, сбой журнала не ломает выдачу', async () => {
     const before = await prisma.searchQuery.count({ where: { actorId: alice.id } });
     await run(alice, { q: WORD });
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    const after = await prisma.searchQuery.count({ where: { actorId: alice.id } });
-    expect(after).toBeGreaterThan(before);
+    // Запись аналитики fire-and-forget: фиксированных 150 мс под нагрузкой CI
+    // не хватало (#1106) — ждём роста счётчика поллингом, как аудит (#520).
+    await vi.waitFor(
+      async () => {
+        const after = await prisma.searchQuery.count({ where: { actorId: alice.id } });
+        expect(after).toBeGreaterThan(before);
+      },
+      { timeout: 5_000, interval: 50 },
+    );
   });
 });
