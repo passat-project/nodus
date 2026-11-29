@@ -1,5 +1,6 @@
 import type { Server } from 'socket.io';
 import {
+  ABSENCE_BROADCAST_EVENTS,
   CHAT_EVENTS,
   CUSTOM_FIELD_CATALOG_EVENTS,
   CUSTOM_FIELD_EVENTS,
@@ -52,6 +53,12 @@ const CUSTOM_FIELD_CATALOG = new Set<string>([
  *  данных и без привязки к проекту — широковещательно в presence, как
  *  каталог атрибутов. Узлы проекта по-прежнему без реалтайма. */
 const PROJECT_CATALOG = new Set<string>(PROJECT_CATALOG_EVENTS);
+
+/** Отсутствия (#1097): значки «в отпуске / на больничном» видны по всему
+ *  порталу — событие уходит всем. Payload — только `{ absenceId, userId }`
+ *  (ни причины, ни комментария): подробности клиент перечитывает через API,
+ *  где сервер применяет права зрителя. */
+const ABSENCE_BROADCAST = new Set<string>(ABSENCE_BROADCAST_EVENTS);
 
 /** Адресные события проекта (#646): только участникам, не в общий presence —
  *  имя/шифр секретного проекта не должны утекать всем. */
@@ -125,7 +132,8 @@ export async function routeEnvelope(
   if (
     WORKFLOW_CATALOG.has(envelope.type) ||
     CUSTOM_FIELD_CATALOG.has(envelope.type) ||
-    PROJECT_CATALOG.has(envelope.type)
+    PROJECT_CATALOG.has(envelope.type) ||
+    ABSENCE_BROADCAST.has(envelope.type)
   ) {
     io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     return;
