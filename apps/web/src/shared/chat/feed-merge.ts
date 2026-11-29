@@ -10,7 +10,12 @@ import type { ChatMessage, Paginated } from '@nodus/contracts';
  * - серверный снимок — истина для СВОЕГО диапазона seq (новейшее окно):
  *   подтверждённая запись, отсутствующая в снимке внутри окна, НЕ
  *   возвращается призраком (удалена/ушла из окна);
- * - летящие темпы (seq=0) переносятся в хвост — снимок о них не знает.
+ * - летящие темпы (seq=0) переносятся в хвост — снимок о них не знает;
+ * - подтверждённое ПОСЛЕ отправки запроса и новее снимка (#1087: своё
+ *   сообщение подтвердилось, пока летел рефеч, — гонка одновременных
+ *   ответов в обсуждении) тоже переносится: снимок старше записи. Бывшее в
+ *   кэше до запроса и пропавшее из снимка — уходит, как прежде (удаление
+ *   хвоста). Без `knownBefore` правило не действует.
  *
  * Правила (#307, автопрогрузка истории):
  * - догруженная история (seq ∈ [oldestLoadedSeq, границы окна) СТАРШЕ
@@ -32,6 +37,7 @@ export type HistoryPage = Paginated<ChatMessage> & {
 export function mergeHistoryPage(
   prev: HistoryPage | undefined,
   server: Paginated<ChatMessage>,
+  knownBefore?: ReadonlySet<string>,
 ): HistoryPage {
   if (!prev || prev.items.length === 0) return server;
   const serverOldest =
@@ -52,11 +58,24 @@ export function mergeHistoryPage(
       !serverIds.has(m.id) &&
       !serverAuthorKeys.has(`${m.author.id}|${m.clientMessageId}`),
   );
-  const items = [...history, ...server.items, ...carry];
+  const serverNewest = server.items.reduce((max, m) => Math.max(max, m.seq), 0);
+  const fresh = knownBefore
+    ? prev.items
+        .filter((m) => m.seq > serverNewest && !serverIds.has(m.id) && !knownBefore.has(m.id))
+        .sort((a, b) => a.seq - b.seq)
+    : [];
+  const items = [...history, ...server.items, ...fresh, ...carry];
   const hasHistory = history.length > 0;
   return {
     items,
     nextCursor: hasHistory ? prev.nextCursor : server.nextCursor,
     ...(hasHistory ? { oldestLoadedSeq: marker } : {}),
   };
+}
+
+/** id подтверждённых сообщений кэша — снимок на момент отправки рефеча
+ *  (#1087): по нему мердж отличает «подтвердилось во время запроса» от
+ *  «удалено на сервере». */
+export function confirmedIds(page: HistoryPage | undefined): ReadonlySet<string> {
+  return new Set((page?.items ?? []).filter((m) => m.seq > 0).map((m) => m.id));
 }

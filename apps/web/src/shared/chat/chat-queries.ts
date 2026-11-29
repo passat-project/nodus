@@ -21,7 +21,7 @@ import { api, ApiError } from '../api-client.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { chatKeys, type ConversationScope } from './chat-keys.js';
-import { mergeHistoryPage, type HistoryPage } from './feed-merge.js';
+import { confirmedIds, mergeHistoryPage, type HistoryPage } from './feed-merge.js';
 
 /** Запросы чата (чтение): ленты, треды, списки бесед, состояния трэдов,
  *  политика важных; ключи — единая фабрика chat-keys.ts. */
@@ -69,12 +69,19 @@ export function useConversationMessages(id: string) {
     // Первое окно limit=100 — максимум контракта; история старее окна
     // догружается по 50 при прокрутке вверх (#307, messages-history.ts).
     queryFn: async () => {
+      const knownBefore = confirmedIds(
+        queryClient.getQueryData<HistoryPage>(chatKeys.messages(id)),
+      );
       const page = await api<Paginated<ChatMessage>>(
         `/chat/conversations/${id}/messages?limit=100`,
       );
       // Рефеч не съедает летящие отправки (#243) и догруженную историю
       // (#307): свежее окно — истина своего диапазона, старше — живёт в кэше.
-      return mergeHistoryPage(queryClient.getQueryData<HistoryPage>(chatKeys.messages(id)), page);
+      return mergeHistoryPage(
+        queryClient.getQueryData<HistoryPage>(chatKeys.messages(id)),
+        page,
+        knownBefore,
+      );
     },
     enabled: id.length > 0,
     refetchInterval: livePoll(LIVE_CHAT_POLL.messages, socketConnected),
@@ -311,6 +318,9 @@ export function useThreadMessages(conversationId: string, threadRootId: string) 
   return useQuery({
     queryKey: chatKeys.thread(conversationId, threadRootId),
     queryFn: async () => {
+      const knownBefore = confirmedIds(
+        queryClient.getQueryData<HistoryPage>(chatKeys.thread(conversationId, threadRootId)),
+      );
       const page = await api<Paginated<ChatMessage>>(
         `/chat/conversations/${conversationId}/messages?threadRootId=${threadRootId}&limit=100`,
       );
@@ -319,6 +329,7 @@ export function useThreadMessages(conversationId: string, threadRootId: string) 
       return mergeHistoryPage(
         queryClient.getQueryData<HistoryPage>(chatKeys.thread(conversationId, threadRootId)),
         page,
+        knownBefore,
       );
     },
     enabled: conversationId.length > 0 && threadRootId.length > 0,

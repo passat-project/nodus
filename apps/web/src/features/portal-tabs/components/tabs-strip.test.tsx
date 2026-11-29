@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 import { usePortalTabsStore } from '../model/tabs-store.js';
 import { TabsStrip } from './tabs-strip.js';
@@ -85,5 +86,117 @@ describe('TabsStrip (#1038)', () => {
     const state = usePortalTabsStore.getState();
     expect(state.activeId).toBe('b');
     expect(state.navSeq).toBe(1);
+  });
+});
+
+describe('TabsStrip — переполнение на небольших мониторах (#1083)', () => {
+  function stubGeometry(scrollWidth: number, clientWidth: number): () => void {
+    const pick = (el: Element, value: number) => (el.hasAttribute('data-portal-tabs') ? value : 0);
+    const sw = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: Element,
+    ) {
+      return pick(this, scrollWidth);
+    });
+    const cw = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: Element,
+    ) {
+      return pick(this, clientWidth);
+    });
+    return () => {
+      sw.mockRestore();
+      cw.mockRestore();
+    };
+  }
+
+  it('всё помещается — стрелок нет, «+» на месте', () => {
+    const { queryByLabelText, getByLabelText } = render(<TabsStrip />);
+    expect(queryByLabelText(ui.desktop.tabScrollLeft)).toBeNull();
+    expect(queryByLabelText(ui.desktop.tabScrollRight)).toBeNull();
+    expect(getByLabelText(ui.desktop.tabNew)).toBeTruthy();
+  });
+
+  it('не помещается — стрелки: левая гаснет у начала, правая листает на экран', () => {
+    const restore = stubGeometry(1000, 300);
+    try {
+      const { getByLabelText, getByRole } = render(<TabsStrip />);
+      const scroller = getByRole('tablist');
+      const scrollBy = vi.fn();
+      Object.assign(scroller, { scrollBy });
+
+      expect((getByLabelText(ui.desktop.tabScrollLeft) as HTMLButtonElement).disabled).toBe(true);
+      const right = getByLabelText(ui.desktop.tabScrollRight) as HTMLButtonElement;
+      expect(right.disabled).toBe(false);
+      fireEvent.click(right);
+      expect(scrollBy).toHaveBeenCalledWith({ left: 240, behavior: 'smooth' });
+    } finally {
+      restore();
+    }
+  });
+
+  it('колесо мыши листает полосу по горизонтали', () => {
+    const restore = stubGeometry(1000, 300);
+    try {
+      const { getByRole } = render(<TabsStrip />);
+      const scroller = getByRole('tablist');
+      let left = 0;
+      Object.defineProperty(scroller, 'scrollLeft', {
+        configurable: true,
+        get: () => left,
+        set: (value: number) => {
+          left = value;
+        },
+      });
+
+      fireEvent.wheel(scroller, { deltaY: 120 });
+
+      expect(left).toBe(120);
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe('TabsStrip — докрутка активной вкладки (#1083)', () => {
+  it('активная за правым краем докручивается в координатах контента скроллера', () => {
+    const rect = (left: number, width: number) =>
+      ({
+        left,
+        width,
+        right: left + width,
+        top: 0,
+        bottom: 0,
+        height: 0,
+        x: left,
+        y: 0,
+      }) as DOMRect;
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.hasAttribute('data-portal-tabs')) return rect(100, 300);
+      return (this as HTMLElement).dataset?.tabId === 'b' ? rect(450, 100) : rect(0, 0);
+    });
+    const cw = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: Element,
+    ) {
+      return this.hasAttribute('data-portal-tabs') ? 300 : 0;
+    });
+    let left = 0;
+    const get = vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(() => left);
+    const set = vi
+      .spyOn(Element.prototype, 'scrollLeft', 'set')
+      .mockImplementation((value: number) => {
+        left = value;
+      });
+    try {
+      usePortalTabsStore.setState({ activeId: 'b' });
+      render(<TabsStrip />);
+      // Вкладка с 350 по 450 в контенте; видно 0..300 → докрутка до 150.
+      expect(left).toBe(150);
+    } finally {
+      box.mockRestore();
+      cw.mockRestore();
+      get.mockRestore();
+      set.mockRestore();
+    }
   });
 });

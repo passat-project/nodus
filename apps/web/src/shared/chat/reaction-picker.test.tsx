@@ -7,6 +7,7 @@ import type { ChatMessage, Paginated, UserRef } from '@nodus/contracts';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { ReactionPicker } from './reaction-picker.js';
+import { useReactionUsageStore } from './reaction-usage.js';
 
 /**
  * Ховер-пилюля реакций (#132, вердикт владельца 28.09): пилюля = сама базовая
@@ -270,5 +271,71 @@ describe('ReactionPicker (#132: пилюля = базовая реакция, п
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('ReactionPicker — личный порядок быстрого ряда (#1082)', () => {
+  afterEach(() => {
+    cleanup();
+    useReactionUsageStore.setState({ byUser: {} });
+  });
+
+  it('частая реакция — сразу за 👍; поставленная реакция идёт в учёт', async () => {
+    const now = Date.now();
+    useReactionUsageStore.setState({ byUser: { me: { '✅': { score: 3, at: now } } } });
+    const { container } = setup();
+    fireEvent.mouseEnter(container.querySelector('[data-slot="reaction-picker-trigger"]')!);
+
+    const pop = await vi.waitFor(() => {
+      const found = document.body.querySelector('[data-slot="reaction-pop"]');
+      expect(found).not.toBeNull();
+      return found as Element;
+    });
+    const row = Array.from(pop.querySelectorAll('button[aria-pressed]'))
+      .slice(0, 3)
+      .map((button) => button.getAttribute('aria-label'));
+    expect(row).toEqual(['👍', '✅', '❤️']);
+
+    fireEvent.click(emojiButton('❤️')!);
+    expect(useReactionUsageStore.getState().byUser.me?.['❤️']?.score).toBe(1);
+  });
+});
+
+describe('ReactionPicker — стрелка «Ещё реакции» (#1086)', () => {
+  afterEach(cleanup);
+
+  it('клик по стрелке раскрывает сетку, панель остаётся; повторное открытие — свёрнутой', async () => {
+    const { container } = setup();
+    const trigger = container.querySelector('[data-slot="reaction-picker-trigger"]')!;
+    fireEvent.mouseEnter(trigger);
+    const more = await vi.waitFor(() => {
+      const found = document.body.querySelector('button[aria-expanded]');
+      expect(found).not.toBeNull();
+      return found as Element;
+    });
+
+    fireEvent.pointerDown(more);
+    fireEvent.click(more);
+    // Путь бага: клик уводил фокус в композер (stealFocus) — focusin снаружи
+    // слоя закрывал панель.
+    const outside = document.createElement('textarea');
+    document.body.append(outside);
+    fireEvent.focusIn(outside);
+
+    expect(document.body.querySelector('[data-slot="reaction-pop"]')).not.toBeNull();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('[data-slot="reaction-pop"]')).toBeNull(),
+    );
+    fireEvent.mouseEnter(trigger);
+    const reopened = await vi.waitFor(() => {
+      const found = document.body.querySelector('button[aria-expanded]');
+      expect(found).not.toBeNull();
+      return found as Element;
+    });
+    expect(reopened.getAttribute('aria-expanded')).toBe('false');
+    outside.remove();
   });
 });
