@@ -187,9 +187,7 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
                 title: 'Число не равно пяти',
                 query: {
                   subject: { kind: 'self' },
-                  where: [
-                    { kind: 'field', field: numberField, op: 'eq', value: value as number },
-                  ],
+                  where: [{ kind: 'field', field: numberField, op: 'eq', value: value as number }],
                   quantifier: 'all',
                 },
                 override: { mode: 'default', extraUserIds: [] },
@@ -212,9 +210,7 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
       const row = await fx.prisma.task.create({
         data: {
           title: `Матрица ${type}/${variant} ${fx.runId}`,
-          typeId: (
-            await fx.prisma.processType.findUniqueOrThrow({ where: { code: 'task' } })
-          ).id,
+          typeId: (await fx.prisma.processType.findUniqueOrThrow({ where: { code: 'task' } })).id,
           workflowId,
           stageId: stageNew,
           systemState: 'backlog',
@@ -275,8 +271,7 @@ describe.skipIf(!process.env.DATABASE_URL)('общая выборка (#635): м
   const cells = MATRIX.flatMap((entry) => {
     const variantKeys = Object.keys(entry.variants);
     return entry.ops.flatMap((opCase, index) => {
-      const seq =
-        entry.ops.slice(0, index + 1).filter((o) => o.op === opCase.op).length;
+      const seq = entry.ops.slice(0, index + 1).filter((o) => o.op === opCase.op).length;
       const key = `${entry.type}:${opCase.op}#${seq}`;
       // Таблица должна покрывать все варианты — цельность данных теста.
       for (const variant of variantKeys) {

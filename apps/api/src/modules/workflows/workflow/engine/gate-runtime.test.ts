@@ -5,7 +5,10 @@ import { failedValidatorsOf } from './gate-runtime.js';
 import type { AsyncValidatorReason } from '../transition-rules.js';
 
 /** records-проверка с пометкой для отличия JSON-ключей. */
-const records = (title: string, override: unknown): Extract<WorkflowValidator, { kind: 'records' }> =>
+const records = (
+  title: string,
+  override: unknown,
+): Extract<WorkflowValidator, { kind: 'records' }> =>
   ({
     kind: 'records',
     title,
@@ -21,8 +24,10 @@ const reason = (title: string): TransitionBlockReason => ({
 });
 
 /** Стаб причин: непройдена только проверка с данным заголовком. */
-const reasonOf = (failedTitle: string): AsyncValidatorReason => (validator) =>
-  validator.kind === 'records' && validator.title === failedTitle ? reason(failedTitle) : null;
+const reasonOf =
+  (failedTitle: string): AsyncValidatorReason =>
+  (validator) =>
+    validator.kind === 'records' && validator.title === failedTitle ? reason(failedTitle) : null;
 
 describe('failedValidatorsOf (#635): политика обхода — только непройденные', () => {
   it('пройденная records-проверка исключается, непройденная и легаси остаются', () => {

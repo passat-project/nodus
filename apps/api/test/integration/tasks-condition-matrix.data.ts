@@ -71,13 +71,29 @@ export const MATRIX: readonly MatrixType[] = [
     type: 'text',
     variants: { exact: 'КЖ1.1 Комплект', other: 'ОВ2', absent: undefined, empty: null },
     ops: [
-      { op: 'eq', value: 'КЖ1.1 Комплект', expect: { exact: true, other: false, absent: false, empty: false } },
-      { op: 'ne', value: 'КЖ1.1 Комплект', expect: { exact: false, other: true, absent: true, empty: true } },
+      {
+        op: 'eq',
+        value: 'КЖ1.1 Комплект',
+        expect: { exact: true, other: false, absent: false, empty: false },
+      },
+      {
+        op: 'ne',
+        value: 'КЖ1.1 Комплект',
+        expect: { exact: false, other: true, absent: true, empty: true },
+      },
       { op: 'eq', value: null, expect: { exact: false, other: false, absent: true, empty: true } },
       { op: 'ne', value: null, expect: { exact: true, other: true, absent: false, empty: false } },
       // Подстрока и регистр: значение с заглавными, искомое — строчными.
-      { op: 'contains', value: 'кж1.1', expect: { exact: true, other: false, absent: false, empty: false } },
-      { op: 'not_contains', value: 'кж1.1', expect: { exact: false, other: true, absent: true, empty: true } },
+      {
+        op: 'contains',
+        value: 'кж1.1',
+        expect: { exact: true, other: false, absent: false, empty: false },
+      },
+      {
+        op: 'not_contains',
+        value: 'кж1.1',
+        expect: { exact: false, other: true, absent: true, empty: true },
+      },
       { op: 'filled', expect: { exact: true, other: true, absent: false, empty: false } },
       { op: 'not_filled', expect: { exact: false, other: false, absent: true, empty: true } },
     ],
@@ -86,10 +102,26 @@ export const MATRIX: readonly MatrixType[] = [
     type: 'long_text',
     variants: { exact: 'Комплект КЖ1.1\nВТОРОЙ ЛИСТ', other: 'Смета', absent: undefined },
     ops: [
-      { op: 'eq', value: 'Комплект КЖ1.1\nВТОРОЙ ЛИСТ', expect: { exact: true, other: false, absent: false } },
-      { op: 'ne', value: 'Комплект КЖ1.1\nВТОРОЙ ЛИСТ', expect: { exact: false, other: true, absent: true } },
-      { op: 'contains', value: 'второй лист', expect: { exact: true, other: false, absent: false } },
-      { op: 'not_contains', value: 'второй лист', expect: { exact: false, other: true, absent: true } },
+      {
+        op: 'eq',
+        value: 'Комплект КЖ1.1\nВТОРОЙ ЛИСТ',
+        expect: { exact: true, other: false, absent: false },
+      },
+      {
+        op: 'ne',
+        value: 'Комплект КЖ1.1\nВТОРОЙ ЛИСТ',
+        expect: { exact: false, other: true, absent: true },
+      },
+      {
+        op: 'contains',
+        value: 'второй лист',
+        expect: { exact: true, other: false, absent: false },
+      },
+      {
+        op: 'not_contains',
+        value: 'второй лист',
+        expect: { exact: false, other: true, absent: true },
+      },
       { op: 'filled', expect: { exact: true, other: true, absent: false } },
       { op: 'not_filled', expect: { exact: false, other: false, absent: true } },
     ],
@@ -109,17 +141,52 @@ export const MATRIX: readonly MatrixType[] = [
       absent: undefined,
     },
     ops: [
-      { op: 'eq', value: { amount: 100, currencyId: CUR_1 }, expect: { low: false, at: true, high: false, otherCur: false, absent: false } },
-      { op: 'ne', value: { amount: 100, currencyId: CUR_1 }, expect: { low: true, at: false, high: true, otherCur: true, absent: true } },
-      { op: 'eq', value: null, expect: { low: false, at: false, high: false, otherCur: false, absent: true } },
-      { op: 'ne', value: null, expect: { low: true, at: true, high: true, otherCur: true, absent: false } },
+      {
+        op: 'eq',
+        value: { amount: 100, currencyId: CUR_1 },
+        expect: { low: false, at: true, high: false, otherCur: false, absent: false },
+      },
+      {
+        op: 'ne',
+        value: { amount: 100, currencyId: CUR_1 },
+        expect: { low: true, at: false, high: true, otherCur: true, absent: true },
+      },
+      {
+        op: 'eq',
+        value: null,
+        expect: { low: false, at: false, high: false, otherCur: false, absent: true },
+      },
+      {
+        op: 'ne',
+        value: null,
+        expect: { low: true, at: true, high: true, otherCur: true, absent: false },
+      },
       // Чужая валюта несравнима: порядок — ложь даже при равной сумме.
-      { op: 'gt', value: { amount: 100, currencyId: CUR_1 }, expect: { low: false, at: false, high: true, otherCur: false, absent: false } },
-      { op: 'gte', value: { amount: 100, currencyId: CUR_1 }, expect: { low: false, at: true, high: true, otherCur: false, absent: false } },
-      { op: 'lt', value: { amount: 100, currencyId: CUR_1 }, expect: { low: true, at: false, high: false, otherCur: false, absent: false } },
-      { op: 'lte', value: { amount: 100, currencyId: CUR_1 }, expect: { low: true, at: true, high: false, otherCur: false, absent: false } },
+      {
+        op: 'gt',
+        value: { amount: 100, currencyId: CUR_1 },
+        expect: { low: false, at: false, high: true, otherCur: false, absent: false },
+      },
+      {
+        op: 'gte',
+        value: { amount: 100, currencyId: CUR_1 },
+        expect: { low: false, at: true, high: true, otherCur: false, absent: false },
+      },
+      {
+        op: 'lt',
+        value: { amount: 100, currencyId: CUR_1 },
+        expect: { low: true, at: false, high: false, otherCur: false, absent: false },
+      },
+      {
+        op: 'lte',
+        value: { amount: 100, currencyId: CUR_1 },
+        expect: { low: true, at: true, high: false, otherCur: false, absent: false },
+      },
       { op: 'filled', expect: { low: true, at: true, high: true, otherCur: true, absent: false } },
-      { op: 'not_filled', expect: { low: false, at: false, high: false, otherCur: false, absent: true } },
+      {
+        op: 'not_filled',
+        expect: { low: false, at: false, high: false, otherCur: false, absent: true },
+      },
     ],
   },
   {
@@ -175,13 +242,88 @@ export const MATRIX: readonly MatrixType[] = [
     },
     ops: [
       // eq массивов — поэлементно, порядок значим (общая грамматика значений).
-      { op: 'eq', value: [ITEM_A, ITEM_B], expect: { at: true, reorder: false, overlap: false, disjoint: false, absent: false, empty: false } },
-      { op: 'ne', value: [ITEM_A, ITEM_B], expect: { at: false, reorder: true, overlap: true, disjoint: true, absent: true, empty: true } },
-      { op: 'in_any', value: [ITEM_A], expect: { at: true, reorder: true, overlap: false, disjoint: false, absent: false, empty: false } },
-      { op: 'in_any', value: [ITEM_B, ITEM_C], expect: { at: true, reorder: true, overlap: true, disjoint: true, absent: false, empty: false } },
-      { op: 'in_any', value: [ITEM_D], expect: { at: false, reorder: false, overlap: false, disjoint: false, absent: false, empty: false } },
-      { op: 'filled', expect: { at: true, reorder: true, overlap: true, disjoint: true, absent: false, empty: false } },
-      { op: 'not_filled', expect: { at: false, reorder: false, overlap: false, disjoint: false, absent: true, empty: true } },
+      {
+        op: 'eq',
+        value: [ITEM_A, ITEM_B],
+        expect: {
+          at: true,
+          reorder: false,
+          overlap: false,
+          disjoint: false,
+          absent: false,
+          empty: false,
+        },
+      },
+      {
+        op: 'ne',
+        value: [ITEM_A, ITEM_B],
+        expect: {
+          at: false,
+          reorder: true,
+          overlap: true,
+          disjoint: true,
+          absent: true,
+          empty: true,
+        },
+      },
+      {
+        op: 'in_any',
+        value: [ITEM_A],
+        expect: {
+          at: true,
+          reorder: true,
+          overlap: false,
+          disjoint: false,
+          absent: false,
+          empty: false,
+        },
+      },
+      {
+        op: 'in_any',
+        value: [ITEM_B, ITEM_C],
+        expect: {
+          at: true,
+          reorder: true,
+          overlap: true,
+          disjoint: true,
+          absent: false,
+          empty: false,
+        },
+      },
+      {
+        op: 'in_any',
+        value: [ITEM_D],
+        expect: {
+          at: false,
+          reorder: false,
+          overlap: false,
+          disjoint: false,
+          absent: false,
+          empty: false,
+        },
+      },
+      {
+        op: 'filled',
+        expect: {
+          at: true,
+          reorder: true,
+          overlap: true,
+          disjoint: true,
+          absent: false,
+          empty: false,
+        },
+      },
+      {
+        op: 'not_filled',
+        expect: {
+          at: false,
+          reorder: false,
+          overlap: false,
+          disjoint: false,
+          absent: true,
+          empty: true,
+        },
+      },
     ],
   },
   {
@@ -202,20 +344,60 @@ export const MATRIX: readonly MatrixType[] = [
       absent: undefined,
     },
     ops: [
-      { op: 'eq', value: [ITEM_A, ITEM_B], expect: { at: true, overlap: false, disjoint: false, absent: false } },
-      { op: 'ne', value: [ITEM_A, ITEM_B], expect: { at: false, overlap: true, disjoint: true, absent: true } },
-      { op: 'in_any', value: [ITEM_A], expect: { at: true, overlap: false, disjoint: false, absent: false } },
-      { op: 'in_any', value: [ITEM_C], expect: { at: false, overlap: true, disjoint: true, absent: false } },
+      {
+        op: 'eq',
+        value: [ITEM_A, ITEM_B],
+        expect: { at: true, overlap: false, disjoint: false, absent: false },
+      },
+      {
+        op: 'ne',
+        value: [ITEM_A, ITEM_B],
+        expect: { at: false, overlap: true, disjoint: true, absent: true },
+      },
+      {
+        op: 'in_any',
+        value: [ITEM_A],
+        expect: { at: true, overlap: false, disjoint: false, absent: false },
+      },
+      {
+        op: 'in_any',
+        value: [ITEM_C],
+        expect: { at: false, overlap: true, disjoint: true, absent: false },
+      },
       { op: 'filled', expect: { at: true, overlap: true, disjoint: true, absent: false } },
       { op: 'not_filled', expect: { at: false, overlap: false, disjoint: false, absent: true } },
     ],
   },
-  { type: 'department', variants: { at: DEP_1, other: DEP_2, absent: undefined }, ops: REF_OPS(DEP_1) },
-  { type: 'project', variants: { at: PROJ_1, other: PROJ_2, absent: undefined }, ops: REF_OPS(PROJ_1) },
-  { type: 'counterparty', variants: { at: CP_1, other: CP_2, absent: undefined }, ops: REF_OPS(CP_1) },
-  { type: 'task', variants: { at: TASK_1, other: TASK_2, absent: undefined }, ops: REF_OPS(TASK_1) },
-  { type: 'letter', variants: { at: LETTER_1, other: LETTER_2, absent: undefined }, ops: REF_OPS(LETTER_1) },
-  { type: 'node', variants: { at: NODE_1, other: NODE_2, absent: undefined }, ops: REF_OPS(NODE_1) },
+  {
+    type: 'department',
+    variants: { at: DEP_1, other: DEP_2, absent: undefined },
+    ops: REF_OPS(DEP_1),
+  },
+  {
+    type: 'project',
+    variants: { at: PROJ_1, other: PROJ_2, absent: undefined },
+    ops: REF_OPS(PROJ_1),
+  },
+  {
+    type: 'counterparty',
+    variants: { at: CP_1, other: CP_2, absent: undefined },
+    ops: REF_OPS(CP_1),
+  },
+  {
+    type: 'task',
+    variants: { at: TASK_1, other: TASK_2, absent: undefined },
+    ops: REF_OPS(TASK_1),
+  },
+  {
+    type: 'letter',
+    variants: { at: LETTER_1, other: LETTER_2, absent: undefined },
+    ops: REF_OPS(LETTER_1),
+  },
+  {
+    type: 'node',
+    variants: { at: NODE_1, other: NODE_2, absent: undefined },
+    ops: REF_OPS(NODE_1),
+  },
   {
     type: 'link',
     variants: {
@@ -224,8 +406,16 @@ export const MATRIX: readonly MatrixType[] = [
       absent: undefined,
     },
     ops: [
-      { op: 'eq', value: 'https://example.com/docs/KZH', expect: { at: true, other: false, absent: false } },
-      { op: 'ne', value: 'https://example.com/docs/KZH', expect: { at: false, other: true, absent: true } },
+      {
+        op: 'eq',
+        value: 'https://example.com/docs/KZH',
+        expect: { at: true, other: false, absent: false },
+      },
+      {
+        op: 'ne',
+        value: 'https://example.com/docs/KZH',
+        expect: { at: false, other: true, absent: true },
+      },
       { op: 'contains', value: 'docs', expect: { at: true, other: false, absent: false } },
       { op: 'not_contains', value: 'docs', expect: { at: false, other: true, absent: true } },
       { op: 'filled', expect: { at: true, other: true, absent: false } },
