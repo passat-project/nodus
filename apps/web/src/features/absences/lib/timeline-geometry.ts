@@ -9,9 +9,9 @@ import { uiPx } from '../../../shared/ui/ui-scale.js';
 /** Высота одной дорожки строки (пересечения идут дорожками друг под другом). */
 export const LANE_HEIGHT = uiPx(18);
 /** Высота полосы отсутствия внутри дорожки. */
-export const BAR_HEIGHT = uiPx(16);
+export const BAR_HEIGHT = LANE_HEIGHT;
 /** Поле строки сверху и снизу. */
-export const ROW_PADDING = uiPx(2);
+export const ROW_PADDING = 0;
 /** Шапка шкалы — постоянной высоты во всех масштабах (переключение вида не
  *  двигает строки): месяц — одна строка дней, квартал — месяцы + дни, год —
  *  только месяцы. */

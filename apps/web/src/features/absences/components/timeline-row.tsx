@@ -3,6 +3,7 @@ import { shiftAbsenceDate, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
+import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { applyDrag, type DragEdge } from '../lib/drag-math.js';
@@ -102,7 +103,14 @@ export const TimelineRowView = memo(function TimelineRowView({
           title={user.displayName}
           className="relative flex min-w-0 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          {/* Без аватарки: 170 человек в списке — высота строки дороже портрета. */}
+          {/* Аватарка 16px: портрет узнаётся, но строку не растягивает. */}
+          <PersonAvatar
+            name={user.displayName}
+            avatarUrl={user.avatarUrl}
+            decorative
+            title=""
+            className="size-4 shrink-0"
+          />
           <span className="min-w-0 truncate text-body-sm">
             {withoutPatronymic(user.displayName)}
           </span>

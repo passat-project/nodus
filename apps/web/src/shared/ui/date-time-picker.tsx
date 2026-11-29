@@ -67,9 +67,9 @@ function TimeSelect({
       >
         <SelectValue />
       </SelectTrigger>
-      <SelectContent position="popper" className="max-h-56">
+      <SelectContent position="popper" className="max-h-40">
         {options.map((item) => (
-          <SelectItem key={item} value={item}>
+          <SelectItem key={item} value={item} className="py-0.5 text-xs">
             {item}
           </SelectItem>
         ))}
