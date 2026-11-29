@@ -112,7 +112,10 @@ export class StepInputs implements WorkflowStepInputsReader {
       const picks =
         step.mode.kind === 'per_value' ? await this.picksOf(tx, step, source, actor) : null;
       const assignee = template.assignee?.kind === 'window';
-      const folder = step.place.kind === 'window_folder';
+      // Папку выбирают только в проекте: у записи без проекта папок нет, и
+      // дерево окну показать нечего — шаг откажет на нажатии понятной
+      // причиной (публикация проекта не знает).
+      const folder = step.place.kind === 'window_folder' && source.projectId !== null;
       if (picks === null && !assignee && !folder) continue;
       descriptors.push({
         stepId: step.id,

@@ -169,6 +169,23 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     return this.origins.open(tx, source, stepId);
   }
 
+  /** Строка-источник под `FOR UPDATE` (#436): у вложенного шага «для каждой
+   *  записи» запись цикла движком не залочена, а пара «прочитал открытые
+   *  происхождения → создал задачу» обязана быть атомарной — иначе два
+   *  параллельных нажатия выдали бы дубль. Задача — замок репозитория;
+   *  письмо — та же форма запроса, что у `LettersRepository.lock` (своего
+   *  репозитория писем у модуля задач нет, а межмодульный порт замка не
+   *  заводится ради одной строки). Папка и проект — не задачи: лок не нужен. */
+  async lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void> {
+    if (source.kind === 'task') {
+      await this.tasks.lock(tx, source.id);
+      return;
+    }
+    if (source.kind === 'letter') {
+      await tx.$executeRaw`SELECT 1 FROM letters WHERE id = ${source.id}::uuid FOR UPDATE`;
+    }
+  }
+
   /** Связь созданной задачи с исходной записью (место «связанная задача»):
    *  обе стороны получают `task.relation_changed` со своей аудиторией, как
    *  в `RelationsService.add` и `TaskStepTarget.link`. */

@@ -107,6 +107,12 @@ export interface StepOpenOrigin {
  */
 export interface WorkflowTaskCreator {
   create(tx: TransactionClient, input: StepTaskCreateInput): Promise<{ id: string; name: string }>;
+  /** Строка-источник под `FOR UPDATE` (#436): сериализует пару «прочитал
+   *  открытые происхождения → создал задачу». У нажатой записи строка уже
+   *  залочена движком (повторный лок дешёвый), у записи цикла «для каждой»
+   *  её лочит сам шаг — иначе два параллельных нажатия выдали бы дубль.
+   *  Папка и проект — не задачи: лок им не нужен. */
+  lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void>;
   /** Незакрытые задачи, созданные шагом `stepId` из записи. */
   openOrigins(
     tx: TransactionClient,

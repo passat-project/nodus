@@ -265,25 +265,36 @@ function stepListsOf(document: WorkflowDocument): readonly (readonly WorkflowSte
   ];
 }
 
+/** Факт шаблона задачи (#436) — форма `WorkflowStepFacts['templates']`. */
+interface TemplateFact {
+  typeId: string;
+  archived: boolean;
+  assigneeKind: 'people' | 'window' | 'picked' | null;
+}
+
 /**
- * Факты шаблонов задач (#436): id шаблона → его тип и архив. Удалённый
- * шаблон в карту не попадает — проверка называет шаг неопубликованным
- * (`step_template_unknown`), а не «архивным». Читается один раз на
- * публикацию; без шагов «Создать задачи по шаблону» (в том числе вложенных
- * в «для каждой записи») — ни одного запроса.
+ * Факты шаблонов задач (#436): id шаблона → его тип, архив и вид
+ * исполнителя. Удалённый шаблон в карту не попадает — проверка называет шаг
+ * неопубликованным (`step_template_unknown`), а не «архивным». Читается один
+ * раз на публикацию; без шагов «Создать задачи по шаблону» (в том числе
+ * вложенных в «для каждой записи») — ни одного запроса.
  */
 async function stepTemplateFactsOf(
   deps: { templates: TaskTemplatesRepository },
   document: WorkflowDocument,
   tx: TransactionClient,
-): Promise<ReadonlyMap<string, { typeId: string; archived: boolean }> | undefined> {
+): Promise<ReadonlyMap<string, TemplateFact> | undefined> {
   const ids = templateIdsOf(document);
   if (ids.length === 0) return undefined;
-  const facts = new Map<string, { typeId: string; archived: boolean }>();
+  const facts = new Map<string, TemplateFact>();
   for (const id of ids) {
     const template = await deps.templates.findById(id, tx);
     if (!template) continue;
-    facts.set(id, { typeId: template.typeId, archived: template.archivedAt !== null });
+    facts.set(id, {
+      typeId: template.typeId,
+      archived: template.archivedAt !== null,
+      assigneeKind: template.assignee?.kind ?? null,
+    });
   }
   return facts;
 }

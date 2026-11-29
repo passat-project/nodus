@@ -264,4 +264,6 @@ export const stepProblemStrings = {
   step_template_unknown: 'Шаблон задачи удалён или в архиве — выберите другой',
   step_place_field_not_folder: 'Место «папка из поля» — выберите поле со ссылкой на папку',
   step_pick_field_invalid: 'Галочки берутся из поля, которого нет у записи',
+  step_input_nested: 'Вложенный шаг не может спрашивать в окне — уберите галочки и папку из окна',
+  step_picked_not_people: 'Исполнитель — отмеченный сотрудник, а галочки не из сотрудников',
 } as const;

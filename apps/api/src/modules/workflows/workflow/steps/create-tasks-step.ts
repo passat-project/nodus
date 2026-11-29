@@ -1,11 +1,13 @@
-import type {
-  CatalogStep,
-  CreateTasksPickSource,
-  StepFailureReason,
-  TaskTemplate,
+import {
+  ErrorCode,
+  type CatalogStep,
+  type CreateTasksPickSource,
+  type StepFailureReason,
+  type TaskTemplate,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type {
   StepTaskCreateInput,
   WorkflowTaskCreator,
@@ -85,6 +87,10 @@ export async function runCreateTasks(
 
   const source = deps.source;
   if (step.untilClosed) {
+    // Вложенный шаг «для каждой записи»: строка цикла движком не залочена —
+    // берём её, чтобы «прочитал открытые происхождения → создал» не
+    // разъехалось с параллельным нажатием (у нажатой записи лок повторный).
+    await deps.creator.lockSource(tx, { kind: source.kind, id: source.id });
     const open = await deps.creator.openOrigins(tx, { kind: source.kind, id: source.id }, step.id);
     const blocking =
       step.mode.kind === 'single'
@@ -105,6 +111,11 @@ export async function runCreateTasks(
   if (template.assignee?.kind === 'window' && assigneeFixed === null) {
     throw await deps.fail('step_input_missing');
   }
+  // Исполнитель «из записи/поля/роли» пуст (#436): постановщика молча не
+  // подставляем — задача без назначенного человека не должна рождаться.
+  if (template.assignee?.kind === 'people' && assigneeFixed === null) {
+    throw await deps.fail('people_empty');
+  }
   const baseTitle = await deps.title(template);
   const fields = await deps.fields(template);
 
@@ -112,7 +123,7 @@ export async function runCreateTasks(
   for (const value of values) {
     const label = value === null ? null : (options.get(value) ?? null);
     created.push(
-      await deps.creator.create(tx, {
+      await createGuarded(tx, deps, {
         typeId: template.typeId,
         title: label ? `${baseTitle} → ${label}` : baseTitle,
         projectId: source.projectId,
@@ -137,6 +148,29 @@ export async function runCreateTasks(
   return created;
 }
 
+/** Отказы применимости типа к месту (#665): шаг называет причину человеком. */
+const TYPE_NOT_ALLOWED: ReadonlySet<string> = new Set([
+  ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT,
+  ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED,
+]);
+
+/** Создание задачи шагом: «тип нельзя создавать в этом месте» (#665) —
+ *  отказ шага `type_not_allowed`, а не системный 422 без номера шага. */
+async function createGuarded(
+  tx: TransactionClient,
+  deps: CreateTasksDeps,
+  input: StepTaskCreateInput,
+): Promise<{ id: string; name: string }> {
+  try {
+    return await deps.creator.create(tx, input);
+  } catch (error) {
+    if (error instanceof DomainException && TYPE_NOT_ALLOWED.has(error.code)) {
+      throw await deps.fail('type_not_allowed');
+    }
+    throw error;
+  }
+}
+
 async function placeOf(
   step: CreateTasksStep,
   input: CreateTasksInput | undefined,
@@ -154,9 +188,14 @@ async function placeOf(
     case 'project_root':
       return { nodeId: null, parentId: null };
     case 'window_folder':
+      // Папку выбирают только в проекте: у записи без проекта папок нет, и
+      // публикация этого знать не может — рантайм-отказ объясняет причину.
+      if (source.projectId === null) throw await deps.fail('step_input_missing');
       if (!input?.nodeId) throw await deps.fail('step_input_missing');
       return { nodeId: input.nodeId, parentId: null };
     case 'ref_field':
+      // Ссылка на папку у записи без проекта: задачу положить некуда.
+      if (source.projectId === null) throw await deps.fail('record_unsupported');
       return { nodeId: await deps.refNode(step.place.field), parentId: null };
     case 'subtask':
       if (source.kind !== 'task') throw await deps.fail('record_unsupported');

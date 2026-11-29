@@ -14,7 +14,8 @@ import type {
   StepTaskCreateInput,
 } from '../../../../core/ports/workflow-step-target.port.js';
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
-import { runCreateTasks, type CreateTasksDeps } from './create-tasks-step.js';
+import { createTasksStep, runCreateTasks, type CreateTasksDeps } from './create-tasks-step.js';
+import type { StepRunContext } from './step-runner.service.js';
 
 /** Шаг «Создать задачи по шаблону» (#436): режимы, места, исполнитель и
  *  защита от повтора — отказ шага не оставляет созданного. */
@@ -74,6 +75,7 @@ function harness(
       id: `created-${input.origin.valueKey ?? 'single'}`,
       name: input.title,
     })),
+    lockSource: vi.fn(async () => void 0),
     openOrigins: vi.fn(async (): Promise<StepOpenOrigin[]> => []),
   };
   const deps: CreateTasksDeps = {
@@ -185,6 +187,19 @@ describe('runCreateTasks — одна задача (#436)', () => {
 });
 
 describe('runCreateTasks — защита от повтора (#436)', () => {
+  it('строка-источник лочится до чтения открытых происхождений', async () => {
+    const { deps, creator } = harness();
+
+    await runCreateTasks(TX, step(), undefined, deps);
+
+    expect(creator.lockSource).toHaveBeenCalledWith(TX, { kind: 'task', id: 'task-1' });
+    // Лок до чтения: иначе два параллельных нажатия (вложенный шаг «для
+    // каждой») прочли бы «открытых нет» и создали дубль.
+    expect(creator.lockSource.mock.invocationCallOrder[0]!).toBeLessThan(
+      creator.openOrigins.mock.invocationCallOrder[0]!,
+    );
+  });
+
   it('single: созданное этой кнопкой ещё не закрыто — still_open с задачей', async () => {
     const { deps, creator } = harness();
     creator.openOrigins.mockResolvedValue([
@@ -279,6 +294,31 @@ describe('runCreateTasks — место задачи (#436)', () => {
     expect(creator.create).not.toHaveBeenCalled();
   });
 
+  it('папка из окна у записи без проекта — step_input_missing', async () => {
+    const { deps, creator } = harness({ source: source({ projectId: null }) });
+    await expect(
+      runCreateTasks(TX, step({ place: { kind: 'window_folder' } }), { nodeId: 'node-7' }, deps),
+    ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+
+  it('папка из поля у записи без проекта — record_unsupported', async () => {
+    const { deps, creator } = harness({
+      source: source({ projectId: null }),
+      refNode: vi.fn(async () => 'folder-9'),
+    });
+    await expect(
+      runCreateTasks(
+        TX,
+        step({ place: { kind: 'ref_field', field: `cf.${FIELD}` } }),
+        undefined,
+        deps,
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'record_unsupported' } });
+    expect(deps.refNode).not.toHaveBeenCalled();
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+
   it('папка из окна — узел из ввода кнопки', async () => {
     const { deps, creator } = harness();
     await runCreateTasks(
@@ -362,5 +402,135 @@ describe('runCreateTasks — исполнитель (#436)', () => {
     );
     await runCreateTasks(TX, step(), undefined, deps);
     expect(createdInput(creator).assigneeId).toBe('user-7');
+  });
+
+  it('«из записи» без человека — people_empty, постановщик не подставляется', async () => {
+    const { deps, creator } = harness(
+      {},
+      {
+        template: template({
+          assignee: { kind: 'people', people: { kind: 'record', role: 'assignee' } },
+        }),
+      },
+    );
+    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
+      details: { reason: 'people_empty' },
+    });
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('runCreateTasks — тип не разрешён в месте (#665)', () => {
+  it('PROCESS_TYPE_PROJECT_REQUIRED — причина шага type_not_allowed', async () => {
+    const { deps, creator } = harness();
+    creator.create.mockRejectedValue(
+      new DomainException(
+        ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED,
+        'Process type is not allowed here',
+      ),
+    );
+
+    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
+      details: { reason: 'type_not_allowed' },
+    });
+  });
+
+  it('PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT — причина шага type_not_allowed', async () => {
+    const { deps, creator } = harness();
+    creator.create.mockRejectedValue(
+      new DomainException(
+        ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT,
+        'Process type is not allowed in this project',
+      ),
+    );
+
+    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
+      details: { reason: 'type_not_allowed' },
+    });
+  });
+
+  it('другой отказ создания не подменяется причиной шага', async () => {
+    const { deps, creator } = harness();
+    creator.create.mockRejectedValue(
+      new DomainException(ErrorCode.VALIDATION_FAILED, 'Unknown or inactive user'),
+    );
+
+    await expect(runCreateTasks(TX, step(), undefined, deps)).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+    });
+  });
+});
+
+/** Окружение `createTasksStep`: выборка-источник, формулы, люди и отказ. */
+function stepHarness(people: string[] = ['owner-1']) {
+  const runtime = { matching: vi.fn(async () => ({ records: [source()] })) };
+  const runner = {
+    people: vi.fn(async () => people),
+    text: vi.fn(async () => 'Проверить смету'),
+    values: vi.fn(async () => ({ deadline: null, customFields: {} })),
+    failure: vi.fn(
+      async (...args: unknown[]) =>
+        new DomainException(ErrorCode.WORKFLOW_STEP_FAILED, String(args[4]), {
+          reason: args[4],
+        }),
+    ),
+  };
+  const { deps, creator } = harness();
+  const services = {
+    creator,
+    templates: { findById: vi.fn(async () => template()) },
+    picks: { options: vi.fn(async () => [{ value: 'd1', label: 'АР' }]) },
+  };
+  const run = (owner: StepRunContext['owner']) =>
+    createTasksStep(
+      runner as never,
+      services as never,
+      TX,
+      step(),
+      '1',
+      {
+        host: { kind: 'task', id: 'task-1' },
+        actor: { id: ACTOR, permissions: [] },
+        owner,
+        depth: 0,
+        transition: async () => void 0,
+      },
+      runtime as never,
+    );
+  return { deps, creator, runner, run };
+}
+
+describe('createTasksStep — постановщик (#436)', () => {
+  it('правило: постановщик — ответственный исходной записи', async () => {
+    const h = stepHarness(['owner-1']);
+
+    await h.run({ kind: 'rule', id: 'rule-1', name: 'Правило' });
+
+    expect(h.runner.people).toHaveBeenCalledWith(
+      TX,
+      { kind: 'task', id: 'task-1' },
+      {
+        kind: 'record',
+        role: 'assignee',
+      },
+    );
+    expect(createdInput(h.creator).creatorId).toBe('owner-1');
+  });
+
+  it('правило без ответственного: постановщик — владелец правила', async () => {
+    const h = stepHarness([]);
+
+    await h.run({ kind: 'rule', id: 'rule-1', name: 'Правило' });
+
+    expect(createdInput(h.creator).creatorId).toBe(ACTOR);
+  });
+
+  it('кнопка: постановщик — нажавший', async () => {
+    const h = stepHarness(['owner-1']);
+
+    await h.run({ kind: 'button', buttonKind: 'action', id: 'btn-1', name: 'Создать задания' });
+
+    expect(createdInput(h.creator).creatorId).toBe(ACTOR);
+    expect(h.runner.people).not.toHaveBeenCalled();
   });
 });
