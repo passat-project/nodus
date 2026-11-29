@@ -54,6 +54,8 @@ function openEndedConflict(userId: string, exceptId: string | null) {
 
 export const absencesHandlers = [
   // Буквальные сегменты — раньше параметрического `:id` (MSW матчит по порядку).
+  // История в демо-режиме пуста: журнал живёт на сервере (`absence_history`).
+  http.get('/api/v1/absences/history', () => HttpResponse.json([])),
   http.get('/api/v1/absences/current', () =>
     HttpResponse.json(mockCurrentAbsences(mockAbsenceScope())),
   ),

@@ -51,7 +51,7 @@ describe('AbsencesQueryService (#1097)', () => {
       repo as never,
       access as never,
       profiles as never,
-      { listByEntities: vi.fn().mockResolvedValue([]) } as never,
+      { list: vi.fn().mockResolvedValue([]) } as never,
     );
   });
 
@@ -136,6 +136,22 @@ describe('AbsencesQueryService (#1097)', () => {
     // Запланированный отпуск не делает человека отсутствующим: показываем
     // только подтверждённый больничный (он начинается позже — «уходит»).
     expect(result.items.map((item) => item.absenceId)).toEqual(['sick']);
+  });
+
+  it('history: сотрудник без прав видит только себя, кадры — всех', async () => {
+    const list = vi.fn().mockResolvedValue([]);
+    const withHistory = new AbsencesQueryService(
+      repo as never,
+      access as never,
+      profiles as never,
+      { list } as never,
+    );
+    await withHistory.history({ from: '2026-11-01', to: '2026-11-30' }, ACTOR);
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ userIds: [ME] }));
+
+    access.scopeOf.mockResolvedValue(scope({ all: true }));
+    await withHistory.history({ from: '2026-11-01', to: '2026-11-30' }, ACTOR);
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ userIds: undefined }));
   });
 
   it('current: прогул постороннему — «Другое», отделу кадров — как есть; заместитель гидратируется', async () => {

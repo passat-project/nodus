@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import {
   ui,
   type Absence,
+  type AbsenceHistoryAction,
   type AbsenceHistoryEntry,
   type AbsenceList,
   type AbsenceManageScope,
@@ -204,14 +205,24 @@ export function useDeleteAbsence() {
   });
 }
 
-/** История изменений отсутствий (#1097): журнал аудита по видимым людям. */
-export function useAbsenceHistory(from: string, to: string, userId: string | null) {
+/** История изменений отсутствий (#1097): журнал `absence_history` по видимым людям. */
+export function useAbsenceHistory(
+  from: string,
+  to: string,
+  userId: string | null,
+  action: AbsenceHistoryAction | null,
+  enabled: boolean,
+) {
   return useQuery({
-    queryKey: [...absencesKeys.all, 'history', from, to, userId ?? 'all'] as const,
-    queryFn: () =>
-      api<AbsenceHistoryEntry[]>(
-        `/absences/history?from=${from}&to=${to}${userId ? `&userId=${userId}` : ''}`,
-      ),
+    queryKey: [...absencesKeys.all, 'history', from, to, userId ?? 'all', action ?? 'any'] as const,
+    queryFn: () => {
+      const params = new URLSearchParams({ from, to });
+      if (userId) params.set('userId', userId);
+      if (action) params.set('action', action);
+      return api<AbsenceHistoryEntry[]>(`/absences/history?${params.toString()}`);
+    },
+    enabled,
+    staleTime: 0,
     placeholderData: keepPreviousData,
   });
 }

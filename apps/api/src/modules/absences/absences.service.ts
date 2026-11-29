@@ -24,6 +24,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
+import { AbsenceHistoryRepository } from './absence-history.repository.js';
 import { AbsencesQueryService } from './absences-query.service.js';
 import {
   AbsencesRepository,
@@ -70,6 +71,7 @@ const normalizeComment = (comment: string | null | undefined): string | null =>
 export class AbsencesService {
   constructor(
     private readonly absences: AbsencesRepository,
+    private readonly history: AbsenceHistoryRepository,
     private readonly queries: AbsencesQueryService,
     private readonly access: AbsenceAccessService,
     private readonly txRunner: TransactionRunner,
@@ -103,6 +105,16 @@ export class AbsencesService {
             comment: normalizeComment(dto.comment),
             substituteId,
             createdById: actor.id,
+          },
+          tx,
+        );
+        await this.history.append(
+          {
+            absenceId: created.id,
+            userId: created.userId,
+            actorId: actor.id,
+            action: 'create',
+            after: created,
           },
           tx,
         );
@@ -154,6 +166,17 @@ export class AbsencesService {
         }
         if (next.endDate === null) await this.assertNoOpenEnded(before.userId, id, tx);
         const updated = await this.absences.update(id, patch, tx);
+        await this.history.append(
+          {
+            absenceId: id,
+            userId: updated.userId,
+            actorId: actor.id,
+            action: 'update',
+            before: fresh,
+            after: updated,
+          },
+          tx,
+        );
         await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, actor.id);
         return this.dtoOf(updated, scope, tx);
       });
@@ -172,6 +195,10 @@ export class AbsencesService {
     }
     await this.txRunner.run(async (tx) => {
       await this.absences.delete(id, tx);
+      await this.history.append(
+        { absenceId: id, userId: before.userId, actorId: actor.id, action: 'delete', before },
+        tx,
+      );
       await this.emit(tx, ABSENCE_EVENTS.DELETED, before, actor.id);
     });
   }
@@ -228,6 +255,18 @@ export class AbsencesService {
     const editable = vacations.filter((vacation) => canEditAbsence(scope, vacation));
     for (const shift of planVacationAdjust(mode, sick, editable)) {
       const updated = await this.absences.update(shift.id, { endDate: shift.endDate }, tx);
+      const was = editable.find((vacation) => vacation.id === shift.id);
+      await this.history.append(
+        {
+          absenceId: shift.id,
+          userId: updated.userId,
+          actorId: scope.actorId,
+          action: 'update',
+          before: was,
+          after: updated,
+        },
+        tx,
+      );
       await this.emit(tx, ABSENCE_EVENTS.UPDATED, updated, scope.actorId);
       shifted.push(updated);
     }

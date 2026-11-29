@@ -57,10 +57,12 @@ describe('AbsencesService (#1097)', () => {
   const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
   const eventBus = { emit: vi.fn() };
   const profiles = { filterActiveUserIds: vi.fn() };
+  const history = { append: vi.fn() };
   let service: AbsencesService;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    history.append.mockResolvedValue(undefined);
     access.scopeOf.mockResolvedValue(scope());
     repo.findOpenEnded.mockResolvedValue(null);
     repo.findWindow.mockResolvedValue([]);
@@ -70,6 +72,7 @@ describe('AbsencesService (#1097)', () => {
     );
     service = new AbsencesService(
       repo as never,
+      history as never,
       queries as never,
       access as never,
       txRunner as never,
@@ -91,6 +94,10 @@ describe('AbsencesService (#1097)', () => {
 
       const result = await service.create({ ...body, comment: '' }, ACTOR);
 
+      expect(history.append).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'create', actorId: ME, userId: ME }),
+        {},
+      );
       expect(repo.lockUser).toHaveBeenCalledWith({}, ME);
       expect(repo.create).toHaveBeenCalledWith(
         {
@@ -99,6 +106,8 @@ describe('AbsencesService (#1097)', () => {
           status: 'confirmed',
           startDate: '2026-12-01',
           endDate: '2026-12-14',
+          startTime: null,
+          endTime: null,
           comment: null,
           substituteId: null,
           createdById: ME,

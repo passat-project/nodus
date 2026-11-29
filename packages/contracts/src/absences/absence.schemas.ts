@@ -224,15 +224,32 @@ export const currentAbsencesSchema = z.object({
 });
 export type CurrentAbsences = z.infer<typeof currentAbsencesSchema>;
 
-/** Запись истории отсутствий (#1097): кто, когда и что сделал. */
+/** Что менялось в записи: снимок публичных полей «до» и «после». */
+export const absenceHistorySnapshotSchema = z.object({
+  type: absenceTypeSchema,
+  status: absenceStatusSchema,
+  startDate: z.iso.date(),
+  endDate: z.iso.date().nullable(),
+  startTime: timeSchema.nullable(),
+  endTime: timeSchema.nullable(),
+});
+export type AbsenceHistorySnapshot = z.infer<typeof absenceHistorySnapshotSchema>;
+
+export const absenceHistoryActionSchema = z.enum(['create', 'update', 'delete']);
+export type AbsenceHistoryAction = z.infer<typeof absenceHistoryActionSchema>;
+
+/** Запись истории отсутствий (#1097): кто, когда, с кем и что сделал. */
 export const absenceHistoryEntrySchema = z.object({
   id: z.uuid(),
-  absenceId: z.uuid().nullable(),
-  action: z.enum(['create', 'update', 'delete', 'other']),
+  absenceId: z.uuid(),
+  action: absenceHistoryActionSchema,
   actor: userRefSchema.nullable(),
+  employee: userRefSchema.nullable(),
   createdAt: z.iso.datetime(),
-  /** Какие поля тронуты — для строки «изменил период, комментарий». */
-  fields: z.array(z.string()),
+  before: absenceHistorySnapshotSchema.nullable(),
+  after: absenceHistorySnapshotSchema.nullable(),
+  /** Что ещё менялось, кроме снимка: комментарий, заместитель. */
+  otherChanges: z.array(z.enum(['comment', 'substitute'])),
 });
 export type AbsenceHistoryEntry = z.infer<typeof absenceHistoryEntrySchema>;
 
@@ -240,5 +257,6 @@ export const absenceHistoryQuerySchema = z.object({
   from: z.iso.date(),
   to: z.iso.date(),
   userId: z.uuid().optional(),
+  action: absenceHistoryActionSchema.optional(),
 });
 export type AbsenceHistoryQuery = z.infer<typeof absenceHistoryQuerySchema>;

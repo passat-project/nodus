@@ -2822,3 +2822,25 @@ model Absence {
   @@index([createdById])
   @@map("absences")
 }
+
+/// История изменений отсутствий: кто, когда и что сделал; снимки «до/после»
+/// (причина, статус, период, время, комментарий, заместитель). Append-only,
+/// пишется в той же транзакции, что и изменение. Без FK на `absences`: запись
+/// об удалении должна пережить саму запись.
+model AbsenceHistory {
+  id        String   @id @default(uuid()) @db.Uuid
+  absenceId String   @map("absence_id") @db.Uuid
+  /// Сотрудник, чьё отсутствие менялось.
+  userId    String   @map("user_id") @db.Uuid
+  actorId   String?  @map("actor_id") @db.Uuid
+  /// create | update | delete (CHECK в миграции).
+  action    String
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([userId, createdAt(sort: Desc)], map: "absence_history_user_created_idx")
+  @@index([createdAt(sort: Desc)], map: "absence_history_created_idx")
+  @@index([absenceId])
+  @@map("absence_history")
+}

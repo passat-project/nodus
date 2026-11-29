@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   ABSENCE_UPCOMING_DAYS,
   absenceCovers,
+  absenceHistorySnapshotSchema,
   canSeeAbsenceDetails,
   pickPrimaryAbsence,
   publicAbsenceType,
@@ -9,6 +10,7 @@ import {
   type Absence,
   type AbsenceHistoryEntry,
   type AbsenceHistoryQuery,
+  type AbsenceHistorySnapshot,
   type AbsenceList,
   type AbsenceManageScope,
   type AuthUser,
@@ -22,9 +24,9 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { companyDate } from '../../core/time/company-time.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
-import { AuditRepository } from '../../core/audit/audit.repository.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { absenceRefIds, toAbsenceDto } from './absence-dto.mapper.js';
+import { AbsenceHistoryRepository, type AbsenceHistoryRow } from './absence-history.repository.js';
 import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
 
 /**
@@ -37,8 +39,8 @@ export class AbsencesQueryService {
   constructor(
     private readonly absences: AbsencesRepository,
     private readonly access: AbsenceAccessService,
-    private readonly audit: AuditRepository,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    private readonly historyLog: AbsenceHistoryRepository,
   ) {}
 
   /** График: все отсутствия, задевающие окно, одним срезом (ADR-0057). */
@@ -118,44 +120,55 @@ export class AbsencesQueryService {
   }
 
   /**
-   * История изменений (#1097): журнал аудита по отсутствиям видимых людей.
-   * Отдаём свежие сверху; «что тронуто» — ключи присланного патча.
+   * История изменений (#1097): журнал `absence_history` — кто, когда, с кем и
+   * что менял; свежие сверху. Кадры видят всё, руководитель — подчинённых и
+   * себя, сотрудник — только свои записи.
    */
   async history(query: AbsenceHistoryQuery, actor: AuthUser): Promise<AbsenceHistoryEntry[]> {
     const scope = await this.access.scopeOf(actor);
     if (query.userId && !canSeeAbsenceDetails(scope, query.userId)) {
       throw DomainException.forbidden('Cannot see absences of this employee');
     }
-    const records = await this.absences.findWindow(query.from, query.to, {
-      userId: query.userId,
-    });
-    const visible = records.filter((record) => canSeeAbsenceDetails(scope, record.userId));
-    const entries = await this.audit.listByEntities({
-      entityType: 'absence',
-      entityIds: visible.map((record) => record.id),
+    const rows = await this.historyLog.list({
       from: new Date(`${query.from}T00:00:00.000Z`),
       to: new Date(`${query.to}T23:59:59.999Z`),
-      limit: 200,
+      userId: query.userId,
+      userIds: query.userId || scope.all ? undefined : [scope.actorId, ...scope.subordinateIds],
+      action: query.action,
+      limit: 300,
     });
     const refs = await this.refsOf(
-      entries.flatMap((entry) => (entry.actorId ? [entry.actorId] : [])),
+      rows.flatMap((row) => (row.actorId ? [row.actorId, row.userId] : [row.userId])),
     );
-    return entries.map((entry) => ({
-      id: entry.id,
-      absenceId: entry.entityId,
-      action:
-        entry.action === 'absence.create'
-          ? 'create'
-          : entry.action === 'absence.update'
-            ? 'update'
-            : entry.action === 'absence.delete'
-              ? 'delete'
-              : 'other',
-      actor: entry.actorId ? (refs.get(entry.actorId) ?? null) : null,
-      createdAt: entry.createdAt.toISOString(),
-      fields: Object.keys((entry.details ?? {}) as Record<string, unknown>).filter(
-        (key) => key !== 'id' && key !== 'userId',
-      ),
-    }));
+    return rows.map((row) => toHistoryEntry(row, refs));
   }
+}
+
+const snapshotOf = (value: unknown): AbsenceHistorySnapshot | null => {
+  const parsed = absenceHistorySnapshotSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+};
+
+const field = (value: unknown, key: string): unknown =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
+
+function toHistoryEntry(row: AbsenceHistoryRow, refs: Map<string, UserRef>): AbsenceHistoryEntry {
+  const otherChanges: AbsenceHistoryEntry['otherChanges'] = [];
+  if (row.action === 'update') {
+    if (field(row.before, 'comment') !== field(row.after, 'comment')) otherChanges.push('comment');
+    if (field(row.before, 'substituteId') !== field(row.after, 'substituteId')) {
+      otherChanges.push('substitute');
+    }
+  }
+  return {
+    id: row.id,
+    absenceId: row.absenceId,
+    action: row.action,
+    actor: row.actorId ? (refs.get(row.actorId) ?? null) : null,
+    employee: refs.get(row.userId) ?? null,
+    createdAt: row.createdAt.toISOString(),
+    before: snapshotOf(row.before),
+    after: snapshotOf(row.after),
+    otherChanges,
+  };
 }

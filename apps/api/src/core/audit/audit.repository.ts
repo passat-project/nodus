@@ -32,41 +32,4 @@ export class AuditRepository {
       },
     });
   }
-
-  /** Чтение журнала по сущностям: свежие сверху (история изменений, #1097). */
-  async listByEntities(params: {
-    entityType: string;
-    entityIds: readonly string[];
-    from: Date;
-    to: Date;
-    limit: number;
-  }): Promise<
-    {
-      id: string;
-      action: string;
-      entityId: string | null;
-      details: unknown;
-      createdAt: Date;
-      actorId: string | null;
-    }[]
-  > {
-    if (params.entityIds.length === 0) return [];
-    return this.prisma.auditLog.findMany({
-      where: {
-        entityType: params.entityType,
-        entityId: { in: [...params.entityIds] },
-        createdAt: { gte: params.from, lte: params.to },
-      },
-      select: {
-        id: true,
-        action: true,
-        entityId: true,
-        details: true,
-        createdAt: true,
-        actorId: true,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: params.limit,
-    });
-  }
 }

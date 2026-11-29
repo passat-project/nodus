@@ -7,6 +7,7 @@ import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { AbsenceAccessService } from './absence-access.service.js';
 import { AbsencesQueryService } from './absences-query.service.js';
 import { AbsencesController } from './absences.controller.js';
+import { AbsenceHistoryRepository } from './absence-history.repository.js';
 import { AbsencesRepository } from './absences.repository.js';
 import { AbsencesService } from './absences.service.js';
 
@@ -20,6 +21,7 @@ import { AbsencesService } from './absences.service.js';
   controllers: [AbsencesController],
   providers: [
     AbsencesRepository,
+    AbsenceHistoryRepository,
     AbsenceAccessService,
     AbsencesQueryService,
     AbsencesService,
