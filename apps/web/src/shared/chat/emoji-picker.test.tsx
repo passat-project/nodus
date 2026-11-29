@@ -142,4 +142,29 @@ describe('MediaPickerButton: вкладка эмодзи (#130/#143)', () => {
     // Вкладка эмодзи размонтирована: сетка эмодзи ушла.
     expect(emojiButton('fire')).toBeNull();
   }, 30000);
+
+  it('вкладка стикеров после первого открытия не перемонтируется (#1094)', async () => {
+    setup();
+    fireEvent.click(document.body.querySelector('button[aria-label="Эмодзи"]') as Element);
+    const tab = (name: string) =>
+      Array.from(document.body.querySelectorAll('[role="tab"]')).find((t) =>
+        t.textContent?.includes(name),
+      ) as Element;
+    await waitFor(() => expect(tab('Стикеры')).toBeTruthy(), { timeout: 8000 });
+    fireEvent.click(tab('Стикеры'));
+    const panel = await waitFor(
+      () => {
+        const found = Array.from(document.body.querySelectorAll('span')).find((el) =>
+          el.textContent?.includes('Пока нет ни одного стикера'),
+        );
+        expect(found).toBeTruthy();
+        return found as Element;
+      },
+      { timeout: 8000 },
+    );
+    fireEvent.click(tab('Эмодзи'));
+    fireEvent.click(tab('Стикеры'));
+    // Тот же DOM-узел: вкладка не создавалась заново — стикеры не грузятся повторно.
+    expect(panel.isConnected).toBe(true);
+  }, 30000);
 });
