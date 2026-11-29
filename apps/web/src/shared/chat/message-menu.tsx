@@ -218,7 +218,7 @@ export function MessageMenu({
           // #863: «Создать задачу» — всегда единое окно создания с
           // заполнением (не мгновенное создание); карточка после успеха не
           // открывается (вердикт владельца 26.10).
-          toTask: () => toTask(message),
+          toTask: () => void toTask(message),
           markResult: (taskId) => markResult.mutate({ taskId, message }),
           pin: () => {
             if (message.pinned) {
