@@ -179,6 +179,10 @@ model User {
   assistantRuns     AssistantRun[]   @relation("AssistantRuns")
   /// Личный блокнот агента (#900): только владелец.
   assistantMemories AssistantMemory[]
+  /// Отсутствия (#1097): свои, замещаемые и внесённые сотрудником.
+  absences            Absence[] @relation("AbsenceUser")
+  substitutedAbsences Absence[] @relation("AbsenceSubstitute")
+  createdAbsences     Absence[] @relation("AbsenceCreator")
 
   /// Список сотрудников: фильтр по статусу + детерминированная сортировка курсора.
   @@index([status, lastName, firstName, id])
@@ -2777,3 +2781,42 @@ model SearchQuery {
   @@map("search_queries")
 }
 
+// ===== Модуль absences (#1097, ADR-0057) =====
+// График отсутствий: период календарных дней с причиной. Причина — ключ
+// закрытого каталога контрактов (`ABSENCE_TYPES`), не справочник: несёт
+// поведение (значок, приоритет, открытый период, приватность).
+
+/// Отсутствие сотрудника. Даты — календарные дни компании (не моменты);
+/// `end_date IS NULL` — открытый период (болезнь без даты выхода), не больше
+/// одного на сотрудника (частичный UNIQUE-индекс в миграции). CHECK
+/// `end_date >= start_date` — в миграции (Prisma не выражает).
+model Absence {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// Ключ причины из `absenceTypeSchema` контрактов.
+  type         String
+  /// planned — по графику отпусков | confirmed — оформлено.
+  status       String    @default("confirmed")
+  startDate    DateTime  @map("start_date") @db.Date
+  endDate      DateTime? @map("end_date") @db.Date
+  comment      String?
+  /// Кто замещает на время отсутствия (подсказка; переадресация — #442).
+  substituteId String?   @map("substitute_id") @db.Uuid
+  createdById  String?   @map("created_by_id") @db.Uuid
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user       User  @relation("AbsenceUser", fields: [userId], references: [id], onDelete: Cascade)
+  substitute User? @relation("AbsenceSubstitute", fields: [substituteId], references: [id], onDelete: SetNull)
+  createdBy  User? @relation("AbsenceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  /// Отсутствия сотрудника по времени (карточка, пересечения) + FK.
+  @@index([userId, startDate])
+  /// Срез окна графика: `start_date <= to AND (end_date IS NULL OR end_date >= from)`.
+  @@index([startDate])
+  @@index([endDate])
+  @@index([substituteId])
+  @@index([createdById])
+  @@map("absences")
+}

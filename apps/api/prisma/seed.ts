@@ -93,9 +93,10 @@ async function main(): Promise<void> {
       description: 'Руководитель подразделения: постановка и назначение задач',
       isSystem: true,
       permissions: {
-        create: ['directory.read', 'task.create', 'task.assign'].map((permission) => ({
-          permission,
-        })),
+        // #1097: руководитель ведёт отсутствия подчинённых (на живых БД — миграцией).
+        create: ['directory.read', 'task.create', 'task.assign', 'absence.manage_subordinates'].map(
+          (permission) => ({ permission }),
+        ),
       },
     },
   });
@@ -355,6 +356,13 @@ async function main(): Promise<void> {
     where: { key: 'crm' },
     update: {},
     create: { key: 'crm', enabled: true },
+  });
+  // Отсутствия (#1097, ADR-0057): график отсутствий и значки по порталу. На
+  // проде флаг и права доезжают миграцией 20261203100000_absences.
+  await prisma.featureFlag.upsert({
+    where: { key: 'absences' },
+    update: {},
+    create: { key: 'absences', enabled: true },
   });
   // Корреспонденция (#55, ADR-0027): письма на движке «Процессы».
   await prisma.featureFlag.upsert({
