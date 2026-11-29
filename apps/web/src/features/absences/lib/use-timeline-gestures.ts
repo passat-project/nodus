@@ -44,11 +44,14 @@ export function useTimelineGestures({
   timeline,
   onBarCommit,
   onCreate,
+  holdPreview,
 }: {
   timeline: Timeline;
   /** Применить перенос; возвращает новые даты или `null`, если менять нечего. */
   onBarCommit: (absenceId: string, edge: DragEdge, delta: number) => GesturePeriod | null;
   onCreate: (userId: string, startDate: string, endDate: string) => void;
+  /** Правка ждёт подтверждения: полоса остаётся на новом месте, пока не решат. */
+  holdPreview?: () => boolean;
 }) {
   const [gesture, setGesture] = useState<TimelineGesture | null>(null);
   const startDrag = useWindowPointerDrag();
@@ -110,11 +113,15 @@ export function useTimelineGestures({
             return;
           }
           setGesture({ kind: 'bar', userId, absenceId, edge, delta, settled });
-          settleTimer.current = setTimeout(settle, SETTLE_TIMEOUT_MS);
+          settleTimer.current = setTimeout(() => {
+            // Пока открыто подтверждение, полоса зафиксирована там, куда её
+            // сдвинули: предпросмотр не должен прыгать назад «сам».
+            if (!holdPreview?.()) settle();
+          }, SETTLE_TIMEOUT_MS);
         },
       });
     },
-    [clearSettleTimer, finish, onBarCommit, settle, startDrag, timeline.dayCount],
+    [clearSettleTimer, finish, holdPreview, onBarCommit, settle, startDrag, timeline.dayCount],
   );
 
   const startCreate = useCallback(

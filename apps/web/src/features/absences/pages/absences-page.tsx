@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { canManageAbsencesOf, ui, type Absence } from '@nodus/contracts';
 
@@ -88,7 +88,15 @@ export function AbsencesPage() {
     [view.plan],
   );
 
-  const gestures = useTimelineGestures({ timeline, onBarCommit: commitDrag, onCreate: openCreate });
+  // Пока висит подтверждение правки, предпросмотр полосы не сбрасывается.
+  const pendingRef = useRef(false);
+  pendingRef.current = pending !== null;
+  const gestures = useTimelineGestures({
+    timeline,
+    onBarCommit: commitDrag,
+    onCreate: openCreate,
+    holdPreview: () => pendingRef.current,
+  });
   const { settle, consumeClick, startBarDrag, startCreate } = gestures;
   // Записи окна обновились — отпущенная полоса больше не держит предпросмотр.
   useEffect(() => settle(), [board.absences, settle]);
