@@ -1,12 +1,15 @@
+/* eslint-disable nodus-internal/max-lines-warn -- исполнитель шагов (#634): порядок, условия «если», выборки, люди источников и отказы — один сценарий нажатия */
 import { describe, expect, it, vi } from 'vitest';
 import {
   ErrorCode,
+  STEP_LIMITS,
   WORKFLOW_EVENTS,
   workflowStepSchema,
   type StepPeople,
   type WorkflowStep,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../../../generated/prisma/client.js';
 import { AutomationContext } from '../../../../core/automation/automation-context.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
@@ -25,6 +28,8 @@ const TYPE = '00000000-0000-4000-8000-0000000000a1';
 const OTHER_TYPE = '00000000-0000-4000-8000-0000000000a2';
 const TRANSITION = '00000000-0000-4000-8000-0000000000b1';
 const STAGE = '00000000-0000-4000-8000-0000000000c1';
+const USER = '00000000-0000-4000-8000-0000000000d1';
+const OTHER_USER = '00000000-0000-4000-8000-0000000000d2';
 const HOST: ConditionHost = { kind: 'task', id: 't1' };
 const ACTOR: WorkflowActor = { id: 'bob', permissions: [] };
 const OWNER: StepOwner = {
@@ -273,5 +278,128 @@ describe('StepRunner — шаги кнопки (#634)', () => {
       details: { reason: 'cascade_too_deep' },
     });
     expect(target.writeFields).not.toHaveBeenCalled();
+  });
+
+  it('«Сотрудники» разворачивает цель записи: уволенные не получают уведомление', async () => {
+    const { runner, target, events, ctx } = harness();
+    // Цель отбрасывает неактивных (TaskStepTarget/LetterStepTarget): шаг не
+    // должен рассылать по «сырому» списку из настройки (аудит #634).
+    target.resolvePeople.mockResolvedValueOnce([USER]);
+    const notify = step({
+      kind: 'notify',
+      recipients: [{ kind: 'users', userIds: [USER, OTHER_USER] }],
+      text: { kind: 'text', text: 'Готово' },
+    });
+
+    await runner.run(TX, [notify], ctx);
+
+    expect(target.resolvePeople).toHaveBeenCalledWith(TX, 't1', {
+      kind: 'users',
+      userIds: [USER, OTHER_USER],
+    });
+    expect(events.emit).toHaveBeenCalledWith(
+      TX,
+      WORKFLOW_EVENTS.STEP_NOTICE,
+      expect.objectContaining({ recipientIds: [USER] }),
+      expect.anything(),
+    );
+  });
+
+  it('цели записи нет — источники людей пусты (никому не шлём)', async () => {
+    const { runner, targets, events, ctx } = harness();
+    targets.find.mockReturnValue(null);
+    const notify = step({
+      kind: 'notify',
+      recipients: [{ kind: 'users', userIds: [USER] }],
+      text: { kind: 'text', text: 'Готово' },
+    });
+
+    await runner.run(TX, [notify], ctx);
+
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it('получателей больше STEP_LIMITS.people — отказ too_many_records, не усечение', async () => {
+    const { runner, target, events, ctx } = harness();
+    target.resolvePeople.mockResolvedValueOnce(
+      Array.from({ length: STEP_LIMITS.people + 1 }, (_unused, index) => `u${index}`),
+    );
+    const notify = step({
+      kind: 'notify',
+      recipients: [{ kind: 'users', userIds: [USER] }],
+      text: { kind: 'text', text: 'Готово' },
+    });
+
+    await expect(runner.run(TX, [notify], ctx)).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_STEP_FAILED,
+      details: { step: '1', stepKind: 'notify', reason: 'too_many_records' },
+    });
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it('срок не ISO-момент — отказ field_invalid, писатель не тронут', async () => {
+    const { runner, target, ctx } = harness();
+    const write = step({
+      kind: 'set_fields',
+      target: { subject: { kind: 'self' } },
+      writes: [{ field: 'deadline', value: { kind: 'value', value: 'завтра' } }],
+    });
+
+    await expect(runner.run(TX, [write], ctx)).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_STEP_FAILED,
+      details: { step: '1', stepKind: 'set_fields', reason: 'field_invalid' },
+    });
+    expect(target.writeFields).not.toHaveBeenCalled();
+  });
+
+  it('приоритет вне словаря задачи — отказ field_invalid', async () => {
+    const { runner, target, ctx } = harness();
+    const write = step({
+      kind: 'set_fields',
+      target: { subject: { kind: 'self' } },
+      writes: [{ field: 'priority', value: { kind: 'value', value: 'срочно' } }],
+    });
+
+    await expect(runner.run(TX, [write], ctx)).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_STEP_FAILED,
+      details: { reason: 'field_invalid' },
+    });
+    expect(target.writeFields).not.toHaveBeenCalled();
+  });
+
+  it('срок ISO-моментом и приоритет словарём пишутся в цель', async () => {
+    const { runner, target, ctx } = harness();
+    const write = step({
+      kind: 'set_fields',
+      target: { subject: { kind: 'self' } },
+      writes: [
+        { field: 'deadline', value: { kind: 'value', value: '2026-11-20T10:00:00.000Z' } },
+        { field: 'priority', value: { kind: 'value', value: 'urgent' } },
+      ],
+    });
+
+    await runner.run(TX, [write], ctx);
+
+    expect(target.writeFields).toHaveBeenCalledWith(
+      TX,
+      'a',
+      { deadline: '2026-11-20T10:00:00.000Z', priority: 'urgent' },
+      { actorId: 'bob' },
+    );
+  });
+
+  it('Prisma-валидация записи — field_invalid; прочие ошибки не глотаются', async () => {
+    const { runner, target, ctx } = harness();
+    target.writeFields.mockRejectedValueOnce(
+      new Prisma.PrismaClientValidationError('bad value', { clientVersion: 'test' }),
+    );
+    await expect(runner.run(TX, [setFields()], ctx)).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_STEP_FAILED,
+      details: { reason: 'field_invalid' },
+    });
+
+    const boom = new Error('boom');
+    target.writeFields.mockRejectedValueOnce(boom);
+    await expect(runner.run(TX, [setFields()], ctx)).rejects.toBe(boom);
   });
 });

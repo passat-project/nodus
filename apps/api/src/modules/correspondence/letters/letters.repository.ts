@@ -289,6 +289,16 @@ export class LettersRepository {
     });
   }
 
+  /** projectId живого письма (#634): канал проекта записи у шага «Написать
+   *  в чат». null — письма нет (удалено) или оно вне проекта. */
+  async projectIdOf(letterId: string): Promise<string | null> {
+    const row = await this.prisma.letter.findUnique({
+      where: { id: letterId },
+      select: { projectId: true, deletedAt: true },
+    });
+    return row && row.deletedAt === null ? row.projectId : null;
+  }
+
   /** Ссылки на письма пачкой (чат, превью). */
   refs(ids: readonly string[]) {
     if (ids.length === 0) return Promise.resolve([]);

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ErrorCode } from '@nodus/contracts';
 
 import { LetterWorkflowAdapter } from './letter-workflow.adapter.js';
 
@@ -109,6 +110,27 @@ describe('адаптер письма (#55, Р6)', () => {
     expect(await adapter.countByStages(['stage-new'])).toEqual({ 'stage-new': 2 });
     expect(await adapter.restateStage('stage-new', 'active')).toBe(1);
     expect(letters.restateStage).toHaveBeenCalledWith('stage-new', 'active');
+  });
+});
+
+describe('окно письма (#634, аудит безопасности)', () => {
+  it('поля задачи окно письма не принимает — 422 вместо тихого игнора', async () => {
+    const { adapter } = setup();
+    await expect(
+      adapter.applyForm({} as never, LETTER, actor, {
+        fields: { description: 'x' },
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      details: { unexpected: ['fields.description'], missing: [] },
+    });
+  });
+
+  it('комментарий окна применяет движок — адаптер его не отвергает', async () => {
+    const { adapter } = setup();
+    await expect(
+      adapter.applyForm({} as never, LETTER, actor, { comment: 'Причина' }),
+    ).resolves.toBeUndefined();
   });
 });
 

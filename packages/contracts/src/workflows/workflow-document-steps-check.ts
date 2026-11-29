@@ -60,6 +60,10 @@ const SUBJECTS_BY_STEP: Partial<Record<WorkflowStepKind, readonly ConditionSubje
 
 const USER_FIELD_TYPES = new Set(['user', 'users']);
 
+/** Роли записи, которых у письма нет: постановщик, соисполнители,
+ *  наблюдатели. Письмо знает только автора (`creator`). */
+const LETTER_RECORD_ROLES = new Set<string>(['assignee', 'coexecutors', 'observers']);
+
 function hostOf(category: ProcessCategory): FormulaHostKind {
   return category === 'letter' ? 'letter' : 'task';
 }
@@ -132,6 +136,11 @@ function checkStep(
   if (inAction && (TRANSITION_ONLY_STEP_KINDS as readonly string[]).includes(step.kind)) {
     push(ctx, 'step_not_for_action', path);
   }
+  // Серийный номер без поля — принадлежность письма (серия из
+  // `config.numbering` типа): у действия задача номер так не получает.
+  if (inAction && step.kind === 'assign_number' && !step.fieldId) {
+    push(ctx, 'step_not_for_action', path);
+  }
   if (!isCatalogStep(step)) return;
 
   if (step.condition?.kind === 'records') {
@@ -152,7 +161,7 @@ function checkStep(
         push(ctx, 'step_empty', path);
       }
       for (const people of [step.assignee, step.coexecutors, step.observers]) {
-        if (people) checkPeople(people, path, ctx);
+        if (people) checkPeople(people, host, path, ctx);
       }
       return;
     case 'link_records':
@@ -181,7 +190,7 @@ function checkStep(
       return;
     case 'notify':
       if (step.recipients.length === 0) push(ctx, 'step_empty', path);
-      for (const people of step.recipients) checkPeople(people, path, ctx);
+      for (const people of step.recipients) checkPeople(people, host, path, ctx);
       checkText(step.text, host, path, ctx);
       return;
     case 'post_message':
@@ -199,6 +208,16 @@ function checkSelection(
   const subjects = SUBJECTS_BY_STEP[kind];
   if (subjects && !subjects.includes(selection.subject.kind)) {
     push(ctx, 'step_target_unsupported', path);
+  }
+  // Поле-ссылка на проект/узел структуры (#634): шаги меняют задачи и письма,
+  // а такая выборка даёт проекты/узлы — цель шага их не поддерживает
+  // (движок ответил бы `record_unsupported` на каждой записи).
+  if (subjects && selection.subject.kind === 'ref_field') {
+    const fieldId = customFieldIdOfKey(selection.subject.field);
+    const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
+    if (definition?.type === 'project' || definition?.type === 'node') {
+      push(ctx, 'step_target_unsupported', path);
+    }
   }
   // Выборка шага — та же грамматика, что у проверок (#635): субъект
   // категории, живые типы/статусы/виды папок, совместимость операторов.
@@ -229,8 +248,22 @@ function checkWrites(
   }
 }
 
-function checkPeople(people: StepPeople, path: string, ctx: StepCheckContext): void {
+function checkPeople(
+  people: StepPeople,
+  host: FormulaHostKind,
+  path: string,
+  ctx: StepCheckContext,
+): void {
   if (people.kind === 'users' && people.userIds.length === 0) push(ctx, 'step_empty', path);
+  // Хозяин письма: ролей задачи у него нет (автор есть, руководителя
+  // постановщика/ответственного — нет) — исполнить такой источник нечем.
+  if (
+    host === 'letter' &&
+    (people.kind === 'manager_of' ||
+      (people.kind === 'record' && LETTER_RECORD_ROLES.has(people.role)))
+  ) {
+    push(ctx, 'step_people_not_in_category', path);
+  }
   if (people.kind !== 'field') return;
   const id = customFieldIdOfKey(people.field);
   const definition = id !== null ? ctx.definitionsById.get(id) : undefined;

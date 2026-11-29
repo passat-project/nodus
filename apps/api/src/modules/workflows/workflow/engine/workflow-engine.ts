@@ -217,6 +217,8 @@ export class WorkflowEngine implements WorkflowEnginePort {
       opts.form,
       subject0.facts,
       opts.pressCompletion === true,
+      // Перевод шагом/правилом (#634): окно пишется от имени системы.
+      opts.automation !== undefined,
     );
     // Гейты видят факты после окна; условия «кто» — по состоянию до окна.
     const subject1 = exec.hasApplied(applied)

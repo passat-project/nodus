@@ -129,4 +129,37 @@ describe('actionOptions — действия в панели карточки (#
     // Явно поставленное на закрытый статус — работает, «любое» — нет.
     expect(result.map((entry) => entry.id)).toEqual(['explicit']);
   });
+
+  it('вакансия решающих: причина до нажатия, асинхронно пройденное условие её снимает', () => {
+    const vacant = action({
+      id: 'vacant',
+      rules: {
+        conditions: [
+          {
+            kind: 'records',
+            query: { subject: { kind: 'self' }, where: [], quantifier: 'all' },
+          },
+        ],
+        validators: [],
+        steps: [],
+      },
+    });
+    const withVacancy = {
+      ...subject,
+      canOverrideGates: true,
+      vacantDeciderTransitionIds: new Set(['vacant']),
+    };
+
+    // Без рантайма гейтов records-условие не проверить — кнопка вакантна.
+    expect(actionOptions({ stages, actions: [vacant] }, withVacancy)[0]?.blockedBy).toEqual([
+      { kind: 'decider_vacant' },
+    ]);
+
+    // Условие выполнено (движок посчитал асинхронно) — вакансии нет, как у
+    // перехода: актор проходит по самому условию.
+    const [only] = actionOptions({ stages, actions: [vacant] }, withVacancy, {
+      conditionsPass: () => true,
+    });
+    expect(only?.blockedBy).toEqual([]);
+  });
 });

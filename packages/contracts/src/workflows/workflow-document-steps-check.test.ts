@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- проверки публикации шагов (#634): матрица шагов × категорий и кодов проблем — один набор ожиданий */
 import { describe, expect, it } from 'vitest';
 
 import { checkWorkflowDocument, type WorkflowCheckOptions } from './workflow-document-check.js';
@@ -20,6 +21,7 @@ const TYPE = '00000000-0000-4000-8000-0000000000a1';
 const TRANSITION = '00000000-0000-4000-8000-0000000000b1';
 const UNKNOWN_TRANSITION = '00000000-0000-4000-8000-0000000000b2';
 const USER = '00000000-0000-4000-8000-0000000000c1';
+const FIELD = '00000000-0000-4000-8000-0000000000c2';
 
 const mkStage = (
   id: string,
@@ -229,5 +231,118 @@ describe('шаги кнопок — проверки публикации (#634)
       { category: 'task' },
     );
     expect(codes).toEqual([]);
+  });
+});
+
+/** Уведомление с источниками людей — люди шага в контексте записи. */
+const notify = (recipients: readonly unknown[]) => ({
+  kind: 'notify',
+  recipients,
+  text: { kind: 'text', text: 'Проверьте комплект' },
+});
+
+describe('люди шага — категория записи-хозяина (#634)', () => {
+  it('письмо: роль задачи (ответственный) — step_people_not_in_category', () => {
+    const codes = stepCodes(
+      document({ transition: [notify([{ kind: 'record', role: 'assignee' }])] }),
+      { category: 'letter' },
+    );
+    expect(codes).toContain('step_people_not_in_category');
+  });
+
+  it('письмо: автор записи — допустим', () => {
+    const codes = stepCodes(
+      document({ transition: [notify([{ kind: 'record', role: 'creator' }])] }),
+      { category: 'letter' },
+    );
+    expect(codes).not.toContain('step_people_not_in_category');
+  });
+
+  it('письмо: руководитель постановщика — step_people_not_in_category', () => {
+    const codes = stepCodes(
+      document({ transition: [notify([{ kind: 'manager_of', of: 'creator' }])] }),
+      { category: 'letter' },
+    );
+    expect(codes).toContain('step_people_not_in_category');
+  });
+
+  it('задача: роль задачи допустима', () => {
+    const codes = stepCodes(
+      document({ transition: [notify([{ kind: 'record', role: 'assignee' }])] }),
+      { category: 'task' },
+    );
+    expect(codes).not.toContain('step_people_not_in_category');
+  });
+
+  it('письмо: вложенный шаг for_each — хозяин задача, роли задачи допустимы', () => {
+    const codes = stepCodes(
+      document({
+        transition: [
+          {
+            kind: 'for_each',
+            target: target({ kind: 'subtasks' }),
+            steps: [notify([{ kind: 'record', role: 'assignee' }])],
+          },
+        ],
+      }),
+      { category: 'letter' },
+    );
+    expect(codes).not.toContain('step_people_not_in_category');
+  });
+});
+
+describe('серийный номер у действия (#634)', () => {
+  it('assign_number без fieldId — серия письма, у действия step_not_for_action', () => {
+    const codes = stepCodes(document({ action: [{ kind: 'assign_number' }] }), {
+      category: 'task',
+    });
+    expect(codes).toContain('step_not_for_action');
+  });
+
+  it('assign_number с fieldId — номер из счётчика в поле, допустим', () => {
+    const codes = stepCodes(document({ action: [{ kind: 'assign_number', fieldId: FIELD }] }), {
+      category: 'task',
+    });
+    expect(codes).not.toContain('step_not_for_action');
+  });
+});
+
+const REF_PROJECT = '00000000-0000-4000-8000-0000000000c3';
+const REF_NODE = '00000000-0000-4000-8000-0000000000c4';
+const REF_TASK = '00000000-0000-4000-8000-0000000000c5';
+
+/** Определения полей-ссылок: шаг меняет только задачи и письма. */
+const refDefinitions = [
+  { id: REF_PROJECT, type: 'project', settings: {} },
+  { id: REF_NODE, type: 'node', settings: {} },
+  { id: REF_TASK, type: 'task', settings: {} },
+] as unknown as NonNullable<WorkflowCheckOptions['definitions']>;
+
+describe('поле-ссылка на проект/узел в выборке шага (#634)', () => {
+  const codesFor = (field: string): string[] =>
+    stepCodes(
+      document({
+        transition: [
+          {
+            kind: 'link_records',
+            target: target({ kind: 'ref_field', field: `cf.${field}` }),
+            relation: 'relates',
+            direction: 'out',
+          },
+        ],
+      }),
+      { category: 'task', definitions: refDefinitions },
+    );
+
+  it('проект — step_target_unsupported: цель шага проекты не меняет', () => {
+    expect(codesFor(REF_PROJECT)).toContain('step_target_unsupported');
+  });
+
+  it('узел структуры — step_target_unsupported', () => {
+    expect(codesFor(REF_NODE)).toContain('step_target_unsupported');
+  });
+
+  it('задача — законный субъект выборки шага', () => {
+    expect(codesFor(REF_TASK)).not.toContain('step_target_unsupported');
   });
 });

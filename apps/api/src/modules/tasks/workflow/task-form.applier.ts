@@ -65,8 +65,10 @@ export class TaskFormApplier {
 
     // Окно может прислать формульные слоты (always-send) даже актору без
     // права правки. Это не его ручной ввод: переход не блокируем, поля
-    // просто не применяем (иначе 403 на пустом месте).
-    if (input.fields && access.canEdit) {
+    // просто не применяем (иначе 403 на пустом месте). Перевод шагом
+    // кнопки/правила (#634) — другое дело: окно пишется от имени системы,
+    // настройку задал автор маршрута, поэтому права нажавшего не спрашиваем.
+    if (input.fields && (access.canEdit || meta?.automation)) {
       const patch: TaskFieldsWrite = {};
       const keys: string[] = [];
       if (input.fields.description !== undefined && input.fields.description !== task.description) {

@@ -71,7 +71,10 @@ export function assertFormAllowed(t: TransitionDef, form: TransitionFormInput | 
 }
 
 /** Выбор кнопки (#378): явная (transitionId) — она; DnD/«Мой план» — первая
- *  без обязательного окна, иначе 422 (жест окно не открывает). */
+ *  без обязательного окна, иначе 422 (жест окно не открывает). Форма,
+ *  переданная с выбором «статус/исход» (шаг перевода #634), сверяется с
+ *  окном выбранной кнопки так же, как у явной: лишнее — 422, а не тихая
+ *  запись мимо окна. */
 export function pickTransition(
   candidates: readonly TransitionDef[],
   choice: TransitionChoice,
@@ -95,6 +98,9 @@ export function pickTransition(
       { transitionId: picked.id, missing, unexpected: [] },
     );
   }
+  // Жест окна не открывает: пустая/отсутствующая форма — прежнее поведение
+  // DnD, непустая — обязана укладываться в окно исполняемой кнопки.
+  if (form && Object.keys(form).length > 0) assertFormAllowed(picked, form);
   return picked;
 }
 
@@ -118,9 +124,10 @@ export async function applyWindowForm(
   form: TransitionFormInput | undefined,
   facts: WorkflowGateFacts,
   pressCompletion = false,
+  automation = false,
 ): Promise<WorkflowFormApplied> {
   if (!form || Object.keys(form).length === 0) return EMPTY_APPLIED;
-  const meta = formMetaOf(t, facts, pressCompletion);
+  const meta = formMetaOf(t, facts, pressCompletion, automation);
   // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по
   // факту, а не по вере клиента (запись времени не задваивается).
   if (form.time && t.form?.enabled) {
@@ -145,11 +152,13 @@ export function formMetaOf(
   t: TransitionDef,
   facts: WorkflowGateFacts,
   pressCompletion = false,
+  automation = false,
 ): WorkflowFormMeta {
   const { sections } = windowOf(t.form, t.rules);
   return {
     writableKeys: windowWritableKeys(sections, (key) => lockFieldFilled(key, facts)),
     ...(pressCompletion ? { pressCompletion: true } : {}),
+    ...(automation ? { automation: true } : {}),
   };
 }
 

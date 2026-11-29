@@ -16,6 +16,10 @@ import {
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
 } from '../../tasks/ports/task-project-reader.port.js';
@@ -58,6 +62,7 @@ export class WorkflowStepMessageService {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     @Inject(TASK_PROJECT_READER) private readonly tasks: TaskProjectReader,
+    @Inject(LETTER_CHAT_READER) private readonly letters: LetterChatReader,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(WorkflowStepMessageService.name);
@@ -94,20 +99,16 @@ export class WorkflowStepMessageService {
       }
       return conversationId;
     }
-    // Канал проекта: у письма проект записи наружу не отдаётся (read-порт
-    // письма проект не несёт) — канал письма шаг не определяет.
-    if (payload.recordKind !== 'task') {
-      this.logger.warn(
-        { recordKind: payload.recordKind, recordId: payload.recordId },
-        'chat: шаг «Написать в чат» — канал проекта письма не определить, сообщение не пишем',
-      );
-      return null;
-    }
-    const projectId = await this.tasks.projectIdOf(payload.recordId);
+    // Канал проекта: проект записи спрашиваем у владельца данных — у задачи
+    // и у письма свой read-порт (письмо проекта наружу иначе не отдаёт).
+    const projectId =
+      payload.recordKind === 'task'
+        ? await this.tasks.projectIdOf(payload.recordId)
+        : await this.letters.projectIdOf(payload.recordId);
     if (!projectId) {
       this.logger.warn(
-        { recordId: payload.recordId },
-        'chat: шаг «Написать в чат» — задача без проекта, канала нет',
+        { recordKind: payload.recordKind, recordId: payload.recordId },
+        'chat: шаг «Написать в чат» — запись без проекта, канала нет',
       );
       return null;
     }

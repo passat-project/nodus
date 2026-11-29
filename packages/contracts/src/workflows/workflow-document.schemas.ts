@@ -353,6 +353,9 @@ export const workflowProblemCodeSchema = z.enum([
   'step_field_unsupported',
   'step_transition_unknown',
   'step_people_field_not_user',
+  /** Люди шага из роли, которой у записи категории нет: у письма нет
+   *  постановщика/соисполнителей/наблюдателей и руководителя автора. */
+  'step_people_not_in_category',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;
 

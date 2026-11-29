@@ -91,6 +91,7 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
                 readOnly={readOnly}
                 allowNone
                 ariaLabel={role === 'assignee' ? s.rowAssignee : s.rowCoexecutors}
+                category={category}
                 onChange={(people) => onChange({ ...step, [role]: people })}
               />
               {role === 'assignee' && step.assignee ? (
@@ -195,6 +196,7 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
                 readOnly={readOnly}
                 allowNone
                 ariaLabel={s.rowRecipients}
+                category={category}
                 onChange={(next) =>
                   onChange({
                     ...step,
@@ -211,6 +213,7 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
                 value={null}
                 readOnly={readOnly}
                 ariaLabel={s.addRecipient}
+                category={category}
                 onChange={(next) =>
                   next && onChange({ ...step, recipients: [...step.recipients, next] })
                 }

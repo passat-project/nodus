@@ -248,5 +248,7 @@ export const stepProblemStrings = {
   step_field_unsupported: 'Срок и приоритет есть только у задач',
   step_transition_unknown: 'Кнопки, которую нажимает шаг, больше нет в маршруте типа',
   step_people_field_not_user: 'Людей можно взять только из поля «Сотрудник» или «Сотрудники»',
+  step_people_not_in_category:
+    'У письма нет такой роли — выберите автора, поле «Сотрудник» или конкретных людей',
   step_not_in_category: 'Шаг не работает в этой категории процесса',
 } as const;

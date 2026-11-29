@@ -27,7 +27,7 @@ const TASK_TRANSITION: readonly SettingsSection[] = [
   'window',
 ];
 const LETTER_TRANSITION: readonly SettingsSection[] = ['roles', 'steps', 'window'];
-const ACTION: readonly SettingsSection[] = [
+const TASK_ACTION: readonly SettingsSection[] = [
   'roles',
   'deciders',
   'conditions',
@@ -35,9 +35,17 @@ const ACTION: readonly SettingsSection[] = [
   'steps',
   'window',
 ];
+/** У письма решающих нет — действие письма раздел не показывает. */
+const LETTER_ACTION: readonly SettingsSection[] = [
+  'roles',
+  'conditions',
+  'checks',
+  'steps',
+  'window',
+];
 
 export function sectionsOf(owner: SettingsOwner, category: ProcessCategory) {
-  if (owner === 'action') return ACTION;
+  if (owner === 'action') return category === 'task' ? TASK_ACTION : LETTER_ACTION;
   return category === 'task' ? TASK_TRANSITION : LETTER_TRANSITION;
 }
 

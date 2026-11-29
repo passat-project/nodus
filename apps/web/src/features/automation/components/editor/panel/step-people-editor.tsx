@@ -13,15 +13,32 @@ import { PeopleField } from './people-field.js';
 
 const KINDS = ['record', 'field', 'project_role', 'manager_of', 'users'] as const;
 const NONE = '__none__';
+const RECORD_ROLES = ['assignee', 'creator', 'coexecutors', 'observers'] as const;
 
-function defaultPeople(kind: StepPeople['kind'], userFieldKey: CustomFieldKey | null): StepPeople {
+/** Виды источников и роли записи, которые есть у категории: у письма нет
+ *  постановщика/соисполнителей/наблюдателей и руководителя автора. */
+function kindsOf(category: 'task' | 'letter' | undefined): readonly StepPeople['kind'][] {
+  return category === 'letter' ? KINDS.filter((kind) => kind !== 'manager_of') : KINDS;
+}
+
+function recordRolesOf(
+  category: 'task' | 'letter' | undefined,
+): readonly (typeof RECORD_ROLES)[number][] {
+  return category === 'letter' ? ['creator'] : RECORD_ROLES;
+}
+
+function defaultPeople(
+  kind: StepPeople['kind'],
+  userFieldKey: CustomFieldKey | null,
+  category: 'task' | 'letter' | undefined,
+): StepPeople {
   switch (kind) {
     case 'users':
       return { kind, userIds: [] };
     case 'field':
       return { kind, field: userFieldKey ?? ('cf.' as CustomFieldKey) };
     case 'record':
-      return { kind, role: 'assignee' };
+      return { kind, role: recordRolesOf(category)[0]! };
     case 'project_role':
       return { kind, role: 'manager' };
     case 'manager_of':
@@ -32,19 +49,22 @@ function defaultPeople(kind: StepPeople['kind'], userFieldKey: CustomFieldKey | 
 /**
  * Откуда шаг берёт людей (#634): участник этой записи, поле «Сотрудник(и)»,
  * роль в проекте, руководитель или конкретные сотрудники — одной строкой
- * «вид → параметр». `allowNone` — «Не менять» (участники шага).
+ * «вид → параметр». `allowNone` — «Не менять» (участники шага); `category`
+ * сужает виды и роли записи до тех, что есть у записи-хозяина.
  */
 export function StepPeopleEditor({
   value,
   readOnly,
   allowNone = false,
   ariaLabel,
+  category,
   onChange,
 }: {
   value: StepPeople | null;
   readOnly: boolean;
   allowNone?: boolean;
   ariaLabel: string;
+  category?: 'task' | 'letter';
   onChange: (people: StepPeople | null) => void;
 }) {
   const s = ui.automation.steps;
@@ -52,6 +72,8 @@ export function StepPeopleEditor({
     (definition) => definition.type === 'user' || definition.type === 'users',
   );
   const firstField = userFields[0] ? (`cf.${userFields[0].id}` as CustomFieldKey) : null;
+  const kinds = kindsOf(category);
+  const recordRoles = recordRolesOf(category);
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -59,7 +81,9 @@ export function StepPeopleEditor({
         value={value?.kind ?? NONE}
         disabled={readOnly}
         onValueChange={(kind) =>
-          onChange(kind === NONE ? null : defaultPeople(kind as StepPeople['kind'], firstField))
+          onChange(
+            kind === NONE ? null : defaultPeople(kind as StepPeople['kind'], firstField, category),
+          )
         }
       >
         <SelectTrigger className="w-56 min-w-0" aria-label={ariaLabel}>
@@ -67,7 +91,7 @@ export function StepPeopleEditor({
         </SelectTrigger>
         <SelectContent position="popper" className="nokey">
           {allowNone ? <SelectItem value={NONE}>{s.peopleNone}</SelectItem> : null}
-          {KINDS.map((kind) => (
+          {kinds.map((kind) => (
             <SelectItem
               key={kind}
               value={kind}
@@ -90,7 +114,7 @@ export function StepPeopleEditor({
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" className="nokey">
-            {(['assignee', 'creator', 'coexecutors', 'observers'] as const).map((role) => (
+            {recordRoles.map((role) => (
               <SelectItem key={role} value={role}>
                 {s.recordRoles[role]}
               </SelectItem>

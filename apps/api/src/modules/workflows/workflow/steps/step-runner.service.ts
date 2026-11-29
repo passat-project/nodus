@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- исполнитель каталога шагов #634: семь видов шагов и общая обвязка отказа — одна точка правды порядка и видимости причин */
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
@@ -18,6 +19,7 @@ import {
   type WorkflowStep,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../../../generated/prisma/client.js';
 import { AutomationContext } from '../../../../core/automation/automation-context.js';
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
@@ -38,6 +40,7 @@ import {
 } from '../../../custom-fields/ports/formula-cells.port.js';
 import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
 import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
+import { formOf, isDeadline, isPriority } from './step-field-values.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 
 /** Перевод записи шагом: движок исполняет кнопку цели от имени системы. */
@@ -322,7 +325,12 @@ export class StepRunner {
     for (const source of step.recipients) {
       for (const userId of await this.people(tx, ctx.host, source)) recipients.add(userId);
     }
-    const recipientIds = [...recipients].slice(0, STEP_LIMITS.people);
+    // Больше потолка — отказ, а не тихое усечение: часть адресатов не должна
+    // остаться без уведомления из-за настроенного шага.
+    if (recipients.size > STEP_LIMITS.people) {
+      throw await this.failure(tx, ctx, path, step.kind, 'too_many_records', null);
+    }
+    const recipientIds = [...recipients];
     const text = await this.text(tx, step.text, path, step.kind, ctx);
     if (recipientIds.length > 0 && text.length > 0) {
       await this.events.emit(
@@ -415,11 +423,13 @@ export class StepRunner {
         }
         value = computed.value ?? null;
       }
+      // Системные поля проверяются здесь: значение формулы могло не совпасть
+      // с типом (срок — ISO-момент, приоритет — словарь задачи), а писать
+      // негодное в окно/писатель нельзя (аудит безопасности #634).
       if (fieldId !== null) customFields[fieldId] = value;
-      else if (write.field === 'deadline') result.deadline = (value as string | null) ?? null;
-      else if (write.field === 'priority') {
-        result.priority = value as NonNullable<StepFieldValues['priority']>;
-      }
+      else if (write.field === 'deadline' && isDeadline(value)) result.deadline = value;
+      else if (write.field === 'priority' && isPriority(value)) result.priority = value;
+      else throw await this.failure(tx, ctx, path, kind, 'field_invalid', null);
     }
     return Object.keys(customFields).length > 0 ? { ...result, customFields } : result;
   }
@@ -445,8 +455,10 @@ export class StepRunner {
       .slice(0, STEP_LIMITS.text);
   }
 
+  /** Люди источника — всегда через цель записи: «Сотрудники» тоже, иначе
+   *  уволенный из списка получил бы уведомление (цель отбрасывает
+   *  неактивных, аудит безопасности #634). Цели нет — никого. */
   private async people(tx: TransactionClient, host: Host, source: StepPeople): Promise<string[]> {
-    if (source.kind === 'users') return [...new Set(source.userIds)];
     const target = this.targets.find(host.kind);
     return target?.resolvePeople ? target.resolvePeople(tx, host.id, source) : [];
   }
@@ -464,9 +476,14 @@ export class StepRunner {
     try {
       await fn();
     } catch (error) {
-      if (!(error instanceof DomainException)) throw error;
-      if (error.code === ErrorCode.WORKFLOW_STEP_FAILED) throw error;
-      throw await this.failure(tx, ctx, path, kind, reasonOf(error, fallback), record, error);
+      if (error instanceof DomainException) {
+        if (error.code === ErrorCode.WORKFLOW_STEP_FAILED) throw error;
+        throw await this.failure(tx, ctx, path, kind, reasonOf(error, fallback), record, error);
+      }
+      // Prisma-валидация (значение не того вида дошло до записи) — тот же
+      // отказ «поле негодно»; прочие неожиданные ошибки не глотаем.
+      if (!(error instanceof Prisma.PrismaClientValidationError)) throw error;
+      throw await this.failure(tx, ctx, path, kind, 'field_invalid', record);
     }
   }
 
@@ -512,22 +529,6 @@ function entry(path: string, kind: string, records: readonly ConditionRecordData
     skipped: false,
     records: records.map((record) => ({ kind: record.kind, id: record.id })),
   };
-}
-
-/** Данные окна кнопки цели из значений шага. */
-function formOf(values: StepFieldValues, comment: string): TransitionFormInput | undefined {
-  const fields: NonNullable<TransitionFormInput['fields']> = {};
-  if (values.deadline !== undefined) fields.deadline = values.deadline;
-  if (values.customFields && Object.keys(values.customFields).length > 0) {
-    fields.customFields = values.customFields as NonNullable<
-      NonNullable<TransitionFormInput['fields']>['customFields']
-    >;
-  }
-  const form: TransitionFormInput = {
-    ...(Object.keys(fields).length > 0 ? { fields } : {}),
-    ...(comment.trim() ? { comment: comment.trim() } : {}),
-  };
-  return Object.keys(form).length > 0 ? form : undefined;
 }
 
 function reasonOf(error: DomainException, fallback: StepFailureReason): StepFailureReason {

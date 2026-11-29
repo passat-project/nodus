@@ -132,10 +132,11 @@ export function actionOptions(
       display: action.display,
       form: action.form?.enabled ? action.form : null,
       // Гейты (#740): кнопка видна и объясняет причину до нажатия; вакансия
-      // решающих — та же причина, что у перехода (#433/#634).
+      // решающих — та же причина, что у перехода (#433/#634), и та же
+      // оговорка: условия, прошедшие асинхронно, вакансию снимают.
       blockedBy: [
         ...evaluateValidators(action.rules, subject.facts, gates?.validatorReason),
-        ...vacancyReasons(action, subject),
+        ...vacancyReasons(action, subject, gates?.conditionsPass),
       ],
       validators: action.rules.validators.map(stripOverride),
     }));

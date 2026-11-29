@@ -59,6 +59,9 @@ function setup(options: { member?: boolean; projectId?: string | null } = {}) {
   const tasks = {
     projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
   };
+  const letters = {
+    projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
+  };
   const service = new WorkflowStepMessageService(
     { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
     taskChat as never,
@@ -72,9 +75,20 @@ function setup(options: { member?: boolean; projectId?: string | null } = {}) {
     eventBus as never,
     { isEnabled: vi.fn(async () => true) } as never,
     tasks as never,
+    letters as never,
     logger as never,
   );
-  return { service, writes, eventBus, logger, taskChat, letterChat, projectChat, tasks };
+  return {
+    service,
+    writes,
+    eventBus,
+    logger,
+    taskChat,
+    letterChat,
+    projectChat,
+    tasks,
+    letters,
+  };
 }
 
 describe('шаг «Написать в чат» (#634)', () => {
@@ -131,16 +145,26 @@ describe('шаг «Написать в чат» (#634)', () => {
     expect(writes.insertMessage).toHaveBeenCalled();
   });
 
-  it('канал проекта у записи без проекта — warn, сообщения нет', async () => {
+  it('канал проекта у задачи без проекта — warn, сообщения нет', async () => {
     const { service, writes, logger } = setup({ projectId: null });
     await service.post(event({ to: 'project_channel' }));
     expect(writes.insertMessage).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
   });
 
-  it('канала проекта письма нет — warn, сообщения нет', async () => {
-    const { service, writes, logger } = setup();
+  it('канал проекта письма: проект записи спрашивает read-порт письма', async () => {
+    const { service, writes, projectChat, tasks, letters } = setup();
     await service.post(event({ to: 'project_channel', recordKind: 'letter' }));
+    expect(letters.projectIdOf).toHaveBeenCalledWith(TASK);
+    expect(tasks.projectIdOf).not.toHaveBeenCalled();
+    expect(projectChat.sync).toHaveBeenCalledWith(PROJECT, AUTHOR);
+    expect(writes.insertMessage).toHaveBeenCalled();
+  });
+
+  it('канал проекта письма без проекта — warn, сообщения нет', async () => {
+    const { service, writes, logger, projectChat } = setup({ projectId: null });
+    await service.post(event({ to: 'project_channel', recordKind: 'letter' }));
+    expect(projectChat.sync).not.toHaveBeenCalled();
     expect(writes.insertMessage).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
   });
