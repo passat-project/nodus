@@ -154,10 +154,10 @@ export function AbsenceHistoryEntryRow({
               {ui.absences.historyDone[entry.action]}
             </span>
             <span
-              className="max-w-44 truncate text-label-sm text-muted-foreground"
-              title={`${ui.absences.historyWho}: ${actor}`}
+              className="max-w-48 truncate text-label-sm text-muted-foreground"
+              title={`${ui.absences.historyBy[entry.action]}: ${actor}`}
             >
-              {actor}
+              {ui.absences.historyBy[entry.action]} · {actor}
             </span>
           </span>
         </div>

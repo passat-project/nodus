@@ -175,6 +175,12 @@ export const absencesStrings = {
     delete: 'Удалено',
   },
   historyWho: 'Кто',
+  /** Подпись автора под действием: «Изменил(а) · Анна Ночная». */
+  historyBy: {
+    create: 'Создал(а)',
+    update: 'Изменил(а)',
+    delete: 'Удалил(а)',
+  },
   historySystem: 'Система',
   historyCount: (count: number): string => `Записей: ${count}`,
   historyLimit: 'Показаны последние 300 записей',
