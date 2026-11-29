@@ -4,7 +4,14 @@ import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { DiscoveryModule } from '@nestjs/core';
 
 import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
+import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
+import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
+import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
+import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { NumberSeriesService } from './numbering/number-series.service.js';
 import { NumberSeriesStoreProvider } from './numbering/number-series.provider.js';
@@ -14,6 +21,8 @@ import { TransitionRecordsRepository } from './workflow/engine/transition-record
 import { WorkflowEngine } from './workflow/engine/workflow-engine.js';
 import { ConditionEvaluator } from './workflow/conditions/evaluator.service.js';
 import { StepRunner } from './workflow/steps/step-runner.service.js';
+import { StepPickOptions } from './workflow/steps/step-pick-options.service.js';
+import { StepInputs } from './workflow/steps/step-inputs.service.js';
 import { TaskTemplatesRepository } from './templates/task-templates.repository.js';
 import { WorkflowStepTargetRegistry } from './workflow/steps/step-target.registry.js';
 import { WorkflowRepository } from './workflow/workflow.repository.js';
@@ -24,6 +33,7 @@ import { WORKFLOW_FIELD_USAGE_READER } from './ports/workflow-field-usage.port.j
 import { ProcessTypeFormCleanerProvider } from './ports/process-type-form-cleaner.provider.js';
 import { PROCESS_TYPE_FORM_CLEANER } from './ports/process-type-form-cleaner.port.js';
 import { WORKFLOW_ENGINE } from './ports/workflow-engine.port.js';
+import { WORKFLOW_STEP_INPUTS } from './ports/workflow-step-inputs.port.js';
 import { WorkflowRulesReaderProvider } from './ports/workflow-rules-reader.provider.js';
 import { WORKFLOW_RULES_READER } from './ports/workflow-rules-reader.port.js';
 import { WorkflowPressReaderProvider } from './ports/workflow-press-reader.provider.js';
@@ -45,6 +55,10 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
  * #432: доступ к типу считается здесь же — каталог обязан знать роли
  * смотрящего (`ROLE_MEMBERSHIP_READER`, ADR-0034), иначе задачи создавались
  * бы по невидимым типам. Биндинг токена — в модуле-потребителе (ADR-0012).
+ *
+ * #436: `WORKFLOW_STEP_INPUTS` дописывает кнопкам карточки окно
+ * дозаполнения шагов создания задач — вопросы окна знают шаблоны и правила
+ * маршрута, поэтому собираются здесь, а не в модулях-владельцах.
  */
 @Module({
   // DiscoveryService — скан провайдеров со `static readonly workflowCategory`
@@ -55,12 +69,21 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
   // порт-модуле задач, который сам импортирует этот модуль — цикл forwardRef.
   imports: [
     DiscoveryModule,
+    DictionariesPortsModule,
     forwardRef(() => CustomFieldsPortsModule),
     forwardRef(() => TasksPortsModule),
+    forwardRef(() => ProjectsPortsModule),
+    forwardRef(() => CorrespondencePortsModule),
   ],
   providers: [
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
+    // Источник галочек «подразделения» и подписи сотрудников (#436): порты
+    // читают оргструктуру и профили, своих таблиц «Процессы» не трогают.
+    OrgStructureProvider,
+    { provide: ORG_STRUCTURE_READER, useClass: OrgStructureProvider },
+    UserProfileProvider,
+    { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     WorkflowRepository,
     ProcessTypesRepository,
     WorkflowEntityRegistry,
@@ -75,6 +98,11 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     WorkflowStepTargetRegistry,
     TaskTemplatesRepository,
     StepRunner,
+    // Окно дозаполнения шагов создания задач (#436): варианты галочек и
+    // дескрипторы кнопок карточки (порт для задач и корреспонденции).
+    StepPickOptions,
+    StepInputs,
+    { provide: WORKFLOW_STEP_INPUTS, useExisting: StepInputs },
     ProcessCatalogReaderProvider,
     { provide: WORKFLOW_ENGINE, useExisting: WorkflowEngine },
     { provide: PROCESS_CATALOG_READER, useExisting: ProcessCatalogReaderProvider },
@@ -105,6 +133,9 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     // Шаблоны задач (#436): настройка типа, публикация (живой шаблон шага
     // «Создать задачи по шаблону») и исполнитель шагов — свои сервисы модуля.
     TaskTemplatesRepository,
+    // Окно дозаполнения шагов (#436): модули-владельцы дописывают
+    // `stepInputs` своим кнопкам карточки, шаги остаются у «Процессов».
+    WORKFLOW_STEP_INPUTS,
   ],
 })
 export class WorkflowsPortsModule {}

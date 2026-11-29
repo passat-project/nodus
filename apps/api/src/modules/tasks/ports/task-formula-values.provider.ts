@@ -2,10 +2,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   CustomFieldValues,
+  FormulaHostKind,
   FormulaRelationDirection,
   FormulaRelationKind,
 } from '@nodus/contracts';
-import { FORMULA_LIMITS } from '@nodus/contracts';
+import { FORMULA_LIMITS, formulaHostKindSchema } from '@nodus/contracts';
 import type { FormulaValue } from '@nodus/formula-engine';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
@@ -298,8 +299,41 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
                 take,
               });
         break;
+      case 'created_from':
+        // Задачи, созданные шагами из записи (#635, #436): источник хранит
+        // `record_origins`; мягко удалённые исключены, конфиденциальные и
+        // невидимые входят — квантор честный (потолок общий).
+        rows = await db.task.findMany({
+          where: {
+            deletedAt: null,
+            recordOrigin: {
+              is: {
+                sourceKind: query.sourceKind,
+                sourceId: query.sourceId,
+                ...(query.ownerId ? { ownerId: query.ownerId } : {}),
+              },
+            },
+          },
+          select: taskSelect,
+          orderBy: [{ number: 'asc' }],
+          take,
+        });
+        break;
     }
     return capSelection(rows.map((row) => toConditionRecord(row)));
+  }
+
+  async conditionOrigin(
+    taskId: string,
+    tx?: TransactionClient,
+  ): Promise<{ kind: FormulaHostKind; id: string } | null> {
+    const row = await (tx ?? this.prisma).recordOrigin.findUnique({
+      where: { taskId },
+      select: { sourceKind: true, sourceId: true },
+    });
+    if (!row) return null;
+    const kind = formulaHostKindSchema.safeParse(row.sourceKind);
+    return kind.success ? { kind: kind.data, id: row.sourceId } : null;
   }
 
   async visibleTaskIds(

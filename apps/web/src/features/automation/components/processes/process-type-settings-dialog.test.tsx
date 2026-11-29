@@ -77,6 +77,7 @@ const SECTION = {
   access: ui.automation.typeSettings.sections.access,
   card: ui.automation.entry.settingsSectionCard,
   roles: ui.automation.entry.settingsSectionRoles,
+  templates: ui.automation.templates.section,
   numbering: ui.automation.typeSettings.sections.numbering,
 } as const;
 
@@ -132,6 +133,7 @@ describe('окно настроек типа процесса — разделы
       SECTION.access,
       SECTION.card,
       SECTION.roles,
+      SECTION.templates,
     ]);
     expect(selected(SECTION.main)).toBe('true');
     // Смонтирован только активный раздел: «мелочь» не идёт простынёй.

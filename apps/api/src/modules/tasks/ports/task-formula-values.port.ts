@@ -1,5 +1,9 @@
 import type { InjectionToken } from '@nestjs/common';
-import type { FormulaRelationDirection, FormulaRelationKind } from '@nodus/contracts';
+import type {
+  FormulaHostKind,
+  FormulaRelationDirection,
+  FormulaRelationKind,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ConditionSelection } from '../../custom-fields/ports/condition-records.port.js';
@@ -72,9 +76,26 @@ export interface TaskFormulaValues {
        *  общий потолок на всё множество, без N+1 по папкам. */
       | { kind: 'nodes_tasks'; nodeIds: readonly string[]; projectId: string | null }
       | { kind: 'project_tasks'; projectId: string }
-      | { kind: 'ids'; ids: readonly string[] },
+      | { kind: 'ids'; ids: readonly string[] }
+      /** Задачи, созданные шагами из записи (#635, created_from_this):
+       *  происхождение `record_origins`; `ownerId` — одна кнопка/правило. */
+      | {
+          kind: 'created_from';
+          sourceKind: FormulaHostKind;
+          sourceId: string;
+          ownerId?: string;
+        },
     tx?: TransactionClient,
   ): Promise<ConditionSelection>;
+
+  /** Запись-источник происхождения задачи (#635, created_source): из какой
+   *  записи задача создана шагом кнопки/правила. null — задача создана не
+   *  шагом (или происхождение потеряно). Вид записи отдаёт владелец таблицы
+   *  `record_origins`, саму запись читает её модуль (I3). */
+  conditionOrigin(
+    taskId: string,
+    tx?: TransactionClient,
+  ): Promise<{ kind: FormulaHostKind; id: string } | null>;
 
   /** Видимые актору задачи из ids (#635, «видимость одна») — та же функция,
    *  что у списка задач. */

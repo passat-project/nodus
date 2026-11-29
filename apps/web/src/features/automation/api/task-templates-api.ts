@@ -37,7 +37,7 @@ export function useCreateTaskTemplate(typeId: string) {
     mutationFn: (body: CreateTaskTemplateBody) =>
       api<TaskTemplate>(`/workflows/types/${typeId}/templates`, { method: 'POST', body }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: automationKeys.templates(typeId) });
+      void queryClient.invalidateQueries({ queryKey: automationKeys.all });
     },
     onError: () => toast.error(ui.common.saveError),
   });

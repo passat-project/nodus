@@ -95,6 +95,7 @@ function harness(selection: ConditionSelection = { records: [record('a')], overf
     registry as never,
     { create: vi.fn(), openOrigins: vi.fn(async () => []) } as never,
     { findById: vi.fn(async () => null) } as never,
+    { options: vi.fn(async () => []) } as never,
   );
   const transition = vi.fn(async () => undefined);
   const ctx: StepRunContext = { host: HOST, actor: ACTOR, owner: OWNER, depth: 0, transition };

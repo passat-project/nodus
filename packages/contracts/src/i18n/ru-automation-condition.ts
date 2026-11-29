@@ -16,6 +16,8 @@ export const conditionStrings = {
       folder_type_tasks: 'Работы в папках типа',
       project: 'Сам проект',
       ref_field: 'Записи по ссылке из поля',
+      created_from_this: 'Задачи, созданные из этой записи',
+      created_source: 'Запись, из которой создана задача',
     },
     subjectFolderType: 'Тип папки',
     subjectFolderTypeAny: 'Любой тип папки',

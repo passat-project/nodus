@@ -48,6 +48,7 @@ import {
   type CreateTasksInput,
   type CreateTasksServices,
 } from './create-tasks-step.js';
+import { StepPickOptions } from './step-pick-options.service.js';
 import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import {
   WORKFLOW_TASK_CREATOR,
@@ -111,8 +112,9 @@ export class StepRunner {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly registry: CustomFieldRegistry,
     @Inject(WORKFLOW_TASK_CREATOR) creator: WorkflowTaskCreator,
     templates: TaskTemplatesRepository,
+    picks: StepPickOptions,
   ) {
-    this.deps436 = { creator, templates };
+    this.deps436 = { creator, templates, picks };
   }
 
   private readonly deps436: CreateTasksServices;

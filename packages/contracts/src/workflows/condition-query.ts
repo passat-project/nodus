@@ -64,6 +64,11 @@ export const conditionSubjectSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project') }),
   /** Записи по ссылке из поля-ссылки этой записи. */
   z.object({ kind: z.literal('ref_field'), field: customFieldKeySchema }),
+  /** Задачи, созданные шагами из этой записи (#635, #436): происхождение
+   *  `record_origins`; `ownerId` сужает до одной кнопки/правила. */
+  z.object({ kind: z.literal('created_from_this'), ownerId: z.uuid().optional() }),
+  /** Запись, из которой создана эта задача (#635, #436): единичная. */
+  z.object({ kind: z.literal('created_source') }),
 ]);
 export type ConditionSubject = z.infer<typeof conditionSubjectSchema>;
 export type ConditionSubjectKind = ConditionSubject['kind'];
@@ -82,8 +87,10 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'folder_type_tasks',
     'project',
     'ref_field',
+    'created_from_this',
+    'created_source',
   ],
-  letter: ['self', 'project_tasks', 'project_folders', 'project', 'ref_field'],
+  letter: ['self', 'project_tasks', 'project_folders', 'project', 'ref_field', 'created_from_this'],
 } as const satisfies Record<ProcessCategory, readonly ConditionSubjectKind[]>;
 
 /** Операторы сравнения значения поля. Совместимость оператора с типом

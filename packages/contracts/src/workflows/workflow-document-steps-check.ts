@@ -58,29 +58,29 @@ const TASK_SUBJECTS: readonly ConditionSubjectKind[] = [
   'ref_field',
 ];
 
+/** Задачи, созданные шагами из этой записи (#635, #436): множество задач —
+ *  его меняют участники, перевод и «для каждой записи»; связь (`link_records`)
+ *  его не задаёт: у связи другая сторона — сама эта запись. */
+const ORIGIN_SUBJECTS: readonly ConditionSubjectKind[] = [...TASK_SUBJECTS, 'created_from_this'];
+
 /** Что умеет менять шаг (вид шага → допустимые субъекты выборки). Перевод
- *  проекта по его кнопке подключает #856. */
+ *  проекта по его кнопке подключает #856. «Запись, из которой создана
+ *  задача» — единичная запись-источник: её меняют поля и перевод. */
 const SUBJECTS_BY_STEP: Partial<Record<WorkflowStepKind, readonly ConditionSubjectKind[]>> = {
-  set_participants: TASK_SUBJECTS,
+  set_participants: ORIGIN_SUBJECTS,
   link_records: TASK_SUBJECTS.filter((kind) => kind !== 'self'),
-  transition: TASK_SUBJECTS,
-  for_each: TASK_SUBJECTS.filter((kind) => kind !== 'self'),
+  transition: [...ORIGIN_SUBJECTS, 'created_source'],
+  for_each: ORIGIN_SUBJECTS.filter((kind) => kind !== 'self'),
 };
 
 const USER_FIELD_TYPES = new Set(['user', 'users']);
 
 /** Атрибуты, из которых шаг «Создать задачи по шаблону» берёт галочки
- *  режима «по задаче на каждое отмеченное» (#436): сотрудники, списки и
- *  ссылки на записи — сотрудник, подразделение или папка значения не дают. */
-const PICK_FIELD_TYPES = new Set([
-  'user',
-  'users',
-  'select',
-  'multiselect',
-  'task',
-  'letter',
-  'node',
-]);
+ *  режима «по задаче на каждое отмеченное» (#436): сотрудники, списки
+ *  (варианты справочника) и ссылки на записи — сотрудник, подразделение или
+ *  папка значения не дают. Имена типов — контракт атрибутов (`enum`,
+ *  `multienum`), а не слова редактора. */
+const PICK_FIELD_TYPES = new Set(['user', 'users', 'enum', 'multienum', 'task', 'letter', 'node']);
 
 /** Виды шагов, которые письмо исполняет (словарь категории письма). */
 const LETTER_STEP_KINDS: readonly string[] = WORKFLOW_STEPS_BY_CATEGORY.letter;

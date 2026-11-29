@@ -1,4 +1,9 @@
-import type { CatalogStep, StepFailureReason, TaskTemplate } from '@nodus/contracts';
+import type {
+  CatalogStep,
+  CreateTasksPickSource,
+  StepFailureReason,
+  TaskTemplate,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type {
@@ -8,6 +13,7 @@ import type {
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
 import type { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import type { ConditionRuntime } from '../conditions/evaluator.service.js';
+import type { StepPickOptions } from './step-pick-options.service.js';
 import { EMPTY_RECORD } from './step-runner.helpers.js';
 import type { StepReportEntry, StepRunContext, StepRunner } from './step-runner.service.js';
 
@@ -26,8 +32,9 @@ export interface CreateTasksDeps {
   template(tx: TransactionClient, id: string): Promise<TaskTemplate | null>;
   /** Исходная запись (папка, проект, родитель) — общая выборка `self`. */
   source: ConditionRecordData;
-  /** Подписи отмеченных значений (для названия «… → АР»). */
-  pickLabels(values: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  /** Варианты источника галочек (значение → подпись): окно предлагает только
+   *  их, поэтому отмеченное вне списка — подделка ввода, а не новое значение. */
+  pickOptions(pick: CreateTasksPickSource): Promise<ReadonlyMap<string, string>>;
   title(template: TaskTemplate): Promise<string>;
   fields(template: TaskTemplate): Promise<{
     deadline: string | null;
@@ -63,6 +70,18 @@ export async function runCreateTasks(
   const values: (string | null)[] =
     step.mode.kind === 'single' ? [null] : [...new Set(input?.picks ?? [])];
   if (values.length === 0) throw await deps.fail('step_input_missing');
+  // Отмеченное значение обязано быть вариантом источника: окно предлагает
+  // только их, поэтому чужое значение — подделанный ввод, а не новая галочка.
+  const options =
+    step.mode.kind === 'per_value'
+      ? await deps.pickOptions(step.mode.source)
+      : new Map<string, string>();
+  if (
+    step.mode.kind === 'per_value' &&
+    values.some((value) => value === null || !options.has(value))
+  ) {
+    throw await deps.fail('step_input_missing');
+  }
 
   const source = deps.source;
   if (step.untilClosed) {
@@ -88,14 +107,10 @@ export async function runCreateTasks(
   }
   const baseTitle = await deps.title(template);
   const fields = await deps.fields(template);
-  const labels =
-    step.mode.kind === 'per_value'
-      ? await deps.pickLabels(values.filter((v): v is string => v !== null))
-      : new Map<string, string>();
 
   const created: { id: string; name: string }[] = [];
   for (const value of values) {
-    const label = value === null ? null : (labels.get(value) ?? value);
+    const label = value === null ? null : (options.get(value) ?? null);
     created.push(
       await deps.creator.create(tx, {
         typeId: template.typeId,
@@ -160,6 +175,8 @@ async function placeOf(
 export interface CreateTasksServices {
   creator: WorkflowTaskCreator;
   templates: Pick<TaskTemplatesRepository, 'findById'>;
+  /** Варианты галочек источника (#436): подписи и проверка подделки ввода. */
+  picks: StepPickOptions;
 }
 
 /** Создать задачи по шаблону (#436) — логика в `runCreateTasks`, здесь —
@@ -184,7 +201,10 @@ export async function createTasksStep(
     creator: services.creator,
     template: (innerTx, id) => services.templates.findById(id, innerTx),
     source,
-    pickLabels: async (values) => new Map(values.map((value) => [value, value])),
+    pickOptions: async (pick) => {
+      const options = await services.picks.options(tx, source, pick, ctx.actor);
+      return new Map(options.map((option) => [option.value, option.label]));
+    },
     title: async (template) =>
       runner.text(tx, { kind: 'formula', formula: template.title }, path, step.kind, ctx),
     fields: async (template) => {

@@ -80,9 +80,11 @@ function harness(
     creator,
     template: vi.fn(async () => (opts.template === undefined ? template() : opts.template)),
     source: source(),
-    pickLabels: vi.fn(
-      async (values: readonly string[]) =>
-        new Map(values.map((value) => [value, `label:${value}`])),
+    pickOptions: vi.fn(
+      async () =>
+        new Map(
+          ['d1', 'd2', 'user-1', 'user-2'].map((value) => [value, `label:${value}`] as const),
+        ),
     ),
     title: vi.fn(async () => 'Проверить смету'),
     fields: vi.fn(async () => ({ deadline: null, customFields: {} })),
@@ -159,6 +161,25 @@ describe('runCreateTasks — одна задача (#436)', () => {
       code: ErrorCode.WORKFLOW_STEP_FAILED,
       details: { reason: 'step_input_missing' },
     });
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+
+  it('«по каждому» с чужим значением — step_input_missing (подделка ввода)', async () => {
+    const { deps, creator } = harness();
+    await expect(
+      runCreateTasks(TX, step({ mode: perValue }), { picks: ['d1', 'fake'] }, deps),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_STEP_FAILED,
+      details: { reason: 'step_input_missing' },
+    });
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+
+  it('«по каждому» с одним чужим значением — не создаёт и годные значения', async () => {
+    const { deps, creator } = harness();
+    await expect(
+      runCreateTasks(TX, step({ mode: perValue }), { picks: ['fake', 'd1'] }, deps),
+    ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
     expect(creator.create).not.toHaveBeenCalled();
   });
 });

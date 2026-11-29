@@ -37,6 +37,16 @@ export function recordsModuleOf(
       return 'node';
     case 'ref_field':
       return refFieldType ? (REF_FIELD_MODULE[refFieldType] ?? null) : null;
+    case 'created_from_this':
+      // Происхождение задачи (#635, #436): шаги создают задачи — множество
+      // задач, атрибуты и условия по ним задачные.
+      return 'task';
+    case 'created_source':
+      // Запись-источник (#635, #436) бывает задачей, письмом, проектом или
+      // папкой — вид известен только при чтении. Как «поле-ссылка» с
+      // неизвестным типом: условия не предлагаются, атрибуты задач соврали бы
+      // для письма/проекта/папки.
+      return null;
     default:
       return 'task';
   }
