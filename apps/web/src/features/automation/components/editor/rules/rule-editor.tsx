@@ -27,6 +27,7 @@ import {
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { PanelField, SwitchRow } from '../../../../../shared/ui/panel/panel-kit.js';
+import { PeopleField } from '../../../../../shared/ui/people-field.js';
 import { newCatalogStep } from '../../../model/step-model.js';
 import { AddRuleMenu, PhraseGrid, PhraseRow } from '../panel/condition-phrase.js';
 import { RuleConditions } from './rule-conditions.js';
@@ -83,6 +84,15 @@ export function RuleEditor({
           className="h-8"
           onChange={(event) => setName(event.target.value)}
           onBlur={() => name !== rule.name && onChange({ name })}
+        />
+      </PanelField>
+      <PanelField label={r.owner} hint={r.ownerHint}>
+        <PeopleField
+          selectedIds={rule.ownerId ? [rule.ownerId] : []}
+          placeholder={r.owner}
+          ariaLabel={r.owner}
+          disabled={readOnly}
+          onToggle={(userId) => onChange({ ownerId: rule.ownerId === userId ? null : userId })}
         />
       </PanelField>
       <SwitchRow

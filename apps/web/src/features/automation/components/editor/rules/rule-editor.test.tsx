@@ -9,6 +9,9 @@ vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
     data: [{ id: 'f1', name: 'Срок', type: 'date', bindings: null }],
   }),
 }));
+vi.mock('../../../../../shared/ui/people-field.js', () => ({
+  PeopleField: ({ ariaLabel }: { ariaLabel: string }) => <div aria-label={ariaLabel} />,
+}));
 vi.mock('../panel/use-step-lookups.js', () => ({
   // Справочники фраз шага тесту не нужны: правило без шагов.
   useStepLookups: () => ({

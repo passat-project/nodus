@@ -7,6 +7,7 @@ import { CircleAlert, CircleCheck, CircleSlash, Plus, Trash2, Zap } from 'lucide
 import { formatDateTime } from '../../../../../shared/lib/format.js';
 import { PanelAction } from '../../../../../shared/ui/panel/panel-kit.js';
 import { useEnableRule, useRuleRuns, useRuleStates } from '../../../api/rules-api.js';
+import { useAuthStore } from '../../../../../shared/auth-store.js';
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
 import { ReorderButtons } from '../panel/reorder-buttons.js';
 import { RuleEditor } from './rule-editor.js';
@@ -40,6 +41,7 @@ export function RulesTab({
   const document = useRouteDocStore((state) => state.document);
   const rules = document.rules ?? [];
   const store = useRouteDocStore.getState;
+  const userId = useAuthStore((state) => state.user?.id);
   const states = useRuleStates(workflowId).data ?? [];
   const selected = rules.find((rule) => rule.id === selectedRuleId) ?? rules[0];
   const disabledIds = new Set(
@@ -73,7 +75,10 @@ export function RulesTab({
                 icon={Plus}
                 onClick={() => {
                   const id = store().addRule();
-                  if (id) onSelectRule(id);
+                  if (!id) return;
+                  // Владелец по умолчанию — тот, кто завёл правило.
+                  if (userId) store().patchRule(id, { ownerId: userId });
+                  onSelectRule(id);
                 }}
               >
                 {r.add}
