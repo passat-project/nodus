@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { canManageAbsencesOf, ui } from '@nodus/contracts';
+import { canManageAbsencesOf, ui, type Absence } from '@nodus/contracts';
 
 import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { isOptimisticAbsenceId, useUpdateAbsence } from '../api/absences-api.js';
+import { AbsenceChangeDialog } from '../components/absence-change-dialog.js';
 import { AbsenceDialog, type AbsenceDialogMode } from '../components/absence-dialog.js';
 import { AbsencesLegend } from '../components/absences-legend.js';
 import { AbsencesTimeline } from '../components/absences-timeline.js';
@@ -53,6 +54,11 @@ export function AbsencesPage() {
   const { scope, absenceById } = board;
   const updateAbsence = useUpdateAbsence();
   const [dialog, setDialog] = useState<AbsenceDialogMode | null>(null);
+  /** Правка периода ждёт подтверждения: полосу легко задеть, а запись чужая. */
+  const [pending, setPending] = useState<{
+    absence: Absence;
+    next: { startDate: string; endDate: string | null };
+  } | null>(null);
 
   const commitDrag = useCallback(
     (absenceId: string, edge: DragEdge, delta: number) => {
@@ -64,10 +70,13 @@ export function AbsencesPage() {
         ...(next.endDate !== absence.endDate ? { endDate: next.endDate } : {}),
       };
       if (Object.keys(patch).length === 0) return null;
-      updateAbsence.mutate({ id: absenceId, patch });
+      // Молча не пишем: сначала «было → станет» и подтверждение. Полоса при
+      // этом остаётся на новом месте (предпросмотр), чтобы видно было, что
+      // именно подтверждается.
+      setPending({ absence, next });
       return next;
     },
-    [absenceById, updateAbsence],
+    [absenceById],
   );
 
   const openCreate = useCallback(
@@ -150,6 +159,30 @@ export function AbsencesPage() {
         onRetry={board.refetch}
       />
       <AbsencesLegend shownTypes={board.shownTypes} hint={ui.absences.hintCreate} />
+      {pending ? (
+        <AbsenceChangeDialog
+          absence={pending.absence}
+          employeeName={
+            board.users.find((user) => user.id === pending.absence.userId)?.displayName ?? ''
+          }
+          next={pending.next}
+          today={today}
+          onCancel={() => {
+            setPending(null);
+            settle();
+          }}
+          onConfirm={() => {
+            updateAbsence.mutate({
+              id: pending.absence.id,
+              patch: {
+                startDate: pending.next.startDate,
+                endDate: pending.next.endDate,
+              },
+            });
+            setPending(null);
+          }}
+        />
+      ) : null}
       {dialog ? (
         <AbsenceDialog
           mode={dialog}

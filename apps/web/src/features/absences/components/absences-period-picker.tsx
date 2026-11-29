@@ -99,19 +99,6 @@ export function AbsencesPeriodPicker({
               </button>
             ))}
           </div>
-        ) : scale === 'quarter' ? (
-          <div className="grid grid-cols-2 gap-1">
-            {[1, 2, 3, 4].map((quarter) => (
-              <button
-                key={quarter}
-                type="button"
-                onClick={() => pick((quarter - 1) * 3 + 1)}
-                className="rounded-md px-2 py-1.5 text-sm text-secondary-foreground hover:bg-accent"
-              >
-                {ui.absences.quarter(quarter, year)}
-              </button>
-            ))}
-          </div>
         ) : (
           <div className="grid grid-cols-3 gap-1">
             {MONTHS.map((month) => (

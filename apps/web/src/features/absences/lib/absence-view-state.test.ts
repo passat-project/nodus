@@ -12,7 +12,7 @@ describe('parseAbsenceView (#1097)', () => {
       anchor: TODAY,
       plan: true,
     });
-    expect(parseAbsenceView({ plan: '1', scale: 'quarter' }, TODAY).scale).toBe('quarter');
+    expect(parseAbsenceView({ plan: '1', scale: 'week' }, TODAY).scale).toBe('quarter');
   });
 
   it('мусор в адресе не ломает вид', () => {
@@ -38,8 +38,8 @@ describe('absenceViewSearch', () => {
 
   it('другой период — датой его начала; масштаб и режим — только отличные от умолчаний', () => {
     expect(
-      absenceViewSearch(prev, { scale: 'quarter', anchor: '2027-02-14', plan: false }, TODAY),
-    ).toEqual({ view: 'absences', cards: 'employee:1', scale: 'quarter', date: '2027-01-01' });
+      absenceViewSearch(prev, { scale: 'week', anchor: '2027-02-14', plan: false }, TODAY),
+    ).toEqual({ view: 'absences', cards: 'employee:1', scale: 'week', date: '2027-02-08' });
     expect(absenceViewSearch({}, { scale: 'year', anchor: TODAY, plan: true }, TODAY)).toEqual({
       plan: '1',
     });
@@ -50,7 +50,7 @@ describe('absenceViewSearch', () => {
   });
 
   it('адрес разбирается обратно в тот же вид', () => {
-    const view = { scale: 'quarter', anchor: '2027-01-01', plan: false } as const;
+    const view = { scale: 'week', anchor: '2027-01-04', plan: false } as const;
     expect(parseAbsenceView(absenceViewSearch({}, view, TODAY), TODAY)).toEqual(view);
   });
 });

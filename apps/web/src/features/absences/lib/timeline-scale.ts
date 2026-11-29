@@ -1,7 +1,7 @@
 import { absenceDayCount, absenceDayNumber, shiftAbsenceDate, ui } from '@nodus/contracts';
 
 /** Масштаб графика: период целиком вписан в ширину экрана. */
-export type TimelineScale = 'day' | 'week' | 'month' | 'quarter' | 'year';
+export type TimelineScale = 'day' | 'week' | 'month' | 'year';
 
 export interface TimelineDay {
   date: string;
@@ -67,7 +67,7 @@ export function shiftPeriod(scale: TimelineScale, anchor: string, direction: -1 
   if (scale === 'day') return shiftAbsenceDate(anchor, direction);
   if (scale === 'week') return shiftAbsenceDate(anchor, direction * 7);
   const { year, month } = parts(anchor);
-  const step = scale === 'year' ? 12 : scale === 'quarter' ? 3 : 1;
+  const step = scale === 'year' ? 12 : 1;
   const index = year * 12 + (month - 1) + direction * step;
   return iso(Math.floor(index / 12), (index % 12) + 1, 1);
 }
@@ -110,7 +110,6 @@ export function periodLabel(scale: TimelineScale, anchor: string): string {
     return ui.absences.weekRange(format(from, false), `${format(to, true)} ${year}`);
   }
   if (scale === 'year') return String(year);
-  if (scale === 'quarter') return ui.absences.quarter(Math.floor((month - 1) / 3) + 1, year);
   return `${monthName(year, month)} ${year}`;
 }
 

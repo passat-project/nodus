@@ -9,7 +9,7 @@ export interface AbsenceViewState {
   plan: boolean;
 }
 
-const SCALES: readonly TimelineScale[] = ['day', 'week', 'month', 'quarter', 'year'];
+const SCALES: readonly TimelineScale[] = ['day', 'week', 'month', 'year'];
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function validDate(value: unknown): value is string {

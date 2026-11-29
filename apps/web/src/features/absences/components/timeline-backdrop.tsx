@@ -1,4 +1,4 @@
-import { dayIndexOf, weekSpans, type Timeline } from '../lib/timeline-scale.js';
+import { dayIndexOf, type Timeline } from '../lib/timeline-scale.js';
 
 /**
  * Фон области шкалы (#1097) — ОДИН слой на всю высоту графика: сетка ячеек,
@@ -18,11 +18,7 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
   const lineIndices =
     scale === 'month' || scale === 'week' || scale === 'day'
       ? timeline.days.filter((day) => day.index > 0).map((day) => day.index)
-      : scale === 'quarter'
-        ? weekSpans(timeline)
-            .filter((week) => week.startIndex > 0)
-            .map((week) => week.startIndex)
-        : timeline.months.filter((month) => month.startIndex > 0).map((month) => month.startIndex);
+      : timeline.months.filter((month) => month.startIndex > 0).map((month) => month.startIndex);
   return (
     <div className="pointer-events-none absolute inset-0" aria-hidden>
       {scale !== 'year'

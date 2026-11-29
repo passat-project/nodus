@@ -23,7 +23,6 @@ const SCALE_OPTIONS: readonly { value: TimelineScale; label: string }[] = [
   { value: 'day', label: ui.absences.scaleDay },
   { value: 'week', label: ui.absences.scaleWeek },
   { value: 'month', label: ui.absences.scaleMonth },
-  { value: 'quarter', label: ui.absences.scaleQuarter },
   { value: 'year', label: ui.absences.scaleYear },
 ];
 

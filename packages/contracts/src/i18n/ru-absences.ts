@@ -155,6 +155,13 @@ export const absencesStrings = {
   noSubstitute: 'Не назначен',
   periodSummary: (count: number): string => days(count),
   delete: 'Удалить',
+  // Подтверждение правки периода (перенос/растяжение полосы)
+  changeTitle: 'Изменить отсутствие?',
+  changeEmployee: (name: string): string => `${name} — изменится период записи`,
+  changeFrom: 'Было',
+  changeTo: 'Станет',
+  changeConfirm: 'Изменить',
+  changeHint: 'Изменение увидят все: запись в графике и в карточке сотрудника обновится.',
   deleteTitle: 'Удалить отсутствие?',
   deleteText: (name: string, type: string, period: string): string =>
     `${name}: ${type}, ${period}. Запись исчезнет из графика у всех сотрудников.`,
