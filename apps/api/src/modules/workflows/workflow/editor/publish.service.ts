@@ -1,3 +1,4 @@
+import type { WorkflowDraftDocument } from '@nodus/contracts';
 /* eslint-disable nodus-internal/max-lines-warn -- публикация маршрута (#635): одна транзакция плана и применения */
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -236,7 +237,9 @@ export class WorkflowEditorService {
         // («старый» клиент, скрипт по API) опубликованные правила не трогаем.
         ...(body.document.rules === undefined
           ? {}
-          : { rules: body.document.rules as Prisma.InputJsonValue }),
+          : {
+              rules: resolveRuleRefs(body.document.rules, created.resolve) as Prisma.InputJsonValue,
+            }),
       });
       const moves = plan.moves.map((m) => ({
         fromStageId: m.fromStageId,
@@ -381,4 +384,21 @@ export class WorkflowEditorService {
     }
     return workflow;
   }
+}
+
+/** Ссылки правил на новые статусы черновика (`new:*`) → созданные id: иначе
+ *  правило «статус достигнут» на только что добавленный статус не сработает
+ *  (#448). Шаги правила ссылок на статусы не несут (ветвления у правила нет). */
+function resolveRuleRefs(
+  rules: NonNullable<WorkflowDraftDocument['rules']>,
+  resolve: (docId: string) => string | undefined,
+): NonNullable<WorkflowDraftDocument['rules']> {
+  return rules.map((rule) =>
+    rule.event.kind === 'stage_reached'
+      ? {
+          ...rule,
+          event: { ...rule.event, stageId: resolve(rule.event.stageId) ?? rule.event.stageId },
+        }
+      : rule,
+  );
 }
