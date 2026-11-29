@@ -1,0 +1,110 @@
+import { absenceDayCount, absenceDayNumber, shiftAbsenceDate, ui } from '@nodus/contracts';
+
+/** Масштаб графика: период целиком вписан в ширину экрана. */
+export type TimelineScale = 'month' | 'quarter' | 'year';
+
+export interface TimelineDay {
+  date: string;
+  index: number;
+  /** Число месяца. */
+  day: number;
+  /** Суббота или воскресенье (производственный календарь РБ — #445). */
+  weekend: boolean;
+}
+
+export interface TimelineMonth {
+  key: string;
+  label: string;
+  startIndex: number;
+  span: number;
+}
+
+export interface Timeline {
+  scale: TimelineScale;
+  from: string;
+  to: string;
+  dayCount: number;
+  days: TimelineDay[];
+  months: TimelineMonth[];
+}
+
+const pad = (value: number): string => String(value).padStart(2, '0');
+const iso = (year: number, month: number, day: number): string =>
+  `${year}-${pad(month)}-${pad(day)}`;
+const parts = (date: string): { year: number; month: number } => ({
+  year: Number(date.slice(0, 4)),
+  month: Number(date.slice(5, 7)),
+});
+/** Последнее число месяца (UTC — без сдвига поясом и DST). */
+const lastDay = (year: number, month: number): number =>
+  new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+/** Границы периода, в который попадает опорная дата. */
+export function periodOf(scale: TimelineScale, anchor: string): { from: string; to: string } {
+  const { year, month } = parts(anchor);
+  if (scale === 'year') return { from: iso(year, 1, 1), to: iso(year, 12, 31) };
+  if (scale === 'month') {
+    return { from: iso(year, month, 1), to: iso(year, month, lastDay(year, month)) };
+  }
+  const first = Math.floor((month - 1) / 3) * 3 + 1;
+  return { from: iso(year, first, 1), to: iso(year, first + 2, lastDay(year, first + 2)) };
+}
+
+/** Опорная дата соседнего периода: шаг — месяц, квартал или год. */
+export function shiftPeriod(scale: TimelineScale, anchor: string, direction: -1 | 1): string {
+  const { year, month } = parts(anchor);
+  const step = scale === 'year' ? 12 : scale === 'quarter' ? 3 : 1;
+  const index = year * 12 + (month - 1) + direction * step;
+  return iso(Math.floor(index / 12), (index % 12) + 1, 1);
+}
+
+/** Название месяца с заглавной буквы: «Декабрь». */
+export function monthName(year: number, month: number): string {
+  const name = new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString('ru-RU', {
+    month: 'long',
+    timeZone: 'UTC',
+  });
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** Подпись периода в шапке: «Декабрь 2026», «4 квартал 2026», «2026». */
+export function periodLabel(scale: TimelineScale, anchor: string): string {
+  const { year, month } = parts(anchor);
+  if (scale === 'year') return String(year);
+  if (scale === 'quarter') return ui.absences.quarter(Math.floor((month - 1) / 3) + 1, year);
+  return `${monthName(year, month)} ${year}`;
+}
+
+/** Шкала периода: дни по порядку и месяцы с их положением на шкале. */
+export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
+  const { from, to } = periodOf(scale, anchor);
+  const dayCount = absenceDayCount(from, to);
+  const days: TimelineDay[] = [];
+  const months: TimelineMonth[] = [];
+  for (let index = 0; index < dayCount; index += 1) {
+    const date = shiftAbsenceDate(from, index);
+    const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+    days.push({
+      date,
+      index,
+      day: Number(date.slice(8, 10)),
+      weekend: weekday === 0 || weekday === 6,
+    });
+    const key = date.slice(0, 7);
+    const current = months[months.length - 1];
+    if (current && current.key === key) current.span += 1;
+    else
+      months.push({
+        key,
+        label: monthName(parts(date).year, parts(date).month),
+        startIndex: index,
+        span: 1,
+      });
+  }
+  return { scale, from, to, dayCount, days, months };
+}
+
+/** Положение даты на шкале в днях от начала (может выходить за края). */
+export function dayIndexOf(timeline: Timeline, date: string): number {
+  return absenceDayNumber(date) - absenceDayNumber(timeline.from);
+}
