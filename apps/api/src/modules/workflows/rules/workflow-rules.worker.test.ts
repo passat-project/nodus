@@ -79,6 +79,7 @@ function makeWorker(
   };
   const conditions = { runtime: vi.fn(async () => ({ conditionPasses: vi.fn(async () => true) })) };
   const events = { emit: vi.fn(async () => undefined) };
+  const logger = { setContext: vi.fn(), warn: vi.fn(), error: vi.fn() };
   // Каждый запуск — своя транзакция: маркер транзакции в моке разный.
   let txSeq = 0;
   const txRunner = {
@@ -91,9 +92,9 @@ function makeWorker(
     steps as never,
     { execute: vi.fn() } as never,
     events as never,
-    { setContext: vi.fn(), warn: vi.fn() } as never,
+    logger as never,
   );
-  return { worker, repo, steps, conditions, events, txRunner, inserted };
+  return { worker, repo, steps, conditions, events, txRunner, inserted, logger };
 }
 
 /** Статусы задания события — по правилам, в порядке исполнения. */
@@ -234,6 +235,37 @@ describe('WorkflowRulesWorker (#448)', () => {
     expect(made.events.emit).not.toHaveBeenCalled();
   });
 
+  it('ошибка вне домена: в журнал нейтральный текст, полный — только в лог (#448)', async () => {
+    const made = makeWorker();
+    made.steps.run.mockRejectedValueOnce(new Error('relation "tasks" does not exist'));
+
+    expect(await statuses(made.worker)).toEqual(['failed']);
+
+    // Внутренняя ошибка не выносит наружу SQL/пути/тексты драйверов.
+    expect(made.inserted[0]).toMatchObject({
+      status: 'failed',
+      reason: { kind: 'error', message: 'internal error' },
+    });
+    expect(JSON.stringify(made.inserted[0])).not.toContain('does not exist');
+    const logged = made.logger.error.mock.calls[0]![0] as { err: Error };
+    expect(logged.err.message).toBe('relation "tasks" does not exist');
+  });
+
+  it('отказ домена остаётся в журнале своей формулировкой (#448)', async () => {
+    const made = makeWorker();
+    made.steps.run.mockRejectedValueOnce(
+      new DomainException(ErrorCode.WORKFLOW_TRANSITION_BLOCKED, 'Collective button needs people', {
+        reasons: [],
+      }),
+    );
+
+    expect(await statuses(made.worker)).toEqual(['failed']);
+    expect(made.inserted[0]).toMatchObject({
+      status: 'failed',
+      reason: { kind: 'error', message: 'Collective button needs people' },
+    });
+  });
+
   it('пятый сбой подряд — автоотключение и событие workflow.rule_disabled', async () => {
     const made = makeWorker();
     made.steps.run.mockRejectedValueOnce(new Error('boom'));
@@ -241,7 +273,7 @@ describe('WorkflowRulesWorker (#448)', () => {
     expect(await statuses(made.worker)).toEqual(['failed']);
     expect(made.inserted[0]).toMatchObject({
       status: 'failed',
-      reason: { kind: 'error', message: 'boom' },
+      reason: { kind: 'error', message: 'internal error' },
     });
     expect(made.repo.disable).toHaveBeenCalledWith(
       expect.anything(),

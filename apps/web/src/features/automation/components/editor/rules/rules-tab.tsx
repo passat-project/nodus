@@ -282,7 +282,7 @@ function runDetail(run: WorkflowRuleRun): string {
     case 'condition':
       return ` · ${r.runReasons.condition}${run.reason.index + 1}`;
     case 'error':
-      return ` · ${r.runReasons.error}: ${run.reason.message}`;
+      return ` · ${r.runReasons.error}`;
     case 'step': {
       // Номер и причина упавшего шага — те же детали, что у отказа кнопки.
       const details = stepFailureDetailsSchema.safeParse(run.reason.details);

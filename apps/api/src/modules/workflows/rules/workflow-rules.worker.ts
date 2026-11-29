@@ -269,7 +269,8 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     error: unknown,
   ): Promise<'failed' | 'duplicate'> {
     const reason = failureReasonOf(error);
-    this.logger.warn(
+    // Журнал получает нейтральную причину, полный текст ошибки — только сюда.
+    this.logger.error(
       { ruleId, recordId: data.recordId, reason, err: error },
       'Правило не выполнилось',
     );
@@ -315,13 +316,17 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
 }
 
 /** Причина отказа в журнале: отказ шага — его детали (номер шага и причина),
- *  прочее — сообщение ошибки. */
+ *  отказ домена — наша формулировка (настройщику её можно показать), прочие
+ *  ошибки — нейтральный текст: подробности исключения (SQL, пути, тексты
+ *  драйверов) остаются только в логе воркера. */
 export function failureReasonOf(error: unknown): WorkflowRuleRunReason {
-  if (error instanceof DomainException && error.code === ErrorCode.WORKFLOW_STEP_FAILED) {
-    return { kind: 'step', details: error.details ?? {} };
+  if (error instanceof DomainException) {
+    if (error.code === ErrorCode.WORKFLOW_STEP_FAILED) {
+      return { kind: 'step', details: error.details ?? {} };
+    }
+    return { kind: 'error', message: error.message.slice(0, 500) };
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return { kind: 'error', message: message.slice(0, 500) };
+  return { kind: 'error', message: 'internal error' };
 }
 
 /** Глубина цепочки правил события (#448): изменение сделано правилом —
