@@ -1,4 +1,4 @@
-import { BellOff, Clock, Pin } from 'lucide-react';
+import { BellOff, Clock, EyeOff, Pin } from 'lucide-react';
 import { Fragment, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { stripMentionTokens, ui } from '@nodus/contracts';
@@ -233,6 +233,15 @@ export function ConversationList({
                     className="size-3 shrink-0 text-muted-foreground"
                     strokeWidth={1.75}
                   />
+                ) : null}
+                {conversation.hidden ? (
+                  <EyeOff
+                    aria-label={ui.chat.convHiddenMark}
+                    className="size-3 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                  >
+                    <title>{ui.chat.convHiddenMark}</title>
+                  </EyeOff>
                 ) : null}
               </span>
               {last ? (

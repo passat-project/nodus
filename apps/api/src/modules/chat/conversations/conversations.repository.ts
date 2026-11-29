@@ -67,12 +67,12 @@ export class ConversationsRepository {
     return tx ?? this.prisma;
   }
 
-  /** Страница бесед пользователя (hidden исключены; hasMore = limit+1). */
+  /** Страница бесед пользователя (hasMore = limit+1). Скрытые исключены из
+   *  списка, но находятся поиском (#1092, модель Telegram «Архив» / Slack):
+   *  иначе скрытую группу или канал не вернуть, пока в ней не напишут. */
   async listForUser(userId: string, opts: ListOpts): Promise<ConversationListRow[]> {
-    const conditions: Prisma.Sql[] = [
-      Prisma.sql`cm.user_id = ${userId}::uuid`,
-      Prisma.sql`cm.hidden = false`,
-    ];
+    const conditions: Prisma.Sql[] = [Prisma.sql`cm.user_id = ${userId}::uuid`];
+    if (opts.searchTitle === undefined) conditions.push(Prisma.sql`cm.hidden = false`);
     if (opts.searchTitle !== undefined) {
       const like = `%${opts.searchTitle}%`;
       const searchUserIds = opts.searchUserIds ?? [];

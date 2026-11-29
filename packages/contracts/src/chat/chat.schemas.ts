@@ -293,6 +293,9 @@ export const conversationListItemSchema = z.object({
   muted: z.boolean(),
   /** «Посмотреть позже»: счётчик непрочитанных скрыт до НОВОГО сообщения. */
   snoozed: z.boolean(),
+  /** Скрыта из списка (#1092): такие строки приходят только в поиске —
+   *  помечены «скрыт», открытие возвращает беседу в список. */
+  hidden: z.boolean().optional(),
 });
 
 export type ConversationListItem = z.infer<typeof conversationListItemSchema>;
