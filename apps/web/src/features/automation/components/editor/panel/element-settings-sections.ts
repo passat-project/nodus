@@ -27,7 +27,14 @@ const TASK_TRANSITION: readonly SettingsSection[] = [
   'window',
 ];
 const LETTER_TRANSITION: readonly SettingsSection[] = ['roles', 'steps', 'window'];
-const ACTION: readonly SettingsSection[] = ['roles', 'conditions', 'checks', 'steps', 'window'];
+const ACTION: readonly SettingsSection[] = [
+  'roles',
+  'deciders',
+  'conditions',
+  'checks',
+  'steps',
+  'window',
+];
 
 export function sectionsOf(owner: SettingsOwner, category: ProcessCategory) {
   if (owner === 'action') return ACTION;

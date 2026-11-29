@@ -47,10 +47,16 @@ const transition = {
   form: { enabled: false, sections: [] },
 } as unknown as WorkflowDraftTransition;
 
-describe('TransitionPanel: смысл кнопки и сводка правил (#430)', () => {
-  it('сводка «Особые правила» различает пропуск по утверждающему', () => {
+describe('TransitionPanel: смысл кнопки и сводка шагов (#430, #634)', () => {
+  it('сводка «Шаги» считает шаги кнопки, включая «до смены статуса»', () => {
     const summaries = sectionSummaries(transition, document);
-    expect(summaries.rules).toBe(`${ui.automation.panel.routeIfSummaryApprover} Готово`);
+    expect(summaries.steps).toBe(`1 ${ui.automation.steps.summary[0]}`);
+
+    const noSteps = {
+      ...transition,
+      rules: { ...transition.rules, steps: [] },
+    } as unknown as WorkflowDraftTransition;
+    expect(sectionSummaries(noSteps, document).steps).toBe(ui.automation.steps.summaryEmpty);
   });
 
   it('сегмент «служебная» пишет intent в документ', () => {

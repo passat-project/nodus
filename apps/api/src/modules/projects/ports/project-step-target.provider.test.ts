@@ -19,9 +19,10 @@ function setup(node: { id: string; projectId: string } | null = { id: NODE, proj
     writeNode: vi.fn(async () => true),
   };
   const nodes = { findById: vi.fn(async () => node) };
-  const project = new ProjectStepTarget(writer as never);
-  const folder = new NodeStepTarget(writer as never, nodes as never);
-  return { project, folder, writer, nodes };
+  const formulaCells = { lockedFieldIds: vi.fn(async () => new Set<string>()) };
+  const project = new ProjectStepTarget(writer as never, formulaCells as never);
+  const folder = new NodeStepTarget(writer as never, nodes as never, formulaCells as never);
+  return { project, folder, writer, nodes, formulaCells };
 }
 
 const by = { actorId: ACTOR };
@@ -93,5 +94,39 @@ describe('NodeStepTarget: запись полей шага (#634)', () => {
       kit.folder.writeFields({} as never, NODE, { priority: 'low' }, by),
     ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
     expect(kit.writer.writeNode).not.toHaveBeenCalled();
+  });
+});
+
+describe('Формульные ячейки шагом не пишутся (#632/#660)', () => {
+  it('проект: заблокированное формулой поле — 422 FORMULA_CELL_LOCKED', async () => {
+    const kit = setup();
+    kit.formulaCells.lockedFieldIds.mockResolvedValue(new Set([FIELD]) as never);
+    await expect(
+      kit.project.writeFields({} as never, PROJECT, { customFields: { [FIELD]: 1 } }, by),
+    ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED });
+    expect(kit.formulaCells.lockedFieldIds).toHaveBeenCalledWith({}, 'project', PROJECT, [FIELD]);
+    expect(kit.writer.writeProject).not.toHaveBeenCalled();
+  });
+
+  it('папка: заблокированное формулой поле — 422 FORMULA_CELL_LOCKED', async () => {
+    const kit = setup();
+    kit.formulaCells.lockedFieldIds.mockResolvedValue(new Set([FIELD]) as never);
+    await expect(
+      kit.folder.writeFields({} as never, NODE, { customFields: { [FIELD]: 1 } }, by),
+    ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED });
+    expect(kit.formulaCells.lockedFieldIds).toHaveBeenCalledWith({}, 'node', NODE, [FIELD]);
+    expect(kit.writer.writeNode).not.toHaveBeenCalled();
+  });
+
+  it('свободные поля пишутся, проверка — одним вызовом на шаг', async () => {
+    const kit = setup();
+    await kit.project.writeFields(
+      {} as never,
+      PROJECT,
+      { customFields: { [FIELD]: 1, [OTHER_FIELD]: 2 } },
+      by,
+    );
+    expect(kit.formulaCells.lockedFieldIds).toHaveBeenCalledTimes(1);
+    expect(kit.writer.writeProject).toHaveBeenCalledTimes(2);
   });
 });

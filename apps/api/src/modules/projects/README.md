@@ -237,6 +237,11 @@ node_moved / node_deleted`; `node_updated` несёт `customFieldChanges` и
   место — тип проекта / вид папки), `projectNodes(projectId)` (срез папок,
   вид — одним запросом видов). Видимость не фильтруется: источники не выходят
   за проект хоста (Р7), а хост уже проверен доступом.
+- Цель шагов кнопок (#634): `WorkflowStepTarget` — `ProjectStepTarget`
+  (`stepRecordKind = 'project'`) и `NodeStepTarget` (`'node'`) в
+  `ports/project-step-target.provider.ts`. Атрибуты пишет
+  `project-values.writer.ts` правилами обычной правки: формульная ячейка —
+  422 `FORMULA_CELL_LOCKED`, срока и приоритета у проекта/папки нет (422).
 
 ## Формулы ячеек атрибутов (#632)
 

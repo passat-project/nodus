@@ -7,7 +7,7 @@
 ## Что здесь живёт
 
 - `process_types` — типы процессов: категория `task | letter` (неизменяема), направление письма, значок/цвет/описание, `creatable`, системность, порядок, архивация, `customized_at` + `catalog_revision` («засев один раз»).
-- `workflows` (`kind: task | letter`), `workflow_stages`, `workflow_transitions`, `workflow_actions`, `workflow_schemes`, `workflow_scheme_entries` — маршрут типа: стадии-колонки, кнопки-переходы и действия без смены статуса (#633) с закрытым реестром правил (`conditions` / `validators` / `postFunctions`), версия публикации, раскладка холста.
+- `workflows` (`kind: task | letter`), `workflow_stages`, `workflow_transitions`, `workflow_actions`, `workflow_schemes`, `workflow_scheme_entries` — маршрут типа: стадии-колонки, кнопки-переходы и действия без смены статуса (#633) с закрытым реестром правил (`conditions` / `validators` / `steps`), версия публикации, раскладка холста. Шаги живут в одном месте — `rules.steps` (#634): отдельной колонки `postFunctions` больше нет (миграция `20261204100000_workflow_steps_one_place`).
 - `transition_records` — общий журнал переходов (схема ADR-0024 п.4, создан пустым в #428; пишет движок в #380).
 - **Временное исключение ADR-0024:** личные маршруты «Моего плана» (`workflows.kind = personal`) и их стадии — данные модуля `tasks` до #438/#439. Здесь они не читаются и не пишутся; редактор отдаёт на них 404. Засев шаблона — `PersonalTemplateBootstrap` модуля задач.
 
@@ -120,17 +120,67 @@
   кнопку видит только `task.override_gate`, в `blockedBy` — `decider_vacant`,
   причина обязательна.
 - Read-порт `WORKFLOW_RULES_READER` (`ports/workflow-rules-reader.port.ts`)
-  отдаёт живые переходы с `decider_in` (+ `intent`), битую строку правил
-  пропускает с warn — чужой маршрут не роняет чтение задач.
-- Публикация проверяет источники: поле не user/users (`decider_field_not_user`),
-  пустой список сотрудников — ошибка публикации (`decider_source_empty`;
-  в уже опубликованном/мигрированном маршруте такой источник = вакансия), письма —
-  `decider_not_in_category`, кнопка только для решающих с полями/временем/итогом —
-  `decider_window_needs_rights`.
+  отдаёт живые кнопки с `decider_in` — переходы И действия без смены статуса
+  (#633/#634, поле `kind`; у действия `transitionId` — id действия, цели нет);
+  `intent` у действия всегда `action`. Битую строку правил пропускает с warn —
+  чужой маршрут не роняет чтение задач.
+- Решающий действия видит задачу (`TaskDeciders.taskIdsFor`, `isDeciderNow`) и
+  нажимает действие тем же `canShow`, что и переход; «в любом статусе»
+  действия не держит завершённую запись (как `actionOptions`). «Ждёт вашего
+  решения» (`idsForStage`) — только переходы: действие не ждёт нового статуса.
+- Публикация проверяет источники у переходов И действий: поле не user/users
+  (`decider_field_not_user`), пустой список сотрудников — ошибка публикации
+  (`decider_source_empty`; в уже опубликованном/мигрированном маршруте такой
+  источник = вакансия), письма — `decider_not_in_category`, кнопка только для
+  решающих с полями/временем/итогом — `decider_window_needs_rights` (в
+  проблеме — `actionId` действия).
 - Должность как источник удалена (#806, ADR-0025): существующие маршруты
   миграцией `20261125130000_remove_position_deciders` переписаны на текущих
   активных держателей (`employees`); архивная должность сохраняет держателей,
   вакантная даёт пустой список. Replay — `scripts/audit/806-migration-replay/`.
+
+## Шаги кнопок (#634)
+
+`rules.steps` — одно место шагов у кнопки-перехода, действия (#633) и правила
+(#448). Каталог — `@nodus/contracts` `workflows/workflow-steps.schemas.ts`
+(закрытый реестр): исполняемые — `set_fields` (изменить поля),
+`set_participants`, `link_records`, `transition` (по кнопке типа или
+«завершить с итогом»), `for_each`, `notify`, `post_message`; «Ветвление»
+(`route_if`, `route_if_accept_required`) и «Присвоить номер» (`assign_number`)
+решают цель ДО смены статуса и есть только у перехода. Потолки — `STEP_LIMITS`
+(20 шагов, 10 вложенных, 100 записей за нажатие, глубина каскада 3).
+
+Исполнение — `workflow/steps/step-runner.service.ts`: по порядку списка, в
+транзакции нажатия, от имени системы (права нажавшего не наследуются, правила
+данных владельца — да: замки, формульные ячейки, состав секретного проекта).
+Условие «если» и выборки — общая выборка #635, формулы — `FORMULA_CELLS`.
+Ошибка шага — `WORKFLOW_STEP_FAILED` с номером шага (`details.step`,
+`stepKind`, `reason`); нажатие откатывается целиком, частичного выполнения нет.
+Перевод: записи других типов, чем кнопка `to.typeId`, шаг не трогает; закрытые
+записи пропускаются; шаги кнопки цели и правила запускаются только с отметкой
+`runTargetSteps` («запускать»), глубже `STEP_LIMITS.cascadeDepth` — отказ
+`cascade_too_deep`. Источник изменения — `AutomationContext` (у событий
+`payload.via`): история показывает «сделано шагом кнопки „…“, нажал …».
+
+Записи меняют владельцы через порт `core/ports/workflow-step-target.port.ts`
+(`writeFields`, `changeParticipants`, `link`, `resolvePeople`); реализации
+находит `WorkflowStepTargetRegistry` по `static readonly stepRecordKind`:
+`task` (`tasks/workflow/task-step-target.ts`), `letter`
+(`correspondence/workflow/letter-step-target.ts`), `project` и `node`
+(`projects/ports/project-step-target.provider.ts`).
+
+События: `workflow.step_notice` пишет `StepRunner`, адресатов разносит
+`notifications/events/workflow-step-notice.handler.ts`; `workflow.step_message`
+пишет `StepRunner`, сообщение в чат записи/канал проекта —
+`chat/task-chat/workflow-step-message.handler.ts`.
+
+Публикация проверяет шаги общей грамматикой
+(`workflow-document-steps-check.ts`): шаг чужой категории или «только для
+перехода» у действия, пустой шаг, выборка, которую шаг не умеет менять, поле не
+у типа, источник людей не из поля «Сотрудник(и)», формула вне грамматики,
+кнопка цели — не живой переход опубликованного маршрута типа
+(`step_transition_unknown`; факты `stepTransitionFacts` собирает
+`editor/publish-checks.ts`).
 
 ## Общая выборка — один вход вычисления (#635)
 

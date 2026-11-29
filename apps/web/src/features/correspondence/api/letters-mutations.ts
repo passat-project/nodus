@@ -17,6 +17,7 @@ import { lettersKeys } from '../../../shared/api/letters-keys.js';
 import type { LettersPages } from '../../../shared/api/letters-list.js';
 import { letterWithMainDocument } from '../lib/letter-main-document.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
+import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
 import {
   alreadyRegisteredNumber,
   applyLetter,
@@ -38,6 +39,12 @@ import {
 
 const listsStale = (queryClient: ReturnType<typeof useQueryClient>) =>
   void queryClient.invalidateQueries({ queryKey: lettersKeys.lists(), refetchType: 'none' });
+
+/** Тост ошибки нажатия кнопки письма: отказ шага (#634) — заголовком и
+ *  описанием, прочее — текстом по коду. */
+function letterPressErrorToast(error: unknown): void {
+  if (!toastStepFailure(error)) toast.error(letterErrorText(error));
+}
 
 /** Переход письма из окна/конвейера: письмо и НОВЫЕ кнопки одним ответом.
  *  Ключ идемпотентности — на попытку (письмо + кнопка): повтор после обрыва
@@ -69,7 +76,7 @@ export function useExecuteLetterTransition() {
     },
     onError: (error) => {
       if (registrationIssueOf(error) || alreadyRegisteredNumber(error) !== null) return;
-      toast.error(letterErrorText(error));
+      letterPressErrorToast(error);
     },
   });
 }
@@ -99,7 +106,7 @@ export function usePressLetterAction() {
       listsStale(queryClient);
     },
     onError: (error) => {
-      toast.error(letterErrorText(error));
+      letterPressErrorToast(error);
     },
   });
 }

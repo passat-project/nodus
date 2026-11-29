@@ -165,6 +165,20 @@
 - Вложения задачи: `TaskDeciderFileAccess` (маркер контекста `chat`) даёт
   решающему `canView: true, canEdit: false`; чат задачи открывается через
   `TASK_CHAT_READER.isDecider` без добавления в состав беседы.
+- Действия без смены статуса (#633/#634): `WORKFLOW_RULES_READER` отдаёт и
+  действия с `decider_in` (`kind: 'action'`), решающий действия видит задачу и
+  нажимает его тем же `canShow`, что и переход; «Ждёт вашего решения»
+  (`idsForStage`) — только переходы: действие нового статуса не ждёт.
+
+## Цель шагов кнопок (#634)
+
+`TaskStepTarget` (`workflow/task-step-target.ts`, маркер
+`stepRecordKind = 'task'`) — цель порта `WorkflowStepTarget` для движка шагов:
+поля пишет общий `TaskFieldsWriter`, ответственного — он же, состав участников
+и связи — репозиториями под правилами обычной правки (замок состава
+`ParticipantsService.assertParticipantLocked`, открытый раунд сбора
+`PressRoundsService.assertCanRemove`, активные сотрудники, состав секретного
+проекта). Права нажавшего не наследуются — шаг идёт от имени системы.
 
 ## Списки с расширением (#435)
 

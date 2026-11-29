@@ -169,7 +169,6 @@ describe('route-graph: холст из документа (#378 ред. 2)', () 
           sortOrder: 0,
           rules,
           form: { enabled: true, sections: [] },
-          steps: [],
         },
         {
           id: 'a2',
@@ -180,7 +179,6 @@ describe('route-graph: холст из документа (#378 ред. 2)', () 
           sortOrder: 1,
           rules,
           form: { enabled: true, sections: [] },
-          steps: [],
         },
       ],
     };

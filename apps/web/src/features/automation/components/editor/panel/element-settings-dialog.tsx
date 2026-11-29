@@ -109,8 +109,8 @@ export function ElementSettingsDialog({
       {active === 'roles' ? (
         <RolesSection transition={element} readOnly={readOnly} category={category} kind={owner} />
       ) : null}
-      {active === 'deciders' && target.kind === 'transition' ? (
-        <DecidersSection transition={target.transition} readOnly={readOnly} />
+      {active === 'deciders' ? (
+        <DecidersSection transition={element} readOnly={readOnly} kind={owner} />
       ) : null}
       {active === 'press' && target.kind === 'transition' ? (
         <TransitionPressSection

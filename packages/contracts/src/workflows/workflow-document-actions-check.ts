@@ -79,6 +79,12 @@ export function checkActionProblems(
       // действия» станет ответственный — предупреждаем, не блокируем.
       problems.push(warning('action_without_visibility', { actionId: a.id }));
     }
+    // Решающие (#433/#634) есть только у задач: у письма нет ни фактов
+    // актора, ни видимости решающего — условие никогда не пройдёт, поэтому
+    // публикация отклоняет его и у действия (как у перехода, #55).
+    if (category === 'letter' && a.rules.conditions.some((c) => c.kind === 'decider_in')) {
+      problems.push(error('decider_not_in_category', { actionId: a.id }));
+    }
   }
 
   return problems;

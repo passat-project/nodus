@@ -14,6 +14,7 @@ import type {
 
 interface DeciderRuleRow {
   workflowId: string;
+  kind: string;
   transitionId: string;
   fromStageId: string | null;
   toStageId: string | null;
@@ -23,12 +24,13 @@ interface DeciderRuleRow {
 }
 
 /**
- * Реализация `WORKFLOW_RULES_READER` (#433): один запрос по живым переходам
- * с `decider_in` (jsonb-содержимое массива условий) + разбор общей zod-схемой.
- * Кэша нет: таблица переходов мала, а публикация маршрута должна действовать
- * сразу (в workflows серверного кэша нет — `workflow.repository.ts`).
- * Невалидная строка пропускается с warn: битое правило в чужом маршруте не
- * должно ронять список задач и карточку.
+ * Реализация `WORKFLOW_RULES_READER` (#433): один запрос по живым кнопкам с
+ * `decider_in` — переходам и действиям без смены статуса (#633/#634)
+ * (jsonb-содержимое массива условий) + разбор общей zod-схемой. Кэша нет:
+ * таблица переходов мала, а публикация маршрута должна действовать сразу
+ * (в workflows серверного кэша нет — `workflow.repository.ts`). Невалидная
+ * строка пропускается с warn: битое правило в чужом маршруте не должно
+ * ронять список задач и карточку.
  */
 @Injectable()
 export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
@@ -37,8 +39,11 @@ export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
   constructor(private readonly prisma: PrismaService) {}
 
   async deciderTransitions(category: ProcessCategory): Promise<WorkflowDeciderTransition[]> {
+    // Действие — кнопка без цели: to_stage_id/to_stage_system_state = null,
+    // intent = action (служебных действий нет).
     const rows = await this.prisma.$queryRaw<DeciderRuleRow[]>(Prisma.sql`
       SELECT t.workflow_id AS "workflowId",
+             'transition' AS "kind",
              t.id AS "transitionId",
              t.from_stage_id AS "fromStageId",
              t.to_stage_id AS "toStageId",
@@ -51,6 +56,20 @@ export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
       WHERE t.archived_at IS NULL
         AND w.kind = ${category}
         AND t.rules->'conditions' @> '[{"kind":"decider_in"}]'::jsonb
+      UNION ALL
+      SELECT a.workflow_id,
+             'action',
+             a.id,
+             a.stage_id,
+             NULL,
+             NULL,
+             'action',
+             a.rules
+      FROM workflow_actions a
+      JOIN workflows w ON w.id = a.workflow_id
+      WHERE a.archived_at IS NULL
+        AND w.kind = ${category}
+        AND a.rules->'conditions' @> '[{"kind":"decider_in"}]'::jsonb
     `);
 
     const result: WorkflowDeciderTransition[] = [];
@@ -58,7 +77,7 @@ export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
       const parsed = workflowTransitionRulesSchema.safeParse(row.rules ?? {});
       if (!parsed.success) {
         this.logger.warn(
-          `Пропущены правила перехода ${row.transitionId}: документ не проходит схему`,
+          `Пропущены правила кнопки ${row.transitionId}: документ не проходит схему`,
         );
         continue;
       }
@@ -68,6 +87,7 @@ export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
       if (sources.length === 0) continue;
       result.push({
         workflowId: row.workflowId,
+        kind: row.kind === 'action' ? 'action' : 'transition',
         transitionId: row.transitionId,
         fromStageId: row.fromStageId,
         toStageId: row.toStageId,

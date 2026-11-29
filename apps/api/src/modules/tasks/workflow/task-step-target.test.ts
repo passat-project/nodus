@@ -34,9 +34,13 @@ function setup(overrides: Record<string, unknown> = {}) {
   };
   const writer = { apply: vi.fn(async () => ({ customFieldChanges: [] })) };
   const participantsRepo = { assignRole: vi.fn(async () => void 0) };
+  const participants = { assertParticipantLocked: vi.fn(async () => void 0) };
   const relations = { ensure: vi.fn(async () => true) };
   const placements = { sync: vi.fn(async () => void 0) };
-  const press = { syncAdded: vi.fn(async () => void 0) };
+  const press = {
+    syncAdded: vi.fn(async () => void 0),
+    assertCanRemove: vi.fn(async () => void 0),
+  };
   const eventBus = { emit: vi.fn(async () => void 0) };
   const projects = {
     assertMembersAllowed: vi.fn(async () => void 0),
@@ -50,6 +54,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     tasks as never,
     writer as never,
     participantsRepo as never,
+    participants as never,
     relations as never,
     placements as never,
     press as never,
@@ -64,6 +69,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     tasks,
     writer,
     participantsRepo,
+    participants,
     relations,
     placements,
     press,
@@ -204,6 +210,48 @@ describe('TaskStepTarget: участники шага (#634)', () => {
     await expect(
       kit.target.changeParticipants(TX, 't1', { coexecutorIds: ['erin'], observerIds: [] }, ACTOR),
     ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+    expect(kit.participantsRepo.assignRole).not.toHaveBeenCalled();
+  });
+
+  it('смена ответственного при открытом раунде — проверка снятия (#434)', async () => {
+    const kit = setup();
+
+    await kit.target.changeParticipants(
+      TX,
+      't1',
+      { assigneeId: 'dave', coexecutorIds: [], observerIds: [] },
+      ACTOR,
+    );
+
+    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 't1', ['bob']);
+  });
+
+  it('смена роли участника при открытом раунде — тоже снятие (#434)', async () => {
+    const kit = setup({ participants: [{ userId: 'carol', role: 'observer' }] });
+
+    await kit.target.changeParticipants(
+      TX,
+      't1',
+      { coexecutorIds: ['carol'], observerIds: [] },
+      ACTOR,
+    );
+
+    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 't1', ['carol']);
+  });
+
+  it('замок состава: шаг не обходит закреплённых соисполнителей (#496)', async () => {
+    const kit = setup();
+    kit.participants.assertParticipantLocked.mockRejectedValueOnce(new Error('locked'));
+
+    await expect(
+      kit.target.changeParticipants(TX, 't1', { coexecutorIds: ['erin'], observerIds: [] }, ACTOR),
+    ).rejects.toThrow('locked');
+    expect(kit.participants.assertParticipantLocked).toHaveBeenCalledWith(
+      TX,
+      expect.objectContaining({ id: 't1' }),
+      'coexecutor',
+      { id: 'actor-1', permissions: [] },
+    );
     expect(kit.participantsRepo.assignRole).not.toHaveBeenCalled();
   });
 });

@@ -173,12 +173,15 @@ export class ParticipantsService {
    * меняет только постановщик (или `task.edit_locked`) с причиной 3..500;
    * успешная правка пишет `lastChange`. Роль неизвестна (снимают не
    * участника) — замка нет, ответит 404.
+   *
+   * Публичный: им же пользуется шаг кнопки (#634) — системная запись не
+   * обходит замок состава, хотя права нажавшего не наследует.
    */
-  private async assertParticipantLocked(
+  async assertParticipantLocked(
     tx: TransactionClient,
     task: { id: string; creatorId: string; fieldLocks: unknown },
     role: string | undefined,
-    user: AuthUser,
+    user: { id: string; permissions: readonly string[] },
     reason?: string,
   ): Promise<void> {
     if (role !== 'coexecutor' && role !== 'observer') return;

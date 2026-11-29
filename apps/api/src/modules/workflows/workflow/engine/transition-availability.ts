@@ -131,8 +131,12 @@ export function actionOptions(
       name: action.name,
       display: action.display,
       form: action.form?.enabled ? action.form : null,
-      // Гейты (#740): кнопка видна и объясняет причину до нажатия.
-      blockedBy: evaluateValidators(action.rules, subject.facts, gates?.validatorReason),
+      // Гейты (#740): кнопка видна и объясняет причину до нажатия; вакансия
+      // решающих — та же причина, что у перехода (#433/#634).
+      blockedBy: [
+        ...evaluateValidators(action.rules, subject.facts, gates?.validatorReason),
+        ...vacancyReasons(action, subject),
+      ],
       validators: action.rules.validators.map(stripOverride),
     }));
 }

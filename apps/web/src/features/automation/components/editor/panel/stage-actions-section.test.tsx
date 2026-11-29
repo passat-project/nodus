@@ -40,7 +40,6 @@ const action = (id: string, extra: Partial<WorkflowDraftAction> = {}): WorkflowD
     steps: [],
   },
   form: { enabled: true, sections: [] },
-  steps: [],
   ...extra,
 });
 

@@ -29,6 +29,7 @@ import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project
 import { audienceIds, planHolderIds } from '../access/task-access.js';
 import { userIdsOf } from '../access/task-decider-facts.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
+import { ParticipantsService } from '../participants/participants.service.js';
 import {
   ParticipantsRepository,
   type ParticipantRole,
@@ -65,6 +66,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
     private readonly tasks: TasksRepository,
     private readonly writer: TaskFieldsWriter,
     private readonly participantsRepo: ParticipantsRepository,
+    private readonly participants: ParticipantsService,
     private readonly relations: RelationsRepository,
     private readonly placements: Placements,
     private readonly press: PressRoundsService,
@@ -118,6 +120,9 @@ export class TaskStepTarget implements WorkflowStepTarget {
       if (task.projectId) {
         await this.projects.assertMembersAllowed(task.projectId, [change.assigneeId]);
       }
+      // Открытый раунд сбора (#434, security): старый ответственный из
+      // снимка не снимается на ходу — как при обычной смене ответственного.
+      await this.press.assertCanRemove(tx, recordId, [task.assigneeId]);
       await this.writer.apply(
         tx,
         systemActor(by),
@@ -143,9 +148,14 @@ export class TaskStepTarget implements WorkflowStepTarget {
       // Ответственный участником не бывает; уже стоящий в этой роли — без
       // изменений (шаг идемпотентен, как и обычное добавление).
       if (userId === task.assigneeId) continue;
-      if (task.participants.some((person) => person.userId === userId && person.role === role)) {
-        continue;
-      }
+      const current = task.participants.find((person) => person.userId === userId);
+      if (current?.role === role) continue;
+      // Смена роли при открытом раунде — это снятие: снимок состава не
+      // переписывается на ходу (#434, security; как ParticipantsService.add).
+      if (current) await this.press.assertCanRemove(tx, recordId, [userId]);
+      // Замок состава (#496, Р4): закреплённые соисполнители/наблюдатели
+      // шагом не меняются — системная запись без прав и причины.
+      await this.participants.assertParticipantLocked(tx, task, role, systemActor(by));
       await this.participantsRepo.assignRole(tx, recordId, userId, role);
       await this.press.syncAdded(tx, recordId, userId);
       added.push({ userId, role });

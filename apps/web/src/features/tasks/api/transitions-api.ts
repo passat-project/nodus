@@ -23,6 +23,7 @@ import {
   withEmptyNumberConfirm,
 } from '../../../shared/custom-fields/number-confirm.js';
 import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
+import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
 
 export { gateReasonsText, transitionErrorText } from '../../../shared/tasks/transition-error.js';
 
@@ -82,7 +83,10 @@ export function usePressAction(taskId: string) {
     },
     onError: (error) => {
       // Окно остаётся открытым: 422/409 показывается внутри, остальное — тостом.
-      if (!transitionWindowError(error)) toast.error(transitionErrorText(error));
+      // Отказ шага (#634) — заголовком и описанием: какую операцию отменили.
+      if (!transitionWindowError(error) && !toastStepFailure(error)) {
+        toast.error(transitionErrorText(error));
+      }
     },
   });
 }
@@ -181,7 +185,9 @@ export function useSubmitTransitionWindow(taskId: string) {
       // тостом. Ключ попытки не сбрасываем — повтор идёт с тем же ключом.
       // «Вернуться и заполнить» — молча: окно с введённым остаётся.
       if (isNumberConfirmCancelled(error)) return;
-      if (!transitionWindowError(error)) toast.error(transitionErrorText(error));
+      if (!transitionWindowError(error) && !toastStepFailure(error)) {
+        toast.error(transitionErrorText(error));
+      }
     },
   });
 }
@@ -232,7 +238,9 @@ export function useExecuteTransition(taskId: string) {
     onError: (error, _vars, context) => {
       if (context?.previous) patchTask(queryClient, taskId, { stage: context.previous.stage });
       // «Вернуться и заполнить» (#630): ничего не выдано — без тоста.
-      if (!isNumberConfirmCancelled(error)) toast.error(transitionErrorText(error));
+      if (!isNumberConfirmCancelled(error) && !toastStepFailure(error)) {
+        toast.error(transitionErrorText(error));
+      }
     },
     onSettled: (_result, error) => {
       if (error) {

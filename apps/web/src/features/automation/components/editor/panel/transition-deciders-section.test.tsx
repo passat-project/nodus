@@ -4,12 +4,20 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { WorkflowDraftTransition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-const { patchTransition } = vi.hoisted(() => ({ patchTransition: vi.fn() }));
-
-vi.mock('../../../model/route-doc-store.js', () => ({
-  useRouteDocStore: (selector: (state: { patchTransition: typeof patchTransition }) => unknown) =>
-    selector({ patchTransition }),
+const { patchTransition, patchAction } = vi.hoisted(() => ({
+  patchTransition: vi.fn(),
+  patchAction: vi.fn(),
 }));
+
+vi.mock('../../../model/route-doc-store.js', () => {
+  const store = { patchTransition, patchAction };
+  return {
+    useRouteDocStore: Object.assign(
+      (selector: (state: typeof store) => unknown) => selector(store),
+      { getState: () => store },
+    ),
+  };
+});
 
 vi.mock('../../../../../shared/api/users-list.js', () => ({
   useUsersList: () => ({
@@ -101,5 +109,24 @@ describe('DecidersSection (#433)', () => {
     for (const button of screen.getAllByLabelText(ui.automation.deciders.removeSource)) {
       expect((button as HTMLButtonElement).disabled).toBe(true);
     }
+  });
+
+  it('действие без смены статуса: раздел рисуется и правится patchAction (#634)', () => {
+    const action = {
+      id: 'a1',
+      name: 'Запросить уточнение',
+      stageId: 's1',
+      display: 'button',
+      sortOrder: 0,
+      rules: { conditions: ALL_SOURCES, validators: [], steps: [] },
+      form: { enabled: false, sections: [] },
+    } as unknown as WorkflowDraftTransition;
+
+    render(<DecidersSection transition={action} readOnly={false} kind="action" />);
+
+    expect(screen.getAllByLabelText(ui.automation.deciders.removeSource)).toHaveLength(4);
+    fireEvent.click(screen.getAllByLabelText(ui.automation.deciders.removeSource)[0]!);
+    expect(patchAction).toHaveBeenCalledWith('a1', { rules: expect.any(Object) });
+    expect(patchTransition).not.toHaveBeenCalled();
   });
 });
