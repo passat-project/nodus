@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { RULE_LIMITS, workflowRuleSchema } from './workflow-rules.schemas.js';
+
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { creationFormSchema } from './creation-form.js';
 import { pressConfigDraftSchema, pressConfigSchema } from './press.js';
@@ -136,6 +138,9 @@ export const workflowDraftDocumentSchema = z.object({
    *  документа, публикуется версиями вместе с маршрутом; `null` — форма по
    *  умолчанию категории. Старые черновики без раздела валидны. */
   creation: creationFormSchema.nullable().optional(),
+  /** Правила процесса (#448): «событие → условия → шаги», по порядку списка.
+   *  Старые черновики без раздела валидны. */
+  rules: z.array(workflowRuleSchema).max(RULE_LIMITS.rules).optional(),
 });
 export type WorkflowDraftDocument = z.infer<typeof workflowDraftDocumentSchema>;
 

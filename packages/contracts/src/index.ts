@@ -50,6 +50,7 @@ export * from './workflows/workflow-roles.js';
 export * from './workflows/workflow.schemas.js';
 export * from './workflows/workflow-steps.schemas.js';
 export * from './workflows/task-template.schemas.js';
+export * from './workflows/workflow-rules.schemas.js';
 export * from './workflows/condition-query.js';
 export * from './lists/list-view.schemas.js';
 export * from './workflows/press.js';
