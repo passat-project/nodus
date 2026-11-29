@@ -12,7 +12,8 @@ describe('parseAbsenceView (#1097)', () => {
       anchor: TODAY,
       plan: true,
     });
-    expect(parseAbsenceView({ plan: '1', scale: 'week' }, TODAY).scale).toBe('quarter');
+    // Явный масштаб из адреса важнее режима: год включает переключатель плана.
+    expect(parseAbsenceView({ plan: '1', scale: 'week' }, TODAY).scale).toBe('week');
   });
 
   it('мусор в адресе не ломает вид', () => {

@@ -232,8 +232,8 @@ export function toUpdatePatch(form: AbsenceFormState, original: Absence): Update
   if (endOf(form) !== original.endDate) patch.endDate = endOf(form);
   const startTime = form.startTime || null;
   const endTime = form.endTime || null;
-  if (startTime !== original.startTime) patch.startTime = startTime;
-  if (endTime !== original.endTime) patch.endTime = endTime;
+  if (startTime !== (original.startTime ?? null)) patch.startTime = startTime;
+  if (endTime !== (original.endTime ?? null)) patch.endTime = endTime;
   const comment = form.comment.trim() || null;
   if (comment !== original.comment) patch.comment = comment;
   if (form.substituteId !== (original.substitute?.id ?? null)) {
