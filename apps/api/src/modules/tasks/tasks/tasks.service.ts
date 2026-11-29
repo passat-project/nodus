@@ -1,4 +1,3 @@
-/* eslint-disable nodus-internal/max-lines-warn -- создание задачи (#630): место счётчика и запись номеров — одна транзакция */
 import { Inject, Injectable } from '@nestjs/common';
 import {
   buildCreationLocks,
@@ -45,7 +44,12 @@ import { PlacementsRepository } from '../personal/placements.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
 import { participantRows } from './task-create.mapper.js';
 import { resolveCreateStage } from './task-create.stage.js';
-import { createTaskInTx, taskNumberTarget, type TaskCreateDeps, type TaskCreatePlan } from './task-create.tx.js';
+import {
+  createTaskInTx,
+  taskNumberTarget,
+  type TaskCreateDeps,
+  type TaskCreatePlan,
+} from './task-create.tx.js';
 import { TasksQueryService } from './tasks-query.service.js';
 import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';

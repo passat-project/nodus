@@ -1,16 +1,9 @@
-import {
-  ErrorCode,
-  TASK_EVENTS,
-  type CreateTaskBody,
-  type ProcessType,
-} from '@nodus/contracts';
+import { ErrorCode, TASK_EVENTS, type CreateTaskBody, type ProcessType } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
-import type {
-  CustomFieldRegistry,
-} from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import {
   numberingFailureException,
@@ -24,10 +17,14 @@ import type { Placements } from '../personal/placements.js';
 import type { PlacementsRepository } from '../personal/placements.repository.js';
 import type { PressRoundsService } from '../press/press-rounds.service.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
+import type { participantRows } from './task-create.mapper.js';
 import type { TaskCreatePolicy } from './task-create.policy.js';
 import type { PersonalColumn, CreateStageRequest } from './task-create.stage.js';
 import type { TasksRepository } from './tasks.repository.js';
 import type { TaskCreateData, CreatedTaskRow } from './task-create.mapper.js';
+
+/** Строки участников создания (роли — закрытый union маппера). */
+export type ParticipantRows = ReturnType<typeof participantRows>;
 
 /**
  * Ядро создания задачи в транзакции вызывающего (#436): ОДИН порядок для
@@ -52,7 +49,7 @@ export interface TaskCreatePlan {
   type: ProcessType;
   body: CreateTaskBody;
   assigneeId: string;
-  participants: TaskCreateData['participants'];
+  participants: ParticipantRows;
   /** Держатели «Моего плана» (постановщик, ответственный, соисполнители). */
   holders: string[];
   fieldLocks: TaskCreateData['fieldLocks'];

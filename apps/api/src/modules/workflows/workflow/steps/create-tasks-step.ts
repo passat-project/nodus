@@ -6,6 +6,10 @@ import type {
   WorkflowTaskCreator,
 } from '../../../../core/ports/workflow-step-target.port.js';
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
+import type { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
+import type { ConditionRuntime } from '../conditions/evaluator.service.js';
+import { EMPTY_RECORD } from './step-runner.helpers.js';
+import type { StepReportEntry, StepRunContext, StepRunner } from './step-runner.service.js';
 
 type CreateTasksStep = Extract<CatalogStep, { kind: 'create_tasks' }>;
 
@@ -150,4 +154,79 @@ async function placeOf(
         relation: { kind: step.place.relation, toTaskId: source.id },
       };
   }
+}
+
+/** Сервисы шага создания задач, которые держит исполнитель шагов. */
+export interface CreateTasksServices {
+  creator: WorkflowTaskCreator;
+  templates: Pick<TaskTemplatesRepository, 'findById'>;
+}
+
+/** Создать задачи по шаблону (#436) — логика в `runCreateTasks`, здесь —
+ *  связь с окружением исполнителя (выборка, формулы, люди, отказ). */
+export async function createTasksStep(
+  runner: StepRunner,
+  services: CreateTasksServices,
+  tx: TransactionClient,
+  step: Extract<CatalogStep, { kind: 'create_tasks' }>,
+  path: string,
+  ctx: StepRunContext,
+  runtime: ConditionRuntime,
+): Promise<StepReportEntry> {
+  const [source] = (await runtime.matching({ subject: { kind: 'self' }, where: [] })).records;
+  if (!source) throw await runner.failure(tx, ctx, path, step.kind, 'record_unsupported', null);
+  const creatorId =
+    ctx.owner.kind === 'rule'
+      ? ((await runner.people(tx, ctx.host, { kind: 'record', role: 'assignee' }))[0] ??
+        ctx.actor.id)
+      : ctx.actor.id;
+  const created = await runCreateTasks(tx, step, ctx.inputs?.[step.id], {
+    creator: services.creator,
+    template: (innerTx, id) => services.templates.findById(id, innerTx),
+    source,
+    pickLabels: async (values) => new Map(values.map((value) => [value, value])),
+    title: async (template) =>
+      runner.text(tx, { kind: 'formula', formula: template.title }, path, step.kind, ctx),
+    fields: async (template) => {
+      const values = await runner.values(
+        tx,
+        template.deadline
+          ? [...template.fields, { field: 'deadline', value: template.deadline }]
+          : template.fields,
+        path,
+        step.kind,
+        ctx,
+      );
+      return {
+        deadline: values.deadline ?? null,
+        ...(values.priority ? { priority: values.priority } : {}),
+        customFields: values.customFields ?? {},
+      };
+    },
+    people: async (template) =>
+      template.assignee?.kind === 'people'
+        ? ((await runner.people(tx, ctx.host, template.assignee.people))[0] ?? null)
+        : null,
+    refNode: async (field) => {
+      const value = source.values[field.replace(/^cf\./, '')];
+      return typeof value === 'string' ? value : null;
+    },
+    creatorId,
+    origin: { ownerKind: ctx.owner.kind, ownerId: ctx.owner.id, ownerName: ctx.owner.name },
+    fail: async (reason, record) =>
+      runner.failure(
+        tx,
+        ctx,
+        path,
+        step.kind,
+        reason,
+        record ? { ...EMPTY_RECORD, id: record.id, name: record.name } : null,
+      ),
+  });
+  return {
+    step: path,
+    kind: step.kind,
+    skipped: false,
+    records: created.map((task) => ({ kind: 'task', id: task.id })),
+  };
 }

@@ -12,6 +12,7 @@ import { TransitionRecordsRepository } from './workflow/engine/transition-record
 import { WorkflowEngine } from './workflow/engine/workflow-engine.js';
 import { ConditionEvaluator } from './workflow/conditions/evaluator.service.js';
 import { StepRunner } from './workflow/steps/step-runner.service.js';
+import { TaskTemplatesRepository } from './templates/task-templates.repository.js';
 import { WorkflowStepTargetRegistry } from './workflow/steps/step-target.registry.js';
 import { WorkflowRepository } from './workflow/workflow.repository.js';
 import { ProcessCatalogReaderProvider } from './ports/process-catalog-reader.provider.js';
@@ -64,6 +65,7 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     ConditionEvaluator,
     // Шаги кнопок (#634): исполнитель и реестр целей модулей-владельцев.
     WorkflowStepTargetRegistry,
+    TaskTemplatesRepository,
     StepRunner,
     ProcessCatalogReaderProvider,
     { provide: WORKFLOW_ENGINE, useExisting: WorkflowEngine },
