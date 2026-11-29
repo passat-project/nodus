@@ -45,10 +45,10 @@ export const rulesUiStrings = {
   runReasons: {
     condition: 'не выполнено условие №',
     automation: 'изменение сделано кнопкой или правилом',
+    chain: 'цепочка правил слишком длинная',
     disabled: 'правило выключено',
     step: 'упал шаг',
     error: 'ошибка',
   },
   hiddenRecord: 'запись недоступна',
-  journalUnpublished: 'Журнал появится после публикации правила',
 } as const;

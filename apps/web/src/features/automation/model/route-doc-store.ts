@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- стор документа маршрута: история (undo), выделение и операции всех разделов документа (статусы, кнопки, действия, правила) — одна точка коммита */
 import { create } from 'zustand';
 import type {
   CreationForm,
