@@ -46,7 +46,6 @@ export async function publishSnapshot(
       sortOrder: a.sortOrder,
       rules: a.rules,
       form: a.form,
-      steps: a.steps,
     })),
     taskCounts: await adapters.get(category).countByStages(
       loaded.stages.map((s) => s.id),

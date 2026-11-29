@@ -7,9 +7,10 @@ import { stageColorSchema } from '../workflows/workflow-primitives.schemas.js';
  * блок перехода задачи (причина/итог окна); `letter_transition` — блок
  * перехода письма (#55, Р10: «Закрыть без регистрации», «Отменить
  * регистрацию» с причиной); `task_action` — нажатие действия без смены
- * статуса (#633). Реестр блоков — закрытый union по виду; #313 добавит
- * `system` без переделки. Вынесено из chat.schemas.ts (I5: файл агрегата
- * перерос 300 строк).
+ * статуса (#633); `step_message` — сообщение шага «Написать в чат» (#634).
+ * Реестр блоков — закрытый union по виду; #313 добавит `system` без
+ * переделки. Вынесено из chat.schemas.ts (I5: файл агрегата перерос 300
+ * строк).
  */
 
 export const chatMessageKindSchema = z.enum([
@@ -18,6 +19,7 @@ export const chatMessageKindSchema = z.enum([
   'task_action',
   'task_press',
   'letter_transition',
+  'step_message',
 ]);
 export type ChatMessageKind = z.infer<typeof chatMessageKindSchema>;
 
@@ -90,12 +92,28 @@ export const taskActionBlockSchema = z.object({
 });
 export type TaskActionBlock = z.infer<typeof taskActionBlockSchema>;
 
+/** Сообщение шага «Написать в чат» (#634): текст шага, кнопка (или правило),
+ *  от которой он пришёл, и запись-источник. Автор сообщения — нажавший
+ *  (у правила — владелец правила), текст сообщения дублирует `text`: поиск,
+ *  цитаты и превью уведомлений работают по тексту. */
+export const stepMessageBlockSchema = z.object({
+  kind: z.literal('step_message'),
+  /** Текст шага (STEP_LIMITS.text = 1000). */
+  text: z.string().min(1).max(1000),
+  /** Название кнопки шага или правила — откуда сообщение. */
+  buttonName: z.string().max(60),
+  sourceKind: z.enum(['task', 'letter']),
+  sourceId: z.uuid(),
+});
+export type StepMessageBlock = z.infer<typeof stepMessageBlockSchema>;
+
 /** Реестр блоков — закрытый union по виду (#313: + system). */
 export const chatMessageBlockSchema = z.discriminatedUnion('kind', [
   taskTransitionBlockSchema,
   taskPressBlockSchema,
   letterTransitionBlockSchema,
   taskActionBlockSchema,
+  stepMessageBlockSchema,
 ]);
 export type ChatMessageBlock = z.infer<typeof chatMessageBlockSchema>;
 

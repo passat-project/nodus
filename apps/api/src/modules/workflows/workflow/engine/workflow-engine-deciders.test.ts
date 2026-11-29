@@ -4,6 +4,7 @@ import type {
   WorkflowActorSubject,
 } from '../../../../core/ports/workflow-entity.port.js';
 import { WorkflowEngine } from './workflow-engine.js';
+import type { StepRunner } from '../steps/step-runner.service.js';
 
 /** Движок «Процессов» на поддельном адаптере: только ветка решающих (#433). */
 
@@ -53,7 +54,7 @@ const workflow = {
       rules: {
         conditions: [{ kind: 'decider_in', source: { kind: 'employees', userIds: ['alice'] } }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
     },
   ],
@@ -117,6 +118,7 @@ function makeEngine(subject: Partial<WorkflowActorSubject> = {}) {
       { nextForType: vi.fn() } as never,
       { runtime: vi.fn() } as never,
       { plan: vi.fn(async () => ({ ok: true, issue: async () => ({}) })) } as never,
+      { run: vi.fn().mockResolvedValue([]) } as unknown as StepRunner,
     ),
     adapter,
     workflows,

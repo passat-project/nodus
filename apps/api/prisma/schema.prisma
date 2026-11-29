@@ -1495,12 +1495,10 @@ model WorkflowAction {
   /// Показ кнопки: primary | button | menu.
   display    String    @default("button")
   sortOrder  Int       @default(0) @map("sort_order")
-  /// Условия «кто видит» + (позже) правила.
+  /// Правила: кто видит, проверки и шаги (`steps`, #634) — одно место.
   rules      Json      @default("{}")
   /// Окно при нажатии (#496) — часть документа маршрута.
   form       Json      @default("{}")
-  /// Шаги действия (пост-функции ядра), JSONB-массив.
-  steps      Json      @default("[]")
   archivedAt DateTime? @map("archived_at") @db.Timestamptz()
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()

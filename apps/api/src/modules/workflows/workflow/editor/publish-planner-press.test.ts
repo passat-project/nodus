@@ -7,7 +7,7 @@ const S1 = '00000000-0000-4000-8000-000000000001';
 const S2 = '00000000-0000-4000-8000-000000000002';
 const S3 = '00000000-0000-4000-8000-000000000003';
 const T1 = '00000000-0000-4000-8000-000000000011';
-const RULES = { conditions: [], validators: [], postFunctions: [] };
+const RULES = { conditions: [], validators: [], steps: [] };
 const PRESS: PressConfig = {
   sources: [{ kind: 'coexecutors' }],
   quorum: { kind: 'all' },

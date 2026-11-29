@@ -239,7 +239,7 @@ export const lettersTransitionHandlers = [
     if (registration) {
       const assigns = letterDocumentOf(letter.typeId)
         .transitions.find((t) => t.id === transition.id)
-        ?.rules.postFunctions.some((p) => p.kind === 'assign_number');
+        ?.rules.steps.some((p) => p.kind === 'assign_number');
       Object.assign(letter, {
         counterparty: counterpartyRefById(registration.counterpartyId) ?? letter.counterparty,
         signer: contactRefOf(registration.counterpartyId, registration.signerId),

@@ -23,7 +23,7 @@ import type { Rules } from './transition-rules.js';
 const base: Rules = {
   conditions: [{ kind: 'role_in', roles: ['assignee'] }],
   validators: [{ kind: 'no_open_subtasks' }],
-  postFunctions: [],
+  steps: [],
 };
 
 describe('condition-rules: правила общей выборки кнопки (#635)', () => {

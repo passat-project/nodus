@@ -48,7 +48,7 @@ function letterDoc(patch: Partial<WorkflowDraftTransition> = {}): WorkflowDraftD
         rules: {
           conditions: permission,
           validators: [],
-          postFunctions: [{ kind: 'assign_number' }],
+          steps: [{ kind: 'assign_number' }],
         },
         form: { enabled: true, sections: [{ kind: 'registration' }] },
         ...patch,
@@ -62,7 +62,7 @@ function letterDoc(patch: Partial<WorkflowDraftTransition> = {}): WorkflowDraftD
         display: 'button',
         intent: 'action',
         sortOrder: 1,
-        rules: { conditions: permission, validators: [], postFunctions: [] },
+        rules: { conditions: permission, validators: [], steps: [] },
         form: { enabled: true, sections: [{ kind: 'comment', label: 'Причина', required: true }] },
       },
       {
@@ -74,7 +74,7 @@ function letterDoc(patch: Partial<WorkflowDraftTransition> = {}): WorkflowDraftD
         display: 'menu',
         intent: 'action',
         sortOrder: 0,
-        rules: { conditions: permission, validators: [], postFunctions: [] },
+        rules: { conditions: permission, validators: [], steps: [] },
         form: { enabled: true, sections: [{ kind: 'comment', label: 'Причина', required: true }] },
       },
     ],
@@ -101,7 +101,7 @@ describe('словарь категории в документе маршрут
           rules: {
             conditions: [{ kind: 'role_in', roles: ['creator'] }],
             validators: [],
-            postFunctions: [],
+            steps: [],
           },
         }),
         {},
@@ -114,7 +114,7 @@ describe('словарь категории в документе маршрут
       rules: {
         conditions: [{ kind: 'role_in', roles: ['creator'] }],
         validators: [],
-        postFunctions: [{ kind: 'assign_number' }],
+        steps: [{ kind: 'assign_number' }],
       },
     });
     expect(codes(doc, { category: 'letter', numberingConfigured: true })).toEqual([
@@ -124,7 +124,7 @@ describe('словарь категории в документе маршрут
       rules: {
         conditions: [{ kind: 'role_in', roles: ['addressee'] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
       form: { enabled: false, sections: [] },
     });
@@ -141,7 +141,7 @@ describe('словарь категории в документе маршрут
       rules: {
         conditions: [],
         validators: [],
-        postFunctions: [{ kind: 'assign_number', fieldId: FIELD }],
+        steps: [{ kind: 'assign_number', fieldId: FIELD }],
       },
       form: { enabled: false, sections: [] },
     });
@@ -164,7 +164,7 @@ describe('словарь категории в документе маршрут
     ]);
     // Поле-цель не выбрано — та же ошибка, что и «не у типа».
     const noField = letterDoc({
-      rules: { conditions: [], validators: [], postFunctions: [{ kind: 'assign_number' }] },
+      rules: { conditions: [], validators: [], steps: [{ kind: 'assign_number' }] },
       form: { enabled: false, sections: [] },
     });
     expect(
@@ -177,7 +177,7 @@ describe('словарь категории в документе маршрут
       rules: {
         conditions: [{ kind: 'permission', permission: 'correspondence.register' }],
         validators: [{ kind: 'checklist_complete' }],
-        postFunctions: [{ kind: 'assign_number' }],
+        steps: [{ kind: 'assign_number' }],
       },
     });
     expect(codes(doc, { category: 'letter', numberingConfigured: true })).toEqual([
@@ -193,7 +193,7 @@ describe('словарь категории в документе маршрут
       rules: {
         conditions: [{ kind: 'permission', permission: 'correspondence.register' }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
     });
     expect(codes(noNumber, { category: 'letter', numberingConfigured: true })).toEqual([

@@ -10,7 +10,7 @@ const A2 = '00000000-0000-4000-8000-0000000000a2';
 const RULES = {
   conditions: [{ kind: 'role_in', roles: ['assignee'] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 };
 
 const stageRows = [
@@ -42,7 +42,6 @@ const liveAction: PlannerSnapshot['actions'][number] = {
   sortOrder: 0,
   rules: RULES,
   form: { enabled: true, sections: [] },
-  steps: [],
 };
 
 const docWith = (actions: unknown[] | undefined) =>

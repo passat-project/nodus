@@ -1,0 +1,263 @@
+import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
+import type { CustomFieldDefinition } from '../custom-fields/custom-field.schemas.js';
+import type { FormulaHostKind } from '../custom-fields/formula.js';
+import { checkFormulaShape } from '../custom-fields/formula-validation.js';
+import { ui } from '../i18n/ru.js';
+import type { ConditionSubjectKind } from './condition-query.js';
+import type { ProcessCategory } from './process-type.schemas.js';
+import { checkQuery } from './workflow-document-condition-check.js';
+import type { WorkflowCheckOptions } from './workflow-document-check.js';
+import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
+import {
+  TRANSITION_ONLY_STEP_KINDS,
+  WORKFLOW_STEPS_BY_CATEGORY,
+  isCatalogStep,
+  type RecordSelection,
+  type StepPeople,
+  type StepText,
+  type WorkflowStep,
+  type WorkflowStepKind,
+} from './workflow-steps.schemas.js';
+
+/**
+ * Проверки шагов кнопок (#634) — часть общей проверки `checkWorkflowDocument`
+ * (одна грамматика редактора и сервера): шаг чужой категории или «только для
+ * перехода» у действия, пустой шаг, выборка, которую шаг не умеет менять,
+ * поле, которого у записей нет, кнопка цели, которой нет, источник людей не
+ * из поля «Сотрудник», формула вне грамматики. Настройка, которую движок
+ * принял бы, но не исполнил, — ошибка публикации (unified-model §7).
+ */
+
+type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId'>;
+
+/** Факты шагов, которые собирает сервер (без них проверки пропускаются). */
+export interface WorkflowStepFacts {
+  /** Живые кнопки-переходы опубликованных маршрутов: typeId → id кнопок. */
+  transitionsByType?: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+/** Выборки, которые дают задачи: участники, связи и «для каждой записи»
+ *  работают только с ними (папка и проект — не задачи). */
+const TASK_SUBJECTS: readonly ConditionSubjectKind[] = [
+  'self',
+  'parent_task',
+  'subtasks',
+  'relations',
+  'folder_tasks',
+  'project_tasks',
+  'folder_type_tasks',
+  'ref_field',
+];
+
+/** Что умеет менять шаг (вид шага → допустимые субъекты выборки). Перевод
+ *  проекта по его кнопке подключает #856. */
+const SUBJECTS_BY_STEP: Partial<Record<WorkflowStepKind, readonly ConditionSubjectKind[]>> = {
+  set_participants: TASK_SUBJECTS,
+  link_records: TASK_SUBJECTS.filter((kind) => kind !== 'self'),
+  transition: TASK_SUBJECTS,
+  for_each: TASK_SUBJECTS.filter((kind) => kind !== 'self'),
+};
+
+const USER_FIELD_TYPES = new Set(['user', 'users']);
+
+function hostOf(category: ProcessCategory): FormulaHostKind {
+  return category === 'letter' ? 'letter' : 'task';
+}
+
+/** «Шаг 2» / «Шаг 2.1» — деталь проблемы: какой именно шаг списка. */
+function stepLabel(path: string): string {
+  return `${ui.automation.steps.stepNumber} ${path}`;
+}
+
+export function checkStepProblems(
+  doc: WorkflowDraftDocument,
+  opts: WorkflowCheckOptions,
+): WorkflowProblem[] {
+  if (!opts.category) return [];
+  const category = opts.category;
+  const problems: WorkflowProblem[] = [];
+  const definitionsById = new Map(
+    (opts.definitions ?? []).map((definition) => [definition.id, definition]),
+  );
+  const owners = [
+    ...doc.transitions.map((t) => ({
+      steps: t.rules.steps,
+      ref: { transitionId: t.id },
+      action: false,
+    })),
+    ...(doc.actions ?? []).map((a) => ({
+      steps: a.rules.steps,
+      ref: { actionId: a.id },
+      action: true,
+    })),
+  ];
+  for (const owner of owners) {
+    const ctx: StepCheckContext = {
+      category,
+      opts,
+      definitionsById,
+      problems,
+      ref: owner.ref,
+    };
+    owner.steps.forEach((step, index) => {
+      checkStep(step, String(index + 1), hostOf(category), owner.action, ctx);
+    });
+  }
+  return problems;
+}
+
+interface StepCheckContext {
+  category: ProcessCategory;
+  opts: WorkflowCheckOptions;
+  definitionsById: Map<string, Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>>;
+  problems: WorkflowProblem[];
+  ref: OwnerRef;
+}
+
+function push(ctx: StepCheckContext, code: WorkflowProblem['code'], path: string): void {
+  ctx.problems.push({ code, severity: 'error', ...ctx.ref, detail: stepLabel(path) });
+}
+
+function checkStep(
+  step: WorkflowStep,
+  path: string,
+  host: FormulaHostKind,
+  inAction: boolean,
+  ctx: StepCheckContext,
+): void {
+  const allowed: readonly string[] = WORKFLOW_STEPS_BY_CATEGORY[ctx.category];
+  // Словарь категории у переходов проверяет checkCategoryDictionary; у
+  // действия — здесь (действие появилось позже словаря).
+  if (inAction && !allowed.includes(step.kind)) push(ctx, 'step_not_in_category', path);
+  if (inAction && (TRANSITION_ONLY_STEP_KINDS as readonly string[]).includes(step.kind)) {
+    push(ctx, 'step_not_for_action', path);
+  }
+  if (!isCatalogStep(step)) return;
+
+  if (step.condition?.kind === 'records') {
+    checkQuery(step.condition.query, ctx.ref, ctx.opts, ctx.definitionsById, ctx.problems);
+  } else if (step.condition?.kind === 'formula') {
+    checkFormula(step.condition.formula, host, path, ctx);
+  }
+
+  switch (step.kind) {
+    case 'set_fields':
+      checkSelection(step.kind, step.target, path, ctx);
+      if (step.writes.length === 0) push(ctx, 'step_empty', path);
+      checkWrites(step.writes, host, path, ctx);
+      return;
+    case 'set_participants':
+      checkSelection(step.kind, step.target, path, ctx);
+      if (step.assignee === null && step.coexecutors === null && step.observers === null) {
+        push(ctx, 'step_empty', path);
+      }
+      for (const people of [step.assignee, step.coexecutors, step.observers]) {
+        if (people) checkPeople(people, path, ctx);
+      }
+      return;
+    case 'link_records':
+      checkSelection(step.kind, step.target, path, ctx);
+      return;
+    case 'transition': {
+      checkSelection(step.kind, step.target, path, ctx);
+      const known = ctx.opts.stepTransitionFacts;
+      if (step.to.kind === 'button' && (!step.to.typeId || !step.to.transitionId)) {
+        push(ctx, 'step_empty', path);
+      } else if (step.to.kind === 'button' && known) {
+        if (!known.get(step.to.typeId)?.has(step.to.transitionId)) {
+          push(ctx, 'step_transition_unknown', path);
+        }
+      }
+      checkWrites(step.writes, host, path, ctx);
+      return;
+    }
+    case 'for_each':
+      checkSelection(step.kind, step.target, path, ctx);
+      if (step.steps.length === 0) push(ctx, 'step_empty', path);
+      // Хозяин вложенного шага — запись выборки (задача).
+      step.steps.forEach((nested, index) => {
+        checkStep(nested, `${path}.${index + 1}`, 'task', inAction, ctx);
+      });
+      return;
+    case 'notify':
+      if (step.recipients.length === 0) push(ctx, 'step_empty', path);
+      for (const people of step.recipients) checkPeople(people, path, ctx);
+      checkText(step.text, host, path, ctx);
+      return;
+    case 'post_message':
+      checkText(step.text, host, path, ctx);
+      return;
+  }
+}
+
+function checkSelection(
+  kind: WorkflowStepKind,
+  selection: RecordSelection,
+  path: string,
+  ctx: StepCheckContext,
+): void {
+  const subjects = SUBJECTS_BY_STEP[kind];
+  if (subjects && !subjects.includes(selection.subject.kind)) {
+    push(ctx, 'step_target_unsupported', path);
+  }
+  // Выборка шага — та же грамматика, что у проверок (#635): субъект
+  // категории, живые типы/статусы/виды папок, совместимость операторов.
+  checkQuery(
+    { ...selection, quantifier: 'all' },
+    ctx.ref,
+    ctx.opts,
+    ctx.definitionsById,
+    ctx.problems,
+  );
+}
+
+function checkWrites(
+  writes: readonly { field: string; value: { kind: string; formula?: unknown } }[],
+  host: FormulaHostKind,
+  path: string,
+  ctx: StepCheckContext,
+): void {
+  for (const write of writes) {
+    const id = customFieldIdOfKey(write.field);
+    if (id === null) {
+      // Системные поля (срок, приоритет) есть только у задачи.
+      if (ctx.category !== 'task') push(ctx, 'step_field_unsupported', path);
+    } else if (ctx.opts.customFields && !ctx.opts.customFields.active.has(id)) {
+      push(ctx, 'custom_field_unknown', path);
+    }
+    if (write.value.kind === 'formula') checkFormula(write.value.formula, host, path, ctx);
+  }
+}
+
+function checkPeople(people: StepPeople, path: string, ctx: StepCheckContext): void {
+  if (people.kind === 'users' && people.userIds.length === 0) push(ctx, 'step_empty', path);
+  if (people.kind !== 'field') return;
+  const id = customFieldIdOfKey(people.field);
+  const definition = id !== null ? ctx.definitionsById.get(id) : undefined;
+  if (definition && !USER_FIELD_TYPES.has(definition.type)) {
+    push(ctx, 'step_people_field_not_user', path);
+  }
+}
+
+function checkText(text: StepText, host: FormulaHostKind, path: string, ctx: StepCheckContext) {
+  if (text.kind === 'text') {
+    if (text.text.trim().length === 0) push(ctx, 'step_empty', path);
+    return;
+  }
+  checkFormula(text.formula, host, path, ctx);
+}
+
+function checkFormula(ast: unknown, host: FormulaHostKind, path: string, ctx: StepCheckContext) {
+  if ((ast as object | null) === null) {
+    push(ctx, 'condition_formula_missing', path);
+    return;
+  }
+  const issue = checkFormulaShape(ast, host)[0];
+  if (!issue) return;
+  ctx.problems.push({
+    code: 'formula_invalid',
+    severity: 'error',
+    ...ctx.ref,
+    detail: `${stepLabel(path)}: ${ui.formulas.shapeIssues[issue.code]}`,
+  });
+}

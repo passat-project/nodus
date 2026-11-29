@@ -105,7 +105,7 @@ export async function assignNumber(
   subject: { typeId: string },
   t: TransitionDef,
 ): Promise<WorkflowStageChangeMeta['numbering']> {
-  if (!t.rules.postFunctions.some((pf) => pf.kind === 'assign_number' && !pf.fieldId)) {
+  if (!t.rules.steps.some((pf) => pf.kind === 'assign_number' && !pf.fieldId)) {
     return undefined;
   }
   return numbers.nextForType(tx, subject.typeId);
@@ -145,7 +145,7 @@ export async function planTransitionNumbers(
   opts: { confirmEmptyNumberParts?: boolean },
   actor: WorkflowActor,
 ): Promise<NumberPlan> {
-  const fieldIds = picked.rules.postFunctions
+  const fieldIds = picked.rules.steps
     .filter(
       (pf): pf is { kind: 'assign_number'; fieldId: string } =>
         pf.kind === 'assign_number' && pf.fieldId !== undefined,

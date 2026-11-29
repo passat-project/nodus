@@ -202,7 +202,7 @@ export class ProcessTypesRepository {
     }
     for (const transition of source.transitions) {
       const rules = parseRules(transition.rules);
-      const postFunctions = rules.postFunctions.map((pf) =>
+      const steps = rules.steps.map((pf) =>
         pf.kind === 'route_if' ? { ...pf, toStageId: idMap.get(pf.toStageId) ?? pf.toStageId } : pf,
       );
       await tx.workflowTransition.create({
@@ -215,7 +215,7 @@ export class ProcessTypesRepository {
           display: transition.display,
           intent: transition.intent,
           sortOrder: transition.sortOrder,
-          rules: { ...rules, postFunctions } as Prisma.InputJsonValue,
+          rules: { ...rules, steps } as Prisma.InputJsonValue,
           // Окно при нажатии — часть документа маршрута (#380): копия типа
           // несёт его вместе с правилами; коллективная кнопка (#434) — тоже,
           // иначе копия молча теряет сбор отметок.
@@ -238,7 +238,6 @@ export class ProcessTypesRepository {
           sortOrder: action.sortOrder,
           rules: action.rules as Prisma.InputJsonValue,
           form: action.form as Prisma.InputJsonValue,
-          steps: (action.steps ?? []) as Prisma.InputJsonValue,
         },
       });
     }

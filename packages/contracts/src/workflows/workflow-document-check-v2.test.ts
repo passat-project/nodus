@@ -32,7 +32,7 @@ const mkStage = (
 const roles = (...list: WorkflowActorRole[]): WorkflowTransitionRules => ({
   conditions: [{ kind: 'role_in', roles: [...list] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 });
 
 const mkTransition = (
@@ -72,7 +72,7 @@ function baseDocument(): WorkflowDraftDocument {
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [{ kind: 'no_open_subtasks' }],
-          postFunctions: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 's5' }],
+          steps: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 's5' }],
         },
       }),
       mkTransition('t-pause', 'Приостановить', 's2', 's3'),
@@ -110,7 +110,7 @@ describe('checkWorkflowDocument: правила v2 (#430)', () => {
         rules: {
           conditions: [{ kind: 'permission', permission: Permission.WORKFLOW_MANAGE }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
       }),
     );
@@ -135,7 +135,7 @@ describe('checkWorkflowDocument: правила v2 (#430)', () => {
         rules: {
           conditions: [{ kind: 'permission', permission: Permission.WORKFLOW_MANAGE }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
       }),
     );
@@ -187,7 +187,7 @@ describe('checkWorkflowDocument: правила v2 (#430)', () => {
 
   it('approver_rule_unresolvable — служебная основная кнопка не утверждает', () => {
     const doc = baseDocument();
-    doc.transitions.find((t) => t.id === 't-complete')!.rules.postFunctions = [
+    doc.transitions.find((t) => t.id === 't-complete')!.rules.steps = [
       { kind: 'route_if', when: 'approver_is_actor', toStageId: 's5' },
     ];
     doc.transitions.find((t) => t.id === 't-accept')!.intent = 'service';
@@ -198,7 +198,7 @@ describe('checkWorkflowDocument: правила v2 (#430)', () => {
 
   it('approver_rule_unresolvable — обязательное окно основной кнопки', () => {
     const doc = baseDocument();
-    doc.transitions.find((t) => t.id === 't-complete')!.rules.postFunctions = [
+    doc.transitions.find((t) => t.id === 't-complete')!.rules.steps = [
       { kind: 'route_if', when: 'approver_is_actor', toStageId: 's5' },
     ];
     doc.transitions.find((t) => t.id === 't-accept')!.form = {
@@ -214,9 +214,7 @@ describe('checkWorkflowDocument: правила v2 (#430)', () => {
     const doc = baseDocument();
     const complete = doc.transitions.find((t) => t.id === 't-complete')!;
     complete.toStageId = 's3';
-    complete.rules.postFunctions = [
-      { kind: 'route_if', when: 'approver_is_actor', toStageId: 's5' },
-    ];
+    complete.rules.steps = [{ kind: 'route_if', when: 'approver_is_actor', toStageId: 's5' }];
     expect(checkWorkflowDocument(doc)).toContainEqual(
       expect.objectContaining({ code: 'approver_rule_unresolvable', transitionId: 't-complete' }),
     );
@@ -224,13 +222,13 @@ describe('checkWorkflowDocument: правила v2 (#430)', () => {
 
   it('approver_rule_unresolvable — основная кнопка только с правом', () => {
     const doc = baseDocument();
-    doc.transitions.find((t) => t.id === 't-complete')!.rules.postFunctions = [
+    doc.transitions.find((t) => t.id === 't-complete')!.rules.steps = [
       { kind: 'route_if', when: 'approver_is_actor', toStageId: 's5' },
     ];
     doc.transitions.find((t) => t.id === 't-accept')!.rules = {
       conditions: [{ kind: 'permission', permission: Permission.WORKFLOW_MANAGE }],
       validators: [],
-      postFunctions: [],
+      steps: [],
     };
     expect(checkWorkflowDocument(doc)).toContainEqual(
       expect.objectContaining({ code: 'approver_rule_unresolvable', transitionId: 't-complete' }),

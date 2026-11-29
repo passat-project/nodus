@@ -10,6 +10,7 @@ import { checkExtraRules } from './workflow-document-extra-checks.js';
 import { checkPressRules } from './workflow-document-press-check.js';
 import { checkConditionRules } from './workflow-document-condition-check.js';
 import { checkFormulaSlots } from './workflow-document-formula-check.js';
+import { checkStepProblems, type WorkflowStepFacts } from './workflow-document-steps-check.js';
 import { windowFieldKeys } from './transition-form.schemas.js';
 import { checkWindowLayoutAndLocks } from './workflow-document-window-check.js';
 import type {
@@ -77,6 +78,9 @@ export interface WorkflowCheckOptions {
   conditionStageFacts?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Живые виды папок (#635): folderTypeId на удалённый/архивный вид — ошибка. */
   conditionNodeKindFacts?: ReadonlySet<string>;
+  /** Шаги (#634): живые кнопки опубликованных маршрутов по типу — цель шага
+   *  «Перевести по кнопке». */
+  stepTransitionFacts?: WorkflowStepFacts['transitionsByType'];
 }
 
 function error(
@@ -188,7 +192,7 @@ export function checkWorkflowDocument(
   }
 
   for (const t of transitions) {
-    for (const pf of t.rules.postFunctions) {
+    for (const pf of t.rules.steps) {
       if (pf.kind !== 'route_if') continue;
       const targetExists = byId.has(pf.toStageId);
       const sameAsDirect = pf.toStageId === t.toStageId;
@@ -234,6 +238,10 @@ export function checkWorkflowDocument(
   // --- Формулы слотов окна и формы создания (#632, Р12) --------------------
 
   if (opts.category) problems.push(...checkFormulaSlots(doc, opts.category));
+
+  // --- Шаги кнопок (#634) --------------------------------------------------
+
+  problems.push(...checkStepProblems(doc, opts));
 
   // --- Конструктор окна: оформление и замки (#496, Р8) --------------------
 

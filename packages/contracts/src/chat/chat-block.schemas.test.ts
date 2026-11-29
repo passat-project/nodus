@@ -92,6 +92,24 @@ describe('вид сообщения и блок перехода (#380)', () => 
     expect(() => chatMessageBlockSchema.parse({ ...pressBlock, state: 'waiting' })).toThrow();
   });
 
+  it('сообщение шага «Написать в чат» (#634): текст, кнопка и запись-источник', () => {
+    const stepBlock = {
+      kind: 'step_message',
+      text: 'Комплект собран — проверьте состав',
+      buttonName: 'Выдано в печать',
+      sourceKind: 'task' as const,
+      sourceId: crypto.randomUUID(),
+    };
+    expect(chatMessageKindSchema.parse('step_message')).toBe('step_message');
+    expect(chatMessageBlockSchema.parse(stepBlock)).toEqual(stepBlock);
+    expect(() => chatMessageBlockSchema.parse({ ...stepBlock, text: '' })).toThrow();
+    expect(() =>
+      chatMessageBlockSchema.parse({ ...stepBlock, buttonName: 'я'.repeat(61) }),
+    ).toThrow();
+    expect(() => chatMessageBlockSchema.parse({ ...stepBlock, sourceKind: 'project' })).toThrow();
+    expect(() => chatMessageBlockSchema.parse({ ...stepBlock, sourceId: undefined })).toThrow();
+  });
+
   it('ids lookup: 1..50 уникальных, разбор строки', () => {
     const ids = [crypto.randomUUID(), crypto.randomUUID()];
     expect(lookupMessagesQuerySchema.parse({ ids: ids.join(',') }).ids).toEqual(ids);

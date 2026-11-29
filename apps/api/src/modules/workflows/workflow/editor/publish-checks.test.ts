@@ -50,9 +50,8 @@ const loaded = (): LoadedWorkflow => ({
       stageId: S1,
       display: 'button',
       sortOrder: 0,
-      rules: { conditions: [], validators: [], postFunctions: [] },
+      rules: { conditions: [], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
-      steps: [],
     },
   ],
 });
@@ -97,10 +96,9 @@ const action = (partial: Record<string, unknown> = {}) => ({
   rules: {
     conditions: [{ kind: 'role_in', roles: ['assignee'] }],
     validators: [],
-    postFunctions: [],
+    steps: [],
   },
   form: { enabled: true, sections: [] },
-  steps: [],
   ...partial,
 });
 

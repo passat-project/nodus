@@ -43,7 +43,7 @@ const rules = (fields: string[]) =>
   workflowTransitionRulesSchema.parse({
     conditions: [],
     validators: [{ kind: 'fields_required', fields }],
-    postFunctions: [],
+    steps: [],
   });
 
 describe('гейт «Заполнены поля» с атрибутами (#431)', () => {

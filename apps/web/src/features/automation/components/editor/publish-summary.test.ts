@@ -25,7 +25,7 @@ const transition = (overrides: Partial<WorkflowDraftDocument['transitions'][numb
   display: 'primary' as const,
   intent: 'action' as const,
   sortOrder: 0,
-  rules: { conditions: [], validators: [], postFunctions: [] },
+  rules: { conditions: [], validators: [], steps: [] },
   form: { enabled: false, sections: [] },
   ...overrides,
 });

@@ -83,7 +83,7 @@ describe('ProcessTypesRepository.copyTypeBindings (#432, #631)', () => {
           display: 'primary',
           intent: 'action',
           sortOrder: 0,
-          rules: { conditions: [], validators: [], postFunctions: [] },
+          rules: { conditions: [], validators: [], steps: [] },
           form: { enabled: false, sections: [] },
           press,
         },
@@ -135,9 +135,8 @@ describe('ProcessTypesRepository.copyWorkflow — действия (#633)', () =
             stageId: 's1',
             display: 'button',
             sortOrder: 0,
-            rules: { conditions: [], validators: [], postFunctions: [] },
+            rules: { conditions: [], validators: [], steps: [{ kind: 'assign_number' }] },
             form: { enabled: false, sections: [] },
-            steps: [{ kind: 'assign_number' }],
           },
         ],
       } as never,
@@ -150,7 +149,7 @@ describe('ProcessTypesRepository.copyWorkflow — действия (#633)', () =
         name: 'Запросить уточнение',
         stageId: 'stage-copy',
         display: 'button',
-        steps: [{ kind: 'assign_number' }],
+        rules: { conditions: [], validators: [], steps: [{ kind: 'assign_number' }] },
       }),
     });
   });

@@ -14,7 +14,7 @@ export function mockIssuers(fieldId: string): NumberIssuer[] {
   const out: NumberIssuer[] = [];
   for (const detail of Object.values(demoWorkflowDetails)) {
     for (const transition of detail.document.transitions) {
-      const issues = transition.rules.postFunctions.some(
+      const issues = transition.rules.steps.some(
         (pf) => pf.kind === 'assign_number' && pf.fieldId === fieldId,
       );
       if (!issues) continue;

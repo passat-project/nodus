@@ -38,6 +38,7 @@ import {
   TaskStageNotifyHandler,
   TaskUpdatedNotifyHandler,
 } from './events/task-events.handler.js';
+import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { NotificationsService } from './notifications.service.js';
@@ -95,6 +96,9 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
     TaskPressRequestedNotifyHandler,
     TaskPressReturnedNotifyHandler,
     TaskPressBlockedNotifyHandler,
+    // Шаг «Уведомить» кнопки или правила (#634): workflow.step_notice →
+    // журнал уведомлений по записи (kind='step_notice').
+    WorkflowStepNoticeHandler,
     // Снят с задачи — её уведомления уходят (#311; состав — read-порт задач).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,

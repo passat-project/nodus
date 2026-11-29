@@ -42,7 +42,7 @@ const transition = {
   rules: {
     conditions: [],
     validators: [],
-    postFunctions: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: 's2' }],
+    steps: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: 's2' }],
   },
   form: { enabled: false, sections: [] },
 } as unknown as WorkflowDraftTransition;

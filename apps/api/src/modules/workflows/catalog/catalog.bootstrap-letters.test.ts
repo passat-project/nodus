@@ -47,7 +47,7 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
       form: { enabled: true, sections: [{ kind: 'registration' }] },
       rules: {
         conditions: [{ kind: 'permission', permission: 'correspondence.register' }],
-        postFunctions: [{ kind: 'assign_number' }],
+        steps: [{ kind: 'assign_number' }],
       },
     });
   });

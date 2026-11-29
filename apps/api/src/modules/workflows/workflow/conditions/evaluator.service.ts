@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type {
   ConditionSubject,
+  RecordSelection,
   TransitionBlockReason,
   WorkflowCondition,
   WorkflowValidator,
@@ -26,7 +27,12 @@ import {
 import { ProcessTypesRepository } from '../../types/process-types.repository.js';
 import { WorkflowRepository } from '../workflow.repository.js';
 import type { ConditionStageIndex, ConditionStageInfo } from './condition-logic.js';
-import { evaluateSelection, overflowReason, recordsReason } from './condition-logic.js';
+import {
+  evaluateSelection,
+  overflowReason,
+  predicatePasses,
+  recordsReason,
+} from './condition-logic.js';
 
 /** Условия/проверки общей выборки и формулы (#635). */
 export type ConditionRule =
@@ -43,6 +49,13 @@ export interface ConditionRuntime {
   conditionPasses(rule: ConditionRule): Promise<boolean>;
   /** Проверка-валидатор (#635): причина блокировки или null (пройдена). */
   validatorReason(rule: ConditionRule): Promise<TransitionBlockReason | null>;
+  /** Записи выборки шага (#634): субъект + условия (И), без квантора.
+   *  `overflowed` — выборка больше потолка #635, состав не полон. */
+  matching(selection: RecordSelection): Promise<ConditionSelection>;
+  /** Запись в итоговом статусе (закрыта) — шаги перевода её пропускают. */
+  isClosed(record: ConditionRecordData): Promise<boolean>;
+  /** Видимые актору записи — имена в причинах отказа шага. */
+  visibleOf(records: readonly ConditionRecordData[]): Promise<ReadonlySet<string>>;
 }
 
 type ConditionGate = Extract<WorkflowValidator, { kind: 'records' | 'formula' }>;
@@ -180,6 +193,28 @@ export class ConditionEvaluator {
         reasonCache.set(key, reason);
         return reason;
       },
+      async matching(selection: RecordSelection): Promise<ConditionSelection> {
+        const { records, overflowed } = await selectionOf(selection.subject);
+        await ensureStages(typeIdsOf(records));
+        return {
+          records: records.filter((record) =>
+            selection.where.every((predicate) =>
+              predicatePasses(record, predicate, stageIndex, defs),
+            ),
+          ),
+          overflowed,
+        };
+      },
+      async isClosed(record: ConditionRecordData): Promise<boolean> {
+        await ensureStages(typeIdsOf([record]));
+        return predicatePasses(
+          record,
+          { kind: 'system_state', state: 'closed' },
+          stageIndex,
+          defs,
+        );
+      },
+      visibleOf,
     };
   }
 }

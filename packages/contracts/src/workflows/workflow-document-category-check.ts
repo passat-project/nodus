@@ -2,11 +2,11 @@ import type { ProcessCategory } from './process-type.schemas.js';
 import { TRANSITION_FORM_SECTION_ORDER } from './transition-form.schemas.js';
 import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
 import {
-  WORKFLOW_POST_FUNCTIONS_BY_CATEGORY,
+  WORKFLOW_STEPS_BY_CATEGORY,
   WORKFLOW_ROLES_BY_CATEGORY,
   WORKFLOW_VALIDATORS_BY_CATEGORY,
   type WorkflowActorRole,
-  type WorkflowPostFunction,
+  type WorkflowStep,
   type WorkflowValidator,
 } from './workflow.schemas.js';
 
@@ -52,8 +52,7 @@ export function checkCategoryDictionary(
   const sections: readonly SectionKind[] = WORKFLOW_SECTIONS_BY_CATEGORY[category];
   const validators: readonly WorkflowValidator['kind'][] =
     WORKFLOW_VALIDATORS_BY_CATEGORY[category];
-  const postFunctions: readonly WorkflowPostFunction['kind'][] =
-    WORKFLOW_POST_FUNCTIONS_BY_CATEGORY[category];
+  const steps: readonly WorkflowStep['kind'][] = WORKFLOW_STEPS_BY_CATEGORY[category];
   const problems: WorkflowProblem[] = [];
 
   for (const t of doc.transitions) {
@@ -76,18 +75,18 @@ export function checkCategoryDictionary(
     if (t.rules.validators.some((v) => !validators.includes(v.kind))) {
       problems.push({ code: 'gate_not_in_category', severity: 'error', ...refs });
     }
-    if (t.rules.postFunctions.some((pf) => !postFunctions.includes(pf.kind))) {
-      problems.push({ code: 'post_function_not_in_category', severity: 'error', ...refs });
+    if (t.rules.steps.some((pf) => !steps.includes(pf.kind))) {
+      problems.push({ code: 'step_not_in_category', severity: 'error', ...refs });
     }
 
-    const assignsNumber = t.rules.postFunctions.some((pf) => pf.kind === 'assign_number');
+    const assignsNumber = t.rules.steps.some((pf) => pf.kind === 'assign_number');
     // Письмо: серия из конфига типа (#55). Задача: номер в counter-поле —
     // конфиг типа не при чём (numbering_not_configured не проверяется).
     if (category === 'letter' && assignsNumber && numberingConfigured === false) {
       problems.push({ code: 'numbering_not_configured', severity: 'error', ...refs });
     }
     if (category === 'task' && customFieldIds !== undefined) {
-      for (const pf of t.rules.postFunctions) {
+      for (const pf of t.rules.steps) {
         if (pf.kind !== 'assign_number') continue;
         if (!pf.fieldId || !customFieldIds.includes(pf.fieldId)) {
           // Нет поля-цели (не выбрано) или поле не у типа.

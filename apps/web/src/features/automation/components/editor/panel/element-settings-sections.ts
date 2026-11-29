@@ -1,8 +1,9 @@
 import type { ProcessCategory, WorkflowDraftTransition } from '@nodus/contracts';
 import { WORKFLOW_VALIDATORS_BY_CATEGORY, ui } from '@nodus/contracts';
 import type { LucideIcon } from 'lucide-react';
-import { AppWindow, Eye, ListFilter, ShieldCheck, UserCheck, Users, Wand } from 'lucide-react';
+import { AppWindow, Eye, ListFilter, ShieldCheck, UserCheck, Users, Workflow } from 'lucide-react';
 
+import { plural } from '../../../../../shared/lib/format.js';
 import { deciderSourcesOf } from '../../../model/transition-rules.js';
 
 /**
@@ -12,7 +13,7 @@ import { deciderSourcesOf } from '../../../model/transition-rules.js';
  * просмотр видимости, особых правил и окна), порядок — как в панели.
  */
 export type SettingsSection =
-  'roles' | 'deciders' | 'press' | 'conditions' | 'checks' | 'rules' | 'window';
+  'roles' | 'deciders' | 'press' | 'conditions' | 'checks' | 'steps' | 'window';
 
 export type SettingsOwner = 'transition' | 'action';
 
@@ -22,11 +23,11 @@ const TASK_TRANSITION: readonly SettingsSection[] = [
   'press',
   'conditions',
   'checks',
-  'rules',
+  'steps',
   'window',
 ];
-const LETTER_TRANSITION: readonly SettingsSection[] = ['roles', 'rules', 'window'];
-const ACTION: readonly SettingsSection[] = ['roles', 'conditions', 'checks', 'window'];
+const LETTER_TRANSITION: readonly SettingsSection[] = ['roles', 'steps', 'window'];
+const ACTION: readonly SettingsSection[] = ['roles', 'conditions', 'checks', 'steps', 'window'];
 
 export function sectionsOf(owner: SettingsOwner, category: ProcessCategory) {
   if (owner === 'action') return ACTION;
@@ -39,7 +40,7 @@ export const SECTION_ICON: Record<SettingsSection, LucideIcon> = {
   press: Users,
   conditions: ListFilter,
   checks: ShieldCheck,
-  rules: Wand,
+  steps: Workflow,
   window: AppWindow,
 };
 
@@ -56,8 +57,8 @@ export function sectionLabel(section: SettingsSection, owner: SettingsOwner): st
       return ui.automation.settings.showConditions;
     case 'checks':
       return ui.automation.settings.checks;
-    case 'rules':
-      return p.sectionRules;
+    case 'steps':
+      return ui.automation.steps.section;
     case 'window':
       return owner === 'action' ? p.actionWindow : p.sectionWindow;
   }
@@ -94,6 +95,16 @@ export function sectionBadge(
         ? checkLabels(rules, category).length
         : section === 'deciders'
           ? deciderSourcesOf(rules).length
-          : 0;
+          : section === 'steps'
+            ? rules.steps.length
+            : 0;
   return count > 0 ? count : undefined;
+}
+
+/** Сводка строки «Шаги» правой панели (#634): сколько шагов у кнопки. */
+export function stepsSummary(rules: Rules): string {
+  const count = rules.steps.length;
+  return count === 0
+    ? ui.automation.steps.summaryEmpty
+    : `${count} ${plural(count, ui.automation.steps.summary)}`;
 }

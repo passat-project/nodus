@@ -20,7 +20,7 @@ const deciderRules = {
     },
   ],
   validators: [],
-  postFunctions: [],
+  steps: [],
 };
 
 describe('WorkflowRulesReaderProvider (#433)', () => {

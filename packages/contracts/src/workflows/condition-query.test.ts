@@ -110,7 +110,7 @@ describe('интеграция выборки в правила перехода
           },
         },
       ],
-      postFunctions: [],
+      steps: [],
     });
     expect(rules.conditions[0]!.kind).toBe('records');
     // Обход подставляется умолчанием: руководство проекта + право.

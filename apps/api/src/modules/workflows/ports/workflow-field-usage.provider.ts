@@ -136,7 +136,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
         AND w.kind IN ('task', 'letter')
         AND EXISTS (
           SELECT 1
-          FROM jsonb_array_elements(COALESCE(t.rules->'postFunctions', '[]'::jsonb)) pf
+          FROM jsonb_array_elements(COALESCE(t.rules->'steps', '[]'::jsonb)) pf
           WHERE pf->>'kind' = 'assign_number'
             AND pf->>'fieldId' = ${fieldId}
         )

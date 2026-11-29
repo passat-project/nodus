@@ -49,7 +49,7 @@ export function AssignNumberRule({
   return (
     <>
       <SwitchRow
-        title={ui.automation.postFunctions.assign_number}
+        title={ui.automation.steps.assign_number}
         hint={
           counterFields.length === 0
             ? ui.automation.panel.assignNumberNoFields

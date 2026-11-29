@@ -1,0 +1,162 @@
+import { WORKFLOW_EVENTS, type DomainEvent } from '@nodus/contracts';
+import { describe, expect, it, vi } from 'vitest';
+
+import { WorkflowStepMessageService } from './workflow-step-message.service.js';
+
+const TASK = '00000000-0000-4000-8000-000000000201';
+const PROJECT = '00000000-0000-4000-8000-000000000202';
+const AUTHOR = '00000000-0000-4000-8000-000000000203';
+const CONVERSATION = '00000000-0000-4000-8000-000000000204';
+const BUTTON = '00000000-0000-4000-8000-000000000205';
+
+const payload = {
+  to: 'record_chat' as const,
+  recordKind: 'task' as const,
+  recordId: TASK,
+  authorId: AUTHOR,
+  text: 'Комплект собран — проверьте состав',
+  via: {
+    kind: 'step' as const,
+    buttonKind: 'transition' as const,
+    buttonId: BUTTON,
+    buttonName: 'Выдано в печать',
+    sourceKind: 'task' as const,
+    sourceId: TASK,
+    actorId: AUTHOR,
+    cascade: false,
+  },
+};
+
+function event(overrides: Record<string, unknown> = {}): DomainEvent<Record<string, unknown>> {
+  return {
+    id: '00000000-0000-4000-8000-000000000209',
+    type: WORKFLOW_EVENTS.STEP_MESSAGE,
+    actorId: AUTHOR,
+    payload: { ...payload, ...overrides },
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function setup(options: { member?: boolean; projectId?: string | null } = {}) {
+  const writes = {
+    allocateSeqs: vi.fn(async () => 9n),
+    insertMessage: vi.fn(async () => ({
+      id: 'msg-1',
+      conversationId: CONVERSATION,
+      seq: 9n,
+      text: payload.text,
+    })),
+    touchLastMessageAt: vi.fn(async () => void 0),
+  };
+  const eventBus = { emit: vi.fn(async () => void 0) };
+  const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
+  const conversations = {
+    listMembers: vi.fn(async () => (options.member === false ? [] : [{ userId: AUTHOR }])),
+  };
+  const taskChat = { sync: vi.fn(async () => CONVERSATION) };
+  const letterChat = { sync: vi.fn(async () => CONVERSATION) };
+  const projectChat = { sync: vi.fn(async () => CONVERSATION) };
+  const tasks = {
+    projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
+  };
+  const service = new WorkflowStepMessageService(
+    { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
+    taskChat as never,
+    letterChat as never,
+    projectChat as never,
+    writes as never,
+    { toFreshDto: vi.fn(async () => ({ id: 'msg-1' })) } as never,
+    conversations as never,
+    { revealHidden: vi.fn(async () => void 0) } as never,
+    { applyMessageSent: vi.fn(async () => void 0) } as never,
+    eventBus as never,
+    { isEnabled: vi.fn(async () => true) } as never,
+    tasks as never,
+    logger as never,
+  );
+  return { service, writes, eventBus, logger, taskChat, letterChat, projectChat, tasks };
+}
+
+describe('шаг «Написать в чат» (#634)', () => {
+  it('пишет блок step_message в чат задачи с ключом идемпотентности', async () => {
+    const { service, writes, eventBus } = setup();
+    await service.post(event());
+
+    expect(writes.insertMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: CONVERSATION,
+        authorId: AUTHOR,
+        kind: 'step_message',
+        text: payload.text,
+        clientMessageId: 'workflow-step:00000000-0000-4000-8000-000000000209',
+        payload: {
+          kind: 'step_message',
+          text: payload.text,
+          buttonName: 'Выдано в печать',
+          sourceKind: 'task',
+          sourceId: TASK,
+        },
+      }),
+      expect.anything(),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'chat.message_sent',
+      expect.objectContaining({ conversationId: CONVERSATION, authorId: AUTHOR }),
+      expect.anything(),
+    );
+  });
+
+  it('повтор доставки события не дублирует сообщение (client_message_id)', async () => {
+    const { service, writes, eventBus } = setup();
+    writes.insertMessage.mockResolvedValueOnce(null as never);
+    await service.post(event());
+    expect(writes.touchLastMessageAt).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('чат письма: record_chat и recordKind=letter идут в беседу письма', async () => {
+    const { service, writes, letterChat, taskChat } = setup();
+    await service.post(event({ recordKind: 'letter' }));
+    expect(letterChat.sync).toHaveBeenCalledWith(TASK, AUTHOR);
+    expect(taskChat.sync).not.toHaveBeenCalled();
+    expect(writes.insertMessage).toHaveBeenCalled();
+  });
+
+  it('канал проекта: задача → проект записи → канал проекта', async () => {
+    const { service, writes, projectChat, tasks } = setup();
+    await service.post(event({ to: 'project_channel' }));
+    expect(tasks.projectIdOf).toHaveBeenCalledWith(TASK);
+    expect(projectChat.sync).toHaveBeenCalledWith(PROJECT, AUTHOR);
+    expect(writes.insertMessage).toHaveBeenCalled();
+  });
+
+  it('канал проекта у записи без проекта — warn, сообщения нет', async () => {
+    const { service, writes, logger } = setup({ projectId: null });
+    await service.post(event({ to: 'project_channel' }));
+    expect(writes.insertMessage).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it('канала проекта письма нет — warn, сообщения нет', async () => {
+    const { service, writes, logger } = setup();
+    await service.post(event({ to: 'project_channel', recordKind: 'letter' }));
+    expect(writes.insertMessage).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it('автор вне беседы — блок не пишется (#741)', async () => {
+    const { service, writes, logger } = setup({ member: false });
+    await service.post(event());
+    expect(writes.allocateSeqs).not.toHaveBeenCalled();
+    expect(writes.insertMessage).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it('битый payload — warn без записи', async () => {
+    const { service, writes, logger } = setup();
+    await service.post(event({ authorId: undefined }));
+    expect(writes.insertMessage).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalled();
+  });
+});

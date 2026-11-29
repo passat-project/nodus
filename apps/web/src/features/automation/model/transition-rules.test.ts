@@ -20,7 +20,7 @@ import {
 const base = {
   conditions: [{ kind: 'role_in' as const, roles: ['assignee' as const] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 };
 
 describe('transition-rules: правки правил кнопки (#378)', () => {

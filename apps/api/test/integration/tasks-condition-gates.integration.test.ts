@@ -149,7 +149,7 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: проверки общей �
             },
             ...(args.extraValidators ?? []),
           ],
-          postFunctions: [],
+          steps: [],
         } as never,
         form: { enabled: false, sections: [] } as never,
       },

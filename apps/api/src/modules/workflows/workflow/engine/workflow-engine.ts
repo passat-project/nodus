@@ -52,6 +52,7 @@ import {
 import * as exec from './transition-execution-helpers.js';
 import { windowOf } from '../transition-form.js';
 import { WorkflowEntityRegistry } from './entity-adapter.registry.js';
+import { StepRunner, type StepOwner } from '../steps/step-runner.service.js';
 import { TransitionRecordsRepository } from './transition-records.repository.js';
 import { WorkflowRepository, type LoadedWorkflow, type StageRow } from '../workflow.repository.js';
 
@@ -76,6 +77,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
     private readonly numbers: NumberSeriesService,
     private readonly conditions: ConditionEvaluator,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
+    private readonly steps: StepRunner,
   ) {}
 
   async available(
@@ -140,6 +142,10 @@ export class WorkflowEngine implements WorkflowEnginePort {
       form?: TransitionFormInput;
       confirmEmptyNumberParts?: boolean;
       pressCompletion?: boolean;
+      /** Перевод шагом кнопки или правилом (#634): от имени системы —
+       *  условия «кто» и сбор отметок не действуют, проверки (гейты)
+       *  действуют; шаги кнопки цели — только с отметкой «запускать». */
+      automation?: { depth: number; runSteps: boolean };
     } = {},
   ): Promise<TransitionExecution> {
     const adapter = this.adapters.get(category);
@@ -170,6 +176,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
       .filter(
         (t) =>
           canShow(t, subject0, conditionGates.conditionsPass) ||
+          opts.automation !== undefined ||
           // Кворум сбора (#434): коллективная кнопка исполняется движком
           // ровно один раз, даже если обычные условия «кто» не про актора.
           (opts.pressCompletion === true && t.press !== null && t.press !== undefined),
@@ -193,7 +200,12 @@ export class WorkflowEngine implements WorkflowEnginePort {
     // раунд сбора: она собирает отметки, а переход выполняет движок при
     // кворуме (pressCompletion). Нет раунда (источники пусты/старая задача) —
     // кнопка работает как обычная.
-    if (picked.press && opts.pressCompletion !== true && subject0.pressRoundExists !== false) {
+    if (
+      picked.press &&
+      opts.pressCompletion !== true &&
+      opts.automation === undefined &&
+      subject0.pressRoundExists !== false
+    ) {
       throw new DomainException(
         ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
         'Collective transition requires press quorum',
@@ -344,6 +356,24 @@ export class WorkflowEngine implements WorkflowEnginePort {
         : applied.fields,
       timeEntryId: applied.timeEntryId,
     });
+    // Шаги кнопки (#634) — после смены статуса и журнала, по порядку, в этой
+    // же транзакции: ошибка шага откатывает нажатие целиком.
+    if (opts.automation === undefined || opts.automation.runSteps) {
+      await this.runSteps(
+        tx,
+        entityId,
+        category,
+        actor,
+        pick.t.rules.steps,
+        {
+          kind: 'button',
+          buttonKind: 'transition',
+          id: pick.t.id,
+          name: pick.t.name,
+        },
+        opts.automation?.depth ?? 0,
+      );
+    }
     return {
       stage: target,
       recordId,
@@ -359,9 +389,8 @@ export class WorkflowEngine implements WorkflowEnginePort {
   }
 
   /**
-   * Нажатие действия (#633): окно и запись в журнал, статус НЕ меняется.
-   * Шаги (каталог ядра) в этой версии ещё не исполняются — действие с шагами
-   * отклоняется явно, чтобы не было «нажал — и ничего» (STOP-условие плана).
+   * Нажатие действия (#633): окно, номера, запись в журнал и шаги (#634) —
+   * статус НЕ меняется.
    */
   async pressAction(
     tx: TransactionClient,
@@ -405,9 +434,6 @@ export class WorkflowEngine implements WorkflowEnginePort {
     );
     if (!action || !canShow(action, subject, conditionGates.conditionsPass)) {
       throw new DomainException(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Action not allowed');
-    }
-    if ((action.steps as unknown[]).length > 0) {
-      throw new DomainException(ErrorCode.WORKFLOW_INVALID, 'Action steps are not supported yet');
     }
     // Окно действия — та же граница, что у перехода: состав ввода сверяется
     // с настройкой окна (иначе обязательные разделы обходились бы пустым
@@ -461,6 +487,20 @@ export class WorkflowEngine implements WorkflowEnginePort {
         transitionName: action.name,
       });
     }
+    // «Присвоить номер» действия (#634): тот же план, что у перехода.
+    const numberPlan = await exec.planTransitionNumbers(
+      tx,
+      this.numberIssue,
+      adapter,
+      entityId,
+      asTransition,
+      {},
+      actor,
+    );
+    const assignedNumbers = numberPlan.ok ? await numberPlan.issue(tx, entityId) : {};
+    if (numberPlan.ok && Object.keys(assignedNumbers).length > 0) {
+      await adapter.applyNumbers?.(tx, entityId, actor.id, assignedNumbers);
+    }
     const recordId = randomUUID();
     await this.records.insert(tx, {
       id: recordId,
@@ -479,6 +519,20 @@ export class WorkflowEngine implements WorkflowEnginePort {
       fields: applied.fields,
       timeEntryId: applied.timeEntryId,
     });
+    await this.runSteps(
+      tx,
+      entityId,
+      category,
+      actor,
+      action.rules.steps,
+      {
+        kind: 'button',
+        buttonKind: 'action',
+        id: action.id,
+        name: action.name,
+      },
+      0,
+    );
     return {
       actionName: action.name,
       stageName: this.stage(workflow, subject.stageId).name,
@@ -489,6 +543,32 @@ export class WorkflowEngine implements WorkflowEnginePort {
         : {}),
       ...(applied.result ? { result: applied.result } : {}),
     };
+  }
+
+  /** Шаги владельца (#634): хозяин — эта запись; перевод записей шагом —
+   *  этот же движок от имени системы (каскад ограничен глубиной). */
+  private async runSteps(
+    tx: TransactionClient,
+    entityId: string,
+    category: ProcessCategory,
+    actor: WorkflowActor,
+    steps: TransitionDef['rules']['steps'],
+    owner: StepOwner,
+    depth: number,
+  ): Promise<void> {
+    if (category !== 'task' && category !== 'letter') return;
+    await this.steps.run(tx, steps, {
+      host: { kind: category, id: entityId },
+      actor,
+      owner,
+      depth,
+      transition: async (innerTx, record, choice, o) => {
+        await this.execute(innerTx, record.id, record.kind, actor, choice, {
+          ...(o.form ? { form: o.form } : {}),
+          automation: { depth: o.depth, runSteps: o.runSteps },
+        });
+      },
+    });
   }
 
   /** Выбор кнопки и сверка окна — `exec.pickTransition` /

@@ -25,7 +25,7 @@ import type {
 /**
  * Движок правил перехода (ADR-0020, редактор #378, «Процессы» — ADR-0024) —
  * чистые функции: условия «кто» (conditions), гейты DoR/DoD (validators),
- * показ кнопки (display) и выбор фактической цели (postFunctions route_if).
+ * показ кнопки (display) и выбор фактической цели (steps route_if).
  * Архивные переходы отфильтровываются репозиторием ДО parseRules — правила
  * мёртвых кнопок не исполняются. Сервис кормит функции субъектом актора и
  * фактами сущности (их собирает адаптер категории) и исполняет результат в
@@ -202,7 +202,7 @@ export function effectiveTargetId(
   stages: readonly StageDef[],
   ctx?: TargetContext,
 ): string {
-  for (const pf of transition.rules.postFunctions) {
+  for (const pf of transition.rules.steps) {
     if (pf.kind === 'route_if') {
       // #430: по актору — пропуск, только если нажавший сам утверждающий
       // обычной цели перехода (статуса утверждения). Старое правило — по
@@ -230,7 +230,7 @@ export function potentialTargetId(
   facts: Pick<WorkflowGateFacts, 'acceptRequired' | 'creatorIsAssignee'>,
   stages: readonly StageDef[],
 ): string {
-  for (const pf of transition.rules.postFunctions) {
+  for (const pf of transition.rules.steps) {
     if (pf.kind === 'route_if') {
       if (pf.when === 'creator_is_assignee' && !facts.creatorIsAssignee) continue;
       const target = stages.find((s) => s.id === pf.toStageId && !s.archivedAt);

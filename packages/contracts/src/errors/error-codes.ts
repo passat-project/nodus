@@ -98,6 +98,9 @@ export const ErrorCode = {
   WORKFLOW_INVALID: 'WORKFLOW_INVALID',
   /** У архивируемых стадий есть задачи, а перенос не задан; details.stages — [{ stageId, count }] (#378). */
   WORKFLOW_MIGRATION_REQUIRED: 'WORKFLOW_MIGRATION_REQUIRED',
+  /** Шаг кнопки не выполнился (#634): нажатие откатано целиком; `details` —
+   *  `StepFailureDetails` (номер и вид шага, причина, видимая запись; 409). */
+  WORKFLOW_STEP_FAILED: 'WORKFLOW_STEP_FAILED',
   /** Системный тип процесса нельзя архивировать (#378, #428); типы и
    *  маршруты писем до #463/#464 — только просмотр: details.reason =
    *  'letter_catalog' (#55, Р4). */

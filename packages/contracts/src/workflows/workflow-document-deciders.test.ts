@@ -63,7 +63,7 @@ function taskDoc(
         rules: {
           conditions: [{ kind: 'decider_in', source: decider }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
         form: EMPTY_FORM,
         ...patch,
@@ -80,7 +80,7 @@ function taskDoc(
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
         form: EMPTY_FORM,
       },
@@ -125,7 +125,7 @@ describe('checkDeciderRules (#433)', () => {
         rules: {
           conditions: [{ kind: 'decider_in', source: { kind: 'employees', userIds: [FIELD] } }],
           validators: [{ kind: 'fields_required', fields: ['description'] }],
-          postFunctions: [],
+          steps: [],
         },
       },
     );
@@ -142,7 +142,7 @@ describe('checkDeciderRules (#433)', () => {
             { kind: 'decider_in', source: { kind: 'employees', userIds: [FIELD] } },
           ],
           validators: [{ kind: 'fields_required', fields: ['description'] }],
-          postFunctions: [],
+          steps: [],
         },
       },
     );

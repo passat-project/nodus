@@ -153,7 +153,7 @@ function checkOwner(
   }
 }
 
-function checkQuery(
+export function checkQuery(
   query: ConditionQuery,
   refs: OwnerRef,
   opts: WorkflowCheckOptions,

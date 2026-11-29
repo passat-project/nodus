@@ -6,6 +6,7 @@ import type {
   WorkflowFormApplied,
 } from '../../../../core/ports/workflow-entity.port.js';
 import { WorkflowEngine } from './workflow-engine.js';
+import type { StepRunner } from '../steps/step-runner.service.js';
 import type { TransitionDef } from '../transition-rules.js';
 import { parseRules } from '../transition-rules.js';
 import { parseForm } from '../transition-form.js';
@@ -99,6 +100,14 @@ export function setup(
   };
   const workflows = { load: vi.fn(async () => workflow) };
   const records = { insert: vi.fn(async () => void order.push('journal')) };
+  // Шаги кнопки (#634): заглушка исполнителя — порядок вызова виден тестам
+  // («шаги после журнала»), пустой список шагов порядок не трогает.
+  const steps = {
+    run: vi.fn(async (_tx: unknown, list: readonly unknown[]) => {
+      if (list.length > 0) order.push('steps');
+      return [];
+    }),
+  };
   const engine = new WorkflowEngine(
     workflows as never,
     { get: () => adapter } as never,
@@ -110,6 +119,7 @@ export function setup(
       runtime: vi.fn(),
     } as never,
     { plan: vi.fn(async () => ({ ok: true, issue: async () => ({}) })) } as never,
+    steps as unknown as StepRunner,
   );
-  return { engine, adapter, records, order, wasApplied: () => applied };
+  return { engine, adapter, records, steps, order, wasApplied: () => applied };
 }

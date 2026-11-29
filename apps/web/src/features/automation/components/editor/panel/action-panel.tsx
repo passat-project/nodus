@@ -22,7 +22,7 @@ import {
   Segmented,
   focusName,
 } from '../../../../../shared/ui/panel/panel-kit.js';
-import type { SettingsSection } from './element-settings-sections.js';
+import { stepsSummary, type SettingsSection } from './element-settings-sections.js';
 import {
   checksSummary,
   rolesSummary,
@@ -32,8 +32,6 @@ import {
 
 const ANY = 'any';
 const DISPLAYS: readonly TransitionDisplay[] = ['primary', 'button', 'menu'];
-/** Подписи шагов (#633): в каталоге пока только пост-функции ядра. */
-const STEP_LABELS: Record<string, string> = { ...ui.automation.postFunctions };
 
 /**
  * Панель действия (#633) — кнопка маршрута без смены статуса. Та же
@@ -64,7 +62,7 @@ export function ActionPanel({
     id === null
       ? ui.automation.panel.actionAtAny
       : (doc.stages.find((s) => s.id === id)?.name ?? '');
-  const needsWindowOrSteps = !action.form.enabled && action.steps.length === 0;
+  const needsWindowOrSteps = !action.form.enabled && action.rules.steps.length === 0;
   // Окно включено, а разделов нет: окно откроется пустым и каждое нажатие
   // штампует запись в журнал — публикация будет отклонена сервером. Подсказка
   // видна в панели, кнопка «Опубликовать» уже заблокирована ошибкой чипа.
@@ -149,6 +147,16 @@ export function ActionPanel({
           onClick={() => onOpenSection('checks')}
         />
         <SectionLink
+          title={ui.automation.steps.section}
+          summary={stepsSummary(action.rules)}
+          onClick={() => onOpenSection('steps')}
+        />
+        {needsWindowOrSteps ? (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {ui.automation.panel.actionNeedsFormOrSteps}
+          </p>
+        ) : null}
+        <SectionLink
           title={ui.automation.panel.actionWindow}
           summary={
             action.form?.enabled && action.form.title?.trim()
@@ -163,28 +171,6 @@ export function ActionPanel({
           </p>
         ) : null}
       </div>
-
-      {/* Шаги: показываем только когда есть что показать (шаги) или когда
-          без них действие не опубликуется — поле без содержимого и без
-          возможности настроить было тупиком. */}
-      {action.steps.length > 0 || needsWindowOrSteps ? (
-        <PanelField
-          label={ui.automation.panel.actionSteps}
-          hint={needsWindowOrSteps ? ui.automation.panel.actionNeedsFormOrSteps : undefined}
-        >
-          {action.steps.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{ui.automation.panel.actionStepsEmpty}</p>
-          ) : (
-            <ul className="flex min-w-0 flex-col gap-1 text-sm">
-              {action.steps.map((step, index) => (
-                <li key={`${step.kind}-${index}`} className="truncate">
-                  {STEP_LABELS[step.kind] ?? step.kind}
-                </li>
-              ))}
-            </ul>
-          )}
-        </PanelField>
-      ) : null}
 
       {!readOnly ? (
         <PanelDanger onClick={() => store().removeAction(action.id)}>

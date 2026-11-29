@@ -21,7 +21,7 @@ const transition = {
   display: 'primary',
   intent: 'action',
   sortOrder: 0,
-  rules: { conditions: [], validators: [], postFunctions: [] },
+  rules: { conditions: [], validators: [], steps: [] },
   form,
   press,
 };

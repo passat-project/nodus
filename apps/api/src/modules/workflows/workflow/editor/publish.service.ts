@@ -63,7 +63,7 @@ import { WorkflowRepository, type LoadedWorkflow } from '../workflow.repository.
 import { assertWorkflowVisible } from './workflow-visibility.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
 
-const NO_RULES = { conditions: [], validators: [], postFunctions: [] };
+const NO_RULES = { conditions: [], validators: [], steps: [] };
 
 /**
  * Чтение и публикация маршрута (#378, ADR-0021; «Процессы» — ADR-0024).

@@ -38,7 +38,6 @@ export interface ActionDef {
   sortOrder: number;
   rules: ReturnType<typeof parseRules>;
   form: ReturnType<typeof parseForm>;
-  steps: unknown;
 }
 
 /**
@@ -92,7 +91,6 @@ export class WorkflowRepository {
         sortOrder: a.sortOrder,
         rules: parseRules(a.rules),
         form: parseForm(a.form),
-        steps: a.steps,
       })),
     };
   }

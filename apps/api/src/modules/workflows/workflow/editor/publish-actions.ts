@@ -5,7 +5,7 @@ import type { WorkflowDocument } from '@nodus/contracts';
 import { resolveRules, type WorkflowPublishPlan } from './publish-planner.js';
 import type { WorkflowPublishRepository } from './publish.repository.js';
 
-const NO_RULES = { conditions: [], validators: [], postFunctions: [] };
+const NO_RULES = { conditions: [], validators: [], steps: [] };
 /** Форма по умолчанию у окна действия — как у перехода (#380). */
 const DEFAULT_ACTION_FORM = { enabled: false, sections: [] };
 
@@ -38,7 +38,6 @@ export async function applyActionPlan(args: {
       sortOrder: write.sortOrder,
       rules: resolveRules(source?.rules ?? NO_RULES, stages) as Prisma.InputJsonValue,
       form: (source?.form ?? DEFAULT_ACTION_FORM) as Prisma.InputJsonValue,
-      steps: (source?.steps ?? []) as Prisma.InputJsonValue,
     };
   };
 
