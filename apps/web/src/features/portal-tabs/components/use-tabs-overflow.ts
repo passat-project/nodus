@@ -81,7 +81,8 @@ export function useTabsOverflow(
     if (left < el.scrollLeft) el.scrollLeft = left;
     else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
     measure();
-  }, [scrollerRef, activeId, tabs, measure]);
+    // Появление стрелок сужает скроллер — докрутка пересчитывается по новой ширине.
+  }, [scrollerRef, activeId, tabs, measure, edges.overflow]);
 
   const page = useCallback(
     (dir: -1 | 1) => {

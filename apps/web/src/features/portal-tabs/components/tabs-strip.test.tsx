@@ -155,3 +155,48 @@ describe('TabsStrip — переполнение на небольших мон�
     }
   });
 });
+
+describe('TabsStrip — докрутка активной вкладки (#1083)', () => {
+  it('активная за правым краем докручивается в координатах контента скроллера', () => {
+    const rect = (left: number, width: number) =>
+      ({
+        left,
+        width,
+        right: left + width,
+        top: 0,
+        bottom: 0,
+        height: 0,
+        x: left,
+        y: 0,
+      }) as DOMRect;
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.hasAttribute('data-portal-tabs')) return rect(100, 300);
+      return (this as HTMLElement).dataset?.tabId === 'b' ? rect(450, 100) : rect(0, 0);
+    });
+    const cw = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: Element,
+    ) {
+      return this.hasAttribute('data-portal-tabs') ? 300 : 0;
+    });
+    let left = 0;
+    const get = vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(() => left);
+    const set = vi
+      .spyOn(Element.prototype, 'scrollLeft', 'set')
+      .mockImplementation((value: number) => {
+        left = value;
+      });
+    try {
+      usePortalTabsStore.setState({ activeId: 'b' });
+      render(<TabsStrip />);
+      // Вкладка с 350 по 450 в контенте; видно 0..300 → докрутка до 150.
+      expect(left).toBe(150);
+    } finally {
+      box.mockRestore();
+      cw.mockRestore();
+      get.mockRestore();
+      set.mockRestore();
+    }
+  });
+});
