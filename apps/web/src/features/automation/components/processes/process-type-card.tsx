@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ProcessType, WorkflowDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
-import { FilePenLine, MapPin, Workflow } from 'lucide-react';
+import { FilePenLine, MapPin, Workflow, Zap } from 'lucide-react';
 
 import { useCanManageWorkflows } from '../../../../shared/api/use-can-manage-workflows.js';
 import { useTypeSettingsStore } from '../../../../shared/ui/type-settings-store.js';
@@ -13,11 +13,12 @@ import {
   TypeCardPanel,
 } from '../../../../shared/ui/type-card-frame.js';
 import { CreationFormTab } from '../editor/creation-form-tab.js';
+import { RulesTab } from '../editor/rules/rules-tab.js';
 import { RouteEditor } from '../editor/route-editor.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import { ProcessTypeCreationTab } from './process-type-creation-tab.js';
 
-type ProcessTab = 'route' | 'form' | 'creation';
+type ProcessTab = 'route' | 'form' | 'rules' | 'creation';
 
 /** Окно создания типа проекта (слот уровня app, I6). */
 export interface ProcessTypeCreateSlot {
@@ -107,13 +108,18 @@ export function ProcessTypeCard({
       icon: <FilePenLine className="size-3.5" strokeWidth={1.75} />,
     },
     {
+      id: 'rules',
+      label: ui.automation.rulesUi.tab,
+      icon: <Zap className="size-3.5" strokeWidth={1.75} />,
+    },
+    {
       id: 'creation',
       label: ui.automation.typeSettings.sections.creation,
       icon: <MapPin className="size-3.5" strokeWidth={1.75} />,
     },
   ];
   // На «Маршруте» и на «Форме создания» работает один и тот же редактор.
-  const editorShown = (tab === 'route' || tab === 'form') && !suspended;
+  const editorShown = (tab === 'route' || tab === 'form' || tab === 'rules') && !suspended;
   // Места бара — только при смонтированном редакторе: пока маршрут грузится,
   // бар без пустых промежутков, кнопки появляются вместе с графом.
   const editorMounted = editorShown && workflow !== undefined;
@@ -152,7 +158,7 @@ export function ProcessTypeCard({
       idPrefix={prefix}
       tabsLabel={ui.automation.entry.typeTabsAria}
     >
-      {tab === 'route' || tab === 'form' ? (
+      {tab === 'route' || tab === 'form' || tab === 'rules' ? (
         <TypeCardPanel idPrefix={prefix} tab={tab}>
           {editorShown && workflow ? (
             <RouteEditor
@@ -166,7 +172,14 @@ export function ProcessTypeCard({
               }}
               onOpenForm={openForm}
               form={
-                tab === 'form' ? (
+                tab === 'rules' ? (
+                  <RulesTab
+                    workflowId={workflow.id}
+                    category={type.category}
+                    typeId={type.id}
+                    readOnly={!canManage || locked}
+                  />
+                ) : tab === 'form' ? (
                   <CreationFormTab
                     type={type}
                     readOnly={!canManage || locked}
