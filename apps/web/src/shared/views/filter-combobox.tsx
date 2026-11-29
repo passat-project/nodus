@@ -5,6 +5,7 @@ import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { AbsenceBadge } from '../absences/absence-badge.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import type { FilterOption } from './list-filters.js';
 
@@ -76,6 +77,13 @@ export function FilterCombobox({
             aria-label={ariaLabel}
             className={cn('h-8 w-full text-sm', selected && !open ? 'pr-7' : '')}
           />
+          {/* Выбранного человека нет на месте — значок остаётся в поле (#1097). */}
+          {selected && !open && selected.avatarUrl !== undefined ? (
+            <AbsenceBadge
+              userId={selected.value}
+              className="absolute top-1/2 right-7 -translate-y-1/2"
+            />
+          ) : null}
           {selected && !open ? (
             <button
               type="button"
@@ -114,7 +122,11 @@ export function FilterCombobox({
               {o.avatarUrl !== undefined ? (
                 <PersonAvatar name={o.label} avatarUrl={o.avatarUrl} className="size-5 shrink-0" />
               ) : null}
-              <span className="min-w-0 flex-1 truncate">{o.label}</span>
+              <span className="min-w-0 truncate">{o.label}</span>
+              {/* Человека сегодня нет на месте — значок причины у имени (#1097):
+                  тому, кто выбирает исполнителя, это важно до выбора. */}
+              {o.avatarUrl !== undefined ? <AbsenceBadge userId={o.value} /> : null}
+              <span className="flex-1" />
               {o.value === value ? (
                 <Check className="size-3.5 shrink-0" strokeWidth={1.75} />
               ) : null}
