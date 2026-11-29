@@ -93,6 +93,8 @@ function collectRules(rules: WorkflowTransitionRules, ids: Set<string>): void {
     if (rule.kind === 'records') collectTypeIs(rule.query.where, ids);
   }
   collectConditions(rules.conditions, ids);
+  // Условия шагов кнопки (#634) — как на сервере (publish condition-facts).
+  for (const step of rules.steps) collectStep(step, ids);
 }
 
 /** Условия правила или шага: общая выборка records несёт предикаты type_is. */

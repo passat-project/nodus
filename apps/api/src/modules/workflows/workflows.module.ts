@@ -15,6 +15,8 @@ import {
   LetterReceivedRuleHandler,
   LetterStageChangedRuleHandler,
   LetterUpdatedRuleHandler,
+  NodeCreatedRuleHandler,
+  NodeUpdatedRuleHandler,
   RuleEventWriter,
   TaskCreatedRuleHandler,
   TaskStageChangedRuleHandler,
@@ -94,6 +96,9 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     LetterReceivedRuleHandler,
     LetterStageChangedRuleHandler,
     LetterUpdatedRuleHandler,
+    // События дерева проекта (#448/#38): хозяин правила — папка вида.
+    NodeCreatedRuleHandler,
+    NodeUpdatedRuleHandler,
     // Фоновый перенос сущностей публикации ставится из outbox (at-least-once).
     WorkflowPublishedHandler,
     // Страховка уборки формы создания при удалении атрибута (#646).

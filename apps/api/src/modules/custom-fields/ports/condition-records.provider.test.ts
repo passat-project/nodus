@@ -16,6 +16,7 @@ const LETTER = '00000000-0000-4000-8000-000000000703';
 const PROJECT = '00000000-0000-4000-8000-000000000704';
 const NODE = '00000000-0000-4000-8000-000000000705';
 const OWNER = '00000000-0000-4000-8000-000000000706';
+const KIND = '00000000-0000-4000-8000-000000000707';
 
 function record(
   kind: ConditionRecordData['kind'],
@@ -42,7 +43,7 @@ const one = (row: ConditionRecordData): ConditionSelection => ({
   overflowed: false,
 });
 
-function setup(host: { kind: 'task' | 'letter'; row: ConditionRecordData }) {
+function setup(host: { kind: 'task' | 'letter' | 'node'; row: ConditionRecordData }) {
   const tasks = {
     conditionTasks: vi.fn(async (query: { kind: string }) =>
       query.kind === 'one' ? one(host.row) : one(record('task', TASK)),
@@ -50,7 +51,15 @@ function setup(host: { kind: 'task' | 'letter'; row: ConditionRecordData }) {
     conditionOrigin: vi.fn(async () => null as { kind: string; id: string } | null),
   };
   const projects = {
-    conditionRecords: vi.fn(async () => [] as ConditionRecordData[]),
+    conditionRecords: vi.fn(async (kind: 'project' | 'node', ids: readonly string[]) =>
+      kind === 'node' && host.kind === 'node'
+        ? ids.filter((id) => id === host.row.id).map(() => host.row)
+        : ([] as ConditionRecordData[]),
+    ),
+    conditionNodes: vi.fn(async (): Promise<ConditionSelection> => ({
+      records: [],
+      overflowed: false,
+    })),
   };
   const letters = {
     conditionLetter: vi.fn(async () => (host.kind === 'letter' ? host.row : null)),
@@ -69,6 +78,8 @@ function setup(host: { kind: 'task' | 'letter'; row: ConditionRecordData }) {
 
 const taskHost = () => setup({ kind: 'task', row: record('task', HOST, { projectId: PROJECT }) });
 const letterHost = () => setup({ kind: 'letter', row: record('letter', HOST) });
+const nodeHost = () =>
+  setup({ kind: 'node', row: record('node', HOST, { projectId: PROJECT, typeId: KIND }) });
 
 describe('ConditionRecordsProvider.created_from_this (#635, #436)', () => {
   it('задача: множество задач шагов из этой записи, без сужения по кнопке', async () => {
@@ -179,5 +190,69 @@ describe('ConditionRecordsProvider.created_source (#635, #436)', () => {
     );
     expect(selection).toEqual(empty);
     expect(d.tasks.conditionOrigin).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConditionRecordsProvider: хозяин-папка (#448/#38)', () => {
+  it('«эта запись» у папки — сама папка, вид и проект в записи', async () => {
+    const d = nodeHost();
+    const selection = await d.provider.selection({ kind: 'node', id: HOST }, { kind: 'self' });
+    expect(selection.records).toEqual([record('node', HOST, { projectId: PROJECT, typeId: KIND })]);
+    expect(d.projects.conditionRecords).toHaveBeenCalledWith('node', [HOST], undefined);
+    // Задачи-относительные субъекты у папки не читаются вовсе.
+    expect(d.tasks.conditionTasks).not.toHaveBeenCalled();
+    expect(d.letters.conditionLetter).not.toHaveBeenCalled();
+  });
+
+  it('«задачи папки» — задачи самой папки, а не «текущей папки» записи', async () => {
+    const d = nodeHost();
+    const selection = await d.provider.selection(
+      { kind: 'node', id: HOST },
+      { kind: 'folder_tasks' },
+    );
+    expect(selection.records.map((row) => row.id)).toEqual([TASK]);
+    expect(d.tasks.conditionTasks).toHaveBeenLastCalledWith(
+      { kind: 'node_tasks', nodeId: HOST, projectId: PROJECT },
+      undefined,
+    );
+  });
+
+  it('задачи и папки проекта папки читаются по её проекту', async () => {
+    const d = nodeHost();
+    await d.provider.selection({ kind: 'node', id: HOST }, { kind: 'project_tasks' });
+    expect(d.tasks.conditionTasks).toHaveBeenLastCalledWith(
+      { kind: 'project_tasks', projectId: PROJECT },
+      undefined,
+    );
+
+    d.projects.conditionNodes.mockResolvedValueOnce(
+      one(record('node', NODE, { projectId: PROJECT })),
+    );
+    const folders = await d.provider.selection(
+      { kind: 'node', id: HOST },
+      { kind: 'project_folders' },
+    );
+    expect(folders.records.map((row) => row.id)).toEqual([NODE]);
+  });
+
+  it('субъекты задачи у папки пусты: родитель, подзадачи, связи, источник создания', async () => {
+    const d = nodeHost();
+    for (const subject of [
+      { kind: 'parent_task' },
+      { kind: 'subtasks' },
+      { kind: 'relations', relation: 'relates', direction: 'out' },
+      { kind: 'created_source' },
+    ] as const) {
+      expect(await d.provider.selection({ kind: 'node', id: HOST }, subject)).toEqual(empty);
+    }
+    expect(d.tasks.conditionTasks).not.toHaveBeenCalled();
+    expect(d.tasks.conditionOrigin).not.toHaveBeenCalled();
+  });
+
+  it('папка удалена (порт вернул пусто) — пустая выборка без чтений задач', async () => {
+    const d = nodeHost();
+    d.projects.conditionRecords.mockResolvedValueOnce([]);
+    expect(await d.provider.selection({ kind: 'node', id: HOST }, { kind: 'self' })).toEqual(empty);
+    expect(d.tasks.conditionTasks).not.toHaveBeenCalled();
   });
 });

@@ -34,7 +34,9 @@ function viaWhat(item: TaskHistoryItem): string | null {
 
 /** Строка события, сделанного за человека (#634): «Шаг кнопки «X» · что ·
  *  нажал Иван» или «Правило «X» · что». `via` — отметка движка в payload;
- *  событие без неё (или неизвестного вида) сюда не попадает. */
+ *  событие без неё (или неизвестного вида) сюда не попадает. Источник
+ *  (`via.sourceKind`) подписи не имеет: изменение задачи правилом с
+ *  хозяином-папкой (#448) даёт ту же строку — важно кто сделал, а не откуда. */
 function viaHistoryRow(item: TaskHistoryItem): ActionHistoryRow | null {
   const what = viaWhat(item);
   if (what === null) return null;

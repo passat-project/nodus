@@ -1,4 +1,10 @@
-import type { WorkflowDocument } from '@nodus/contracts';
+import type {
+  ConditionPredicate,
+  WorkflowCondition,
+  WorkflowDocument,
+  WorkflowStep,
+  WorkflowValidator,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { FieldBindingTargetReader } from '../../../projects/ports/field-binding-targets.port.js';
@@ -50,28 +56,54 @@ export interface ConditionFacts {
   conditionNodeKindFacts: ReadonlySet<string>;
 }
 
-/** typeId из предикатов type_is всех выборок документа (условия кнопок,
- *  действий и правил #448). */
+/** Владелец выборок документа: кнопка-переход, действие (#633) или правило
+ *  (#448) — условия, проверки и шаги. */
+interface ConditionOwner {
+  readonly conditions: readonly WorkflowCondition[];
+  readonly validators: readonly WorkflowValidator[];
+  readonly steps: readonly WorkflowStep[];
+}
+
+/** typeId из предикатов type_is всех выборок документа: условия и проверки
+ *  кнопок и действий, условия правил (#448) и условия их шагов — публикация
+ *  проверяет шаги той же грамматикой выборки (#634), включая вложенные «для
+ *  каждой записи». Без шаговых условий стадии их типов не загрузились бы, и
+ *  живой stage_is получил бы ложную ошибку `condition_stage_unknown`. */
 function typeIsIdsOf(document: WorkflowDocument): string[] {
   const ids: string[] = [];
-  const owners: readonly Pick<
-    WorkflowDocument['transitions'][number]['rules'],
-    'conditions' | 'validators'
-  >[] = [
+  const owners: readonly ConditionOwner[] = [
     ...document.transitions.map((t) => t.rules),
     ...(document.actions ?? []).map((a) => a.rules),
-    ...(document.rules ?? []).map((rule) => ({ conditions: rule.conditions, validators: [] })),
+    ...(document.rules ?? []).map((rule) => ({
+      conditions: rule.conditions,
+      validators: [],
+      steps: rule.steps,
+    })),
   ];
-  for (const rules of owners) {
-    const queries = [
-      ...rules.conditions.filter((c) => c.kind === 'records').map((c) => c.query),
-      ...rules.validators.filter((v) => v.kind === 'records').map((v) => v.query),
-    ];
-    for (const query of queries) {
-      for (const predicate of query.where) {
-        if (predicate.kind === 'type_is') ids.push(predicate.typeId);
-      }
+  for (const owner of owners) {
+    for (const condition of owner.conditions) {
+      if (condition.kind === 'records') collectTypeIs(condition.query.where, ids);
     }
+    for (const validator of owner.validators) {
+      if (validator.kind === 'records') collectTypeIs(validator.query.where, ids);
+    }
+    for (const step of owner.steps) collectStepTypeIs(step, ids);
   }
   return ids;
+}
+
+function collectTypeIs(where: readonly ConditionPredicate[], ids: string[]): void {
+  for (const predicate of where) {
+    if (predicate.kind === 'type_is') ids.push(predicate.typeId);
+  }
+}
+
+/** Условие шага и вложенных шагов «для каждой записи» (#634/#448). */
+function collectStepTypeIs(step: WorkflowStep, ids: string[]): void {
+  if ('condition' in step && step.condition?.kind === 'records') {
+    collectTypeIs(step.condition.query.where, ids);
+  }
+  if (step.kind === 'for_each') {
+    for (const nested of step.steps) collectStepTypeIs(nested, ids);
+  }
 }

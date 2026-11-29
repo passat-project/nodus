@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
+  PROJECT_EVENTS,
   TASK_EVENTS,
   type DomainEvent,
   type WorkflowRuleEvent,
@@ -28,6 +29,17 @@ interface RuleEventFacts {
   changedFields: ReadonlySet<string>;
 }
 
+/** Что событие outbox говорит о папке-хозяине правила (#448/#38). */
+interface NodeEventFacts {
+  nodeId: string;
+  /** Вид папки из события: у правки — только если вид сменился. */
+  kindId: string | null;
+  /** Появление папки (`node_created`). */
+  created: boolean;
+  /** Изменённые ключи правки папки (`node_field_changed`): `cf.<id>`. */
+  changedFields: ReadonlySet<string>;
+}
+
 const EMPTY_FIELDS: ReadonlySet<string> = new Set();
 
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -42,6 +54,12 @@ const strings = (value: unknown): string[] =>
  * `маршрут × запись × событие` — повтор события не даёт второго запуска).
  * Обработчик только ставит задание: условия, шаги, счётчики сбоев и журнал —
  * дело воркера (транзакция правила не трогает действие человека).
+ *
+ * События папки дерева проекта (`project.node_created`,
+ * `project.node_updated`) — тот же путь с хостом-папкой: правила
+ * `node_created`/`node_field_changed` живут в документах опубликованных
+ * маршрутов и ищутся по виду папки (`rulesForNodeKind`), вид берётся из
+ * события, а у правки без смены вида — портом общей выборки (`self`).
  *
  * Тип записи и её стадия читаются портом общей выборки (`self`), маршрут типа
  * — репозиторием типов: модуль «Процессы» чужих таблиц не читает (I3).
@@ -61,7 +79,19 @@ export class RuleEventWriter {
 
   async write(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const facts = factsOf(event);
-    if (!facts) return;
+    if (facts) {
+      await this.writeRecord(event, facts);
+      return;
+    }
+    const node = nodeFactsOf(event);
+    if (node) await this.writeNode(event, node);
+  }
+
+  /** Событие задачи/письма: правила маршрута её типа. */
+  private async writeRecord(
+    event: DomainEvent<Record<string, unknown>>,
+    facts: RuleEventFacts,
+  ): Promise<void> {
     const selection = await this.records.selection(
       { kind: facts.recordKind, id: facts.recordId },
       { kind: 'self' },
@@ -99,6 +129,44 @@ export class RuleEventWriter {
       eventId: event.id,
     };
     await this.queue.enqueue(ruleIds.length === 0 ? [] : [job]);
+  }
+
+  /** Событие папки: правила вида из документов всех опубликованных маршрутов,
+   *  одно задание на маршрут (ключ задания — `маршрут × папка × событие`). */
+  private async writeNode(
+    event: DomainEvent<Record<string, unknown>>,
+    facts: NodeEventFacts,
+  ): Promise<void> {
+    const kindId = facts.kindId ?? (await this.nodeKindOf(facts.nodeId));
+    if (!kindId) return;
+    const candidates = await this.repo.rulesForNodeKind(kindId);
+    const byWorkflow = new Map<string, string[]>();
+    for (const { workflowId, rule } of candidates) {
+      if (rule.enabled === false) continue;
+      if (!nodeEventMatches(rule.event, kindId, facts)) continue;
+      const ruleIds = byWorkflow.get(workflowId);
+      if (ruleIds) ruleIds.push(rule.id);
+      else byWorkflow.set(workflowId, [rule.id]);
+    }
+    await this.queue.enqueue(
+      [...byWorkflow].map(([workflowId, ruleIds]) => ({
+        workflowId,
+        ruleIds,
+        recordKind: 'node' as const,
+        recordId: facts.nodeId,
+        eventId: event.id,
+      })),
+    );
+  }
+
+  /** Вид папки, если событие его не несёт (правка без смены вида): читается
+   *  портом общей выборки (`self`) — чужих таблиц модуль не читает (I3). */
+  private async nodeKindOf(nodeId: string): Promise<string | null> {
+    const { records } = await this.records.selection(
+      { kind: 'node', id: nodeId },
+      { kind: 'self' },
+    );
+    return records[0]?.typeId ?? null;
   }
 }
 
@@ -167,6 +235,44 @@ function letterFieldsOf(payload: Record<string, unknown>): ReadonlySet<string> {
   return fields;
 }
 
+/** Событие outbox → папка и её изменённые поля; null — событие не про папку.
+ *  Вид папки в `node_updated` есть только при смене вида (канон payload). */
+function nodeFactsOf(event: DomainEvent<Record<string, unknown>>): NodeEventFacts | null {
+  const payload = event.payload;
+  switch (event.type) {
+    case PROJECT_EVENTS.NODE_CREATED: {
+      const nodeId = str(payload.nodeId);
+      if (!nodeId) return null;
+      return { nodeId, kindId: str(payload.kindId), created: true, changedFields: EMPTY_FIELDS };
+    }
+    case PROJECT_EVENTS.NODE_UPDATED: {
+      const nodeId = str(payload.nodeId);
+      if (!nodeId) return null;
+      return {
+        nodeId,
+        kindId: str(payload.kindId),
+        created: false,
+        changedFields: nodeFieldsOf(payload),
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Изменённые ключи правки папки: `fields` уже несёт `cf.<id>`, а значения
+ *  атрибутов — ещё и `customFieldChanges` (канон ADR-0029). */
+function nodeFieldsOf(payload: Record<string, unknown>): ReadonlySet<string> {
+  const fields = new Set(strings(payload.fields));
+  for (const change of Array.isArray(payload.customFieldChanges)
+    ? (payload.customFieldChanges as Record<string, unknown>[])
+    : []) {
+    const fieldId = str(change.fieldId);
+    if (fieldId) fields.add(`cf.${fieldId}`);
+  }
+  return fields;
+}
+
 /** Правило слушает это событие записи. */
 async function matches(
   event: WorkflowRuleEvent,
@@ -183,7 +289,25 @@ async function matches(
     case 'field_changed':
       return facts.changedFields.has(event.field);
     default:
-      // Проектные события (#38/#856) в маршруте задачи/письма не публикуются.
+      // События папки/проекта (#38/#856) в маршруте задачи/письма не
+      // публикуются — их ведёт отдельный путь (node_created/node_field_changed).
+      return false;
+  }
+}
+
+/** Правило слушает это событие папки: вид папки тот же (отбор уже сделан
+ *  репозиторием), появление — у `node_created`, поле — среди изменённых. */
+function nodeEventMatches(
+  event: WorkflowRuleEvent,
+  kindId: string,
+  facts: NodeEventFacts,
+): boolean {
+  switch (event.kind) {
+    case 'node_created':
+      return facts.created && event.kindId === kindId;
+    case 'node_field_changed':
+      return !facts.created && event.kindId === kindId && facts.changedFields.has(event.field);
+    default:
       return false;
   }
 }
@@ -214,3 +338,7 @@ export class LetterStageChangedRuleHandler extends handlerFor(
 ) {}
 @Injectable()
 export class LetterUpdatedRuleHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_UPDATED) {}
+@Injectable()
+export class NodeCreatedRuleHandler extends handlerFor(PROJECT_EVENTS.NODE_CREATED) {}
+@Injectable()
+export class NodeUpdatedRuleHandler extends handlerFor(PROJECT_EVENTS.NODE_UPDATED) {}

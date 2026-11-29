@@ -12,12 +12,14 @@ export const WORKFLOW_RULES_PREFIX = 'nodus';
 
 /** Задание события правил: ключ `маршрут × запись × событие` — дедуп
  *  повтора события; правила идут списком в порядке документа, воркер
- *  исполняет их последовательно (порядок правил на одно событие задан). */
+ *  исполняет их последовательно (порядок правил на одно событие задан).
+ *  `recordKind` — хозяин правила: задача, письмо или папка дерева проекта
+ *  (`node_created`/`node_field_changed`, #448/#38). */
 export interface RuleJobData {
   workflowId: string;
   /** id правил события — в порядке документа маршрута. */
   ruleIds: readonly string[];
-  recordKind: 'task' | 'letter';
+  recordKind: 'task' | 'letter' | 'node';
   recordId: string;
   eventId: string;
 }

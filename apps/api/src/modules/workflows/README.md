@@ -208,19 +208,39 @@
   (`task.updated.fields` / `letter_updated.changes`): окно перехода и действие
   меняют поля, но в их событиях (`stage_changed`, `action_pressed`) списка
   изменённых полей нет — такие изменения правило «поле изменилось» не видит.
-  Проектные события (`node_created`, `node_field_changed`,
-  `project_status_changed`) в контракте есть, но источников у маршрута
-  задачи/письма нет — публикация их отвергает
-  (`rule_event_not_in_category`).
+  События дерева проекта `node_created {kindId}` / `node_field_changed
+{kindId, field}` исполняются с хостом-папкой (ниже); `project_status_changed`
+  в контракте есть, но источника нет до #856 — публикация маршрута
+  задачи/письма проектные события отвергает (`rule_event_not_in_category`).
 - **Запуск**: обработчики outbox `task.created` / `task.stage_changed` /
-  `task.updated` и письма (`correspondence.letter_received` /
-  `letter_stage_changed` / `letter_updated`) — `rules/workflow-rule-events.handler.ts`.
-  Тип записи и её стадия читаются портом общей выборки (`self`), маршрут типа —
+  `task.updated`, письма (`correspondence.letter_received` /
+  `letter_stage_changed` / `letter_updated`) и дерева проекта
+  (`project.node_created` / `project.node_updated`) —
+  `rules/workflow-rule-events.handler.ts`. Тип записи и её стадия читаются
+  портом общей выборки (`self`), маршрут типа —
   `ProcessTypesRepository.workflowIdOf`; чужих таблиц модуль не читает (I3).
-  Задание BullMQ `workflow-rules` ставится на каждое подошедшее правило,
-  `jobId = <ruleId>__<recordId>__<eventId>` (двоеточия запрещены BullMQ, урок
-  #150): повтор события не даёт второго запуска. Пачки — `addBulk` по
+  ОДНО задание BullMQ `workflow-rules` на событие × запись: в данных — список
+  подошедших правил в порядке документа, воркер исполняет их последовательно
+  (порядок правил на одно событие задан документом). `jobId =
+<workflowId>__<recordId>__<eventId>` (двоеточия запрещены BullMQ, урок #150):
+  повтор события не даёт второго запуска. Пачки — `addBulk` по
   `RULE_LIMITS.batch` (100).
+- **Хозяин-папка** (`node_created`, `node_field_changed`, #38): правило живёт
+  в документе маршрута схемы проекта, поэтому маршрут ищется по правилу —
+  `WorkflowRulesRepository.rulesForNodeKind(kindId)` читает `rules`
+  опубликованных документов и отбирает правила этого вида папки (порядок —
+  документ маршрута). Вид берётся из события, у правки без смены вида — портом
+  общей выборки (`self`). Задание ставится с хостом-папкой (`recordKind:
+'node'`), по одному на маршрут; условия считаются по проекту папки (`self` —
+  сама папка, `folder_tasks` — её задачи, `project_tasks` / `project_folders` /
+  `folder_type_tasks` / `project` / `ref_field` / `created_from_this` — от её
+  проекта; задачи-относительные субъекты и `created_source` у папки пусты),
+  шаги меняют папку существующей целью `node`
+  (`projects/ports/project-step-target.provider.ts`). «Уведомить» и «Написать
+  в чат» у папки — отказ шага `record_unsupported`: события
+  `workflow.step_notice` / `step_message` несут `recordKind` только задачи или
+  письма. Публикация маршрута задачи/письма эти события пока отвергает — в
+  проде правил папок нет до #38, движок и тесты работают уже сейчас.
 - **Исполнение** (`rules/workflow-rules.worker.ts`): своя транзакция на запуск —
   дедуп по `(rule_id, record_id, event_id)` → правило включено (документ и
   `disabled_at`) → изменение не от автоматики (`payload.via` при

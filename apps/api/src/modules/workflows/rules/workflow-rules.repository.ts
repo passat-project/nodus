@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import {
   workflowRuleSchema,
   type WorkflowRule,
+  type WorkflowRuleEvent,
   type WorkflowRuleRunReason,
   type WorkflowRuleRunStatus,
 } from '@nodus/contracts';
@@ -35,13 +36,20 @@ export interface RuleStateRow {
 export interface RuleRunWrite {
   workflowId: string;
   ruleId: string;
-  recordKind: 'task' | 'letter';
+  recordKind: 'task' | 'letter' | 'node';
   recordId: string;
   eventId: string;
   status: WorkflowRuleRunStatus;
   reason: WorkflowRuleRunReason | null;
   /** `StepReportEntry[]` — имена записей гидрирует чтение журнала. */
   report: readonly unknown[];
+}
+
+/** Правило, слушающее события папки вида: маршрут нужен для задания и
+ *  журнала (правило живёт в документе маршрута). */
+export interface NodeKindRule {
+  workflowId: string;
+  rule: WorkflowRule;
 }
 
 const RUN_COLUMNS = {
@@ -94,21 +102,28 @@ export class WorkflowRulesRepository {
       where: { id: workflowId },
       select: { rules: true },
     });
-    const raw = row?.rules;
-    if (!Array.isArray(raw)) return [];
-    const rules: WorkflowRule[] = [];
-    for (const item of raw) {
-      const parsed = workflowRuleSchema.safeParse(item);
-      if (!parsed.success) {
-        this.logger.warn(
-          { workflowId, err: parsed.error },
-          'Правило маршрута не проходит схему — пропущено',
-        );
-        continue;
+    return this.parseRules(row?.rules, workflowId);
+  }
+
+  /** Правила событий папки вида V (#448/#38): опубликованные документы, в
+   *  правилах которых есть `node_created`/`node_field_changed` этого вида.
+   *  Правило папки живёт в маршруте схемы проекта (документ «Процессов»),
+   *  поэтому маршрут ищется по правилу, а не по типу записи; публикация
+   *  задачи/письма такие события пока отвергает — в проде список пуст до #38,
+   *  движок и тесты работают уже сейчас. Порядок — документ маршрута. */
+  async rulesForNodeKind(kindId: string, tx?: TransactionClient): Promise<NodeKindRule[]> {
+    const rows = await (tx ?? this.prisma).workflow.findMany({
+      where: { publishedAt: { not: null } },
+      select: { id: true, rules: true },
+      orderBy: { id: 'asc' },
+    });
+    const found: NodeKindRule[] = [];
+    for (const row of rows) {
+      for (const rule of this.parseRules(row.rules, row.id)) {
+        if (nodeKindIdOf(rule.event) === kindId) found.push({ workflowId: row.id, rule });
       }
-      rules.push(parsed.data);
     }
-    return rules;
+    return found;
   }
 
   /** Событие-источник запуска: отметка `payload.via` и факт существования
@@ -223,4 +238,30 @@ export class WorkflowRulesRepository {
       data: { failures: 0, disabledAt: null },
     });
   }
+
+  /** Разбор опубликованного раздела `rules` общей схемой контракта: битое
+   *  правило пропускается с warn (чужой документ не роняет чтение), порядок
+   *  массива — порядок документа. */
+  private parseRules(raw: unknown, workflowId: string): WorkflowRule[] {
+    if (!Array.isArray(raw)) return [];
+    const rules: WorkflowRule[] = [];
+    for (const item of raw) {
+      const parsed = workflowRuleSchema.safeParse(item);
+      if (!parsed.success) {
+        this.logger.warn(
+          { workflowId, err: parsed.error },
+          'Правило маршрута не проходит схему — пропущено',
+        );
+        continue;
+      }
+      rules.push(parsed.data);
+    }
+    return rules;
+  }
+}
+
+/** Вид папки, которым правило слушает события дерева (`node_created` /
+ *  `node_field_changed`); null — событие не про папку. */
+function nodeKindIdOf(event: WorkflowRuleEvent): string | null {
+  return event.kind === 'node_created' || event.kind === 'node_field_changed' ? event.kindId : null;
 }

@@ -59,6 +59,19 @@ describe('WorkflowFieldUsageProvider: правила как место испо�
     expect(text).toMatch(/wr->>'field' = \?/);
   });
 
+  it('условия шагов: субъект ref_field и предикаты field, вложенные тоже', async () => {
+    const { provider, prisma } = make();
+    await provider.workflowsUsingField(FIELD);
+    const { text, values } = sqlOf(prisma);
+    // Условие «если» шага — та же общая выборка #635: поле-ссылка субъекта…
+    expect(text).toMatch(/steps\.step->'condition'->>'kind' = 'records'/);
+    expect(text).toMatch(/steps\.step->'condition'->'query'->'subject'->>'field' = \?/);
+    // …и предикаты field выборки шага (CTE шагов общий — вложенные видны).
+    expect(text).toMatch(/COALESCE\(steps\.step->'condition'->'query'->'where', '\[\]'::jsonb\)/);
+    expect(text).toMatch(/p->>'field' = \?/);
+    expect(values.filter((value) => value === KEY).length).toBeGreaterThanOrEqual(3);
+  });
+
   it('ключ атрибута — параметр запроса, а не склейка SQL', async () => {
     const { provider, prisma } = make();
     await provider.workflowsUsingField(FIELD);

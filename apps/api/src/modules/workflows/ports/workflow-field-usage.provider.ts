@@ -24,8 +24,10 @@ import type {
  *
  * Правила процесса (#448) — тоже место использования: событие
  * `field_changed {field}`, условия правила (предикаты `field` и субъект
- * `ref_field`) и записи шагов (`writes[].field`, включая шаги «для каждой
- * записи»). Удаление атрибута перечисляет правило, а не только маршрут.
+ * `ref_field`), записи шагов (`writes[].field`) и условия шагов
+ * (`steps[].condition` — субъект `ref_field` и предикаты `field`), включая
+ * шаги «для каждой записи» (CTE шагов общий — вложенные видны там же).
+ * Удаление атрибута перечисляет правило, а не только маршрут.
  */
 @Injectable()
 export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
@@ -124,6 +126,19 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
                 SELECT 1
                 FROM jsonb_array_elements(COALESCE(steps.step->'writes', '[]'::jsonb)) wr
                 WHERE wr->>'field' = ${key}
+              )
+              OR (
+                steps.step->'condition'->>'kind' = 'records'
+                AND (
+                  steps.step->'condition'->'query'->'subject'->>'field' = ${key}
+                  OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(
+                      COALESCE(steps.step->'condition'->'query'->'where', '[]'::jsonb)
+                    ) p
+                    WHERE p->>'field' = ${key}
+                  )
+                )
               )
             )
           )

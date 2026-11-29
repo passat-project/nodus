@@ -30,6 +30,7 @@ const TRANSITION = '00000000-0000-4000-8000-0000000000b1';
 const STAGE = '00000000-0000-4000-8000-0000000000c1';
 const USER = '00000000-0000-4000-8000-0000000000d1';
 const OTHER_USER = '00000000-0000-4000-8000-0000000000d2';
+const PROJECT = '00000000-0000-4000-8000-0000000000e1';
 const HOST: ConditionHost = { kind: 'task', id: 't1' };
 const ACTOR: WorkflowActor = { id: 'bob', permissions: [] };
 const OWNER: StepOwner = {
@@ -404,5 +405,61 @@ describe('StepRunner — шаги кнопки (#634)', () => {
     const boom = new Error('boom');
     target.writeFields.mockRejectedValueOnce(boom);
     await expect(runner.run(TX, [setFields()], ctx)).rejects.toBe(boom);
+  });
+
+  it('хозяин-папка: set_fields меняет поля папки её целью (#448)', async () => {
+    const folder = record('n1', { kind: 'node', projectId: PROJECT });
+    const made = harness({ records: [folder], overflowed: false });
+    const folderTarget = { recordKind: 'node', writeFields: vi.fn(async () => undefined) };
+    made.targets.find.mockImplementation((kind: string) =>
+      kind === 'node' ? (folderTarget as never) : null,
+    );
+    const ctx: StepRunContext = { ...made.ctx, host: { kind: 'node', id: 'n1' } };
+
+    const report = await made.runner.run(TX, [setFields()], ctx);
+
+    expect(report).toEqual([
+      { step: '1', kind: 'set_fields', skipped: false, records: [{ kind: 'node', id: 'n1' }] },
+    ]);
+    expect(folderTarget.writeFields).toHaveBeenCalledWith(
+      TX,
+      'n1',
+      { priority: 'high' },
+      { actorId: ACTOR.id },
+    );
+  });
+
+  it('уведомить у папки-хозяина — отказ record_unsupported, событий нет (#448)', async () => {
+    const { runner, events, ctx } = harness();
+    const notify = step({
+      kind: 'notify',
+      recipients: [{ kind: 'users', userIds: [USER] }],
+      text: { kind: 'text', text: 'Готово' },
+    });
+
+    await expect(
+      runner.run(TX, [notify], { ...ctx, host: { kind: 'node', id: 'n1' } }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_STEP_FAILED,
+      details: { step: '1', stepKind: 'notify', reason: 'record_unsupported' },
+    });
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it('написать в чат у папки-хозяина — отказ record_unsupported (#448)', async () => {
+    const { runner, events, ctx } = harness();
+    const write = step({
+      kind: 'post_message',
+      to: 'record_chat',
+      text: { kind: 'text', text: 'Готово' },
+    });
+
+    await expect(
+      runner.run(TX, [write], { ...ctx, host: { kind: 'node', id: 'n1' } }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_STEP_FAILED,
+      details: { step: '1', stepKind: 'post_message', reason: 'record_unsupported' },
+    });
+    expect(events.emit).not.toHaveBeenCalled();
   });
 });

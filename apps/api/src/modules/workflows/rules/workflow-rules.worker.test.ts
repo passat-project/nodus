@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- воркер правил (#448): дедуп, пропуски, успех, сбой, автоотключение и порядок правил события — один сценарий запуска */
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, RULE_LIMITS, WORKFLOW_EVENTS, type WorkflowRule } from '@nodus/contracts';
 
@@ -337,5 +338,30 @@ describe('WorkflowRulesWorker (#448)', () => {
     const outcomes = await made.worker.run({ ...DATA, ruleIds: ['r1', 'r2'] });
     expect(outcomes.map((outcome) => outcome.status)).toEqual(['duplicate', 'duplicate']);
     expect(made.steps.run).not.toHaveBeenCalled();
+  });
+
+  it('хозяин-папка: шаги идут с хостом-папкой, журнал пишет вид «node» (#448)', async () => {
+    const made = makeWorker();
+    const data: RuleJobData = { ...DATA, recordKind: 'node' };
+
+    expect(await statuses(made.worker, data)).toEqual(['done']);
+
+    // Условия и шаги правила считаются от папки: «эта запись» — папка, её
+    // проект и вид — в записи хоста (ConditionHost.kind === 'node').
+    expect(made.conditions.runtime).toHaveBeenCalledWith(
+      expect.anything(),
+      { kind: 'node', id: RECORD },
+      { id: OWNER, permissions: [] },
+    );
+    expect(made.steps.run).toHaveBeenCalledWith(
+      expect.anything(),
+      rule().steps,
+      expect.objectContaining({ host: { kind: 'node', id: RECORD } }),
+    );
+    expect(made.inserted[0]).toMatchObject({
+      recordKind: 'node',
+      recordId: RECORD,
+      status: 'done',
+    });
   });
 });

@@ -1,22 +1,35 @@
+/* eslint-disable nodus-internal/max-lines-warn -- обработчики событий правил (#448): запись задачи/письма и папка дерева — один путь постановки задания */
 import { describe, expect, it, vi } from 'vitest';
 import {
   CORRESPONDENCE_EVENTS,
+  PROJECT_EVENTS,
   TASK_EVENTS,
   type DomainEvent,
   type WorkflowRule,
 } from '@nodus/contracts';
 
-import { RuleEventWriter, TaskCreatedRuleHandler } from './workflow-rule-events.handler.js';
+import {
+  NodeCreatedRuleHandler,
+  NodeUpdatedRuleHandler,
+  RuleEventWriter,
+  TaskCreatedRuleHandler,
+} from './workflow-rule-events.handler.js';
 import { ruleJobId } from './workflow-rules.queue.js';
+import type { NodeKindRule } from './workflow-rules.repository.js';
 
 /** Юнит-сценарии обработчиков событий правил (#448): кто из правил маршрута
  *  получает задание, какой ключ у задания и что событие не про запись — не
- *  повод читать маршрут. */
+ *  повод читать маршрут. События папки дерева проекта (#448/#38) — тот же
+ *  путь с хостом-папкой: вид из события или из записи, поле — из изменённых. */
 
 const WORKFLOW = '00000000-0000-4000-8000-0000000000f1';
 const TYPE = '00000000-0000-4000-8000-0000000000c1';
 const TASK = '00000000-0000-4000-8000-0000000000a1';
 const LETTER = '00000000-0000-4000-8000-0000000000a2';
+const NODE = '00000000-0000-4000-8000-0000000000a3';
+const PROJECT = '00000000-0000-4000-8000-0000000000a4';
+const KIND = '00000000-0000-4000-8000-0000000000c2';
+const OTHER_KIND = '00000000-0000-4000-8000-0000000000c3';
 const EVENT = '00000000-0000-4000-8000-0000000000e1';
 const STAGE = '00000000-0000-4000-8000-0000000000d2';
 const FIELD = 'cf.11111111-1111-4111-8111-111111111111';
@@ -43,14 +56,26 @@ const rule = (id: string, extra: Partial<WorkflowRule> = {}): WorkflowRule => ({
 function makeWriter(
   rules: WorkflowRule[],
   stage: { resultIssued: boolean } = { resultIssued: false },
+  nodeRules: NodeKindRule[] = [],
 ) {
   const queue = { enqueue: vi.fn(async () => undefined) };
-  const repo = { publishedRules: vi.fn(async () => rules) };
+  const repo = {
+    publishedRules: vi.fn(async () => rules),
+    rulesForNodeKind: vi.fn(async () => nodeRules),
+  };
   const types = { workflowIdOf: vi.fn(async () => WORKFLOW) };
   const workflows = { findStageById: vi.fn(async () => ({ id: STAGE, ...stage })) };
   const records = {
-    selection: vi.fn(async () => ({
-      records: [{ kind: 'task', id: TASK, typeId: TYPE, stageId: STAGE }],
+    // Хозяин-папка читается тем же портом (`self`): вид — в `typeId`.
+    selection: vi.fn(async (host: { kind: string; id: string }) => ({
+      records: [
+        {
+          kind: host.kind,
+          id: host.id,
+          typeId: host.kind === 'node' ? KIND : TYPE,
+          stageId: host.kind === 'node' ? null : STAGE,
+        },
+      ],
       overflowed: false,
     })),
   };
@@ -221,5 +246,146 @@ describe('RuleEventWriter (#448)', () => {
 
   it('обработчик-обёртка регистрируется по типу события', () => {
     expect(TaskCreatedRuleHandler.eventType).toBe(TASK_EVENTS.CREATED);
+    expect(NodeCreatedRuleHandler.eventType).toBe(PROJECT_EVENTS.NODE_CREATED);
+    expect(NodeUpdatedRuleHandler.eventType).toBe(PROJECT_EVENTS.NODE_UPDATED);
+  });
+});
+
+describe('RuleEventWriter — события папки дерева проекта (#448/#38)', () => {
+  const nodeRule = (extra: Partial<WorkflowRule> = {}): WorkflowRule =>
+    rule('r1', { event: { kind: 'node_created', kindId: KIND }, ...extra });
+
+  const createdNode = (kindId = KIND) =>
+    event(PROJECT_EVENTS.NODE_CREATED, {
+      projectId: PROJECT,
+      nodeId: NODE,
+      parentId: null,
+      kindId,
+      name: 'Папка',
+    });
+
+  const updatedNode = (fields: string[], kindId?: string) =>
+    event(PROJECT_EVENTS.NODE_UPDATED, {
+      projectId: PROJECT,
+      nodeId: NODE,
+      fields,
+      ...(kindId ? { kindId } : {}),
+    });
+
+  it('«папка появилась» ставит задание с хостом-папкой и ключом запуска', async () => {
+    const made = makeWriter([], undefined, [{ workflowId: WORKFLOW, rule: nodeRule() }]);
+    await made.writer.write(createdNode());
+    expect(made.repo.rulesForNodeKind).toHaveBeenCalledWith(KIND);
+    expect(made.queue.enqueue).toHaveBeenCalledWith([
+      {
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'node',
+        recordId: NODE,
+        eventId: EVENT,
+      },
+    ]);
+    // Вид папки пришёл событием — запись не читается.
+    expect(made.records.selection).not.toHaveBeenCalled();
+    expect(
+      ruleJobId({
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'node',
+        recordId: NODE,
+        eventId: EVENT,
+      }),
+    ).toBe(`${WORKFLOW}__${NODE}__${EVENT}`);
+  });
+
+  it('правило чужого вида папки не получает задание', async () => {
+    const made = makeWriter([], undefined, [
+      {
+        workflowId: WORKFLOW,
+        rule: rule('r1', { event: { kind: 'node_created', kindId: OTHER_KIND } }),
+      },
+    ]);
+    await made.writer.write(createdNode());
+    expect(made.queue.enqueue).toHaveBeenCalledWith([]);
+  });
+
+  it('«поле папки изменено»: поле ищется среди изменённых, вид — из записи', async () => {
+    const made = makeWriter([], undefined, [
+      {
+        workflowId: WORKFLOW,
+        rule: rule('r1', { event: { kind: 'node_field_changed', kindId: KIND, field: FIELD } }),
+      },
+    ]);
+    await made.writer.write(updatedNode(['name', FIELD]));
+    expect(made.records.selection).toHaveBeenCalledWith(
+      { kind: 'node', id: NODE },
+      { kind: 'self' },
+    );
+    expect(made.queue.enqueue).toHaveBeenCalledWith([
+      {
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'node',
+        recordId: NODE,
+        eventId: EVENT,
+      },
+    ]);
+  });
+
+  it('другое поле правки папки правила не запускает', async () => {
+    const made = makeWriter([], undefined, [
+      {
+        workflowId: WORKFLOW,
+        rule: rule('r1', { event: { kind: 'node_field_changed', kindId: KIND, field: FIELD } }),
+      },
+    ]);
+    await made.writer.write(updatedNode(['name']));
+    expect(made.queue.enqueue).toHaveBeenCalledWith([]);
+  });
+
+  it('правка со сменой вида берёт вид из события, выключенное правило пропускается', async () => {
+    const made = makeWriter([], undefined, [
+      { workflowId: WORKFLOW, rule: nodeRule({ enabled: false }) },
+    ]);
+    await made.writer.write(updatedNode([], KIND));
+    expect(made.repo.rulesForNodeKind).toHaveBeenCalledWith(KIND);
+    expect(made.records.selection).not.toHaveBeenCalled();
+    expect(made.queue.enqueue).toHaveBeenCalledWith([]);
+  });
+
+  it('папка без вида (удалена) — очередь не трогается', async () => {
+    const made = makeWriter([], undefined, [{ workflowId: WORKFLOW, rule: nodeRule() }]);
+    made.records.selection.mockResolvedValueOnce({ records: [], overflowed: false } as never);
+    await made.writer.write(updatedNode(['name']));
+    expect(made.repo.rulesForNodeKind).not.toHaveBeenCalled();
+    expect(made.queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('правила разных маршрутов — по заданию на маршрут', async () => {
+    const other = '00000000-0000-4000-8000-0000000000f2';
+    const made = makeWriter([], undefined, [
+      { workflowId: WORKFLOW, rule: nodeRule() },
+      {
+        workflowId: other,
+        rule: rule('r2', { event: { kind: 'node_created', kindId: KIND } }),
+      },
+    ]);
+    await made.writer.write(createdNode());
+    expect(made.queue.enqueue).toHaveBeenCalledWith([
+      {
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'node',
+        recordId: NODE,
+        eventId: EVENT,
+      },
+      {
+        workflowId: other,
+        ruleIds: ['r2'],
+        recordKind: 'node',
+        recordId: NODE,
+        eventId: EVENT,
+      },
+    ]);
   });
 });

@@ -372,8 +372,9 @@ export const automationViaSchema = z.discriminatedUnion('kind', [
     buttonKind: z.enum(['transition', 'action']),
     buttonId: z.uuid(),
     buttonName: z.string(),
-    /** Запись, у которой нажали кнопку. */
-    sourceKind: z.enum(['task', 'letter']),
+    /** Запись, у которой нажали кнопку (папка кнопок не имеет — `node` здесь
+     *  ради общей формы отметки с правилом). */
+    sourceKind: z.enum(['task', 'letter', 'node']),
     sourceId: z.uuid(),
     /** Нажавший. */
     actorId: z.uuid(),
@@ -384,7 +385,10 @@ export const automationViaSchema = z.discriminatedUnion('kind', [
     kind: z.literal('rule'),
     ruleId: z.uuid(),
     ruleName: z.string(),
-    sourceKind: z.enum(['task', 'letter']),
+    /** Запись-хозяин правила: задача/письмо или папка дерева проекта
+     *  (`node_created`/`node_field_changed`, #448/#38). Подписи источника в
+     *  истории нет — строка та же, что у задачи. */
+    sourceKind: z.enum(['task', 'letter', 'node']),
     sourceId: z.uuid(),
     /** Запускать шаги кнопки цели — как у шага кнопки. */
     cascade: z.boolean(),
