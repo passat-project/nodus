@@ -10,6 +10,7 @@ import {
 import { z } from 'zod';
 import {
   Permission,
+  absenceHistoryQuerySchema,
   absenceListSchema,
   absenceManageScopeSchema,
   absenceSchema,
@@ -25,6 +26,7 @@ import {
   type CreateAbsenceBody,
   type CreateAbsenceResult,
   type CurrentAbsences,
+  type AbsenceHistoryEntry,
   type ListAbsencesQuery,
   type UpdateAbsenceBody,
 } from '@nodus/contracts';
@@ -74,6 +76,12 @@ export class AbsencesController {
   }
 
   // Статический сегмент объявлен раньше `:id`: Fastify матчит его первым.
+  /** История изменений (#1097): кто, когда и что менял в отсутствиях. */
+  @Get('history')
+  history(@Query() query: unknown, @GetUser() actor: AuthUser): Promise<AbsenceHistoryEntry[]> {
+    return this.queries.history(absenceHistoryQuerySchema.parse(query), actor);
+  }
+
   @Get('current')
   @RequirePermissions(Permission.DIRECTORY_READ)
   @ApiOperation({ summary: 'Кого нет сегодня и кто уходит в ближайшие дни — для значков портала' })

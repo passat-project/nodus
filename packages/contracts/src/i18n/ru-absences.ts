@@ -155,6 +155,18 @@ export const absencesStrings = {
   noSubstitute: 'Не назначен',
   periodSummary: (count: number): string => days(count),
   delete: 'Удалить',
+  // История изменений
+  historyTitle: 'История изменений',
+  historyOpen: 'История изменений',
+  fieldPeriod: 'Период',
+  historyAllEmployees: 'Все сотрудники',
+  historyEmpty: 'За этот период изменений нет',
+  historyLoading: 'Загружаем историю…',
+  historyCreated: 'создал(а) запись',
+  historyUpdated: 'изменил(а) запись',
+  historyDeleted: 'удалил(а) запись',
+  historyOther: 'изменение',
+  historySystem: 'Система',
   // Подтверждение правки периода (перенос/растяжение полосы)
   changeTitle: 'Изменить отсутствие?',
   changeEmployee: (name: string): string => `${name} — изменится период записи`,

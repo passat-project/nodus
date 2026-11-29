@@ -223,3 +223,22 @@ export const currentAbsencesSchema = z.object({
   items: z.array(currentAbsenceSchema),
 });
 export type CurrentAbsences = z.infer<typeof currentAbsencesSchema>;
+
+/** Запись истории отсутствий (#1097): кто, когда и что сделал. */
+export const absenceHistoryEntrySchema = z.object({
+  id: z.uuid(),
+  absenceId: z.uuid().nullable(),
+  action: z.enum(['create', 'update', 'delete', 'other']),
+  actor: userRefSchema.nullable(),
+  createdAt: z.iso.datetime(),
+  /** Какие поля тронуты — для строки «изменил период, комментарий». */
+  fields: z.array(z.string()),
+});
+export type AbsenceHistoryEntry = z.infer<typeof absenceHistoryEntrySchema>;
+
+export const absenceHistoryQuerySchema = z.object({
+  from: z.iso.date(),
+  to: z.iso.date(),
+  userId: z.uuid().optional(),
+});
+export type AbsenceHistoryQuery = z.infer<typeof absenceHistoryQuerySchema>;

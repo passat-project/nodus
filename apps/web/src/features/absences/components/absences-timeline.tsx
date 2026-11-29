@@ -46,6 +46,7 @@ export function AbsencesTimeline({
   canAddFor,
   vacationByUser,
   gesture,
+  preview,
   handlers,
   isLoading,
   isError,
@@ -64,6 +65,7 @@ export function AbsencesTimeline({
   /** Дни отпуска по сотрудникам — только в режиме «График отпусков». */
   vacationByUser: ReadonlyMap<string, VacationDays> | null;
   gesture: TimelineGesture | null;
+  preview: { absenceId: string; startDate: string; endDate: string | null } | null;
   handlers: TimelineRowHandlers;
   isLoading: boolean;
   isError: boolean;
@@ -160,6 +162,7 @@ export function AbsencesTimeline({
                       canAdd={canAddFor(row.user.id)}
                       vacation={vacationByUser ? (vacationByUser.get(row.user.id) ?? null) : null}
                       gesture={gesture?.userId === row.user.id ? gesture : null}
+                      preview={preview}
                       handlers={handlers}
                     />
                   ))}

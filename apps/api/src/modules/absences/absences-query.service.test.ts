@@ -47,7 +47,12 @@ describe('AbsencesQueryService (#1097)', () => {
     profiles.findRefs.mockImplementation(async (ids: string[]) =>
       ids.map((id) => ({ id, displayName: `Имя ${id}`, avatarUrl: null })),
     );
-    service = new AbsencesQueryService(repo as never, access as never, profiles as never);
+    service = new AbsencesQueryService(
+      repo as never,
+      access as never,
+      profiles as never,
+      { listByEntities: vi.fn().mockResolvedValue([]) } as never,
+    );
   });
 
   it('list: срез окна целиком, курсора нет, фильтр сотрудника уходит в репозиторий', async () => {

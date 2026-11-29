@@ -1,4 +1,4 @@
-import { CalendarDays, Plus } from 'lucide-react';
+import { CalendarDays, History, Plus } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Switch } from '@nodus/ui/components/switch';
@@ -43,6 +43,8 @@ export function AbsencesToolbar({
   vacationPlan,
   onCreate,
   onToday,
+  historyOpen,
+  onToggleHistory,
   onScale,
   onVacationPlan,
 }: {
@@ -56,6 +58,8 @@ export function AbsencesToolbar({
   vacationPlan: boolean;
   onCreate: () => void;
   onToday: () => void;
+  historyOpen: boolean;
+  onToggleHistory: () => void;
   onScale: (scale: TimelineScale) => void;
   onVacationPlan: (on: boolean) => void;
 }) {
@@ -86,6 +90,15 @@ export function AbsencesToolbar({
         right={
           <>
             {/* Узкая шапка: подпись уступает место масштабу и режиму плана. */}
+            <Button
+              variant={historyOpen ? 'secondary' : 'ghost'}
+              onClick={onToggleHistory}
+              aria-label={ui.absences.historyOpen}
+              aria-pressed={historyOpen}
+              title={ui.absences.historyOpen}
+            >
+              <History className="size-3.5" />
+            </Button>
             <Button variant="ghost" onClick={onToday} aria-label={ui.absences.today}>
               <CalendarDays className="size-3.5 @min-[62rem]:hidden" />
               <span className="hidden @min-[62rem]:inline">{ui.absences.today}</span>

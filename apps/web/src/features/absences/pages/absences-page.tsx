@@ -7,6 +7,7 @@ import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { isOptimisticAbsenceId, useUpdateAbsence } from '../api/absences-api.js';
 import { AbsenceChangeDialog } from '../components/absence-change-dialog.js';
 import { AbsenceDialog, type AbsenceDialogMode } from '../components/absence-dialog.js';
+import { AbsencesHistoryDialog } from '../components/absences-history-dialog.js';
 import { AbsencesLegend } from '../components/absences-legend.js';
 import { AbsencesTimeline } from '../components/absences-timeline.js';
 import { AbsencesToolbar } from '../components/absences-toolbar.js';
@@ -54,6 +55,7 @@ export function AbsencesPage() {
   const { scope, absenceById } = board;
   const updateAbsence = useUpdateAbsence();
   const [dialog, setDialog] = useState<AbsenceDialogMode | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   /** Правка периода ждёт подтверждения: полосу легко задеть, а запись чужая. */
   const [pending, setPending] = useState<{
     absence: Absence;
@@ -122,7 +124,7 @@ export function AbsencesPage() {
   );
 
   return (
-    <div data-absences-page className="flex h-full min-h-0 flex-col">
+    <div data-absences-page className="relative flex h-full min-h-0 flex-col">
       <AbsencesToolbar
         toolbar={board.toolbar}
         filterDefs={board.filterDefs}
@@ -141,6 +143,8 @@ export function AbsencesPage() {
         onCreate={() => openCreate(scope.all ? null : scope.actorId)}
         onToday={() => setView({ anchor: today })}
         onScale={(scale) => setView({ scale })}
+        historyOpen={historyOpen}
+        onToggleHistory={() => setHistoryOpen((open) => !open)}
         onVacationPlan={(plan) => {
           // План отпусков — отдельный взгляд: оставленный фильтр причины
           // («Больничные») показал бы пустой график без объяснения.
@@ -161,12 +165,27 @@ export function AbsencesPage() {
         canAddFor={canAddFor}
         vacationByUser={board.vacationByUser}
         gesture={gestures.gesture}
+        preview={
+          pending
+            ? {
+                absenceId: pending.absence.id,
+                startDate: pending.next.startDate,
+                endDate: pending.next.endDate,
+              }
+            : null
+        }
         handlers={handlers}
         isLoading={board.isLoading}
         isError={board.isError}
         onRetry={board.refetch}
       />
       <AbsencesLegend shownTypes={board.shownTypes} hint={ui.absences.hintCreate} />
+      <AbsencesHistoryDialog
+        open={historyOpen}
+        users={board.users}
+        today={today}
+        onClose={() => setHistoryOpen(false)}
+      />
       {pending ? (
         <AbsenceChangeDialog
           absence={pending.absence}

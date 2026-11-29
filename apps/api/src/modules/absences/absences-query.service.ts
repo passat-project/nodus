@@ -7,6 +7,8 @@ import {
   publicAbsenceType,
   shiftAbsenceDate,
   type Absence,
+  type AbsenceHistoryEntry,
+  type AbsenceHistoryQuery,
   type AbsenceList,
   type AbsenceManageScope,
   type AuthUser,
@@ -20,6 +22,8 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { companyDate } from '../../core/time/company-time.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
+import { AuditRepository } from '../../core/audit/audit.repository.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
 import { absenceRefIds, toAbsenceDto } from './absence-dto.mapper.js';
 import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
 
@@ -33,6 +37,7 @@ export class AbsencesQueryService {
   constructor(
     private readonly absences: AbsencesRepository,
     private readonly access: AbsenceAccessService,
+    private readonly audit: AuditRepository,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
 
@@ -110,5 +115,47 @@ export class AbsencesQueryService {
     const unique = [...new Set(ids)];
     const refs = unique.length > 0 ? await this.profiles.findRefs(unique, tx) : [];
     return new Map(refs.map((ref) => [ref.id, ref]));
+  }
+
+  /**
+   * История изменений (#1097): журнал аудита по отсутствиям видимых людей.
+   * Отдаём свежие сверху; «что тронуто» — ключи присланного патча.
+   */
+  async history(query: AbsenceHistoryQuery, actor: AuthUser): Promise<AbsenceHistoryEntry[]> {
+    const scope = await this.access.scopeOf(actor);
+    if (query.userId && !canSeeAbsenceDetails(scope, query.userId)) {
+      throw DomainException.forbidden('Cannot see absences of this employee');
+    }
+    const records = await this.absences.findWindow(query.from, query.to, {
+      userId: query.userId,
+    });
+    const visible = records.filter((record) => canSeeAbsenceDetails(scope, record.userId));
+    const entries = await this.audit.listByEntities({
+      entityType: 'absence',
+      entityIds: visible.map((record) => record.id),
+      from: new Date(`${query.from}T00:00:00.000Z`),
+      to: new Date(`${query.to}T23:59:59.999Z`),
+      limit: 200,
+    });
+    const refs = await this.refsOf(
+      entries.flatMap((entry) => (entry.actorId ? [entry.actorId] : [])),
+    );
+    return entries.map((entry) => ({
+      id: entry.id,
+      absenceId: entry.entityId,
+      action:
+        entry.action === 'absence.create'
+          ? 'create'
+          : entry.action === 'absence.update'
+            ? 'update'
+            : entry.action === 'absence.delete'
+              ? 'delete'
+              : 'other',
+      actor: entry.actorId ? (refs.get(entry.actorId) ?? null) : null,
+      createdAt: entry.createdAt.toISOString(),
+      fields: Object.keys((entry.details ?? {}) as Record<string, unknown>).filter(
+        (key) => key !== 'id' && key !== 'userId',
+      ),
+    }));
   }
 }

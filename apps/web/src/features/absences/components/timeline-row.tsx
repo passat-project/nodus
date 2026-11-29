@@ -73,6 +73,8 @@ export const TimelineRowView = memo(function TimelineRowView({
   vacation: VacationDays | null;
   /** Жест, относящийся к этой строке (иначе `null`). */
   gesture: TimelineGesture | null;
+  /** Ожидающий подтверждения период: полоса держится здесь, пока не решат. */
+  preview: { absenceId: string; startDate: string; endDate: string | null } | null;
   handlers: TimelineRowHandlers;
 }) {
   const { user } = row;
