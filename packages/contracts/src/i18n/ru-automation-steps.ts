@@ -246,6 +246,9 @@ export const stepProblemStrings = {
   step_empty: 'Шаг не настроен: выберите, что он делает',
   step_target_unsupported: 'Шаг не умеет менять такие записи — выберите задачи',
   step_field_unsupported: 'Срок и приоритет есть только у задач',
+  step_window_fields_letter: 'У писем в окне кнопки нет полей — уберите поля из шага',
+  step_window_priority:
+    'Окно кнопки не меняет приоритет — измените его отдельным шагом «Изменить поля»',
   step_transition_unknown: 'Кнопки, которую нажимает шаг, больше нет в маршруте типа',
   step_people_field_not_user: 'Людей можно взять только из поля «Сотрудник» или «Сотрудники»',
   step_people_not_in_category:

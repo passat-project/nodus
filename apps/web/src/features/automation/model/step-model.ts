@@ -111,7 +111,7 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
       return {
         kind,
         ...base,
-        recipients: [{ kind: 'record', role: 'assignee' }],
+        recipients: [{ kind: 'record', role: category === 'letter' ? 'creator' : 'assignee' }],
         text: { kind: 'text', text: '' },
       };
     case 'post_message':
@@ -129,8 +129,11 @@ export const NESTED_STEP_KINDS = [
   'post_message',
 ] as const satisfies readonly WorkflowNestedStep['kind'][];
 
-export function newNestedStep(kind: (typeof NESTED_STEP_KINDS)[number]): WorkflowNestedStep {
-  return newCatalogStep(kind, 'task') as WorkflowNestedStep;
+export function newNestedStep(
+  kind: (typeof NESTED_STEP_KINDS)[number],
+  category: 'task' | 'letter' = 'task',
+): WorkflowNestedStep {
+  return newCatalogStep(kind, category) as WorkflowNestedStep;
 }
 
 /** Выборка шага ↔ запрос конструктора #635 (квантор шагу не нужен). */

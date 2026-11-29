@@ -4,7 +4,7 @@ import type {
   ProcessCategory,
   WorkflowNestedStep,
 } from '@nodus/contracts';
-import { STEP_LIMITS, customFieldIdOfKey, ui } from '@nodus/contracts';
+import { STEP_LIMITS, WORKFLOW_STEPS_BY_CATEGORY, customFieldIdOfKey, ui } from '@nodus/contracts';
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { NESTED_STEP_KINDS, newNestedStep } from '../../../model/step-model.js';
@@ -38,6 +38,10 @@ export function NestedSteps(
   const s = ui.automation.steps;
   const definitions = useCustomFieldDefinitions().data ?? [];
   const category = nestedCategory(step, definitions);
+  // Меню вложенного шага — словарь категории записи цикла: у письма нет ни
+  // участников-ролей задачи, ни связей (как проверка публикации).
+  const allowed = WORKFLOW_STEPS_BY_CATEGORY[category] as readonly string[];
+  const kinds = NESTED_STEP_KINDS.filter((kind) => allowed.includes(kind));
   const setSteps = (steps: WorkflowNestedStep[]) => onChange({ ...step, steps });
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
@@ -71,11 +75,11 @@ export function NestedSteps(
       {readOnly || step.steps.length >= STEP_LIMITS.nested ? null : (
         <AddRuleMenu
           label={s.addNested}
-          items={NESTED_STEP_KINDS.map((kind) => ({
+          items={kinds.map((kind) => ({
             id: kind,
             label: s.kinds[kind],
             title: s.kindHints[kind],
-            onSelect: () => setSteps([...step.steps, newNestedStep(kind)]),
+            onSelect: () => setSteps([...step.steps, newNestedStep(kind, category)]),
           }))}
         />
       )}

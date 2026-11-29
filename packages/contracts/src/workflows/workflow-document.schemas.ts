@@ -351,6 +351,10 @@ export const workflowProblemCodeSchema = z.enum([
   'step_empty',
   'step_target_unsupported',
   'step_field_unsupported',
+  /** Окно перевода письма полей не несёт (любое поле шага — ошибка шага);
+   *  окно перевода не меняет приоритет — только срок. */
+  'step_window_fields_letter',
+  'step_window_priority',
   'step_transition_unknown',
   'step_people_field_not_user',
   /** Люди шага из роли, которой у записи категории нет: у письма нет

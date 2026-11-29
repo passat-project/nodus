@@ -201,7 +201,7 @@ describe('шаги кнопок — проверки публикации (#634)
     expect(codes).toEqual([]);
   });
 
-  it('приоритет в окне перевода — step_field_unsupported', () => {
+  it('приоритет в окне перевода — step_window_priority', () => {
     const codes = stepCodes(
       document({
         transition: [
@@ -218,7 +218,8 @@ describe('шаги кнопок — проверки публикации (#634)
         stepTransitionFacts: new Map([[TYPE, new Set([TRANSITION])]]),
       },
     );
-    expect(codes).toContain('step_field_unsupported');
+    expect(codes).toContain('step_window_priority');
+    expect(codes).not.toContain('step_field_unsupported');
   });
 
   it('срок в окне перевода — допустим: окно перевода несёт только срок', () => {
@@ -424,6 +425,84 @@ describe('вложенные шаги «для каждой записи» — �
         writes: [{ field: 'deadline', value: { kind: 'value', value: null } }],
       },
     ]);
+    expect(codes).not.toContain('step_field_unsupported');
+  });
+});
+
+/** Вид записей цели шага: шаг меняет записи выборки, а не записи кнопки —
+ *  поле-ссылка на письмо даёт письма даже в маршруте задачи (#634). */
+describe('вид записей цели шага — не только категория кнопки (#634)', () => {
+  const refTarget = (field: string) => target({ kind: 'ref_field', field: `cf.${field}` });
+  const selfTarget = target({ kind: 'self' });
+  const users = { kind: 'users', userIds: [USER] };
+  const write = (field: string) => ({ field, value: { kind: 'value', value: null } });
+  /** Шаг «Перевести» по кнопке: цель и поля окна подставляет тест. */
+  const windowStep = {
+    kind: 'transition',
+    to: { kind: 'button', typeId: TYPE, transitionId: TRANSITION },
+  };
+  /** Шаги верхнего уровня маршрута задачи с целью «по ссылке из поля». */
+  const topCodes = (steps: readonly unknown[]): string[] =>
+    stepCodes(document({ transition: steps }), { category: 'task', definitions: refDefinitions });
+  /** Вложенные шаги «для каждой записи» по выборке писем. */
+  const letterNested = (steps: readonly unknown[]): string[] =>
+    stepCodes(
+      document({ transition: [{ kind: 'for_each', target: refTarget(REF_LETTER), steps }] }),
+      { category: 'task', definitions: refDefinitions },
+    );
+
+  it('участники по выборке писем — step_target_unsupported', () => {
+    const step = { kind: 'set_participants', assignee: users, target: refTarget(REF_LETTER) };
+    expect(topCodes([step])).toContain('step_target_unsupported');
+  });
+
+  it('связи по выборке писем — step_target_unsupported', () => {
+    const links = { kind: 'link_records', relation: 'relates', direction: 'out' };
+    const step = { ...links, target: refTarget(REF_LETTER) };
+    expect(topCodes([step])).toContain('step_target_unsupported');
+  });
+
+  it('участники во вложенном шаге по письмам — step_target_unsupported', () => {
+    const step = { kind: 'set_participants', assignee: users, target: selfTarget };
+    expect(letterNested([step])).toContain('step_target_unsupported');
+  });
+
+  it('срок у «Изменить поля» по выборке писем — step_field_unsupported', () => {
+    const step = { kind: 'set_fields', target: refTarget(REF_LETTER), writes: [write('deadline')] };
+    expect(topCodes([step])).toContain('step_field_unsupported');
+  });
+
+  it('приоритет у «Изменить поля» по выборке писем — step_field_unsupported', () => {
+    const step = { kind: 'set_fields', target: refTarget(REF_LETTER), writes: [write('priority')] };
+    expect(topCodes([step])).toContain('step_field_unsupported');
+  });
+
+  it('срок у «Изменить поля» по выборке задач — допустим', () => {
+    const step = { kind: 'set_fields', target: refTarget(REF_TASK), writes: [write('deadline')] };
+    expect(topCodes([step])).not.toContain('step_field_unsupported');
+  });
+
+  it('поля окна перевода по выборке писем — step_window_fields_letter', () => {
+    const step = { ...windowStep, target: refTarget(REF_LETTER), writes: [write('deadline')] };
+    expect(topCodes([step])).toContain('step_window_fields_letter');
+    expect(topCodes([step])).not.toContain('step_field_unsupported');
+  });
+
+  it('поля окна вложенного перевода по письмам — step_window_fields_letter', () => {
+    const step = { ...windowStep, target: selfTarget, writes: [write('deadline')] };
+    expect(letterNested([step])).toContain('step_window_fields_letter');
+  });
+
+  it('перевод по выборке писем без полей окна — без проблем окна', () => {
+    const step = { ...windowStep, target: refTarget(REF_LETTER) };
+    expect(topCodes([step])).not.toContain('step_window_fields_letter');
+  });
+
+  it('приоритет в окне вложенного перевода по задачам — step_window_priority', () => {
+    const step = { ...windowStep, target: selfTarget, writes: [write('priority')] };
+    const forEach = { kind: 'for_each', target: target({ kind: 'subtasks' }), steps: [step] };
+    const codes = stepCodes(document({ transition: [forEach] }), { category: 'task' });
+    expect(codes).toContain('step_window_priority');
     expect(codes).not.toContain('step_field_unsupported');
   });
 });
