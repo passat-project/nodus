@@ -78,6 +78,9 @@ export class OrgStructureProvider implements OrgStructureReader {
       where: {
         id: { in: [...new Set(departmentIds)] },
         isActive: true,
+        // Только оргструктура компании: у юридических лиц «руководителя
+        // подразделения» как получателя задания нет (как managerChainOf).
+        kind: 'management',
         head: { is: { status: 'active' } },
       },
       select: { id: true, headId: true },

@@ -49,6 +49,7 @@ describe('OrgStructureProvider — руководители подразделе
       where: {
         id: { in: ['d-1', 'd-2'] },
         isActive: true,
+        kind: 'management',
         head: { is: { status: 'active' } },
       },
       select: { id: true, headId: true },

@@ -334,7 +334,9 @@ export class StepRunner {
       if (record.kind !== 'task' && record.kind !== 'letter') {
         throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
       }
-      const nested: StepRunContext = { ...ctx, host: { kind: record.kind, id: record.id } };
+      // Окно спрашивает только шаги верхнего уровня: вложенным ввод не положен.
+      const host = { kind: record.kind, id: record.id };
+      const nested: StepRunContext = { ...ctx, host, inputs: undefined };
       for (const [index, child] of step.steps.entries()) {
         report.push(...(await this.runOne(tx, child, `${path}.${index + 1}`, nested)));
       }
