@@ -19,7 +19,6 @@ import { formulaNodeSchema } from '../custom-fields/formula.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { transitionFormInputSchema, transitionFormSchema } from './transition-form.schemas.js';
 import {
-  docIdSchema,
   stageColorSchema,
   stageOutcomeSchema,
   taskSystemStateSchema,

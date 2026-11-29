@@ -1,13 +1,11 @@
-/* eslint-disable nodus-internal/max-lines-warn -- движок перехода (#630): план номеров кнопки — до применения окна */
+/* eslint-disable nodus-internal/max-lines-warn -- движок перехода и действия: порядок нажатия (окно → гейты → номера → статус → журнал → шаги #634) читается одним файлом */
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
   isFinalState,
-  lockFieldFilled,
   matchesDecider,
-  windowWritableKeys,
   type ProcessCategory,
   type TransitionFormInput,
   type WorkflowAction,
@@ -19,9 +17,6 @@ import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type {
   WorkflowActor,
   WorkflowActorSubject,
-  WorkflowFormApplied,
-  WorkflowFormMeta,
-  WorkflowGateFacts,
   WorkflowStageChangeMeta,
 } from '../../../../core/ports/workflow-entity.port.js';
 import type {
@@ -50,9 +45,9 @@ import {
   type GateRuntime,
 } from './transition-availability.js';
 import * as exec from './transition-execution-helpers.js';
-import { windowOf } from '../transition-form.js';
 import { WorkflowEntityRegistry } from './entity-adapter.registry.js';
-import { StepRunner, type StepOwner } from '../steps/step-runner.service.js';
+import { StepRunner } from '../steps/step-runner.service.js';
+import { runButtonSteps } from '../steps/run-button-steps.js';
 import { TransitionRecordsRepository } from './transition-records.repository.js';
 import { WorkflowRepository, type LoadedWorkflow, type StageRow } from '../workflow.repository.js';
 
@@ -211,8 +206,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
         'Collective transition requires press quorum',
       );
     }
-    const applied = await this.applyForm(
+    const applied = await exec.applyWindowForm(
       adapter,
+      this.subjectWithPermissions.bind(this),
       category,
       tx,
       entityId,
@@ -291,10 +287,13 @@ export class WorkflowEngine implements WorkflowEnginePort {
       workflow,
       effectiveTargetId(pick.t, targetFacts, workflow.stages, targetCtx1),
     );
+    // Пост-действие «Присвоить номер» (#55, Р1): номер выдаётся в этой же
+    // транзакции ДО смены стадии — откат перехода не сдвигает счётчик.
+    const numbering = await exec.assignNumber(this.numbers, tx, subject1, pick.t);
     // Пост-функция «Присвоить номер» с полем-счётчиком (#630): план ВСЕХ
     // номеров ИСПОЛНЯЕМОЙ кнопки — после окна (его значения видны вставкам),
     // до смены стадии. Нет места/пустая вставка — 409, действие откатывается.
-    const numberPlan = await exec.planTransitionNumbers(
+    const assignedNumbers = await exec.issueButtonNumbers(
       tx,
       this.numberIssue,
       adapter,
@@ -303,13 +302,6 @@ export class WorkflowEngine implements WorkflowEnginePort {
       opts,
       actor,
     );
-    // Пост-действие «Присвоить номер» (#55, Р1): номер выдаётся в этой же
-    // транзакции ДО смены стадии — откат перехода не сдвигает счётчик.
-    const numbering = await exec.assignNumber(this.numbers, tx, subject1, pick.t);
-    const assignedNumbers = numberPlan.ok ? await numberPlan.issue(tx, entityId) : {};
-    if (numberPlan.ok && Object.keys(assignedNumbers).length > 0) {
-      await adapter.applyNumbers?.(tx, entityId, actor.id, assignedNumbers);
-    }
     const recordId = randomUUID();
     const fromStage =
       workflow.stages.find((s) => s.id === subject0.stageId) ??
@@ -359,7 +351,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
     // Шаги кнопки (#634) — после смены статуса и журнала, по порядку, в этой
     // же транзакции: ошибка шага откатывает нажатие целиком.
     if (opts.automation === undefined || opts.automation.runSteps) {
-      await this.runSteps(
+      await runButtonSteps(
+        this.steps,
+        this,
         tx,
         entityId,
         category,
@@ -440,8 +434,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
     // телом, а лишние поля писались мимо окна).
     const asTransition = action as unknown as TransitionDef;
     exec.assertFormAllowed(asTransition, opts.form);
-    const applied = await this.applyForm(
+    const applied = await exec.applyWindowForm(
       adapter,
+      this.subjectWithPermissions.bind(this),
       category,
       tx,
       entityId,
@@ -487,20 +482,8 @@ export class WorkflowEngine implements WorkflowEnginePort {
         transitionName: action.name,
       });
     }
-    // «Присвоить номер» действия (#634): тот же план, что у перехода.
-    const numberPlan = await exec.planTransitionNumbers(
-      tx,
-      this.numberIssue,
-      adapter,
-      entityId,
-      asTransition,
-      {},
-      actor,
-    );
-    const assignedNumbers = numberPlan.ok ? await numberPlan.issue(tx, entityId) : {};
-    if (numberPlan.ok && Object.keys(assignedNumbers).length > 0) {
-      await adapter.applyNumbers?.(tx, entityId, actor.id, assignedNumbers);
-    }
+    // «Присвоить номер» действия (#634): тот же блок, что у перехода.
+    await exec.issueButtonNumbers(tx, this.numberIssue, adapter, entityId, asTransition, {}, actor);
     const recordId = randomUUID();
     await this.records.insert(tx, {
       id: recordId,
@@ -519,7 +502,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
       fields: applied.fields,
       timeEntryId: applied.timeEntryId,
     });
-    await this.runSteps(
+    await runButtonSteps(
+      this.steps,
+      this,
       tx,
       entityId,
       category,
@@ -542,80 +527,6 @@ export class WorkflowEngine implements WorkflowEnginePort {
         ? { commentLabel: exec.commentLabelOf(asTransition) }
         : {}),
       ...(applied.result ? { result: applied.result } : {}),
-    };
-  }
-
-  /** Шаги владельца (#634): хозяин — эта запись; перевод записей шагом —
-   *  этот же движок от имени системы (каскад ограничен глубиной). */
-  private async runSteps(
-    tx: TransactionClient,
-    entityId: string,
-    category: ProcessCategory,
-    actor: WorkflowActor,
-    steps: TransitionDef['rules']['steps'],
-    owner: StepOwner,
-    depth: number,
-  ): Promise<void> {
-    if (category !== 'task' && category !== 'letter') return;
-    await this.steps.run(tx, steps, {
-      host: { kind: category, id: entityId },
-      actor,
-      owner,
-      depth,
-      transition: async (innerTx, record, choice, o) => {
-        await this.execute(innerTx, record.id, record.kind, actor, choice, {
-          ...(o.form ? { form: o.form } : {}),
-          automation: { depth: o.depth, runSteps: o.runSteps },
-        });
-      },
-    });
-  }
-
-  /** Выбор кнопки и сверка окна — `exec.pickTransition` /
-   *  `exec.assertFormAllowed` (#378/#380, лимит I5 движка). */
-
-  private async applyForm(
-    adapter: ReturnType<WorkflowEntityRegistry['get']>,
-    category: ProcessCategory,
-    tx: TransactionClient,
-    entityId: string,
-    actor: WorkflowActor,
-    t: TransitionDef,
-    form: TransitionFormInput | undefined,
-    facts: WorkflowGateFacts,
-    pressCompletion = false,
-  ): Promise<WorkflowFormApplied> {
-    if (!form || Object.keys(form).length === 0) return exec.EMPTY_APPLIED;
-    const meta = this.formMeta(t, facts, pressCompletion);
-    // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по
-    // факту, а не по вере клиента (запись времени не задваивается).
-    if (form.time && t.form?.enabled) {
-      const section = t.form.sections.find((s) => s.kind === 'time');
-      if (section?.kind === 'time' && section.mode === 'if_empty') {
-        const subject = await this.subjectWithPermissions(tx, entityId, category, actor);
-        if (subject.facts.spentMinutes > 0) {
-          const rest = { ...form };
-          delete rest.time;
-          if (Object.keys(rest).length === 0) return exec.EMPTY_APPLIED;
-          return adapter.applyForm(tx, entityId, actor, rest, meta);
-        }
-      }
-    }
-    return adapter.applyForm(tx, entityId, actor, form, meta);
-  }
-
-  /** Ключи окна, которые оно пишет мимо замка записи (#496, Р4, В10):
-   *  настроенный раздел «Поля» и пустые поля из условия «Заполнены поля».
-   *  Факты — состояние ДО окна (окно не даёт права писать закреплённое). */
-  private formMeta(
-    t: TransitionDef,
-    facts: WorkflowGateFacts,
-    pressCompletion = false,
-  ): WorkflowFormMeta {
-    const { sections } = windowOf(t.form, t.rules);
-    return {
-      writableKeys: windowWritableKeys(sections, (key) => lockFieldFilled(key, facts)),
-      ...(pressCompletion ? { pressCompletion: true } : {}),
     };
   }
 

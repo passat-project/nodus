@@ -72,6 +72,8 @@ export interface WorkflowEnginePort {
       /** Завершение раунда сбора (#434): разрешает коллективную кнопку и
        *  обходит обычные условия «кто» — кворум уже собран. Гейты остаются. */
       pressCompletion?: boolean;
+      /** Перевод шагом кнопки или правилом (#634): от имени системы. */
+      automation?: { depth: number; runSteps: boolean };
     },
   ): Promise<TransitionExecution>;
 
