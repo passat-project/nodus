@@ -13,7 +13,9 @@ import { PANEL_HIDDEN_HINT } from '../../../shared/ui/entity-card/card-width-hin
 import {
   mergeAllGroups,
   splitActiveTab,
+  toggleTabInGroup,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
+import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-types.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
@@ -64,7 +66,10 @@ export function ProjectCard({ projectId }: { projectId: string }) {
   const participant = project ? isProjectParticipant(project) : false;
   const { data: conversation } = useProjectConversation(projectId, participant);
   const savedViews = useProjectSavedViews(projectId);
-  const [addListOpen, setAddListOpen] = useState(false);
+  // Окно «Новый список» открыто из «+» этой области (#1076): созданный
+  // список встаёт в неё, а не всегда в первую.
+  const [addListGroup, setAddListGroup] = useState<string | null>(null);
+  const [placement, setPlacement] = useState<{ groupId: string; tabId: string } | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
   const viewTabs = useMemo(() => savedViews.data ?? [], [savedViews.data]);
@@ -76,6 +81,17 @@ export function ProjectCard({ projectId }: { projectId: string }) {
     defaultGroups: PROJECT_DEFAULT_GROUPS,
   });
   const { state } = cardTabs;
+  // Вкладка нового списка появилась (refetch видов) не в той области —
+  // переносим в область своего «+» (derive-during-render: один раз).
+  if (placement && stableTabs.includes(placement.tabId)) {
+    const holder = state.groups.find((group) => group.tabs.includes(placement.tabId));
+    if (holder) {
+      setPlacement(null);
+      if (holder.id !== placement.groupId && state.groups.some((g) => g.id === placement.groupId)) {
+        cardTabs.toggleInGroup(placement.groupId, placement.tabId);
+      }
+    }
+  }
   const visible = new Set(cardTabs.visibleTabs);
   const viewsById = useMemo(() => new Map(viewTabs.map((view) => [view.id, view])), [viewTabs]);
   const tabDefs: CardTabDef[] = [
@@ -159,16 +175,18 @@ export function ProjectCard({ projectId }: { projectId: string }) {
           }
           onHideTab={cardTabs.toggleHidden}
           canHideTab={() => true}
-          trailing={(group) =>
-            group.id === state.groups[0]?.id ? (
-              <ProjectTabsTrailing
-                visible={cardTabs.visibleTabs}
-                viewTabs={viewTabs}
-                onToggle={cardTabs.toggleHidden}
-                onAddList={() => setAddListOpen(true)}
-              />
-            ) : null
-          }
+          trailing={(group) => (
+            <ProjectTabsTrailing
+              groupTabs={group.tabs}
+              sideOf={(tabId) => sideOfTab(state, group.id, tabId)}
+              canToggle={(tabId) =>
+                toggleTabInGroup(state, cardTabs.hidden, group.id, tabId) !== null
+              }
+              viewTabs={viewTabs}
+              onToggle={(tabId) => cardTabs.toggleInGroup(group.id, tabId)}
+              onAddList={() => setAddListGroup(group.id)}
+            />
+          )}
           actions={(group, active) =>
             active?.id === 'channel' && conversationId ? (
               <ChatPanelToggle
@@ -194,13 +212,19 @@ export function ProjectCard({ projectId }: { projectId: string }) {
         />
       ) : null}
 
-      {addListOpen ? (
+      {addListGroup ? (
         <ProjectAddListTabDialog
           projectId={project.id}
           canManage={project.access.canManage}
           open
-          onOpenChange={setAddListOpen}
-          onSaved={() => void savedViews.refetch()}
+          onOpenChange={(open) => {
+            if (!open) setAddListGroup(null);
+          }}
+          onSaved={(view) => {
+            // Новый список — в область, чей «+» нажат (#1076).
+            setPlacement({ groupId: addListGroup, tabId: `view:${view.id}` });
+            void savedViews.refetch();
+          }}
         />
       ) : null}
 
@@ -223,4 +247,11 @@ export function ProjectCard({ projectId }: { projectId: string }) {
       </CardHeaderActionsPortal>
     </div>
   );
+}
+
+/** Где вкладка, если она в СОСЕДНЕЙ области (#1076): «слева»/«справа» в «+». */
+function sideOfTab(state: CardTabsState, groupId: string, tabId: string): string | null {
+  const index = state.groups.findIndex((group) => group.tabs.includes(tabId));
+  if (index < 0 || state.groups[index]!.id === groupId) return null;
+  return index === 0 ? ui.projects.tabsSideLeft : ui.projects.tabsSideRight;
 }

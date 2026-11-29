@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CardKind, CardTabsPref } from '@nodus/contracts';
 
 import { useUiPrefsStore } from '../../preferences/ui-prefs-store.js';
+import { toggleTabInGroup } from './card-tabs-actions.js';
 import { createCardTabsState, normalizeGroups, type CardTabsState } from './card-tabs-model.js';
 import {
   groupsFromDefaultGroups,
@@ -317,6 +318,23 @@ export function useCardTabs(options: UseCardTabsOptions) {
     [hidden, options, panelOpen, persist, widths],
   );
 
+  // «+» области (#1076): своя галочка у каждой области — показать вкладку
+  // здесь, перенести из соседней или скрыть (`toggleTabInGroup`).
+  const toggleInGroup = useCallback(
+    (groupId: string, tabId: string) => {
+      const next = toggleTabInGroup(state, hidden, groupId, tabId);
+      if (!next) return;
+      const nextState = createCardTabsState(next.groups, {
+        visited: [...Object.keys(state.visited), tabId],
+        focusGroupId: groupId,
+      });
+      setHidden(next.hidden);
+      setState(nextState);
+      persist(nextState, next.hidden, widths, panelOpen);
+    },
+    [hidden, panelOpen, persist, state, widths],
+  );
+
   const visibleTabs = useMemo(
     () => [...options.stableTabs.filter((id) => !hidden.includes(id)), ...(options.fileTabs ?? [])],
     [hidden, options.fileTabs, options.stableTabs],
@@ -354,6 +372,7 @@ export function useCardTabs(options: UseCardTabsOptions) {
     splitIntoTwo,
     hidden,
     toggleHidden,
+    toggleInGroup,
     visibleTabs,
     widths,
     setGroupWidths,

@@ -62,17 +62,24 @@ export function projectViewTabDefs(views: readonly SavedView[]): CardTabDef[] {
   }));
 }
 
-/** «+» личного набора вкладок: скрытие/возврат системных вкладок и вкладок-
- *  списков (#435 — только видимость; удаление списка — кнопкой в его панели)
- *  и создание нового («Новый список»). Последнюю видимую скрыть нельзя
- *  (рабочая зона не остаётся пустой). */
+/** «+» области вкладок (#1076): у КАЖДОЙ области свой «+». Галочка —
+ *  «вкладка в этой области»: снять — скрыть, поставить — показать здесь (из
+ *  соседней области вкладка переезжает, рядом подписано, где она сейчас).
+ *  Последнюю вкладку области снять или забрать нельзя — область не остаётся
+ *  пустой. «Новый список» появляется в области, чей «+» нажат. */
 export function ProjectTabsTrailing({
-  visible,
+  groupTabs,
+  sideOf,
+  canToggle,
   viewTabs,
   onToggle,
   onAddList,
 }: {
-  visible: readonly string[];
+  /** Вкладки ЭТОЙ области — у них галочка. */
+  groupTabs: readonly string[];
+  /** Где вкладка сейчас, если в соседней области (подпись «слева/справа»). */
+  sideOf: (tabId: string) => string | null;
+  canToggle: (tabId: string) => boolean;
   viewTabs: readonly SavedView[];
   onToggle: (id: string) => void;
   onAddList: () => void;
@@ -100,12 +107,12 @@ export function ProjectTabsTrailing({
             <DropdownMenuGroup>
               {viewTabs.map((view) => {
                 const tabId = `view:${view.id}`;
-                const checked = visible.includes(tabId);
+                const side = sideOf(tabId);
                 return (
                   <DropdownMenuCheckboxItem
                     key={view.id}
-                    checked={checked}
-                    disabled={checked && visible.length <= 1}
+                    checked={groupTabs.includes(tabId)}
+                    disabled={!canToggle(tabId)}
                     onCheckedChange={() => onToggle(tabId)}
                     onSelect={(event) => event.preventDefault()}
                   >
@@ -113,6 +120,7 @@ export function ProjectTabsTrailing({
                       {view.name}
                       <span className="ml-1.5 text-muted-foreground">
                         {listsStrings.listEntityLabels[view.entity]}
+                        {side ? ` · ${side}` : ''}
                       </span>
                     </span>
                   </DropdownMenuCheckboxItem>
@@ -123,16 +131,17 @@ export function ProjectTabsTrailing({
         ) : null}
         <DropdownMenuSeparator />
         {PROJECT_TAB_IDS.map((id) => {
-          const checked = visible.includes(id);
+          const side = sideOf(id);
           return (
             <DropdownMenuCheckboxItem
               key={id}
-              checked={checked}
-              disabled={checked && visible.length <= 1}
+              checked={groupTabs.includes(id)}
+              disabled={!canToggle(id)}
               onCheckedChange={() => onToggle(id)}
               onSelect={(event) => event.preventDefault()}
             >
               {TAB_META[id].label}
+              {side ? <span className="ml-1.5 text-muted-foreground">· {side}</span> : null}
             </DropdownMenuCheckboxItem>
           );
         })}

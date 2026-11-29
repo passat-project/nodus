@@ -61,7 +61,9 @@ describe('ProjectTabsTrailing: «+» с вкладками-списками (#43
     const saved = view('v-1', 'Сметы', 'letter');
     render(
       <ProjectTabsTrailing
-        visible={['structure', 'tasks', 'view:v-1']}
+        groupTabs={['structure', 'tasks', 'view:v-1']}
+        sideOf={() => null}
+        canToggle={() => true}
         viewTabs={[saved]}
         onToggle={vi.fn()}
         onAddList={onAddList}
@@ -76,5 +78,37 @@ describe('ProjectTabsTrailing: «+» с вкладками-списками (#43
     expect(screen.getByText('Сметы')).not.toBeNull();
     // Удаление списка — кнопкой в его панели, не в меню видимости вкладок.
     expect(screen.queryByLabelText('Удалить вкладку-список')).toBeNull();
+  });
+});
+
+describe('«+» области: своя галочка у каждой стороны (#1076)', () => {
+  beforeEach(() => {
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.setPointerCapture ??= () => undefined;
+    Element.prototype.releasePointerCapture ??= () => undefined;
+  });
+
+  it('галочка — вкладки этой области; вкладка соседней подписана, где она', () => {
+    const onToggle = vi.fn();
+    render(
+      <ProjectTabsTrailing
+        groupTabs={['channel']}
+        sideOf={(id) => (id === 'channel' ? null : 'слева')}
+        canToggle={(id) => id !== 'channel'}
+        viewTabs={[]}
+        onToggle={onToggle}
+        onAddList={vi.fn()}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Вкладки' }));
+    const channel = screen.getByRole('menuitemcheckbox', { name: /Канал/ });
+    expect(channel.getAttribute('aria-checked')).toBe('true');
+    // Последнюю вкладку области снять нельзя.
+    expect(channel.getAttribute('data-disabled')).not.toBeNull();
+    const tasks = screen.getByRole('menuitemcheckbox', { name: /Задачи/ });
+    expect(tasks.getAttribute('aria-checked')).toBe('false');
+    expect(tasks.textContent).toContain('слева');
+    fireEvent.click(tasks);
+    expect(onToggle).toHaveBeenCalledWith('tasks');
   });
 });

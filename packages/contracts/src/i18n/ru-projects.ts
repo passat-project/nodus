@@ -57,6 +57,9 @@ export const projectsStrings = {
   tabHistory: 'История',
   tabsLabel: 'Вкладки проекта',
   tabsManage: 'Вкладки',
+  /** «+» области (#1076): вкладка соседней области — где она сейчас. */
+  tabsSideLeft: 'слева',
+  tabsSideRight: 'справа',
   channel: 'Канал проекта',
   noChannel: 'У проекта пока нет канала в мессенджере',
   membersEmpty: 'В проекте пока нет участников',
