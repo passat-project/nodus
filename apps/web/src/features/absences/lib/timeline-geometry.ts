@@ -7,11 +7,11 @@ import { uiPx } from '../../../shared/ui/ui-scale.js';
  */
 
 /** Высота одной дорожки строки (пересечения идут дорожками друг под другом). */
-export const LANE_HEIGHT = uiPx(24);
+export const LANE_HEIGHT = uiPx(18);
 /** Высота полосы отсутствия внутри дорожки. */
-export const BAR_HEIGHT = uiPx(20);
+export const BAR_HEIGHT = uiPx(16);
 /** Поле строки сверху и снизу. */
-export const ROW_PADDING = uiPx(5);
+export const ROW_PADDING = uiPx(2);
 /** Шапка шкалы — постоянной высоты во всех масштабах (переключение вида не
  *  двигает строки): месяц — одна строка дней, квартал — месяцы + дни, год —
  *  только месяцы. */
@@ -19,7 +19,7 @@ export const HEADER_HEIGHT = uiPx(40);
 export const HEADER_MONTH_HEIGHT = uiPx(20);
 export const HEADER_DAY_HEIGHT = HEADER_HEIGHT - HEADER_MONTH_HEIGHT;
 /** Высота заголовка группы-подразделения. */
-export const GROUP_HEIGHT = uiPx(28);
+export const GROUP_HEIGHT = uiPx(24);
 
 /** Высота строки сотрудника с `laneCount` дорожками. */
 export function rowHeight(laneCount: number): number {

@@ -61,7 +61,10 @@ function TimeSelect({
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="h-7 w-14 text-sm tabular-nums" aria-label={label}>
+      <SelectTrigger
+        className="h-7 w-16 px-2 text-sm tabular-nums [&>svg]:size-3 [&>svg]:opacity-60"
+        aria-label={label}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" className="max-h-56">

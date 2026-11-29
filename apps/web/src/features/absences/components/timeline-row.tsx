@@ -5,7 +5,6 @@ import { cn } from '@nodus/ui/lib/utils';
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { applyDrag, type DragEdge } from '../lib/drag-math.js';
 import { clipBar } from '../lib/timeline-bars.js';
 import {
@@ -103,14 +102,10 @@ export const TimelineRowView = memo(function TimelineRowView({
           title={user.displayName}
           className="relative flex min-w-0 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <PersonAvatar
-            name={user.displayName}
-            avatarUrl={user.avatarUrl}
-            decorative
-            title=""
-            className="size-6 shrink-0"
-          />
-          <span className="min-w-0 truncate text-sm">{withoutPatronymic(user.displayName)}</span>
+          {/* Без аватарки: 170 человек в списке — высота строки дороже портрета. */}
+          <span className="min-w-0 truncate text-body-sm">
+            {withoutPatronymic(user.displayName)}
+          </span>
         </button>
         <AbsenceBadge userId={user.id} className="relative" />
         {/* Счётчик только там, где отпуск есть: «0/0» у всех подряд — шум. */}
