@@ -1,17 +1,13 @@
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { localDay } from '../../../shared/absences/absence-status-store.js';
+import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 
 import {
   EMPLOYEE_COLUMN_CLASS,
@@ -23,7 +19,7 @@ import {
   rowHeight,
 } from '../lib/timeline-geometry.js';
 import type { TimelineGroup } from '../lib/timeline-rows.js';
-import type { Timeline, TimelineScale } from '../lib/timeline-scale.js';
+import type { Timeline } from '../lib/timeline-scale.js';
 import type { TimelineGesture } from '../lib/use-timeline-gestures.js';
 import type { VacationDays } from '../lib/vacation-days.js';
 import { TimelineBackdrop } from './timeline-backdrop.js';
@@ -45,8 +41,9 @@ export function AbsencesTimeline({
   timeline,
   today,
   periodLabel,
+  anchor,
+  onPickDate,
   onShiftPeriod,
-  onScale,
   canAddFor,
   vacationByUser,
   gesture,
@@ -59,9 +56,11 @@ export function AbsencesTimeline({
   timeline: Timeline;
   today: string;
   periodLabel: string;
+  /** Опорная дата периода — её показывает календарь подписи. */
+  anchor: string;
+  /** Переход к любой дате: календарь в шапке вместо листания стрелками. */
+  onPickDate: (date: string) => void;
   onShiftPeriod: (direction: -1 | 1) => void;
-  /** Смена масштаба из подписи периода (в узкой шапке переключатель скрыт). */
-  onScale: (scale: TimelineScale) => void;
   canAddFor: (userId: string) => boolean;
   /** Дни отпуска по сотрудникам — только в режиме «График отпусков». */
   vacationByUser: ReadonlyMap<string, VacationDays> | null;
@@ -85,7 +84,7 @@ export function AbsencesTimeline({
             className={cn(
               EMPLOYEE_COLUMN_CLASS,
               STICKY_CELL_CLASS,
-              'z-30 flex shrink-0 items-center gap-0.5 border-r border-b border-border pr-2 pl-3',
+              'z-30 flex shrink-0 items-center gap-0.5 border-t border-r border-b border-border pr-2 pl-3',
             )}
             style={{ height: HEADER_HEIGHT }}
           >
@@ -98,40 +97,25 @@ export function AbsencesTimeline({
             >
               <ChevronLeft />
             </Button>
-            {/* Подпись периода — ещё и меню масштаба: в узком окне
-                сегментированный переключатель шапки скрыт, а вид менять надо. */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-live="polite"
-                  aria-label={`${ui.absences.scaleLabel}: ${periodLabel}`}
-                  className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 py-0.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  <span className="min-w-0 truncate">{periodLabel}</span>
-                  <ChevronDown
-                    className="size-3.5 shrink-0 text-muted-foreground"
-                    strokeWidth={1.75}
-                  />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="min-w-40">
-                <DropdownMenuRadioGroup
-                  value={timeline.scale}
-                  onValueChange={(next) => onScale(next as TimelineScale)}
-                >
-                  <DropdownMenuRadioItem value="month">
-                    {ui.absences.scaleMonth}
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="quarter">
-                    {ui.absences.scaleQuarter}
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="year">
-                    {ui.absences.scaleYear}
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {/* Подпись периода открывает календарь: прыжок к любой дате вместо
+                листания стрелками. Масштаб — переключателем справа. */}
+            <DateTimePicker
+              value={new Date(`${anchor}T00:00:00`)}
+              onChange={(date) => date && onPickDate(localDay(date))}
+              ariaLabel={`${ui.absences.pickPeriod}: ${periodLabel}`}
+              withTime={false}
+            >
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1 py-0.5 text-sm font-medium transition-colors hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <span className="min-w-0 truncate">{periodLabel}</span>
+                <CalendarDays
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
+              </button>
+            </DateTimePicker>
             <Button
               size="icon-sm"
               variant="ghost"
@@ -163,7 +147,10 @@ export function AbsencesTimeline({
               ))
             : groups.map((group) => (
                 <section key={group.id} aria-label={group.name}>
-                  <div className="relative flex" style={{ height: GROUP_HEIGHT }}>
+                  <div
+                    className="relative flex border-b border-border"
+                    style={{ height: GROUP_HEIGHT }}
+                  >
                     {/* Заголовок группы — непрозрачная полоса на всю ширину:
                         иначе сквозь него просвечивают полосы выходных. */}
                     <div aria-hidden className="absolute inset-0 bg-card" />

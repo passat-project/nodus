@@ -118,6 +118,21 @@ export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
   return { scale, from, to, dayCount, days, months };
 }
 
+/** Недели окна (с понедельника): ячейки шапки и линии сетки в квартале —
+ *  одна и та же нарезка, иначе шапка делит по дням, а тело по неделям. */
+export function weekSpans(
+  timeline: Timeline,
+): { startIndex: number; span: number; label: number }[] {
+  const weeks: { startIndex: number; span: number; label: number }[] = [];
+  for (const day of timeline.days) {
+    const current = weeks[weeks.length - 1];
+    if (!current || day.weekday === 1)
+      weeks.push({ startIndex: day.index, span: 1, label: day.day });
+    else current.span += 1;
+  }
+  return weeks;
+}
+
 /** Положение даты на шкале в днях от начала (может выходить за края). */
 export function dayIndexOf(timeline: Timeline, date: string): number {
   return absenceDayNumber(date) - absenceDayNumber(timeline.from);

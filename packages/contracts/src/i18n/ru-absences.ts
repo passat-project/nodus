@@ -102,6 +102,8 @@ export const absencesStrings = {
   scaleYear: 'Год',
   today: 'Сегодня',
   prevPeriod: 'Предыдущий период',
+  /** Подпись периода открывает календарь выбора любой даты. */
+  pickPeriod: 'Перейти к дате',
   nextPeriod: 'Следующий период',
   quarter: (n: number, year: number): string => `${n} квартал ${year}`,
   noDepartment: 'Без подразделения',

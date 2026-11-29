@@ -1,4 +1,4 @@
-import { dayIndexOf, type Timeline } from '../lib/timeline-scale.js';
+import { dayIndexOf, weekSpans, type Timeline } from '../lib/timeline-scale.js';
 
 /**
  * Фон области шкалы (#1097) — ОДИН слой на всю высоту графика: сетка ячеек,
@@ -19,7 +19,9 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
     scale === 'month'
       ? timeline.days.filter((day) => day.index > 0).map((day) => day.index)
       : scale === 'quarter'
-        ? timeline.days.filter((day) => day.weekday === 1).map((day) => day.index)
+        ? weekSpans(timeline)
+            .filter((week) => week.startIndex > 0)
+            .map((week) => week.startIndex)
         : timeline.months.filter((month) => month.startIndex > 0).map((month) => month.startIndex);
   return (
     <div className="pointer-events-none absolute inset-0" aria-hidden>
@@ -44,8 +46,8 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
       {todayVisible ? (
         <div
           data-today-line
-          className="absolute inset-y-0 w-px bg-primary/50"
-          style={{ left: `${(todayIndex + 0.5) * dayWidth}%` }}
+          className="absolute inset-y-0 rounded-[2px] bg-primary/[0.07]"
+          style={{ left: `${todayIndex * dayWidth}%`, width: `${dayWidth}%` }}
         />
       ) : null}
     </div>

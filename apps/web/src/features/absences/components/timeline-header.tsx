@@ -1,7 +1,7 @@
 import { cn } from '@nodus/ui/lib/utils';
 
 import { HEADER_DAY_HEIGHT, HEADER_HEIGHT, HEADER_MONTH_HEIGHT } from '../lib/timeline-geometry.js';
-import type { Timeline } from '../lib/timeline-scale.js';
+import { weekSpans, type Timeline } from '../lib/timeline-scale.js';
 
 /**
  * Шапка шкалы графика (#1097) — строгая таблица: сверху и снизу границы,
@@ -16,8 +16,6 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
   const dayWidth = 100 / timeline.dayCount;
   const showMonths = scale !== 'month';
   const showDays = scale !== 'year';
-  // Квартал: дней в колонке ~7px — числа по понедельникам, иначе цифры слипаются.
-  const numbered = (weekday: number) => scale === 'month' || weekday === 1;
   return (
     <div
       className="flex flex-col border-y border-border bg-card"
@@ -44,23 +42,34 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
       ) : null}
       {showDays ? (
         <div className="flex" style={{ height: showMonths ? HEADER_DAY_HEIGHT : HEADER_HEIGHT }}>
-          {timeline.days.map((day) => (
-            <div
-              key={day.date}
-              style={{ width: `${dayWidth}%` }}
-              className={cn(
-                'flex min-w-0 items-center justify-center border-l border-border font-mono text-label-sm tabular-nums first:border-l-0',
-                day.weekend && 'bg-foreground/[0.04]',
-                day.date === today
-                  ? 'bg-primary/10 font-semibold text-primary'
-                  : day.weekend
-                    ? 'text-muted-foreground/70'
-                    : 'text-muted-foreground',
-              )}
-            >
-              {numbered(day.weekday) ? day.day : null}
-            </div>
-          ))}
+          {scale === 'month'
+            ? timeline.days.map((day) => (
+                <div
+                  key={day.date}
+                  style={{ width: `${dayWidth}%` }}
+                  className={cn(
+                    'flex min-w-0 items-center justify-center border-l border-border font-mono text-label-sm tabular-nums first:border-l-0',
+                    day.weekend && 'bg-foreground/[0.04]',
+                    day.date === today
+                      ? 'bg-primary/10 font-semibold text-primary'
+                      : day.weekend
+                        ? 'text-muted-foreground/70'
+                        : 'text-muted-foreground',
+                  )}
+                >
+                  {day.day}
+                </div>
+              ))
+            : weekSpans(timeline).map((week) => (
+                // Квартал: ячейка = неделя — та же нарезка, что линии в теле.
+                <div
+                  key={week.startIndex}
+                  style={{ width: `${(week.span / timeline.dayCount) * 100}%` }}
+                  className="flex min-w-0 items-center justify-center border-l border-border font-mono text-label-sm text-muted-foreground tabular-nums first:border-l-0"
+                >
+                  {week.label}
+                </div>
+              ))}
         </div>
       ) : null}
     </div>

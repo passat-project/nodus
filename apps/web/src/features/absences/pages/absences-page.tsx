@@ -136,10 +136,11 @@ export function AbsencesPage() {
         timeline={timeline}
         today={today}
         periodLabel={periodLabel(view.scale, view.anchor)}
+        anchor={view.anchor}
+        onPickDate={(anchor) => setView({ anchor })}
         onShiftPeriod={(direction) =>
           setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
         }
-        onScale={(scale) => setView({ scale })}
         canAddFor={canAddFor}
         vacationByUser={board.vacationByUser}
         gesture={gestures.gesture}
