@@ -1,0 +1,176 @@
+import type { AbsenceType } from '../absences/absence-types.js';
+
+/**
+ * Русские UI-строки модуля «Отсутствия» (#1097) — часть словаря `ui`
+ * (собирается в ru.ts). Подписи причин — три формы: полная (списки, окно),
+ * короткая (полоса графика) и фраза статуса («В отпуске» — под именем
+ * сотрудника и в подсказках значка).
+ */
+const plural = (n: number, forms: readonly [string, string, string]): string => {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return forms[0];
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
+  return forms[2];
+};
+
+const days = (n: number): string => `${n} ${plural(n, ['день', 'дня', 'дней'])}`;
+
+const types: Record<AbsenceType, string> = {
+  vacation: 'Трудовой отпуск',
+  sick: 'Больничный',
+  business_trip: 'Командировка',
+  unpaid: 'Отпуск за свой счёт',
+  parental: 'Декретный отпуск',
+  study: 'Учебный отпуск',
+  social: 'Социальный отпуск',
+  day_off: 'Отгул',
+  duty: 'Гособязанности, сборы, донорский день',
+  absenteeism: 'Прогул',
+  other: 'Другое',
+};
+
+const typesShort: Record<AbsenceType, string> = {
+  vacation: 'Отпуск',
+  sick: 'Больничный',
+  business_trip: 'Командировка',
+  unpaid: 'За свой счёт',
+  parental: 'Декрет',
+  study: 'Учёба',
+  social: 'Соц. отпуск',
+  day_off: 'Отгул',
+  duty: 'Гособязанности',
+  absenteeism: 'Прогул',
+  other: 'Отсутствие',
+};
+
+const phrases: Record<AbsenceType, string> = {
+  vacation: 'В отпуске',
+  sick: 'На больничном',
+  business_trip: 'В командировке',
+  unpaid: 'В отпуске за свой счёт',
+  parental: 'В декретном отпуске',
+  study: 'В учебном отпуске',
+  social: 'В социальном отпуске',
+  day_off: 'В отгуле',
+  duty: 'Исполняет гособязанности',
+  absenteeism: 'Отсутствует',
+  other: 'Отсутствует',
+};
+
+/** Будущее отсутствие: «Отпуск с 10 декабря» — именительный падеж причины. */
+const upcoming: Record<AbsenceType, string> = {
+  vacation: 'Отпуск',
+  sick: 'Больничный',
+  business_trip: 'Командировка',
+  unpaid: 'Отпуск за свой счёт',
+  parental: 'Декретный отпуск',
+  study: 'Учебный отпуск',
+  social: 'Социальный отпуск',
+  day_off: 'Отгул',
+  duty: 'Гособязанности',
+  absenteeism: 'Отсутствие',
+  other: 'Отсутствие',
+};
+
+export const absencesStrings = {
+  tab: 'Отсутствия',
+  title: 'Отсутствия',
+  add: 'Добавить отсутствие',
+  searchPlaceholder: 'Поиск сотрудника…',
+  types,
+  typesShort,
+  phrases,
+  upcoming,
+  days,
+  // Строка статуса: «В отпуске до 24 декабря», «В отпуске с 10 по 24 декабря».
+  until: (phrase: string, to: string): string => `${phrase} до ${to}`,
+  range: (phrase: string, from: string, to: string): string => `${phrase} с ${from} по ${to}`,
+  since: (phrase: string, from: string): string => `${phrase} с ${from}`,
+  openEnded: 'дата выхода не указана',
+  substitute: (name: string): string => `Замещает: ${name}`,
+  // Шапка графика
+  scaleLabel: 'Масштаб графика',
+  scaleMonth: 'Месяц',
+  scaleQuarter: 'Квартал',
+  scaleYear: 'Год',
+  today: 'Сегодня',
+  prevPeriod: 'Предыдущий период',
+  nextPeriod: 'Следующий период',
+  quarter: (n: number, year: number): string => `${n} квартал ${year}`,
+  departmentFilter: 'Подразделение',
+  allDepartments: 'Все подразделения',
+  noDepartment: 'Без подразделения',
+  typesFilter: 'Причины',
+  allTypes: 'Все причины',
+  typesSelected: (n: number): string => `Причины: ${n}`,
+  onlyAbsent: 'Только с отсутствиями',
+  vacationPlan: 'График отпусков',
+  vacationPlanHint: 'Годовой план трудовых отпусков: запланированные и оформленные',
+  vacationDays: (planned: number, used: number): string => `${used} из ${planned}`,
+  vacationDaysHint: (planned: number, used: number): string =>
+    `Отпуск за год: запланировано ${days(planned)}, оформлено ${days(used)}`,
+  employeesColumn: 'Сотрудник',
+  gridLabel: 'График отсутствий',
+  legend: 'Причины отсутствий',
+  empty: 'Сотрудники не найдены',
+  loadError: 'Не удалось загрузить график отсутствий',
+  retry: 'Повторить',
+  hintCreate: 'Проведите по строке сотрудника, чтобы добавить отсутствие',
+  barLabel: (name: string, type: string, period: string): string => `${name}: ${type}, ${period}`,
+  planned: 'По графику',
+  confirmed: 'Оформлен',
+  // Окно отсутствия
+  dialogNew: 'Новое отсутствие',
+  dialogEdit: 'Отсутствие',
+  fieldEmployee: 'Сотрудник',
+  fieldType: 'Причина',
+  fieldPeriod: 'Период',
+  fieldFrom: 'Начало',
+  fieldTo: 'Окончание',
+  fieldStatus: 'Статус',
+  fieldSubstitute: 'Замещает',
+  fieldComment: 'Комментарий',
+  commentPlaceholder: 'Видят только сотрудник, его руководитель и отдел кадров',
+  noEndDate: 'Дата окончания неизвестна',
+  pickEmployee: 'Выберите сотрудника',
+  noSubstitute: 'Не назначен',
+  periodSummary: (count: number): string => days(count),
+  save: 'Сохранить',
+  create: 'Добавить',
+  delete: 'Удалить',
+  confirm: 'Оформить',
+  confirmHint: 'Отпуск по графику оформлен приказом',
+  deleteTitle: 'Удалить отсутствие?',
+  deleteText: (name: string, type: string, period: string): string =>
+    `${name}: ${type}, ${period}. Запись исчезнет из графика у всех сотрудников.`,
+  readOnlyHint: 'Изменять эту запись могут руководитель сотрудника и отдел кадров',
+  createdBy: (name: string): string => `Добавил: ${name}`,
+  // Больничный поверх отпуска (ст. 171 ТК РБ)
+  overlapTitle: 'Больничный приходится на отпуск',
+  overlapText: (period: string, count: number): string =>
+    `Отпуск ${period} пересекается с больничным на ${days(count)}. Что сделать с отпуском?`,
+  overlapExtend: 'Продлить отпуск',
+  overlapExtendHint: (count: number): string => `Отпуск станет длиннее на ${days(count)}`,
+  overlapExtendNeedsEnd: 'Укажите дату окончания больничного, чтобы продлить отпуск',
+  overlapCut: 'Перенести остаток',
+  overlapCutHint: 'Отпуск закончится накануне больничного, остаток вносится отдельно',
+  overlapKeep: 'Оставить как есть',
+  overlapKeepHint: 'Отпуск и больничный останутся в графике оба',
+  // Отказы формы
+  errorEndBeforeStart: 'Окончание раньше начала',
+  errorTooLong: 'Слишком длинный период',
+  errorOpenEnd: 'Для этой причины нужна дата окончания',
+  errorStatus: 'По графику можно внести только трудовой отпуск с датой окончания',
+  errorSubstituteSame: 'Заместитель не может совпадать с сотрудником',
+  // Результаты действий
+  toastCreated: 'Отсутствие добавлено',
+  toastUpdated: 'Отсутствие изменено',
+  toastDeleted: 'Отсутствие удалено',
+  toastAdjusted: (count: number): string =>
+    count === 1 ? 'Отпуск изменён вместе с больничным' : 'Отпуска изменены вместе с больничным',
+  toastError: 'Не удалось сохранить отсутствие',
+  // Значок отсутствия по порталу
+  badgeLabel: (phrase: string): string => `${phrase}`,
+  awayNote: (name: string, status: string): string => `${name}: ${status.toLowerCase()}`,
+} as const;

@@ -84,6 +84,12 @@ export const Permission = {
    *  миграцией (решение владельца 17.11.2026: все сотрудники сразу); админ
    *  может отозвать точечно — без права инструмент недоступен и в каталоге. */
   ASSISTANT_USE: 'assistant.use',
+  /** Вести отсутствия всех сотрудников (#1097): отдел кадров — добавлять,
+   *  править и удалять любые записи графика, видеть закрытые причины. */
+  ABSENCE_MANAGE: 'absence.manage',
+  /** Вести отсутствия своих подчинённых (#1097): руководитель подразделения
+   *  и вышестоящие по оргструктуре. */
+  ABSENCE_MANAGE_SUBORDINATES: 'absence.manage_subordinates',
 } as const;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];

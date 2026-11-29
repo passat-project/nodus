@@ -308,6 +308,18 @@ export const ErrorCode = {
   /** Поиск по порталу (#952): запрос превысил `statement_timeout` (504;
    *  Postgres 57014 / Prisma P2028) — интерфейс предлагает уточнить запрос. */
   SEARCH_TIMEOUT: 'SEARCH_TIMEOUT',
+  /** Отсутствия (#1097): эту причину сотрудник не может поставить себе сам
+   *  (403; `details.type`). */
+  ABSENCE_TYPE_NOT_ALLOWED: 'ABSENCE_TYPE_NOT_ALLOWED',
+  /** Сотрудник или заместитель не подходит (`details { field: 'userId' |
+   *  'substituteId', reason: 'not_found' | 'inactive' | 'same_as_user' }`; 422). */
+  ABSENCE_EMPLOYEE_INVALID: 'ABSENCE_EMPLOYEE_INVALID',
+  /** Итоговый период отсутствия не проходит правила причины
+   *  (`details.reason` — `AbsencePeriodIssue`; 422). */
+  ABSENCE_PERIOD_INVALID: 'ABSENCE_PERIOD_INVALID',
+  /** У сотрудника уже есть отсутствие без даты окончания (409;
+   *  `details.absenceId`): сначала закройте его. */
+  ABSENCE_OPEN_ENDED_CONFLICT: 'ABSENCE_OPEN_ENDED_CONFLICT',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

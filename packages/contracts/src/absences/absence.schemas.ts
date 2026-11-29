@@ -1,0 +1,182 @@
+import { z } from 'zod';
+
+import { userRefSchema } from '../directory/user-ref.schema.js';
+import { paginatedSchema } from '../pagination/paginated.schema.js';
+import {
+  ABSENCE_MAX_DAYS,
+  ABSENCE_TYPES,
+  ABSENCE_WINDOW_MAX_DAYS,
+  absenceDayCount,
+  absenceStatusSchema,
+  absenceTypeSchema,
+  type AbsenceStatus,
+  type AbsenceType,
+} from './absence-types.js';
+
+/** Наибольшая длина комментария к отсутствию. */
+export const ABSENCE_COMMENT_MAX = 500;
+
+/**
+ * Отсутствие сотрудника (#1097): период календарных дней с причиной.
+ * `endDate = null` — открытый период (болезнь без даты выхода).
+ * `comment` отдаётся только самому сотруднику и тем, кто ведёт его
+ * отсутствия; остальным — `null`. `type` закрытой причины постороннему
+ * приходит как `other` (`publicAbsenceType`). `canEdit` считает сервер (I8).
+ */
+export const absenceSchema = z.object({
+  id: z.uuid(),
+  userId: z.uuid(),
+  type: absenceTypeSchema,
+  status: absenceStatusSchema,
+  startDate: z.iso.date(),
+  endDate: z.iso.date().nullable(),
+  comment: z.string().nullable(),
+  /** Кто замещает на время отсутствия (подсказка коллегам; переадресация — #442). */
+  substitute: userRefSchema.nullable(),
+  createdBy: userRefSchema.nullable(),
+  canEdit: z.boolean(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type Absence = z.infer<typeof absenceSchema>;
+
+/** Ответ графика: срез окна целиком, `nextCursor` всегда `null` (ADR-0057). */
+export const absenceListSchema = paginatedSchema(absenceSchema);
+export type AbsenceList = z.infer<typeof absenceListSchema>;
+
+/** Причина отказа по форме периода (`ABSENCE_PERIOD_INVALID.details.reason`). */
+export const absencePeriodIssueSchema = z.enum([
+  'end_before_start',
+  'open_end_not_allowed',
+  'too_long',
+  'status_not_allowed',
+]);
+export type AbsencePeriodIssue = z.infer<typeof absencePeriodIssueSchema>;
+
+/**
+ * Правила формы периода — одна функция для веба, моков и сервера (правка
+ * сверяет итоговое состояние записи, а не присланный кусок): конец не раньше
+ * начала; без даты окончания — только причины с открытым периодом; не длиннее
+ * `ABSENCE_MAX_DAYS`; «по графику» — только причины, которые планируются, и
+ * только с датой окончания.
+ */
+export function checkAbsencePeriod(period: {
+  type: AbsenceType;
+  status: AbsenceStatus;
+  startDate: string;
+  endDate: string | null;
+}): AbsencePeriodIssue | null {
+  const meta = ABSENCE_TYPES[period.type];
+  if (period.endDate === null) {
+    if (!meta.openEnded) return 'open_end_not_allowed';
+    if (period.status === 'planned') return 'status_not_allowed';
+    return null;
+  }
+  if (period.endDate < period.startDate) return 'end_before_start';
+  if (absenceDayCount(period.startDate, period.endDate) > ABSENCE_MAX_DAYS) return 'too_long';
+  if (period.status === 'planned' && !meta.plannable) return 'status_not_allowed';
+  return null;
+}
+
+/** Окно графика: обе границы включительно, не шире `ABSENCE_WINDOW_MAX_DAYS`. */
+export const listAbsencesQuerySchema = z
+  .object({
+    from: z.iso.date(),
+    to: z.iso.date(),
+    /** Только отсутствия одного сотрудника (карточка, окно пересечений). */
+    userId: z.uuid().optional(),
+  })
+  .refine((query) => query.from <= query.to, { path: ['to'], message: 'to is before from' })
+  .refine((query) => absenceDayCount(query.from, query.to) <= ABSENCE_WINDOW_MAX_DAYS, {
+    path: ['to'],
+    message: `window is wider than ${ABSENCE_WINDOW_MAX_DAYS} days`,
+  });
+export type ListAbsencesQuery = z.infer<typeof listAbsencesQuerySchema>;
+
+const commentInputSchema = z.string().trim().max(ABSENCE_COMMENT_MAX);
+
+/**
+ * Что сделать с трудовым отпуском, на который лёг больничный (ст. 171 ТК РБ):
+ * `extend` — продлить отпуск на дни болезни, `cut` — закончить отпуск накануне
+ * болезни (остаток переносится отдельной записью), `none` — не трогать.
+ */
+export const vacationAdjustSchema = z.enum(['none', 'extend', 'cut']);
+export type VacationAdjust = z.infer<typeof vacationAdjustSchema>;
+
+/** Создание отсутствия. `status` без значения — «оформлено». */
+export const createAbsenceBodySchema = z
+  .object({
+    userId: z.uuid(),
+    type: absenceTypeSchema,
+    status: absenceStatusSchema.optional(),
+    startDate: z.iso.date(),
+    endDate: z.iso.date().nullable(),
+    comment: commentInputSchema.nullable().optional(),
+    substituteId: z.uuid().nullable().optional(),
+    vacationAdjust: vacationAdjustSchema.optional(),
+  })
+  .strict()
+  .superRefine((body, ctx) => {
+    const issue = checkAbsencePeriod({ ...body, status: body.status ?? 'confirmed' });
+    if (issue) ctx.addIssue({ code: 'custom', path: ['endDate'], message: issue });
+    if (body.vacationAdjust && body.vacationAdjust !== 'none') {
+      if (body.type !== 'sick') {
+        ctx.addIssue({ code: 'custom', path: ['vacationAdjust'], message: 'sick_only' });
+      } else if (body.vacationAdjust === 'extend' && body.endDate === null) {
+        ctx.addIssue({ code: 'custom', path: ['vacationAdjust'], message: 'end_required' });
+      }
+    }
+  });
+export type CreateAbsenceBody = z.infer<typeof createAbsenceBodySchema>;
+
+/**
+ * Правка отсутствия: только присланные поля (значений по умолчанию нет —
+ * страж `update-schemas.guard.test.ts`). Сотрудник записи не меняется.
+ * Форму итогового периода сверяет сервер (`checkAbsencePeriod`).
+ */
+export const updateAbsenceBodySchema = z
+  .object({
+    type: absenceTypeSchema.optional(),
+    status: absenceStatusSchema.optional(),
+    startDate: z.iso.date().optional(),
+    endDate: z.iso.date().nullable().optional(),
+    comment: commentInputSchema.nullable().optional(),
+    substituteId: z.uuid().nullable().optional(),
+  })
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, { message: 'empty patch' });
+export type UpdateAbsenceBody = z.infer<typeof updateAbsenceBodySchema>;
+
+/** Ответ создания: запись и отпуска, сдвинутые вместе с ней (`vacationAdjust`). */
+export const createAbsenceResultSchema = z.object({
+  absence: absenceSchema,
+  adjusted: z.array(absenceSchema),
+});
+export type CreateAbsenceResult = z.infer<typeof createAbsenceResultSchema>;
+
+/** `active` — отсутствует сегодня; `upcoming` — уйдёт в ближайшие дни. */
+export const absenceStateSchema = z.enum(['active', 'upcoming']);
+export type AbsenceState = z.infer<typeof absenceStateSchema>;
+
+/**
+ * Статус сотрудника для значков и подсказок по всему порталу: не больше одной
+ * строки на сотрудника — действующее отсутствие (главное по приоритету
+ * причины) либо ближайшее предстоящее.
+ */
+export const currentAbsenceSchema = z.object({
+  userId: z.uuid(),
+  absenceId: z.uuid(),
+  type: absenceTypeSchema,
+  startDate: z.iso.date(),
+  endDate: z.iso.date().nullable(),
+  state: absenceStateSchema,
+  substitute: userRefSchema.nullable(),
+});
+export type CurrentAbsence = z.infer<typeof currentAbsenceSchema>;
+
+export const currentAbsencesSchema = z.object({
+  /** «Сегодня» по часовому поясу компании — от него посчитаны состояния. */
+  today: z.iso.date(),
+  items: z.array(currentAbsenceSchema),
+});
+export type CurrentAbsences = z.infer<typeof currentAbsencesSchema>;

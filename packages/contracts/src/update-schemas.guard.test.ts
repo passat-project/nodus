@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { updateAbsenceBodySchema } from './absences/absence.schemas.js';
 import {
   updateContactPersonBodySchema,
   updateCounterpartyBodySchema,
@@ -51,6 +52,11 @@ const UPDATE_SCHEMAS: UpdateSchemaCase[] = [
     sample: { dndEnabled: true },
   },
   { name: 'updateUserSchema', schema: updateUserSchema, sample: { firstName: 'Иван' } },
+  {
+    name: 'updateAbsenceBodySchema',
+    schema: updateAbsenceBodySchema,
+    sample: { endDate: '2026-12-24' },
+  },
   { name: 'updateMyProfileSchema', schema: updateMyProfileSchema, sample: { city: 'Минск' } },
 ];
 
