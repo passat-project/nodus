@@ -118,6 +118,15 @@ interface StepCheckContext {
   ref: OwnerRef;
 }
 
+/** Хозяин записей выборки: поле-ссылка на письмо даёт письма, остальные
+ *  выборки шага — задачи (вложенный шаг меняет очередную запись цикла). */
+function selectionHost(selection: RecordSelection, ctx: StepCheckContext): FormulaHostKind {
+  if (selection.subject.kind !== 'ref_field') return 'task';
+  const fieldId = customFieldIdOfKey(selection.subject.field);
+  const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
+  return definition?.type === 'letter' ? 'letter' : 'task';
+}
+
 function push(ctx: StepCheckContext, code: WorkflowProblem['code'], path: string): void {
   ctx.problems.push({ code, severity: 'error', ...ctx.ref, detail: stepLabel(path) });
 }
@@ -153,7 +162,7 @@ function checkStep(
     case 'set_fields':
       checkSelection(step.kind, step.target, path, ctx);
       if (step.writes.length === 0) push(ctx, 'step_empty', path);
-      checkWrites(step.writes, host, path, ctx);
+      checkWrites(step.kind, step.writes, host, path, ctx);
       return;
     case 'set_participants':
       checkSelection(step.kind, step.target, path, ctx);
@@ -177,15 +186,16 @@ function checkStep(
           push(ctx, 'step_transition_unknown', path);
         }
       }
-      checkWrites(step.writes, host, path, ctx);
+      checkWrites(step.kind, step.writes, host, path, ctx);
       return;
     }
     case 'for_each':
       checkSelection(step.kind, step.target, path, ctx);
       if (step.steps.length === 0) push(ctx, 'step_empty', path);
-      // Хозяин вложенного шага — запись выборки (задача).
+      // Хозяин вложенного шага — запись выборки: поле-ссылка на письмо даёт
+      // письма, остальные выборки — задачи.
       step.steps.forEach((nested, index) => {
-        checkStep(nested, `${path}.${index + 1}`, 'task', inAction, ctx);
+        checkStep(nested, `${path}.${index + 1}`, selectionHost(step.target, ctx), inAction, ctx);
       });
       return;
     case 'notify':
@@ -231,6 +241,7 @@ function checkSelection(
 }
 
 function checkWrites(
+  kind: WorkflowStepKind,
   writes: readonly { field: string; value: { kind: string; formula?: unknown } }[],
   host: FormulaHostKind,
   path: string,
@@ -239,8 +250,11 @@ function checkWrites(
   for (const write of writes) {
     const id = customFieldIdOfKey(write.field);
     if (id === null) {
-      // Системные поля (срок, приоритет) есть только у задачи.
-      if (ctx.category !== 'task') push(ctx, 'step_field_unsupported', path);
+      // Системные поля (срок, приоритет) есть только у задачи; окно перевода
+      // приоритет не несёт — перевод задаёт цель, а не разметку записи.
+      if (host === 'letter' || (kind === 'transition' && write.field === 'priority')) {
+        push(ctx, 'step_field_unsupported', path);
+      }
     } else if (ctx.opts.customFields && !ctx.opts.customFields.active.has(id)) {
       push(ctx, 'custom_field_unknown', path);
     }

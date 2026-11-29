@@ -29,16 +29,20 @@ type Mode = 'value' | 'formula';
  * Поля, которые пишет шаг (#634): строка «поле → как задать → значение».
  * Значение — тем же редактором, что в карточке; формула считается по
  * записи, у которой нажали кнопку; пустое значение очищает поле. Срок и
- * приоритет — системные поля задачи.
+ * приоритет — системные поля задачи; окно перевода приоритет не несёт.
  */
 export function StepWritesEditor({
   writes,
   category,
+  allowPriority = true,
   readOnly,
   onChange,
 }: {
   writes: readonly StepFieldWrite[];
   category: ProcessCategory;
+  /** Системное поле «Приоритет» доступно не всем шагам: окно перевода его
+   *  не несёт (перевод задаёт цель, а не разметку записи). */
+  allowPriority?: boolean;
   readOnly: boolean;
   onChange: (writes: StepFieldWrite[]) => void;
 }) {
@@ -51,7 +55,12 @@ export function StepWritesEditor({
   );
   const hostDefinitions = (useCustomFieldDefinitions(category).data ??
     []) as CustomFieldDefinition[];
-  const systemKeys = category === 'task' ? (['deadline', 'priority'] as const) : [];
+  const systemKeys =
+    category === 'task'
+      ? allowPriority
+        ? (['deadline', 'priority'] as const)
+        : (['deadline'] as const)
+      : [];
   const used = new Set(writes.map((write) => write.field));
   const update = (index: number, write: StepFieldWrite) =>
     onChange(writes.map((current, i) => (i === index ? write : current)));

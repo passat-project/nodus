@@ -160,6 +160,7 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
             <StepWritesEditor
               writes={step.writes}
               category={category}
+              allowPriority={false}
               readOnly={readOnly}
               onChange={(writes) => onChange({ ...step, writes })}
             />

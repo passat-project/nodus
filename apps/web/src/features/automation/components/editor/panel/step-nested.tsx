@@ -1,14 +1,33 @@
-import type { CatalogStep, WorkflowNestedStep } from '@nodus/contracts';
-import { STEP_LIMITS, ui } from '@nodus/contracts';
+import type {
+  CatalogStep,
+  CustomFieldDefinition,
+  ProcessCategory,
+  WorkflowNestedStep,
+} from '@nodus/contracts';
+import { STEP_LIMITS, customFieldIdOfKey, ui } from '@nodus/contracts';
 
+import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { NESTED_STEP_KINDS, newNestedStep } from '../../../model/step-model.js';
 import { AddRuleMenu } from './condition-phrase.js';
 import { StepCard, type StepCardProps } from './step-card.js';
 
 type ForEach = Extract<CatalogStep, { kind: 'for_each' }>;
 
+/** Хозяин вложенного шага — запись выборки (как проверка публикации): поле-
+ *  ссылка на письмо даёт письма, остальные выборки — задачи. */
+function nestedCategory(
+  step: ForEach,
+  definitions: readonly CustomFieldDefinition[],
+): ProcessCategory {
+  const subject = step.target.subject;
+  if (subject.kind !== 'ref_field') return 'task';
+  const id = customFieldIdOfKey(subject.field);
+  const definition = id !== null ? definitions.find((d) => d.id === id) : undefined;
+  return definition?.type === 'letter' ? 'letter' : 'task';
+}
+
 /** Вложенные шаги «для каждой записи» (#634): та же карточка шага, хозяин
- *  вложенного шага — очередная запись выборки (задача). */
+ *  вложенного шага — очередная запись выборки. */
 export function NestedSteps(
   props: Omit<StepCardProps<CatalogStep | WorkflowNestedStep>, 'step' | 'onChange'> & {
     step: ForEach;
@@ -17,6 +36,8 @@ export function NestedSteps(
 ) {
   const { step, readOnly, onChange } = props;
   const s = ui.automation.steps;
+  const definitions = useCustomFieldDefinitions().data ?? [];
+  const category = nestedCategory(step, definitions);
   const setSteps = (steps: WorkflowNestedStep[]) => onChange({ ...step, steps });
   return (
     <div className="flex w-full min-w-0 flex-col gap-2">
@@ -29,7 +50,7 @@ export function NestedSteps(
           <StepCard<WorkflowNestedStep>
             {...props}
             step={child}
-            category="task"
+            category={category}
             number={`${props.number}.${index + 1}`}
             index={index}
             count={step.steps.length}

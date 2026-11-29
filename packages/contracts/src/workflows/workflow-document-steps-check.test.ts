@@ -201,6 +201,46 @@ describe('шаги кнопок — проверки публикации (#634)
     expect(codes).toEqual([]);
   });
 
+  it('приоритет в окне перевода — step_field_unsupported', () => {
+    const codes = stepCodes(
+      document({
+        transition: [
+          {
+            kind: 'transition',
+            target: target({ kind: 'self' }),
+            to: { kind: 'button', typeId: TYPE, transitionId: TRANSITION },
+            writes: [{ field: 'priority', value: { kind: 'value', value: null } }],
+          },
+        ],
+      }),
+      {
+        category: 'task',
+        stepTransitionFacts: new Map([[TYPE, new Set([TRANSITION])]]),
+      },
+    );
+    expect(codes).toContain('step_field_unsupported');
+  });
+
+  it('срок в окне перевода — допустим: окно перевода несёт только срок', () => {
+    const codes = stepCodes(
+      document({
+        transition: [
+          {
+            kind: 'transition',
+            target: target({ kind: 'self' }),
+            to: { kind: 'button', typeId: TYPE, transitionId: TRANSITION },
+            writes: [{ field: 'deadline', value: { kind: 'value', value: null } }],
+          },
+        ],
+      }),
+      {
+        category: 'task',
+        stepTransitionFacts: new Map([[TYPE, new Set([TRANSITION])]]),
+      },
+    );
+    expect(codes).toEqual([]);
+  });
+
   it('уведомление с пустым текстом — step_empty', () => {
     const codes = stepCodes(
       document({
@@ -310,12 +350,14 @@ describe('серийный номер у действия (#634)', () => {
 const REF_PROJECT = '00000000-0000-4000-8000-0000000000c3';
 const REF_NODE = '00000000-0000-4000-8000-0000000000c4';
 const REF_TASK = '00000000-0000-4000-8000-0000000000c5';
+const REF_LETTER = '00000000-0000-4000-8000-0000000000c6';
 
 /** Определения полей-ссылок: шаг меняет только задачи и письма. */
 const refDefinitions = [
   { id: REF_PROJECT, type: 'project', settings: {} },
   { id: REF_NODE, type: 'node', settings: {} },
   { id: REF_TASK, type: 'task', settings: {} },
+  { id: REF_LETTER, type: 'letter', settings: {} },
 ] as unknown as NonNullable<WorkflowCheckOptions['definitions']>;
 
 describe('поле-ссылка на проект/узел в выборке шага (#634)', () => {
@@ -344,5 +386,44 @@ describe('поле-ссылка на проект/узел в выборке ш�
 
   it('задача — законный субъект выборки шага', () => {
     expect(codesFor(REF_TASK)).not.toContain('step_target_unsupported');
+  });
+});
+
+describe('вложенные шаги «для каждой записи» — хозяин записи выборки (#634)', () => {
+  const nestedCodes = (field: string, steps: readonly unknown[]): string[] =>
+    stepCodes(
+      document({
+        transition: [
+          { kind: 'for_each', target: target({ kind: 'ref_field', field: `cf.${field}` }), steps },
+        ],
+      }),
+      { category: 'task', definitions: refDefinitions },
+    );
+
+  it('выборка писем: роль задачи у вложенного уведомления — step_people_not_in_category', () => {
+    const codes = nestedCodes(REF_LETTER, [notify([{ kind: 'record', role: 'assignee' }])]);
+    expect(codes).toContain('step_people_not_in_category');
+  });
+
+  it('выборка писем: срок у вложенного «Изменить поля» — step_field_unsupported', () => {
+    const codes = nestedCodes(REF_LETTER, [
+      {
+        kind: 'set_fields',
+        target: target({ kind: 'self' }),
+        writes: [{ field: 'deadline', value: { kind: 'value', value: null } }],
+      },
+    ]);
+    expect(codes).toContain('step_field_unsupported');
+  });
+
+  it('выборка задач: срок у вложенного «Изменить поля» — допустим', () => {
+    const codes = nestedCodes(REF_TASK, [
+      {
+        kind: 'set_fields',
+        target: target({ kind: 'self' }),
+        writes: [{ field: 'deadline', value: { kind: 'value', value: null } }],
+      },
+    ]);
+    expect(codes).not.toContain('step_field_unsupported');
   });
 });
