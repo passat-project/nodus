@@ -3,6 +3,8 @@ import {
   ABSENCE_EVENTS,
   ABSENCE_TYPES,
   ErrorCode,
+  canEditAbsence,
+  canManageAbsencesOf,
   checkAbsencePeriod,
   planVacationAdjust,
   type Absence,
@@ -21,12 +23,7 @@ import {
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
-import {
-  AbsenceAccessService,
-  canEditAbsence,
-  canManageAbsencesOf,
-  type AbsenceScope,
-} from './absence-access.service.js';
+import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
 import { AbsencesQueryService } from './absences-query.service.js';
 import {
   AbsencesRepository,

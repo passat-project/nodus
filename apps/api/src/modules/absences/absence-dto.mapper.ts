@@ -1,10 +1,12 @@
-import { publicAbsenceType, type Absence, type UserRef } from '@nodus/contracts';
-
 import {
   canEditAbsence,
   canSeeAbsenceDetails,
-  type AbsenceScope,
-} from './absence-access.service.js';
+  publicAbsenceType,
+  type Absence,
+  type UserRef,
+} from '@nodus/contracts';
+
+import type { AbsenceScope } from './absence-access.service.js';
 import type { AbsenceRecord } from './absences.repository.js';
 
 /** Сотрудники, чьи имена нужны DTO записей: заместители и авторы. */

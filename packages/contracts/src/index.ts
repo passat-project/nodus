@@ -72,6 +72,7 @@ export * from './events/correspondence-events.js';
 export * from './events/absence-events.js';
 export * from './absences/absence-types.js';
 export * from './absences/absence.schemas.js';
+export * from './absences/absence-access.js';
 export * from './absences/vacation-adjust.js';
 export * from './projects/project.schemas.js';
 export * from './projects/node-kind.schemas.js';

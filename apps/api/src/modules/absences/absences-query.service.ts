@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   ABSENCE_UPCOMING_DAYS,
   absenceCovers,
+  canSeeAbsenceDetails,
   pickPrimaryAbsence,
   publicAbsenceType,
   shiftAbsenceDate,
@@ -18,11 +19,7 @@ import {
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { companyDate } from '../../core/time/company-time.js';
-import {
-  AbsenceAccessService,
-  canSeeAbsenceDetails,
-  type AbsenceScope,
-} from './absence-access.service.js';
+import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
 import { absenceRefIds, toAbsenceDto } from './absence-dto.mapper.js';
 import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
 
