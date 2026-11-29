@@ -177,6 +177,10 @@ jobs:
         run: pnpm --filter @nodus/contracts build
 
       - name: Lint (границы модулей I6, размер файлов I5, промисы)
+        # Typed lint по всему монорепо не помещается в кучу Node по умолчанию
+        # (~4 ГБ): FATAL «heap out of memory» (#1076, docs/gotchas/toolchain.md).
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: pnpm lint
 
       - name: Typecheck (strict)
