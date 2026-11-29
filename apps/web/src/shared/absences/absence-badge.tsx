@@ -1,0 +1,117 @@
+import type { ReactNode } from 'react';
+import { ui, type CurrentAbsence } from '@nodus/contracts';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { withoutPatronymic } from '../lib/format.js';
+import { useAbsenceStatus, useAbsenceToday } from './absence-status-store.js';
+import { absenceStatusFullText, absenceStatusText } from './absence-text.js';
+import { ABSENCE_ICONS, absenceTone } from './absence-visual.js';
+
+/** Кто замещает — вторая строка подсказки и статуса карточки. */
+function substituteText(status: CurrentAbsence): string | null {
+  return status.substitute
+    ? ui.absences.substitute(withoutPatronymic(status.substitute.displayName))
+    : null;
+}
+
+/**
+ * Значок отсутствия у имени сотрудника (#1097): пальма — отпуск, аптечка —
+ * больничный, самолёт — командировка. Ставится справа от имени везде, где
+ * человека выбирают или видят (выбор исполнителя, список бесед, таблицы);
+ * подсказка говорит, по какое число его нет и кто замещает. Сотрудник на
+ * месте — компонент ничего не рисует и места не занимает.
+ *
+ * По умолчанию показывает только тех, кого нет СЕГОДНЯ; `upcoming` включает
+ * и тех, кто уходит в ближайшие дни (приглушённым значком).
+ */
+export function AbsenceBadge({
+  userId,
+  upcoming = false,
+  className,
+}: {
+  userId: string | null | undefined;
+  upcoming?: boolean;
+  /** Размер и отступы значка (по умолчанию 14px). */
+  className?: string;
+}): ReactNode {
+  const status = useAbsenceStatus(userId);
+  const today = useAbsenceToday();
+  if (!status || (status.state === 'upcoming' && !upcoming)) return null;
+
+  const Icon = ABSENCE_ICONS[status.type];
+  const text = absenceStatusText(status, today);
+  const substitute = substituteText(status);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="img"
+          aria-label={text}
+          data-absence={status.type}
+          className={cn(
+            'inline-flex size-3.5 shrink-0 items-center justify-center',
+            status.state === 'active' ? absenceTone(status.type).glyph : 'text-muted-foreground',
+            className,
+          )}
+        >
+          <Icon className="size-full" strokeWidth={1.75} aria-hidden />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        <span className="flex flex-col gap-0.5 text-left">
+          <span>{text}</span>
+          {substitute ? <span className="opacity-80">{substitute}</span> : null}
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * Статус отсутствия строкой: значок причины и текст. Короткая форма — вторая
+ * строка в выборе людей («В отпуске по 24 декабря»); полная (`full`) — под
+ * именем в карточке сотрудника («В отпуске с 1 по 24 декабря» и кто
+ * замещает). Показывает и действующее, и предстоящее отсутствие; сотрудник
+ * на месте — `null` (вызывающий рисует своё: должность, «онлайн»).
+ */
+export function AbsenceStatusLine({
+  userId,
+  full = false,
+  className,
+}: {
+  userId: string | null | undefined;
+  full?: boolean;
+  className?: string;
+}): ReactNode {
+  const status = useAbsenceStatus(userId);
+  const today = useAbsenceToday();
+  if (!status) return null;
+
+  const Icon = ABSENCE_ICONS[status.type];
+  const active = status.state === 'active';
+  const text = full ? absenceStatusFullText(status, today) : absenceStatusText(status, today);
+  const substitute = full ? substituteText(status) : null;
+  return (
+    <span
+      data-absence={status.type}
+      className={cn(
+        'flex min-w-0 items-center gap-1.5',
+        active ? absenceTone(status.type).glyph : 'text-muted-foreground',
+        className,
+      )}
+    >
+      <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+      <span className="min-w-0 truncate">
+        {text}
+        {substitute ? <span className="text-muted-foreground"> · {substitute}</span> : null}
+      </span>
+    </span>
+  );
+}
+
+/** Есть ли у сотрудника статус отсутствия — когда вызывающему нужно выбрать,
+ *  что рисовать второй строкой (статус или должность). */
+export function useHasAbsenceStatus(userId: string | null | undefined): boolean {
+  return useAbsenceStatus(userId) !== null;
+}
