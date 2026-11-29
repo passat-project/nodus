@@ -45,6 +45,12 @@ function subjectsOf(kind: CatalogStep['kind']): readonly ConditionSubjectKind[] 
 }
 
 /** Строки вида шага. */
+const ROLE_LABEL = {
+  assignee: ui.automation.steps.rowAssignee,
+  coexecutors: ui.automation.steps.rowCoexecutors,
+  observers: ui.automation.steps.rowObservers,
+} as const;
+
 export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: StepCardProps<S>) {
   const { step, category, typeId, types, readOnly } = props;
   const s = ui.automation.steps;
@@ -97,21 +103,12 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
         <>
           {target}
           {(['assignee', 'coexecutors', 'observers'] as const).map((role) => (
-            <PhraseRow
-              key={role}
-              label={
-                role === 'assignee'
-                  ? s.rowAssignee
-                  : role === 'coexecutors'
-                    ? s.rowCoexecutors
-                    : s.rowObservers
-              }
-            >
+            <PhraseRow key={role} label={ROLE_LABEL[role]}>
               <StepPeopleEditor
                 value={step[role]}
                 readOnly={readOnly}
                 allowNone
-                ariaLabel={role === 'assignee' ? s.rowAssignee : s.rowCoexecutors}
+                ariaLabel={ROLE_LABEL[role]}
                 category={category}
                 onChange={(people) => onChange({ ...step, [role]: people })}
               />
