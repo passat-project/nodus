@@ -76,3 +76,21 @@ describe('правила процесса в документе маршрута
     expect(moveRule(doc, 'нет-такого', 0)).toBe(doc);
   });
 });
+
+describe('загрузка документа с правилами (#448)', () => {
+  it('опубликованные правила попадают в рабочую копию', async () => {
+    const { loadedState } = await import('./route-doc-load.js');
+    const rule = newRule('00000000-0000-4000-8000-000000000001', 'Правило');
+    const state = loadedState({
+      id: 'wf-rules-load',
+      version: 3,
+      typeIds: [],
+      publishedAt: null,
+      publishedBy: null,
+      stageEntityCounts: {},
+      document: { stages: [], transitions: [], actions: [], rules: [rule] },
+    } as never);
+    expect(state.document.rules).toEqual([rule]);
+    expect(state.dirty).toBe(false);
+  });
+});
