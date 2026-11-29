@@ -1,6 +1,7 @@
 import { ui, type WorkflowDocument, type WorkflowProblem } from '@nodus/contracts';
 
-/** Хозяин дефекта: статус, кнопка-переход или действие без смены статуса. */
+/** Хозяин дефекта: статус, кнопка-переход, действие без смены статуса или
+ *  правило процесса (#448). */
 function ownerOf(
   document: WorkflowDocument,
   problem: WorkflowProblem,
@@ -9,6 +10,11 @@ function ownerOf(
     const trimmed = name?.trim() ?? '';
     return trimmed.length > 0 ? trimmed : null;
   };
+  if (problem.ruleId !== undefined) {
+    const rule = (document.rules ?? []).find((item) => item.id === problem.ruleId);
+    const name = nameOf(rule?.name);
+    return name ? { prefix: 'В правиле', name } : null;
+  }
   if (problem.actionId !== undefined) {
     const action = (document.actions ?? []).find((a) => a.id === problem.actionId);
     const name = nameOf(action?.name);

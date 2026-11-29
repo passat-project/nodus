@@ -136,6 +136,10 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     // Окно дозаполнения шагов (#436): модули-владельцы дописывают
     // `stepInputs` своим кнопкам карточки, шаги остаются у «Процессов».
     WORKFLOW_STEP_INPUTS,
+    // Правила процесса (#448): воркер правил живёт в WorkflowsModule и
+    // исполняет шаги тем же исполнителем и вычислителем условий, что движок.
+    StepRunner,
+    ConditionEvaluator,
   ],
 })
 export class WorkflowsPortsModule {}

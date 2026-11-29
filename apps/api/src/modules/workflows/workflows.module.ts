@@ -6,10 +6,27 @@ import { CatalogBootstrap } from './catalog/catalog.bootstrap.js';
 import { CatalogRepository } from './catalog/catalog.repository.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
+import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { WorkflowPublishedHandler } from './events/workflow-published.handler.js';
 import { ProcessTypeCreationCleanupHandler } from './events/process-type-creation-cleanup.handler.js';
 import { ProjectTypeCopiedScopeHandler } from './events/project-type-copied-scope.handler.js';
 import { ProjectTypeCreatedScopeHandler } from './events/project-type-created-scope.handler.js';
+import {
+  LetterReceivedRuleHandler,
+  LetterStageChangedRuleHandler,
+  LetterUpdatedRuleHandler,
+  NodeCreatedRuleHandler,
+  NodeUpdatedRuleHandler,
+  RuleEventWriter,
+  TaskCreatedRuleHandler,
+  TaskStageChangedRuleHandler,
+  TaskUpdatedRuleHandler,
+} from './rules/workflow-rule-events.handler.js';
+import { WorkflowRulesController } from './rules/workflow-rules.controller.js';
+import { WorkflowRulesQueue } from './rules/workflow-rules.queue.js';
+import { WorkflowRulesRepository } from './rules/workflow-rules.repository.js';
+import { WorkflowRulesService } from './rules/workflow-rules.service.js';
+import { WorkflowRulesWorker } from './rules/workflow-rules.worker.js';
 import { TaskTemplatesController } from './templates/task-templates.controller.js';
 import { TaskTemplatesService } from './templates/task-templates.service.js';
 import { ProcessTypesController } from './types/process-types.controller.js';
@@ -35,13 +52,23 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
 @Module({
   // Реестр атрибутов (#431): публикация проверяет ключи `cf.<id>` окна и
   // гейтов по определениям области маршрута.
-  imports: [WorkflowsPortsModule, CustomFieldsPortsModule, TasksPortsModule, ProjectsPortsModule],
+  imports: [
+    WorkflowsPortsModule,
+    CustomFieldsPortsModule,
+    TasksPortsModule,
+    ProjectsPortsModule,
+    // Правила процесса (#448): журнал показывает имена писем — порт
+    // корреспонденции (тот же приём, что у чата и задач).
+    CorrespondencePortsModule,
+  ],
   controllers: [
     ProcessTypesController,
     // Шаблоны задач у типа (#436): раздел «Шаблоны» настройки типа.
     TaskTemplatesController,
     WorkflowEditorController,
     WorkflowStageNamesController,
+    // Журнал и включение правил процесса (#448).
+    WorkflowRulesController,
   ],
   providers: [
     UserProfileProvider,
@@ -55,6 +82,23 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     WorkflowEditorService,
     WorkflowStageNamesService,
     WorkflowSyncJob,
+    // Правила процесса (#448): журнал, очередь, воркер и обработчики событий
+    // записей. Задание ставится из outbox (at-least-once), запуск идемпотентен
+    // по ключу `rule × запись × событие`.
+    WorkflowRulesRepository,
+    WorkflowRulesService,
+    WorkflowRulesQueue,
+    WorkflowRulesWorker,
+    RuleEventWriter,
+    TaskCreatedRuleHandler,
+    TaskStageChangedRuleHandler,
+    TaskUpdatedRuleHandler,
+    LetterReceivedRuleHandler,
+    LetterStageChangedRuleHandler,
+    LetterUpdatedRuleHandler,
+    // События дерева проекта (#448/#38): хозяин правила — папка вида.
+    NodeCreatedRuleHandler,
+    NodeUpdatedRuleHandler,
     // Фоновый перенос сущностей публикации ставится из outbox (at-least-once).
     WorkflowPublishedHandler,
     // Страховка уборки формы создания при удалении атрибута (#646).

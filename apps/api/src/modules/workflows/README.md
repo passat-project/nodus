@@ -163,8 +163,13 @@
 Перевод: записи других типов, чем кнопка `to.typeId`, шаг не трогает; закрытые
 записи пропускаются; шаги кнопки цели и правила запускаются только с отметкой
 `runTargetSteps` («запускать»), глубже `STEP_LIMITS.cascadeDepth` — отказ
-`cascade_too_deep`. Источник изменения — `AutomationContext` (у событий
-`payload.via`): история показывает «сделано шагом кнопки „…“, нажал …».
+`cascade_too_deep`. `cascade` в `payload.via` — только про шаги кнопки цели:
+правила этот флаг не касается, их запуск решают `onAutomation` и глубина
+цепочки `chain` (ниже). Коллективную кнопку (#434) автоматика не нажимает —
+отметки ставят люди: шаг получает причину `blocked`, публикация ловит такую
+настройку (`step_transition_collective`). Источник изменения —
+`AutomationContext` (у событий `payload.via`): история показывает «сделано
+шагом кнопки „…“, нажал …».
 
 Записи меняют владельцы через порт `core/ports/workflow-step-target.port.ts`
 (`writeFields`, `changeParticipants`, `link`, `resolvePeople`); реализации
@@ -183,8 +188,104 @@
 перехода» у действия, пустой шаг, выборка, которую шаг не умеет менять, поле не
 у типа, источник людей не из поля «Сотрудник(и)», формула вне грамматики,
 кнопка цели — не живой переход опубликованного маршрута типа
-(`step_transition_unknown`; факты `stepTransitionFacts` собирает
-`editor/publish-checks.ts`).
+(`step_transition_unknown`) и не коллективная кнопка со сбором отметок
+(`step_transition_collective`); факты `stepTransitionFacts`/`stepCollectiveFacts`
+собирает `editor/publish-checks.ts`.
+
+## Правила (#448)
+
+Правило — «событие → условия → шаги» без нажатия (ADR-0037 п.7). Живёт в
+документе маршрута типа (`WorkflowDraftDocument.rules`), публикуется вместе с
+ним и хранится в `workflows.rules` (jsonb, часть версии — как форма создания):
+одна история версий, одна проверка публикации, одно окно настроек. Документ
+без раздела `rules` («старый» клиент, скрипт по API) опубликованные правила НЕ
+трогает; чтение документа (`document-of.ts`) отдаёт разобранный общей схемой
+раздел (пустой — явное «правил нет»).
+
+- **События** (`workflowRuleEventSchema`): `record_created`, `stage_reached
+{stageId}`, `result_issued` (достигнут статус с отметкой «результат выдан»),
+  `field_changed {field}`. `field_changed` читается из правки записи
+  (`task.updated.fields` / `letter_updated.changes`): окно перехода и действие
+  меняют поля, но в их событиях (`stage_changed`, `action_pressed`) списка
+  изменённых полей нет — такие изменения правило «поле изменилось» не видит.
+  События дерева проекта `node_created {kindId}` / `node_field_changed
+{kindId, field}` исполняются с хостом-папкой (ниже); `project_status_changed`
+  в контракте есть, но источника нет до #856 — публикация маршрута
+  задачи/письма проектные события отвергает (`rule_event_not_in_category`).
+- **Запуск**: обработчики outbox `task.created` / `task.stage_changed` /
+  `task.updated`, письма (`correspondence.letter_received` /
+  `letter_stage_changed` / `letter_updated`) и дерева проекта
+  (`project.node_created` / `project.node_updated`) —
+  `rules/workflow-rule-events.handler.ts`. Тип записи и её стадия читаются
+  портом общей выборки (`self`), маршрут типа —
+  `ProcessTypesRepository.workflowIdOf`; чужих таблиц модуль не читает (I3).
+  ОДНО задание BullMQ `workflow-rules` на событие × запись: в данных — список
+  подошедших правил в порядке документа, воркер исполняет их последовательно
+  (порядок правил на одно событие задан документом). `jobId =
+<workflowId>__<recordId>__<eventId>` (двоеточия запрещены BullMQ, урок #150):
+  повтор события не даёт второго запуска. Пачки — `addBulk` по
+  `RULE_LIMITS.batch` (100).
+- **Хозяин-папка** (`node_created`, `node_field_changed`, #38): правило живёт
+  в документе маршрута схемы проекта, поэтому маршрут ищется по правилу —
+  `WorkflowRulesRepository.rulesForNodeKind(kindId)` читает `rules`
+  опубликованных документов и отбирает правила этого вида папки (порядок —
+  документ маршрута). Вид берётся из события, у правки без смены вида — портом
+  общей выборки (`self`). Задание ставится с хостом-папкой (`recordKind:
+'node'`), по одному на маршрут; условия считаются по проекту папки (`self` —
+  сама папка, `folder_tasks` — её задачи, `project_tasks` / `project_folders` /
+  `folder_type_tasks` / `project` / `ref_field` / `created_from_this` — от её
+  проекта; задачи-относительные субъекты и `created_source` у папки пусты),
+  шаги меняют папку существующей целью `node`
+  (`projects/ports/project-step-target.provider.ts`). «Уведомить» и «Написать
+  в чат» у папки — отказ шага `record_unsupported`: события
+  `workflow.step_notice` / `step_message` несут `recordKind` только задачи или
+  письма. Публикация маршрута задачи/письма эти события пока отвергает — в
+  проде правил папок нет до #38, движок и тесты работают уже сейчас.
+- **Исполнение** (`rules/workflow-rules.worker.ts`): своя транзакция на запуск —
+  дедуп по `(rule_id, record_id, event_id)` → правило включено (документ и
+  `disabled_at`) → изменение не от автоматики (`payload.via` при
+  `onAutomation: false` → пропуск) → цепочка правил не длиннее
+  `RULE_LIMITS.chain` (3; событие от правила несёт `payload.via.chain`, событие
+  человека — 0, шаг кнопки цепочку не растит → пропуск `chain`) → условия по
+  порядку общей выборкой #635 (`ConditionEvaluator.runtime`, актор — владелец
+  правила, нет владельца — системный) → шаги тем же `StepRunner`, что у кнопок
+  (`owner {kind:'rule'}`, отметка источника `payload.via.kind === 'rule'` с
+  глубиной `chain`, перевод записей — через `WORKFLOW_ENGINE.execute` с
+  `automation`). Ошибка шага откатывает транзакцию шагов; журнал `failed`
+  пишется ОТДЕЛЬНОЙ транзакцией, счётчик серии +1.
+- **Дедуп до эффектов**: уникальный ключ запуска вставляет строку журнала в
+  транзакции шагов; гонку двух заданий ловит `P2002` → `RuleRunDuplicateError`,
+  транзакция шагов откатывается целиком, задание выходит «дублем» — ни
+  эффектов, ни счёта сбоя, ни второй строки (unified-model §7 «Повтор не
+  плодит дубли»).
+- **Журнал** — `workflow_rule_runs` (уникальный ключ запуска): `done` с
+  отчётом шагов, `skipped` с причиной (`condition {index}`, `automation`,
+  `chain`, `disabled`), `failed` (`step {details}` отказа `WORKFLOW_STEP_FAILED`
+  или `error {message}`). Имена записей гидрируются при чтении портами ссылок
+  задач/писем и отдаются только видимым смотрящему (иначе `null`); запись
+  отказа шага (`details.record`) пере-резолвится тем же механизмом — невидима
+  смотрящему: `record: null`, `hiddenRecord: true`, текст `detail` убран.
+- **Автоотключение** — `workflow_rule_states` (`failures`, `disabled_at`):
+  `RULE_LIMITS.failuresToDisable` (5) сбоев подряд → правило выключено,
+  событие `workflow.rule_disabled` → уведомление владельцу
+  (`notifications/events/workflow-rule-disabled.handler.ts`,
+  `kind = rule_disabled`, источник — маршрут). Успех и ручное включение
+  сбрасывают серию.
+- **API** (`rules/workflow-rules.controller.ts`, право `workflow.manage`):
+  `GET /workflows/:workflowId/rules/:ruleId/runs?limit=50`,
+  `GET /workflows/:workflowId/rules/states`,
+  `POST /workflows/:workflowId/rules/:ruleId/enable` (сброс сбоев и
+  автоотключения; правило обязано быть в опубликованном документе).
+- **Публикация** (`workflow-document-rules-check.ts`): пустые шаги, событие вне
+  категории, статус события не из документа, удалённый атрибут события,
+  уволенный владелец правила (`rule_owner_inactive` — живых сотрудников для
+  владельцев собирает `editor/publish-checks.ts`), формула-условие вне
+  грамматики — ошибки; включённое правило без владельца (`rule_owner_missing`)
+  и два включённых правила на одно событие, где условия одного входят в условия другого
+  (`rule_overlap`) — предупреждения. Шаги правила проверяются грамматикой
+  действия (без `route_if` и «Присвоить номер»), путь шага — с номером правила
+  («1.2»). Факты шагов (кнопка цели, шаблон задачи) собираются по всем
+  владельцам, включая правила.
 
 ## Общая выборка — один вход вычисления (#635)
 

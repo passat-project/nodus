@@ -191,21 +191,11 @@ export class WorkflowEngine implements WorkflowEnginePort {
     }
 
     const picked = exec.pickTransition(candidates, choice, opts.form);
-    // Коллективную кнопку нельзя выполнить обычным нажатием, пока открыт
-    // раунд сбора: она собирает отметки, а переход выполняет движок при
-    // кворуме (pressCompletion). Нет раунда (источники пусты/старая задача) —
-    // кнопка работает как обычная.
-    if (
-      picked.press &&
-      opts.pressCompletion !== true &&
-      opts.automation === undefined &&
-      subject0.pressRoundExists !== false
-    ) {
-      throw new DomainException(
-        ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
-        'Collective transition requires press quorum',
-      );
-    }
+    // Коллективная кнопка (#434/#448): автоматика её не жмёт (отметки ставят
+    // люди, шаг правила или кнопки получает отказ `blocked`), человек —
+    // только через сбор отметок. Проверка — и на выбранной кнопке, и на
+    // исполняемой (ниже): запасная кнопка DnD не проскакивает гвард.
+    exec.assertCollectivePress(picked, subject0, opts);
     const applied = await exec.applyWindowForm(
       adapter,
       this.subjectWithPermissions.bind(this),
@@ -258,6 +248,10 @@ export class WorkflowEngine implements WorkflowEnginePort {
       ],
     }));
     const pick = scored.find((s) => s.reasons.length === 0) ?? scored[0]!;
+    // Исполняется не всегда выбранная кнопка (#448): запасная кнопка DnD и
+    // «Моего плана» проходит те же гварды коллективного нажатия — иначе
+    // автоматика или человек без кворума исполнили бы сбор в обход.
+    if (pick.t.id !== picked.id) exec.assertCollectivePress(pick.t, subject0, opts);
     if (pick.reasons.length > 0) {
       assertGateOverride(
         pick.reasons,

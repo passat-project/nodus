@@ -1,7 +1,14 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { hasConditionRules } from '@nodus/contracts';
-import type { ConditionPredicate, WorkflowDraftDocument } from '@nodus/contracts';
+import type {
+  ConditionPredicate,
+  StepCondition,
+  WorkflowCondition,
+  WorkflowDraftDocument,
+  WorkflowStep,
+  WorkflowTransitionRules,
+} from '@nodus/contracts';
 
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { workflowDetailOptions } from '../../../shared/workflow/workflow-api.js';
@@ -32,18 +39,15 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
   // type_is этой выборки → стадии маршрутов этих типов (для stage_is).
   const typeIsIds = useMemo(() => {
     if (!needed) return [];
-    const owners = [
-      ...document.transitions.map((t) => t.rules),
-      ...(document.actions ?? []).map((a) => a.rules),
-    ];
     const ids = new Set<string>();
-    for (const rules of owners) {
-      for (const rule of rules.validators) {
-        if (rule.kind === 'records') collectTypeIs(rule.query.where, ids);
-      }
-      for (const rule of rules.conditions) {
-        if (rule.kind === 'records') collectTypeIs(rule.query.where, ids);
-      }
+    for (const transition of document.transitions) collectRules(transition.rules, ids);
+    for (const action of document.actions ?? []) collectRules(action.rules, ids);
+    // Правила типа (#448): условия правила и условия его шагов — публикация
+    // проверяет шаги той же грамматикой выборки, включая вложенные «для
+    // каждой записи».
+    for (const rule of document.rules ?? []) {
+      collectConditions(rule.conditions, ids);
+      for (const step of rule.steps) collectStep(step, ids);
     }
     return [...ids];
   }, [needed, document]);
@@ -80,5 +84,36 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
 function collectTypeIs(where: readonly ConditionPredicate[], ids: Set<string>): void {
   for (const predicate of where) {
     if (predicate.kind === 'type_is') ids.add(predicate.typeId);
+  }
+}
+
+/** Условия владельца кнопки (переход/действие): условия и проверки records. */
+function collectRules(rules: WorkflowTransitionRules, ids: Set<string>): void {
+  for (const rule of rules.validators) {
+    if (rule.kind === 'records') collectTypeIs(rule.query.where, ids);
+  }
+  collectConditions(rules.conditions, ids);
+  // Условия шагов кнопки (#634) — как на сервере (publish condition-facts).
+  for (const step of rules.steps) collectStep(step, ids);
+}
+
+/** Условия правила или шага: общая выборка records несёт предикаты type_is. */
+function collectConditions(
+  conditions: readonly (StepCondition | WorkflowCondition)[],
+  ids: Set<string>,
+): void {
+  for (const condition of conditions) {
+    if (condition.kind === 'records') collectTypeIs(condition.query.where, ids);
+  }
+}
+
+/** Условие шага и вложенных шагов «для каждой записи» (#448, #634). У
+ *  служебных шагов перехода условия нет — их пропускаем. */
+function collectStep(step: WorkflowStep, ids: Set<string>): void {
+  if ('condition' in step && step.condition?.kind === 'records') {
+    collectTypeIs(step.condition.query.where, ids);
+  }
+  if (step.kind === 'for_each') {
+    for (const nested of step.steps) collectStep(nested, ids);
   }
 }

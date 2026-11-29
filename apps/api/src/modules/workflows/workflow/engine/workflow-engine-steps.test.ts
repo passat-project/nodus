@@ -89,4 +89,33 @@ describe('WorkflowEngine — шаги кнопки (#634)', () => {
       }),
     );
   });
+
+  it('коллективную кнопку автоматика не нажимает — отказ blocked', async () => {
+    // Отметки ставит человек: шаг правила или кнопки получает причину
+    // `blocked`, а не «переход по большинству» от имени системы (#448).
+    const collective = transition({
+      press: {
+        sources: [{ kind: 'coexecutors' }],
+        quorum: { kind: 'all' },
+        order: 'parallel',
+        excludeAuthor: true,
+      },
+    });
+    const { engine, adapter } = setup([collective]);
+
+    await expect(
+      engine.execute(
+        TX,
+        't1',
+        'task',
+        USER,
+        { transitionId: 'tr' },
+        { automation: { depth: 1, runSteps: false } },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
+      details: { reasons: [] },
+    });
+    expect(adapter.applyStage).not.toHaveBeenCalled();
+  });
 });

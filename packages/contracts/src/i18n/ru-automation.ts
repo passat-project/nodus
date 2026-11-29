@@ -11,6 +11,7 @@ import { publishPreviewStrings } from './ru-automation-publish.js';
 import { settingsStrings } from './ru-automation-settings.js';
 import { stepsStrings } from './ru-automation-steps.js';
 import { templateStrings } from './ru-automation-templates.js';
+import { rulesUiStrings } from './ru-automation-rules-ui.js';
 
 /** UI-строки раздела «Автоматизация» (#378, эпик #377; «Процессы» — #428,
  *  ADR-0024): библиотека типов процессов, редактор маршрутов на холсте,
@@ -144,6 +145,8 @@ export const automationStrings = {
   ...deciderStrings,
   /** Шаблоны задач и шаг «Создать задачи по шаблону» (#436). */
   templates: templateStrings,
+  /** Вкладка «Правила» (#448): интерфейс. */
+  rulesUi: rulesUiStrings,
   /** Шаги кнопок и правил (#634): строки — ru-automation-steps.ts. */
   ...stepsStrings,
   /** Типы и маршруты писем до #463/#464 — только просмотр (В4, Р4). */

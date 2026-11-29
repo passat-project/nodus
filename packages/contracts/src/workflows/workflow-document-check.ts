@@ -10,6 +10,7 @@ import { checkExtraRules } from './workflow-document-extra-checks.js';
 import { checkPressRules } from './workflow-document-press-check.js';
 import { checkConditionRules } from './workflow-document-condition-check.js';
 import { checkFormulaSlots } from './workflow-document-formula-check.js';
+import { checkRuleProblems } from './workflow-document-rules-check.js';
 import { checkStepProblems, type WorkflowStepFacts } from './workflow-document-steps-check.js';
 import { windowFieldKeys } from './transition-form.schemas.js';
 import { checkWindowLayoutAndLocks } from './workflow-document-window-check.js';
@@ -59,7 +60,8 @@ export interface WorkflowCheckOptions {
   definitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
   /** Модуль проектов включён (поле «Проект» доступно в форме). */
   projectsAvailable?: boolean;
-  /** Живые сотрудники — пресеты «ответственный/соисполнители/наблюдатели». */
+  /** Живые сотрудники — пресеты «ответственный/соисполнители/наблюдатели» и
+   *  владельцы правил (#448). */
   activeUserIds?: ReadonlySet<string>;
   /** Имена статусов других опубликованных маршрутов (#430), уже без
    *  текущего маршрута: для warning-ов `stage_name_shared` и
@@ -81,6 +83,9 @@ export interface WorkflowCheckOptions {
   /** Шаги (#634): живые кнопки опубликованных маршрутов по типу — цель шага
    *  «Перевести по кнопке». */
   stepTransitionFacts?: WorkflowStepFacts['transitionsByType'];
+  /** Коллективные кнопки (#434): id кнопок со сбором отметок — шаг перевода
+   *  их не нажимает, отметки ставят люди (#448). */
+  stepCollectiveFacts?: WorkflowStepFacts['collectiveTransitions'];
   /** Шаблоны задач (#436): живые id → тип и архив — шаг «Создать задачи по
    *  шаблону» с удалённым или архивным шаблоном не публикуется. */
   stepTemplateFacts?: WorkflowStepFacts['templates'];
@@ -88,14 +93,14 @@ export interface WorkflowCheckOptions {
 
 function error(
   code: WorkflowProblem['code'],
-  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId'> = {},
+  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId' | 'ruleId'> = {},
 ): WorkflowProblem {
   return { code, severity: 'error', ...refs };
 }
 
 function warning(
   code: WorkflowProblem['code'],
-  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId'> = {},
+  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId' | 'ruleId'> = {},
 ): WorkflowProblem {
   return { code, severity: 'warning', ...refs };
 }
@@ -245,6 +250,10 @@ export function checkWorkflowDocument(
   // --- Шаги кнопок (#634) --------------------------------------------------
 
   problems.push(...checkStepProblems(doc, opts));
+
+  // --- Правила процесса (#448): события, условия, пересечения ---------------
+
+  problems.push(...checkRuleProblems(doc, opts));
 
   // --- Конструктор окна: оформление и замки (#496, Р8) --------------------
 

@@ -42,6 +42,13 @@ const REF_FIELD_KINDS: Partial<Record<CustomFieldType, 'task' | 'letter' | 'proj
  * владельцам данных (I3); полный состав выборок дают владельцы, custom-fields
  * семантики не знает. Папки типа (`folder_type_tasks`) досчитываются здесь:
  * папки проекта фильтруются по виду, задачи читаются по каждой папке.
+ *
+ * Хозяин-папка (`node`, правила #448/#38) считается по её проекту: `self` —
+ * сама папка, `folder_tasks` — задачи этой папки, `project_tasks` /
+ * `project_folders` / `folder_type_tasks` / `project` / `ref_field` — от её
+ * проекта, `created_from_this` — задачи, созданные шагами из самой папки;
+ * задачи-относительные субъекты (`parent_task`, `subtasks`, `relations`) и
+ * `created_source` у папки пусты.
  */
 @Injectable()
 export class ConditionRecordsProvider implements ConditionRecordsReader {
@@ -83,13 +90,18 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
               tx,
             )
           : capSelection([]);
-      case 'folder_tasks':
-        return host.kind === 'task' && hostRow.nodeId !== null
+      case 'folder_tasks': {
+        // Папка-хозяин: её задачи — это задачи самой папки, а не её
+        // «текущей папки» (у записи задачи папка — `nodeId`).
+        const nodeId =
+          host.kind === 'task' ? hostRow.nodeId : host.kind === 'node' ? hostRow.id : null;
+        return nodeId !== null
           ? await this.tasks.conditionTasks(
-              { kind: 'node_tasks', nodeId: hostRow.nodeId, projectId: hostRow.projectId },
+              { kind: 'node_tasks', nodeId, projectId: hostRow.projectId },
               tx,
             )
           : capSelection([]);
+      }
       case 'project_tasks':
         return hostRow.projectId !== null
           ? await this.tasks.conditionTasks(
@@ -143,8 +155,9 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       case 'created_source': {
         // Запись, из которой создана эта задача (#635, #436): вид источника
         // знает `record_origins` (читает владелец таблицы — tasks), саму
-        // запись отдаёт её модуль-владелец (I3). Письмо шагом не создаётся —
-        // у него источника нет (публикация такой субъект отвергает).
+        // запись отдаёт её модуль-владелец (I3). Письмо и папка шагом не
+        // создаются — у них источника нет (публикация такой субъект
+        // отвергает).
         if (host.kind !== 'task') return capSelection([]);
         const origin = await this.tasks.conditionOrigin(host.id, tx);
         if (!origin) return capSelection([]);
@@ -212,6 +225,13 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
     if (host.kind === 'task') {
       const { records } = await this.tasks.conditionTasks({ kind: 'one', id: host.id }, tx);
       return records[0] ?? null;
+    }
+    if (host.kind === 'node') {
+      // Папка-хозяин: запись дерева читает владелец таблиц (I3), её вид
+      // (`typeId`) — вид папки, проекта — `projectId` (по нему считаются
+      // project_tasks/project_folders/folder_type_tasks).
+      const [row] = await this.projects.conditionRecords('node', [host.id], tx);
+      return row ?? null;
     }
     return this.letters.conditionLetter(host.id, tx);
   }

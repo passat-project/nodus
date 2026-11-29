@@ -68,6 +68,9 @@ export const notificationKindSchema = z.enum([
   /** Шаг «Уведомить» кнопки или правила (#634): системное сообщение по
    *  записи (задача/письмо) — текст шага, источник — сама запись. */
   'step_notice',
+  /** Правило отключилось само после серии сбоев (#448): владельцу правила —
+   *  проверьте журнал и включите снова. Источник — маршрут (`workflow`). */
+  'rule_disabled',
 ]);
 export type NotificationKind = z.infer<typeof notificationKindSchema>;
 

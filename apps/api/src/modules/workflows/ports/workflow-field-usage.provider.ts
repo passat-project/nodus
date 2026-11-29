@@ -21,6 +21,13 @@ import type {
  * Формы создания считаются вместе с непубликуемыми черновиками: удаление
  * они не блокируют, но окно последствий обязано показать их (Review Focus
  * §9 #631) — `draft` различает черновик и опубликованную форму.
+ *
+ * Правила процесса (#448) — тоже место использования: событие
+ * `field_changed {field}`, условия правила (предикаты `field` и субъект
+ * `ref_field`), записи шагов (`writes[].field`) и условия шагов
+ * (`steps[].condition` — субъект `ref_field` и предикаты `field`), включая
+ * шаги «для каждой записи» (CTE шагов общий — вложенные видны там же).
+ * Удаление атрибута перечисляет правило, а не только маршрут.
  */
 @Injectable()
 export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
@@ -34,8 +41,6 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
     return this.prisma.$queryRaw<WorkflowFieldUsage[]>(Prisma.sql`
       SELECT DISTINCT w.id, COALESCE(pt.name, w.name) AS name
       FROM workflows w
-      JOIN workflow_transitions t
-        ON t.workflow_id = w.id AND t.archived_at IS NULL
       LEFT JOIN workflow_scheme_entries se ON se.workflow_id = w.id
       LEFT JOIN process_types pt ON pt.id = se.process_type_id
       WHERE w.published_at IS NOT NULL
@@ -43,41 +48,99 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
         ${opts.typeId ? Prisma.sql`AND se.process_type_id = ${opts.typeId}::uuid` : Prisma.empty}
         AND (
           EXISTS (
-            SELECT 1 FROM jsonb_array_elements(COALESCE(t.form->'sections', '[]'::jsonb)) s
-            WHERE t.form->>'enabled' = 'true'
-              AND s->>'kind' = 'fields'
-              AND s->'fields' ? ${key}
-          )
-          OR EXISTS (
-            SELECT 1 FROM jsonb_array_elements(COALESCE(t.rules->'validators', '[]'::jsonb)) v
-            WHERE v->>'kind' = 'fields_required'
-              AND v->'fields' ? ${key}
-          )
-          OR EXISTS (
             SELECT 1
-            FROM jsonb_array_elements(COALESCE(t.rules->'conditions', '[]'::jsonb)) c
-            WHERE c->>'kind' = 'decider_in'
-              AND c->'source'->>'kind' = 'field'
-              AND c->'source'->>'field' = ${key}
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM (
-              SELECT x AS elem
-              FROM jsonb_array_elements(COALESCE(t.rules->'conditions', '[]'::jsonb)) x
-              UNION ALL
-              SELECT v
-              FROM jsonb_array_elements(COALESCE(t.rules->'validators', '[]'::jsonb)) v
-            ) rules
-            WHERE rules.elem->>'kind' = 'records'
+            FROM workflow_transitions t
+            WHERE t.workflow_id = w.id
+              AND t.archived_at IS NULL
               AND (
-                rules.elem->'query'->'subject'->>'field' = ${key}
+                EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(COALESCE(t.form->'sections', '[]'::jsonb)) s
+                  WHERE t.form->>'enabled' = 'true'
+                    AND s->>'kind' = 'fields'
+                    AND s->'fields' ? ${key}
+                )
+                OR EXISTS (
+                  SELECT 1 FROM jsonb_array_elements(COALESCE(t.rules->'validators', '[]'::jsonb)) v
+                  WHERE v->>'kind' = 'fields_required'
+                    AND v->'fields' ? ${key}
+                )
                 OR EXISTS (
                   SELECT 1
-                  FROM jsonb_array_elements(COALESCE(rules.elem->'query'->'where', '[]'::jsonb)) p
-                  WHERE p->>'field' = ${key}
+                  FROM jsonb_array_elements(COALESCE(t.rules->'conditions', '[]'::jsonb)) c
+                  WHERE c->>'kind' = 'decider_in'
+                    AND c->'source'->>'kind' = 'field'
+                    AND c->'source'->>'field' = ${key}
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM (
+                    SELECT x AS elem
+                    FROM jsonb_array_elements(COALESCE(t.rules->'conditions', '[]'::jsonb)) x
+                    UNION ALL
+                    SELECT v
+                    FROM jsonb_array_elements(COALESCE(t.rules->'validators', '[]'::jsonb)) v
+                  ) rules
+                  WHERE rules.elem->>'kind' = 'records'
+                    AND (
+                      rules.elem->'query'->'subject'->>'field' = ${key}
+                      OR EXISTS (
+                        SELECT 1
+                        FROM jsonb_array_elements(COALESCE(rules.elem->'query'->'where', '[]'::jsonb)) p
+                        WHERE p->>'field' = ${key}
+                      )
+                    )
                 )
               )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(COALESCE(w.rules, '[]'::jsonb)) r
+            WHERE (
+              r->'event'->>'kind' = 'field_changed'
+              AND r->'event'->>'field' = ${key}
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(COALESCE(r->'conditions', '[]'::jsonb)) c
+              WHERE c->>'kind' = 'records'
+                AND (
+                  c->'query'->'subject'->>'field' = ${key}
+                  OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(COALESCE(c->'query'->'where', '[]'::jsonb)) p
+                    WHERE p->>'field' = ${key}
+                  )
+                )
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM (
+                SELECT s AS step
+                FROM jsonb_array_elements(COALESCE(r->'steps', '[]'::jsonb)) s
+                UNION ALL
+                SELECT nested
+                FROM jsonb_array_elements(COALESCE(r->'steps', '[]'::jsonb)) f
+                CROSS JOIN LATERAL jsonb_array_elements(COALESCE(f->'steps', '[]'::jsonb)) nested
+              ) steps
+              WHERE EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(COALESCE(steps.step->'writes', '[]'::jsonb)) wr
+                WHERE wr->>'field' = ${key}
+              )
+              OR (
+                steps.step->'condition'->>'kind' = 'records'
+                AND (
+                  steps.step->'condition'->'query'->'subject'->>'field' = ${key}
+                  OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(
+                      COALESCE(steps.step->'condition'->'query'->'where', '[]'::jsonb)
+                    ) p
+                    WHERE p->>'field' = ${key}
+                  )
+                )
+              )
+            )
           )
         )
       ORDER BY name

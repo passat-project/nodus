@@ -4,6 +4,7 @@ import type { TransactionClient } from '../../../../core/database/transaction-ru
 import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type {
   WorkflowActor,
+  WorkflowActorSubject,
   WorkflowFormApplied,
   WorkflowFormMeta,
   WorkflowGateFacts,
@@ -52,6 +53,48 @@ export function assertFallbackWindow(t: TransitionDef): void {
     ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
     'Transition window is required',
     { transitionId: t.id, missing, unexpected: [] },
+  );
+}
+
+/** Коллективная кнопка под автоматикой (#448): шаг правила или кнопки её не
+ *  нажимает — отметки ставят люди, иначе «переход по большинству» подменялся
+ *  бы системой. Отказ — `WORKFLOW_TRANSITION_BLOCKED`, шаг получает причину
+ *  `blocked`; публикация ловит такую настройку раньше
+ *  (`step_transition_collective`). */
+export function assertAutomationPress(
+  picked: TransitionDef,
+  automation: { depth: number; runSteps: boolean } | undefined,
+): void {
+  if (automation === undefined || !picked.press) return;
+  throw new DomainException(
+    ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
+    'Collective button needs people',
+    {
+      reasons: [],
+    },
+  );
+}
+
+/** Гварды коллективного нажатия (#434/#448) одним вызовом — для выбранной и
+ *  для ИСПОЛНЯЕМОЙ кнопки: автоматика коллективную кнопку не жмёт (отметки
+ *  ставят люди), человек — только через сбор отметок, переход выполняет
+ *  движок при кворуме (`pressCompletion`). Нет раунда (источники пусты или
+ *  старая задача) — кнопка работает как обычная. Запасная кнопка DnD/«Моего
+ *  плана» проходит те же гварды: исполняется не всегда выбранная (#448). */
+export function assertCollectivePress(
+  t: TransitionDef,
+  subject: Pick<WorkflowActorSubject, 'pressRoundExists'>,
+  opts: {
+    pressCompletion?: boolean;
+    automation?: { depth: number; runSteps: boolean };
+  },
+): void {
+  assertAutomationPress(t, opts.automation);
+  if (!t.press || opts.pressCompletion === true || opts.automation !== undefined) return;
+  if (subject.pressRoundExists === false) return;
+  throw new DomainException(
+    ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
+    'Collective transition requires press quorum',
   );
 }
 

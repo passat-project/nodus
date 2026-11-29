@@ -59,25 +59,27 @@ const UNFILTERED_SUBJECTS = new Set(['project_tasks', 'folder_type_tasks']);
 const CONDITION_REF_FIELD_TYPES = new Set<CustomFieldType>(['task', 'letter', 'project', 'node']);
 
 type ConditionRules = Pick<WorkflowTransitionRules, 'conditions' | 'validators'>;
-type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId'>;
+type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'ruleId'>;
+
+/** Условия владельцев документа: кнопки-переходы, действия (#633) и правила
+ *  (#448). У правила нет проверок-валидаторов — только условия. */
+function conditionOwners(doc: WorkflowDraftDocument): readonly ConditionRules[] {
+  return [
+    ...doc.transitions.map((t) => t.rules),
+    ...(doc.actions ?? []).map((a) => a.rules),
+    ...(doc.rules ?? []).map((rule) => ({ conditions: rule.conditions, validators: [] })),
+  ];
+}
 
 /** Есть ли в документе правила общей выборки или формулы (#635): редактор и
  *  публикация по этому флагу собирают факты (типы, стадии, виды папок). */
 export function hasConditionRules(doc: WorkflowDraftDocument): boolean {
-  const owners: readonly ConditionRules[] = [
-    ...doc.transitions.map((t) => t.rules),
-    ...(doc.actions ?? []).map((a) => a.rules),
-  ];
-  return owners.some(hasAsyncRules);
+  return conditionOwners(doc).some(hasAsyncRules);
 }
 
 /** Формулы-условия/проверки (#635): АСТ проверяет движок на сервере. */
 export function hasConditionFormulas(doc: WorkflowDraftDocument): boolean {
-  const owners: readonly ConditionRules[] = [
-    ...doc.transitions.map((t) => t.rules),
-    ...(doc.actions ?? []).map((a) => a.rules),
-  ];
-  return owners.some(
+  return conditionOwners(doc).some(
     (rules) =>
       rules.conditions.some((c) => c.kind === 'formula') ||
       rules.validators.some((v) => v.kind === 'formula'),

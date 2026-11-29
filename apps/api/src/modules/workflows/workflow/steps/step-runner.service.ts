@@ -76,6 +76,9 @@ export interface StepRunContext {
   owner: StepOwner;
   /** Глубина каскада «перевод → шаги цели». */
   depth: number;
+  /** Глубина цепочки правил (#448): сколько правил подряд привело к
+   *  изменению. У шагов кнопки её нет — у кнопок свой каскад (`depth`). */
+  chain?: number;
   /** Окно дозаполнения шагов создания задач (#436) — только у нажатой кнопки. */
   inputs?: Readonly<Record<string, CreateTasksInput>>;
   transition: StepTransitionFn;
@@ -181,6 +184,8 @@ export class StepRunner {
         sourceKind: ctx.host.kind,
         sourceId: ctx.host.id,
         cascade,
+        // Цепочка правил: следующее правило увидит глубину на единицу больше.
+        chain: ctx.chain ?? 1,
       };
     }
     return {
@@ -344,6 +349,7 @@ export class StepRunner {
     ctx: StepRunContext,
     via: AutomationVia,
   ): Promise<StepReportEntry> {
+    const hostKind = await this.noticeHost(tx, ctx, path, step.kind);
     const recipients = new Set<string>();
     for (const source of step.recipients) {
       for (const userId of await this.people(tx, ctx.host, source)) recipients.add(userId);
@@ -359,8 +365,8 @@ export class StepRunner {
       await this.events.emit(
         tx,
         WORKFLOW_EVENTS.STEP_NOTICE,
-        { recordKind: ctx.host.kind, recordId: ctx.host.id, recipientIds, text, via },
-        { actorId: ctx.actor.id, aggregateType: ctx.host.kind, aggregateId: ctx.host.id },
+        { recordKind: hostKind, recordId: ctx.host.id, recipientIds, text, via },
+        { actorId: ctx.actor.id, aggregateType: hostKind, aggregateId: ctx.host.id },
       );
     }
     return entry(path, step.kind, []);
@@ -373,6 +379,7 @@ export class StepRunner {
     ctx: StepRunContext,
     via: AutomationVia,
   ): Promise<StepReportEntry> {
+    const hostKind = await this.noticeHost(tx, ctx, path, step.kind);
     const text = await this.text(tx, step.text, path, step.kind, ctx);
     if (text.length > 0) {
       await this.events.emit(
@@ -380,13 +387,13 @@ export class StepRunner {
         WORKFLOW_EVENTS.STEP_MESSAGE,
         {
           to: step.to,
-          recordKind: ctx.host.kind,
+          recordKind: hostKind,
           recordId: ctx.host.id,
           authorId: ctx.actor.id,
           text,
           via,
         },
-        { actorId: ctx.actor.id, aggregateType: ctx.host.kind, aggregateId: ctx.host.id },
+        { actorId: ctx.actor.id, aggregateType: hostKind, aggregateId: ctx.host.id },
       );
     }
     return entry(path, step.kind, []);
@@ -487,6 +494,22 @@ export class StepRunner {
   async people(tx: TransactionClient, host: Host, source: StepPeople): Promise<string[]> {
     const target = this.targets.find(host.kind);
     return target?.resolvePeople ? target.resolvePeople(tx, host.id, source) : [];
+  }
+
+  /** «Уведомить» и «Написать в чат» работают только у задачи и письма:
+   *  события `workflow.step_notice`/`step_message` несут `recordKind` этих
+   *  двух видов (у папки нет ни чата записи, ни ролей участников). Правило с
+   *  хостом-папкой получает отказ шага, а не тихий пропуск — настройка,
+   *  которую движок принял бы, но не исполнил, недопустима. */
+  private async noticeHost(
+    tx: TransactionClient,
+    ctx: StepRunContext,
+    path: string,
+    kind: string,
+  ): Promise<'task' | 'letter'> {
+    const host = ctx.host.kind;
+    if (host === 'task' || host === 'letter') return host;
+    throw await this.failure(tx, ctx, path, kind, 'record_unsupported', null);
   }
 
   /** Ошибка владельца записи → понятный отказ шага с этой записью. */

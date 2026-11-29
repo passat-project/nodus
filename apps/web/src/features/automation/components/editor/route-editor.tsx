@@ -49,6 +49,8 @@ interface RouteEditorProps {
   form?: React.ReactNode;
   /** Узел «Создание» и проблемы формы ведут на вкладку «Форма создания». */
   onOpenForm?: (field?: string) => void;
+  /** Проблема правила (#448) — вкладка «Правила» с выбранным правилом. */
+  onOpenRule?: (ruleId: string) => void;
 }
 
 export function RouteEditor(props: RouteEditorProps) {
@@ -67,6 +69,7 @@ function RouteEditorInner({
   barHosts = null,
   form,
   onOpenForm,
+  onOpenRule,
 }: RouteEditorProps) {
   const doc = useRouteDocStore((s) => s.document);
   const baseline = useRouteDocStore((s) => s.baseline);
@@ -208,6 +211,12 @@ function RouteEditorInner({
     // Проблема формы создания (#432) — вкладка «Форма создания», поле подсвечено.
     if (problem.creationField) {
       onOpenForm?.(problem.creationField);
+      return;
+    }
+    // Проблема правила (#448) — вкладка «Правила», правило выбрано в списке:
+    // на холсте правила не живут, подсвечивать там нечего.
+    if (problem.ruleId) {
+      onOpenRule?.(problem.ruleId);
       return;
     }
     if (problem.actionId) store.select({ kind: 'action', id: problem.actionId });

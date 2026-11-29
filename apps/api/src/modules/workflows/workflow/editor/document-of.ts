@@ -1,12 +1,23 @@
 import {
   DEFAULT_GATE_OVERRIDE,
+  workflowRuleSchema,
   type WorkflowDocument,
   type WorkflowDraftAction,
+  type WorkflowRule,
 } from '@nodus/contracts';
+import { z } from 'zod';
 
 import { maskCreationForm } from '../../types/process-type.mapper.js';
 import { liveLayout } from './layout.js';
 import type { LoadedWorkflow } from '../workflow.repository.js';
+
+/** Опубликованные правила (#448) разбираются общей схемой: битая строка в
+ *  базе не должна ломать чтение документа (публикация пишет только
+ *  проверенный документ). */
+function publishedRulesOf(raw: unknown): WorkflowRule[] {
+  const parsed = z.array(workflowRuleSchema).safeParse(raw ?? []);
+  return parsed.success ? parsed.data : [];
+}
 
 /** Документ живого маршрута → документ контракта (+ раскладка холста).
  *  `maskPresets` — читателю без `workflow.manage`: значения скрытых полей
@@ -19,6 +30,7 @@ export function documentOf(
   layout?: unknown,
   creation?: unknown,
   opts: { maskPresets?: boolean; maskOverride?: boolean } = {},
+  rules?: unknown,
 ): WorkflowDocument {
   const form = creation as WorkflowDocument['creation'];
   const rulesOf = <
@@ -81,5 +93,8 @@ export function documentOf(
       stageIds: new Set(row.stages.map((s) => s.id)),
       transitionIds: new Set(row.transitions.map((t) => t.id)),
     }),
+    // Правила процесса (#448) — часть документа: редактор видит их и
+    // публикует вместе с маршрутом (пустой раздел — явное «правил нет»).
+    rules: publishedRulesOf(rules),
   };
 }

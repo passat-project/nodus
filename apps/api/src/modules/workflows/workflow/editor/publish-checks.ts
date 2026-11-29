@@ -149,6 +149,9 @@ export async function checkDocumentForPublish(
     ctx.document.creation,
     ctx.tx,
   );
+  // Живые сотрудники проверки документа: пресеты формы создания и владельцы
+  // правил (#448) — уволенный владелец правила не публикуется.
+  const activeUserIds = await activeUserIdsOf(creation.activeUserIds, ctx.document, deps, ctx.tx);
   // Факты общей выборки (#635): живые типы, стадии маршрутов типов, виды папок.
   const conditionFacts = hasConditionRules(ctx.document)
     ? await conditionFactsOf(
@@ -167,7 +170,7 @@ export async function checkDocumentForPublish(
     customFields,
     category: ctx.category,
     definitions: creation.definitions,
-    activeUserIds: creation.activeUserIds,
+    activeUserIds,
     // Проект — plain UUID без FK: значение сохраняется и до модуля #52,
     // окно показывает подсказку «недоступно» (веб, projectsAvailable).
     projectsAvailable: true,
@@ -175,7 +178,8 @@ export async function checkDocumentForPublish(
     ...(customFieldIds ? { customFieldIds } : {}),
     ...(counterFieldIds ? { counterFieldIds } : {}),
     ...(conditionFacts ?? {}),
-    ...(stepTransitionFacts ? { stepTransitionFacts } : {}),
+    ...(stepTransitionFacts ? { stepTransitionFacts: stepTransitionFacts.byType } : {}),
+    ...(stepTransitionFacts ? { stepCollectiveFacts: stepTransitionFacts.collective } : {}),
     ...(stepTemplateFacts ? { stepTemplateFacts } : {}),
   });
   // Формулы слотов (#632, Р12; A8-1): форма AST проверена общей грамматикой,
@@ -215,26 +219,65 @@ export async function assertPublishable(
 }
 
 /**
+ * Живые сотрудники проверки документа (#432, #448): пресеты формы создания
+ * (их посчитал `creationFactsOf`) и владельцы правил — уволенный владелец
+ * правила не публикуется: уведомление об автоотключении уходило бы в никуда.
+ * Лишнего запроса нет — без владельцев правил набор остаётся прежним.
+ */
+async function activeUserIdsOf(
+  presets: ReadonlySet<string> | undefined,
+  document: WorkflowDocument,
+  deps: { profiles: UserProfileReader },
+  tx: TransactionClient,
+): Promise<ReadonlySet<string> | undefined> {
+  const ownerIds = ruleOwnerIdsOf(document);
+  if (ownerIds.length === 0) return presets;
+  const activeOwners = await deps.profiles.filterActiveUserIds(ownerIds, tx);
+  return new Set([...(presets ?? []), ...activeOwners]);
+}
+
+/** id владельцев правил документа (без повторов). */
+function ruleOwnerIdsOf(document: WorkflowDocument): string[] {
+  const ids = new Set<string>();
+  for (const rule of document.rules ?? []) {
+    if (rule.ownerId) ids.add(rule.ownerId);
+  }
+  return [...ids];
+}
+
+/**
  * Факты шагов (#634): для каждого типа из цели «Перевести по кнопке» — id
- * живых переходов его опубликованного маршрута. Документ с шагом на кнопку
- * чужого/удалённого маршрута ловится здесь (`step_transition_unknown`), а не
- * в рантайме нажатия. Читается один раз на публикацию; без таких шагов
- * (в том числе вложенных в «для каждой записи») — ни одного запроса.
+ * живых переходов его опубликованного маршрута и отдельно id коллективных
+ * кнопок (#434): отметки ставит человек, шаг такую кнопку не нажимает
+ * (#448). Документ с шагом на кнопку чужого/удалённого маршрута ловится
+ * здесь (`step_transition_unknown`), а не в рантайме нажатия. Читается один
+ * раз на публикацию; без таких шагов (в том числе вложенных в «для каждой
+ * записи») — ни одного запроса.
  */
 async function stepTransitionFactsOf(
   deps: { types: ProcessTypesRepository; workflows: WorkflowRepository },
   document: WorkflowDocument,
   tx: TransactionClient,
-): Promise<ReadonlyMap<string, ReadonlySet<string>> | undefined> {
+): Promise<
+  | {
+      byType: ReadonlyMap<string, ReadonlySet<string>>;
+      collective: ReadonlySet<string>;
+    }
+  | undefined
+> {
   const typeIds = buttonTypeIdsOf(document);
   if (typeIds.length === 0) return undefined;
-  const facts = new Map<string, ReadonlySet<string>>();
+  const byType = new Map<string, ReadonlySet<string>>();
+  const collective = new Set<string>();
   for (const typeId of typeIds) {
     const workflowId = await deps.types.workflowIdOf(typeId);
     const workflow = workflowId ? await deps.workflows.load(workflowId, tx) : null;
-    facts.set(typeId, new Set((workflow?.transitions ?? []).map((transition) => transition.id)));
+    byType.set(typeId, new Set((workflow?.transitions ?? []).map((transition) => transition.id)));
+    for (const transition of workflow?.transitions ?? []) {
+      if (transition.press) collective.add(transition.id);
+    }
   }
-  return facts;
+  return { byType, collective };
 }
 
 /** typeId кнопок-целей шагов `transition` документа (вложенные — тоже). */
@@ -249,10 +292,20 @@ function buttonTypeIdsOf(document: WorkflowDocument): string[] {
       }
     }
   };
-  for (const owner of [...document.transitions, ...(document.actions ?? [])]) {
-    collect(owner.rules.steps);
+  for (const steps of stepListsOf(document)) {
+    collect(steps);
   }
   return [...ids];
+}
+
+/** Шаги всех владельцев документа: кнопки-переходы, действия (#633) и
+ *  правила (#448) — факты шагов собираются по всем. */
+function stepListsOf(document: WorkflowDocument): readonly (readonly WorkflowStep[])[] {
+  return [
+    ...document.transitions.map((transition) => transition.rules.steps),
+    ...(document.actions ?? []).map((action) => action.rules.steps),
+    ...(document.rules ?? []).map((rule) => rule.steps),
+  ];
 }
 
 /** Факт шаблона задачи (#436) — форма `WorkflowStepFacts['templates']`. */
@@ -301,8 +354,8 @@ function templateIdsOf(document: WorkflowDocument): string[] {
       }
     }
   };
-  for (const owner of [...document.transitions, ...(document.actions ?? [])]) {
-    collect(owner.rules.steps);
+  for (const steps of stepListsOf(document)) {
+    collect(steps);
   }
   return [...ids];
 }

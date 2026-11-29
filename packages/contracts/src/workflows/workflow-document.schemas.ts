@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { RULE_LIMITS, workflowRuleSchema } from './workflow-rules.schemas.js';
+
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { creationFormSchema } from './creation-form.js';
 import { pressConfigDraftSchema, pressConfigSchema } from './press.js';
@@ -136,6 +138,9 @@ export const workflowDraftDocumentSchema = z.object({
    *  документа, публикуется версиями вместе с маршрутом; `null` — форма по
    *  умолчанию категории. Старые черновики без раздела валидны. */
   creation: creationFormSchema.nullable().optional(),
+  /** Правила процесса (#448): «событие → условия → шаги», по порядку списка.
+   *  Старые черновики без раздела валидны. */
+  rules: z.array(workflowRuleSchema).max(RULE_LIMITS.rules).optional(),
 });
 export type WorkflowDraftDocument = z.infer<typeof workflowDraftDocumentSchema>;
 
@@ -161,6 +166,10 @@ export const workflowDocumentSchema = z.object({
   layout: workflowLayoutSchema.optional(),
   /** Форма создания типа (#432): публикуется вместе с маршрутом. */
   creation: creationFormSchema.nullable().optional(),
+  /** Правила процесса (#448): публикуются вместе с маршрутом — одна история
+   *  версий и одна проверка публикации. Старые документы без раздела валидны
+   *  (публикация без раздела правила не трогает). */
+  rules: z.array(workflowRuleSchema).max(RULE_LIMITS.rules).optional(),
 });
 export type WorkflowDocument = z.infer<typeof workflowDocumentSchema>;
 
@@ -370,6 +379,21 @@ export const workflowProblemCodeSchema = z.enum([
   'step_pick_field_invalid',
   'step_input_nested',
   'step_picked_not_people',
+  /** Коллективная кнопка (#434) целью шага перевода: отметки ставят люди —
+   *  шаг правила или кнопки её не нажимает (движок ответил бы `blocked`). */
+  'step_transition_collective',
+  /** Правила процесса (#448): правило без шагов; событие, которого у маршрута
+   *  задачи/письма нет (проектные события — #38/#856); статус события не из
+   *  документа; удалённый атрибут события; владелец правила уволен (ошибка)
+   *  или не выбран у включённого правила (предупреждение); два включённых
+   *  правила на одно событие с одинаковыми условиями — предупреждение. */
+  'rule_steps_empty',
+  'rule_event_not_in_category',
+  'rule_stage_unknown',
+  'rule_field_unknown',
+  'rule_owner_inactive',
+  'rule_owner_missing',
+  'rule_overlap',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;
 
@@ -380,6 +404,8 @@ export const workflowProblemSchema = z.object({
   transitionId: docIdSchema.optional(),
   /** Действие-кнопка без смены статуса (#633): подсветка в редакторе. */
   actionId: docIdSchema.optional(),
+  /** Правило процесса (#448): подсветка в редакторе и в журнале запусков. */
+  ruleId: z.string().min(1).max(64).optional(),
   /** Ключ слота формы создания (#432); `'*'` — форма целиком. */
   creationField: z.string().min(1).optional(),
   /** Человекочитаемая деталь проблемы (какой именно слот/узел формулы):

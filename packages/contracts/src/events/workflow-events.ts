@@ -23,6 +23,9 @@ export const WORKFLOW_EVENTS = {
   /** Шаг «Написать в чат» (#634): сообщение в чат записи или канал проекта —
    *  пишет модуль чатов. */
   STEP_MESSAGE: 'workflow.step_message',
+  /** Правило отключилось само после серии сбоев (#448): уведомление владельцу
+   *  пишет модуль уведомлений (`kind = rule_disabled`). */
+  RULE_DISABLED: 'workflow.rule_disabled',
 } as const;
 
 export type WorkflowEventType = (typeof WORKFLOW_EVENTS)[keyof typeof WORKFLOW_EVENTS];
@@ -98,3 +101,14 @@ export const workflowStepMessagePayloadSchema = z.object({
   via: automationViaSchema,
 });
 export type WorkflowStepMessagePayload = z.infer<typeof workflowStepMessagePayloadSchema>;
+
+/** Автоотключение правила после серии сбоев (#448): владелец получает
+ *  уведомление, журнал правила — причину «правило выключено». `ownerId` null —
+ *  владельца нет, уведомлять некого. */
+export const workflowRuleDisabledPayloadSchema = z.object({
+  workflowId: z.uuid(),
+  ruleId: z.string().min(1).max(64),
+  ruleName: z.string().max(80),
+  ownerId: z.uuid().nullable(),
+});
+export type WorkflowRuleDisabledPayload = z.infer<typeof workflowRuleDisabledPayloadSchema>;

@@ -360,7 +360,11 @@ export const TRANSITION_ONLY_STEP_KINDS = [
 /** Запись в истории, сделанная системой за человека (#634/#448): кто нажал
  *  и какой кнопкой (или каким правилом). Кладётся в payload события
  *  (`via`) — по ней история показывает «сделано шагом кнопки „…“, нажал …»,
- *  а правила (#448) отличают сделанное автоматикой (защита от каскада). */
+ *  а правила (#448) отличают сделанное автоматикой (защита от каскада).
+ *
+ *  `cascade` — только про шаги кнопки цели («запускать» у перехода): правила
+ *  этот флаг не касается, их запуск решают `onAutomation` и глубина цепочки
+ *  `chain` (сколько правил подряд привело к изменению). */
 export const automationViaSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('step'),
@@ -368,21 +372,30 @@ export const automationViaSchema = z.discriminatedUnion('kind', [
     buttonKind: z.enum(['transition', 'action']),
     buttonId: z.uuid(),
     buttonName: z.string(),
-    /** Запись, у которой нажали кнопку. */
-    sourceKind: z.enum(['task', 'letter']),
+    /** Запись, у которой нажали кнопку (папка кнопок не имеет — `node` здесь
+     *  ради общей формы отметки с правилом). */
+    sourceKind: z.enum(['task', 'letter', 'node']),
     sourceId: z.uuid(),
     /** Нажавший. */
     actorId: z.uuid(),
-    /** Разрешено ли этому изменению запускать шаги цели и правила. */
+    /** Запускать шаги кнопки цели (отметка «запускать» перехода). */
     cascade: z.boolean(),
   }),
   z.object({
     kind: z.literal('rule'),
     ruleId: z.uuid(),
     ruleName: z.string(),
-    sourceKind: z.enum(['task', 'letter']),
+    /** Запись-хозяин правила: задача/письмо или папка дерева проекта
+     *  (`node_created`/`node_field_changed`, #448/#38). Подписи источника в
+     *  истории нет — строка та же, что у задачи. */
+    sourceKind: z.enum(['task', 'letter', 'node']),
     sourceId: z.uuid(),
+    /** Запускать шаги кнопки цели — как у шага кнопки. */
     cascade: z.boolean(),
+    /** Сколько правил подряд привело к изменению: 1 — сработало первое.
+     *  Цепочка длиннее `RULE_LIMITS.chain` останавливается (журнал —
+     *  `chain`), иначе правила запускали бы друг друга без конца. */
+    chain: z.number().int().min(1).max(10).default(1),
   }),
 ]);
 export type AutomationVia = z.infer<typeof automationViaSchema>;

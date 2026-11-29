@@ -9,7 +9,12 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { useNotifications, useReadNotification } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
-import { sourceCardOf, openSourceCard } from '../model/open-notification.js';
+import {
+  sourceCardOf,
+  openSourceCard,
+  openSourceSection,
+  sourceSectionOf,
+} from '../model/open-notification.js';
 
 /**
  * Карточка просмотра уведомления (#100, фидбек владельца 01.10): открывается
@@ -117,6 +122,8 @@ function PlainBody({ item, onClose }: { item: Notification; onClose: () => void 
   const read = useReadNotification();
   const openCard = useOpenCard();
   const source = sourceCardOf(item);
+  // У источника без карточки (маршрут процесса, #448) ссылка ведёт в раздел.
+  const section = sourceSectionOf(item);
 
   // Один вызов на запись: ремаунты (StrictMode) и рефечи не дёргают повторно.
   const firedFor = useRef<string | null>(null);
@@ -134,13 +141,17 @@ function PlainBody({ item, onClose }: { item: Notification; onClose: () => void 
           {item.preview ?? ''}
         </p>
       </div>
-      {source && (
+      {(source || section) && (
         <footer className="shrink-0 border-t border-border">
           <div className="mx-auto flex w-full max-w-3xl items-center justify-end gap-2 px-8 py-3.5">
             <Button
               size="sm"
               onClick={() => {
                 onClose();
+                if (!source) {
+                  openSourceSection(item);
+                  return;
+                }
                 // Уведомление об ответе в трэде — источник с окном трэда (#300).
                 openSourceCard(openCard, source, item.threadRootId, undefined, item.messageId);
               }}

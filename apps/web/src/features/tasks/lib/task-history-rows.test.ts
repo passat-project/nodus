@@ -85,6 +85,16 @@ describe('actionHistoryRows — нажатия действий в «Истор�
     expect(row?.text).not.toContain(history.pressed);
   });
 
+  it('правило с хозяином-папкой принимается: подписи источника нет, строка та же (#448)', () => {
+    const [row] = actionHistoryRows([
+      item({
+        type: TASK_EVENTS.UPDATED,
+        payload: { via: { ...VIA_RULE, sourceKind: 'node' } },
+      }),
+    ]);
+    expect(row?.text).toBe(`${history.viaRule} «Автоперевод» · ${history.events.updated}`);
+  });
+
   it('шаг без известного автора — без хвоста «нажал»', () => {
     const [row] = actionHistoryRows([
       item({ type: TASK_EVENTS.ASSIGNED, actor: null, payload: { via: VIA_STEP } }),
