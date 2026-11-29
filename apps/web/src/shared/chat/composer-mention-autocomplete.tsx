@@ -14,6 +14,7 @@ import { ui } from '@nodus/contracts';
 import { Users } from 'lucide-react';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { AbsenceBadge } from '../absences/absence-badge.js';
 import { api } from '../api-client.js';
 import { usersKeys } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
@@ -264,8 +265,10 @@ export function MentionAutocompletePanel({
                 fallbackClass="text-[10px]"
               />
             )}
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">
-              {candidate.displayName}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="min-w-0 truncate text-sm font-medium">{candidate.displayName}</span>
+              {/* Упоминаемого сейчас нет на месте — значок причины у имени (#1097). */}
+              {candidate.isAll ? null : <AbsenceBadge userId={candidate.id} />}
             </span>
             {candidate.inConversation ? null : (
               <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">

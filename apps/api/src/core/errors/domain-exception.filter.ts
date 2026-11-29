@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- таблица «код → HTTP» одним блоком (#1097): разбивка по файлам разорвала бы сверку с каталогом ErrorCode и спрятала бы пропущенный код */
 import {
   type ArgumentsHost,
   Catch,
@@ -209,6 +210,13 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // Поиск (#952): statement_timeout — сервис не успел, клиент может уточнить
   // запрос и повторить (504, не 500: состояние портала исправно).
   [ErrorCode.SEARCH_TIMEOUT]: HttpStatus.GATEWAY_TIMEOUT,
+  // Отсутствия (#1097): чужая причина — 403; негодный сотрудник/заместитель и
+  // период против правил причины — 422 (семантика значения); второй открытый
+  // период — конфликт состояния.
+  [ErrorCode.ABSENCE_TYPE_NOT_ALLOWED]: HttpStatus.FORBIDDEN,
+  [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.ABSENCE_PERIOD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]: HttpStatus.CONFLICT,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

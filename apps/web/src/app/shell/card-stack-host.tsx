@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ui } from '@nodus/contracts';
 
+import { AbsenceStatusLine } from '../../shared/absences/absence-badge.js';
 import { ProjectIdentityIcon } from '../../shared/ui/project-identity-icon.js';
 import { useCounterpartyCard } from '../../shared/counterparties/queries.js';
 import { LetterCard } from '../../features/correspondence/components/card/letter-card.js';
@@ -96,7 +97,14 @@ function EmployeeEntry({ id, source, onClose, dormant }: EntryProps) {
   const user = data?.items.find((u) => u.id === id);
   return (
     <SliderPanel
-      title={user?.displayName ?? ui.employees.title}
+      // Имя и статус отсутствия (#1097): «В отпуске с 1 по 24 декабря» стоит
+      // рядом с именем на всех вкладках карточки; сотрудник на месте — только имя.
+      title={
+        <span className="flex min-w-0 items-center gap-3">
+          <span className="min-w-0 truncate">{user?.displayName ?? ui.employees.title}</span>
+          <AbsenceStatusLine userId={id} full className="shrink-0 text-sm font-medium" />
+        </span>
+      }
       onClose={onClose}
       sourceRect={source}
       fadeContent={false}

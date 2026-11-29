@@ -10,6 +10,9 @@ const STICKER_OWNER = 'владелец личного пака; корпора�
 const TASK_ACCESS = 'участие в задаче — политика доступа задач в сервисе (по задаче)';
 const PERSONAL_PLAN = 'личная схема «Моего плана» — только свои стадии';
 const CATALOG = 'общий справочник/каталог для всех сотрудников, без персональных данных (I15)';
+const ABSENCE_OWNER =
+  'своё отсутствие ведёт сам сотрудник; чужие — права absence.manage (все) и ' +
+  'absence.manage_subordinates (подчинённые по оргструктуре) проверяет сервис по записи';
 const COUNTERPARTIES =
   'общий справочник контрагентов: на него ссылаются письма и проекты, читают все сотрудники; ' +
   'карточка отдаёт контакты ВНЕШНИХ лиц (ФИО/телефон/почта) — осознанное решение ADR-0033; ' +
@@ -155,6 +158,10 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/stickers/packs/:id': STICKER_BY_ID,
   'GET /chat/urgent/policy': SELF,
   'GET /dictionaries': CATALOG,
+  'POST /absences': ABSENCE_OWNER,
+  'GET /absences/history': ABSENCE_OWNER,
+  'PATCH /absences/:id': ABSENCE_OWNER,
+  'DELETE /absences/:id': ABSENCE_OWNER,
   'GET /counterparties': COUNTERPARTIES,
   'GET /counterparties/similar': COUNTERPARTIES,
   'GET /counterparties/:id': COUNTERPARTIES,

@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Permission, ui } from '@nodus/contracts';
 
+import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { NAV_MODULES, RAIL_MODULES, visibleNavTabs } from './nav-registry.js';
+
+vi.mock('../../shared/api/absences-available.js', () => ({
+  absencesAvailable: vi.fn(() => false),
+}));
 
 /**
  * Вкладка «Права доступа» (#379, ADR-0034): у раздела с правами в каталоге
@@ -42,7 +47,12 @@ describe('реестр навигации: вкладка «Права дост�
 
   it('«Сотрудники»: «Список» — дефолт, «Структура» — по view (#768)', () => {
     const employees = NAV_MODULES.find((module) => module.id === 'employees')!;
-    expect(employees.tabs.map((tab) => tab.id)).toEqual(['list', 'structure']);
+    expect(employees.tabs.map((tab) => tab.id)).toEqual([
+      'list',
+      'structure',
+      'absences',
+      'access',
+    ]);
     const list = employees.tabs[0]!;
     const structure = employees.tabs[1]!;
     expect(list.isActive(new URLSearchParams(''), [])).toBe(true);
@@ -51,6 +61,27 @@ describe('реестр навигации: вкладка «Права дост�
     expect(structure.isActive(new URLSearchParams('view=structure'), [])).toBe(true);
     expect(structure.isActive(new URLSearchParams('view=divisions'), [])).toBe(true);
     expect(structure.isActive(new URLSearchParams(''), [])).toBe(false);
+  });
+
+  it('«Сотрудники»: «Отсутствия» — по view=absences, пока модуль включён (#1097)', () => {
+    const employees = NAV_MODULES.find((module) => module.id === 'employees')!;
+    const tab = (id: string) => employees.tabs.find((item) => item.id === id)!;
+    const absences = tab('absences');
+    expect(absences.search).toEqual({ view: 'absences' });
+    expect(absences.enabled).toBe(absencesAvailable);
+
+    vi.mocked(absencesAvailable).mockReturnValue(true);
+    expect(absences.isActive(new URLSearchParams('view=absences'), [])).toBe(true);
+    expect(tab('list').isActive(new URLSearchParams('view=absences'), [])).toBe(false);
+    // «Права доступа» раздела: остальные вкладки при tab=access неактивны.
+    expect(tab('access').isActive(new URLSearchParams('tab=access'), [])).toBe(true);
+    expect(tab('list').isActive(new URLSearchParams('tab=access'), [])).toBe(false);
+    expect(absences.isActive(new URLSearchParams('view=absences&tab=access'), [])).toBe(false);
+
+    // Модуль выключен флагом: адрес остаётся «Списком» (страница снимет параметр).
+    vi.mocked(absencesAvailable).mockReturnValue(false);
+    expect(absences.isActive(new URLSearchParams('view=absences'), [])).toBe(false);
+    expect(tab('list').isActive(new URLSearchParams('view=absences'), [])).toBe(true);
   });
 });
 

@@ -12,7 +12,9 @@ import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { formatListTimestamp, withoutPatronymic } from '../../../shared/lib/format.js';
 import { chatConversationUrl } from '../../../shared/chat/messenger-nav.js';
 import { openInNewTab } from '../../../shared/lib/tab-bridge.js';
+import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { ConversationAvatar } from '../../../shared/chat/conversation-avatar.js';
+import { directPeer } from '../../../shared/chat/conversations.js';
 import { ReadTicks } from '../../../shared/chat/read-ticks.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
@@ -211,6 +213,11 @@ export function ConversationList({
                 <span className="truncate text-sm font-medium">
                   {conversationTitle(conversation, meId)}
                 </span>
+                {/* Собеседника нет на месте (#1097): значок причины справа от
+                      имени — пальма, аптечка, самолёт; подсказка — по какое число. */}
+                {conversation.type === 'direct' ? (
+                  <AbsenceBadge userId={directPeer(conversation, meId)?.id} />
+                ) : null}
                 {/* Состояния из ПКМ-меню (реф Битрикс24): закреп, без
                       звука, «посмотреть позже». */}
                 {conversation.pinned ? (

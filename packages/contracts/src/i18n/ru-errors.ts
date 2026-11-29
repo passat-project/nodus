@@ -155,4 +155,9 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.ASSISTANT_PROVIDER_UNAVAILABLE]: 'Провайдер моделей не отвечает',
   [ErrorCode.ASSISTANT_MCP_NOT_FOUND]: 'MCP-сервер не найден',
   [ErrorCode.SEARCH_TIMEOUT]: 'Запрос слишком тяжёлый — уточните его и повторите',
+  [ErrorCode.ABSENCE_TYPE_NOT_ALLOWED]: 'Эту причину отсутствия может указать только отдел кадров',
+  [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: 'Выберите действующего сотрудника',
+  [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты отсутствия',
+  [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]:
+    'У сотрудника уже есть отсутствие без даты окончания — сначала укажите, когда оно закончилось',
 };

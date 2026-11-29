@@ -42,6 +42,8 @@ const baseRoles: RoleBase[] = [
     description: 'Руководитель подразделения: постановка и назначение задач',
     isSystem: true,
     permissions: sorted(
+      // #1097: руководитель ведёт отсутствия подчинённых (зеркало сида).
+      Permission.ABSENCE_MANAGE_SUBORDINATES,
       Permission.DIRECTORY_READ,
       Permission.PROJECT_CREATE,
       Permission.TASK_ASSIGN,

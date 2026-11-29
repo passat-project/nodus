@@ -15,6 +15,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectGroups } from '../../../shared/api/projects-list.js';
 import { useActiveUsersList } from '../../../shared/api/users-list.js';
+import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { PeoplePicker } from '../../../shared/ui/people-picker.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
@@ -50,6 +51,7 @@ export function ManagerField({
               className="size-5 shrink-0"
             />
             <span className="truncate">{user.displayName}</span>
+            <AbsenceBadge userId={user.id} />
           </>
         ) : (
           <span className="truncate text-muted-foreground">{ui.common.notSet}</span>
@@ -118,6 +120,7 @@ export function PeopleMultiField({
                 className="size-4"
               />
               <span className="max-w-32 truncate">{byId.get(id)?.displayName ?? id}</span>
+              <AbsenceBadge userId={id} className="size-3" />
               <button
                 type="button"
                 disabled={disabled}

@@ -14,6 +14,7 @@ import { Plus, X } from 'lucide-react';
 import { projectsAvailable } from '../api/projects-available.js';
 import { useActiveUsersList } from '../api/users-list.js';
 import { CustomFieldEditor } from '../custom-fields/value-editor.js';
+import { AbsenceBadge } from '../absences/absence-badge.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { DateTimePicker } from '../ui/date-time-picker.js';
 import { PeoplePicker } from '../ui/people-picker.js';
@@ -190,6 +191,7 @@ function PeopleField({
               className="size-4"
             />
             <span className="max-w-28 truncate">{byId.get(id)?.displayName ?? id}</span>
+            <AbsenceBadge userId={id} className="size-3" />
             <button
               type="button"
               onClick={() => toggle(id)}
