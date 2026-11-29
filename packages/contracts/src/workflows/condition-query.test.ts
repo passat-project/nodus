@@ -44,6 +44,38 @@ describe('conditionQuery (#635: одна выборка на всё)', () => {
     expect(CONDITION_SUBJECTS_BY_CATEGORY.letter).not.toContain('relations');
   });
 
+  it('происхождение (#635, #436): «созданные из записи» — у обеих категорий, «источник» — только у задачи', () => {
+    expect(CONDITION_SUBJECTS_BY_CATEGORY.task).toEqual(
+      expect.arrayContaining(['created_from_this', 'created_source']),
+    );
+    // Письмо шагом задач не создаёт, но задачи из письма — да.
+    expect(CONDITION_SUBJECTS_BY_CATEGORY.letter).toContain('created_from_this');
+    expect(CONDITION_SUBJECTS_BY_CATEGORY.letter).not.toContain('created_source');
+
+    expect(
+      conditionQuerySchema.parse({
+        subject: { kind: 'created_from_this', ownerId: USER },
+        quantifier: 'any',
+      }).subject,
+    ).toEqual({ kind: 'created_from_this', ownerId: USER });
+    // ownerId необязателен: без него — задачи всех кнопок/правил записи.
+    expect(
+      conditionQuerySchema.parse({ subject: { kind: 'created_from_this' }, quantifier: 'all' })
+        .subject,
+    ).toEqual({ kind: 'created_from_this' });
+    expect(
+      conditionQuerySchema.parse({ subject: { kind: 'created_source' }, quantifier: 'any' })
+        .subject,
+    ).toEqual({ kind: 'created_source' });
+    // ownerId — id кнопки/правила: не uuid отвергается.
+    expect(() =>
+      conditionQuerySchema.parse({
+        subject: { kind: 'created_from_this', ownerId: 'button-1' },
+        quantifier: 'all',
+      }),
+    ).toThrow();
+  });
+
   it('выборка читается целиком; where по умолчанию пуст', () => {
     const q = conditionQuerySchema.parse({
       subject: { kind: 'subtasks' },

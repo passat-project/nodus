@@ -1,4 +1,4 @@
-import type { StepPeople, TaskPriority } from '@nodus/contracts';
+import type { RecordOrigin, StepPeople, TaskPriority } from '@nodus/contracts';
 
 import type { TransactionClient } from '../database/transaction-runner.js';
 
@@ -72,3 +72,53 @@ export interface WorkflowStepTarget {
    *  порядок источника, без дублей). */
   resolvePeople?(tx: TransactionClient, recordId: string, source: StepPeople): Promise<string[]>;
 }
+
+/** Задача, которую создаёт шаг «Создать задачи по шаблону» (#436): всё уже
+ *  посчитано исполнителем шагов (формулы шаблона, место, исполнитель). */
+export interface StepTaskCreateInput {
+  typeId: string;
+  title: string;
+  projectId: string | null;
+  nodeId: string | null;
+  parentId: string | null;
+  assigneeId: string | null;
+  deadline: string | null;
+  priority?: TaskPriority;
+  customFields: Record<string, unknown>;
+  /** Постановщик: нажавший; у правила — ответственный исходной записи. */
+  creatorId: string;
+  origin: RecordOrigin;
+  /** Связь с исходной задачей (место «связанная задача»). */
+  relation?: { kind: 'relates' | 'blocks' | 'precedes' | 'duplicates'; toTaskId: string };
+}
+
+/** Незакрытая задача, созданная шагом из записи (защита от повтора, #436). */
+export interface StepOpenOrigin {
+  taskId: string;
+  name: string;
+  valueKey: string | null;
+}
+
+/**
+ * Создатель задач для шагов (#436) — реализует модуль задач. Создание от
+ * имени системы в транзакции нажатия: применимость типа (#665), видимость и
+ * правила данных — как при обычном создании, кроме прав нажавшего на папку.
+ * Происхождение пишется в `record_origins`, не в `tasks.source`.
+ */
+export interface WorkflowTaskCreator {
+  create(tx: TransactionClient, input: StepTaskCreateInput): Promise<{ id: string; name: string }>;
+  /** Строка-источник под `FOR UPDATE` (#436): сериализует пару «прочитал
+   *  открытые происхождения → создал задачу». У нажатой записи строка уже
+   *  залочена движком (повторный лок дешёвый), у записи цикла «для каждой»
+   *  её лочит сам шаг — иначе два параллельных нажатия выдали бы дубль.
+   *  Папка и проект — не задачи: лок им не нужен. */
+  lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void>;
+  /** Незакрытые задачи, созданные шагом `stepId` из записи. */
+  openOrigins(
+    tx: TransactionClient,
+    source: { kind: string; id: string },
+    stepId: string,
+  ): Promise<StepOpenOrigin[]>;
+}
+
+export const WORKFLOW_TASK_CREATOR = 'WORKFLOW_TASK_CREATOR';

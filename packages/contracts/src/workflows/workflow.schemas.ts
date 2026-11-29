@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { stepInputDescriptorSchema } from './task-template.schemas.js';
+
 import { Permission } from '../auth/permission.js';
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import {
@@ -273,6 +275,8 @@ export const workflowTransitionSchema = z.object({
   /** Префилл формульных слотов окна (#632, Р12): сервер посчитал значения
    *  при открытии; человек может поправить, в тело уходит значением. */
   formPrefill: z.record(z.string(), customFieldValueSchema).optional(),
+  /** Окно дозаполнения шагов создания задач (#436); пусто — спрашивать нечего. */
+  stepInputs: z.array(stepInputDescriptorSchema).optional(),
   /** Гейты кнопки — для живого списка условий в окне; настройка обхода
    *  (extraUserIds) не уходит клиенту — обходит ли актор, решает сервер. */
   validators: z.array(workflowValidatorDtoSchema),

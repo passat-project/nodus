@@ -220,6 +220,55 @@ const legacyRouteStep = z.object({
   stageCode: z.string().min(1),
 });
 
+/** Где появится задача, созданная по шаблону (#436). Проект — всегда проект
+ *  исходной записи; у записи без проекта — без проекта, если тип это
+ *  разрешает (#665). */
+export const createTasksPlaceSchema = z.discriminatedUnion('kind', [
+  /** Папка исходной записи (корень проекта, если у неё папки нет). */
+  z.object({ kind: z.literal('same_folder') }),
+  /** Папка, которую нажавший выбирает в окне кнопки. */
+  z.object({ kind: z.literal('window_folder') }),
+  /** Папка из поля-ссылки исходной записи. */
+  z.object({ kind: z.literal('ref_field'), field: customFieldKeySchema }),
+  z.object({ kind: z.literal('project_root') }),
+  /** Подзадача исходной задачи. */
+  z.object({ kind: z.literal('subtask') }),
+  /** Задача рядом (в папке исходной) со связью к исходной записи. */
+  z.object({
+    kind: z.literal('related'),
+    relation: z.enum(['relates', 'blocks', 'precedes', 'duplicates']),
+  }),
+]);
+export type CreateTasksPlace = z.infer<typeof createTasksPlaceSchema>;
+
+/** Откуда галочки режима «по задаче на каждое отмеченное» (#436): значения
+ *  поля исходной записи (Сотрудник(и), Список, ссылки) или подразделения. */
+export const createTasksPickSourceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('field'), field: customFieldKeySchema }),
+  z.object({ kind: z.literal('departments') }),
+]);
+export type CreateTasksPickSource = z.infer<typeof createTasksPickSourceSchema>;
+
+export const createTasksModeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('single') }),
+  z.object({ kind: z.literal('per_value'), source: createTasksPickSourceSchema }),
+]);
+export type CreateTasksMode = z.infer<typeof createTasksModeSchema>;
+
+/** Создать задачи по шаблону типа (#436): шаблон несёт тип, название,
+ *  поля, исполнителя и срок; шаг — место, режим и защиту от повтора
+ *  («пока созданное этой кнопкой из этой записи не закрыто — не срабатывает»,
+ *  по умолчанию включена). Id шага обязателен: на нём держится происхождение. */
+const createTasksStep = z.object({
+  kind: z.literal('create_tasks'),
+  id: z.string().min(1).max(64),
+  condition: stepBase.condition,
+  templateId: z.union([z.uuid(), z.literal('')]),
+  place: createTasksPlaceSchema,
+  mode: createTasksModeSchema,
+  untilClosed: z.boolean().default(true),
+});
+
 /** Шаги, которые можно вложить в «для каждой записи»: хозяином вложенного
  *  шага становится запись выборки («эта запись» = текущая запись цикла). */
 export const workflowNestedStepSchema = z.discriminatedUnion('kind', [
@@ -229,6 +278,7 @@ export const workflowNestedStepSchema = z.discriminatedUnion('kind', [
   transitionStep,
   notifyStep,
   postMessageStep,
+  createTasksStep,
 ]);
 export type WorkflowNestedStep = z.infer<typeof workflowNestedStepSchema>;
 
@@ -251,6 +301,7 @@ export const workflowStepSchema = z.discriminatedUnion('kind', [
   forEachStep,
   notifyStep,
   postMessageStep,
+  createTasksStep,
 ]);
 export type WorkflowStep = z.infer<typeof workflowStepSchema>;
 export type WorkflowStepKind = WorkflowStep['kind'];
@@ -264,6 +315,7 @@ export const CATALOG_STEP_KINDS = [
   'for_each',
   'notify',
   'post_message',
+  'create_tasks',
 ] as const satisfies readonly WorkflowStepKind[];
 export type CatalogStepKind = (typeof CATALOG_STEP_KINDS)[number];
 export type CatalogStep = Extract<WorkflowStep, { kind: CatalogStepKind }>;
@@ -286,8 +338,17 @@ export const WORKFLOW_STEPS_BY_CATEGORY = {
     'for_each',
     'notify',
     'post_message',
+    'create_tasks',
   ],
-  letter: ['assign_number', 'set_fields', 'transition', 'for_each', 'notify', 'post_message'],
+  letter: [
+    'assign_number',
+    'set_fields',
+    'transition',
+    'for_each',
+    'notify',
+    'post_message',
+    'create_tasks',
+  ],
 } as const satisfies Record<ProcessCategory, readonly WorkflowStepKind[]>;
 
 /** Шаги, которые есть только у перехода (решают цель до смены статуса). */
@@ -347,6 +408,14 @@ export const stepFailureReasonSchema = z.enum([
   'record_unsupported',
   /** Каскад «перевод → шаги цели» глубже STEP_LIMITS.cascadeDepth. */
   'cascade_too_deep',
+  /** Созданное этой кнопкой из этой записи ещё не закрыто (#436). */
+  'still_open',
+  /** Шаблон задачи удалён или в архиве (#436). */
+  'template_missing',
+  /** Окно дозаполнения не заполнено: ничего не отмечено, нет исполнителя или папки (#436). */
+  'step_input_missing',
+  /** Тип задачи не разрешён в этом месте проекта (#665). */
+  'type_not_allowed',
 ]);
 export type StepFailureReason = z.infer<typeof stepFailureReasonSchema>;
 

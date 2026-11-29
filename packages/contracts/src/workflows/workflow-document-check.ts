@@ -81,6 +81,9 @@ export interface WorkflowCheckOptions {
   /** Шаги (#634): живые кнопки опубликованных маршрутов по типу — цель шага
    *  «Перевести по кнопке». */
   stepTransitionFacts?: WorkflowStepFacts['transitionsByType'];
+  /** Шаблоны задач (#436): живые id → тип и архив — шаг «Создать задачи по
+   *  шаблону» с удалённым или архивным шаблоном не публикуется. */
+  stepTemplateFacts?: WorkflowStepFacts['templates'];
 }
 
 function error(

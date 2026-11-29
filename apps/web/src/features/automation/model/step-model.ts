@@ -116,6 +116,16 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
       };
     case 'post_message':
       return { kind, ...base, to: 'record_chat', text: { kind: 'text', text: '' } };
+    case 'create_tasks':
+      return {
+        kind,
+        id: base.id,
+        condition: null,
+        templateId: '',
+        place: { kind: 'same_folder' },
+        mode: { kind: 'single' },
+        untilClosed: true,
+      };
   }
 }
 
@@ -127,6 +137,7 @@ export const NESTED_STEP_KINDS = [
   'transition',
   'notify',
   'post_message',
+  'create_tasks',
 ] as const satisfies readonly WorkflowNestedStep['kind'][];
 
 export function newNestedStep(

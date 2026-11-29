@@ -14,6 +14,7 @@ import { queryAsSelection, selectionAsQuery } from '../../../model/step-model.js
 import { PhraseRow } from './condition-phrase.js';
 import { ConditionQueryRows } from './condition-query-editor.js';
 import type { StepCardProps } from './step-card.js';
+import { CreateTasksRows } from './step-create-tasks.js';
 import { NestedSteps } from './step-nested.js';
 import { StepPeopleEditor } from './step-people-editor.js';
 import { StepTextEditor, StepTransitionTargetEditor } from './step-parts.js';
@@ -30,12 +31,17 @@ const TASK_SUBJECTS: readonly ConditionSubjectKind[] = [
   'folder_type_tasks',
   'ref_field',
 ];
+/** Задачи, созданные шагами из этой записи (#635, #436): множество задач —
+ *  его меняют участники, перевод и «для каждой записи»; связь его не задаёт
+ *  (у связи другая сторона — эта запись). */
+const ORIGIN_SUBJECTS: readonly ConditionSubjectKind[] = [...TASK_SUBJECTS, 'created_from_this'];
 function subjectsOf(kind: CatalogStep['kind']): readonly ConditionSubjectKind[] | undefined {
   if (kind === 'set_fields') return undefined;
-  if (kind === 'link_records' || kind === 'for_each') {
-    return TASK_SUBJECTS.filter((subject) => subject !== 'self');
-  }
-  return TASK_SUBJECTS;
+  if (kind === 'link_records') return TASK_SUBJECTS.filter((subject) => subject !== 'self');
+  if (kind === 'for_each') return ORIGIN_SUBJECTS.filter((subject) => subject !== 'self');
+  // Запись-источник (#436) — единичная запись: её меняют поля и перевод.
+  if (kind === 'transition') return [...ORIGIN_SUBJECTS, 'created_source'];
+  return ORIGIN_SUBJECTS;
 }
 
 /** Строки вида шага. */
@@ -263,6 +269,16 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
             />
           </PhraseRow>
         </>
+      );
+    case 'create_tasks':
+      return (
+        <CreateTasksRows
+          step={step}
+          category={category === 'letter' ? 'letter' : 'task'}
+          types={types}
+          readOnly={readOnly}
+          onChange={onChange}
+        />
       );
     case 'for_each':
       return (

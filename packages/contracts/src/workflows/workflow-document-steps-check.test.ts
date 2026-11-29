@@ -506,3 +506,56 @@ describe('вид записей цели шага — не только кате
     expect(codes).not.toContain('step_field_unsupported');
   });
 });
+
+/** Происхождение задачи (#635, #436): «созданные из этой записи» — множество
+ *  задач, «запись, из которой создана задача» — единичная запись. */
+describe('происхождение в выборке шага (#635, #436)', () => {
+  const createdFrom = target({ kind: 'created_from_this' });
+  const createdSource = target({ kind: 'created_source' });
+  const codesFor = (steps: readonly unknown[]): string[] =>
+    stepCodes(document({ transition: steps }), { category: 'task' });
+  const write = { field: 'priority', value: { kind: 'value', value: null } };
+  const link = (selection: unknown) => ({
+    kind: 'link_records',
+    target: selection,
+    relation: 'relates',
+    direction: 'out',
+  });
+
+  it('«изменить поля» по созданным из записи и по записи-источнику — допустимо', () => {
+    expect(codesFor([{ kind: 'set_fields', target: createdFrom, writes: [write] }])).toEqual([]);
+    expect(codesFor([{ kind: 'set_fields', target: createdSource, writes: [write] }])).toEqual([]);
+  });
+
+  it('участники по созданным из записи — допустимо', () => {
+    const step = {
+      kind: 'set_participants',
+      target: createdFrom,
+      assignee: { kind: 'record', role: 'assignee' },
+    };
+    expect(codesFor([step])).toEqual([]);
+  });
+
+  it('перевод по записи-источнику — допустимо', () => {
+    const step = {
+      kind: 'transition',
+      target: createdSource,
+      to: { kind: 'outcome', outcome: 'success' },
+    };
+    expect(codesFor([step])).toEqual([]);
+  });
+
+  it('«для каждой записи» по созданным из записи — допустимо', () => {
+    const step = {
+      kind: 'for_each',
+      target: createdFrom,
+      steps: [notify([{ kind: 'record', role: 'assignee' }])],
+    };
+    expect(codesFor([step])).toEqual([]);
+  });
+
+  it('связь по созданным из записи и по источнику — step_target_unsupported', () => {
+    expect(codesFor([link(createdFrom)])).toContain('step_target_unsupported');
+    expect(codesFor([link(createdSource)])).toContain('step_target_unsupported');
+  });
+});

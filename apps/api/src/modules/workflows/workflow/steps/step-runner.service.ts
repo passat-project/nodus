@@ -42,6 +42,18 @@ import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
 import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
 import { formOf, isDeadline, isPriority } from './step-field-values.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
+import { detailOf, entry, reasonOf } from './step-runner.helpers.js';
+import {
+  createTasksStep,
+  type CreateTasksInput,
+  type CreateTasksServices,
+} from './create-tasks-step.js';
+import { StepPickOptions } from './step-pick-options.service.js';
+import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
+import {
+  WORKFLOW_TASK_CREATOR,
+  type WorkflowTaskCreator,
+} from '../../../../core/ports/workflow-step-target.port.js';
 
 /** Перевод записи шагом: движок исполняет кнопку цели от имени системы. */
 export type StepTransitionFn = (
@@ -64,6 +76,8 @@ export interface StepRunContext {
   owner: StepOwner;
   /** Глубина каскада «перевод → шаги цели». */
   depth: number;
+  /** Окно дозаполнения шагов создания задач (#436) — только у нажатой кнопки. */
+  inputs?: Readonly<Record<string, CreateTasksInput>>;
   transition: StepTransitionFn;
 }
 
@@ -96,7 +110,14 @@ export class StepRunner {
     private readonly events: EventBus,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly registry: CustomFieldRegistry,
-  ) {}
+    @Inject(WORKFLOW_TASK_CREATOR) creator: WorkflowTaskCreator,
+    templates: TaskTemplatesRepository,
+    picks: StepPickOptions,
+  ) {
+    this.deps436 = { creator, templates, picks };
+  }
+
+  private readonly deps436: CreateTasksServices;
 
   async run(
     tx: TransactionClient,
@@ -145,6 +166,8 @@ export class StepRunner {
           return [await this.notify(tx, step, path, ctx, via)];
         case 'post_message':
           return [await this.postMessage(tx, step, path, ctx, via)];
+        case 'create_tasks':
+          return [await createTasksStep(this, this.deps436, tx, step, path, ctx, runtime)];
       }
     });
   }
@@ -388,7 +411,8 @@ export class StepRunner {
   }
 
   /** Значения полей шага: формулы считаются по записи-хозяину шага. */
-  private async values(
+  /** @internal — общая обвязка шагов (create-tasks-step.ts). */
+  async values(
     tx: TransactionClient,
     writes: readonly StepFieldWrite[],
     path: string,
@@ -434,7 +458,8 @@ export class StepRunner {
     return Object.keys(customFields).length > 0 ? { ...result, customFields } : result;
   }
 
-  private async text(
+  /** @internal — общая обвязка шагов (create-tasks-step.ts). */
+  async text(
     tx: TransactionClient,
     text: StepText,
     path: string,
@@ -458,7 +483,8 @@ export class StepRunner {
   /** Люди источника — всегда через цель записи: «Сотрудники» тоже, иначе
    *  уволенный из списка получил бы уведомление (цель отбрасывает
    *  неактивных, аудит безопасности #634). Цели нет — никого. */
-  private async people(tx: TransactionClient, host: Host, source: StepPeople): Promise<string[]> {
+  /** @internal — общая обвязка шагов (create-tasks-step.ts). */
+  async people(tx: TransactionClient, host: Host, source: StepPeople): Promise<string[]> {
     const target = this.targets.find(host.kind);
     return target?.resolvePeople ? target.resolvePeople(tx, host.id, source) : [];
   }
@@ -487,7 +513,8 @@ export class StepRunner {
     }
   }
 
-  private async failure(
+  /** @internal — общая обвязка шагов (create-tasks-step.ts). */
+  async failure(
     tx: TransactionClient,
     ctx: StepRunContext,
     path: string,
@@ -520,37 +547,4 @@ export class StepRunner {
       ...details,
     });
   }
-}
-
-function entry(path: string, kind: string, records: readonly ConditionRecordData[]) {
-  return {
-    step: path,
-    kind,
-    skipped: false,
-    records: records.map((record) => ({ kind: record.kind, id: record.id })),
-  };
-}
-
-function reasonOf(error: DomainException, fallback: StepFailureReason): StepFailureReason {
-  switch (error.code) {
-    case ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED:
-      return 'no_transition';
-    case ErrorCode.WORKFLOW_TRANSITION_BLOCKED:
-      return 'blocked';
-    case ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID:
-      return 'window_incomplete';
-    case ErrorCode.VALIDATION_FAILED:
-    case ErrorCode.FORMULA_CELL_LOCKED:
-      return 'field_invalid';
-    default:
-      return fallback;
-  }
-}
-
-/** Текст причины цели: подписи непройденных проверок кнопки, иначе сообщение. */
-function detailOf(error: DomainException): string {
-  const reasons = (error.details?.['reasons'] ?? error.details?.['blockedBy']) as
-    { title?: string; kind?: string }[] | undefined;
-  const titles = (reasons ?? []).map((reason) => reason.title).filter(Boolean);
-  return (titles.length > 0 ? titles.join('; ') : error.message).slice(0, 300);
 }

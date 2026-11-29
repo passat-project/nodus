@@ -17,6 +17,10 @@ import {
   WORKFLOW_ENGINE,
   type WorkflowEnginePort,
 } from '../../workflows/ports/workflow-engine.port.js';
+import {
+  WORKFLOW_STEP_INPUTS,
+  type WorkflowStepInputsReader,
+} from '../../workflows/ports/workflow-step-inputs.port.js';
 import { LettersQueryService } from '../letters/letters-query.service.js';
 
 /**
@@ -33,28 +37,39 @@ export class LetterTransitionsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
+    @Inject(WORKFLOW_STEP_INPUTS) private readonly stepInputs: WorkflowStepInputsReader,
   ) {}
 
   async available(user: AuthUser, letterId: string): Promise<WorkflowTransition[]> {
     await this.query.visibleRow(user, letterId);
-    return this.txRunner.run((tx) =>
-      this.engine.available(tx, letterId, 'letter', {
-        id: user.id,
-        permissions: user.permissions,
-      }),
-    );
+    return this.txRunner.run(async (tx) => {
+      const actor = { id: user.id, permissions: user.permissions };
+      const transitions = await this.engine.available(tx, letterId, 'letter', actor);
+      const decorated = await this.stepInputs.decorate(
+        tx,
+        { kind: 'letter', id: letterId },
+        actor,
+        { transitions, actions: [] },
+      );
+      return decorated.transitions;
+    });
   }
 
   /** Действия без смены статуса (#633, аудит В1): та же панель, что у задачи —
    *  иначе опубликованное действие письма негде нажать. */
   async availableActions(user: AuthUser, letterId: string): Promise<WorkflowAction[]> {
     await this.query.visibleRow(user, letterId);
-    return this.txRunner.run((tx) =>
-      this.engine.availableActions(tx, letterId, 'letter', {
-        id: user.id,
-        permissions: user.permissions,
-      }),
-    );
+    return this.txRunner.run(async (tx) => {
+      const actor = { id: user.id, permissions: user.permissions };
+      const actions = await this.engine.availableActions(tx, letterId, 'letter', actor);
+      const decorated = await this.stepInputs.decorate(
+        tx,
+        { kind: 'letter', id: letterId },
+        actor,
+        { transitions: [], actions },
+      );
+      return decorated.actions;
+    });
   }
 
   /** Нажатие действия письма: окно, журнал `record_kind='action'`, статус тот же.

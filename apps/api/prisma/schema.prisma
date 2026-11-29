@@ -1086,8 +1086,42 @@ model ProcessType {
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   schemeEntries WorkflowSchemeEntry[]
+  taskTemplates TaskTemplate[]
 
   @@map("process_types")
+}
+
+/// Шаблон задачи у типа процесса (#436, ADR-0037 п.6): раздел «Шаблоны» в
+/// настройке типа. Один шаблон используют несколько кнопок и веток — он
+/// описывает, ЧТО заполнить в создаваемой задаче (тип, название-формулу,
+/// поля, исполнителя, срок), а где и в каком режиме её создать, решает шаг
+/// «Создать задачи по шаблону» (`rules.steps`). Удаление — архивация: на
+/// шаблон ссылаются кнопки и ветки маршрутов.
+model TaskTemplate {
+  id         String    @id @default(uuid()) @db.Uuid
+  typeId     String    @map("type_id") @db.Uuid
+  /// Имя шаблона в разделе «Шаблоны» (не название создаваемой задачи).
+  name       String
+  /// Название создаваемой задачи — формула с подстановками (FormulaNode,
+  /// contracts `taskTemplateBodySchema`); считается по исходной записи.
+  title      Json
+  /// Поля шаблона (StepFieldWrite[]): срок, приоритет, значения атрибутов.
+  fields     Json      @default("[]")
+  /// Исполнитель (TaskTemplateAssignee) или null — постановщик.
+  assignee   Json?
+  /// Срок (StepValue) или null — без срока.
+  deadline   Json?
+  sortOrder  Int       @default(0) @map("sort_order")
+  /// Архив шаблона: ссылки кнопок и веток переживают удаление.
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  type ProcessType @relation(fields: [typeId], references: [id], onDelete: Cascade)
+
+  /// Раздел «Шаблоны» типа — порядок показа.
+  @@index([typeId, sortOrder])
+  @@map("task_templates")
 }
 
 /// Маршрут: стадии + переходы. kind: task (маршрут типа задачи) | personal
@@ -1408,6 +1442,9 @@ model Task {
   relationsTo   TaskRelation[]          @relation("RelationTo")
   timeEntries   TimeEntry[]
   results       TaskResult[]
+  /// Происхождение «создана шагом кнопки/правила» (#436) — отдельно от
+  /// `origin` (снимок цепочки происхождения задачи).
+  recordOrigin  RecordOrigin?
 
   @@index([source, sourceId])
   @@index([stageId, stageOrder, id])
@@ -1441,6 +1478,41 @@ model TaskParticipant {
   @@id([taskId, userId])
   @@index([userId, role])
   @@map("task_participants")
+}
+
+/// Происхождение задачи, созданной шагом кнопки или правила (#436, ADR-0037
+/// п.6): из какой записи, какой кнопкой/правилом и за какое отмеченное
+/// значение. Отдельная таблица, а НЕ `tasks.source/source_id`: там дедуп
+/// «В задачу» из чата (уникальный `tasks_source_dedup_key` не даёт создать
+/// вторую задачу из той же записи), а шаг законно создаёт несколько задач из
+/// одной записи — по одной на отмеченное значение. Запись неизменяема:
+/// имя кнопки/правила сохраняется на момент создания (история не
+/// переписывается переименованием настройки).
+model RecordOrigin {
+  taskId     String   @id @map("task_id") @db.Uuid
+  /// task | letter | project | node — вид записи-источника (StepRecordKind).
+  sourceKind String   @map("source_kind")
+  /// Запись-источник: plain UUID без FK (живёт в своём модуле, I3).
+  sourceId   String   @map("source_id") @db.Uuid
+  /// button | rule — что именно создало задачу (кнопка или правило).
+  ownerKind  String   @map("owner_kind")
+  /// Id кнопки перехода/действия или правила.
+  ownerId    String   @map("owner_id")
+  /// Имя кнопки/правила на момент создания.
+  ownerName  String   @map("owner_name")
+  /// Id шага каталога `create_tasks` — защита от повтора живёт на нём.
+  stepId     String   @map("step_id")
+  /// Отмеченное значение режима «по задаче на каждое» (null — одиночная).
+  valueKey   String?  @map("value_key")
+  /// Нажавший (у правила — владелец правила): автор в истории и событиях.
+  actorId    String?  @map("actor_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  /// «Что создано этим шагом из этой записи» — окно кнопки и guard.
+  @@index([sourceKind, sourceId, stepId])
+  @@map("record_origins")
 }
 
 /// Общий журнал переходов «Процессов» (ADR-0024 п.4): пишет движок (#380).

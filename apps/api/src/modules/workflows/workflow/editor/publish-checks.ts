@@ -20,6 +20,7 @@ import { checkWorkflowFormulas, hasSlotFormulas } from './workflow-formula-check
 import { conditionFactsOf } from './condition-facts.js';
 import { publishRejectionMessage } from './publish-rejection.js';
 import { ProcessTypesRepository } from '../../types/process-types.repository.js';
+import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import type { LoadedWorkflow } from '../workflow.repository.js';
 import { WorkflowRepository } from '../workflow.repository.js';
 
@@ -113,6 +114,8 @@ export async function checkDocumentForPublish(
     types: ProcessTypesRepository;
     workflows: WorkflowRepository;
     nodeKinds: FieldBindingTargetReader;
+    /** Шаблоны задач (#436): живой ли шаблон шага «Создать задачи по шаблону». */
+    templates: TaskTemplatesRepository;
   },
   ctx: {
     document: WorkflowDocument;
@@ -157,6 +160,9 @@ export async function checkDocumentForPublish(
   // Шаги (#634): цель «Перевести по кнопке» обязана быть живой кнопкой
   // опубликованного маршрута своего типа. Без таких шагов — без чтений.
   const stepTransitionFacts = await stepTransitionFactsOf(deps, ctx.document, ctx.tx);
+  // Шаблоны задач (#436): шаг «Создать задачи по шаблону» публикуется только
+  // с живым шаблоном — удалённый или архивный ловится здесь, а не на нажатии.
+  const stepTemplateFacts = await stepTemplateFactsOf(deps, ctx.document, ctx.tx);
   const problems = checkWorkflowDocument(ctx.document, {
     customFields,
     category: ctx.category,
@@ -170,6 +176,7 @@ export async function checkDocumentForPublish(
     ...(counterFieldIds ? { counterFieldIds } : {}),
     ...(conditionFacts ?? {}),
     ...(stepTransitionFacts ? { stepTransitionFacts } : {}),
+    ...(stepTemplateFacts ? { stepTemplateFacts } : {}),
   });
   // Формулы слотов (#632, Р12; A8-1): форма AST проверена общей грамматикой,
   // типы и совместимость с типом поля выводит движок — для этого нужен реестр
@@ -239,6 +246,58 @@ function buttonTypeIdsOf(document: WorkflowDocument): string[] {
         collect(step.steps);
       } else if (step.kind === 'transition' && step.to.kind === 'button' && step.to.typeId) {
         ids.add(step.to.typeId);
+      }
+    }
+  };
+  for (const owner of [...document.transitions, ...(document.actions ?? [])]) {
+    collect(owner.rules.steps);
+  }
+  return [...ids];
+}
+
+/** Факт шаблона задачи (#436) — форма `WorkflowStepFacts['templates']`. */
+interface TemplateFact {
+  typeId: string;
+  archived: boolean;
+  assigneeKind: 'people' | 'window' | 'picked' | null;
+}
+
+/**
+ * Факты шаблонов задач (#436): id шаблона → его тип, архив и вид
+ * исполнителя. Удалённый шаблон в карту не попадает — проверка называет шаг
+ * неопубликованным (`step_template_unknown`), а не «архивным». Читается один
+ * раз на публикацию; без шагов «Создать задачи по шаблону» (в том числе
+ * вложенных в «для каждой записи») — ни одного запроса.
+ */
+async function stepTemplateFactsOf(
+  deps: { templates: TaskTemplatesRepository },
+  document: WorkflowDocument,
+  tx: TransactionClient,
+): Promise<ReadonlyMap<string, TemplateFact> | undefined> {
+  const ids = templateIdsOf(document);
+  if (ids.length === 0) return undefined;
+  const facts = new Map<string, TemplateFact>();
+  for (const id of ids) {
+    const template = await deps.templates.findById(id, tx);
+    if (!template) continue;
+    facts.set(id, {
+      typeId: template.typeId,
+      archived: template.archivedAt !== null,
+      assigneeKind: template.assignee?.kind ?? null,
+    });
+  }
+  return facts;
+}
+
+/** id шаблонов шагов `create_tasks` документа (вложенные — тоже). */
+function templateIdsOf(document: WorkflowDocument): string[] {
+  const ids = new Set<string>();
+  const collect = (steps: readonly WorkflowStep[]): void => {
+    for (const step of steps) {
+      if (step.kind === 'for_each') {
+        collect(step.steps);
+      } else if (step.kind === 'create_tasks' && step.templateId) {
+        ids.add(step.templateId);
       }
     }
   };

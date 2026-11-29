@@ -1,7 +1,16 @@
 import { useState } from 'react';
 import type { ProcessType } from '@nodus/contracts';
 import type { LucideIcon } from 'lucide-react';
-import { Archive, Contact, Hash, LayoutList, Lock, MapPin, Type as TypeIcon } from 'lucide-react';
+import {
+  Archive,
+  Contact,
+  FileStack,
+  Hash,
+  LayoutList,
+  Lock,
+  MapPin,
+  Type as TypeIcon,
+} from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
 import { useArchiveProcessType } from '../../api/automation-api.js';
@@ -10,10 +19,11 @@ import { PanelDanger, PanelField, PanelNote } from '../../../../shared/ui/panel/
 import { SettingsSplitDialog } from '../../../../shared/ui/settings-split-dialog.js';
 import { ProcessTypeMainSection } from './process-type-main-section.js';
 import { ProcessTypePlacementSection } from './process-type-placement-section.js';
+import { ProcessTypeTemplatesSection } from './process-type-templates-section.js';
 import { TypeAccessSection } from '../editor/panel/type-settings-access.js';
 import { TypeBlocksSection, TypeRoleLabelsSection } from '../editor/panel/type-settings-card.js';
 
-type Section = 'main' | 'placement' | 'access' | 'card' | 'roles' | 'numbering';
+type Section = 'main' | 'placement' | 'access' | 'card' | 'roles' | 'templates' | 'numbering';
 
 const SECTIONS: Record<Section, { label: string; icon: LucideIcon }> = {
   main: { label: ui.automation.entry.settingsSectionMain, icon: TypeIcon },
@@ -21,9 +31,17 @@ const SECTIONS: Record<Section, { label: string; icon: LucideIcon }> = {
   access: { label: ui.automation.typeSettings.sections.access, icon: Lock },
   card: { label: ui.automation.entry.settingsSectionCard, icon: LayoutList },
   roles: { label: ui.automation.entry.settingsSectionRoles, icon: Contact },
+  templates: { label: ui.automation.templates.section, icon: FileStack },
   numbering: { label: ui.automation.typeSettings.sections.numbering, icon: Hash },
 };
-const TASK_SECTIONS: readonly Section[] = ['main', 'placement', 'access', 'card', 'roles'];
+const TASK_SECTIONS: readonly Section[] = [
+  'main',
+  'placement',
+  'access',
+  'card',
+  'roles',
+  'templates',
+];
 const LETTER_SECTIONS: readonly Section[] = ['main', 'access', 'numbering'];
 
 /**
@@ -81,6 +99,7 @@ export function ProcessTypeSettingsDialog({
       {active === 'access' ? <TypeAccessSection type={type} readOnly={locked} /> : null}
       {active === 'card' ? <TypeBlocksSection type={type} readOnly={locked} /> : null}
       {active === 'roles' ? <TypeRoleLabelsSection type={type} readOnly={locked} /> : null}
+      {active === 'templates' ? <ProcessTypeTemplatesSection type={type} /> : null}
       {active === 'numbering' ? (
         <div className="flex min-w-0 flex-col gap-4">
           <PanelField label={ui.automation.typeSettings.numbering.format}>

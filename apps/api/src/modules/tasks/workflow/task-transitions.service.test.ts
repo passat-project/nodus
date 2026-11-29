@@ -18,6 +18,7 @@ function makeService(
       | 'placements'
       | 'taskService'
       | 'engine'
+      | 'stepInputs'
       | 'cells'
       | 'projects'
       | 'events',
@@ -32,6 +33,16 @@ function makeService(
     (deps.placements ?? {}) as never,
     (deps.taskService ?? {}) as never,
     (deps.engine ?? {}) as never,
+    (deps.stepInputs ?? {
+      decorate: vi.fn(
+        async (
+          _tx: unknown,
+          _entity: unknown,
+          _actor: unknown,
+          buttons: { transitions: unknown[]; actions: unknown[] },
+        ) => buttons,
+      ),
+    }) as never,
     (deps.cells ?? {}) as never,
     (deps.projects ?? { lockProject: vi.fn() }) as never,
     (deps.events ?? {}) as never,

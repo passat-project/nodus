@@ -90,6 +90,22 @@ describe('checkConditionRules (#635): публикация выборок', () =
     expect(codes(doc)).toEqual([]);
   });
 
+  it('происхождение (#635, #436): у письма «созданные из записи» — можно, «запись-источник» — ошибка', () => {
+    const createdFrom = {
+      subject: { kind: 'created_from_this' },
+      where: [],
+      quantifier: 'any',
+    };
+    // Задачи, созданные из письма, — законная выборка маршрута письма.
+    expect(codes(docWith(validator(createdFrom)), opts({ category: 'letter' }))).toEqual([]);
+    const source = { subject: { kind: 'created_source' }, where: [], quantifier: 'any' };
+    // Письмо шагом не создаётся: записи-источника у него нет.
+    expect(codes(docWith(validator(source)), opts({ category: 'letter' }))).toContain(
+      'condition_subject_not_in_category',
+    );
+    expect(codes(docWith(validator(source)))).toEqual([]);
+  });
+
   it('type_is на удалённый тип и stage_is на чужой статус — ошибки', () => {
     const doc = docWith(
       validator({

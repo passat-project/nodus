@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { stepInputDescriptorSchema } from './task-template.schemas.js';
+
 import { customFieldValueSchema } from '../custom-fields/custom-field-values.js';
 import { transitionFormDraftSchema, transitionFormSchema } from './transition-form.schemas.js';
 import {
@@ -70,6 +72,8 @@ export const workflowActionSchema = z.object({
   /** Префилл формульных слотов окна (#632, Р12): сервер посчитал значения
    *  при открытии — тот же контракт, что у кнопки-перехода. */
   formPrefill: z.record(z.string(), customFieldValueSchema).optional(),
+  /** Окно дозаполнения шагов создания задач (#436); пусто — спрашивать нечего. */
+  stepInputs: z.array(stepInputDescriptorSchema).optional(),
   /** Непройденные гейты (#740): действие видно, но помечено причиной —
    *  как заблокированная кнопка перехода. */
   blockedBy: z.array(transitionBlockReasonSchema),

@@ -3,7 +3,7 @@ import type { ProcessCategory, WorkflowStep } from '@nodus/contracts';
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
 import type { WorkflowEnginePort } from '../../ports/workflow-engine.port.js';
-import type { StepOwner, StepRunner } from './step-runner.service.js';
+import type { StepOwner, StepRunContext, StepRunner } from './step-runner.service.js';
 
 /** Шаги кнопки (#634): хозяин — запись, у которой нажали; перевод записей
  *  шагом — тот же движок от имени системы (каскад ограничен глубиной). */
@@ -17,6 +17,7 @@ export async function runButtonSteps(
   steps: readonly WorkflowStep[],
   owner: StepOwner,
   depth: number,
+  inputs?: StepRunContext['inputs'],
 ): Promise<void> {
   if (category !== 'task' && category !== 'letter') return;
   await runner.run(tx, steps, {
@@ -24,6 +25,7 @@ export async function runButtonSteps(
     actor,
     owner,
     depth,
+    ...(inputs ? { inputs } : {}),
     transition: async (innerTx, record, choice, o) => {
       await engine.execute(innerTx, record.id, record.kind, actor, choice, {
         ...(o.form ? { form: o.form } : {}),

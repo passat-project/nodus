@@ -333,6 +333,20 @@ export const transitionFormInputSchema = z
       })
       .optional(),
     comment: z.string().trim().min(1).max(2000).optional(),
+    /** Окно дозаполнения шагов «Создать задачи по шаблону» (#436): по id шага —
+     *  отмеченные значения (режим «по каждому»), исполнитель и папка из окна. */
+    steps: z
+      .record(
+        z.string().min(1).max(64),
+        z
+          .object({
+            picks: z.array(z.string().min(1).max(200)).max(50).optional(),
+            assigneeId: z.uuid().optional(),
+            nodeId: z.uuid().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     /** Возврат в статус с коллективной кнопкой (#434, В2): кого снова
      *  пригласить. Остальные участники прошлого раунда сохраняют отметки. */
     pressReturnUserIds: z.array(z.uuid()).max(500).optional(),

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- проверки шагов каталога (#634, #436): один набор кодов и правил — разбивка спрятала бы общую грамматику редактора и сервера */
 import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
 import type { CustomFieldDefinition } from '../custom-fields/custom-field.schemas.js';
 import type { FormulaHostKind } from '../custom-fields/formula.js';
@@ -13,6 +14,7 @@ import {
   WORKFLOW_STEPS_BY_CATEGORY,
   isCatalogStep,
   type CatalogStep,
+  type CreateTasksPickSource,
   type RecordSelection,
   type StepPeople,
   type StepText,
@@ -39,6 +41,19 @@ type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId'>;
 export interface WorkflowStepFacts {
   /** Живые кнопки-переходы опубликованных маршрутов: typeId → id кнопок. */
   transitionsByType?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Живые шаблоны задач (#436): id → тип, архив и вид исполнителя. Архивный
+   *  шаблон из справочника не выпадает (на него ссылаются кнопки) — его
+   *  ловит проверка. */
+  templates?: ReadonlyMap<string, WorkflowTemplateFacts>;
+}
+
+/** Факты шаблона задачи для проверок шага «Создать задачи по шаблону». */
+export interface WorkflowTemplateFacts {
+  typeId: string;
+  archived: boolean;
+  /** Откуда берётся исполнитель: люди записи, окно кнопки, отмеченное
+   *  значение; null — исполнителя нет (ответственный — постановщик). */
+  assigneeKind: 'people' | 'window' | 'picked' | null;
 }
 
 /** Выборки, которые дают задачи: участники, связи и «для каждой записи»
@@ -54,16 +69,29 @@ const TASK_SUBJECTS: readonly ConditionSubjectKind[] = [
   'ref_field',
 ];
 
+/** Задачи, созданные шагами из этой записи (#635, #436): множество задач —
+ *  его меняют участники, перевод и «для каждой записи»; связь (`link_records`)
+ *  его не задаёт: у связи другая сторона — сама эта запись. */
+const ORIGIN_SUBJECTS: readonly ConditionSubjectKind[] = [...TASK_SUBJECTS, 'created_from_this'];
+
 /** Что умеет менять шаг (вид шага → допустимые субъекты выборки). Перевод
- *  проекта по его кнопке подключает #856. */
+ *  проекта по его кнопке подключает #856. «Запись, из которой создана
+ *  задача» — единичная запись-источник: её меняют поля и перевод. */
 const SUBJECTS_BY_STEP: Partial<Record<WorkflowStepKind, readonly ConditionSubjectKind[]>> = {
-  set_participants: TASK_SUBJECTS,
+  set_participants: ORIGIN_SUBJECTS,
   link_records: TASK_SUBJECTS.filter((kind) => kind !== 'self'),
-  transition: TASK_SUBJECTS,
-  for_each: TASK_SUBJECTS.filter((kind) => kind !== 'self'),
+  transition: [...ORIGIN_SUBJECTS, 'created_source'],
+  for_each: ORIGIN_SUBJECTS.filter((kind) => kind !== 'self'),
 };
 
 const USER_FIELD_TYPES = new Set(['user', 'users']);
+
+/** Атрибуты, из которых шаг «Создать задачи по шаблону» берёт галочки
+ *  режима «по задаче на каждое отмеченное» (#436): сотрудники, списки
+ *  (варианты справочника) и ссылки на записи — сотрудник, подразделение или
+ *  папка значения не дают. Имена типов — контракт атрибутов (`enum`,
+ *  `multienum`), а не слова редактора. */
+const PICK_FIELD_TYPES = new Set(['user', 'users', 'enum', 'multienum', 'task', 'letter', 'node']);
 
 /** Виды шагов, которые письмо исполняет (словарь категории письма). */
 const LETTER_STEP_KINDS: readonly string[] = WORKFLOW_STEPS_BY_CATEGORY.letter;
@@ -112,7 +140,7 @@ export function checkStepProblems(
       ref: owner.ref,
     };
     owner.steps.forEach((step, index) => {
-      checkStep(step, String(index + 1), hostOf(category), owner.action, ctx);
+      checkStep(step, String(index + 1), hostOf(category), owner.action, false, ctx);
     });
   }
   return problems;
@@ -156,6 +184,7 @@ function checkStep(
   path: string,
   host: FormulaHostKind,
   inAction: boolean,
+  nested: boolean,
   ctx: StepCheckContext,
 ): void {
   const allowed: readonly string[] = WORKFLOW_STEPS_BY_CATEGORY[ctx.category];
@@ -223,8 +252,8 @@ function checkStep(
       if (step.steps.length === 0) push(ctx, 'step_empty', path);
       // Хозяин вложенного шага — запись выборки: поле-ссылка на письмо даёт
       // письма, остальные выборки — задачи.
-      step.steps.forEach((nested, index) => {
-        checkStep(nested, `${path}.${index + 1}`, targetKind, inAction, ctx);
+      step.steps.forEach((nestedStep, index) => {
+        checkStep(nestedStep, `${path}.${index + 1}`, targetKind, inAction, true, ctx);
       });
       return;
     case 'notify':
@@ -234,6 +263,9 @@ function checkStep(
       return;
     case 'post_message':
       checkText(step.text, host, path, ctx);
+      return;
+    case 'create_tasks':
+      checkCreateTasks(step, host, path, nested, ctx);
       return;
   }
 }
@@ -333,6 +365,87 @@ function checkText(text: StepText, host: FormulaHostKind, path: string, ctx: Ste
     return;
   }
   checkFormula(text.formula, host, path, ctx);
+}
+
+/**
+ * Шаг «Создать задачи по шаблону» (#436): шаблон выбран и жив, место
+ * исполнимо у хозяина записи (подзадача и связь — только у задачи), поля
+ * «папка из поля» и «галочки из поля» — атрибуты записи нужного вида,
+ * исполнитель «отмеченный сотрудник» — при галочках из сотрудников, а
+ * вложенный в «для каждой записи» шаг окно не спрашивает вовсе (его запись
+ * выбирает цикл). Настройка, которую исполнитель шага отверг бы на нажатии,
+ * — ошибка публикации (unified-model §7).
+ */
+function checkCreateTasks(
+  step: Extract<CatalogStep, { kind: 'create_tasks' }>,
+  host: FormulaHostKind,
+  path: string,
+  nested: boolean,
+  ctx: StepCheckContext,
+): void {
+  // Пустой шаблон — шаг не настроен (как невыбранная кнопка цели перевода).
+  if (!step.templateId) push(ctx, 'step_empty', path);
+  const templates = ctx.opts.stepTemplateFacts;
+  const template = step.templateId && templates ? templates.get(step.templateId) : undefined;
+  if (step.templateId && templates && (!template || template.archived)) {
+    push(ctx, 'step_template_unknown', path);
+  }
+  // Вложенный шаг окна не спрашивает: ни галочек, ни папки, ни исполнителя —
+  // окно одно на кнопку, а вложенный шаг идёт по записям цикла (отказ
+  // `step_input_missing` на нажатии объяснял бы это хуже публикации).
+  if (
+    nested &&
+    (step.mode.kind === 'per_value' ||
+      step.place.kind === 'window_folder' ||
+      template?.assigneeKind === 'window')
+  ) {
+    push(ctx, 'step_input_nested', path);
+  }
+  // Подзадача и «рядом, со связью» — места задачи: у письма нет ни
+  // родителя-задачи, ни связей задач.
+  if ((step.place.kind === 'subtask' || step.place.kind === 'related') && host !== 'task') {
+    push(ctx, 'step_target_unsupported', path);
+  }
+  // Исполнитель «отмеченный сотрудник»: отмеченное обязано быть сотрудником —
+  // подразделение или поле-не-сотрудник дали бы задачу на узел справочника,
+  // а у одиночного режима отмеченного значения нет вовсе.
+  if (
+    template?.assigneeKind === 'picked' &&
+    (step.mode.kind === 'single' || !picksArePeople(step.mode.source, ctx))
+  ) {
+    push(ctx, 'step_picked_not_people', path);
+  }
+  // Без определений атрибутов области проверять ссылки нечем (старые
+  // вызовы и редактор до загрузки справочника) — как у людей шага.
+  if (!ctx.opts.definitions) return;
+  if (step.place.kind === 'ref_field') {
+    const definition = definitionOf(step.place.field, ctx);
+    if (definition?.type !== 'node') push(ctx, 'step_place_field_not_folder', path);
+  }
+  if (step.mode.kind === 'per_value' && step.mode.source.kind === 'field') {
+    const definition = definitionOf(step.mode.source.field, ctx);
+    if (!definition || !PICK_FIELD_TYPES.has(definition.type)) {
+      push(ctx, 'step_pick_field_invalid', path);
+    }
+  }
+}
+
+/** Галочки — сотрудники? Подразделения не люди, а поле обязано быть
+ *  «Сотрудник»/«Сотрудники». Неизвестное поле (удалённое или справочник ещё
+ *  не загружен) не называется здесь: о нём говорит `step_pick_field_invalid`. */
+function picksArePeople(source: CreateTasksPickSource, ctx: StepCheckContext): boolean {
+  if (source.kind === 'departments') return false;
+  const definition = definitionOf(source.field, ctx);
+  return definition === undefined || USER_FIELD_TYPES.has(definition.type);
+}
+
+/** Определение атрибута по ключу `cf.<uuid>` (вне области — undefined). */
+function definitionOf(
+  field: string,
+  ctx: StepCheckContext,
+): Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'> | undefined {
+  const id = customFieldIdOfKey(field);
+  return id !== null ? ctx.definitionsById.get(id) : undefined;
 }
 
 function checkFormula(ast: unknown, host: FormulaHostKind, path: string, ctx: StepCheckContext) {

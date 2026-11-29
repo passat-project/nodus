@@ -11,6 +11,17 @@ import { TaskDeciders } from './access/task-deciders.service.js';
 import { TaskDeciderRecipients } from './access/task-decider-recipients.service.js';
 import { TaskDecidersRepository } from './access/task-deciders.repository.js';
 import { ViewerResolver } from './access/task-visibility.js';
+import { RelationsRepository } from './activity/relations.repository.js';
+import { ChecklistRepository } from './checklist/checklist.repository.js';
+import { Placements } from './personal/placements.js';
+import { PersonalBoardsRepository } from './personal/personal-boards.repository.js';
+import { PlacementsRepository } from './personal/placements.repository.js';
+import { PressRoundsService } from './press/press-rounds.service.js';
+import { PressSourcesService } from './press/press-sources.service.js';
+import { TaskCreatePolicy } from './tasks/task-create.policy.js';
+import { TaskCreationScope } from './tasks/task-creation-scope.service.js';
+import { TaskStepCreator } from './workflow/task-step-creator.js';
+import { RecordOriginsRepository } from './workflow/record-origins.repository.js';
 import { CUSTOM_FIELD_VALUES_READER } from './ports/custom-field-values.port.js';
 import { TaskCustomFieldValuesProvider } from './ports/custom-field-values.provider.js';
 import { TASK_CHAT_READER } from './ports/task-chat-reader.port.js';
@@ -35,18 +46,27 @@ import { TaskNumberHostProvider } from './ports/number-host.provider.js';
 import { PressRepository } from './press/press.repository.js';
 import { WORKFLOW_PRESS_ROUNDS_READER } from '../workflows/ports/workflow-press-rounds.port.js';
 import { WorkflowPressRoundsProvider } from './ports/workflow-press-rounds.provider.js';
+import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.port.js';
 
 /**
- * Порты чтения задач (ADR-0012): тонкий модуль экспорта read-портов чужим
- * модулям (chat — беседа задачи, #252; custom-fields — значения атрибутов
- * для окна удаления, #431) — единственная допустимая форма межмодульного
- * импорта; доменные сервисы задач не экспортируются.
+ * Порты задач (ADR-0012): тонкий модуль экспорта read-портов чужим модулям
+ * (chat — беседа задачи, #252; custom-fields — значения атрибутов для окна
+ * удаления, #431) — единственная допустимая форма межмодульного импорта;
+ * доменные сервисы задач наружу не экспортируются.
+ *
+ * Исключение по форме, не по сути — write-порт `WORKFLOW_TASK_CREATOR`
+ * (#436): шаг «Создать задачи по шаблону» создаёт задачу от имени системы,
+ * и его реализация (`TaskStepCreator`) живёт здесь же, потому что «Процессы»
+ * получают порты задач только из этого модуля. Создание идёт тем же ядром,
+ * что обычная дверь (`tasks/task-create.tx.ts`), а не копией.
  */
 @Module({
   imports: [
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => CustomFieldsPortsModule),
-    WorkflowsPortsModule,
+    // Цикл портов разорван forwardRef: «Процессы» берут у задач
+    // WORKFLOW_TASK_CREATOR (#436), а задачи — движок и каталог «Процессов».
+    forwardRef(() => WorkflowsPortsModule),
   ],
   providers: [
     OrgStructureProvider,
@@ -93,6 +113,23 @@ import { WorkflowPressRoundsProvider } from './ports/workflow-press-rounds.provi
     // выборки связанных — только через порт (I3).
     TaskFormulaValuesProvider,
     { provide: TASK_FORMULA_VALUES, useExisting: TaskFormulaValuesProvider },
+    // Создатель задач для шагов кнопок и правил (#436): создание от имени
+    // системы тем же ядром, что обычная дверь (task-create.tx.ts), плюс
+    // происхождение в record_origins. Провайдер живёт здесь, а не в
+    // TasksModule: «Процессы» получают порты задач только из этого модуля
+    // (ADR-0012), а доменные сервисы задачи для шага — те же писатели.
+    ChecklistRepository,
+    PersonalBoardsRepository,
+    PlacementsRepository,
+    Placements,
+    PressSourcesService,
+    PressRoundsService,
+    RelationsRepository,
+    RecordOriginsRepository,
+    TaskCreatePolicy,
+    TaskCreationScope,
+    TaskStepCreator,
+    { provide: WORKFLOW_TASK_CREATOR, useExisting: TaskStepCreator },
   ],
   exports: [
     TASK_LIST_EXPORT_SOURCE,
@@ -103,6 +140,9 @@ import { WorkflowPressRoundsProvider } from './ports/workflow-press-rounds.provi
     TASK_VIEWER_READER,
     TASK_FORMULA_VALUES,
     WORKFLOW_PRESS_ROUNDS_READER,
+    // Шаг «Создать задачи по шаблону» (#436): исполнитель шагов «Процессов»
+    // инжектит токен, реализация — модуль задач.
+    WORKFLOW_TASK_CREATOR,
   ],
 })
 export class TasksPortsModule {}

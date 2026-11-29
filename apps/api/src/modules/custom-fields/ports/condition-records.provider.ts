@@ -38,10 +38,10 @@ const REF_FIELD_KINDS: Partial<Record<CustomFieldType, 'task' | 'letter' | 'proj
 /**
  * Композиция портов владельцев в читателя общей выборки (#635): субъект
  * условия (подзадачи, связи, задачи папки/проекта, папки проекта, проект,
- * записи по ссылке) превращается в запросы к владельцам данных (I3);
- * полный состав выборок дают владельцы, custom-fields семантики не знает.
- * Папки типа (`folder_type_tasks`) досчитываются здесь: папки проекта
- * фильтруются по виду, задачи читаются по каждой папке.
+ * записи по ссылке, происхождение задачи) превращается в запросы к
+ * владельцам данных (I3); полный состав выборок дают владельцы, custom-fields
+ * семантики не знает. Папки типа (`folder_type_tasks`) досчитываются здесь:
+ * папки проекта фильтруются по виду, задачи читаются по каждой папке.
  */
 @Injectable()
 export class ConditionRecordsProvider implements ConditionRecordsReader {
@@ -128,6 +128,40 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       }
       case 'ref_field':
         return this.refFieldRecords(hostRow, subject.field, tx);
+      case 'created_from_this':
+        // Задачи, созданные шагами из этой записи (#635, #436): источник —
+        // сама запись-хост; `ownerId` сужает до одной кнопки/правила.
+        return this.tasks.conditionTasks(
+          {
+            kind: 'created_from',
+            sourceKind: host.kind,
+            sourceId: host.id,
+            ...(subject.ownerId ? { ownerId: subject.ownerId } : {}),
+          },
+          tx,
+        );
+      case 'created_source': {
+        // Запись, из которой создана эта задача (#635, #436): вид источника
+        // знает `record_origins` (читает владелец таблицы — tasks), саму
+        // запись отдаёт её модуль-владелец (I3). Письмо шагом не создаётся —
+        // у него источника нет (публикация такой субъект отвергает).
+        if (host.kind !== 'task') return capSelection([]);
+        const origin = await this.tasks.conditionOrigin(host.id, tx);
+        if (!origin) return capSelection([]);
+        switch (origin.kind) {
+          case 'task':
+            return this.tasks.conditionTasks({ kind: 'ids', ids: [origin.id] }, tx);
+          case 'letter': {
+            const letter = await this.letters.conditionLetter(origin.id, tx);
+            return singleSelection(letter ? [letter] : []);
+          }
+          case 'project':
+          case 'node':
+            return singleSelection(
+              await this.projects.conditionRecords(origin.kind, [origin.id], tx),
+            );
+        }
+      }
     }
   }
 

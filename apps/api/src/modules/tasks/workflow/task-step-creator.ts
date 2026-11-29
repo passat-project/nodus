@@ -1,0 +1,227 @@
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  buildCreationLocks,
+  effectiveCreationForm,
+  ErrorCode,
+  TASK_EVENTS,
+  type CreateTaskBody,
+  type CustomFieldValues,
+} from '@nodus/contracts';
+
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import type {
+  StepOpenOrigin,
+  StepTaskCreateInput,
+  WorkflowTaskCreator,
+} from '../../../core/ports/workflow-step-target.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import { audienceIds, planHolderIds } from '../access/task-access.js';
+import { RelationsRepository } from '../activity/relations.repository.js';
+import { ChecklistRepository } from '../checklist/checklist.repository.js';
+import { Placements } from '../personal/placements.js';
+import { PlacementsRepository } from '../personal/placements.repository.js';
+import { PressRoundsService } from '../press/press-rounds.service.js';
+import { participantRows } from '../tasks/task-create.mapper.js';
+import { TaskCreatePolicy } from '../tasks/task-create.policy.js';
+import { TaskCreationScope } from '../tasks/task-creation-scope.service.js';
+import { resolveCreateStage } from '../tasks/task-create.stage.js';
+import { createTaskInTx, type TaskCreateDeps } from '../tasks/task-create.tx.js';
+import { TasksRepository } from '../tasks/tasks.repository.js';
+import { RecordOriginsRepository } from './record-origins.repository.js';
+
+/**
+ * Создатель задач для шагов кнопок и правил (#436, ADR-0037 п.6) — реализация
+ * порта `WorkflowTaskCreator` модуля задач. Шаг «Создать задачи по шаблону»
+ * приносит всё посчитанное (тип, название, поля, место, исполнителя, срок);
+ * здесь — создание ОТ ИМЕНИ СИСТЕМЫ в транзакции нажатия: тем же путём, что
+ * обычное создание (`createTaskInTx`), но без прав нажавшего на папку/проект.
+ * Правила данных действуют: применимость типа к месту (#665), живой
+ * исполнитель, состав секретного проекта, номера, замки формы создания.
+ *
+ * Созданная задача помнит происхождение (`record_origins`): из какой записи,
+ * какой кнопкой/правилом, за какое отмеченное значение. `tasks.source` для
+ * этого не годится — там дедуп «В задачу» из чата.
+ */
+@Injectable()
+export class TaskStepCreator implements WorkflowTaskCreator {
+  constructor(
+    private readonly tasks: TasksRepository,
+    private readonly checklist: ChecklistRepository,
+    private readonly placements: Placements,
+    private readonly placementsRepo: PlacementsRepository,
+    private readonly press: PressRoundsService,
+    private readonly relations: RelationsRepository,
+    private readonly origins: RecordOriginsRepository,
+    private readonly policy: TaskCreatePolicy,
+    private readonly scope: TaskCreationScope,
+    private readonly eventBus: EventBus,
+    @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+    @Inject(PROJECT_READER) private readonly projects: ProjectReader,
+    @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Inject(NUMBER_ISSUE) private readonly numberIssues: NumberIssue,
+    @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+  ) {}
+
+  async create(
+    tx: TransactionClient,
+    input: StepTaskCreateInput,
+  ): Promise<{ id: string; name: string }> {
+    // Тип шаблона: категория и живость — каталогом. Доступ нажавшего к типу не
+    // спрашиваем (шаг выполняет настроенное), но архивный тип — 404.
+    const type = await this.catalog.resolveType(input.typeId, { category: 'task' });
+    const body: CreateTaskBody = {
+      title: input.title,
+      typeId: type.id,
+      projectId: input.projectId ?? undefined,
+      nodeId: input.nodeId ?? undefined,
+      parentId: input.parentId ?? undefined,
+      assigneeId: input.assigneeId ?? undefined,
+      priority: input.priority,
+      deadline: input.deadline ?? undefined,
+      customFields: input.customFields as CustomFieldValues,
+    };
+    // Скрытые значения формы типа важнее шаблона (Р4): шаблон — такой же
+    // «ввод», как тело запроса создания.
+    const withPresets = await this.policy.withPresets(type, body);
+    const assigneeId = withPresets.assigneeId ?? input.creatorId;
+    await this.assertActiveUser(assigneeId, tx);
+    const participants = participantRows(withPresets, input.creatorId, assigneeId);
+    // «Где создаётся» (#665): тип проекта, вид папки и «без проекта» — та же
+    // проверка, что у двери создания; видимость и состав проекта проверит
+    // ядро создания под локом строки проекта.
+    await this.scope.assertCreate(type, {
+      projectId: withPresets.projectId ?? null,
+      nodeId: withPresets.nodeId ?? null,
+    });
+    const { initial, requested, targetIsInitial } = resolveCreateStage(
+      await this.catalog.liveStages(type.workflowId),
+      null,
+      withPresets.stageId,
+    );
+    const holders = planHolderIds({ creatorId: input.creatorId, assigneeId, participants });
+    const fieldLocks = buildCreationLocks(
+      effectiveCreationForm(type.creationForm, type.category),
+      input.creatorId,
+      new Date().toISOString(),
+    );
+    const deps: TaskCreateDeps = {
+      repo: this.tasks,
+      checklist: this.checklist,
+      placements: this.placements,
+      placementsRepo: this.placementsRepo,
+      registry: this.customFields,
+      numbers: this.numberIssues,
+      press: this.press,
+      projects: this.projects,
+      policy: this.policy,
+      events: this.eventBus,
+    };
+    // Личные маршруты держателей не готовим: `placements.prepare` — отдельная
+    // транзакция ДО бизнес-операции (personal-boards.repository), внутри
+    // чужой транзакции она голодает пул. Карточка встанет в «Мой план» при
+    // следующей синхронизации размещений (`placements.sync`).
+    const task = await createTaskInTx(deps, tx, {
+      authorId: input.creatorId,
+      actor: { id: input.creatorId, permissions: [] },
+      type,
+      body: withPresets,
+      assigneeId,
+      participants,
+      holders,
+      fieldLocks,
+      initial,
+      requested,
+      targetIsInitial,
+      personalColumn: null,
+      assertProjectVisible: false,
+    });
+    await this.origins.insert(tx, {
+      taskId: task.id,
+      ...input.origin,
+      actorId: input.creatorId,
+    });
+    if (input.relation) await this.link(tx, task.id, input.relation, input.creatorId);
+    return { id: task.id, name: task.title };
+  }
+
+  /** Незакрытые задачи, созданные шагом `stepId` из записи: «уже выдано» в
+   *  окне кнопки и защита от повтора. */
+  openOrigins(
+    tx: TransactionClient,
+    source: { kind: string; id: string },
+    stepId: string,
+  ): Promise<StepOpenOrigin[]> {
+    return this.origins.open(tx, source, stepId);
+  }
+
+  /** Строка-источник под `FOR UPDATE` (#436): у вложенного шага «для каждой
+   *  записи» запись цикла движком не залочена, а пара «прочитал открытые
+   *  происхождения → создал задачу» обязана быть атомарной — иначе два
+   *  параллельных нажатия выдали бы дубль. Задача — замок репозитория;
+   *  письмо — та же форма запроса, что у `LettersRepository.lock` (своего
+   *  репозитория писем у модуля задач нет, а межмодульный порт замка не
+   *  заводится ради одной строки). Папка и проект — не задачи: лок не нужен. */
+  async lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void> {
+    if (source.kind === 'task') {
+      await this.tasks.lock(tx, source.id);
+      return;
+    }
+    if (source.kind === 'letter') {
+      await tx.$executeRaw`SELECT 1 FROM letters WHERE id = ${source.id}::uuid FOR UPDATE`;
+    }
+  }
+
+  /** Связь созданной задачи с исходной записью (место «связанная задача»):
+   *  обе стороны получают `task.relation_changed` со своей аудиторией, как
+   *  в `RelationsService.add` и `TaskStepTarget.link`. */
+  private async link(
+    tx: TransactionClient,
+    taskId: string,
+    relation: { kind: 'relates' | 'blocks' | 'precedes' | 'duplicates'; toTaskId: string },
+    actorId: string,
+  ): Promise<void> {
+    const created = await this.relations.ensure(tx, {
+      fromTaskId: taskId,
+      toTaskId: relation.toTaskId,
+      kind: relation.kind,
+      createdBy: actorId,
+    });
+    if (!created) return;
+    for (const id of [taskId, relation.toTaskId]) {
+      // Вторая сторона могла быть удалена (мягко) — её карточку не обновлять.
+      const roster = await this.tasks.findLiveRoster(id, tx);
+      if (!roster) continue;
+      await this.eventBus.emit(
+        tx,
+        TASK_EVENTS.RELATION_CHANGED,
+        { taskId: roster.id, number: roster.number, audience: audienceIds(roster) },
+        { actorId, aggregateType: 'task', aggregateId: roster.id },
+      );
+    }
+  }
+
+  /** Неактивный/неизвестный исполнитель — 422, как у обычного создания:
+   *  шаг не назначает задачу уволенному. */
+  private async assertActiveUser(userId: string, tx: TransactionClient): Promise<void> {
+    const active = await this.profiles.filterActiveUserIds([userId], tx);
+    if (active.length === 1) return;
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unknown or inactive user', {
+      userIds: [userId],
+    });
+  }
+}

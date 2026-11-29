@@ -10,7 +10,7 @@ import {
 
 import { PanelField, SwitchRow } from '../../../../../shared/ui/panel/panel-kit.js';
 import { PhraseRow } from './condition-phrase.js';
-import { PeopleField } from './people-field.js';
+import { PeopleField } from '../../../../../shared/ui/people-field.js';
 
 /** Роли проекта в настройке обхода (#806: должностей нет — сотрудники/роль). */
 const PROJECT_ROLES = ['manager', 'assistant', 'participant', 'observer'] as const;

@@ -59,6 +59,7 @@ import {
 } from './publish-planner.js';
 import { WorkflowPublishRepository } from './publish.repository.js';
 import { ProcessTypesRepository } from '../../types/process-types.repository.js';
+import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import { WorkflowRepository, type LoadedWorkflow } from '../workflow.repository.js';
 import { assertWorkflowVisible } from './workflow-visibility.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
@@ -87,6 +88,9 @@ export class WorkflowEditorService {
     private readonly types: ProcessTypesRepository,
     @Inject(WORKFLOW_PRESS_ROUNDS_READER) private readonly pressRounds: WorkflowPressRoundsReader,
     @Inject(FIELD_BINDING_TARGET_READER) private readonly nodeKinds: FieldBindingTargetReader,
+    /** Шаблоны задач (#436): публикация шага «Создать задачи по шаблону»
+     *  проверяет, что шаблон жив. */
+    private readonly templates: TaskTemplatesRepository,
   ) {}
 
   /** GET /workflows/:id — документ живого маршрута + счётчики. Маршрут
@@ -166,6 +170,7 @@ export class WorkflowEditorService {
           types: this.types,
           workflows: this.workflows,
           nodeKinds: this.nodeKinds,
+          templates: this.templates,
         },
         {
           document: body.document,

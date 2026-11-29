@@ -12,6 +12,7 @@ import {
 const s = ui.automation.steps;
 const p = s.phrase;
 const condition = ui.automation.condition;
+const templates = ui.automation.templates;
 
 const USER = '00000000-0000-4000-8000-000000000011';
 const TYPE = '00000000-0000-4000-8000-000000000021';
@@ -19,6 +20,7 @@ const BUTTON = '00000000-0000-4000-8000-000000000031';
 const STAGE = '00000000-0000-4000-8000-000000000041';
 const FIELD_ID = '00000000-0000-4000-8000-000000000051';
 const OTHER_ID = '00000000-0000-4000-8000-000000000061';
+const TEMPLATE_ID = '00000000-0000-4000-8000-000000000071';
 const FIELD = `cf.${FIELD_ID}`;
 const OTHER_FIELD = `cf.${OTHER_ID}`;
 
@@ -29,6 +31,7 @@ const lookups: StepPhraseLookups = {
   buttonName: (_typeId, transitionId) => (transitionId === BUTTON ? 'Завершить' : null),
   stageName: (id) => (id === STAGE ? 'Готово' : null),
   userName: (id) => (id === USER ? 'Иван' : null),
+  templateName: (id) => (id === TEMPLATE_ID ? 'Поручение' : null),
 };
 
 const self = { subject: { kind: 'self' } as const, where: [] };
@@ -149,6 +152,43 @@ describe('stepPhrase — шаг словами (#634)', () => {
         lookups,
       ),
     ).toBe(`${p.postMessage} ${s.channels.record_chat.toLowerCase()} · «Привет»`);
+  });
+
+  it('создать задачи — шаблон, место, «по каждому», защита от повтора', () => {
+    const step = (patch: Partial<WorkflowStep> = {}): WorkflowStep =>
+      ({
+        kind: 'create_tasks',
+        condition: null,
+        templateId: TEMPLATE_ID,
+        place: { kind: 'same_folder' },
+        mode: { kind: 'single' },
+        untilClosed: false,
+        ...patch,
+      }) as WorkflowStep;
+    const create = `${templates.phrase.create} «Поручение»`;
+    const place = (kind: keyof typeof templates.step.places) =>
+      templates.step.places[kind].toLowerCase();
+
+    expect(stepPhrase(step(), lookups)).toBe(`${create} · ${place('same_folder')}`);
+    expect(stepPhrase(step({ place: { kind: 'related', relation: 'relates' } }), lookups)).toBe(
+      `${create} · ${place('related')}`,
+    );
+    // Режим «по каждому» и защита от повтора — те же слова, что в карточке шага.
+    expect(
+      stepPhrase(
+        step({
+          mode: { kind: 'per_value', source: { kind: 'departments' } },
+          untilClosed: true,
+        }),
+        lookups,
+      ),
+    ).toBe(
+      `${create} · ${place('same_folder')} · ${templates.phrase.perValue} · ${templates.phrase.guard}`,
+    );
+    // Удалённый шаблон называется прямо.
+    expect(stepPhrase(step({ templateId: OTHER_ID }), lookups)).toBe(
+      `${templates.phrase.create} «${templates.phrase.deletedTemplate}» · ${place('same_folder')}`,
+    );
   });
 
   it('условие «если» добавляется к фразе шага', () => {

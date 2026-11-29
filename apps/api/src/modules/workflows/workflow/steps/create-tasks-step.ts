@@ -1,0 +1,291 @@
+import {
+  ErrorCode,
+  type CatalogStep,
+  type CreateTasksPickSource,
+  type StepFailureReason,
+  type TaskTemplate,
+} from '@nodus/contracts';
+
+import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../../core/errors/domain-exception.js';
+import type {
+  StepTaskCreateInput,
+  WorkflowTaskCreator,
+} from '../../../../core/ports/workflow-step-target.port.js';
+import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
+import type { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
+import type { ConditionRuntime } from '../conditions/evaluator.service.js';
+import type { StepPickOptions } from './step-pick-options.service.js';
+import { EMPTY_RECORD } from './step-runner.helpers.js';
+import type { StepReportEntry, StepRunContext, StepRunner } from './step-runner.service.js';
+
+type CreateTasksStep = Extract<CatalogStep, { kind: 'create_tasks' }>;
+
+/** Ввод окна дозаполнения шага (`TransitionFormInput.steps[stepId]`). */
+export interface CreateTasksInput {
+  picks?: string[];
+  assigneeId?: string;
+  nodeId?: string;
+}
+
+/** Что исполнителю шагов нужно от окружения — без знания о модулях. */
+export interface CreateTasksDeps {
+  creator: WorkflowTaskCreator;
+  template(tx: TransactionClient, id: string): Promise<TaskTemplate | null>;
+  /** Исходная запись (папка, проект, родитель) — общая выборка `self`. */
+  source: ConditionRecordData;
+  /** Варианты источника галочек (значение → подпись): окно предлагает только
+   *  их, поэтому отмеченное вне списка — подделка ввода, а не новое значение. */
+  pickOptions(pick: CreateTasksPickSource): Promise<ReadonlyMap<string, string>>;
+  title(template: TaskTemplate): Promise<string>;
+  fields(template: TaskTemplate): Promise<{
+    deadline: string | null;
+    priority?: StepTaskCreateInput['priority'];
+    customFields: Record<string, unknown>;
+  }>;
+  /** Исполнитель шаблона «из записи/поля/роли» (первый подходящий). */
+  people(template: TaskTemplate): Promise<string | null>;
+  /** Значение папки из поля-ссылки исходной записи. */
+  refNode(field: string): Promise<string | null>;
+  creatorId: string;
+  origin: Pick<StepTaskCreateInput['origin'], 'ownerKind' | 'ownerId' | 'ownerName'>;
+  fail(reason: StepFailureReason, record?: { id: string; name: string } | null): Promise<Error>;
+}
+
+/**
+ * Шаг «Создать задачи по шаблону» (#436): одна задача или по задаче на
+ * каждое отмеченное значение, в месте шага, с происхождением. Защита от
+ * повтора — до создания, в той же транзакции: одиночная кнопка не
+ * срабатывает, пока созданное ею из этой записи не закрыто; в режиме «по
+ * каждому» нельзя повторно выдать незакрытое значение. Любой отказ —
+ * исключение: нажатие откатывается целиком (ничего не создано).
+ */
+export async function runCreateTasks(
+  tx: TransactionClient,
+  step: CreateTasksStep,
+  input: CreateTasksInput | undefined,
+  deps: CreateTasksDeps,
+): Promise<{ id: string; name: string }[]> {
+  const template = step.templateId ? await deps.template(tx, step.templateId) : null;
+  if (!template || template.archivedAt !== null) throw await deps.fail('template_missing');
+
+  const values: (string | null)[] =
+    step.mode.kind === 'single' ? [null] : [...new Set(input?.picks ?? [])];
+  if (values.length === 0) throw await deps.fail('step_input_missing');
+  // Отмеченное значение обязано быть вариантом источника: окно предлагает
+  // только их, поэтому чужое значение — подделанный ввод, а не новая галочка.
+  const options =
+    step.mode.kind === 'per_value'
+      ? await deps.pickOptions(step.mode.source)
+      : new Map<string, string>();
+  if (
+    step.mode.kind === 'per_value' &&
+    values.some((value) => value === null || !options.has(value))
+  ) {
+    throw await deps.fail('step_input_missing');
+  }
+
+  const source = deps.source;
+  if (step.untilClosed) {
+    // Вложенный шаг «для каждой записи»: строка цикла движком не залочена —
+    // берём её, чтобы «прочитал открытые происхождения → создал» не
+    // разъехалось с параллельным нажатием (у нажатой записи лок повторный).
+    await deps.creator.lockSource(tx, { kind: source.kind, id: source.id });
+    const open = await deps.creator.openOrigins(tx, { kind: source.kind, id: source.id }, step.id);
+    const blocking =
+      step.mode.kind === 'single'
+        ? open[0]
+        : open.find((origin) => origin.valueKey !== null && values.includes(origin.valueKey));
+    if (blocking) {
+      throw await deps.fail('still_open', { id: blocking.taskId, name: blocking.name });
+    }
+  }
+
+  const place = await placeOf(step, input, deps);
+  const assigneeFixed =
+    template.assignee?.kind === 'window'
+      ? (input?.assigneeId ?? null)
+      : template.assignee?.kind === 'people'
+        ? await deps.people(template)
+        : null;
+  if (template.assignee?.kind === 'window' && assigneeFixed === null) {
+    throw await deps.fail('step_input_missing');
+  }
+  // Исполнитель «из записи/поля/роли» пуст (#436): постановщика молча не
+  // подставляем — задача без назначенного человека не должна рождаться.
+  if (template.assignee?.kind === 'people' && assigneeFixed === null) {
+    throw await deps.fail('people_empty');
+  }
+  const baseTitle = await deps.title(template);
+  const fields = await deps.fields(template);
+
+  const created: { id: string; name: string }[] = [];
+  for (const value of values) {
+    const label = value === null ? null : (options.get(value) ?? null);
+    created.push(
+      await createGuarded(tx, deps, {
+        typeId: template.typeId,
+        title: label ? `${baseTitle} → ${label}` : baseTitle,
+        projectId: source.projectId,
+        nodeId: place.nodeId,
+        parentId: place.parentId,
+        assigneeId: template.assignee?.kind === 'picked' ? value : assigneeFixed,
+        deadline: fields.deadline,
+        ...(fields.priority ? { priority: fields.priority } : {}),
+        customFields: fields.customFields,
+        creatorId: deps.creatorId,
+        origin: {
+          sourceKind: source.kind as StepTaskCreateInput['origin']['sourceKind'],
+          sourceId: source.id,
+          ...deps.origin,
+          stepId: step.id,
+          valueKey: value,
+        },
+        ...(place.relation ? { relation: place.relation } : {}),
+      }),
+    );
+  }
+  return created;
+}
+
+/** Отказы применимости типа к месту (#665): шаг называет причину человеком. */
+const TYPE_NOT_ALLOWED: ReadonlySet<string> = new Set([
+  ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT,
+  ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED,
+]);
+
+/** Создание задачи шагом: «тип нельзя создавать в этом месте» (#665) —
+ *  отказ шага `type_not_allowed`, а не системный 422 без номера шага. */
+async function createGuarded(
+  tx: TransactionClient,
+  deps: CreateTasksDeps,
+  input: StepTaskCreateInput,
+): Promise<{ id: string; name: string }> {
+  try {
+    return await deps.creator.create(tx, input);
+  } catch (error) {
+    if (error instanceof DomainException && TYPE_NOT_ALLOWED.has(error.code)) {
+      throw await deps.fail('type_not_allowed');
+    }
+    throw error;
+  }
+}
+
+async function placeOf(
+  step: CreateTasksStep,
+  input: CreateTasksInput | undefined,
+  deps: CreateTasksDeps,
+): Promise<{
+  nodeId: string | null;
+  parentId: string | null;
+  relation?: StepTaskCreateInput['relation'];
+}> {
+  const source = deps.source;
+  const sameFolder = source.kind === 'node' ? source.id : source.nodeId;
+  switch (step.place.kind) {
+    case 'same_folder':
+      return { nodeId: sameFolder, parentId: null };
+    case 'project_root':
+      return { nodeId: null, parentId: null };
+    case 'window_folder':
+      // Папку выбирают только в проекте: у записи без проекта папок нет, и
+      // публикация этого знать не может — рантайм-отказ объясняет причину.
+      if (source.projectId === null) throw await deps.fail('step_input_missing');
+      if (!input?.nodeId) throw await deps.fail('step_input_missing');
+      return { nodeId: input.nodeId, parentId: null };
+    case 'ref_field':
+      // Ссылка на папку у записи без проекта: задачу положить некуда.
+      if (source.projectId === null) throw await deps.fail('record_unsupported');
+      return { nodeId: await deps.refNode(step.place.field), parentId: null };
+    case 'subtask':
+      if (source.kind !== 'task') throw await deps.fail('record_unsupported');
+      return { nodeId: source.nodeId, parentId: source.id };
+    case 'related':
+      if (source.kind !== 'task') throw await deps.fail('record_unsupported');
+      return {
+        nodeId: source.nodeId,
+        parentId: null,
+        relation: { kind: step.place.relation, toTaskId: source.id },
+      };
+  }
+}
+
+/** Сервисы шага создания задач, которые держит исполнитель шагов. */
+export interface CreateTasksServices {
+  creator: WorkflowTaskCreator;
+  templates: Pick<TaskTemplatesRepository, 'findById'>;
+  /** Варианты галочек источника (#436): подписи и проверка подделки ввода. */
+  picks: StepPickOptions;
+}
+
+/** Создать задачи по шаблону (#436) — логика в `runCreateTasks`, здесь —
+ *  связь с окружением исполнителя (выборка, формулы, люди, отказ). */
+export async function createTasksStep(
+  runner: StepRunner,
+  services: CreateTasksServices,
+  tx: TransactionClient,
+  step: Extract<CatalogStep, { kind: 'create_tasks' }>,
+  path: string,
+  ctx: StepRunContext,
+  runtime: ConditionRuntime,
+): Promise<StepReportEntry> {
+  const [source] = (await runtime.matching({ subject: { kind: 'self' }, where: [] })).records;
+  if (!source) throw await runner.failure(tx, ctx, path, step.kind, 'record_unsupported', null);
+  const creatorId =
+    ctx.owner.kind === 'rule'
+      ? ((await runner.people(tx, ctx.host, { kind: 'record', role: 'assignee' }))[0] ??
+        ctx.actor.id)
+      : ctx.actor.id;
+  const created = await runCreateTasks(tx, step, ctx.inputs?.[step.id], {
+    creator: services.creator,
+    template: (innerTx, id) => services.templates.findById(id, innerTx),
+    source,
+    pickOptions: async (pick) => {
+      const options = await services.picks.options(tx, source, pick, ctx.actor);
+      return new Map(options.map((option) => [option.value, option.label]));
+    },
+    title: async (template) =>
+      runner.text(tx, { kind: 'formula', formula: template.title }, path, step.kind, ctx),
+    fields: async (template) => {
+      const values = await runner.values(
+        tx,
+        template.deadline
+          ? [...template.fields, { field: 'deadline', value: template.deadline }]
+          : template.fields,
+        path,
+        step.kind,
+        ctx,
+      );
+      return {
+        deadline: values.deadline ?? null,
+        ...(values.priority ? { priority: values.priority } : {}),
+        customFields: values.customFields ?? {},
+      };
+    },
+    people: async (template) =>
+      template.assignee?.kind === 'people'
+        ? ((await runner.people(tx, ctx.host, template.assignee.people))[0] ?? null)
+        : null,
+    refNode: async (field) => {
+      const value = source.values[field.replace(/^cf\./, '')];
+      return typeof value === 'string' ? value : null;
+    },
+    creatorId,
+    origin: { ownerKind: ctx.owner.kind, ownerId: ctx.owner.id, ownerName: ctx.owner.name },
+    fail: async (reason, record) =>
+      runner.failure(
+        tx,
+        ctx,
+        path,
+        step.kind,
+        reason,
+        record ? { ...EMPTY_RECORD, id: record.id, name: record.name } : null,
+      ),
+  });
+  return {
+    step: path,
+    kind: step.kind,
+    skipped: false,
+    records: created.map((task) => ({ kind: 'task', id: task.id })),
+  };
+}

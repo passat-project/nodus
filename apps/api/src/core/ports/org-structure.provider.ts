@@ -65,6 +65,17 @@ export class OrgStructureProvider implements OrgStructureReader {
     });
   }
 
+  /** Действующие управленческие подразделения (#436): архивные не
+   *  предлагаются, юридические (`kind='legal'`) — не оргструктура компании;
+   *  порядок по названию — стабильные галочки окна. */
+  async activeDepartments(): Promise<{ id: string; name: string }[]> {
+    return this.prisma.department.findMany({
+      where: { isActive: true, kind: 'management' },
+      select: { id: true, name: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+  }
+
   /**
    * Цепочка руководителей вверх (#441, ADR-0025 §3) — один рекурсивный CTE:
    * `dept_heads` для каждого подразделения даёт ближайшего руководителя вверх

@@ -368,6 +368,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
           name: pick.t.name,
         },
         opts.automation?.depth ?? 0,
+        opts.automation ? undefined : opts.form?.steps,
       );
     }
     return {
@@ -519,6 +520,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
         name: action.name,
       },
       0,
+      opts.form?.steps,
     );
     return {
       actionName: action.name,
