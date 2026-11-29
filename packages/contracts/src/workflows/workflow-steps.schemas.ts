@@ -408,6 +408,14 @@ export const stepFailureReasonSchema = z.enum([
   'record_unsupported',
   /** Каскад «перевод → шаги цели» глубже STEP_LIMITS.cascadeDepth. */
   'cascade_too_deep',
+  /** Созданное этой кнопкой из этой записи ещё не закрыто (#436). */
+  'still_open',
+  /** Шаблон задачи удалён или в архиве (#436). */
+  'template_missing',
+  /** Окно дозаполнения не заполнено: ничего не отмечено, нет исполнителя или папки (#436). */
+  'step_input_missing',
+  /** Тип задачи не разрешён в этом месте проекта (#665). */
+  'type_not_allowed',
 ]);
 export type StepFailureReason = z.infer<typeof stepFailureReasonSchema>;
 
