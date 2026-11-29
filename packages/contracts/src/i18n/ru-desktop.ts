@@ -27,6 +27,12 @@ export const desktopStrings = {
   popupOpen: 'Открыть',
   popupSend: 'Отправить',
   popupReplyPlaceholder: 'Сообщение…',
+  /** Текст попапа о правке сообщения (#1079): видно, что это правка. */
+  popupEdited: (text: string): string => `Изменено: ${text}`,
+  /** Источник попапа (#1080): группа, канал, чат задачи — автор перед текстом. */
+  popupByline: (name: string, text: string): string => `${name}: ${text}`,
+  popupEditedBy: (name: string, text: string): string => `${name} · изменено: ${text}`,
+  popupThreadTitle: (chat: string): string => `Обсуждение · ${chat}`,
   urgentLabel: 'Важное',
   hideAll: 'Скрыть все',
   downloadTitle: 'Файл скачан',
@@ -71,8 +77,14 @@ export const desktopStrings = {
   downloadsTitle: 'Загрузки',
   downloadsEmpty: 'Пока ничего не скачивали',
   downloadsShowInFolder: 'Показать в папке',
+  /** Эпик #1038 — файл из реестра пропал (удалён/перемещён): reveal вернул
+   *  отказ, строку не прячем — честно говорим, почему папка не открылась. */
+  downloadsRevealFailed: 'Файл не найден — возможно, его удалили или переместили',
   /** Эпик #1038 — вкладки портала в панели оболочки. */
   tabNew: 'Новая вкладка',
+  /** Переполнение полосы вкладок (#1083): листание стрелками. */
+  tabScrollLeft: 'Прокрутить вкладки влево',
+  tabScrollRight: 'Прокрутить вкладки вправо',
   tabPin: 'Закрепить вкладку',
   tabUnpin: 'Открепить вкладку',
   tabOpenInNew: 'Открыть в новой вкладке',

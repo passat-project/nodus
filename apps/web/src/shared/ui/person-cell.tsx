@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import { AbsenceBadge } from '../absences/absence-badge.js';
 import { PersonAvatar } from './person-avatar.js';
 
 /** Моно-стиль текстовых ячеек таблиц (даты, номера): единая константа
@@ -24,6 +25,9 @@ export function PersonCell({ user }: { user: UserRef | string | null | undefined
         className="size-6 shrink-0"
       />
       <span className="truncate">{name}</span>
+      {/* Человека сегодня нет на месте — значок причины у имени (#1097);
+          строка-имя без id (исторические снапшоты) остаётся без значка. */}
+      {typeof user === 'string' ? null : <AbsenceBadge userId={user?.id} />}
     </>
   );
 }

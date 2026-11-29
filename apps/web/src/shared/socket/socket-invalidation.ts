@@ -23,6 +23,7 @@ import {
   applySentMessage,
 } from '../chat/ws-apply.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
+import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
@@ -316,11 +317,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // журнал и счётчики — по медленному ярусу (одна пересборка на пачку).
           // Каталог «Процессов» (#428): типы/маршруты/стадии — своим роутером.
           // Каталог «Полей» и справочников (#431) — тоже.
+          // Отсутствия (#1097): значки «в отпуске» и график — у всех без F5.
           if (envelope.type.startsWith('task.'))
             pushTaskKeys(batcher, queryClient, envelope.type, payload);
           else if (pushCustomFieldKeys(batcher, queryClient, envelope.type, payload)) return;
           else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) return;
           else if (pushProjectKeys(batcher, envelope.type, payload)) return;
+          else if (pushAbsenceKeys(batcher, envelope.type)) return;
           else pushWorkflowKeys(batcher, queryClient, envelope.type, payload);
           return;
       }

@@ -1,0 +1,224 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import { canManageAbsencesOf, ui, type Absence } from '@nodus/contracts';
+
+import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
+import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { isOptimisticAbsenceId, useUpdateAbsence } from '../api/absences-api.js';
+import { AbsenceChangeDialog } from '../components/absence-change-dialog.js';
+import { AbsenceDialog, type AbsenceDialogMode } from '../components/absence-dialog.js';
+import { AbsencesHistoryDialog } from '../components/absences-history-dialog.js';
+import { AbsencesLegend } from '../components/absences-legend.js';
+import { AbsencesTimeline } from '../components/absences-timeline.js';
+import { AbsencesToolbar } from '../components/absences-toolbar.js';
+import type { TimelineRowHandlers } from '../components/timeline-row.js';
+import {
+  absenceViewSearch,
+  parseAbsenceView,
+  type AbsenceViewState,
+} from '../lib/absence-view-state.js';
+import { applyDrag, type DragEdge } from '../lib/drag-math.js';
+import { buildTimeline, periodLabel, shiftPeriod } from '../lib/timeline-scale.js';
+import { useAbsenceBoard } from '../lib/use-absence-board.js';
+import { useTimelineGestures } from '../lib/use-timeline-gestures.js';
+
+/**
+ * Вкладка «Отсутствия» раздела «Сотрудники» (#1097): график — сотрудники
+ * слева, даты сверху, полосы отсутствий с причиной. Вид (масштаб, период,
+ * режим «График отпусков») живёт в адресе: ссылку можно переслать, F5 и
+ * открытая карточка сотрудника вид не сбрасывают. Запись добавляют кнопкой
+ * «Создать» или проведя по строке сотрудника; полосу двигают мышью и
+ * стрелками — правка оптимистична.
+ */
+export function AbsencesPage() {
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  const navigate = useNavigate();
+  const today = useAbsenceToday();
+  const view = useMemo(
+    () => parseAbsenceView({ scale: search.scale, date: search.date, plan: search.plan }, today),
+    [search.scale, search.date, search.plan, today],
+  );
+  const setView = useCallback(
+    (patch: Partial<AbsenceViewState>) => {
+      const next = { ...view, ...patch };
+      void navigate({
+        to: '/employees',
+        replace: true,
+        search: (prev) => absenceViewSearch(prev, next, today),
+      });
+    },
+    [navigate, today, view],
+  );
+
+  const timeline = useMemo(() => buildTimeline(view.scale, view.anchor), [view.scale, view.anchor]);
+  const board = useAbsenceBoard(view, timeline, today);
+  const { scope, absenceById } = board;
+  const updateAbsence = useUpdateAbsence();
+  const [dialog, setDialog] = useState<AbsenceDialogMode | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  /** Правка периода ждёт подтверждения: полосу легко задеть, а запись чужая. */
+  const [pending, setPending] = useState<{
+    absence: Absence;
+    next: { startDate: string; endDate: string | null };
+  } | null>(null);
+
+  const commitDrag = useCallback(
+    (absenceId: string, edge: DragEdge, delta: number) => {
+      const absence = absenceById.get(absenceId);
+      if (!absence || !absence.canEdit || isOptimisticAbsenceId(absenceId)) return null;
+      const next = applyDrag(absence, edge, delta);
+      const patch = {
+        ...(next.startDate !== absence.startDate ? { startDate: next.startDate } : {}),
+        ...(next.endDate !== absence.endDate ? { endDate: next.endDate } : {}),
+      };
+      if (Object.keys(patch).length === 0) return null;
+      // Молча не пишем: сначала «было → станет» и подтверждение. Полоса при
+      // этом остаётся на новом месте (предпросмотр), чтобы видно было, что
+      // именно подтверждается.
+      setPending({ absence, next });
+      return next;
+    },
+    [absenceById],
+  );
+
+  const openCreate = useCallback(
+    (userId: string | null, startDate?: string, endDate?: string) =>
+      setDialog({
+        kind: 'create',
+        prefill: { userId, startDate, endDate, status: view.plan ? 'planned' : 'confirmed' },
+      }),
+    [view.plan],
+  );
+
+  // Пока висит подтверждение правки, предпросмотр полосы не сбрасывается.
+  const pendingRef = useRef(false);
+  pendingRef.current = pending !== null;
+  const gestures = useTimelineGestures({
+    timeline,
+    onBarCommit: commitDrag,
+    onCreate: openCreate,
+    holdPreview: () => pendingRef.current,
+  });
+  const { settle, consumeClick, startBarDrag, startCreate } = gestures;
+  // Записи окна обновились — отпущенная полоса больше не держит предпросмотр.
+  useEffect(() => settle(), [board.absences, settle]);
+
+  const handlers = useMemo<TimelineRowHandlers>(
+    () => ({
+      onOpenAbsence: (absenceId) => {
+        if (consumeClick() || isOptimisticAbsenceId(absenceId)) return;
+        const absence = absenceById.get(absenceId);
+        if (absence) setDialog({ kind: 'edit', absence });
+      },
+      onOpenEmployee: (userId, rect) => openCardViaBridge({ kind: 'employee', id: userId }, rect),
+      onBarDragStart: startBarDrag,
+      onBarNudge: (absenceId, edge, delta) => void commitDrag(absenceId, edge, delta),
+      onCreateStart: startCreate,
+    }),
+    [absenceById, commitDrag, consumeClick, startBarDrag, startCreate],
+  );
+
+  const canAddFor = useCallback(
+    (userId: string) => userId === scope.actorId || canManageAbsencesOf(scope, userId),
+    [scope],
+  );
+
+  return (
+    <div data-absences-page className="relative flex h-full min-h-0 flex-col">
+      <AbsencesToolbar
+        toolbar={board.toolbar}
+        filterDefs={board.filterDefs}
+        departments={board.departments}
+        departmentId={
+          typeof board.toolbar.filters.department === 'string'
+            ? board.toolbar.filters.department
+            : null
+        }
+        onDepartment={(departmentId) =>
+          board.toolbar.setFilter('department', departmentId ?? undefined)
+        }
+        scale={view.scale}
+        vacationPlan={view.plan}
+        // Кадры выбирают сотрудника в окне; остальным подставляется он сам.
+        onCreate={() => openCreate(scope.all ? null : scope.actorId)}
+        onToday={() => setView({ anchor: today })}
+        onScale={(scale) => setView({ scale })}
+        historyOpen={historyOpen}
+        onToggleHistory={() => setHistoryOpen((open) => !open)}
+        onVacationPlan={(plan) => {
+          // План отпусков — отдельный взгляд: оставленный фильтр причины
+          // («Больничные») показал бы пустой график без объяснения.
+          if (plan) board.toolbar.setFilter('absenceType', undefined);
+          setView({ plan, scale: plan ? 'year' : 'month' });
+        }}
+      />
+      <AbsencesTimeline
+        groups={board.groups}
+        timeline={timeline}
+        today={today}
+        periodLabel={periodLabel(view.scale, view.anchor)}
+        anchor={view.anchor}
+        onPickDate={(anchor) => setView({ anchor })}
+        onShiftPeriod={(direction) =>
+          setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
+        }
+        canAddFor={canAddFor}
+        vacationByUser={board.vacationByUser}
+        gesture={gestures.gesture}
+        preview={
+          pending
+            ? {
+                absenceId: pending.absence.id,
+                startDate: pending.next.startDate,
+                endDate: pending.next.endDate,
+              }
+            : null
+        }
+        handlers={handlers}
+        isLoading={board.isLoading}
+        isError={board.isError}
+        onRetry={board.refetch}
+      />
+      <AbsencesLegend shownTypes={board.shownTypes} hint={ui.absences.hintCreate} />
+      <AbsencesHistoryDialog
+        open={historyOpen}
+        users={board.users}
+        today={today}
+        onClose={() => setHistoryOpen(false)}
+      />
+      {pending ? (
+        <AbsenceChangeDialog
+          absence={pending.absence}
+          employeeName={
+            board.users.find((user) => user.id === pending.absence.userId)?.displayName ?? ''
+          }
+          next={pending.next}
+          today={today}
+          onCancel={() => {
+            setPending(null);
+            settle();
+          }}
+          onConfirm={() => {
+            updateAbsence.mutate({
+              id: pending.absence.id,
+              patch: {
+                startDate: pending.next.startDate,
+                endDate: pending.next.endDate,
+              },
+            });
+            setPending(null);
+          }}
+        />
+      ) : null}
+      {dialog ? (
+        <AbsenceDialog
+          mode={dialog}
+          users={board.users}
+          scope={scope}
+          today={today}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

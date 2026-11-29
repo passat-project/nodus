@@ -177,7 +177,7 @@ export function EmployeeProfileTab({
               стандартный ритм `FieldRow` делает значение БЛИЖЕ к чужой метке,
               чем к своей (px-2 + min-h-8 значения). Здесь ритм подтягивается
               под пару «метка → значение»; лечится это в самом `FieldRow`
-              (общий примитив — вне скоупа ui-writer), поэтому — компенсация
+              (общий примитив — вне скоупа правки), поэтому — компенсация
               только для узкой колонки. */}
           <div className="@container min-w-0 w-full max-w-[56rem] @min-[46rem]/zone:flex-1 @min-[46rem]/zone:basis-[30rem] @max-[28rem]:[&>div>div>span:last-child]:min-h-0 @max-[28rem]:[&>div>div]:gap-y-1 @max-[28rem]:[&>div>div]:py-1.5">
             <ProfileSectionHeading label={ui.employees.profileInfo} />

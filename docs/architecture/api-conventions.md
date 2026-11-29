@@ -113,7 +113,7 @@ INTERNAL_ERROR      # непредвиденное (без деталей нар
 
 ### Формы создания и состав карточки по типу (#432)
 
-**Политика создания задачи — одна на сервере, на всех путях** (`POST /tasks`, `POST /tasks/:id/subtasks`, «В задачу» из чата, будущий ИИ-агент, #436): тип резолвится портом `PROCESS_CATALOG_READER.resolveType(typeId, { category, requireCreatable, actorId })` → скрытые значения формы (`applyCreationPresets`) → умолчания привязанных атрибутов → обязательные поля. Порядок важен: значение формы важнее введённого клиентом.
+**Политика создания задачи — одна на сервере, на всех путях** (`POST /tasks`, `POST /tasks/:id/subtasks`, «Создать задачу» из чата, будущий ИИ-агент, #436): тип резолвится портом `PROCESS_CATALOG_READER.resolveType(typeId, { category, requireCreatable, actorId })` → скрытые значения формы (`applyCreationPresets`) → умолчания привязанных атрибутов → обязательные поля. Порядок важен: значение формы важнее введённого клиентом.
 
 ```
 403 PROCESS_TYPE_FORBIDDEN      {typeId, reason: 'view' | 'not_creatable'}

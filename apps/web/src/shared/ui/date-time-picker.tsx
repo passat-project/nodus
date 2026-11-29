@@ -1,8 +1,15 @@
+/* eslint-disable nodus-internal/max-lines-warn -- пикер даты и времени: календарь, годовой блок и время одним примитивом (#1100) */
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 
 import {
@@ -34,6 +41,40 @@ function sameDay(a: Date, b: Date): boolean {
     a.getFullYear() === b.getFullYear() &&
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate()
+  );
+}
+
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
+const MINUTE_OPTIONS = Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0'));
+
+/** Компактный выбор часа или минуты в подвале пикера. */
+function TimeSelect({
+  value,
+  options,
+  label,
+  onChange,
+}: {
+  value: string;
+  options: readonly string[];
+  label: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger
+        className="h-7 w-16 px-2 text-sm tabular-nums [&>svg]:size-3 [&>svg]:opacity-60"
+        aria-label={label}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent position="popper" className="max-h-40">
+        {options.map((item) => (
+          <SelectItem key={item} value={item} className="py-0.5 text-xs">
+            {item}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -262,15 +303,23 @@ export function DateTimePicker({
               </div>
             )}
             {withTime ? (
+              // Время — двумя списками: ручной ввод «1700» ломал пикер (#1100).
               <div className="mt-2 flex items-center gap-2">
                 <span className="text-xs font-medium text-muted-foreground">
                   {ui.common.timeLabel}
                 </span>
-                <Input
-                  value={timeStr}
-                  onChange={(e) => setTimeStr(e.target.value)}
-                  aria-label={ui.common.timeLabel}
-                  className="h-7 w-20 text-sm tabular-nums"
+                <TimeSelect
+                  value={timeStr.slice(0, 2)}
+                  options={HOUR_OPTIONS}
+                  label={`${ui.common.timeLabel}: ${ui.absences.hoursLabel}`}
+                  onChange={(hours) => setTimeStr(`${hours}:${timeStr.slice(3, 5)}`)}
+                />
+                <span className="text-muted-foreground">:</span>
+                <TimeSelect
+                  value={timeStr.slice(3, 5)}
+                  options={MINUTE_OPTIONS}
+                  label={`${ui.common.timeLabel}: ${ui.absences.minutesLabel}`}
+                  onChange={(minutes) => setTimeStr(`${timeStr.slice(0, 2)}:${minutes}`)}
                 />
               </div>
             ) : null}

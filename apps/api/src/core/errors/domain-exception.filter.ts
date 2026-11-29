@@ -1,4 +1,4 @@
-/* eslint-disable nodus-internal/max-lines-warn -- карта код→HTTP: один словарь фильтра, +2 строки двух кодов списков #435 */
+/* eslint-disable nodus-internal/max-lines-warn -- таблица «код → HTTP» одним блоком (#1097, #435): разбивка по файлам разорвала бы сверку с каталогом ErrorCode и спрятала бы пропущенный код */
 import {
   type ArgumentsHost,
   Catch,
@@ -219,6 +219,13 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.LIST_FIELD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Выгрузка списка (#435): колонку CSV собрать не удалось — 422 (вход).
   [ErrorCode.LIST_EXPORT_COLUMN_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Отсутствия (#1097): чужая причина — 403; негодный сотрудник/заместитель и
+  // период против правил причины — 422 (семантика значения); второй открытый
+  // период — конфликт состояния.
+  [ErrorCode.ABSENCE_TYPE_NOT_ALLOWED]: HttpStatus.FORBIDDEN,
+  [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.ABSENCE_PERIOD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]: HttpStatus.CONFLICT,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

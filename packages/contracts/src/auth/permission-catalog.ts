@@ -74,6 +74,8 @@ const PERMISSION_MODULE = {
   'directory.manage': 'directory',
   'user.manage': 'directory',
   'role.manage': 'directory',
+  'absence.manage': 'directory',
+  'absence.manage_subordinates': 'directory',
   'settings.uiDefaults': 'settings',
   'portal.settings.manage': 'settings',
   'assistant.use': 'settings',

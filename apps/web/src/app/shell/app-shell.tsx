@@ -27,6 +27,7 @@ import { useNotificationSink } from '../../features/notifications/model/use-noti
 import { usePortalUpdate } from '../../features/portal-update/model/use-portal-update.js';
 import { WhatsNewPanel } from '../../features/whats-new/components/whats-new-panel.js';
 import { useWhatsNewAutoOpen } from '../../features/whats-new/model/use-whats-new-auto-open.js';
+import { useAbsenceStatusSync } from '../../shared/absences/use-absence-status-sync.js';
 import { useUnreadTitle } from '../../shared/chat/unread-title.js';
 import { useDesktopBridge } from '../../shared/desktop/use-desktop-bridge.js';
 import { desktopSetUiTheme, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
@@ -86,6 +87,9 @@ export function AppShell() {
   // по фокусу/интервалу/реконнекту сокета; UI-индикация — следующая фаза.
   usePortalUpdate();
   useNotificationSink();
+  // Отсутствия (#1097): один запрос статусов «кого сейчас нет» на портал —
+  // значки у имён в выборе людей, чатах и карточках читают его из стора.
+  useAbsenceStatusSync();
   // «Что нового» (#386): после обновления прода панель выезжает сама один раз.
   useWhatsNewAutoOpen();
   // Диагностика «карточка дёргается» (#132 р.11): только ?wsdebug=1 — кадровые

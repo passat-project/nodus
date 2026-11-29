@@ -149,6 +149,22 @@ export function MessengerBody({
     }
   }
 
+  // Скрытая беседа из поиска (#1092): открытие возвращает её в список ДО
+  // перехода — как поиск людей для лички (#103); иначе рабочий экран не
+  // найдёт её в кэше списка.
+  async function revealAndOpen(conversation: ConversationListItem): Promise<void> {
+    try {
+      await api(`/chat/conversations/${conversation.id}`, {
+        method: 'PATCH',
+        body: { hidden: false },
+      });
+      await invalidateConversationLists(queryClient);
+    } finally {
+      setQuery('');
+      onSelectConversation(conversation.id, conversation.type);
+    }
+  }
+
   // Вкладка «Чаты задач и писем» — обсуждения сущностей (задачи + письма);
   // основная вкладка — люди и каналы (модель v2 корреспонденции, #69).
   // Фильтр типа — серверный (scope, #252), поиск — тоже серверный (#956):
@@ -328,7 +344,11 @@ export function MessengerBody({
             onLoadMore={() => void tabQuery.fetchNextPage()}
             activeId={conversationId}
             emptyLabel={tab === 'tasks' ? ui.chat.taskChatsEmpty : ui.common.empty}
-            onSelect={(conversation) => onSelectConversation(conversation.id, conversation.type)}
+            onSelect={(conversation) =>
+              conversation.hidden
+                ? void revealAndOpen(conversation)
+                : onSelectConversation(conversation.id, conversation.type)
+            }
           />
         </aside>
 

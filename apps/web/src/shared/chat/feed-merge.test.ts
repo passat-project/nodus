@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage, Paginated } from '@nodus/contracts';
 
-import { mergeHistoryPage, type HistoryPage } from './feed-merge.js';
+import { confirmedIds, mergeHistoryPage, type HistoryPage } from './feed-merge.js';
 
 /**
  * Мердж серверной страницы в кэш ленты (#243 + #307): темпы выживают,
@@ -133,5 +133,35 @@ describe('mergeHistoryPage — история #307 (маркер oldestLoadedSeq
     const server = page([m('w', 20)], 'c2');
     const merged = mergeHistoryPage(prev, server);
     expect(merged.items.map((x) => x.id)).toEqual(['h', 'w']);
+  });
+});
+
+describe('mergeHistoryPage — гонка рефеча с подтверждением (#1087)', () => {
+  const msg = (id: string, seq: number) =>
+    ({ id, seq, clientMessageId: `c-${id}`, author: { id: 'me' } }) as unknown as ChatMessage;
+
+  it('своё сообщение, подтверждённое во время рефеча, не пропадает', () => {
+    const before = confirmedIds({ items: [msg('a', 10)], nextCursor: null });
+    const prev = { items: [msg('a', 10), msg('mine', 12)], nextCursor: null };
+
+    const merged = mergeHistoryPage(
+      prev,
+      { items: [msg('a', 10), msg('other', 11)], nextCursor: null },
+      before,
+    );
+
+    expect(merged.items.map((m) => m.id)).toEqual(['a', 'other', 'mine']);
+  });
+
+  it('бывшее в кэше до запроса и пропавшее из снимка уходит (удаление хвоста)', () => {
+    const prev = { items: [msg('a', 10), msg('tail', 12)], nextCursor: null };
+
+    const merged = mergeHistoryPage(
+      prev,
+      { items: [msg('a', 10)], nextCursor: null },
+      confirmedIds(prev),
+    );
+
+    expect(merged.items.map((m) => m.id)).toEqual(['a']);
   });
 });

@@ -34,10 +34,7 @@ export const PAGE_IMPORTS = {
       default: m.ProjectsPage,
     })),
   chat: () => import('../features/chat/pages/chat-page.js').then((m) => ({ default: m.ChatPage })),
-  employees: () =>
-    import('../features/directory/pages/employees-page.js').then((m) => ({
-      default: m.EmployeesPage,
-    })),
+  employees: () => import('./employees-route.js').then((m) => ({ default: m.EmployeesRoute })),
   automation: () => import('./automation-route.js').then((m) => ({ default: m.AutomationRoute })),
   settings: () =>
     import('../features/settings/pages/portal-settings-page.js').then((m) => ({

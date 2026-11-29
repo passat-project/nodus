@@ -6,6 +6,7 @@ import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { AbsenceStatusOr } from '../absences/absence-badge.js';
 import { useUsersSearch } from '../api/users-list.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { PersonAvatar } from './person-avatar.js';
@@ -104,11 +105,14 @@ export function PeoplePicker({
                     <span className="block truncate text-sm">
                       {withoutPatronymic(u.displayName)}
                     </span>
-                    {u.positionName ? (
-                      <span className="block truncate text-label-sm text-muted-foreground">
-                        {u.positionName}
-                      </span>
-                    ) : null}
+                    {/* Отсутствует или уходит на днях — статус вместо должности (#1097). */}
+                    <AbsenceStatusOr userId={u.id} className="text-label-sm">
+                      {u.positionName ? (
+                        <span className="block truncate text-label-sm text-muted-foreground">
+                          {u.positionName}
+                        </span>
+                      ) : null}
+                    </AbsenceStatusOr>
                   </span>
                   {on ? <Check className="size-3.5 shrink-0" strokeWidth={1.75} /> : null}
                 </button>

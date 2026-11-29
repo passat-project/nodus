@@ -30,6 +30,7 @@ import { TaskCreateFormBody } from './task-create-form-body.js';
 import { FormSkeleton } from './task-create-skeleton.js';
 import { TaskCreateFailure } from './task-create-secret-members.js';
 import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
+import { TaskCreateSourceLink } from './task-create-source-link.js';
 import { TaskCreateStructure, useTaskCreateStructure } from './task-create-structure.js';
 import { chooseTypeAtPlace, syncDraftPlace, typeAllowedAtPlace } from './task-create-scope.js';
 import { TaskCreateTypeField } from './task-create-type-field.js';
@@ -251,12 +252,16 @@ export function TaskCreateWindow({
           <div className="flex flex-col gap-3 overflow-y-auto p-4 pb-3">
             <TaskCreateHead
               title={draft.title}
-              contextLabel={prefill?.contextLabel}
               onTitle={(title) => {
                 touchedRef.current.add(TITLE_KEY);
                 editDraft(withTitle(draft, title));
               }}
               onClose={onClose}
+            />
+
+            <TaskCreateSourceLink
+              contextLabel={prefill?.contextLabel}
+              url={prefill?.sourceMessageUrl}
             />
 
             <TaskCreateTypeField

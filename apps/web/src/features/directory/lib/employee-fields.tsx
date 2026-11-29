@@ -3,6 +3,7 @@ import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PersonCell } from '../../../shared/ui/person-cell.js';
 import type { DataTableField } from '../../../shared/views/data-table.js';
 
@@ -47,6 +48,8 @@ export function employeeListFields(
             className="size-6 shrink-0"
           />
           <span className="truncate text-sm font-medium">{user.displayName}</span>
+          {/* Кого сегодня нет — значок причины у имени (#1097). */}
+          <AbsenceBadge userId={user.id} />
         </>
       ),
       sortValue: (user) => user.displayName,

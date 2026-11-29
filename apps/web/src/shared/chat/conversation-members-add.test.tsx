@@ -65,9 +65,13 @@ describe('AddMembersDialog: кандидаты (#1029)', () => {
     expect(screen.queryByText('Анна Ночная')).toBeNull();
     expect(api).toHaveBeenCalledWith(expect.stringContaining('status=active'));
 
-    // Выбранный кандидат уходит из списка кандидатов — фильтр picked.
+    // Выбранный кандидат остаётся в списке с отметкой (#1084) и появляется
+    // чипом над списком; повторный клик снимает выбор.
     await fireEvent.click(screen.getByText('Иван Петров'));
-    expect(await screen.findByText('Иван Петров')).toBeTruthy(); // чип выбора
+    expect(screen.getByRole('button', { pressed: true })).toBeTruthy();
+    expect(screen.queryAllByText('Иван Петров')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Добавить (1)' })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { pressed: true }));
     expect(screen.queryAllByText('Иван Петров')).toHaveLength(1);
   });
 });

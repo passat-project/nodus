@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   chatConversationUrl,
+  chatMessageUrl,
   messengerTabForType,
   messengerTabSearch,
   resolveChatTab,
@@ -86,6 +87,17 @@ describe('messenger-nav', () => {
     expect(chatConversationUrl(CONV, { type: 'direct' })).toBe(`/chat/${CONV}`);
     expect(chatConversationUrl(CONV, { type: 'group', threadRootId: THREAD })).toBe(
       `/chat/${CONV}?thread=${THREAD}`,
+    );
+  });
+
+  it('адрес сообщения (#863): беседа + вкладка + тред + message', () => {
+    const MSG = '00000000-0000-4000-8000-0000000000a1';
+    expect(chatMessageUrl(CONV, MSG)).toBe(`/chat/${CONV}?message=${MSG}`);
+    expect(chatMessageUrl(CONV, MSG, { type: 'task' })).toBe(
+      `/chat/${CONV}?tab=tasks&message=${MSG}`,
+    );
+    expect(chatMessageUrl(CONV, MSG, { type: 'group', threadRootId: THREAD })).toBe(
+      `/chat/${CONV}?thread=${THREAD}&message=${MSG}`,
     );
   });
 

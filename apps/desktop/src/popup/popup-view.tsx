@@ -257,7 +257,7 @@ export function PopupView() {
   // закрытия, #998); старый payload без поля — прежние 3 с. Автоскрытие
   // карточки скачивания — тот же приём (#1038).
   const fadeMs = data.fadeMs !== undefined && data.fadeMs > 0 ? data.fadeMs : 3000;
-  const autoHideMs = data.autoHideMs !== undefined && data.autoHideMs > 0 ? data.autoHideMs : 8000;
+  const autoHideMs = data.autoHideMs !== undefined && data.autoHideMs > 0 ? data.autoHideMs : 2000;
   const fadeClass =
     fade === 'fading'
       ? 'opacity-0 transition-opacity ease-linear'

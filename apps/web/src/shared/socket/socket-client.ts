@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 import {
+  ABSENCE_BROADCAST_EVENTS,
   REALTIME_EVENTS,
   realtimeEnvelopeSchema,
   type RealtimeEnvelope,
@@ -94,6 +95,9 @@ export const DOMAIN_EVENTS = [
   // сокета и молча терялось, обработчик `pushFormulaChangedKeys` был мёртв
   // (A6-1). Ловушка на весь набор — `socket-client.test.ts`.
   CUSTOM_FIELD_EVENTS.FORMULA_CHANGED,
+  // Отсутствия (#1097): gateway рассылает всем в presence — значки «в
+  // отпуске / на больничном» и график обновляются без перезагрузки.
+  ...ABSENCE_BROADCAST_EVENTS,
 ] as const;
 
 let socket: Socket | null = null;

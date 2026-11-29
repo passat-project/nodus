@@ -70,24 +70,39 @@ export function messagePayload(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** Кэш/догон запроса состояний трэдов беседы («мои наблюдаемые трэды»). */
+/** Кэш/догон запроса состояний трэдов беседы («мои наблюдаемые трэды»);
+ *  `conversation` — поля строки списка бесед (тип и название — источник
+ *  попапа, #1080). */
 export function queryClientWith(
   flags: { muted?: boolean; snoozed?: boolean } | null,
   threads: { states?: string[]; fetchStates?: string[] } = {},
+  conversation: Record<string, unknown> = {},
 ): QueryClient {
   const states = (roots: string[]) => ({
     items: roots.map((r) => ({ threadRootId: r, watched: true, unreadCount: 1 })),
   });
+  const list =
+    flags === null
+      ? undefined
+      : {
+          items: [
+            {
+              id: CONV,
+              muted: flags.muted ?? false,
+              snoozed: flags.snoozed ?? false,
+              ...conversation,
+            },
+          ],
+        };
   return {
     getQueryData: (key: unknown) => {
       const k = JSON.stringify(key);
       if (k.includes('threadStates')) {
         return threads.states === undefined ? undefined : states(threads.states);
       }
-      return flags === null
-        ? undefined
-        : { items: [{ id: CONV, muted: flags.muted ?? false, snoozed: flags.snoozed ?? false }] };
+      return list;
     },
+    getQueriesData: () => (list ? [[['chat', 'conversations'], list]] : []),
     fetchQuery: vi.fn(async () => states(threads.fetchStates ?? [])),
   } as unknown as QueryClient;
 }

@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 
 import { cachedConversation } from './chat-queries.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
+import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { startMessageEdit } from './message-edit.js';
 import { focusComposerWhenFree } from './composer-focus.js';
@@ -150,8 +151,8 @@ export function MessageMenu({
     selectedIds.length > 0 && confirmedSelectionIds().length !== selectedIds.length;
 
   const isFavorite = favoriteIds.has(message.id);
-  // Беседа владельца меню — один заход в кэш списка: нужен пункту «В задачу»
-  // (#252) и правилу #729 «в ленте канала ховер-кнопки «Ответить» нет» (её
+  // Беседа владельца меню — один заход в кэш списка: нужен пункту «Создать
+  // задачу» (#252) и правилу #729 «в ленте канала ховер-кнопки «Ответить» нет» (её
   // роль играет постоянная полоса «Обсудить»). Кэш может быть пуст
   // (хост-карточка до загрузки списка) — там канал ловит режим `replyMode`,
   // а тред канала обходит тип через `inThread` (#968).
@@ -215,9 +216,10 @@ export function MessageMenu({
             focusComposerWhenFree(scope);
           },
           forward: () => useForwardDialog.getState().open(conversationId, [message.id]),
-          // #432: «В задачу» — быстрый вход единого окна создания; карточка
-          // после успеха не открывается (вердикт владельца 26.10).
-          toTask: () => toTask(message),
+          // #863: «Создать задачу» — всегда единое окно создания с
+          // заполнением (не мгновенное создание); карточка после успеха не
+          // открывается (вердикт владельца 26.10).
+          toTask: () => void toTask(message),
           markResult: (taskId) => markResult.mutate({ taskId, message }),
           pin: () => {
             if (message.pinned) {
@@ -229,7 +231,16 @@ export function MessageMenu({
             focusComposerWhenFree(scope);
           },
           copyLink: () => {
-            toast(ui.chat.actionSoon);
+            // Ссылка на сообщение (#863): открывает беседу/тред и
+            // подсвечивает сообщение — тот же deep-link, что в описании задачи.
+            const url = `${window.location.origin}${chatMessageUrl(conversationId, message.id, {
+              type: ownerConversation?.type,
+              threadRootId: message.threadRootId,
+            })}`;
+            navigator.clipboard
+              .writeText(url)
+              .then(() => toast.success(ui.common.linkCopied))
+              .catch(() => toast.error(ui.common.copyError));
             focusComposerWhenFree(scope);
           },
           favorite: () => {

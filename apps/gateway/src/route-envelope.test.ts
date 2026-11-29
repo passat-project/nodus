@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сценарии маршрутизации одним набором (#1097): общие фикстуры envelope/fakeIo и сверка «событие → комната» рядом */
 import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';
@@ -64,6 +65,21 @@ describe('routeEnvelope', () => {
       envelope('dictionary.item_deleted', { dictionaryId: USER_B, itemId: USER_A }),
     );
     expect(calls.map((c) => c.room)).toEqual(['presence', 'presence']);
+  });
+
+  it('отсутствия (#1097): всем аутентифицированным (presence), без адресатов', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    for (const type of ['absence.created', 'absence.updated', 'absence.deleted']) {
+      await routeEnvelope(io, store, envelope(type, { absenceId: USER_B, userId: USER_A }));
+    }
+    expect(calls.map((c) => [c.room, c.type])).toEqual([
+      ['presence', 'absence.created'],
+      ['presence', 'absence.updated'],
+      ['presence', 'absence.deleted'],
+    ]);
+    // Гидратация участников не нужна: событие не про беседу.
+    expect(store.memberIds).not.toHaveBeenCalled();
   });
 
   it('каталог видов папок (#556): всем аутентифицированным (presence)', async () => {

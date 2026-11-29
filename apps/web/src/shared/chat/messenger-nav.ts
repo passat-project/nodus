@@ -93,6 +93,21 @@ export function chatConversationUrl(
   return `/chat/${conversationId}${query ? `?${query}` : ''}`;
 }
 
+/**
+ * Адрес сообщения в чате (#863): беседа + вкладка по типу + тред и `?message=`
+ * — страница чата по нему прыгает к сообщению и подсвечивает его. Ссылка
+ * кладётся в описание задачи «Создать задачу» из сообщения, чтобы связка
+ * жила и после закрытия окна.
+ */
+export function chatMessageUrl(
+  conversationId: string,
+  messageId: string,
+  options: { type?: string | null; threadRootId?: string | null } = {},
+): string {
+  const base = chatConversationUrl(conversationId, options);
+  return `${base}${base.includes('?') ? '&' : '?'}message=${messageId}`;
+}
+
 /** Search-параметры вкладки для навигации к беседе по её типу (#1062):
  *  задача/письмо → `{ tab: 'tasks' }`, остальные → `{}` (канонические «Чаты»). */
 export function messengerTabSearch(type: string | null | undefined): { tab?: 'tasks' } {

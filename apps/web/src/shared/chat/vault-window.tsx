@@ -25,7 +25,7 @@ import { useConversationVault, vaultItems } from './vault-api.js';
 import { ImageLightbox } from './image-lightbox.js';
 import { useViewerHost } from '../files/viewer-host.js';
 import { useViewerStore, type ViewerTarget } from '../files/viewer-store.js';
-import { useJumpStore } from './jump-store.js';
+import { useVaultJump, withThreadMark } from './use-vault-jump.js';
 
 /**
  * Окно категории витрины (ревизия #211 05.10, реф Telegram/Битрикс24): клик
@@ -117,7 +117,6 @@ export function VaultWindow({
               </span>
             </div>
             <VaultWindowBody
-              conversationId={conversationId}
               type={opened}
               items={cardItems ?? vaultItems(query)}
               isLoading={cardMode ? false : query.isLoading}
@@ -142,7 +141,6 @@ export function VaultWindow({
  * догрузки у дна.
  */
 function VaultWindowBody({
-  conversationId,
   type,
   items,
   isLoading,
@@ -150,7 +148,6 @@ function VaultWindowBody({
   sentinelRef,
   onOpenFile,
 }: {
-  conversationId: string;
   type: VaultItemType;
   items: VaultItem[];
   isLoading: boolean;
@@ -158,6 +155,7 @@ function VaultWindowBody({
   sentinelRef: RefObject<HTMLDivElement | null>;
   onOpenFile: (target: ViewerTarget) => void;
 }) {
+  const jump = useVaultJump();
   const [lightbox, setLightbox] = useState<number | null>(null);
   const groups = useMemo(() => groupByDay(items), [items]);
   const imageItems = useMemo(
@@ -187,14 +185,13 @@ function VaultWindowBody({
                       <MediaTile
                         key={item.attachment.id}
                         name={item.attachment.name}
-                        meta={`${item.author.displayName} · ${formatDay(item.createdAt)}`}
+                        meta={withThreadMark(
+                          `${item.author.displayName} · ${formatDay(item.createdAt)}`,
+                          item.threadRootId,
+                        )}
                         src={item.attachment.thumbnailUrl ?? undefined}
                         onOpen={() => setLightbox(images.indexOf(item.attachment))}
-                        onJump={() =>
-                          useJumpStore
-                            .getState()
-                            .request(conversationId, item.messageId, item.threadRootId)
-                        }
+                        onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
                       />
                     ) : item.type === 'video' ? (
                       // Видео в витрине — плиткой с постером (#250): play и
@@ -202,16 +199,15 @@ function VaultWindowBody({
                       <MediaTile
                         key={item.attachment.id}
                         name={item.attachment.name}
-                        meta={`${item.author.displayName} · ${formatDay(item.createdAt)}`}
+                        meta={withThreadMark(
+                          `${item.author.displayName} · ${formatDay(item.createdAt)}`,
+                          item.threadRootId,
+                        )}
                         src={item.attachment.thumbnailUrl ?? undefined}
                         isVideo
                         durationMs={item.attachment.durationMs ?? null}
                         onOpen={() => onOpenFile(toViewerTarget(item.attachment))}
-                        onJump={() =>
-                          useJumpStore
-                            .getState()
-                            .request(conversationId, item.messageId, item.threadRootId)
-                        }
+                        onJump={() => jump(item.conversationId, item.messageId, item.threadRootId)}
                       />
                     ) : null,
                   )}
@@ -225,7 +221,7 @@ function VaultWindowBody({
                       preview={item.preview}
                       author={item.author.displayName}
                       createdAt={item.createdAt}
-                      conversationId={conversationId}
+                      conversationId={item.conversationId}
                       messageId={item.messageId}
                       threadRootId={item.threadRootId}
                     />
@@ -240,9 +236,9 @@ function VaultWindowBody({
                           key={item.attachment.id}
                           icon={vaultRowIcon(item)}
                           title={item.attachment.name}
-                          meta={vaultRowMeta(item)}
+                          meta={withThreadMark(vaultRowMeta(item), item.threadRootId)}
                           downloadUrl={item.attachment.url ?? undefined}
-                          conversationId={conversationId}
+                          conversationId={item.conversationId}
                           messageId={item.messageId}
                           threadRootId={item.threadRootId}
                           onOpen={() => onOpenFile(toViewerTarget(item.attachment))}

@@ -6,7 +6,8 @@ import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/pop
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useCanManageStickerPacks, useRemoveSticker } from './sticker-api.js';
-import { StickerGlyph } from './sticker-message.js';
+import { LazyStickerGlyph } from './sticker-lazy-glyph.js';
+import type { StickerPreviewBind } from './sticker-preview.js';
 
 /** Секция и ячейки пака вынесены из sticker-picker (#409, I5): пикер держит
  *  скролл/вкладки, ячейки — свою popover-логику удаления. */
@@ -27,10 +28,13 @@ export function PackCells({
   pack,
   disabled,
   onPick,
+  preview,
 }: {
   pack: StickerPack;
   disabled: boolean;
   onPick: (pack: StickerPack, stickerId: string) => void;
+  /** Предпросмотр при зажатии (#1095); нет — только клик. */
+  preview?: StickerPreviewBind;
 }) {
   const canManage = useCanManageStickerPacks();
   const manageable = pack.owned || (pack.scope === 'corporate' && canManage);
@@ -56,6 +60,7 @@ export function PackCells({
                     ? `${sticker.emojis.join(' ')} · ${ui.chat.stickerRemoveHint}`
                     : sticker.emojis.join(' ')
                 }
+                {...preview?.({ url: sticker.url, mime: sticker.mime, emojis: sticker.emojis })}
                 onClick={() => onPick(pack, sticker.id)}
                 onContextMenu={
                   manageable
@@ -67,7 +72,7 @@ export function PackCells({
                 }
                 className="flex cursor-pointer items-center justify-center rounded-lg p-1 transition-colors hover:bg-accent"
               >
-                <StickerGlyph
+                <LazyStickerGlyph
                   url={sticker.url}
                   mime={sticker.mime}
                   alt={sticker.emojis.join(' ')}

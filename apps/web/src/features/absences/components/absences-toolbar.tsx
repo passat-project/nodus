@@ -1,0 +1,136 @@
+import { CalendarDays, History, Plus } from 'lucide-react';
+import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Switch } from '@nodus/ui/components/switch';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
+
+import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
+import { ListToolbar } from '../../../shared/views/list-toolbar.js';
+import type { ListToolbarState } from '../../../shared/views/use-list-toolbar.js';
+import type { DepartmentOption } from '../../../shared/api/departments-list.js';
+import { AbsencesDepartmentMenu } from './absences-department-menu.js';
+import { ABSENCE_FILTER_PRESETS } from '../lib/absence-filter-fields.js';
+import type { AbsenceSubject } from '../lib/timeline-rows.js';
+import type { TimelineScale } from '../lib/timeline-scale.js';
+
+const SCALE_OPTIONS: readonly { value: TimelineScale; label: string }[] = [
+  { value: 'day', label: ui.absences.scaleDay },
+  { value: 'week', label: ui.absences.scaleWeek },
+  { value: 'month', label: ui.absences.scaleMonth },
+  { value: 'year', label: ui.absences.scaleYear },
+];
+
+/**
+ * Шапка вкладки «Отсутствия» (#1097) — одна строка по стандарту журналов:
+ * заголовок со счётчиком «кого сейчас нет», «Создать», поиск с панелью
+ * фильтра (подразделение, причина, наличие отсутствий), справа — «Сегодня»,
+ * масштаб периода и режим «График отпусков» (год, только трудовые отпуска,
+ * счётчик дней у сотрудника).
+ */
+export function AbsencesToolbar({
+  toolbar,
+  filterDefs,
+  departments,
+  departmentId,
+  onDepartment,
+  scale,
+  vacationPlan,
+  onCreate,
+  onToday,
+  historyOpen,
+  onToggleHistory,
+  onScale,
+  onVacationPlan,
+}: {
+  toolbar: ListToolbarState;
+  filterDefs: FilterFieldDef<AbsenceSubject>[];
+  departments: readonly DepartmentOption[];
+  /** Выбранный отдел (фильтр `department`); `null` — вся компания. */
+  departmentId: string | null;
+  onDepartment: (departmentId: string | null) => void;
+  scale: TimelineScale;
+  vacationPlan: boolean;
+  onCreate: () => void;
+  onToday: () => void;
+  historyOpen: boolean;
+  onToggleHistory: () => void;
+  onScale: (scale: TimelineScale) => void;
+  onVacationPlan: (on: boolean) => void;
+}) {
+  return (
+    <div className="@container flex h-14 shrink-0 items-center gap-3 pr-4 pl-6">
+      <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+        {ui.absences.title}
+      </h1>
+      <ListToolbar
+        className="min-w-0 flex-1 px-0"
+        toolbar={toolbar}
+        defs={filterDefs}
+        builtinPresets={ABSENCE_FILTER_PRESETS}
+        left={
+          // Закон кнопки создания: первой в строке, подпись всегда «Создать».
+          <div className="flex shrink-0 items-center gap-2">
+            <Button onClick={onCreate}>
+              <Plus data-icon="inline-start" />
+              {ui.common.create}
+            </Button>
+            <AbsencesDepartmentMenu
+              departments={departments}
+              value={departmentId}
+              onChange={onDepartment}
+            />
+          </div>
+        }
+        right={
+          <>
+            {/* Узкая шапка: подпись уступает место масштабу и режиму плана. */}
+            <Button
+              variant={historyOpen ? 'secondary' : 'ghost'}
+              onClick={onToggleHistory}
+              aria-label={ui.absences.historyOpen}
+              aria-pressed={historyOpen}
+              title={ui.absences.historyOpen}
+            >
+              <History className="size-3.5" />
+            </Button>
+            <Button variant="ghost" onClick={onToday} aria-label={ui.absences.today}>
+              <CalendarDays className="size-3.5 @min-[62rem]:hidden" />
+              <span className="hidden @min-[62rem]:inline">{ui.absences.today}</span>
+            </Button>
+            {/* Масштаб — выпадающий список (день/неделя/месяц/квартал/год):
+                пять сегментов не влезали в шапку и прятались в узком окне. */}
+            <Select value={scale} onValueChange={(next) => onScale(next as TimelineScale)}>
+              <SelectTrigger className="ml-1 h-8 w-28 shrink-0" aria-label={ui.absences.scaleLabel}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                {SCALE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <label
+              title={ui.absences.vacationPlanHint}
+              className="ml-1 flex shrink-0 cursor-pointer items-center gap-2 text-xs text-secondary-foreground"
+            >
+              <Switch
+                checked={vacationPlan}
+                onCheckedChange={onVacationPlan}
+                aria-label={ui.absences.vacationPlan}
+              />
+              <span className="hidden @min-[58rem]:inline">{ui.absences.vacationPlan}</span>
+            </label>
+          </>
+        }
+      />
+    </div>
+  );
+}

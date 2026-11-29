@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useFieldLock } from '../../../shared/forms/field-lock-ui.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
+import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PeoplePicker } from '../../../shared/ui/people-picker.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import {
@@ -145,6 +146,8 @@ function PersonChip({ person, onRemove }: { person: UserRef; onRemove?: () => vo
     <span className="group/chip inline-flex h-6 max-w-full items-center gap-2 rounded-md text-sm">
       <PersonAvatar name={person.displayName} avatarUrl={person.avatarUrl} className="size-6" />
       <span className="truncate">{withoutPatronymic(person.displayName)}</span>
+      {/* Исполнителя или участника сегодня нет — значок причины (#1097). */}
+      <AbsenceBadge userId={person.id} />
       {onRemove ? (
         <button
           type="button"

@@ -1,3 +1,4 @@
+import { absencesStrings } from './ru-absences.js';
 import { accessStrings } from './ru-access.js';
 import { desktopStrings } from './ru-desktop.js';
 import { assistantStrings } from './ru-assistant.js';
@@ -247,6 +248,7 @@ export const ui = {
   /** Виды папок как настраиваемые типы (#556) — панель и группа. */
   nodeKinds: nodeKindsStrings,
   automation: automationStrings,
+  absences: absencesStrings,
   access: accessStrings,
   customFields: customFieldsStrings,
   /** Настройки портала (#558, эпик #869): файловые серверы и будущие разделы. */

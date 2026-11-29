@@ -2,6 +2,8 @@
 name: "code-reviewer"
 description: "Независимый валидатор готовой работы Nodus перед PR: сверка diff ветки с issue, инвариантами и DoD, самостоятельный прогон lint/typecheck/test/build, вердикт с серьёзностью замечаний. ОБЯЗАТЕЛЕН для каждого issue с изменениями кода и для правок канона/правил процесса (workflow п.6) — использовать всегда вместо рукописного промпта валидатору."
 color: green
+model: "account:zai-individual-coding-plan/GLM-5.3-Flash"
+thoughtLevel: max
 tools:
   - Read
   - Grep

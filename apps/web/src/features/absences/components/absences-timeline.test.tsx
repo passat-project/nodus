@@ -1,0 +1,221 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { ui, type Absence, type UserListItem } from '@nodus/contracts';
+
+import { buildTimeline } from '../lib/timeline-scale.js';
+import type { TimelineGroup } from '../lib/timeline-rows.js';
+import { AbsencesTimeline } from './absences-timeline.js';
+
+const TODAY = '2026-12-10';
+
+const absence = (patch: Partial<Absence> = {}): Absence =>
+  ({
+    id: 'a1',
+    userId: 'u1',
+    type: 'vacation',
+    status: 'confirmed',
+    startDate: '2026-12-07',
+    endDate: '2026-12-11',
+    startTime: null,
+    endTime: null,
+    comment: null,
+    substitute: null,
+    createdBy: null,
+    canEdit: true,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+    ...patch,
+  }) as Absence;
+
+const user = (patch: Partial<UserListItem> = {}): UserListItem =>
+  ({
+    id: 'u1',
+    displayName: 'Воронич Алина Петровна',
+    avatarUrl: null,
+    status: 'active',
+    position: null,
+    departmentId: null,
+    ...patch,
+  }) as UserListItem;
+
+const groups: TimelineGroup[] = [
+  {
+    id: 'd1',
+    name: 'BIM-технологии',
+    rows: [
+      {
+        user: user(),
+        laneCount: 1,
+        bars: [
+          {
+            absence: absence(),
+            bar: {
+              startIndex: 6,
+              endIndex: 10,
+              clippedStart: false,
+              clippedEnd: false,
+              openEnded: false,
+            },
+            lane: 0,
+          },
+        ],
+      },
+    ],
+  },
+];
+
+const handlers = {
+  onOpenAbsence: vi.fn(),
+  onOpenEmployee: vi.fn(),
+  onBarDragStart: vi.fn(),
+  onBarNudge: vi.fn(),
+  onCreateStart: vi.fn(),
+};
+
+function renderTimeline(patch: Record<string, unknown> = {}) {
+  return render(
+    <AbsencesTimeline
+      groups={groups}
+      timeline={buildTimeline('month', TODAY)}
+      today={TODAY}
+      periodLabel="Декабрь 2026"
+      anchor={TODAY}
+      onPickDate={vi.fn()}
+      onShiftPeriod={vi.fn()}
+      canAddFor={() => true}
+      vacationByUser={null}
+      gesture={null}
+      preview={null}
+      handlers={handlers}
+      isLoading={false}
+      isError={false}
+      onRetry={vi.fn()}
+      {...patch}
+    />,
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('график отсутствий (#1097)', () => {
+  it('рисует группу, строку, полосу с причиной и легенду', () => {
+    renderTimeline();
+    expect(screen.getByText('BIM-технологии')).toBeTruthy();
+    expect(screen.getByText('Воронич Алина')).toBeTruthy();
+    const bar = document.querySelector('[data-absence-bar]');
+    expect(bar?.getAttribute('title')).toContain('Трудовой отпуск');
+    expect(screen.getByText('Отпуск')).toBeTruthy();
+  });
+
+  it('полоса по ожидающему периоду стоит на новом месте до решения', () => {
+    renderTimeline({
+      preview: { absenceId: 'a1', startDate: '2026-12-09', endDate: '2026-12-14' },
+    });
+    const bar = document.querySelector('[data-absence-bar]') as HTMLElement;
+    expect(bar.getAttribute('title')).toContain('9–14 декабря');
+  });
+
+  it('клик по полосе открывает запись, по сотруднику — карточку', () => {
+    renderTimeline();
+    fireEvent.click(document.querySelector('[data-absence-bar]') as HTMLElement);
+    expect(handlers.onOpenAbsence).toHaveBeenCalledWith('a1');
+    fireEvent.click(screen.getByText('Воронич Алина'));
+    expect(handlers.onOpenEmployee).toHaveBeenCalled();
+  });
+
+  it('стрелки на полосе сдвигают край на день', () => {
+    renderTimeline();
+    const bar = document.querySelector('[data-absence-bar]') as HTMLElement;
+    fireEvent.keyDown(bar, { key: 'ArrowRight' });
+    fireEvent.keyDown(bar, { key: 'ArrowLeft' });
+    fireEvent.keyDown(bar, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(bar, { key: 'ArrowLeft', shiftKey: true });
+    expect(handlers.onBarNudge).toHaveBeenCalled();
+  });
+
+  it('листалка периода: назад/вперёд и календарь даты', () => {
+    renderTimeline();
+    fireEvent.click(screen.getByRole('button', { name: 'Предыдущий период' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Следующий период' }));
+    expect(screen.getByRole('button', { name: /Перейти к дате/ })).toBeTruthy();
+  });
+
+  it('загрузка — скелетон без строк, ошибка — текст и повтор', () => {
+    renderTimeline({ groups: [], isLoading: true });
+    expect(document.querySelector('[data-absence-row]')).toBeNull();
+    cleanup();
+    const retry = vi.fn();
+    renderTimeline({ groups: [], isError: true, onRetry: retry });
+    expect(screen.getByText('Не удалось загрузить график отсутствий')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(retry).toHaveBeenCalled();
+  });
+
+  it('пусто: сотрудников нет', () => {
+    renderTimeline({ groups: [] });
+    expect(screen.getByText('Сотрудники не найдены')).toBeTruthy();
+  });
+
+  it('открытый период, дорожки пересечений и счётчик отпуска', () => {
+    const sick = absence({ id: 'a2', type: 'sick', endDate: null, startDate: '2026-12-09' });
+    renderTimeline({
+      vacationByUser: new Map([['u1', { planned: 14, used: 7 }]]),
+      groups: [
+        {
+          id: 'd1',
+          name: 'BIM-технологии',
+          rows: [
+            {
+              user: user(),
+              laneCount: 2,
+              bars: [
+                {
+                  absence: absence(),
+                  bar: {
+                    startIndex: 6,
+                    endIndex: 10,
+                    clippedStart: false,
+                    clippedEnd: false,
+                    openEnded: false,
+                  },
+                  lane: 0,
+                },
+                {
+                  absence: sick,
+                  bar: {
+                    startIndex: 8,
+                    endIndex: 14,
+                    clippedStart: false,
+                    clippedEnd: false,
+                    openEnded: true,
+                  },
+                  lane: 1,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const bars = document.querySelectorAll('[data-absence-bar]');
+    expect(bars).toHaveLength(2);
+    expect(document.body.textContent).toContain('7/14');
+  });
+
+  it('протяжка: фантомная ячейка с датами', () => {
+    renderTimeline({
+      gesture: { kind: 'create', userId: 'u1', fromIndex: 6, toIndex: 9 },
+    });
+    const ghost = document.querySelector('[data-absence-selection]');
+    expect(ghost?.textContent).toMatch(/7–10 декабря/);
+  });
+
+  it('год: шапка только с месяцами, полоса месяца', () => {
+    renderTimeline({ timeline: buildTimeline('year', TODAY) });
+    expect(screen.getByText('янв')).toBeTruthy();
+  });
+});

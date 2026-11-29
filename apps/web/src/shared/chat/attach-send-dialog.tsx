@@ -25,6 +25,7 @@ import { FileDropOverlay, useFileDrop } from './feed-dropzone.js';
 import { isImeComposing, isNewlineShortcut, isSendShortcut } from './send-keys.js';
 import { useAttachSend } from './use-attach-send.js';
 import { useCaptionMentions } from './use-caption-mentions.js';
+import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
 
 /**
  * Окно отправки вложений (#144, референсы Telegram/Bitrix, вердикт владельца
@@ -348,6 +349,8 @@ export function AttachSendDialogHost() {
             // Клик по чипу — поповер правки label (#228, как композер).
             onClick={(event) => captionMentions.handleCaptionClick(event.currentTarget)}
             onKeyDown={handleCaptionKeyDown}
+            // Оболочка: без браузерного меню WebView2 (#1081).
+            onContextMenu={suppressShellContextMenu}
             placeholder={ui.chat.attachCaption}
             rows={2}
             /* Канон чатов: спокойная рамка поля ЕСТЬ, но фокус НЕ подсвечивает
