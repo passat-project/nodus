@@ -17,6 +17,7 @@ import {
   isLockedLetterType,
   letterCatalogLocked,
 } from './automation-type-handlers.js';
+import { taskTemplateHandlers } from './task-template-handlers.js';
 import { placeOfTask, segmentReaderOfTask } from '../../../../shared/mocks/data/numbering-store.js';
 import { planOnCreate } from '../../../../shared/mocks/data/numbering-create.js';
 import { numberingFailureResponse } from '../../../../shared/custom-fields/mocks/numbering-responses.js';
@@ -46,6 +47,8 @@ function findTask(id: unknown) {
 
 export const automationHandlers = [
   ...automationTypeHandlers,
+  // Раздел «Шаблоны» типа задачи (#436): до параметрического `workflows/:id`.
+  ...taskTemplateHandlers,
 
   http.get('/api/v1/workflows/stage-names', ({ request }) => {
     const exclude = new URL(request.url).searchParams.get('excludeWorkflowId');

@@ -29,6 +29,7 @@ const lookups: StepPhraseLookups = {
   buttonName: (_typeId, transitionId) => (transitionId === BUTTON ? 'Завершить' : null),
   stageName: (id) => (id === STAGE ? 'Готово' : null),
   userName: (id) => (id === USER ? 'Иван' : null),
+  templateName: () => null,
 };
 
 const self = { subject: { kind: 'self' } as const, where: [] };

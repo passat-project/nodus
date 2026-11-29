@@ -7,6 +7,7 @@ import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/q
 import { workflowDetailOptions } from '../../../../../shared/workflow/workflow-api.js';
 import { useProcessTypes } from '../../../api/automation-api.js';
 import type { StepPhraseLookups } from '../../../model/step-phrases.js';
+import { useAllTaskTemplates } from './use-all-task-templates.js';
 
 /** Типы, кнопки которых нажимают шаги (вложенные — тоже). */
 function buttonTypeIds(steps: readonly WorkflowStep[]): string[] {
@@ -33,6 +34,7 @@ export function useStepLookups(
   const types = useProcessTypes().data ?? [];
   const definitions = useCustomFieldDefinitions().data ?? [];
   const users = useActiveUsersList().data?.items ?? [];
+  const templates = useAllTaskTemplates(types);
   const typeIds = buttonTypeIds(steps);
   const workflowIds = typeIds
     .map((id) => types.find((type) => type.id === id)?.workflowId)
@@ -54,5 +56,6 @@ export function useStepLookups(
     buttonName: (_typeId, transitionId) => buttons.get(transitionId) ?? null,
     stageName: (id) => document.stages.find((stage) => stage.id === id)?.name ?? null,
     userName: (id) => users.find((user) => user.id === id)?.displayName ?? null,
+    templateName: (id) => templates.find((template) => template.id === id)?.name ?? null,
   };
 }

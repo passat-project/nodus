@@ -200,6 +200,8 @@ function makeService(
     { findByIds: vi.fn(async () => []) } as never,
     pressRounds as never,
     { nodeKinds: vi.fn(async () => []) } as never,
+    // Шаблоны задач (#436): в этих сценариях шагов «Создать задачи» нет.
+    { findById: vi.fn(async () => null) } as never,
   );
   return { service, calls, pressRounds };
 }

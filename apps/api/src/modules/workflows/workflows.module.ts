@@ -10,6 +10,8 @@ import { WorkflowPublishedHandler } from './events/workflow-published.handler.js
 import { ProcessTypeCreationCleanupHandler } from './events/process-type-creation-cleanup.handler.js';
 import { ProjectTypeCopiedScopeHandler } from './events/project-type-copied-scope.handler.js';
 import { ProjectTypeCreatedScopeHandler } from './events/project-type-created-scope.handler.js';
+import { TaskTemplatesController } from './templates/task-templates.controller.js';
+import { TaskTemplatesService } from './templates/task-templates.service.js';
 import { ProcessTypesController } from './types/process-types.controller.js';
 import { ProcessTypesService } from './types/process-types.service.js';
 import { WorkflowEditorController } from './workflow/editor/workflow-editor.controller.js';
@@ -34,7 +36,13 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
   // Реестр атрибутов (#431): публикация проверяет ключи `cf.<id>` окна и
   // гейтов по определениям области маршрута.
   imports: [WorkflowsPortsModule, CustomFieldsPortsModule, TasksPortsModule, ProjectsPortsModule],
-  controllers: [ProcessTypesController, WorkflowEditorController, WorkflowStageNamesController],
+  controllers: [
+    ProcessTypesController,
+    // Шаблоны задач у типа (#436): раздел «Шаблоны» настройки типа.
+    TaskTemplatesController,
+    WorkflowEditorController,
+    WorkflowStageNamesController,
+  ],
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
@@ -43,6 +51,7 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     WorkflowPublishRepository,
     CatalogBootstrap,
     ProcessTypesService,
+    TaskTemplatesService,
     WorkflowEditorService,
     WorkflowStageNamesService,
     WorkflowSyncJob,

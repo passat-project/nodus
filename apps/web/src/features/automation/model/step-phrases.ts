@@ -22,6 +22,7 @@ export interface StepPhraseLookups {
   buttonName(typeId: string, transitionId: string): string | null;
   stageName(id: string): string | null;
   userName(id: string): string | null;
+  templateName(id: string): string | null;
 }
 
 const p = () => ui.automation.steps.phrase;
@@ -142,6 +143,16 @@ function bodyPhrase(step: WorkflowStep, l: StepPhraseLookups): string {
         : `${p().notify}: ${step.recipients.map((people) => peoplePhrase(people, l)).join(', ')}${SEP}${textPreview(step.text)}`;
     case 'post_message':
       return `${p().postMessage} ${s.channels[step.to].toLowerCase()}${SEP}${textPreview(step.text)}`;
+    case 'create_tasks': {
+      const t = ui.automation.templates;
+      const parts = [
+        `${t.phrase.create} ${quoted(step.templateId ? l.templateName(step.templateId) : null, t.phrase.deletedTemplate)}`,
+        t.step.places[step.place.kind].toLowerCase(),
+      ];
+      if (step.mode.kind === 'per_value') parts.push(t.phrase.perValue);
+      if (step.untilClosed) parts.push(t.phrase.guard);
+      return parts.join(SEP);
+    }
   }
 }
 

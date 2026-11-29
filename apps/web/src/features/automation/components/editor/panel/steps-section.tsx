@@ -33,6 +33,7 @@ const CATALOG_ORDER: readonly CatalogStepKind[] = [
   'for_each',
   'notify',
   'post_message',
+  'create_tasks',
 ];
 
 /**

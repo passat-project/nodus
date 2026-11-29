@@ -360,6 +360,12 @@ export const workflowProblemCodeSchema = z.enum([
   /** Люди шага из роли, которой у записи категории нет: у письма нет
    *  постановщика/соисполнителей/наблюдателей и руководителя автора. */
   'step_people_not_in_category',
+  /** Шаг «Создать задачи по шаблону» (#436): шаблон удалён или в архиве —
+   *  выбрать другой; место «папка из поля» — атрибут не «Папка»; источник
+   *  галочек — атрибут, из которого значений не набрать. */
+  'step_template_unknown',
+  'step_place_field_not_folder',
+  'step_pick_field_invalid',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;
 

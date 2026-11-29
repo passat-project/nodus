@@ -102,6 +102,9 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     WorkflowEntityRegistry,
     WorkflowRepository,
     ProcessTypesRepository,
+    // Шаблоны задач (#436): настройка типа, публикация (живой шаблон шага
+    // «Создать задачи по шаблону») и исполнитель шагов — свои сервисы модуля.
+    TaskTemplatesRepository,
   ],
 })
 export class WorkflowsPortsModule {}

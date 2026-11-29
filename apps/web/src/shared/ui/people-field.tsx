@@ -1,9 +1,9 @@
 import { ChevronDown } from 'lucide-react';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useActiveUsersList } from '../../../../../shared/api/users-list.js';
-import { PeoplePicker } from '../../../../../shared/ui/people-picker.js';
-import { PersonAvatar } from '../../../../../shared/ui/person-avatar.js';
+import { useActiveUsersList } from '../api/users-list.js';
+import { PeoplePicker } from './people-picker.js';
+import { PersonAvatar } from './person-avatar.js';
 
 /**
  * Поле «сотрудники» настроек маршрута (#1076): выбор КЛИКОМ ПО ПОЛЮ (канон

@@ -9,7 +9,7 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
-import { PeopleField } from './people-field.js';
+import { PeopleField } from '../../../../../shared/ui/people-field.js';
 
 const KINDS = ['record', 'field', 'project_role', 'manager_of', 'users'] as const;
 const NONE = '__none__';

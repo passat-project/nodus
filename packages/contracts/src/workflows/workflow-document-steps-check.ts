@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- проверки шагов каталога (#634, #436): один набор кодов и правил — разбивка спрятала бы общую грамматику редактора и сервера */
 import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
 import type { CustomFieldDefinition } from '../custom-fields/custom-field.schemas.js';
 import type { FormulaHostKind } from '../custom-fields/formula.js';
@@ -39,6 +40,9 @@ type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId'>;
 export interface WorkflowStepFacts {
   /** Живые кнопки-переходы опубликованных маршрутов: typeId → id кнопок. */
   transitionsByType?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Живые шаблоны задач (#436): id → тип и архив. Архивный шаблон из
+   *  справочника не выпадает (на него ссылаются кнопки) — его ловит проверка. */
+  templates?: ReadonlyMap<string, { typeId: string; archived: boolean }>;
 }
 
 /** Выборки, которые дают задачи: участники, связи и «для каждой записи»
@@ -64,6 +68,19 @@ const SUBJECTS_BY_STEP: Partial<Record<WorkflowStepKind, readonly ConditionSubje
 };
 
 const USER_FIELD_TYPES = new Set(['user', 'users']);
+
+/** Атрибуты, из которых шаг «Создать задачи по шаблону» берёт галочки
+ *  режима «по задаче на каждое отмеченное» (#436): сотрудники, списки и
+ *  ссылки на записи — сотрудник, подразделение или папка значения не дают. */
+const PICK_FIELD_TYPES = new Set([
+  'user',
+  'users',
+  'select',
+  'multiselect',
+  'task',
+  'letter',
+  'node',
+]);
 
 /** Виды шагов, которые письмо исполняет (словарь категории письма). */
 const LETTER_STEP_KINDS: readonly string[] = WORKFLOW_STEPS_BY_CATEGORY.letter;
@@ -235,6 +252,9 @@ function checkStep(
     case 'post_message':
       checkText(step.text, host, path, ctx);
       return;
+    case 'create_tasks':
+      checkCreateTasks(step, host, path, ctx);
+      return;
   }
 }
 
@@ -333,6 +353,55 @@ function checkText(text: StepText, host: FormulaHostKind, path: string, ctx: Ste
     return;
   }
   checkFormula(text.formula, host, path, ctx);
+}
+
+/**
+ * Шаг «Создать задачи по шаблону» (#436): шаблон выбран и жив, место
+ * исполнимо у хозяина записи (подзадача и связь — только у задачи), а поля
+ * «папка из поля» и «галочки из поля» — атрибуты записи нужного вида.
+ * Настройка, которую исполнитель шага отверг бы на нажатии, — ошибка
+ * публикации (unified-model §7).
+ */
+function checkCreateTasks(
+  step: Extract<CatalogStep, { kind: 'create_tasks' }>,
+  host: FormulaHostKind,
+  path: string,
+  ctx: StepCheckContext,
+): void {
+  // Пустой шаблон — шаг не настроен (как невыбранная кнопка цели перевода).
+  if (!step.templateId) push(ctx, 'step_empty', path);
+  const templates = ctx.opts.stepTemplateFacts;
+  if (step.templateId && templates) {
+    const template = templates.get(step.templateId);
+    if (!template || template.archived) push(ctx, 'step_template_unknown', path);
+  }
+  // Подзадача и «рядом, со связью» — места задачи: у письма нет ни
+  // родителя-задачи, ни связей задач.
+  if ((step.place.kind === 'subtask' || step.place.kind === 'related') && host !== 'task') {
+    push(ctx, 'step_target_unsupported', path);
+  }
+  // Без определений атрибутов области проверять ссылки нечем (старые
+  // вызовы и редактор до загрузки справочника) — как у людей шага.
+  if (!ctx.opts.definitions) return;
+  if (step.place.kind === 'ref_field') {
+    const definition = definitionOf(step.place.field, ctx);
+    if (definition?.type !== 'node') push(ctx, 'step_place_field_not_folder', path);
+  }
+  if (step.mode.kind === 'per_value' && step.mode.source.kind === 'field') {
+    const definition = definitionOf(step.mode.source.field, ctx);
+    if (!definition || !PICK_FIELD_TYPES.has(definition.type)) {
+      push(ctx, 'step_pick_field_invalid', path);
+    }
+  }
+}
+
+/** Определение атрибута по ключу `cf.<uuid>` (вне области — undefined). */
+function definitionOf(
+  field: string,
+  ctx: StepCheckContext,
+): Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'> | undefined {
+  const id = customFieldIdOfKey(field);
+  return id !== null ? ctx.definitionsById.get(id) : undefined;
 }
 
 function checkFormula(ast: unknown, host: FormulaHostKind, path: string, ctx: StepCheckContext) {

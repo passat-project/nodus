@@ -62,3 +62,26 @@ export const recordOriginSchema = z.object({
   valueKey: z.string().max(200).nullable(),
 });
 export type RecordOrigin = z.infer<typeof recordOriginSchema>;
+
+/** Отмечаемое значение окна дозаполнения (#436): «уже выдано» — незакрытая
+ *  задача, созданная этим шагом за это значение (имя — только если её
+ *  видит нажавший). */
+export const stepPickOptionSchema = z.object({
+  value: z.string().min(1).max(200),
+  label: z.string(),
+  issued: z.object({ taskId: z.uuid().nullable(), name: z.string().nullable() }).nullable(),
+});
+export type StepPickOption = z.infer<typeof stepPickOptionSchema>;
+
+/** Что спросить у нажавшего для шага «Создать задачи по шаблону» (#436):
+ *  сервер собирает по шагам кнопки, окно показывает блок «Следующая задача». */
+export const stepInputDescriptorSchema = z.object({
+  stepId: z.string().min(1).max(64),
+  templateName: z.string(),
+  picks: z.array(stepPickOptionSchema).nullable(),
+  assignee: z.boolean(),
+  folder: z.boolean(),
+  /** Проект исходной записи — дерево папок для выбора «папки из окна». */
+  projectId: z.uuid().nullable(),
+});
+export type StepInputDescriptor = z.infer<typeof stepInputDescriptorSchema>;

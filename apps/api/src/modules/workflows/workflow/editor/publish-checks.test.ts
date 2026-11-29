@@ -1,5 +1,6 @@
+/* eslint-disable nodus-internal/max-lines-warn -- серверные проверки публикации: ссылки документа, шаги и шаблоны — один набор ожиданий */
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, type WorkflowProblem } from '@nodus/contracts';
+import { ErrorCode, type TaskTemplate, type WorkflowProblem } from '@nodus/contracts';
 
 import type { LoadedWorkflow } from '../workflow.repository.js';
 import { checkDocumentForPublish, serverChecksOf } from './publish-checks.js';
@@ -157,6 +158,7 @@ const publishDeps = () => ({
     })),
   },
   nodeKinds: { nodeKinds: vi.fn(async () => []) },
+  templates: { findById: vi.fn(async (): Promise<TaskTemplate | null> => null) },
 });
 
 /** Документ с кнопкой-переходом и шагом «перевести по кнопке» типа TYPE
@@ -230,5 +232,118 @@ describe('checkDocumentForPublish — шаги (#634)', () => {
     });
     expect(deps.types.workflowIdOf).not.toHaveBeenCalled();
     expect(deps.workflows.load).not.toHaveBeenCalled();
+  });
+});
+
+/** Шаблоны задач (#436): шаг «Создать задачи по шаблону» публикуется только
+ *  с живым шаблоном — удалённый и архивный ловятся на публикации. */
+
+const TEMPLATE = '00000000-0000-4000-8000-0000000000d1';
+
+const template = (extra: Partial<TaskTemplate> = {}): TaskTemplate => ({
+  id: TEMPLATE,
+  typeId: TYPE,
+  name: 'Задание сметчику',
+  title: { kind: 'literal', value: 'Проверить смету' },
+  fields: [],
+  assignee: null,
+  deadline: null,
+  sortOrder: 0,
+  archivedAt: null,
+  ...extra,
+});
+
+/** Шаг «Создать задачи по шаблону» с местом и режимом по умолчанию. */
+const createTasksStep = (templateId: string) => ({
+  kind: 'create_tasks',
+  id: 'step-1',
+  condition: null,
+  templateId,
+  place: { kind: 'same_folder' },
+  mode: { kind: 'single' },
+  untilClosed: true,
+});
+
+/** Документ с шагом «Создать задачи по шаблону» (nested — внутри «для каждой
+ *  записи», чтобы вложенность тоже читала шаблон). */
+const createTasksDocument = (templateId: string, nested = false) =>
+  document({
+    transitions: [
+      {
+        id: 'new:00000000-0000-4000-8000-0000000000ca',
+        code: null,
+        name: 'Создать задания',
+        fromStageId: S1,
+        toStageId: S2,
+        display: 'primary',
+        intent: 'action',
+        sortOrder: 0,
+        rules: {
+          conditions: [{ kind: 'role_in', roles: ['assignee'] }],
+          validators: [],
+          steps: [
+            nested
+              ? {
+                  kind: 'for_each',
+                  target: { subject: { kind: 'subtasks' }, where: [] },
+                  steps: [createTasksStep(templateId)],
+                }
+              : createTasksStep(templateId),
+          ],
+        },
+        form: { enabled: false, sections: [] },
+      },
+    ],
+  });
+
+async function createTasksProblemsOf(
+  found: TaskTemplate | null,
+  nested = false,
+): Promise<WorkflowProblem[] | null> {
+  const deps = publishDeps();
+  deps.templates.findById.mockResolvedValue(found);
+  try {
+    await checkDocumentForPublish(deps as never, {
+      document: createTasksDocument(TEMPLATE, nested),
+      category: 'task',
+      tx: {} as never,
+    });
+    return null;
+  } catch (error) {
+    expect((error as { code: string }).code).toBe(ErrorCode.WORKFLOW_INVALID);
+    return (error as { details: { problems: WorkflowProblem[] } }).details.problems;
+  }
+}
+
+describe('checkDocumentForPublish — шаблоны задач (#436)', () => {
+  it('живой шаблон — шаг публикуется', async () => {
+    await expect(createTasksProblemsOf(template())).resolves.toBeNull();
+  });
+
+  it('удалённый шаблон — 422 step_template_unknown', async () => {
+    const problems = await createTasksProblemsOf(null);
+    expect(problems?.map((problem) => problem.code)).toContain('step_template_unknown');
+  });
+
+  it('архивный шаблон — 422 step_template_unknown', async () => {
+    const problems = await createTasksProblemsOf(
+      template({ archivedAt: '2026-11-01T00:00:00.000Z' }),
+    );
+    expect(problems?.map((problem) => problem.code)).toContain('step_template_unknown');
+  });
+
+  it('шаблон вложенного шага тоже проверяется', async () => {
+    const problems = await createTasksProblemsOf(null, true);
+    expect(problems?.map((problem) => problem.code)).toContain('step_template_unknown');
+  });
+
+  it('без шагов «Создать задачи» шаблоны не читаются', async () => {
+    const deps = publishDeps();
+    await checkDocumentForPublish(deps as never, {
+      document: stepDocument(null),
+      category: 'task',
+      tx: {} as never,
+    });
+    expect(deps.templates.findById).not.toHaveBeenCalled();
   });
 });

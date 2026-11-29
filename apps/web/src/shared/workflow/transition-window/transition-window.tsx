@@ -22,6 +22,7 @@ import { gateReasonsText } from '../../tasks/transition-error.js';
 import { buildExecuteBody } from './build-execute-body.js';
 import { ConditionsList } from './conditions-list.js';
 import { PressReturnSection } from './press-return-section.js';
+import { StepInputsBlock, stepInputsComplete, type StepInputsValue } from './step-inputs-block.js';
 import type { GateDetailsHost } from './gate-details.js';
 import { SubmissionBlock } from './submission-block.js';
 import { useWindowDraft, draftMessageIds } from './use-window-draft.js';
@@ -49,7 +50,7 @@ export interface TransitionWindowError {
  *  действия статус не меняется, стрелки в шапке нет. */
 export type WindowSource = Pick<
   WorkflowTransition,
-  'id' | 'name' | 'form' | 'formPrefill' | 'validators' | 'blockedBy' | 'canOverride'
+  'id' | 'name' | 'form' | 'formPrefill' | 'validators' | 'blockedBy' | 'canOverride' | 'stepInputs'
 > & { toStageName?: string };
 
 /**
@@ -107,6 +108,8 @@ export function TransitionWindow({
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
   const defaultReturn = effectiveContext?.pressReturn?.defaultUserIds;
+  const stepDescriptors = transition.stepInputs ?? [];
+  const [stepInputs, setStepInputs] = useState<StepInputsValue>({});
   const [pressReturnUserIds, setPressReturnUserIds] = useState<string[]>([
     ...(defaultReturn ?? []),
   ]);
@@ -158,7 +161,8 @@ export function TransitionWindow({
           spentMinutes: effectiveContext.spentMinutes,
         })
       : false) &&
-    (!effectiveContext?.pressReturn || pressReturnUserIds.length > 0);
+    (!effectiveContext?.pressReturn || pressReturnUserIds.length > 0) &&
+    stepInputsComplete(stepDescriptors, stepInputs);
   const allOk = lines.every((line) => line.ok);
   const canOverride =
     variant === 'transition' &&
@@ -192,10 +196,14 @@ export function TransitionWindow({
       }
     : null;
 
-  const bodyWithReturn = (body: ExecuteTransitionBody): ExecuteTransitionBody =>
-    pressReturnUserIds.length > 0
-      ? { ...body, form: { ...(body.form ?? {}), pressReturnUserIds } }
-      : body;
+  const bodyWithReturn = (body: ExecuteTransitionBody): ExecuteTransitionBody => {
+    const form = {
+      ...(body.form ?? {}),
+      ...(pressReturnUserIds.length > 0 ? { pressReturnUserIds } : {}),
+      ...(stepDescriptors.length > 0 ? { steps: stepInputs } : {}),
+    };
+    return Object.keys(form).length > 0 ? { ...body, form } : body;
+  };
 
   function submit() {
     if (!api || !canSubmit || submitting || mode === 'preview') return;
@@ -246,6 +254,14 @@ export function TransitionWindow({
               pressReturn={effectiveContext.pressReturn}
               selected={pressReturnUserIds}
               onChange={setPressReturnUserIds}
+            />
+          ) : null}
+          {variant === 'transition' && stepDescriptors.length > 0 ? (
+            <StepInputsBlock
+              descriptors={stepDescriptors}
+              value={stepInputs}
+              disabled={mode === 'preview' || Boolean(submitting)}
+              onChange={setStepInputs}
             />
           ) : null}
           {effectiveContext?.submission ? (

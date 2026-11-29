@@ -248,6 +248,8 @@ function depsOf(definitions: readonly CustomFieldDefinition[] = DEFINITIONS) {
       types: { list: vi.fn(async () => []), workflowIdOf: vi.fn(async () => null) } as never,
       workflows: { findStages: vi.fn(async () => []) } as never,
       nodeKinds: { nodeKinds: vi.fn(async () => []) } as never,
+      // Шаблоны задач (#436): тесты формул шагов «Создать задачи» не касаются.
+      templates: { findById: vi.fn(async () => null) } as never,
     },
   };
 }

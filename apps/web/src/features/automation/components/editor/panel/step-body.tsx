@@ -14,6 +14,7 @@ import { queryAsSelection, selectionAsQuery } from '../../../model/step-model.js
 import { PhraseRow } from './condition-phrase.js';
 import { ConditionQueryRows } from './condition-query-editor.js';
 import type { StepCardProps } from './step-card.js';
+import { CreateTasksRows } from './step-create-tasks.js';
 import { NestedSteps } from './step-nested.js';
 import { StepPeopleEditor } from './step-people-editor.js';
 import { StepTextEditor, StepTransitionTargetEditor } from './step-parts.js';
@@ -263,6 +264,16 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
             />
           </PhraseRow>
         </>
+      );
+    case 'create_tasks':
+      return (
+        <CreateTasksRows
+          step={step}
+          category={category === 'letter' ? 'letter' : 'task'}
+          types={types}
+          readOnly={readOnly}
+          onChange={onChange}
+        />
       );
     case 'for_each':
       return (
