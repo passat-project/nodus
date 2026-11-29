@@ -5,7 +5,7 @@ import {
   absenceFormFromRecord,
   absenceFormIssue,
   allowedAbsenceTypes,
-  defaultVacationAdjust,
+  effectiveVacationAdjust,
   initialAbsenceForm,
   sickVacationOverlap,
   toCreateBody,
@@ -117,12 +117,27 @@ describe('больничный поверх отпуска (ст. 171 ТК РБ)
   });
 
   it('по умолчанию — продлить; без даты окончания болезни — не трогать', () => {
-    expect(defaultVacationAdjust(sick())).toBe('extend');
-    expect(defaultVacationAdjust(sick({ openEnd: true }))).toBe('none');
-    expect(defaultVacationAdjust(sick({ vacationAdjust: 'cut' }))).toBe('cut');
-    expect(toCreateBody(sick(), true)).toMatchObject({ type: 'sick', vacationAdjust: 'extend' });
-    expect(toCreateBody(sick(), false)).not.toHaveProperty('vacationAdjust');
-    expect(toCreateBody(sick({ openEnd: true }), true)).toMatchObject({ endDate: null });
+    const overlap = sickVacationOverlap(sick(), [record()], null);
+    expect(effectiveVacationAdjust(sick(), overlap)).toBe('extend');
+    expect(effectiveVacationAdjust(sick({ openEnd: true }), overlap)).toBe('none');
+    expect(effectiveVacationAdjust(sick({ vacationAdjust: 'cut' }), overlap)).toBe('cut');
+    expect(effectiveVacationAdjust(sick(), null)).toBe('none');
+    expect(toCreateBody(sick(), overlap)).toMatchObject({ type: 'sick', vacationAdjust: 'extend' });
+    expect(toCreateBody(sick(), null)).not.toHaveProperty('vacationAdjust');
+    expect(toCreateBody(sick({ openEnd: true }), overlap)).toMatchObject({ endDate: null });
+  });
+
+  it('недоступный вариант заменяется выполнимым', () => {
+    const overlap = sickVacationOverlap(sick(), [record()], null);
+    // Продление выбрано, а дату окончания болезни убрали — продлевать не на что.
+    expect(
+      effectiveVacationAdjust(sick({ vacationAdjust: 'extend', openEnd: true }), overlap),
+    ).toBe('none');
+    // «Перенести остаток» выбрано, а болезнь сдвинули до начала отпуска.
+    const before = sick({ startDate: '2026-11-28', endDate: '2026-12-02', vacationAdjust: 'cut' });
+    expect(effectiveVacationAdjust(before, sickVacationOverlap(before, [record()], null))).toBe(
+      'extend',
+    );
   });
 });
 

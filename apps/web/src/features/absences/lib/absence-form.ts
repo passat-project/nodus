@@ -158,14 +158,30 @@ export function sickVacationOverlap(
   return null;
 }
 
-/** Выбор по умолчанию: продлить, когда известен конец болезни; иначе не трогать. */
-export function defaultVacationAdjust(form: AbsenceFormState): VacationAdjust {
-  return form.vacationAdjust ?? (form.openEnd ? 'none' : 'extend');
+/**
+ * Что будет сделано с отпуском под больничным: выбор пользователя, а без него
+ * — продлить (когда известен конец болезни) или не трогать. Недоступный
+ * вариант (продление без даты окончания, перенос ещё не начатого отпуска)
+ * заменяется вариантом по умолчанию — в запрос уходит только выполнимое.
+ */
+export function effectiveVacationAdjust(
+  form: AbsenceFormState,
+  overlap: SickVacationOverlap | null,
+): VacationAdjust {
+  if (!overlap) return 'none';
+  const fallback: VacationAdjust = form.openEnd ? 'none' : 'extend';
+  const chosen = form.vacationAdjust ?? fallback;
+  if (chosen === 'extend' && form.openEnd) return 'none';
+  if (chosen === 'cut' && !overlap.canCut) return fallback;
+  return chosen;
 }
 
-export function toCreateBody(form: AbsenceFormState, overlap: boolean): CreateAbsenceBody {
+export function toCreateBody(
+  form: AbsenceFormState,
+  overlap: SickVacationOverlap | null,
+): CreateAbsenceBody {
   const comment = form.comment.trim();
-  const adjust = overlap ? defaultVacationAdjust(form) : 'none';
+  const adjust = effectiveVacationAdjust(form, overlap);
   return {
     userId: form.userId ?? '',
     type: form.type,

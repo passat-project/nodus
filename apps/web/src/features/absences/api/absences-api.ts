@@ -44,6 +44,9 @@ export function useEmployeeAbsences(userId: string | null, from: string, to: str
     queryKey: absencesKeys.employee(userId ?? '', from, to),
     queryFn: () => api<AbsenceList>(`/absences?from=${from}&to=${to}&userId=${userId}`),
     enabled: userId !== null && from <= to,
+    // Смена дат в окне не роняет список в пустоту: чужие записи (другой
+    // сотрудник) потребитель отсеивает по `userId`.
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -122,6 +125,13 @@ export function useCreateAbsence() {
       };
     },
     onSuccess: (result) => {
+      // Запись легла за пределами открытого периода графика — полосы не видно,
+      // без сообщения непонятно, добавилась ли она.
+      const visible = queryClient
+        .getQueryCache()
+        .findAll({ queryKey: absencesKeys.windows(), type: 'active' })
+        .some((query) => touches(result, String(query.queryKey[2]), String(query.queryKey[3])));
+      if (!visible) toast.success(ui.absences.toastCreated);
       // Отпуск, сдвинутый вместе с больничным, — изменение не на виду: говорим о нём.
       if (result.adjusted.length > 0)
         toast.success(ui.absences.toastAdjusted(result.adjusted.length));
