@@ -147,9 +147,11 @@ export const updateAbsenceBodySchema = z
   .refine((body) => Object.keys(body).length > 0, { message: 'empty patch' });
 export type UpdateAbsenceBody = z.infer<typeof updateAbsenceBodySchema>;
 
-/** Ответ создания: запись и отпуска, сдвинутые вместе с ней (`vacationAdjust`). */
-export const createAbsenceResultSchema = z.object({
-  absence: absenceSchema,
+/**
+ * Ответ создания: сама запись (с `id` на верхнем уровне — по нему пишется
+ * аудит) и отпуска, сдвинутые вместе с ней (`vacationAdjust`).
+ */
+export const createAbsenceResultSchema = absenceSchema.extend({
   adjusted: z.array(absenceSchema),
 });
 export type CreateAbsenceResult = z.infer<typeof createAbsenceResultSchema>;
