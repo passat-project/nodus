@@ -738,8 +738,10 @@ MAX_RATIO 0.66, `shared/ui/use-chat-width.ts`; при открытой пане�
   обсуждение карточки задачи, `useTaskConversation`). «Создать задачу» —
   всегда единое окно создания (`useMessageToTask` → `openTaskCreate`, #863):
   название и описание из сообщения (шапка «Задача создана на основе
-  сообщения», цитата и ссылка `?message=`), задача уходит `POST /tasks` с
-  `sourceMessageId` после «Создать»; «Отметить как результат» (только в
+  сообщения», цитата и ссылка `?message=`), проект — из канала проекта или
+  из детали задачи (`fetchTaskDetail`, проект замаскирован правами), задача
+  уходит `POST /tasks` с `sourceMessageId` после «Создать»; «Отметить как
+  результат» (только в
   беседе задачи) — `POST /tasks/:id/results` с `messageIds`
   (`useMarkMessageAsResult`).
 - В фиче остаются: список бесед (`components/conversation-list.tsx`),
