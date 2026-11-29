@@ -25,7 +25,9 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
               month.key === today.slice(0, 7) && 'text-primary',
             )}
           >
-            <span className="truncate">{month.label}</span>
+            <span className="truncate">
+              {timeline.scale === 'year' ? month.shortLabel : month.label}
+            </span>
           </div>
         ))}
       </div>

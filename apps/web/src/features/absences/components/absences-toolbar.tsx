@@ -49,13 +49,15 @@ export function AbsencesToolbar({
     <div className="flex h-14 shrink-0 items-center gap-3 pr-4 pl-6">
       <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
         {ui.absences.title}
-        <span
-          title={ui.absences.absentNow(absentNow)}
-          className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums"
-        >
-          {absentNow}
-        </span>
       </h1>
+      {/* Счётчик «кого сейчас нет» — плашка при заголовке: число без подписи
+          читалось бы как часть названия раздела. */}
+      <span
+        title={ui.absences.absentNow(absentNow)}
+        className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-label-sm text-muted-foreground tabular-nums"
+      >
+        {absentNow}
+      </span>
       <ListToolbar
         className="min-w-0 flex-1 px-0"
         toolbar={toolbar}
@@ -79,7 +81,8 @@ export function AbsencesToolbar({
               onChange={onScale}
               ariaLabel={ui.absences.scaleLabel}
               activeClassName={SEGMENTED_ACTIVE_TONAL}
-              className="ml-1"
+              layout="grid"
+              className="ml-1 shrink-0"
             />
             <label
               title={ui.absences.vacationPlanHint}

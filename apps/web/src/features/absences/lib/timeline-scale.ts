@@ -14,7 +14,10 @@ export interface TimelineDay {
 
 export interface TimelineMonth {
   key: string;
+  /** Полное название: «Декабрь» — месяц и квартал. */
   label: string;
+  /** Короткое: «дек» — год, где на месяц приходится узкая колонка. */
+  shortLabel: string;
   startIndex: number;
   span: number;
 }
@@ -67,6 +70,13 @@ export function monthName(year: number, month: number): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+/** Короткое название месяца: «дек» (без точки). */
+export function monthShortName(year: number, month: number): string {
+  return new Date(Date.UTC(year, month - 1, 1))
+    .toLocaleDateString('ru-RU', { month: 'short', timeZone: 'UTC' })
+    .replace('.', '');
+}
+
 /** Подпись периода в шапке: «Декабрь 2026», «4 квартал 2026», «2026». */
 export function periodLabel(scale: TimelineScale, anchor: string): string {
   const { year, month } = parts(anchor);
@@ -97,6 +107,7 @@ export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
       months.push({
         key,
         label: monthName(parts(date).year, parts(date).month),
+        shortLabel: monthShortName(parts(date).year, parts(date).month),
         startIndex: index,
         span: 1,
       });

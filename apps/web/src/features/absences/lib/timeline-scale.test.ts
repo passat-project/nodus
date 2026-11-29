@@ -30,7 +30,7 @@ describe('buildTimeline', () => {
     const timeline = buildTimeline('month', '2026-12-10');
     expect(timeline.dayCount).toBe(31);
     expect(timeline.months).toEqual([
-      { key: '2026-12', label: 'Декабрь', startIndex: 0, span: 31 },
+      { key: '2026-12', label: 'Декабрь', shortLabel: 'дек', startIndex: 0, span: 31 },
     ]);
     // 5 и 6 декабря 2026 — суббота и воскресенье.
     expect(

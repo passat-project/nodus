@@ -5,7 +5,7 @@ import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { AbsenceBadge } from '../absences/absence-badge.js';
+import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import type { FilterOption } from './list-filters.js';
 
@@ -127,6 +127,8 @@ export function FilterCombobox({
                   тому, кто выбирает исполнителя, это важно до выбора. */}
               {o.avatarUrl !== undefined ? <AbsenceBadge userId={o.value} /> : null}
               <span className="flex-1" />
+              {/* Срок отсутствия рядом со значком: «по 2 дек» — когда вернётся (#1097). */}
+              {o.avatarUrl !== undefined ? <AbsenceStatusCompact userId={o.value} /> : null}
               {o.value === value ? (
                 <Check className="size-3.5 shrink-0" strokeWidth={1.75} />
               ) : null}

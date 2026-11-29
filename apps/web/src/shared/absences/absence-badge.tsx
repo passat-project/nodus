@@ -10,7 +10,11 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { withoutPatronymic } from '../lib/format.js';
 import { useAbsenceStatus, useAbsenceToday } from './absence-status-store.js';
-import { absenceStatusFullText, absenceStatusText } from './absence-text.js';
+import {
+  absenceStatusCompactText,
+  absenceStatusFullText,
+  absenceStatusText,
+} from './absence-text.js';
 import { ABSENCE_ICONS, absenceTone } from './absence-visual.js';
 
 /** Кто замещает — вторая строка подсказки и статуса карточки. */
@@ -74,6 +78,22 @@ export function AbsenceBadge({
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
+  );
+}
+
+/**
+ * Срок отсутствия без слов, рядом со значком причины («по 2 дек»): в строках
+ * выбора видно, когда человек вернётся, не наводя на значок. Только тех, кого
+ * нет сегодня — предстоящее отсутствие исполнителя не подсвечиваем.
+ */
+export function AbsenceStatusCompact({ userId }: { userId: string }): ReactNode {
+  const status = useAbsenceStatus(userId);
+  const today = useAbsenceToday();
+  if (!status || status.state !== 'active') return null;
+  return (
+    <span className="shrink-0 text-label-sm text-muted-foreground tabular-nums">
+      {absenceStatusCompactText(status, today)}
+    </span>
   );
 }
 

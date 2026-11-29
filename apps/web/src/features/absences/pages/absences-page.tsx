@@ -122,7 +122,12 @@ export function AbsencesPage() {
         onCreate={() => openCreate(scope.all ? null : scope.actorId)}
         onToday={() => setView({ anchor: today })}
         onScale={(scale) => setView({ scale })}
-        onVacationPlan={(plan) => setView({ plan, scale: plan ? 'year' : 'month' })}
+        onVacationPlan={(plan) => {
+          // План отпусков — отдельный взгляд: оставленный фильтр причины
+          // («Больничные») показал бы пустой график без объяснения.
+          if (plan) board.toolbar.setFilter('absenceType', undefined);
+          setView({ plan, scale: plan ? 'year' : 'month' });
+        }}
       />
       <AbsencesTimeline
         groups={board.groups}

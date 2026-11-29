@@ -82,6 +82,27 @@ export function absenceStatusText(period: AbsencePeriodLike, today: string): str
   return ui.absences.until(phrase, formatAbsenceDay(period.endDate, today));
 }
 
+/** «2 дек» — день и короткий месяц (год — только если он не текущий). */
+function dayMonthShort(date: string, today: string): string {
+  const text = new Date(`${date}T00:00:00.000Z`)
+    .toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+    .replace('.', '');
+  return yearOf(date) === yearOf(today) ? text : `${text} ${yearOf(date)}`;
+}
+
+/**
+ * Самая короткая форма статуса — для строк выбора, где рядом уже стоит
+ * значок причины: «по 2 дек» (вернётся), «с 27 ноя» (дата возврата
+ * неизвестна), «сегодня» (последний день). Предстоящее — «с 1 дек».
+ */
+export function absenceStatusCompactText(period: AbsencePeriodLike, today: string): string {
+  if (period.state === 'upcoming' || period.endDate === null) {
+    return `с ${dayMonthShort(period.startDate, today)}`;
+  }
+  if (period.endDate === today) return 'сегодня';
+  return `по ${dayMonthShort(period.endDate, today)}`;
+}
+
 /** Полный статус для карточки сотрудника: «В отпуске с 10 по 24 декабря». */
 export function absenceStatusFullText(period: AbsencePeriodLike, today: string): string {
   const label =

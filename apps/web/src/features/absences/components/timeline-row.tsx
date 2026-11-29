@@ -112,7 +112,8 @@ export const TimelineRowView = memo(function TimelineRowView({
           <span className="min-w-0 truncate text-sm">{withoutPatronymic(user.displayName)}</span>
         </button>
         <AbsenceBadge userId={user.id} className="relative" />
-        {vacation ? (
+        {/* Счётчик только там, где отпуск есть: «0/0» у всех подряд — шум. */}
+        {vacation && vacation.planned > 0 ? (
           <span
             title={ui.absences.vacationDaysHint(vacation.planned, vacation.used)}
             className="relative ml-auto shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums"

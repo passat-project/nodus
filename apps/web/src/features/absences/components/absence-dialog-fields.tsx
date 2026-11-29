@@ -153,7 +153,11 @@ export function DateField({
       ariaLabel={label}
       withTime={false}
     >
-      <button type="button" className={FIELD_TRIGGER}>
+      <button
+        type="button"
+        className={FIELD_TRIGGER}
+        aria-label={`${label}: ${formatDateRu(date)}`}
+      >
         <Calendar className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
         <span className="min-w-0 flex-1 truncate tabular-nums">{formatDateRu(date)}</span>
       </button>

@@ -76,12 +76,10 @@ const upcoming: Record<AbsenceType, string> = {
 export const absencesStrings = {
   tab: 'Отсутствия',
   title: 'Отсутствия',
-  add: 'Добавить отсутствие',
   types,
   typesShort,
   phrases,
   upcoming,
-  days,
   // Строка статуса. Окончание — включительно, поэтому «по», а не «до»:
   // «В отпуске по 24 декабря», «В отпуске с 10 по 24 декабря».
   until: (phrase: string, to: string): string => `${phrase} по ${to}`,
@@ -115,15 +113,13 @@ export const absencesStrings = {
   presetNoVacation: 'Без отпуска в периоде',
   vacationPlan: 'График отпусков',
   vacationPlanHint: 'Годовой план трудовых отпусков: запланированные и оформленные',
-  vacationDays: (planned: number, used: number): string => `${used} из ${planned}`,
+  vacationDays: (planned: number, used: number): string => `${used}/${planned}`,
   vacationDaysHint: (planned: number, used: number): string =>
     `Отпуск за год: запланировано ${days(planned)}, оформлено ${days(used)}`,
-  employeesColumn: 'Сотрудник',
   gridLabel: 'График отсутствий',
   legend: 'Причины отсутствий',
   empty: 'Сотрудники не найдены',
   loadError: 'Не удалось загрузить график отсутствий',
-  retry: 'Повторить',
   hintCreate: 'Проведите по строке сотрудника, чтобы добавить отсутствие',
   barLabel: (name: string, type: string, period: string): string => `${name}: ${type}, ${period}`,
   planned: 'По графику',
@@ -133,7 +129,6 @@ export const absencesStrings = {
   dialogEdit: 'Отсутствие',
   fieldEmployee: 'Сотрудник',
   fieldType: 'Причина',
-  fieldPeriod: 'Период',
   fieldFrom: 'Начало',
   fieldTo: 'Окончание',
   fieldStatus: 'Статус',
@@ -144,11 +139,7 @@ export const absencesStrings = {
   pickEmployee: 'Выберите сотрудника',
   noSubstitute: 'Не назначен',
   periodSummary: (count: number): string => days(count),
-  save: 'Сохранить',
-  create: 'Добавить',
   delete: 'Удалить',
-  confirm: 'Оформить',
-  confirmHint: 'Отпуск по графику оформлен приказом',
   deleteTitle: 'Удалить отсутствие?',
   deleteText: (name: string, type: string, period: string): string =>
     `${name}: ${type}, ${period}. Запись исчезнет из графика у всех сотрудников.`,
@@ -173,13 +164,6 @@ export const absencesStrings = {
   errorSubstituteSame: 'Заместитель не может совпадать с сотрудником',
   // Результаты действий
   toastCreated: 'Отсутствие добавлено',
-  toastUpdated: 'Отсутствие изменено',
-  toastDeleted: 'Отсутствие удалено',
   toastAdjusted: (count: number): string =>
     count === 1 ? 'Отпуск изменён вместе с больничным' : 'Отпуска изменены вместе с больничным',
-  toastError: 'Не удалось сохранить отсутствие',
-  // Значок отсутствия по порталу
-  /** Строка-предупреждение у выбранного человека: «Алина Воронина в отпуске по 24 декабря». */
-  awayNote: (name: string, status: string): string =>
-    `${name} ${status.charAt(0).toLowerCase()}${status.slice(1)}`,
 } as const;

@@ -101,6 +101,11 @@ export function AbsenceDialog({
                   {ui.absences.substitute(withoutPatronymic(absence.substitute.displayName))}
                 </p>
               ) : null}
+              {absence.createdBy ? (
+                <p className="text-xs text-muted-foreground">
+                  {ui.absences.createdBy(withoutPatronymic(absence.createdBy.displayName))}
+                </p>
+              ) : null}
               <DialogDescription className="text-xs text-muted-foreground">
                 {ui.absences.readOnlyHint}
               </DialogDescription>
