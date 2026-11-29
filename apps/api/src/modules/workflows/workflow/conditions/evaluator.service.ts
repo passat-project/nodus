@@ -207,12 +207,7 @@ export class ConditionEvaluator {
       },
       async isClosed(record: ConditionRecordData): Promise<boolean> {
         await ensureStages(typeIdsOf([record]));
-        return predicatePasses(
-          record,
-          { kind: 'system_state', state: 'closed' },
-          stageIndex,
-          defs,
-        );
+        return predicatePasses(record, { kind: 'system_state', state: 'closed' }, stageIndex, defs);
       },
       visibleOf,
     };

@@ -214,9 +214,7 @@ export function setRouteIfWhen(
 
 /** Поля-цели «Присвоить номер» (#630, Р4): по пост-функции на counter-поле. */
 export function assignNumberFieldsOf(rules: Rules): string[] {
-  return rules.steps.flatMap((p) =>
-    p.kind === 'assign_number' && p.fieldId ? [p.fieldId] : [],
-  );
+  return rules.steps.flatMap((p) => (p.kind === 'assign_number' && p.fieldId ? [p.fieldId] : []));
 }
 
 /** Заменить набор полей-целей «Присвоить номер» (Р4, пусто — выключить);
@@ -225,10 +223,7 @@ export function setAssignNumbers(rules: Rules, fieldIds: readonly string[]): Rul
   const rest = rules.steps.filter((p) => p.kind !== 'assign_number');
   return {
     ...rules,
-    steps: [
-      ...rest,
-      ...fieldIds.map((fieldId) => ({ kind: 'assign_number', fieldId }) as const),
-    ],
+    steps: [...rest, ...fieldIds.map((fieldId) => ({ kind: 'assign_number', fieldId }) as const)],
   };
 }
 

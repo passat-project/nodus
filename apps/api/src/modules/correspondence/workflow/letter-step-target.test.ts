@@ -17,15 +17,13 @@ const COAUTHOR = '00000000-0000-4000-8000-000000000708';
 
 function setup(overrides: Record<string, unknown> = {}) {
   const letters = {
-    findDetailById: vi.fn(
-      async (): Promise<Record<string, unknown> | null> => ({
-        id: LETTER,
-        createdBy: AUTHOR,
-        projectId: null,
-        customFields: {},
-        ...overrides,
-      }),
-    ),
+    findDetailById: vi.fn(async (): Promise<Record<string, unknown> | null> => ({
+      id: LETTER,
+      createdBy: AUTHOR,
+      projectId: null,
+      customFields: {},
+      ...overrides,
+    })),
   };
   const fields = {
     lockedFieldIds: vi.fn(async () => new Set<string>()),
@@ -47,18 +45,16 @@ const by = { actorId: ACTOR };
 describe('LetterStepTarget: запись полей шага (#634)', () => {
   it('значения атрибутов пишет писатель письма в транзакции нажатия', async () => {
     const kit = setup();
-    await kit.target.writeFields(
-      {} as never,
-      LETTER,
-      { customFields: { [FIELD]: 'Вх-1' } },
-      by,
-    );
+    await kit.target.writeFields({} as never, LETTER, { customFields: { [FIELD]: 'Вх-1' } }, by);
     expect(kit.fields.lockedFieldIds).toHaveBeenCalledWith({}, LETTER, [FIELD]);
-    expect(kit.fields.applyFormulaValues).toHaveBeenCalledWith({}, {
-      letterId: LETTER,
-      values: { [FIELD]: 'Вх-1' },
-      actorId: ACTOR,
-    });
+    expect(kit.fields.applyFormulaValues).toHaveBeenCalledWith(
+      {},
+      {
+        letterId: LETTER,
+        values: { [FIELD]: 'Вх-1' },
+        actorId: ACTOR,
+      },
+    );
   });
 
   it('пустые значения — писатель не зовётся', async () => {
