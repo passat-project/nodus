@@ -17,6 +17,7 @@ import {
   employeesTabSearch,
   resolveEmployeesTab,
 } from '../../features/directory/lib/employees-tab.js';
+import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { assistantAvailable } from '../../shared/api/assistant-available.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
 import type { PageImportKey } from '../page-imports.js';
@@ -215,14 +216,23 @@ export const NAV_MODULES: NavModuleDef[] = [
         id: 'list',
         label: ui.employees.viewList,
         search: {},
-        isActive: (s) => resolveEmployeesTab(s.get('view') ?? undefined) === 'list',
+        isActive: (s) => employeesView(s) === 'list',
       },
       {
         id: 'structure',
         label: ui.employees.structure,
         search: employeesTabSearch('structure'),
-        isActive: (s) => resolveEmployeesTab(s.get('view') ?? undefined) === 'structure',
+        isActive: (s) => employeesView(s) === 'structure',
       },
+      // График отсутствий (#1097): вкладка есть, пока модуль включён флагом.
+      {
+        id: 'absences',
+        label: ui.absences.tab,
+        search: { view: 'absences' },
+        enabled: absencesAvailable,
+        isActive: (s) => employeesView(s) === 'absences',
+      },
+      ...accessTab('directory'),
     ],
   },
   {
@@ -301,6 +311,15 @@ export const NAV_MODULES: NavModuleDef[] = [
     ],
   },
 ];
+
+/** Какая вкладка «Сотрудников» открыта: «Права доступа» и «Отсутствия»
+ *  различает оболочка (их рендерит `app/employees-route.tsx`), остальное —
+ *  правило страницы (#768). Выключенный модуль отсутствий — это «Список». */
+function employeesView(search: URLSearchParams): 'list' | 'structure' | 'absences' | 'access' {
+  if (search.get('tab') === 'access') return 'access';
+  if (search.get('view') === 'absences' && absencesAvailable()) return 'absences';
+  return resolveEmployeesTab(search.get('view') ?? undefined);
+}
 
 /** Модули левой рейки: технические страницы (`rail: false`) в порядке и
  *  «Скрытом» не участвуют — их вкладки живут только в топбаре. */
