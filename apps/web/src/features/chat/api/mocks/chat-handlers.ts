@@ -53,14 +53,17 @@ const conversationHandlers = [
     const search = params.get('search') ?? '';
     const entity = (c: ConversationListItem) => c.type === 'task' || c.type === 'letter';
     const direct = (c: ConversationListItem) => c.type === 'direct';
+    // Скрытые — только в поиске, с флагом (паритет с сервером, #1092).
     return HttpResponse.json({
-      items: demoConversations.filter(
-        (c) =>
-          !hiddenConversations.has(c.id) &&
-          matchesConversationSearch(c, search) &&
-          (scope === 'all' ||
-            (scope === 'entities' ? entity(c) : scope === 'direct' ? direct(c) : !entity(c))),
-      ),
+      items: demoConversations
+        .filter(
+          (c) =>
+            (search !== '' || !hiddenConversations.has(c.id)) &&
+            matchesConversationSearch(c, search) &&
+            (scope === 'all' ||
+              (scope === 'entities' ? entity(c) : scope === 'direct' ? direct(c) : !entity(c))),
+        )
+        .map((c) => (hiddenConversations.has(c.id) ? { ...c, hidden: true } : c)),
       nextCursor: null,
     });
   }),
