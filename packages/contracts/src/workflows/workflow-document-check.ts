@@ -60,7 +60,8 @@ export interface WorkflowCheckOptions {
   definitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
   /** Модуль проектов включён (поле «Проект» доступно в форме). */
   projectsAvailable?: boolean;
-  /** Живые сотрудники — пресеты «ответственный/соисполнители/наблюдатели». */
+  /** Живые сотрудники — пресеты «ответственный/соисполнители/наблюдатели» и
+   *  владельцы правил (#448). */
   activeUserIds?: ReadonlySet<string>;
   /** Имена статусов других опубликованных маршрутов (#430), уже без
    *  текущего маршрута: для warning-ов `stage_name_shared` и
@@ -82,6 +83,9 @@ export interface WorkflowCheckOptions {
   /** Шаги (#634): живые кнопки опубликованных маршрутов по типу — цель шага
    *  «Перевести по кнопке». */
   stepTransitionFacts?: WorkflowStepFacts['transitionsByType'];
+  /** Коллективные кнопки (#434): id кнопок со сбором отметок — шаг перевода
+   *  их не нажимает, отметки ставят люди (#448). */
+  stepCollectiveFacts?: WorkflowStepFacts['collectiveTransitions'];
   /** Шаблоны задач (#436): живые id → тип и архив — шаг «Создать задачи по
    *  шаблону» с удалённым или архивным шаблоном не публикуется. */
   stepTemplateFacts?: WorkflowStepFacts['templates'];

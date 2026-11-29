@@ -4,6 +4,7 @@ import {
   workflowRuleRunStatusSchema,
   type AuthUser,
   type WorkflowRuleRun,
+  type WorkflowRuleRunReason,
   type WorkflowRuleRunsQuery,
   type WorkflowRuleState,
 } from '@nodus/contracts';
@@ -39,11 +40,31 @@ interface RecordNames {
   letter: Map<string, string>;
 }
 
+/** Запись в деталях отказа шага (`reason.details.record` журнала). */
+interface StepReasonRecord {
+  id: string;
+  entityKind: string;
+  name: string;
+}
+
+/** Запись отказа шага из деталей причины: без неё причина — только текст. */
+function stepRecordOf(details: Record<string, unknown>): StepReasonRecord | null {
+  const record = details['record'];
+  if (typeof record !== 'object' || record === null) return null;
+  const { id, entityKind, name } = record as Record<string, unknown>;
+  if (typeof id !== 'string' || typeof entityKind !== 'string' || typeof name !== 'string') {
+    return null;
+  }
+  return { id, entityKind, name };
+}
+
 /**
  * Журнал правил и их включение (#448): последние запуски («почему не
  * сработало»), состояния вне документа и ручное включение после
  * автоотключения. Имена записей отдаются только видимым смотрящему — журнал
  * не оракул доступа (видимость одна, #635): невидимая запись — `null`.
+ * Запись отказа шага пере-резолвится тем же механизмом: чужой сбой не
+ * раскрывает запись, которую смотрящий журнал не видит.
  */
 @Injectable()
 export class WorkflowRulesService {
@@ -114,7 +135,7 @@ export class WorkflowRulesService {
           : null,
       eventId: row.eventId,
       status: status.success ? status.data : 'failed',
-      reason: reason && reason.success ? reason.data : null,
+      reason: reason && reason.success ? this.reasonOf(reason.data, names) : null,
       report: report.success
         ? report.data.map((entry) => ({
             ...entry,
@@ -127,6 +148,29 @@ export class WorkflowRulesService {
         : [],
       createdAt: row.createdAt.toISOString(),
     };
+  }
+
+  /** Причина запуска: запись отказа шага пере-резолвится по видимости
+   *  смотрящего журнал — имя записи не оракул доступа (видимость одна, #635).
+   *  Резолвят те же порты ссылок задач и писем, что имена отчёта шагов:
+   *  запись другого вида (проект, папка) имени не получает. Невидима — записи
+   *  в деталях нет, отметка «недоступна», текст причины цели убран: он тоже
+   *  мог назвать запись. */
+  private reasonOf(reason: WorkflowRuleRunReason, names: RecordNames): WorkflowRuleRunReason {
+    if (reason.kind !== 'step') return reason;
+    const record = stepRecordOf(reason.details);
+    if (record === null) return reason;
+    const name = namesOfKind(names, record.entityKind).get(record.id);
+    if (name !== undefined) {
+      return { kind: 'step', details: { ...reason.details, record: { ...record, name } } };
+    }
+    const details: Record<string, unknown> = {
+      ...reason.details,
+      record: null,
+      hiddenRecord: true,
+    };
+    delete details['detail'];
+    return { kind: 'step', details };
   }
 
   /** Имена записей журнала пачкой: ссылки владельцев + видимость смотрящего. */
@@ -142,6 +186,11 @@ export class WorkflowRulesService {
     };
     for (const row of rows) {
       collect(row.recordKind, row.recordId);
+      const failed = row.reason === null ? null : workflowRuleRunReasonSchema.safeParse(row.reason);
+      if (failed?.success && failed.data.kind === 'step') {
+        const record = stepRecordOf(failed.data.details);
+        if (record) collect(record.entityKind, record.id);
+      }
       const report = storedReportSchema.safeParse(row.report);
       if (!report.success) continue;
       for (const entry of report.data) {

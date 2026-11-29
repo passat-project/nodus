@@ -182,23 +182,29 @@ describe('шаги кнопок — проверки публикации (#634)
     expect(codes).toContain('step_transition_unknown');
   });
 
+  /** Шаг «перевести по кнопке» TRANSITION и факты её живого маршрута — общие
+   *  для двух проверок цели шага. */
+  const buttonStep = {
+    kind: 'transition',
+    target: target({ kind: 'self' }),
+    to: { kind: 'button', typeId: TYPE, transitionId: TRANSITION },
+  };
+  const buttonFacts = {
+    category: 'task' as const,
+    stepTransitionFacts: new Map([[TYPE, new Set([TRANSITION])]]),
+  };
+
   it('перевод по живой кнопке — без проблем', () => {
-    const codes = stepCodes(
-      document({
-        transition: [
-          {
-            kind: 'transition',
-            target: target({ kind: 'self' }),
-            to: { kind: 'button', typeId: TYPE, transitionId: TRANSITION },
-          },
-        ],
-      }),
-      {
-        category: 'task',
-        stepTransitionFacts: new Map([[TYPE, new Set([TRANSITION])]]),
-      },
-    );
-    expect(codes).toEqual([]);
+    expect(stepCodes(document({ transition: [buttonStep] }), buttonFacts)).toEqual([]);
+  });
+
+  it('перевод на коллективную кнопку — step_transition_collective', () => {
+    const codes = stepCodes(document({ transition: [buttonStep] }), {
+      ...buttonFacts,
+      stepCollectiveFacts: new Set([TRANSITION]),
+    });
+    expect(codes).toContain('step_transition_collective');
+    expect(codes).not.toContain('step_transition_unknown');
   });
 
   it('приоритет в окне перевода — step_window_priority', () => {

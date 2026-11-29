@@ -55,6 +55,25 @@ export function assertFallbackWindow(t: TransitionDef): void {
   );
 }
 
+/** Коллективная кнопка под автоматикой (#448): шаг правила или кнопки её не
+ *  нажимает — отметки ставят люди, иначе «переход по большинству» подменялся
+ *  бы системой. Отказ — `WORKFLOW_TRANSITION_BLOCKED`, шаг получает причину
+ *  `blocked`; публикация ловит такую настройку раньше
+ *  (`step_transition_collective`). */
+export function assertAutomationPress(
+  picked: TransitionDef,
+  automation: { depth: number; runSteps: boolean } | undefined,
+): void {
+  if (automation === undefined || !picked.press) return;
+  throw new DomainException(
+    ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
+    'Collective button needs people',
+    {
+      reasons: [],
+    },
+  );
+}
+
 /** Сверка тела с эффективным окном кнопки (#380): лишнее/пропущенное
  *  обязательное — 422 (иначе обязательные разделы обходились бы пустым
  *  телом, а лишние поля писались мимо окна). */

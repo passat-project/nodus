@@ -58,6 +58,23 @@ const RUN_COLUMNS = {
 } as const;
 
 /**
+ * Запуск по ключу `rule × запись × событие` уже записан — гонка двух заданий
+ * одного события. Маркер для воркера: транзакция шагов откатывается целиком,
+ * второго запуска и счёта сбоя нет (дедуп ДО эффектов, unified-model §7).
+ */
+export class RuleRunDuplicateError extends Error {
+  constructor() {
+    super('Rule run is already recorded');
+    this.name = 'RuleRunDuplicateError';
+  }
+}
+
+/** Нарушение уникального ключа запуска (P2002) — тот же дубль. */
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+/**
  * Таблицы правил процесса (#448): опубликованный раздел `workflows.rules`,
  * журнал запусков и состояние вне документа. Единственная точка доступа к
  * этим таблицам (patterns.md); правила разбираются общей схемой контракта —
@@ -118,11 +135,13 @@ export class WorkflowRulesRepository {
     });
   }
 
-  /** Запись запуска: уникальный ключ защищает от гонки двух заданий. */
+  /** Запись запуска: уникальный ключ защищает от гонки двух заданий. Строку
+   *  уже вставило другое задание — `RuleRunDuplicateError`: транзакция шагов
+   *  откатывается (дедуп до эффектов, а не после них). */
   async insertRun(tx: TransactionClient, run: RuleRunWrite): Promise<void> {
-    await tx.workflowRuleRun.createMany({
-      data: [
-        {
+    try {
+      await tx.workflowRuleRun.create({
+        data: {
           workflowId: run.workflowId,
           ruleId: run.ruleId,
           recordKind: run.recordKind,
@@ -132,9 +151,11 @@ export class WorkflowRulesRepository {
           reason: run.reason === null ? Prisma.DbNull : (run.reason as Prisma.InputJsonValue),
           report: run.report as Prisma.InputJsonValue,
         },
-      ],
-      skipDuplicates: true,
-    });
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) throw new RuleRunDuplicateError();
+      throw error;
+    }
   }
 
   /** Последние запуски правила — для журнала «почему не сработало». */

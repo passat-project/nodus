@@ -379,14 +379,20 @@ export const workflowProblemCodeSchema = z.enum([
   'step_pick_field_invalid',
   'step_input_nested',
   'step_picked_not_people',
+  /** Коллективная кнопка (#434) целью шага перевода: отметки ставят люди —
+   *  шаг правила или кнопки её не нажимает (движок ответил бы `blocked`). */
+  'step_transition_collective',
   /** Правила процесса (#448): правило без шагов; событие, которого у маршрута
    *  задачи/письма нет (проектные события — #38/#856); статус события не из
-   *  документа; удалённый атрибут события; два включённых правила на одно
-   *  событие с одинаковыми условиями — предупреждение. */
+   *  документа; удалённый атрибут события; владелец правила уволен (ошибка)
+   *  или не выбран у включённого правила (предупреждение); два включённых
+   *  правила на одно событие с одинаковыми условиями — предупреждение. */
   'rule_steps_empty',
   'rule_event_not_in_category',
   'rule_stage_unknown',
   'rule_field_unknown',
+  'rule_owner_inactive',
+  'rule_owner_missing',
   'rule_overlap',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;

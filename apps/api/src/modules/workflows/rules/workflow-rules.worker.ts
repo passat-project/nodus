@@ -25,7 +25,7 @@ import {
   WORKFLOW_RULES_QUEUE,
   type RuleJobData,
 } from './workflow-rules.queue.js';
-import { WorkflowRulesRepository } from './workflow-rules.repository.js';
+import { RuleRunDuplicateError, WorkflowRulesRepository } from './workflow-rules.repository.js';
 
 /** Системный актор правила без владельца: прав нет, авторство — система
  *  (канон системных действий модуля, `project-values.writer`). */
@@ -36,11 +36,17 @@ const SYSTEM_ACTOR: WorkflowActor = { id: '00000000-0000-0000-0000-000000000000'
  * записи, отдельно от действия человека — в СВОЕЙ транзакции, от имени
  * владельца правила (нет владельца — системный актор). Порядок: дедуп запуска
  * по ключу `rule × запись × событие` → правило включено → изменение не от
- * автоматики (иначе пропуск) → условия по порядку → шаги тем же `StepRunner`,
- * что у кнопок. Успех сбрасывает серию сбоев; ошибка шага откатывает
- * транзакцию шагов, пишет `failed` отдельной транзакцией и после
- * `RULE_LIMITS.failuresToDisable` сбоев подряд отключает правило событием
- * `workflow.rule_disabled` (уведомление владельцу — модуль уведомлений).
+ * автоматики (иначе пропуск) → цепочка правил не длиннее `RULE_LIMITS.chain`
+ * → условия по порядку → шаги тем же `StepRunner`, что у кнопок. Успех
+ * сбрасывает серию сбоев; ошибка шага откатывает транзакцию шагов, пишет
+ * `failed` отдельной транзакцией и после `RULE_LIMITS.failuresToDisable` сбоев
+ * подряд отключает правило событием `workflow.rule_disabled` (уведомление
+ * владельцу — модуль уведомлений).
+ *
+ * Дедуп — до эффектов: гонку двух заданий одного события ловит уникальный
+ * ключ запуска (`RuleRunDuplicateError`), транзакция шагов откатывается
+ * целиком — второго запуска и счёта сбоя нет (unified-model §7 «Повтор не
+ * плодит дубли»).
  *
  * Записи, которых смотрящий не видит, в причины отказа не попадают — журнал
  * называет только видимое (видимость одна, #635).
@@ -99,12 +105,14 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     const rule = (await this.repo.publishedRules(workflowId)).find((item) => item.id === ruleId);
     const skip = await this.skipReason(workflowId, rule, payload);
     if (skip !== null) {
-      await this.record({ data, status: 'skipped', reason: skip, report: [] });
-      return 'skipped';
+      return this.record({ data, status: 'skipped', reason: skip, report: [] });
     }
     const enabled = rule!;
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
     const host: ConditionHost = { kind: recordKind, id: recordId };
+    // Цепочка правил (#448): изменение сделано предыдущим правилом — глубина
+    // на единицу больше; шаг кнопки цепочку не растит (у кнопок свой каскад).
+    const chain = eventChainOf(payload) + 1;
     try {
       const outcome = await this.txRunner.run(
         async (tx): Promise<WorkflowRuleRunStatus | 'duplicate'> => {
@@ -129,6 +137,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
             actor,
             owner: { kind: 'rule', id: enabled.id, name: enabled.name },
             depth: 0,
+            chain,
             transition: async (innerTx, record, choice, opts) => {
               await this.engine.execute(innerTx, record.id, record.kind, actor, choice, {
                 ...(opts.form ? { form: opts.form } : {}),
@@ -153,14 +162,16 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       );
       return outcome;
     } catch (error) {
-      await this.fail(data, enabled, error);
-      return 'failed';
+      // Строку запуска уже вставило другое задание: транзакция шагов
+      // откатилась — ни эффектов, ни счёта сбоя, ни второй строки журнала.
+      if (error instanceof RuleRunDuplicateError) return 'duplicate';
+      return this.fail(data, enabled, error);
     }
   }
 
   /** Почему правило не выполняется (null — выполнять): выключено в документе
    *  или автоотключением, изменение сделано автоматикой при
-   *  `onAutomation: false`. */
+   *  `onAutomation: false`, цепочка правил длиннее `RULE_LIMITS.chain`. */
   private async skipReason(
     workflowId: string,
     rule: WorkflowRule | undefined,
@@ -170,67 +181,87 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     const state = await this.repo.stateOf(workflowId, rule.id);
     if (state?.disabledAt) return { kind: 'disabled' };
     if (!rule.onAutomation && payload['via'] !== undefined) return { kind: 'automation' };
+    // Цепочка длиннее потолка: дальше правило не идёт — иначе правила
+    // запускали бы друг друга без конца (unified-model §7).
+    if (eventChainOf(payload) >= RULE_LIMITS.chain) return { kind: 'chain' };
     return null;
   }
 
   /** Запись «пропущено» отдельной транзакцией (шагов не было — откатывать
-   *  нечего). */
+   *  нечего). Строку уже вставило другое задание — `duplicate`. */
   private async record(entry: {
     data: RuleJobData;
     status: WorkflowRuleRunStatus;
     reason: WorkflowRuleRunReason | null;
     report: readonly StepReportEntry[];
-  }): Promise<void> {
+  }): Promise<WorkflowRuleRunStatus | 'duplicate'> {
     const { data } = entry;
-    await this.txRunner.run(async (tx) => {
-      await this.repo.insertRun(tx, {
-        workflowId: data.workflowId,
-        ruleId: data.ruleId,
-        recordKind: data.recordKind,
-        recordId: data.recordId,
-        eventId: data.eventId,
-        status: entry.status,
-        reason: entry.reason,
-        report: entry.report,
+    try {
+      await this.txRunner.run(async (tx) => {
+        await this.repo.insertRun(tx, {
+          workflowId: data.workflowId,
+          ruleId: data.ruleId,
+          recordKind: data.recordKind,
+          recordId: data.recordId,
+          eventId: data.eventId,
+          status: entry.status,
+          reason: entry.reason,
+          report: entry.report,
+        });
       });
-    });
+      return entry.status;
+    } catch (error) {
+      if (error instanceof RuleRunDuplicateError) return 'duplicate';
+      throw error;
+    }
   }
 
   /** Сбой правила: транзакция шагов уже откатилась. Журнал, счётчик серии и
-   *  автоотключение с событием — одной транзакцией. */
-  private async fail(data: RuleJobData, rule: WorkflowRule, error: unknown): Promise<void> {
+   *  автоотключение с событием — одной транзакцией. Строку запуска успело
+   *  вставить другое задание — `duplicate`, без счёта сбоя. */
+  private async fail(
+    data: RuleJobData,
+    rule: WorkflowRule,
+    error: unknown,
+  ): Promise<'failed' | 'duplicate'> {
     const reason = failureReasonOf(error);
     this.logger.warn(
       { ruleId: rule.id, recordId: data.recordId, reason, err: error },
       'Правило не выполнилось',
     );
-    await this.txRunner.run(async (tx) => {
-      await this.repo.insertRun(tx, {
-        workflowId: data.workflowId,
-        ruleId: rule.id,
-        recordKind: data.recordKind,
-        recordId: data.recordId,
-        eventId: data.eventId,
-        status: 'failed',
-        reason,
-        report: [],
-      });
-      const failures = await this.repo.incrementFailures(tx, data.workflowId, rule.id);
-      if (failures < RULE_LIMITS.failuresToDisable) return;
-      const at = new Date();
-      await this.repo.disable(tx, data.workflowId, rule.id, at);
-      await this.events.emit(
-        tx,
-        WORKFLOW_EVENTS.RULE_DISABLED,
-        {
+    try {
+      await this.txRunner.run(async (tx) => {
+        await this.repo.insertRun(tx, {
           workflowId: data.workflowId,
           ruleId: rule.id,
-          ruleName: rule.name,
-          ownerId: rule.ownerId,
-        },
-        { actorId: null, aggregateType: 'workflow', aggregateId: data.workflowId },
-      );
-    });
+          recordKind: data.recordKind,
+          recordId: data.recordId,
+          eventId: data.eventId,
+          status: 'failed',
+          reason,
+          report: [],
+        });
+        const failures = await this.repo.incrementFailures(tx, data.workflowId, rule.id);
+        if (failures < RULE_LIMITS.failuresToDisable) return;
+        const at = new Date();
+        await this.repo.disable(tx, data.workflowId, rule.id, at);
+        await this.events.emit(
+          tx,
+          WORKFLOW_EVENTS.RULE_DISABLED,
+          {
+            workflowId: data.workflowId,
+            ruleId: rule.id,
+            ruleName: rule.name,
+            ownerId: rule.ownerId,
+          },
+          { actorId: null, aggregateType: 'workflow', aggregateId: data.workflowId },
+        );
+      });
+      return 'failed';
+    } catch (failure) {
+      if (failure instanceof RuleRunDuplicateError) return 'duplicate';
+      throw failure;
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -247,4 +278,15 @@ export function failureReasonOf(error: unknown): WorkflowRuleRunReason {
   }
   const message = error instanceof Error ? error.message : String(error);
   return { kind: 'error', message: message.slice(0, 500) };
+}
+
+/** Глубина цепочки правил события (#448): изменение сделано правилом —
+ *  сколько правил подряд привело к нему (старое событие без `chain` — 1);
+ *  изменение кнопкой цепочку не растит — у кнопок свой каскад. */
+function eventChainOf(payload: Record<string, unknown>): number {
+  const via = payload['via'];
+  if (typeof via !== 'object' || via === null) return 0;
+  const mark = via as { kind?: unknown; chain?: unknown };
+  if (mark.kind !== 'rule') return 0;
+  return typeof mark.chain === 'number' ? mark.chain : 1;
 }

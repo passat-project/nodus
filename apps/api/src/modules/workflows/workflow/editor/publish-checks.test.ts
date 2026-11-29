@@ -143,7 +143,7 @@ const GONE_BUTTON = '00000000-0000-4000-8000-0000000000c3';
 
 const publishDeps = () => ({
   registry: { definitions: vi.fn(async () => []) },
-  profiles: { filterActiveUserIds: vi.fn(async () => []) },
+  profiles: { filterActiveUserIds: vi.fn(async (): Promise<string[]> => []) },
   types: {
     list: vi.fn(async () => [{ id: TYPE }]),
     workflowIdOf: vi.fn(async () => WF),
@@ -345,5 +345,88 @@ describe('checkDocumentForPublish — шаблоны задач (#436)', () => {
       tx: {} as never,
     });
     expect(deps.templates.findById).not.toHaveBeenCalled();
+  });
+});
+
+/** Владельцы правил (#448): факты живых сотрудников собираются и для правил —
+ *  уволенный владелец не публикуется (уведомление об автоотключении уходило
+ *  бы в никуда). */
+
+const OWNER = '00000000-0000-4000-8000-0000000000e1';
+
+/** Документ с одним правилом и кнопкой-переходом (иначе документ неполон). */
+const ruleDocument = (ownerId: string | null) => {
+  const base = stepDocument(null) as { transitions: unknown[] };
+  return document({
+    transitions: base.transitions,
+    rules: [
+      {
+        id: 'r1',
+        name: 'Закрыть прежние',
+        enabled: true,
+        ownerId,
+        event: { kind: 'record_created' },
+        conditions: [],
+        steps: [
+          {
+            kind: 'post_message',
+            condition: null,
+            to: 'record_chat',
+            text: { kind: 'text', text: 'Готово' },
+          },
+        ],
+        onAutomation: false,
+      },
+    ],
+  });
+};
+
+async function ruleProblemsOf(
+  ownerId: string | null,
+  activeOwners: readonly string[],
+): Promise<WorkflowProblem[] | null> {
+  const deps = publishDeps();
+  deps.profiles.filterActiveUserIds.mockResolvedValue([...activeOwners]);
+  try {
+    await checkDocumentForPublish(deps as never, {
+      document: ruleDocument(ownerId),
+      category: 'task',
+      tx: {} as never,
+    });
+    return null;
+  } catch (error) {
+    expect((error as { code: string }).code).toBe(ErrorCode.WORKFLOW_INVALID);
+    return (error as { details: { problems: WorkflowProblem[] } }).details.problems;
+  }
+}
+
+describe('checkDocumentForPublish — владельцы правил (#448)', () => {
+  it('живой владелец правила публикуется; живые сотрудники спрашиваются по владельцу', async () => {
+    await expect(ruleProblemsOf(OWNER, [OWNER])).resolves.toBeNull();
+    const deps = publishDeps();
+    deps.profiles.filterActiveUserIds.mockResolvedValue([OWNER]);
+    await checkDocumentForPublish(deps as never, {
+      document: ruleDocument(OWNER),
+      category: 'task',
+      tx: {} as never,
+    });
+    expect(deps.profiles.filterActiveUserIds).toHaveBeenCalledWith([OWNER], {});
+  });
+
+  it('уволенный владелец правила — 422 rule_owner_inactive', async () => {
+    const problems = await ruleProblemsOf(OWNER, []);
+    expect(problems?.map((problem) => problem.code)).toContain('rule_owner_inactive');
+  });
+
+  it('правило без владельца — предупреждение, публикацию не блокирует', async () => {
+    await expect(ruleProblemsOf(null, [])).resolves.toBeNull();
+    // Сотрудники не спрашиваются: владельцев правил нет.
+    const deps = publishDeps();
+    await checkDocumentForPublish(deps as never, {
+      document: ruleDocument(null),
+      category: 'task',
+      tx: {} as never,
+    });
+    expect(deps.profiles.filterActiveUserIds).not.toHaveBeenCalled();
   });
 });

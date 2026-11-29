@@ -19,6 +19,11 @@ export const RULE_LIMITS = {
   failuresToDisable: 5,
   /** Порция массового события. */
   batch: 100,
+  /** Глубина цепочки правил: сколько правил подряд может привести к
+   *  изменению, прежде чем цепочка остановится (журнал — `chain`). Своё
+   *  сделанное правило не запускает — это `onAutomation`, а `chain` держит
+   *  цепочку разных правил на одном событии. */
+  chain: 3,
 } as const;
 
 /** Событие правила. Проектные события (#38/#856) — в контракте сразу,
@@ -74,6 +79,8 @@ export const workflowRuleRunReasonSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('condition'), index: z.number().int().min(0) }),
   /** Изменение сделано кнопкой или правилом, а «срабатывать на них» выключено. */
   z.object({ kind: z.literal('automation') }),
+  /** Цепочка правил длиннее `RULE_LIMITS.chain`: дальше правило не идёт. */
+  z.object({ kind: z.literal('chain') }),
   z.object({ kind: z.literal('disabled') }),
   /** Шаг упал — те же детали, что у отказа шага кнопки. */
   z.object({ kind: z.literal('step'), details: z.record(z.string(), z.unknown()) }),

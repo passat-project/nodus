@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, WORKFLOW_EVENTS, type WorkflowRule } from '@nodus/contracts';
+import { ErrorCode, RULE_LIMITS, WORKFLOW_EVENTS, type WorkflowRule } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { WorkflowRulesWorker } from './workflow-rules.worker.js';
 import type { RuleJobData } from './workflow-rules.queue.js';
+import { RuleRunDuplicateError } from './workflow-rules.repository.js';
 
 /** Юнит-сценарии воркера правил (#448): дедуп запуска, пропуски (выключено,
- *  автоматика, условие), успех, сбой и автоотключение после серии сбоев.
- *  Воркер берёт шаги и условия из общего исполнителя — здесь он подменён,
- *  чтобы проверять только порядок решений и записи журнала. */
+ *  автоматика, цепочка правил, условие), успех, сбой и автоотключение после
+ *  серии сбоев. Воркер берёт шаги и условия из общего исполнителя — здесь он
+ *  подменён, чтобы проверять только порядок решений и записи журнала. */
 
 const WORKFLOW = '00000000-0000-4000-8000-0000000000f1';
 const RECORD = '00000000-0000-4000-8000-0000000000a1';
@@ -120,6 +121,40 @@ describe('WorkflowRulesWorker (#448)', () => {
     expect(made.steps.run).toHaveBeenCalledOnce();
   });
 
+  it('цепочка правил длиннее RULE_LIMITS.chain — пропуск «chain», шаги не выполняются', async () => {
+    const made = makeWorker({
+      rule: rule({ onAutomation: true }),
+      payload: { via: { kind: 'rule', ruleId: 'r2', chain: RULE_LIMITS.chain } },
+    });
+    expect(await made.worker.run(DATA)).toBe('skipped');
+    expect(made.steps.run).not.toHaveBeenCalled();
+    expect(made.inserted[0]).toMatchObject({
+      status: 'skipped',
+      reason: { kind: 'chain' },
+    });
+  });
+
+  it('глубина цепочки передаётся шагам: событие от правила +1, событие человека — 1', async () => {
+    const chained = makeWorker({
+      rule: rule({ onAutomation: true }),
+      payload: { via: { kind: 'rule', ruleId: 'r2', chain: 2 } },
+    });
+    expect(await chained.worker.run(DATA)).toBe('done');
+    expect(chained.steps.run).toHaveBeenCalledWith(
+      {},
+      rule().steps,
+      expect.objectContaining({ chain: 3 }),
+    );
+
+    const human = makeWorker();
+    expect(await human.worker.run(DATA)).toBe('done');
+    expect(human.steps.run).toHaveBeenCalledWith(
+      {},
+      rule().steps,
+      expect.objectContaining({ chain: 1 }),
+    );
+  });
+
   it('непройденное условие — пропуск с номером условия, шаги не выполняются', async () => {
     const made = makeWorker({
       rule: rule({
@@ -207,5 +242,23 @@ describe('WorkflowRulesWorker (#448)', () => {
       { kind: 'task', id: RECORD },
       { id: '00000000-0000-0000-0000-000000000000', permissions: [] },
     );
+  });
+
+  it('гонка заданий: запуск уже записан — «дубль» без счёта сбоя и без второй строки', async () => {
+    const made = makeWorker();
+    made.repo.insertRun.mockRejectedValueOnce(new RuleRunDuplicateError());
+    expect(await made.worker.run(DATA)).toBe('duplicate');
+    // Транзакция шагов откатилась: сбоя нет, серия не сброшена, строка одна.
+    expect(made.repo.incrementFailures).not.toHaveBeenCalled();
+    expect(made.repo.resetState).not.toHaveBeenCalled();
+    expect(made.inserted).toEqual([]);
+  });
+
+  it('сбой шага при уже записанном запуске — «дубль», а не сбой', async () => {
+    const made = makeWorker();
+    made.steps.run.mockRejectedValueOnce(new Error('boom'));
+    made.repo.insertRun.mockRejectedValueOnce(new RuleRunDuplicateError());
+    expect(await made.worker.run(DATA)).toBe('duplicate');
+    expect(made.repo.incrementFailures).not.toHaveBeenCalled();
   });
 });

@@ -76,6 +76,9 @@ export interface StepRunContext {
   owner: StepOwner;
   /** Глубина каскада «перевод → шаги цели». */
   depth: number;
+  /** Глубина цепочки правил (#448): сколько правил подряд привело к
+   *  изменению. У шагов кнопки её нет — у кнопок свой каскад (`depth`). */
+  chain?: number;
   /** Окно дозаполнения шагов создания задач (#436) — только у нажатой кнопки. */
   inputs?: Readonly<Record<string, CreateTasksInput>>;
   transition: StepTransitionFn;
@@ -181,6 +184,8 @@ export class StepRunner {
         sourceKind: ctx.host.kind,
         sourceId: ctx.host.id,
         cascade,
+        // Цепочка правил: следующее правило увидит глубину на единицу больше.
+        chain: ctx.chain ?? 1,
       };
     }
     return {

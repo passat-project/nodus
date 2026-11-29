@@ -16,6 +16,7 @@ import type { WorkflowActorRole, WorkflowTransitionRules } from './workflow.sche
  *  предупреждения — нет). */
 
 const FIELD = '11111111-1111-4111-8111-111111111111';
+const OWNER = '22222222-2222-4222-8222-222222222222';
 
 const mkStage = (
   id: string,
@@ -72,7 +73,7 @@ const mkRule = (id: string, extra: Partial<WorkflowRule> = {}): WorkflowRule => 
   id,
   name: `Правило ${id}`,
   enabled: true,
-  ownerId: null,
+  ownerId: OWNER,
   event: { kind: 'record_created' },
   conditions: [],
   steps: [message],
@@ -95,11 +96,16 @@ function baseDocument(rulesOfDoc: WorkflowRule[]): WorkflowDraftDocument {
   };
 }
 
-function problemsOf(doc: WorkflowDraftDocument, category: 'task' | 'letter' = 'task') {
+function problemsOf(
+  doc: WorkflowDraftDocument,
+  category: 'task' | 'letter' = 'task',
+  activeUserIds?: ReadonlySet<string>,
+) {
   return checkWorkflowDocument(doc, {
     category,
     customFields: { active: new Set([FIELD]) },
     definitions: [],
+    ...(activeUserIds ? { activeUserIds } : {}),
   });
 }
 
@@ -235,5 +241,32 @@ describe('проверки правил процесса (#448)', () => {
       'letter',
     );
     expect(codes(problems, 'condition_subject_not_in_category')).toHaveLength(1);
+  });
+
+  it('владелец правила — живой сотрудник: уволенный владелец — ошибка публикации', () => {
+    const live = problemsOf(baseDocument([mkRule('r1')]), 'task', new Set([OWNER]));
+    expect(codes(live, 'rule_owner_inactive')).toHaveLength(0);
+
+    const fired = problemsOf(baseDocument([mkRule('r1')]), 'task', new Set<string>());
+    const found = codes(fired, 'rule_owner_inactive');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ severity: 'error', ruleId: 'r1' });
+  });
+
+  it('без факта живых сотрудников проверка владельца толерантна', () => {
+    const problems = problemsOf(baseDocument([mkRule('r1')]));
+    expect(codes(problems, 'rule_owner_inactive')).toHaveLength(0);
+  });
+
+  it('включённое правило без владельца — предупреждение, выключенное — нет', () => {
+    const enabled = codes(
+      problemsOf(baseDocument([mkRule('r1', { ownerId: null })])),
+      'rule_owner_missing',
+    );
+    expect(enabled).toHaveLength(1);
+    expect(enabled[0]).toMatchObject({ severity: 'warning', ruleId: 'r1' });
+
+    const disabled = problemsOf(baseDocument([mkRule('r1', { ownerId: null, enabled: false })]));
+    expect(codes(disabled, 'rule_owner_missing')).toHaveLength(0);
   });
 });

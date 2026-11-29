@@ -27,9 +27,9 @@ import {
  * `checkWorkflowDocument` (одна грамматика редактора и сервера): шаг чужой
  * категории или «только для перехода» у действия и правила, пустой шаг,
  * выборка, которую шаг не умеет менять, поле, которого у записей нет, кнопка
- * цели, которой нет, источник людей не из поля «Сотрудник», формула вне
- * грамматики. Настройка, которую движок принял бы, но не исполнил, — ошибка
- * публикации (unified-model §7).
+ * цели, которой нет (или коллективная — её жмут люди), источник людей не из
+ * поля «Сотрудник», формула вне грамматики. Настройка, которую движок принял
+ * бы, но не исполнил, — ошибка публикации (unified-model §7).
  *
  * Хозяин шага — не только категория кнопки: выборка «по ссылке из поля»
  * может дать записи другой категории, поэтому шаг проверяется по виду
@@ -42,6 +42,9 @@ type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'ruleId'>;
 export interface WorkflowStepFacts {
   /** Живые кнопки-переходы опубликованных маршрутов: typeId → id кнопок. */
   transitionsByType?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Коллективные кнопки (#434) — id кнопок со сбором отметок: их жмут
+   *  люди, шаг перевода на такую кнопку не публикуется (#448). */
+  collectiveTransitions?: ReadonlySet<string>;
   /** Живые шаблоны задач (#436): id → тип, архив и вид исполнителя. Архивный
    *  шаблон из справочника не выпадает (на него ссылаются кнопки) — его
    *  ловит проверка. */
@@ -261,9 +264,13 @@ function checkStep(
       const known = ctx.opts.stepTransitionFacts;
       if (step.to.kind === 'button' && (!step.to.typeId || !step.to.transitionId)) {
         push(ctx, 'step_empty', path);
-      } else if (step.to.kind === 'button' && known) {
-        if (!known.get(step.to.typeId)?.has(step.to.transitionId)) {
+      } else if (step.to.kind === 'button') {
+        if (known && !known.get(step.to.typeId)?.has(step.to.transitionId)) {
           push(ctx, 'step_transition_unknown', path);
+        } else if (ctx.opts.stepCollectiveFacts?.has(step.to.transitionId)) {
+          // Отметки ставит человек: шаг правила или кнопки коллективную
+          // кнопку не нажимает — движок ответил бы `blocked` (#448).
+          push(ctx, 'step_transition_collective', path);
         }
       }
       checkWrites(step.kind, step.writes, host, targetKind, path, ctx);

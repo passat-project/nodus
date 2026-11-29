@@ -16,9 +16,10 @@ import {
  * Проверки правил процесса (#448) — часть общей проверки
  * `checkWorkflowDocument` (одна грамматика редактора и сервера): пустые шаги,
  * событие вне категории маршрута, статус события не из документа, удалённый
- * атрибут события, формула-условие вне грамматики. Два включённых правила на
- * одно событие с одинаковыми условиями — предупреждение: сработают оба, это
- * законно, но настройщик должен видеть пересечение.
+ * атрибут события, уволенный владелец правила, формула-условие вне грамматики.
+ * Два включённых правила на одно событие с одинаковыми условиями —
+ * предупреждение: сработают оба, это законно, но настройщик должен видеть
+ * пересечение.
  *
  * Шаги правил проверяются общей грамматикой шагов (`checkStepProblems`):
  * у правила нет «до смены статуса», поэтому шаги правила — как шаги действия.
@@ -43,6 +44,7 @@ export function checkRuleProblems(
       problems.push({ code: 'rule_steps_empty', severity: 'error', ...refs });
     }
     checkRuleEvent(rule, { stageIds, definitionsById, opts, problems });
+    checkRuleOwner(rule, opts, problems);
     for (const condition of rule.conditions) {
       if (condition.kind === 'records') {
         checkQuery(condition.query, refs, opts, definitionsById, problems);
@@ -98,6 +100,27 @@ function checkRuleEvent(rule: WorkflowRule, ctx: RuleEventContext): void {
   }
   if (event.kind === 'field_changed' && !fieldKnown(event.field, ctx)) {
     ctx.problems.push({ code: 'rule_field_unknown', severity: 'error', ...refs });
+  }
+}
+
+/** Владелец правила (#448): уволенный владелец — ошибка публикации (правило
+ *  отключилось бы после сбоев, а уведомление уходило бы в никуда), у
+ *  включённого правила без владельца — предупреждение: работает, но
+ *  отвечать за сбои некому. Без факта живых сотрудников проверка толерантна
+ *  (старые вызовы и редактор до загрузки справочника). */
+function checkRuleOwner(
+  rule: WorkflowRule,
+  opts: WorkflowCheckOptions,
+  problems: WorkflowProblem[],
+): void {
+  if (rule.ownerId === null) {
+    if (rule.enabled !== false) {
+      problems.push({ code: 'rule_owner_missing', severity: 'warning', ruleId: rule.id });
+    }
+    return;
+  }
+  if (opts.activeUserIds && !opts.activeUserIds.has(rule.ownerId)) {
+    problems.push({ code: 'rule_owner_inactive', severity: 'error', ruleId: rule.id });
   }
 }
 

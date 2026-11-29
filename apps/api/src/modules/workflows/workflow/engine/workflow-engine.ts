@@ -191,6 +191,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
     }
 
     const picked = exec.pickTransition(candidates, choice, opts.form);
+    // Коллективная кнопка под автоматикой (#448): отметки ставят люди —
+    // шаг правила или кнопки получает отказ `blocked`.
+    exec.assertAutomationPress(picked, opts.automation);
     // Коллективную кнопку нельзя выполнить обычным нажатием, пока открыт
     // раунд сбора: она собирает отметки, а переход выполняет движок при
     // кворуме (pressCompletion). Нет раунда (источники пусты/старая задача) —
