@@ -10,27 +10,30 @@ import { createRedisClient } from '../../../core/redis/redis-connection.js';
 export const WORKFLOW_RULES_QUEUE = 'workflow-rules';
 export const WORKFLOW_RULES_PREFIX = 'nodus';
 
-/** Задание запуска правила: ключ `rule × запись × событие` — дедуп повтора. */
+/** Задание события правил: ключ `маршрут × запись × событие` — дедуп
+ *  повтора события; правила идут списком в порядке документа, воркер
+ *  исполняет их последовательно (порядок правил на одно событие задан). */
 export interface RuleJobData {
   workflowId: string;
-  ruleId: string;
+  /** id правил события — в порядке документа маршрута. */
+  ruleIds: readonly string[];
   recordKind: 'task' | 'letter';
   recordId: string;
   eventId: string;
 }
 
 /** Ключ задания: повтор события (at-least-once outbox) не даёт второго
- *  запуска. Двоеточия заменяются — BullMQ запрещает ':' в custom jobId
- *  (урок #150; id правила задаёт редактор, а не сервер). */
+ *  запуска — одно задание на событие × запись. Двоеточий в ключе нет
+ *  (BullMQ запрещает ':' в custom jobId, урок #150): id маршрута и записи —
+ *  uuid. */
 export function ruleJobId(data: RuleJobData): string {
-  const ruleId = data.ruleId.replaceAll(':', '_');
-  return `${ruleId}__${data.recordId}__${data.eventId}`;
+  return `${data.workflowId}__${data.recordId}__${data.eventId}`;
 }
 
 /**
- * Продюсер очереди правил (#448): обработчики outbox ставят задание на каждое
- * подошедшее правило. Массовые события — порциями по `RULE_LIMITS.batch`
- * (`addBulk`): одно событие может задеть много правил и записей.
+ * Продюсер очереди правил (#448): обработчик outbox ставит ОДНО задание на
+ * событие × запись со списком подошедших правил. Массовые события — порциями
+ * по `RULE_LIMITS.batch` (`addBulk`): одно событие может задеть много записей.
  * Подключение — своё (maxRetriesPerRequest=null, паттерн ThumbnailQueue);
  * живёт с onModuleInit, чтобы unit-тесты не требовали Redis.
  */

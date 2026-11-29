@@ -17,9 +17,10 @@ import {
  * `checkWorkflowDocument` (одна грамматика редактора и сервера): пустые шаги,
  * событие вне категории маршрута, статус события не из документа, удалённый
  * атрибут события, уволенный владелец правила, формула-условие вне грамматики.
- * Два включённых правила на одно событие с одинаковыми условиями —
+ * Два включённых правила на одно событие с пересекающимися условиями —
  * предупреждение: сработают оба, это законно, но настройщик должен видеть
- * пересечение.
+ * пересечение. Условия одного — подмножество условий другого: правило без
+ * условий пересекается с любым (оно ловит все записи события).
  *
  * Шаги правил проверяются общей грамматикой шагов (`checkStepProblems`):
  * у правила нет «до смены статуса», поэтому шаги правила — как шаги действия.
@@ -62,14 +63,17 @@ export function checkRuleProblems(
     }
   }
 
-  // Пересечение правил: событие совпадает (вид и параметры) и условия
-  // совместимы — оба без условий или одинаковые. Предупреждение, не ошибка.
+  // Пересечение правил: событие совпадает (вид и параметры), а условия одного
+  // — подмножество условий другого. Предупреждение, не ошибка.
   const enabled = rules.filter((rule) => rule.enabled !== false);
   for (let i = 0; i < enabled.length; i += 1) {
     for (let j = i + 1; j < enabled.length; j += 1) {
       const first = enabled[i]!;
       const second = enabled[j]!;
-      if (sameEvent(first.event, second.event) && sameConditions(first, second)) {
+      if (
+        sameEvent(first.event, second.event) &&
+        (conditionsSubset(first, second) || conditionsSubset(second, first))
+      ) {
         problems.push({ code: 'rule_overlap', severity: 'warning', ruleId: second.id });
       }
     }
@@ -148,11 +152,14 @@ function eventKey(event: WorkflowRuleEvent): string {
   ].join('\u0000');
 }
 
-/** Условия совместимы: оба правила без условий или условия одинаковы. */
-function sameConditions(first: WorkflowRule, second: WorkflowRule): boolean {
-  if (first.conditions.length === 0 && second.conditions.length === 0) return true;
-  if (first.conditions.length !== second.conditions.length) return false;
-  return JSON.stringify(first.conditions) === JSON.stringify(second.conditions);
+/** Условия одного правила — подмножество условий другого (сравнение по
+ *  JSON-строке каждого условия): пустой набор — подмножество любого, иначе
+ *  каждое условие первого обязано найтись во втором. */
+function conditionsSubset(first: WorkflowRule, second: WorkflowRule): boolean {
+  if (first.conditions.length === 0) return true;
+  if (first.conditions.length > second.conditions.length) return false;
+  const keys = new Set(second.conditions.map((condition) => JSON.stringify(condition)));
+  return first.conditions.every((condition) => keys.has(JSON.stringify(condition)));
 }
 
 /** Подпись правила в детали проблемы: имя (пустое — id черновика). */

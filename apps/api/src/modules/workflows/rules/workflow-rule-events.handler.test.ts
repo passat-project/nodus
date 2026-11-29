@@ -76,21 +76,46 @@ const created = (taskId = TASK) =>
   event(TASK_EVENTS.CREATED, { taskId, number: 1, audience: [], title: 'Задача' });
 
 describe('RuleEventWriter (#448)', () => {
-  it('task.created ставит задание правилам «запись создана» с ключом запуска', async () => {
+  it('task.created ставит одно задание правилам «запись создана» с ключом запуска', async () => {
     const made = makeWriter([rule('r1'), rule('r2', { enabled: false })]);
     await made.writer.write(created());
     expect(made.queue.enqueue).toHaveBeenCalledWith([
-      { workflowId: WORKFLOW, ruleId: 'r1', recordKind: 'task', recordId: TASK, eventId: EVENT },
+      {
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'task',
+        recordId: TASK,
+        eventId: EVENT,
+      },
     ]);
     expect(
       ruleJobId({
         workflowId: WORKFLOW,
-        ruleId: 'r1',
+        ruleIds: ['r1'],
         recordKind: 'task',
         recordId: TASK,
         eventId: EVENT,
       }),
-    ).toBe(`r1__${TASK}__${EVENT}`);
+    ).toBe(`${WORKFLOW}__${TASK}__${EVENT}`);
+  });
+
+  it('правила одного события — в одном задании и в порядке документа', async () => {
+    const made = makeWriter([
+      rule('r2'),
+      rule('r1'),
+      rule('r3', { event: { kind: 'result_issued' } }),
+    ]);
+    await made.writer.write(created());
+    expect(made.queue.enqueue).toHaveBeenCalledOnce();
+    expect(made.queue.enqueue).toHaveBeenCalledWith([
+      {
+        workflowId: WORKFLOW,
+        ruleIds: ['r2', 'r1'],
+        recordKind: 'task',
+        recordId: TASK,
+        eventId: EVENT,
+      },
+    ]);
   });
 
   it('маршрут без правил — очередь не трогается', async () => {
@@ -115,7 +140,13 @@ describe('RuleEventWriter (#448)', () => {
       event(TASK_EVENTS.STAGE_CHANGED, { taskId: TASK, toStageId: STAGE, fromStageId: TYPE }),
     );
     expect(made.queue.enqueue).toHaveBeenCalledWith([
-      { workflowId: WORKFLOW, ruleId: 'r1', recordKind: 'task', recordId: TASK, eventId: EVENT },
+      {
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'task',
+        recordId: TASK,
+        eventId: EVENT,
+      },
     ]);
   });
 
@@ -158,7 +189,7 @@ describe('RuleEventWriter (#448)', () => {
     expect(made.queue.enqueue).toHaveBeenCalledWith([
       {
         workflowId: WORKFLOW,
-        ruleId: 'r1',
+        ruleIds: ['r1'],
         recordKind: 'letter',
         recordId: LETTER,
         eventId: EVENT,
@@ -173,16 +204,19 @@ describe('RuleEventWriter (#448)', () => {
     expect(made.queue.enqueue).not.toHaveBeenCalled();
   });
 
-  it('ключ задания без двоеточий (ограничение BullMQ) и уникален', async () => {
-    const first = ruleJobId({
+  it('ключ задания без двоеточий (ограничение BullMQ) и уникален на событие', async () => {
+    const data = {
       workflowId: WORKFLOW,
-      ruleId: 'a:b',
-      recordKind: 'task',
+      ruleIds: ['a:b'],
+      recordKind: 'task' as const,
       recordId: TASK,
       eventId: EVENT,
-    });
+    };
+    const first = ruleJobId(data);
     expect(first).not.toContain(':');
-    expect(first).toBe(`a_b__${TASK}__${EVENT}`);
+    expect(first).toBe(`${WORKFLOW}__${TASK}__${EVENT}`);
+    // Одно задание на событие × запись: другое событие — другой ключ.
+    expect(ruleJobId({ ...data, eventId: TYPE })).not.toBe(first);
   });
 
   it('обработчик-обёртка регистрируется по типу события', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ConditionPredicate } from './condition-query.js';
 import { checkWorkflowDocument } from './workflow-document-check.js';
 import type {
   WorkflowDraftDocument,
@@ -79,6 +80,12 @@ const mkRule = (id: string, extra: Partial<WorkflowRule> = {}): WorkflowRule => 
   steps: [message],
   onAutomation: false,
   ...extra,
+});
+
+/** Условие правила — общая выборка по самой записи с предикатами. */
+const selfQuery = (...where: ConditionPredicate[]): WorkflowRule['conditions'][number] => ({
+  kind: 'records',
+  query: { subject: { kind: 'self' }, where, quantifier: 'all' },
 });
 
 function baseDocument(rulesOfDoc: WorkflowRule[]): WorkflowDraftDocument {
@@ -180,7 +187,9 @@ describe('проверки правил процесса (#448)', () => {
   it('пересечение не предупреждается: разные условия, разные события, выключенное правило', () => {
     const differentConditions = problemsOf(
       baseDocument([
-        mkRule('r1'),
+        mkRule('r1', {
+          conditions: [selfQuery({ kind: 'field', field: `cf.${FIELD}`, op: 'filled' })],
+        }),
         mkRule('r2', {
           conditions: [
             { kind: 'records', query: { subject: { kind: 'self' }, where: [], quantifier: 'all' } },
@@ -211,6 +220,32 @@ describe('проверки правил процесса (#448)', () => {
       ]),
     );
     expect(codes(problems, 'rule_overlap')).toHaveLength(1);
+  });
+
+  it('условия одного правила — подмножество другого: тоже пересечение', () => {
+    const first = selfQuery({ kind: 'field', field: `cf.${FIELD}`, op: 'filled' });
+    const second = selfQuery({ kind: 'type_is', typeId: FIELD });
+    const problems = problemsOf(
+      baseDocument([
+        mkRule('r1', { conditions: [first] }),
+        mkRule('r2', { conditions: [first, second] }),
+      ]),
+    );
+    const found = codes(problems, 'rule_overlap');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ severity: 'warning', ruleId: 'r2' });
+  });
+
+  it('правило без условий пересекается с любым: пустой набор — подмножество', () => {
+    const problems = problemsOf(
+      baseDocument([
+        mkRule('r1'),
+        mkRule('r2', { conditions: [selfQuery({ kind: 'type_is', typeId: FIELD })] }),
+      ]),
+    );
+    const found = codes(problems, 'rule_overlap');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ severity: 'warning', ruleId: 'r2' });
   });
 
   it('формула-условие вне грамматики — ошибка с ссылкой на правило', () => {

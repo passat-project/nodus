@@ -37,10 +37,11 @@ const strings = (value: unknown): string[] =>
 /**
  * Обработчики событий записей для правил процесса (#448): задача или письмо
  * создана / сменила стадию / изменена → опубликованные правила маршрута типа
- * с подходящим событием ставятся в очередь `workflow-rules` заданием на
- * правило (ключ `rule × запись × событие` — повтор события не даёт второго
- * запуска). Обработчик только ставит задания: условия, шаги, счётчики сбоев и
- * журнал — дело воркера (транзакция правила не трогает действие человека).
+ * с подходящим событием ставятся в очередь `workflow-rules` ОДНИМ заданием на
+ * событие × запись, правила в данных — списком в порядке документа (ключ
+ * `маршрут × запись × событие` — повтор события не даёт второго запуска).
+ * Обработчик только ставит задание: условия, шаги, счётчики сбоев и журнал —
+ * дело воркера (транзакция правила не трогает действие человека).
  *
  * Тип записи и её стадия читаются портом общей выборки (`self`), маршрут типа
  * — репозиторием типов: модуль «Процессы» чужих таблиц не читает (I3).
@@ -83,19 +84,21 @@ export class RuleEventWriter {
       return resultIssued;
     };
 
-    const jobs: RuleJobData[] = [];
+    const ruleIds: string[] = [];
     for (const rule of rules) {
       if (rule.enabled === false) continue;
       if (!(await matches(rule.event, facts, issued))) continue;
-      jobs.push({
-        workflowId,
-        ruleId: rule.id,
-        recordKind: facts.recordKind,
-        recordId: facts.recordId,
-        eventId: event.id,
-      });
+      ruleIds.push(rule.id);
     }
-    await this.queue.enqueue(jobs);
+    // Одно задание на событие: воркер исполнит правила по порядку документа.
+    const job: RuleJobData = {
+      workflowId,
+      ruleIds,
+      recordKind: facts.recordKind,
+      recordId: facts.recordId,
+      eventId: event.id,
+    };
+    await this.queue.enqueue(ruleIds.length === 0 ? [] : [job]);
   }
 }
 
