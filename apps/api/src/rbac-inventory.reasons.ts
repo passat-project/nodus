@@ -158,6 +158,13 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /letters/:id/view': LETTER_VISIBLE_ONE,
   'POST /letters/:id/join': LETTER_VISIBLE_ONE,
   'GET /letters/:id/transitions': LETTER_VISIBLE_ONE,
+  // Поручения и сбор отметок письма (#463): видимость письма (404 без
+  // оракула) + права кнопки/хоста сбора проверяет сервис.
+  'GET /letters/:id/assignments': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/submit': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/withdraw': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/return': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/exclude': LETTER_VISIBLE_ONE,
   'POST /letters/:id/transitions/:transitionId': LETTER_VISIBLE_ONE,
   // Действия письма без смены статуса (#633, аудит В1): та же граница, что у
   // кнопок перехода — видимость письма проверяет сервис (404 чужому).
