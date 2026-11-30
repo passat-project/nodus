@@ -1,4 +1,4 @@
-import { FileText, Loader2, Upload } from 'lucide-react';
+import { FileText, Loader2, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { EffectiveSection, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -42,8 +42,10 @@ export function ResultFilesSection({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const allIds = draftMessageIds(draft);
   const { data } = useMessagesLookup(conversationId, allIds, conversationId !== null);
-  const attachments = (data?.items ?? []).flatMap((m) =>
-    m.attachments.filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file'),
+  const attachments = (data?.items ?? []).flatMap((message) =>
+    message.attachments
+      .filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file')
+      .map((attachment) => ({ attachment, messageId: message.id })),
   );
   const editable = !disabled && conversationId !== null;
 
@@ -142,26 +144,42 @@ export function ResultFilesSection({
       )}
       {attachments.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {attachments.map((attachment) => (
-            <button
+          {attachments.map(({ attachment, messageId }) => (
+            <span
               key={attachment.id}
-              type="button"
-              onClick={() => useViewerStore.getState().open(toViewerTarget(attachment))}
-              className="flex max-w-44 min-w-0 items-center gap-1.5 rounded-md border border-border px-1.5 py-1 text-left text-xs transition-colors hover:bg-accent"
-              title={attachment.name}
+              className="flex max-w-44 min-w-0 items-center rounded-md border border-border text-xs transition-colors hover:bg-accent/40"
             >
-              {attachment.kind === 'image' && (attachment.thumbnailUrl ?? attachment.url) ? (
-                <img
-                  src={attachment.thumbnailUrl ?? attachment.url ?? ''}
-                  alt={attachment.name}
-                  className="size-6 shrink-0 rounded object-cover"
-                  loading="lazy"
-                />
-              ) : (
-                <FileText className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-              )}
-              <span className="min-w-0 truncate">{attachment.name}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => useViewerStore.getState().open(toViewerTarget(attachment))}
+                className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-1.5 text-left"
+                title={attachment.name}
+              >
+                {attachment.kind === 'image' && (attachment.thumbnailUrl ?? attachment.url) ? (
+                  <img
+                    src={attachment.thumbnailUrl ?? attachment.url ?? ''}
+                    alt={attachment.name}
+                    className="size-6 shrink-0 rounded object-cover"
+                    loading="lazy"
+                  />
+                ) : (
+                  <FileText
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                  />
+                )}
+                <span className="min-w-0 truncate">{attachment.name}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`${ui.common.remove}: ${attachment.name}`}
+                title={ui.common.remove}
+                onClick={() => toggleFile(messageId)}
+                className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-3.5" strokeWidth={1.75} />
+              </button>
+            </span>
           ))}
         </div>
       ) : null}
