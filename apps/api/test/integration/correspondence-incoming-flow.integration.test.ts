@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сквозной сценарий входящего #463: шесть связанных шагов одной фикстуры */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ErrorCode,
