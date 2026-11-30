@@ -55,6 +55,16 @@ export function getDesktopBridge(): NodusDesktopGlobal | null {
   return typeof window !== 'undefined' && window.nodusDesktop ? window.nodusDesktop : null;
 }
 
+/**
+ * Плашка таймера (#1049) есть в этой оболочке: команда пуша объявлена.
+ * Старая установленная оболочка команды не знает — там остаётся чип топбара,
+ * иначе индикатор идущего таймера пропал бы совсем (обновление оболочки ждёт
+ * решения пользователя, #263).
+ */
+export function hasTimerWidget(): boolean {
+  return typeof getDesktopBridge()?.setTimerWidgetState === 'function';
+}
+
 /** Портал открыт внутри десктоп-оболочки (не в браузере). */
 export function isDesktopShell(): boolean {
   return getDesktopBridge() !== null;

@@ -7,7 +7,13 @@ import {
   type TimerWidgetState,
 } from '@nodus/contracts';
 
-import { usePauseTimer, useResumeTimer, useRunningTimer, useStopTimer } from '../api/time-api.js';
+import {
+  timerElapsedSeconds,
+  usePauseTimer,
+  useResumeTimer,
+  useRunningTimer,
+  useStopTimer,
+} from '../api/time-api.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { useUiPrefsStore } from '../../../shared/preferences/ui-prefs-store.js';
 import { getDesktopBridge, isDesktopShell } from '../../../shared/desktop/desktop-bridge-global.js';
@@ -27,25 +33,6 @@ import { onDesktopEvent } from '../../../shared/desktop/desktop-bridge.js';
  * состояние/задача/настройки/тема — не секундный тик.
  */
 
-/** Свежий якорь времени из записи таймера: accumulated + текущий сегмент
- *  (та же формула, что у сервера в elapsedSeconds ответа, #1049). Пауза —
- *  accumulated заморожен. */
-function freshElapsed(timer: {
-  startedAt: string;
-  state?: string;
-  accumulatedSeconds?: number;
-  elapsedSeconds?: number;
-}): number {
-  const accumulated = Math.max(0, Math.floor(timer.accumulatedSeconds ?? 0));
-  if (timer.state === 'paused') return accumulated;
-  const started = Date.parse(timer.startedAt);
-  if (!Number.isFinite(started)) {
-    // Страховка на битую дату: серверное значение ответа, иначе ноль.
-    return Math.max(0, Math.floor(timer.elapsedSeconds ?? 0));
-  }
-  return accumulated + Math.max(0, Math.floor((Date.now() - started) / 1000));
-}
-
 function currentTheme(): 'light' | 'dark' {
   return typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark'
     ? 'dark'
@@ -58,7 +45,7 @@ function currentTheme(): 'light' | 'dark' {
  * канала, поэтому один хост, а не два разрозненных эффекта.
  */
 export function useTimerWidgetBridge(): void {
-  const { data: timer } = useRunningTimer();
+  const { data: timer, dataUpdatedAt } = useRunningTimer();
   const prefExpanded = useUiPrefsStore((s) => s.personal.timerWidget?.expanded);
   const prefShowSeconds = useUiPrefsStore((s) => s.personal.timerWidget?.showSeconds);
   const setTimerWidget = useUiPrefsStore((s) => s.setTimerWidget);
@@ -81,7 +68,9 @@ export function useTimerWidgetBridge(): void {
           entryId: timer.entryId,
           task: { id: timer.task.id, number: timer.task.number, title: timer.task.title },
           state: timer.state === 'paused' ? ('paused' as const) : ('running' as const),
-          elapsedSeconds: freshElapsed(timer),
+          // База сервера + дрейф на часах клиента: сдвиг часов не разводит
+          // табло плашки и табло портала (#1049).
+          elapsedSeconds: timerElapsedSeconds(timer, dataUpdatedAt, Date.now()),
           updatedAt: new Date().toISOString(),
           theme: currentTheme(),
           settings: {
@@ -119,7 +108,7 @@ export function useTimerWidgetBridge(): void {
       attributeFilter: ['data-theme'],
     });
     return () => observer.disconnect();
-  }, [timer, prefExpanded, prefShowSeconds]);
+  }, [timer, dataUpdatedAt, prefExpanded, prefShowSeconds]);
 
   // Действия из плашки (оболочка → веб): pause/resume/stop — те же мутации,
   // что у in-app таймера; open-task — карточка задачи; update-settings —

@@ -88,6 +88,15 @@ describe('AuditInterceptor', () => {
     expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'time-1' }));
   });
 
+  it('entityId берётся из параметра entryId, когда id в маршруте нет (#1049 time_delete)', async () => {
+    const { interceptor, audit } = createInterceptor(METADATA);
+    const context = createContext({ params: { entryId: 'time-9' } });
+    // DELETE/стоп-подобные ответы без тела id — единственный источник это параметр.
+    await lastValueFrom(interceptor.intercept(context, createNext({ ok: true })));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'time-9' }));
+  });
+
   it('сбой записи аудита не роняет ответ', async () => {
     const { interceptor, audit, logger } = createInterceptor(METADATA);
     audit.append.mockRejectedValue(new Error('db down'));

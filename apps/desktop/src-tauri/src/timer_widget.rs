@@ -16,9 +16,10 @@
 //! нижние углы садятся ровно на панель задач. Позиция = ребро + доля вдоль
 //! него (ratio 0..1) — переживает смену монитора/DPI; хранится локально в
 //! `timer-widget.json` конфиг-каталога (без токенов и кредов, ADR-0019).
-//! Перетаскивание — нативное `start_dragging` (свободное за пилюлю), после
-//! затихания Moved-шлейфа (debounce) окно примагничивается к ближайшему
-//! разрешённому ребру/углу — свободного парения нет.
+//! Перетаскивание — рельса периметра: мини-UI шлёт точку курсора
+//! (`timer_widget_drag_to`), Rust проецирует её на ближайшее разрешённое ребро
+//! (`snap_to_edge`) — свободного парения нет; по отпусканию док запоминается
+//! (`timer_widget_drag_end`).
 //!
 //! Фокус (#709): окно неактивируемое (`.focusable(false)` — tao держит
 //! `WS_EX_NOACTIVATE`), клики по кнопкам при этом работают, а клавиатуру
@@ -297,9 +298,6 @@ struct WidgetState {
     /// от собственных перестановок не должен запускать повторный snap —
     /// иначе пилюля «пружинит» у правого ребра при раскрытии.
     last_geom_change: Option<std::time::Instant>,
-    /// Поколение отложенного закрытия: null-пуш не закрывает окно, если
-    /// состояние вернулось раньше дебаунса (антимерцание).
-    close_gen: u64,
 }
 
 const fn fresh_state() -> WidgetState {
@@ -322,7 +320,6 @@ const fn fresh_state() -> WidgetState {
         hit: None,
         dock_sig: (Edge::Top, false, (true, false, false, false)),
         last_geom_change: None,
-        close_gen: 0,
     }
 }
 
@@ -825,7 +822,6 @@ pub async fn set_timer_widget_state(
         // доступ к мьютексу — обращаемся путём модуля.
         let mut st = self::state();
         st.payload = Some(payload);
-        st.close_gen += 1;
         !st.window_live
     };
     if need_window {
@@ -918,17 +914,6 @@ pub fn timer_widget_set_size(
     }
     reposition(&app);
     Ok(())
-}
-
-/// Перетаскивание за пилюлю: мини-UI зовёт нативный хват только после
-/// порога 4 px, поэтому короткий клик остаётся кликом. Примагничивание —
-/// по затиханию Moved-шлейфа (`on_moved`).
-#[tauri::command]
-pub fn timer_widget_start_drag(window: WebviewWindow) {
-    if !is_widget(window.label()) {
-        return;
-    }
-    let _ = window.start_dragging();
 }
 
 /// Канал единственного debounce-сторожа перетаскивания. На каждый Moved

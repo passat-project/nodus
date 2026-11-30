@@ -60,7 +60,7 @@ export class TimeController {
 
   @Post('timer/pause')
   @HttpCode(200)
-  @Audit({ action: 'task.timer_pause', entity: 'task' })
+  @Audit({ action: 'task.timer_pause', entity: 'time_entry' })
   @ApiOperation({
     summary:
       'Приостановить свой таймер (#1049); повторная пауза — текущее состояние без нового события',
@@ -78,7 +78,7 @@ export class TimeController {
 
   @Post('timer/resume')
   @HttpCode(200)
-  @Audit({ action: 'task.timer_resume', entity: 'task' })
+  @Audit({ action: 'task.timer_resume', entity: 'time_entry' })
   @ApiOperation({
     summary:
       'Продолжить свой таймер после паузы (#1049); повтор — текущее состояние без нового события',
@@ -95,7 +95,7 @@ export class TimeController {
 
   @Delete('time-entries/:entryId')
   @HttpCode(204)
-  @Audit({ action: 'task.time_delete', entity: 'task' })
+  @Audit({ action: 'task.time_delete', entity: 'time_entry' })
   @ApiOperation({ summary: 'Удалить запись времени (автор или task.manage_any)' })
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
