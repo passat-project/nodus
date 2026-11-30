@@ -45,6 +45,18 @@ export function LetterResolutionBlock({ letter }: { letter: LetterDetail }) {
           <Signature person={letter.resolver} at={letter.resolvedAt} />
         </div>
         <div className="px-4 py-3">
+          {/* «Кому» — исполнитель письма, первой строкой, как на бумаге
+              (вердикт владельца 07.12: резолюция адресована исполнителю). */}
+          {letter.executor ? (
+            <div className="mb-1.5 flex min-w-0 items-center gap-1.5 text-sm font-medium">
+              <PersonAvatar
+                name={letter.executor.displayName}
+                avatarUrl={letter.executor.avatarUrl}
+                className="size-5"
+              />
+              <span className="truncate">{withoutPatronymic(letter.executor.displayName)}</span>
+            </div>
+          ) : null}
           {letter.resolution ? (
             <div className="text-[15px] leading-relaxed whitespace-pre-wrap text-foreground">
               <LinkifiedText text={letter.resolution} />

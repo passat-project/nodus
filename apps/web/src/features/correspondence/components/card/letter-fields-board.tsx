@@ -151,19 +151,9 @@ export const LetterFieldsBoard = memo(function LetterFieldsBoard({
         />
       ),
     },
-    // Исполнитель письма и наблюдатели (#463): поля письма, а не часть
+    // Наблюдатели (#463): поле письма; исполнитель письма — «кому» в рамке
     // резолюции (вердикт владельца 07.12). Назначает кнопка «На исполнение»,
-    // меняет действие «Сменить исполнителя письма» — по месту не правятся.
-    ...(letter.executor
-      ? [
-          {
-            key: 'executor',
-            icon: <UserRound className="size-3.5" />,
-            label: ui.automation.requirableFields.executor,
-            render: () => <PeopleValue people={[letter.executor!]} />,
-          },
-        ]
-      : []),
+    // по месту не правятся.
     ...(letter.observers.length > 0
       ? [
           {
