@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -167,4 +167,105 @@ describe('MediaPickerButton: вкладка эмодзи (#130/#143)', () => {
     // Тот же DOM-узел: вкладка не создавалась заново — стикеры не грузятся повторно.
     expect(panel.isConnected).toBe(true);
   }, 30000);
+});
+
+/**
+ * Наведение vs нажатие (#1111): панель открывается и наведением (250 мс), и
+ * кликом. Клик по кнопке, когда панель уже открыта наведением, НЕ закрывает
+ * её (пинит, канон #288) — иначе нажатие сразу после наведения выглядело как
+ * мгновенное закрытие. Нажатие кнопки мыши отменяет ещё не сработавшее
+ * открытие; возврат курсора отменяет закрытие; grace ухода — 500 мс (#821).
+ * React синтезирует enter/leave из mouseover/mouseout — шлём их, не mouseEnter.
+ */
+describe('MediaPickerButton: наведение и нажатие (#1111)', () => {
+  const HOVER_OPEN_MS = 250;
+  const CLOSE_GRACE_MS = 500;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const trigger = () => document.body.querySelector('button[aria-label="Эмодзи"]') as HTMLElement;
+  const panel = () => document.body.querySelector('[role="tablist"]');
+  const enter = (init: MouseEventInit = {}) =>
+    fireEvent.mouseOver(trigger(), { relatedTarget: document.body, ...init });
+  const leave = () => fireEvent.mouseOut(trigger(), { relatedTarget: document.body });
+  const tick = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+
+  it('наведение открывает панель через 250 мс', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS - 1);
+    expect(panel()).toBeNull();
+    tick(1);
+    expect(panel()).not.toBeNull();
+  });
+
+  it('клик по кнопке не закрывает панель, открытую наведением (репро #1111)', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS);
+    expect(panel()).not.toBeNull();
+    // Клик «пинит»: панель остаётся, а не вспыхивает и исчезает.
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+    // Повторный клик по закреплённой панели — обычное закрытие.
+    fireEvent.click(trigger());
+    expect(panel()).toBeNull();
+  });
+
+  it('нажатие до срабатывания наведения отменяет hover-открытие', () => {
+    setup();
+    enter();
+    tick(100);
+    fireEvent.pointerDown(trigger());
+    tick(HOVER_OPEN_MS); // без отмены таймер открыл бы панель на 250-й мс
+    expect(panel()).toBeNull();
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+  });
+
+  it('возврат курсора на кнопку отменяет запланированное закрытие', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS);
+    leave();
+    tick(CLOSE_GRACE_MS - 100);
+    enter();
+    tick(CLOSE_GRACE_MS * 2);
+    expect(panel()).not.toBeNull();
+  });
+
+  it('уход курсора закрывает панель через полсекунды', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS);
+    leave();
+    tick(CLOSE_GRACE_MS - 1);
+    expect(panel()).not.toBeNull();
+    tick(1);
+    expect(panel()).toBeNull();
+  });
+
+  it('панель, открытая кликом, от ухода курсора не закрывается', () => {
+    setup();
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+    leave();
+    tick(CLOSE_GRACE_MS * 2);
+    expect(panel()).not.toBeNull();
+  });
+
+  it('перетаскивание выделения через кнопку панель не открывает (#620)', () => {
+    setup();
+    enter({ buttons: 1 });
+    tick(HOVER_OPEN_MS);
+    expect(panel()).toBeNull();
+  });
 });
