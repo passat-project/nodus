@@ -76,6 +76,13 @@ const FIELD_KEYS = {
   deadline: 'deadline',
   assigneeId: 'assignee',
   plannedMinutes: 'plannedMinutes',
+  // Поля письма (#463): ключ ввода → ключ поля окна.
+  resolution: 'resolution',
+  executorId: 'executor',
+  projectId: 'project',
+  observerIds: 'observers',
+  readerIds: 'readers',
+  addresseeId: 'addressee',
 } satisfies Partial<Record<keyof NonNullable<TransitionFormInput['fields']>, string>>;
 
 /** Разрешённое и обязательное содержимое окна по эффективным разделам. */

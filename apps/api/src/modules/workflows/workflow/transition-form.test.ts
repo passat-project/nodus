@@ -57,6 +57,27 @@ describe('окно перехода на сервере (#380)', () => {
     ]);
   });
 
+  it('поля письма (#463): ключи ввода окна резолюции сверяются с полями окна', () => {
+    const sections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'fields', fields: ['resolution', 'executor', 'project', 'readers'] }],
+    });
+    const input = {
+      fields: {
+        resolution: 'Подготовить ответ',
+        executorId: '00000000-0000-4000-8000-000000000001',
+        projectId: null,
+        readerIds: [],
+      },
+    };
+    expect(checkFormInput(sections, input as never).unexpected).toEqual([]);
+    expect(
+      checkFormInput(sections, {
+        fields: { addresseeId: '00000000-0000-4000-8000-000000000002' },
+      } as never).unexpected,
+    ).toEqual(['fields.addresseeId']);
+  });
+
   it('обязательная причина отсутствует — missing', () => {
     const sections = sectionsOf({
       enabled: true,
