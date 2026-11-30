@@ -18,5 +18,7 @@ export async function printStatus({ pids, pidAlive, portBusy, ports, mode }) {
   // Контур владельца (чужой процесс — только проба порта): сюда отсылают на
   // приёмку, а он может быть выключен — видимость вместо предположения.
   const devUp = await portBusy(5173);
-  console.log(`dev-owner :5173  ${devUp ? 'up (владельца)' : 'down — приёмку отдавать на :4173'}`);
+  console.log(
+    `dev-owner :5173  ${devUp ? 'up (владельца)' : `down — приёмку отдавать на :${ports.web}`}`,
+  );
 }
