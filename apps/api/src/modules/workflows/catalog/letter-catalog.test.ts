@@ -188,6 +188,12 @@ describe('маршрут входящего — резолюция, поруче
         expect.objectContaining({ kind: 'create_tasks', templateId: TEMPLATE_ID }),
       ]),
     );
+    // «Расписать сразу» (#463) — строки поручений в окне, а не галочки.
+    expect(distributeNow!.rules.steps[1]).toMatchObject({
+      kind: 'create_tasks',
+      mode: { kind: 'rows' },
+      untilClosed: false,
+    });
     const allDone = document.rules!.find((rule) => rule.name === 'Все поручения с итогом');
     expect(allDone!.event).toEqual({ kind: 'created_closed' });
     expect(allDone!.steps[0]).toMatchObject({

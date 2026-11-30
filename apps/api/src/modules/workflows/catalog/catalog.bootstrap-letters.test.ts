@@ -145,7 +145,7 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
       }),
     ]);
 
-    // «Расписать сразу»: по задаче на каждого отмеченного, шаблон «Поручение».
+    // «Расписать сразу»: по задаче на строку окна, шаблон «Поручение».
     expect(dataOf('distribute_now').rules.validators).toEqual([
       { kind: 'fields_required', fields: ['resolution'] },
       expect.objectContaining({
@@ -156,7 +156,7 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
     expect(dataOf('distribute_now').rules.steps[1]).toMatchObject({
       kind: 'create_tasks',
       templateId: catalogUuid('task.assignment', 'template', 'assignment'),
-      mode: { kind: 'per_value', source: { kind: 'employees' } },
+      mode: { kind: 'rows' },
       untilClosed: false,
     });
 

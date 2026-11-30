@@ -86,6 +86,8 @@ function harness(
     source?: Partial<ConditionRecordData>;
     heads?: Map<string, string>;
     people?: string[];
+    /** Срок шаблона: значения шаблона считает `runner.values` (#463). */
+    deadline?: string;
   } = {},
 ) {
   const runtime = {
@@ -143,7 +145,10 @@ function harness(
   // Расчёт значений шаблона в окне формы (#463) — в отдельном наборе.
   const runner = {
     text: vi.fn(async () => 'Проверить смету'),
-    values: vi.fn(async () => ({ customFields: {} })),
+    values: vi.fn(async () => ({
+      ...(opts.deadline ? { deadline: opts.deadline } : {}),
+      customFields: {},
+    })),
   };
   const service = new StepInputs(
     conditions as never,
@@ -210,6 +215,8 @@ describe('StepInputs — галочки «уже выдано» (#436)', () => {
         folder: false,
         projectId: 'project-1',
         pickPeople: false,
+        rows: false,
+        rowDefaults: null,
         form: null,
       },
     ]);
@@ -268,6 +275,8 @@ describe('StepInputs — какие шаги попадают в окно (#436)
         folder: false,
         projectId: 'project-1',
         pickPeople: false,
+        rows: false,
+        rowDefaults: null,
         form: null,
       },
     ]);
@@ -358,6 +367,49 @@ describe('StepInputs — какие шаги попадают в окно (#436)
     const [transition] = (await decorate(service)).transitions;
 
     expect(transition?.stepInputs?.map((input) => input.stepId)).toEqual(['step-1', 'step-2']);
+  });
+});
+
+describe('StepInputs — строки поручений в окне (#463)', () => {
+  const rowsStep = () => step({ mode: { kind: 'rows' } });
+
+  it('режим rows: шаг в окне, rows=true, умолчание строки — срок шаблона', async () => {
+    const { service, runner } = harness({
+      steps: [rowsStep()],
+      deadline: '2026-12-01T00:00:00.000Z',
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs).toEqual([
+      {
+        stepId: 'step-1',
+        templateName: 'Задание сметчику',
+        // Строки заменяют галочки: значений источника у режима нет.
+        picks: null,
+        assignee: null,
+        defaultAssignee: null,
+        folder: false,
+        projectId: 'project-1',
+        pickPeople: false,
+        rows: true,
+        rowDefaults: { deadline: '2026-12-01T00:00:00.000Z' },
+        form: null,
+      },
+    ]);
+    // Срок строки — тот же расчёт значений шаблона, что на нажатии.
+    expect(runner.values).toHaveBeenCalled();
+  });
+
+  it('у остальных режимов строк нет: rows=false, rowDefaults=null', async () => {
+    const { service } = harness({
+      steps: [step({ place: { kind: 'window_folder' } })],
+      deadline: '2026-12-01T00:00:00.000Z',
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]).toMatchObject({ rows: false, rowDefaults: null });
   });
 });
 

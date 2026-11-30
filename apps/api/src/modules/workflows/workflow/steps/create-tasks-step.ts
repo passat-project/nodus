@@ -167,7 +167,9 @@ export async function runCreateTasks(
     for (const row of rows) {
       items.push({
         title: row.title,
-        assigneeId: row.assigneeId ?? (await assigneeOf(rule, '', null, input, defaults, deps)),
+        // Исполнителя строки задаёт сама строка; нет его — правило шаблона.
+        // Прежние `assignees` окна (галочки) к строкам не применяются.
+        assigneeId: row.assigneeId ?? (await assigneeOf(rule, '', null, undefined, defaults, deps)),
         deadline: row.deadline ?? templateValues.deadline,
         valueKey: null,
       });

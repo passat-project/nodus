@@ -361,7 +361,9 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
           id: 'distribute_now',
           templateId: TEMPLATE,
           place: { kind: 'same_folder' },
-          mode: { kind: 'per_value', source: { kind: 'employees' } },
+          // «Расписать сразу» (#463): строки поручений в окне — название,
+          // исполнитель и срок на строку, по задаче на строку.
+          mode: { kind: 'rows' },
           untilClosed: false,
         },
       ],

@@ -163,6 +163,17 @@ export class StepInputs implements WorkflowStepInputsReader {
       // Галочки-сотрудники (#463): списка у окна нет — нажавший выбирает
       // людей сам, поэтому такой шаг всегда попадает в окно.
       const pickPeople = step.mode.kind === 'per_value' && step.mode.source.kind === 'employees';
+      // Строки поручений (#463, «Расписать сразу»): окно спрашивает название,
+      // исполнителя и срок на строку — такой шаг всегда попадает в окно.
+      // Умолчание новой строки — срок шаблона: тот же расчёт, что на нажатии.
+      const rows = step.mode.kind === 'rows';
+      const rowDefaults = rows
+        ? {
+            deadline: (
+              await runnerTemplateValues(this.runner, tx, entity, actor, template, step.id)
+            ).deadline,
+          }
+        : null;
       // Папку выбирают только в проекте: у записи без проекта папок нет, и
       // дерево окну показать нечего — шаг откажет на нажатии понятной
       // причиной (публикация проекта не знает).
@@ -173,7 +184,7 @@ export class StepInputs implements WorkflowStepInputsReader {
         step.form === true && step.mode.kind === 'single'
           ? await this.formOf(tx, entity, actor, template, defaults, step.id)
           : null;
-      if (picks === null && assignee === null && !folder && !pickPeople && form === null) {
+      if (picks === null && assignee === null && !folder && !pickPeople && !rows && form === null) {
         continue;
       }
       descriptors.push({
@@ -185,6 +196,8 @@ export class StepInputs implements WorkflowStepInputsReader {
         folder,
         projectId: source.projectId,
         pickPeople,
+        rows,
+        rowDefaults,
         form,
       });
     }

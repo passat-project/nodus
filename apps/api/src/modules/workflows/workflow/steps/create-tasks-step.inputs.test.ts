@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- ввод окна шага создания задач (#463): галочки × строки × форма — один сценарий нажатия */
 import { describe, expect, it, vi } from 'vitest';
 import {
   ErrorCode,
@@ -16,8 +17,9 @@ import type { ConditionRecordData } from '../../../custom-fields/ports/condition
 import { runCreateTasks, type CreateTasksDeps } from './create-tasks-step.js';
 
 /** Ввод окна шага «Создать задачи по шаблону» (#463): галочки-сотрудники
- *  (источник `employees`), форма создания в окне, описание шаблона и
- *  конфиденциальность источника — продолжение набора `create-tasks-step.test.ts`. */
+ *  (источник `employees`), строки поручений (`rows`), форма создания в окне,
+ *  описание шаблона и конфиденциальность источника — продолжение набора
+ *  `create-tasks-step.test.ts`. */
 
 type CreateTasksStep = Extract<CatalogStep, { kind: 'create_tasks' }>;
 
@@ -238,6 +240,100 @@ describe('runCreateTasks — форма создания в окне (#463)', ()
     );
 
     expect(createdInput(creator).title).toBe('Проверить смету → АР');
+  });
+});
+
+describe('runCreateTasks — строки поручений (#463)', () => {
+  const rowsStep = () => step({ mode: { kind: 'rows' } });
+  const ask = { template: template({ assignee: { kind: 'ask' as const } }) };
+  /** Действующие сотрудники строк: проверка присланных значений, срок шаблона. */
+  const active = (ids: string[]) =>
+    harness(
+      {
+        pickOptions: vi.fn(async () => new Map(ids.map((id) => [id, `Сотрудник ${id}`]))),
+        fields: vi.fn(async () => ({ deadline: '2026-11-20T00:00:00.000Z' })),
+      },
+      ask,
+    );
+
+  it('две строки — две задачи: названия и исполнители строк, срок строки поверх шаблона', async () => {
+    const { deps, creator } = active([USER_1, USER_2]);
+
+    const created = await runCreateTasks(
+      TX,
+      rowsStep(),
+      {
+        rows: [
+          { title: 'Смета АР', assigneeId: USER_1, deadline: '2026-12-01T00:00:00.000Z' },
+          { title: 'Смета КЖ', assigneeId: USER_2 },
+        ],
+      },
+      deps,
+    );
+
+    expect(created).toHaveLength(2);
+    // Название — ровно строка окна: подписи « → имя» у строк нет.
+    expect(createdInput(creator, 0).title).toBe('Смета АР');
+    expect(createdInput(creator, 0)).toMatchObject({
+      assigneeId: USER_1,
+      deadline: '2026-12-01T00:00:00.000Z',
+      origin: { valueKey: null },
+    });
+    expect(createdInput(creator, 1).title).toBe('Смета КЖ');
+    expect(createdInput(creator, 1)).toMatchObject({
+      assigneeId: USER_2,
+      // Срок шаблона — если строка своего не задала.
+      deadline: '2026-11-20T00:00:00.000Z',
+    });
+    // Исполнители строк проверены как действующие сотрудники.
+    expect(deps.pickOptions).toHaveBeenCalledWith({ kind: 'employees' }, [USER_1, USER_2]);
+  });
+
+  it('строк нет — step_input_missing, ничего не создано', async () => {
+    const { deps, creator } = active([USER_1]);
+
+    await expect(runCreateTasks(TX, rowsStep(), undefined, deps)).rejects.toMatchObject({
+      details: { reason: 'step_input_missing' },
+    });
+    await expect(runCreateTasks(TX, rowsStep(), { rows: [] }, deps)).rejects.toMatchObject({
+      details: { reason: 'step_input_missing' },
+    });
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+
+  it('уволенный исполнитель строки — step_input_missing, ничего не создано', async () => {
+    // USER_2 проверка действующих не вернула: уволен или неизвестен.
+    const { deps, creator } = active([USER_1]);
+
+    await expect(
+      runCreateTasks(
+        TX,
+        rowsStep(),
+        {
+          rows: [
+            { title: 'Смета АР', assigneeId: USER_1 },
+            { title: 'Смета КЖ', assigneeId: USER_2 },
+          ],
+        },
+        deps,
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+
+  it('защита от повтора к строкам не применяется', async () => {
+    const { deps, creator } = active([USER_1]);
+    creator.openOrigins.mockResolvedValue([{ taskId: 'open-1', name: 'Смета АР', valueKey: null }]);
+
+    const created = await runCreateTasks(
+      TX,
+      rowsStep(),
+      { rows: [{ title: 'Смета АР', assigneeId: USER_1 }] },
+      deps,
+    );
+
+    expect(created).toHaveLength(1);
+    expect(creator.openOrigins).not.toHaveBeenCalled();
   });
 });
 

@@ -195,6 +195,8 @@ describe('StepInputs — галочки-сотрудники (#463)', () => {
         folder: false,
         projectId: 'project-1',
         pickPeople: true,
+        rows: false,
+        rowDefaults: null,
         form: null,
       },
     ]);
