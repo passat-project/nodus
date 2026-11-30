@@ -2,6 +2,7 @@ mod activity;
 mod anchor;
 mod badge;
 mod bridge;
+mod context_menu;
 mod deep_link;
 mod download_progress;
 mod download_registry;
@@ -130,6 +131,10 @@ pub fn run() {
             // Прогресс скачиваний (#1069): проценты из WebView2 для карточки
             // «Скачивается» — wry отдаёт только старт/финиш.
             download_progress::install(&handle);
+            // Правый клик (#1131): из штатного меню WebView2 выкидывается
+            // только «Направление письма» — подсказки орфографии остаются.
+            // Веб глушит меню целиком лишь на оболочках без этого фильтра.
+            context_menu::install(&handle);
             // Реестр загрузок (#1038, раздел 5): помнит последние 100 между
             // запусками; битый файл = пустой реестр (лог, не паника).
             download_registry::load_registry(&handle);

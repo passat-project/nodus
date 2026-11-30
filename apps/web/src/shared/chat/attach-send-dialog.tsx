@@ -349,7 +349,7 @@ export function AttachSendDialogHost() {
             // Клик по чипу — поповер правки label (#228, как композер).
             onClick={(event) => captionMentions.handleCaptionClick(event.currentTarget)}
             onKeyDown={handleCaptionKeyDown}
-            // Оболочка: без браузерного меню WebView2 (#1081).
+            // Оболочка: меню гейтится по версии (нативный фильтр с 1.0.26) — #1081, #1131.
             onContextMenu={suppressShellContextMenu}
             placeholder={ui.chat.attachCaption}
             rows={2}
