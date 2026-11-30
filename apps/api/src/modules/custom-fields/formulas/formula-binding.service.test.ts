@@ -26,7 +26,6 @@ function stubs(
       ? {
           id: DEF,
           isCompany: false,
-          isEmployee: false,
           type: 'number',
           bindings: [
             { targetKind: 'process_type', targetId: T_TASK },
@@ -73,23 +72,13 @@ describe('FormulaBindingService.applyWithinTx: атомарная замена �
   it('глобальная переменная и отсутствующее определение — отказ', async () => {
     const company = stubs({ row: { id: DEF, isCompany: true, type: 'number', bindings: [] } });
     const failure = await company.service
-      .applyWithinTx(
-        {} as never,
-        { id: DEF, isCompany: true, isEmployee: false, type: 'number' },
-        {},
-        'u',
-      )
+      .applyWithinTx({} as never, { id: DEF, isCompany: true, type: 'number' }, {}, 'u')
       .catch((error: unknown) => error);
     expect((failure as DomainException).code).toBe(ErrorCode.CUSTOM_FIELD_BINDING_INVALID);
 
     const missing = stubs({ row: null });
     const notFound = await missing.service
-      .applyWithinTx(
-        {} as never,
-        { id: DEF, isCompany: false, isEmployee: false, type: 'number' },
-        {},
-        'u',
-      )
+      .applyWithinTx({} as never, { id: DEF, isCompany: false, type: 'number' }, {}, 'u')
       .catch((error: unknown) => error);
     expect((notFound as DomainException).code).toBe(ErrorCode.NOT_FOUND);
   });
@@ -99,7 +88,7 @@ describe('FormulaBindingService.applyWithinTx: атомарная замена �
     const failure = await service
       .applyWithinTx(
         {} as never,
-        { id: DEF, isCompany: false, isEmployee: false, type: 'number' },
+        { id: DEF, isCompany: false, type: 'number' },
         { 'unbound-target': AST },
         'u',
       )
@@ -114,7 +103,7 @@ describe('FormulaBindingService.applyWithinTx: атомарная замена �
     const failure = await d.service
       .applyWithinTx(
         {} as never,
-        { id: DEF, isCompany: false, isEmployee: false, type: 'number' },
+        { id: DEF, isCompany: false, type: 'number' },
         { [T_TASK]: AST },
         'u',
       )
@@ -127,7 +116,7 @@ describe('FormulaBindingService.applyWithinTx: атомарная замена �
     const d = stubs();
     await d.service.applyWithinTx(
       {} as never,
-      { id: DEF, isCompany: false, isEmployee: false, type: 'number' },
+      { id: DEF, isCompany: false, type: 'number' },
       { [T_NODE]: AST },
       'u',
     );
@@ -217,19 +206,11 @@ describe('FormulaBindingService.write: одна привязка (#632, Р6)', (
   });
 });
 
-describe('FormulaBindingService: атрибут сотрудника (#814)', () => {
-  it('формула ячейки/привязки employee — 422 reason employee', async () => {
+describe('FormulaBindingService: «Карточка сотрудника» (#814)', () => {
+  it('формула места employeeCard + тип задачи разрешена — карточка не мешает', async () => {
     const d = stubs();
     await expect(
-      d.service.applyWithinTx(
-        {} as never,
-        { id: DEF, isCompany: false, isEmployee: true, type: 'number' },
-        {},
-        'u',
-      ),
-    ).rejects.toMatchObject({
-      code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-      details: { reason: 'employee' },
-    });
+      d.service.applyWithinTx({} as never, { id: DEF, isCompany: false, type: 'number' }, {}, 'u'),
+    ).resolves.toBeUndefined();
   });
 });

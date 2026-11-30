@@ -91,6 +91,17 @@ export function FieldDialogForm({
   const hasSettings =
     family !== null &&
     (familyModifier(family) !== null || family === 'number' || family === 'money');
+  // «Карточка сотрудника» (#814) — место использования, а не вид: умолчание,
+  // отчёты и формулы относятся к местам-записям. Если отмечена ТОЛЬКО
+  // карточка — секции скрыты (значение всегда вводится вручную); если есть и
+  // запись — секции видны и работают для неё.
+  const recordUsage =
+    draft.bindings.processTypeIds.length +
+      draft.bindings.projectTypeIds.length +
+      draft.bindings.nodeKindIds.length >
+    0;
+  const showRecordMechanics =
+    !draft.isCompany && family !== 'counter' && (!draft.bindings.employeeCard || recordUsage);
   // Вид использования фиксируется при создании: PATCH не меняет isCompany,
   // а переключение записи в глобальную молча сняло бы привязки и не сохранило
   // значение (#646). Для нового атрибута выбор доступен.
@@ -178,7 +189,7 @@ export function FieldDialogForm({
           : null}
       </Section>
 
-      {family === 'counter' && !draft.isCompany && !draft.isEmployee ? (
+      {family === 'counter' && !draft.isCompany ? (
         <CounterPanel
           draft={draft}
           definition={definition}
@@ -188,7 +199,7 @@ export function FieldDialogForm({
         />
       ) : null}
 
-      {!draft.isEmployee && !draft.isCompany && family !== 'counter' ? (
+      {!draft.isCompany && family !== 'counter' ? (
         <Section label={ui.customFields.bind.field}>
           <FieldUsagePicker
             definition={preview}
@@ -202,12 +213,7 @@ export function FieldDialogForm({
       ) : null}
 
       {family ? (
-        <div
-          className={cn(
-            'grid gap-5',
-            hasSettings && !draft.isCompany && !draft.isEmployee && 'grid-cols-2',
-          )}
-        >
+        <div className={cn('grid gap-5', hasSettings && showRecordMechanics && 'grid-cols-2')}>
           {hasSettings ? (
             <Section label={ui.customFields.dialog.settings}>
               <FieldSettings
@@ -221,7 +227,7 @@ export function FieldDialogForm({
               />
             </Section>
           ) : null}
-          {!draft.isEmployee ? (
+          {showRecordMechanics ? (
             <Section label={ui.customFields.dialog.visibility}>
               <SettingRow
                 label={ui.customFields.dialog.reportIndexed}
@@ -280,12 +286,7 @@ export function FieldDialogForm({
         </section>
       ) : null}
 
-      {family &&
-      !list &&
-      family !== 'counter' &&
-      !draft.isCompany &&
-      !draft.isEmployee &&
-      preview ? (
+      {family && !list && family !== 'counter' && showRecordMechanics && preview ? (
         <Section label={ui.customFields.dialog.defaultValue}>
           <FieldDefaultValue
             // Ремоунт при смене типа: редактор прежнего типа не держит

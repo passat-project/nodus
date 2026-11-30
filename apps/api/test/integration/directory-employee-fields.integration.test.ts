@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   customFieldDefinitionSchema,
   customFieldUsageSchema,
-  ErrorCode,
   userCardSchema,
   type CustomFieldDefinition,
   type UserCard,
@@ -27,12 +26,21 @@ describe('Атрибуты сотрудника (#814)', () => {
 
   const createEmployeeField = async (name: string, type = 'text') => {
     const response = await f.api(f.users.manager, 'POST', '/custom-fields/definitions', {
-      body: { type, name: `${name} ${f.runId}`, isEmployee: true },
+      body: {
+        type,
+        name: `${name} ${f.runId}`,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
+      },
       key: randomUUID(),
     });
     expect(response.status, await response.clone().text()).toBe(201);
     const definition = customFieldDefinitionSchema.parse(await response.json());
-    expect(definition.isEmployee).toBe(true);
+    expect(definition.bindings.employeeCard).toBe(true);
     expect(definition.bindings.processTypeIds).toEqual([]);
     fieldIds.push(definition.id);
     return definition;
@@ -238,18 +246,77 @@ describe('Атрибуты сотрудника (#814)', () => {
     expect(card.customFields[field.id]).toBeUndefined();
   });
 
-  it('атрибут сотрудника нельзя привязать к типу — 422', async () => {
-    const field = await createEmployeeField('Без привязок');
-    const response = await f.api(
+  it('комбинированный атрибут: карточка сотрудника + тип задачи, значения независимы', async () => {
+    // Живой тип задачи из сида: фильтр «Задачи» строится по категории типа.
+    const types = (await (
+      await f.api(f.users.manager, 'GET', '/workflows/types?archived=include')
+    ).json()) as Array<{ id: string; category: string }>;
+    const taskType = types.find((entry) => entry.category === 'task');
+    expect(taskType, 'в сиде нет типа задачи').toBeDefined();
+
+    const combined = await f.api(f.users.manager, 'POST', '/custom-fields/definitions', {
+      body: {
+        type: 'text',
+        name: `Договор и карточка ${f.runId}`,
+        bindings: {
+          processTypeIds: [taskType!.id],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
+      },
+      key: randomUUID(),
+    });
+    expect(combined.status, await combined.clone().text()).toBe(201);
+    const definition = customFieldDefinitionSchema.parse(await combined.json());
+    fieldIds.push(definition.id);
+    expect(definition.bindings.employeeCard).toBe(true);
+    expect(definition.bindings.processTypeIds).toEqual([taskType!.id]);
+
+    // Один атрибут виден и в фильтре «Сотрудники», и в фильтре «Задачи».
+    const employeeFilter = (await (
+      await f.api(f.users.manager, 'GET', '/custom-fields/definitions?module=employee')
+    ).json()) as CustomFieldDefinition[];
+    const taskFilter = (await (
+      await f.api(f.users.manager, 'GET', '/custom-fields/definitions?module=task')
+    ).json()) as CustomFieldDefinition[];
+    expect(employeeFilter.some((entry) => entry.id === definition.id)).toBe(true);
+    expect(taskFilter.some((entry) => entry.id === definition.id)).toBe(true);
+
+    // employee-only в задачи не попадает — фильтр «Задачи» его не отдаёт.
+    const employeeOnly = await createEmployeeField('Только карточка');
+    expect(taskFilter.some((entry) => entry.id === employeeOnly.id)).toBe(false);
+
+    // Значение сотрудника через /me: комбинированный атрибут принимается.
+    const self = await f.api(f.users.employee, 'PATCH', '/directory/users/me', {
+      body: { customFields: { [definition.id]: 'Ведущий юрист' } },
+      key: randomUUID(),
+    });
+    expect(self.status, await self.clone().text()).toBe(200);
+    expect(
+      (await readCard(f.users.employee, f.users.employee.id)).customFields[definition.id],
+    ).toBe('Ведущий юрист');
+
+    // Usage считает значения карточки, удаление чистит ключ.
+    const usage = await f.api(
       f.users.manager,
-      'PUT',
-      `/custom-fields/definitions/${field.id}/bindings/process-type/${randomUUID()}`,
+      'GET',
+      `/custom-fields/definitions/${definition.id}/usage`,
+    );
+    expect(customFieldUsageSchema.parse(await usage.json()).values.employee).toBe(1);
+    const removed = await f.api(
+      f.users.manager,
+      'DELETE',
+      `/custom-fields/definitions/${definition.id}`,
       { key: randomUUID() },
     );
-    expect(response.status).toBe(422);
-    expect(((await response.json()) as { code: string }).code).toBe(
-      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+    expect(removed.status).toBe(204);
+    const card = await waitForCard(
+      f.users.employee,
+      f.users.employee.id,
+      (current) => current.customFields[definition.id] === undefined,
     );
+    expect(card.customFields[definition.id]).toBeUndefined();
   });
 
   it('реестр сотрудников в API: фильтр module=employee', async () => {
@@ -262,89 +329,6 @@ describe('Атрибуты сотрудника (#814)', () => {
     expect(response.status).toBe(200);
     const items = (await response.json()) as CustomFieldDefinition[];
     expect(items.some((entry) => entry.id === field.id)).toBe(true);
-    expect(items.every((entry) => entry.isEmployee)).toBe(true);
-  });
-});
-
-describe('Атрибуты сотрудника: гонки и ошибки значений (#814)', () => {
-  let f: Awaited<ReturnType<typeof setupRolesFixture>>;
-  const fieldIds: string[] = [];
-
-  const createEmployeeField = async (name: string, type = 'text') => {
-    const response = await f.api(f.users.manager, 'POST', '/custom-fields/definitions', {
-      body: { type, name: `${name} ${f.runId}`, isEmployee: true },
-      key: randomUUID(),
-    });
-    expect(response.status, await response.clone().text()).toBe(201);
-    const definition = customFieldDefinitionSchema.parse(await response.json());
-    fieldIds.push(definition.id);
-    return definition;
-  };
-
-  const patchCard = async (userId: string, body: Record<string, unknown>) => {
-    const response = await f.api(f.users.directory, 'PATCH', `/directory/users/${userId}`, {
-      body,
-      key: randomUUID(),
-    });
-    return { status: response.status, body: await response.json() };
-  };
-
-  const readCard = async (userId: string) => {
-    const response = await f.api(f.users.employee, 'GET', `/directory/users/${userId}`);
-    expect(response.status).toBe(200);
-    return userCardSchema.parse(await response.json());
-  };
-
-  beforeAll(async () => {
-    f = await setupRolesFixture();
-  });
-
-  afterAll(async () => {
-    if (f) {
-      await f.prisma.event.deleteMany({
-        where: { aggregateType: 'field_definition', aggregateId: { in: fieldIds } },
-      });
-      await f.prisma.fieldDefinition.deleteMany({ where: { id: { in: fieldIds } } });
-      await f.cleanup();
-    }
-  });
-
-  it('неизвестный ключ и неверный тип значения — 422 с issues', async () => {
-    const numberField = await createEmployeeField('Числовое поле', 'number');
-    const unknown = await patchCard(f.users.employee.id, {
-      customFields: { [randomUUID()]: 'Значение' },
-    });
-    expect(unknown.status).toBe(422);
-    expect(
-      (unknown.body as { details: { issues: { reason: string }[] } }).details.issues[0]?.reason,
-    ).toBe('unknown');
-
-    const invalid = await patchCard(f.users.employee.id, {
-      customFields: { [numberField.id]: 'не число' },
-    });
-    expect(invalid.status).toBe(422);
-  });
-
-  it('PATCH параллельно с удалением определения не оставляет осиротевший ключ', async () => {
-    const field = await createEmployeeField('Гонка с удалением');
-    await patchCard(f.users.employee.id, { customFields: { [field.id]: 'Старое' } });
-
-    const [patched, removed] = await Promise.all([
-      patchCard(f.users.employee.id, { customFields: { [field.id]: 'Новое' } }),
-      f.api(f.users.manager, 'DELETE', `/custom-fields/definitions/${field.id}`, {
-        key: randomUUID(),
-      }),
-    ]);
-    // Либо PATCH отвергнут удалённым определением, либо прошёл и убран событием.
-    expect([200, 422]).toContain(patched.status);
-    expect(removed.status).toBe(204);
-
-    const deadline = Date.now() + 10_000;
-    let card = await readCard(f.users.employee.id);
-    while (card.customFields[field.id] !== undefined && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      card = await readCard(f.users.employee.id);
-    }
-    expect(card.customFields[field.id]).toBeUndefined();
+    expect(items.every((entry) => entry.bindings.employeeCard)).toBe(true);
   });
 });

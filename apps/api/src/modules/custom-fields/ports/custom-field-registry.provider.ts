@@ -6,7 +6,7 @@ import type {
   CustomFieldValue,
   CustomFieldValues,
 } from '@nodus/contracts';
-import { ErrorCode, isDashOnlyMarker } from '@nodus/contracts';
+import { ErrorCode, isDashOnlyMarker, isEmployeeOnlyCard } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -55,12 +55,15 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
   ): Promise<CustomFieldDefinition[]> {
     const all = await this.allDefinitions(tx);
     // Публичный реестр без места — только атрибуты записей и глобальные:
-    // employee не должен попадать в маршруты, формы, формулы и реестры
-    // «всего портала» (Р16 #814). Значения employee валидируются приватным
-    // `allDefinitions` — иначе PATCH получал бы `unknown` (C24).
-    if (opts.target === undefined) return all.filter((definition) => !definition.isEmployee);
+    // employee-only не должен попадать в маршруты, формы, формулы и реестры
+    // «всего портала» (Р16 #814). Атрибут с галочкой «Карточка сотрудника» И
+    // местом-записью — обычный: формы/формулы задач его видят. Значения
+    // валидируются приватным `allDefinitions` — иначе PATCH получал бы
+    // `unknown` (C24).
+    if (opts.target === undefined)
+      return all.filter((definition) => !isEmployeeOnlyCard(definition));
     if (opts.target.kind === 'employee') {
-      return all.filter((definition) => definition.isEmployee);
+      return all.filter((definition) => definition.bindings.employeeCard);
     }
     return all.filter(boundTo(opts.target));
   }
@@ -213,26 +216,13 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     removedFieldIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void> {
-    // Инвариант держится на одном слое (#814): employee — не место, и его
-    // определение не может стать слотом формы. Даже если новый вызывающий
-    // обойдёт валидацию формы/типовую проверку, привязка не появится.
+    // Инвариант держится на одном слое (#814): «Карточка сотрудника» — не
+    // цель формы, строк field_bindings у неё нет; слот формы ей не ставится.
     if ((target as { kind: string }).kind === 'employee') {
-      throw new Error('employee has no place bindings');
+      throw new Error('employee card has no place bindings');
     }
     if (target.kind === 'process_type') {
       throw new Error('process_type has no form slots');
-    }
-    if (fieldIds.length > 0) {
-      const rows = await this.repository.list(tx);
-      const employeeIds = new Set(rows.filter((row) => row.isEmployee).map((row) => row.id));
-      const rejected = fieldIds.filter((fieldId) => employeeIds.has(fieldId));
-      if (rejected.length > 0) {
-        throw new DomainException(
-          ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-          'Employee attribute cannot be a form slot',
-          { reason: 'employee', fieldIds: rejected },
-        );
-      }
     }
     await this.repository.syncTargets(target.kind, target.id, fieldIds, removedFieldIds, tx);
   }
@@ -249,19 +239,20 @@ function boundTo(target: RegistryTarget): (definition: CustomFieldDefinition) =>
       case 'node_kind':
         return definition.bindings.nodeKindIds.includes(target.id);
       case 'employee':
-        return definition.isEmployee;
+        return definition.bindings.employeeCard;
     }
   };
 }
 
-/** Значения выбранного места; без места — записи без employee (#814, C24):
- *  target-less вызов не должен открывать атрибуты сотрудников. */
+/** Значения выбранного места; без места — записи без employee-only
+ *  (#814, C24): target-less вызов не должен открывать атрибуты, живущие
+ *  только в карточке сотрудника. */
 function valueDefinitions(
   definitions: readonly CustomFieldDefinition[],
   scoping: RegistryScoping,
 ): CustomFieldDefinition[] {
   if (scoping.target === undefined) {
-    return definitions.filter((definition) => !definition.isEmployee);
+    return definitions.filter((definition) => !isEmployeeOnlyCard(definition));
   }
   return definitions.filter(boundTo(scoping.target));
 }

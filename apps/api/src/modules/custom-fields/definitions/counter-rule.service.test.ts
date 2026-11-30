@@ -73,6 +73,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [TYPE],
         projectTypeIds: [],
         nodeKindIds: [],
+        employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_CONTAINER_UNREACHABLE });
     const project = setup();
@@ -81,6 +82,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [PROJECT_TYPE],
         nodeKindIds: [],
+        employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_CONTAINER_UNREACHABLE });
     const node = setup();
@@ -89,6 +91,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [NODE_KIND],
+        employeeCard: false,
       }),
     ).resolves.toBeUndefined();
   });
@@ -100,6 +103,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [],
+        employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_TRIGGER_INVALID });
     await expect(
@@ -107,6 +111,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [NODE_KIND],
+        employeeCard: false,
       }),
     ).resolves.toBeUndefined();
     await expect(
@@ -114,6 +119,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [NODE_KIND],
+        employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_TRIGGER_INVALID });
   });

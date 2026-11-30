@@ -47,9 +47,13 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [NODE_KIND] },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [NODE_KIND],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -62,7 +66,12 @@ const taskAttribute = definition({
   id: TASK_FIELD_ID,
   name: 'Сотрудник-заказчик',
   type: 'user',
-  bindings: { processTypeIds: [TASK_TYPE], projectTypeIds: [], nodeKindIds: [] },
+  bindings: {
+    processTypeIds: [TASK_TYPE],
+    projectTypeIds: [],
+    nodeKindIds: [],
+    employeeCard: false,
+  },
   processCategories: ['task'],
 });
 

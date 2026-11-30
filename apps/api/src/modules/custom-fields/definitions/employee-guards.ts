@@ -3,65 +3,42 @@ import { ErrorCode } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 
-/** Есть ли в наборе хотя бы одна привязка (пустой набор допустим, C25). */
-function hasBindings(bindings: CustomFieldBindings | undefined): boolean {
-  return (
-    bindings !== undefined &&
-    (bindings.processTypeIds.length > 0 ||
-      bindings.projectTypeIds.length > 0 ||
-      bindings.nodeKindIds.length > 0)
-  );
-}
-
 /**
- * Атрибут сотрудника (#814): вид без привязок и без механик записей.
- * Непустые bindings/company/формулы привязок — `CUSTOM_FIELD_BINDING_INVALID`
- * (422, `reason:'employee'`); счётчик, умолчание, отчёты и нумерация —
- * `VALIDATION_FAILED` с явным 422 и `details.reason` (C17: по умолчанию
- * VALIDATION_FAILED мапится в 400). Пустые bindings/`bindingFormulas` и
- * `defaultValue: null` допустимы — окно их не отправляет (C25).
+ * Место использования «Карточка сотрудника» (#814): не вид атрибута, а
+ * последняя галочка «Где используется». Механики мест-записей (умолчание,
+ * отчёты, формулы, нумерация) к карточке не применяются — их присутствие
+ * допустимо и относится к местам-записям; значение сотрудника всегда
+ * вводится вручную.
+ *
+ * Два запрета:
+ * - вместе с глобальной переменной — `CUSTOM_FIELD_BINDING_INVALID` (422):
+ *   семантика значений разная (одно на компанию vs у каждого сотрудника);
+ * - у счётчика — `VALIDATION_FAILED` 422 `details.reason='employee_counter'`:
+ *   номер выдаёт движок по месту-записи, карточке выдать нечем.
  */
-export function assertEmployeeShape(
-  isEmployee: boolean,
-  body: {
-    type: string;
-    isCompany?: boolean;
-    defaultValue?: unknown;
-    reportIndexed?: boolean;
-    bindings?: CustomFieldBindings;
-    bindingFormulas?: Record<string, unknown>;
-    numbering?: unknown;
-    numberingOnCreate?: unknown;
-  },
+export function assertEmployeeCardShape(
+  employeeCard: boolean | undefined,
+  body: { type: string; isCompany?: boolean },
 ): void {
-  if (!isEmployee) return;
-  if (
-    body.isCompany ||
-    hasBindings(body.bindings) ||
-    Object.keys(body.bindingFormulas ?? {}).length > 0
-  ) {
+  if (employeeCard !== true) return;
+  if (body.isCompany === true) {
     throw new DomainException(
       ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-      'Employee attribute cannot have bindings',
-      { reason: 'employee' },
+      'Employee card cannot be a company variable',
+      { reason: 'employee_company' },
     );
   }
-  const reason =
-    body.type === 'counter'
-      ? 'employee_counter'
-      : body.defaultValue !== undefined && body.defaultValue !== null
-        ? 'employee_default'
-        : body.reportIndexed === true
-          ? 'employee_reports'
-          : body.numbering !== undefined || body.numberingOnCreate !== undefined
-            ? 'employee_numbering'
-            : null;
-  if (reason !== null) {
+  if (body.type === 'counter') {
     throw new DomainException(
       ErrorCode.VALIDATION_FAILED,
-      'Employee attribute option is unavailable',
-      { reason },
+      'Counter is unavailable in the employee card',
+      { reason: 'employee_counter' },
       422,
     );
   }
+}
+
+/** Место «Карточка сотрудника» отмечено в наборе привязок. */
+export function employeeCardOf(bindings: CustomFieldBindings | undefined): boolean {
+  return bindings?.employeeCard === true;
 }

@@ -24,9 +24,8 @@ function definition(id: string, name: string): CustomFieldDefinition {
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-11-01T10:00:00.000Z',
     updatedAt: '2026-11-01T10:00:00.000Z',
@@ -51,7 +50,7 @@ function usageOf(extra: Partial<CustomFieldUsage>): CustomFieldUsage {
     values: { task: 0, letter: 0, counterparty: 0, project: 0, node: 0, employee: 0 },
     forms: [],
     workflows: [],
-    bindings: { processTypes: [], projectTypes: [], nodeKinds: [] },
+    bindings: { processTypes: [], projectTypes: [], nodeKinds: [], employeeCard: false },
     companyValue: false,
     ...extra,
   };
@@ -134,6 +133,7 @@ describe('окно удаления атрибута: последствия и 
         processTypes: [{ id: '20000000-0000-4000-8000-000000000901', name: 'Стандартный' }],
         projectTypes: [{ id: '30000000-0000-4000-8000-000000000001', name: 'Договорная' }],
         nodeKinds: [],
+        employeeCard: false,
       },
       companyValue: true,
     };

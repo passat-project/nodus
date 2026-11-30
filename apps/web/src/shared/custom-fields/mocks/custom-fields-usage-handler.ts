@@ -52,6 +52,7 @@ export const usageHandlers = [
           .map((id) => demoNodeKinds.find((kind) => kind.id === id))
           .filter((kind): kind is NonNullable<typeof kind> => kind !== undefined)
           .map((kind) => ({ id: kind.id, name: kind.name })),
+        employeeCard: definition.bindings.employeeCard,
       },
       companyValue: definition.isCompany && definition.companyValue !== null,
     };

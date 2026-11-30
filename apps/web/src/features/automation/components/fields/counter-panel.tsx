@@ -6,7 +6,7 @@ import type {
   NumberHostKind,
   NumberSeriesRule,
 } from '@nodus/contracts';
-import { NUMBER_CONTAINER_FIELD_TYPES, ui } from '@nodus/contracts';
+import { NUMBER_CONTAINER_FIELD_TYPES, isEmployeeOnlyCard, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Calculator } from 'lucide-react';
 
@@ -166,7 +166,7 @@ export function CounterPanel({
           (entry) =>
             entry.id !== definition?.id &&
             !entry.isCompany &&
-            !entry.isEmployee &&
+            !isEmployeeOnlyCard(entry) &&
             (NUMBER_CONTAINER_FIELD_TYPES as readonly string[]).includes(entry.type) &&
             chosen.every((id) => idsOf(entry.bindings).includes(id)),
         )
@@ -180,7 +180,7 @@ export function CounterPanel({
         (entry) =>
           insertable(entry, definition?.id) &&
           !entry.isCompany &&
-          !entry.isEmployee &&
+          !isEmployeeOnlyCard(entry) &&
           chosen.length > 0 &&
           chosen.every((id) => idsOf(entry.bindings).includes(id)),
       );

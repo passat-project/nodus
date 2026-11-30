@@ -128,7 +128,7 @@ export function FieldsTab() {
         case 'node':
           return nodeKindIds.length > 0;
         case 'employee':
-          return definition.isEmployee;
+          return definition.bindings.employeeCard;
       }
     };
     return all

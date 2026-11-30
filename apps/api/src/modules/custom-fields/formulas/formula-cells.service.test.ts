@@ -63,7 +63,6 @@ function definition(over: Partial<FieldDefinitionRow> & { id: string; number: nu
     defaultValue: null,
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     sortOrder: 0,
     createdAt: new Date(),
     updatedAt: new Date(),

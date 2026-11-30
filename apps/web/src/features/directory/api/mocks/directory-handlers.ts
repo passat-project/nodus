@@ -234,9 +234,10 @@ export const directoryHandlers = [
     if (!card)
       return HttpResponse.json({ code: 'NOT_FOUND', message: 'User not found' }, { status: 404 });
     const { roleIds, customFields, ...fields } = parsed.data;
-    // Кастомные атрибуты сотрудника (#814): только definitions.isEmployee,
-    // грамматика типа и живые ссылки — как сервер (CUSTOM_FIELD_VALUE_INVALID).
-    // Проверяем ДО мутации: отказ не оставляет частичных правок.
+    // Кастомные атрибуты сотрудника (#814): только определения с местом
+    // `bindings.employeeCard`, грамматика типа и живые ссылки — как сервер
+    // (CUSTOM_FIELD_VALUE_INVALID). Проверяем ДО мутации: отказ не оставляет
+    // частичных правок.
     let nextCustomFields = card.customFields;
     if (customFields) {
       const { next, issues } = applyEmployeeFieldsPatch(card.customFields, customFields);

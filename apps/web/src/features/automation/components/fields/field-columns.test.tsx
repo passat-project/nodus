@@ -91,6 +91,7 @@ const definitions: CustomFieldDefinition[] = [
       processTypeIds: [TASK_TYPE, LETTER_TYPE],
       projectTypeIds: [],
       nodeKindIds: [],
+      employeeCard: false,
     },
   }),
   definition('c0000000-0000-4000-8000-0000000000a2', {
@@ -127,6 +128,7 @@ const definitions: CustomFieldDefinition[] = [
       processTypeIds: [],
       projectTypeIds: [PROJECT_TYPE],
       nodeKindIds: [],
+      employeeCard: false,
     },
   }),
   definition('c0000000-0000-4000-8000-0000000000a8', {
@@ -136,6 +138,7 @@ const definitions: CustomFieldDefinition[] = [
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: [NODE_KIND],
+      employeeCard: false,
     },
   }),
   definition('c0000000-0000-4000-8000-0000000000a9', {
@@ -145,6 +148,7 @@ const definitions: CustomFieldDefinition[] = [
       processTypeIds: [],
       projectTypeIds: [MISSING_PROJECT_TYPE],
       nodeKindIds: [],
+      employeeCard: false,
     },
   }),
   definition('c0000000-0000-4000-8000-0000000000aa', {

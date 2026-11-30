@@ -160,10 +160,27 @@ describe('терпимое чтение со старого API (:5173 без #4
   });
 
   it('нет bindings — пустые привязки (атрибут нигде не показывается)', () => {
-    expect(bindingsOf({})).toEqual({ processTypeIds: [], projectTypeIds: [], nodeKindIds: [] });
+    expect(bindingsOf({})).toEqual({
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    });
     expect(
-      bindingsOf({ bindings: { processTypeIds: [roleA], projectTypeIds: [], nodeKindIds: [] } }),
-    ).toEqual({ processTypeIds: [roleA], projectTypeIds: [], nodeKindIds: [] });
+      bindingsOf({
+        bindings: {
+          processTypeIds: [roleA],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
+      }),
+    ).toEqual({
+      processTypeIds: [roleA],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    });
   });
 
   it('нет layout — полная карточка', () => {

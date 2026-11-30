@@ -32,12 +32,12 @@ function demoField(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
     bindings: {
       processTypeIds: bindings.processTypeIds ?? [],
       projectTypeIds: [],
       nodeKindIds: bindings.nodeKindIds ?? [],
+      employeeCard: false,
     },
     sortOrder: 0,
     createdAt: STAMP,

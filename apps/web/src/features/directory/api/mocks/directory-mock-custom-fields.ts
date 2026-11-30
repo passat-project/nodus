@@ -10,16 +10,18 @@ import {
 
 /**
  * Патч атрибутов сотрудника в моках — как сервер (#814): только определения
- * `isEmployee`, грамматика типа и живые ссылки; проверка идёт ДО мутации,
- * поэтому отказ не оставляет частичных правок. Один хелпер на `/me` (свои
- * значения) и `/:id` (админ).
+ * с местом `bindings.employeeCard`, грамматика типа и живые ссылки; проверка
+ * идёт ДО мутации, поэтому отказ не оставляет частичных правок. Один хелпер на
+ * `/me` (свои значения) и `/:id` (админ).
  */
 export function applyEmployeeFieldsPatch(
   current: CustomFieldValues,
   patch: Record<string, CustomFieldValue | null>,
 ): { next: CustomFieldValues; issues: DemoFieldIssue[] } {
   const employeeIds = new Set(
-    demoCustomFieldDefinitions.filter((entry) => entry.isEmployee).map((entry) => entry.id),
+    demoCustomFieldDefinitions
+      .filter((entry) => entry.bindings.employeeCard)
+      .map((entry) => entry.id),
   );
   return applyDemoPatch(current, patch, employeeIds);
 }

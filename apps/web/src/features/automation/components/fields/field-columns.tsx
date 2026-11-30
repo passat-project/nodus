@@ -108,14 +108,6 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
       </span>
     );
   }
-  // Атрибут сотрудника (#814): привязок нет — действует на всех.
-  if (definition.isEmployee) {
-    return (
-      <span className="truncate text-sm text-secondary-foreground">
-        {ui.customFields.moduleNames.employee}
-      </span>
-    );
-  }
   const bindings = definition.bindings;
   const taskTypeIds = new Set(
     (processTypes ?? []).filter((type) => type.category === 'task').map((type) => type.id),
@@ -150,6 +142,9 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
       `${ui.customFields.moduleNames.node} · ${names.length > 0 ? names.join(', ') : bindings.nodeKindIds.length}`,
     );
   }
+  // «Карточка сотрудника» (#814) — место без цели: значение у каждого своё,
+  // атрибут виден в профилях всех сотрудников.
+  if (bindings.employeeCard) parts.push(ui.customFields.moduleNames.employee);
   if (parts.length === 0) {
     return <span className={muted}>{ui.customFields.cells.nowhere}</span>;
   }
@@ -222,11 +217,12 @@ export function fieldColumns(
       defaultWidth: 260,
       render: (definition) => <UsageCell definition={definition} />,
       sortValue: (definition) =>
-        definition.isCompany || definition.isEmployee
+        definition.isCompany
           ? 0
           : definition.bindings.processTypeIds.length +
             definition.bindings.projectTypeIds.length +
-            definition.bindings.nodeKindIds.length,
+            definition.bindings.nodeKindIds.length +
+            (definition.bindings.employeeCard ? 1 : 0),
     },
     {
       id: 'value',

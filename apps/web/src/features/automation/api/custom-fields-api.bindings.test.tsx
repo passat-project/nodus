@@ -36,9 +36,13 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [TYPE_TASK], projectTypeIds: [], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: [TYPE_TASK],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -51,6 +55,7 @@ const BINDINGS_TWO = {
   processTypeIds: [TYPE_TASK, TYPE_TASK_2],
   projectTypeIds: [],
   nodeKindIds: [],
+  employeeCard: false,
 };
 
 /** Реестр в кэше в ДВУХ списках (по модулям): правка обязана бить в оба. */
@@ -139,6 +144,7 @@ describe('useBindFieldTarget / useUnbindFieldTarget (Р3)', () => {
               processTypeIds: [TYPE_TASK],
               projectTypeIds: [TYPE_PROJECT],
               nodeKindIds: [],
+              employeeCard: false,
             },
           }),
         ),
@@ -164,7 +170,14 @@ describe('useBindFieldTarget / useUnbindFieldTarget (Р3)', () => {
       ),
       http.delete('/api/v1/custom-fields/definitions/:id/bindings/:kind/:targetId', () =>
         HttpResponse.json(
-          definition({ bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] } }),
+          definition({
+            bindings: {
+              processTypeIds: [],
+              projectTypeIds: [],
+              nodeKindIds: [],
+              employeeCard: false,
+            },
+          }),
         ),
       ),
     );
@@ -194,7 +207,7 @@ describe('useSetCompanyValue (Р7)', () => {
   it('значение глобальной переменной применяется оптимистично и подтверждается', async () => {
     const global = definition({
       isCompany: true,
-      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     });
     server.use(
       http.put('/api/v1/custom-fields/definitions/:id/company-value', () =>

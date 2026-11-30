@@ -36,9 +36,13 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [TYPE_TASK], projectTypeIds: [], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: [TYPE_TASK],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -68,7 +72,7 @@ const usage: CustomFieldUsage = {
   values: { task: 3, letter: 0, counterparty: 0, project: 1, node: 0, employee: 0 },
   forms: [{ kind: 'task', name: 'Стандартный', draft: false }],
   workflows: [],
-  bindings: { processTypes: [], projectTypes: [], nodeKinds: [] },
+  bindings: { processTypes: [], projectTypes: [], nodeKinds: [], employeeCard: false },
   companyValue: false,
 };
 
@@ -95,7 +99,6 @@ describe('useCreateCustomField', () => {
       defaultValue: null,
       reportIndexed: false,
       isCompany: false,
-      isEmployee: false,
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual(FIELD);

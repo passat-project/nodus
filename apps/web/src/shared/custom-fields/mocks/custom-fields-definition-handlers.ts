@@ -14,7 +14,7 @@ import { counterUpdateResponse } from './numbering-responses.js';
 
 import { demoCustomFieldDefinitions, demoFieldById } from '../../mocks/data/custom-fields.js';
 import { demoUserCards } from '../../mocks/data/users.js';
-import { employeeBindingIssue, employeeKindIssue } from './custom-fields-employee-mock.js';
+import { employeeCardIssue } from './custom-fields-employee-mock.js';
 import { demoNodeKinds } from '../../mocks/data/project-nodes.js';
 import { demoProjectTypes } from '../../mocks/data/projects.js';
 import {
@@ -68,8 +68,6 @@ export const definitionHandlers = [
         },
       );
     }
-    const employeeIssue = employeeBindingIssue(definition);
-    if (employeeIssue) return employeeIssue;
     const state = bindingTargetState(kind, targetId);
     if (state === 'missing') {
       // Сервер не раскрывает чужие справочники: неизвестная цель — 404.
@@ -106,16 +104,6 @@ export const definitionHandlers = [
     }
     if (definition.isCompany) {
       return error(ErrorCode.CUSTOM_FIELD_BINDING_INVALID, 'Company variable has no bindings', 422);
-    }
-    if (definition.isEmployee) {
-      return error(
-        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-        'Employee attribute has no bindings',
-        422,
-        {
-          reason: 'employee',
-        },
-      );
     }
     if (kind === 'process-type') {
       definition.bindings.processTypeIds = definition.bindings.processTypeIds.filter(
@@ -176,19 +164,14 @@ export const definitionHandlers = [
       return error(ErrorCode.VALIDATION_FAILED, 'Invalid body', 400, parsed.error.issues);
     }
     const body: UpdateCustomFieldBody = parsed.data;
-    // Атрибут сотрудника (#814): механики записей недоступны и на PATCH.
-    if (definition.isEmployee) {
-      const employeeIssue = employeeKindIssue({
-        type: body.type ?? definition.type,
-        defaultValue: body.defaultValue,
-        reportIndexed: body.reportIndexed,
-        bindings: body.bindings,
-        bindingFormulas: body.bindingFormulas,
-        numbering: body.numbering,
-        numberingOnCreate: body.numberingOnCreate,
-      });
-      if (employeeIssue) return employeeIssue;
-    }
+    // «Карточка сотрудника» (#814): постановка галочки проверяется по новому
+    // набору bindings — счётчику недоступна, с глобальной переменной нельзя.
+    const employeeIssue = employeeCardIssue({
+      type: body.type ?? definition.type,
+      isCompany: definition.isCompany,
+      employeeCard: body.bindings?.employeeCard ?? definition.bindings.employeeCard,
+    });
+    if (employeeIssue) return employeeIssue;
     if (body.type && !isCompatibleTypeChange(definition.type, body.type)) {
       return error(
         ErrorCode.CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE,

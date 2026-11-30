@@ -109,6 +109,11 @@ export const customFieldBindingsSchema = z
     projectTypeIds: z.array(z.uuid()).max(200),
     /** Виды папок (форма вида, окно создания папки). */
     nodeKindIds: z.array(z.uuid()).max(200),
+    /** Карточка сотрудника (#814) — место использования без цели: атрибут
+     *  появляется у всех сотрудников, значение у каждого своё и вводится
+     *  вручную. Один атрибут может стоять и здесь, и в местах-записях:
+     *  значения независимы. */
+    employeeCard: z.boolean().default(false),
   })
   .strict();
 export type CustomFieldBindings = z.infer<typeof customFieldBindingsSchema>;
@@ -117,7 +122,26 @@ export const EMPTY_CUSTOM_FIELD_BINDINGS: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  employeeCard: false,
 };
+
+/** «Карточка сотрудника» — единственное место использования (#814): значения
+ *  живут только в профиле, в формах и формулах записей такого атрибута нет.
+ *  Атрибут с галочкой И местом-записью — обычный: в записях он работает. */
+export function isEmployeeOnlyCard(definition: {
+  bindings: Pick<
+    CustomFieldBindings,
+    'employeeCard' | 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds'
+  >;
+}): boolean {
+  const { employeeCard, processTypeIds, projectTypeIds, nodeKindIds } = definition.bindings;
+  return (
+    employeeCard &&
+    processTypeIds.length === 0 &&
+    projectTypeIds.length === 0 &&
+    nodeKindIds.length === 0
+  );
+}
 
 /** Нумерация counter-атрибута (#630, модель v3): сводка правила серии 1:1 с
  *  определением — правило ОДНО на атрибут. В DTO определения —
@@ -166,11 +190,6 @@ export const customFieldDefinitionSchema = z.object({
    *  Битриксе): значений у записей не принимает, привязок не имеет; значение
    *  одно на компанию, правит администратор из реестра атрибутов. */
   isCompany: z.boolean(),
-  /** Атрибут сотрудника (#814): значения живут в `users.custom_fields`,
-   *  действует на ВСЕХ сотрудников. Привязок не имеет и не может быть
-   *  глобальной переменной; флаг ставится при создании и не меняется
-   *  (как `isCompany`). */
-  isEmployee: z.boolean(),
   /** Значение глобальной переменной (грамматика типа); у обычных атрибутов —
    *  null. Изменение — событие definition_changed {fields:['companyValue']}. */
   companyValue: customFieldValueSchema.nullable(),
@@ -243,11 +262,14 @@ export const customFieldUsageSchema = z.object({
   ),
   /** Опубликованные маршруты с `cf.<id>` в окне, гейте или условии решающего. */
   workflows: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
-  /** Места привязки (типы задач/писем, типы проектов, виды папок). */
+  /** Места привязки (типы задач/писем, типы проектов, виды папок) и
+   *  «Карточка сотрудника» (#814) — место без цели. */
   bindings: z.object({
     processTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     projectTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     nodeKinds: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
+    /** Карточка сотрудника отмечена в «Где используется». */
+    employeeCard: z.boolean(),
   }),
   /** Заполнено ли глобальное значение (для isCompany). */
   companyValue: z.boolean(),
@@ -290,13 +312,12 @@ export const createCustomFieldBodySchema = z
     defaultValue: customFieldDefaultSchema.nullable().optional(),
     reportIndexed: z.boolean().default(false),
     isCompany: z.boolean().default(false),
-    /** Атрибут сотрудника (#814): флаг неизменяем после создания, привязок
-     *  не имеет (непустые — доменная 422 на сервере). */
-    isEmployee: z.boolean().default(false),
     /** Привязки сразу (диалог одношаговый): живые цели своих видов
      *  (проверяет сервер — 422 CUSTOM_FIELD_BINDING_INVALID). Глобальной
      *  переменной привязки запрещены — доменная 422 на сервере (не 400
-     *  схемы: это семантика, а не форма запроса). */
+     *  схемы: это семантика, а не форма запроса). «Карточка сотрудника»
+     *  (#814) — место использования без цели: счётчик в ней недоступен
+     *  (422 на сервере), остальные механики относятся к местам-записям. */
     bindings: customFieldBindingsSchema.optional(),
     bindingFormulas: z.record(z.uuid(), formulaNodeSchema).optional(),
     /** Правило нумерации counter-атрибута (#630): только при

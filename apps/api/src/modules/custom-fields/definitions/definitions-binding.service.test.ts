@@ -23,7 +23,7 @@ const row = (overrides: Partial<FieldDefinitionRow> = {}): FieldDefinitionRow =>
   defaultValue: null,
   reportIndexed: false,
   isCompany: false,
-  isEmployee: false,
+  employeeCard: false,
   sortOrder: 0,
   createdAt: NOW,
   updatedAt: NOW,
@@ -277,19 +277,28 @@ describe('DefinitionsBindingService.unbind (#631, О3 — снятие всег�
   });
 });
 
-describe('DefinitionsBindingService: атрибут сотрудника (#814)', () => {
-  it('точечная привязка/снятие employee — 422 reason employee', async () => {
+describe('DefinitionsBindingService: «Карточка сотрудника» (#814)', () => {
+  it('точечная привязка/снятие разрешены — карточка обычное место использования', async () => {
     const { service, definitions } = makeService();
-    definitions.findById.mockResolvedValue(row({ isEmployee: true }));
-    await expect(service.bind(ROW.id, 'node-kind', 'nk-1', 'actor-1')).rejects.toMatchObject({
-      code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-      details: { reason: 'employee' },
-    });
-    await expect(service.unbind(ROW.id, 'node-kind', 'nk-1', 'actor-1')).rejects.toMatchObject({
-      code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-      details: { reason: 'employee' },
-    });
-    expect(definitions.bindTarget).not.toHaveBeenCalled();
-    expect(definitions.unbindTarget).not.toHaveBeenCalled();
+    definitions.findById.mockResolvedValue(
+      row({
+        employeeCard: true,
+        bindings: [{ targetKind: 'process_type', targetId: 't-1' }],
+      }),
+    );
+    await service.bind(ROW.id, 'process-type', 't-1', 'actor-1');
+    expect(definitions.bindTarget).toHaveBeenCalledWith(
+      ROW.id,
+      'process_type',
+      't-1',
+      expect.anything(),
+    );
+    await service.unbind(ROW.id, 'process-type', 't-1', 'actor-1');
+    expect(definitions.unbindTarget).toHaveBeenCalledWith(
+      ROW.id,
+      'process_type',
+      't-1',
+      expect.anything(),
+    );
   });
 });

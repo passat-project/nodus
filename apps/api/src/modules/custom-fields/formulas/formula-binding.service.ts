@@ -52,17 +52,10 @@ export class FormulaBindingService {
    */
   async applyWithinTx(
     tx: TransactionClient,
-    row: Pick<FieldDefinitionRow, 'id' | 'isCompany' | 'isEmployee' | 'type'>,
+    row: Pick<FieldDefinitionRow, 'id' | 'isCompany' | 'type'>,
     formulas: Readonly<Record<string, FormulaNode>>,
     actorId: string,
   ): Promise<void> {
-    if (row.isEmployee) {
-      throw new DomainException(
-        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-        'Employee attribute cannot have bindings',
-        { definitionId: row.id, reason: 'employee' },
-      );
-    }
     if (row.isCompany) {
       throw new DomainException(
         ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
@@ -128,15 +121,6 @@ export class FormulaBindingService {
   ): Promise<CustomFieldDefinition> {
     const row = await this.definitions.findById(definitionId);
     if (!row) throw DomainException.notFound('Custom field not found', { definitionId });
-    if (row.isEmployee) {
-      // Формул привязок у атрибута сотрудника нет: это не «нет привязки»
-      // (404), а запрещённая механика — 422 (C15).
-      throw new DomainException(
-        ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
-        'Employee attribute cannot have bindings',
-        { definitionId, reason: 'employee' },
-      );
-    }
     if (row.isCompany) {
       throw new DomainException(
         ErrorCode.CUSTOM_FIELD_BINDING_INVALID,

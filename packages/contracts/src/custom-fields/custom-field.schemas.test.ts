@@ -80,18 +80,28 @@ describe('форма определения поля', () => {
     ).toBe(false);
   });
 
-  it('атрибут сотрудника (#814): флаг в создании, вид неизменяем', () => {
+  it('карточка сотрудника (#814): место использования в bindings, вида нет', () => {
     const created = createCustomFieldBodySchema.safeParse({
       type: 'text',
       name: 'Юридическая должность',
-      isEmployee: true,
+      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: true },
     });
     expect(created.success).toBe(true);
-    expect(created.data?.isEmployee).toBe(true);
+    expect(created.data?.bindings?.employeeCard).toBe(true);
+    // Пустые bindings — флаг по умолчанию false; вид атрибута не отдельный.
     expect(
-      createCustomFieldBodySchema.safeParse({ type: 'text', name: 'Поле' }).data?.isEmployee,
+      createCustomFieldBodySchema.safeParse({ type: 'text', name: 'Поле' }).data?.bindings,
+    ).toBeUndefined();
+    // Верхнеуровневого isEmployee больше нет: strict-схема отвергает ключ.
+    expect(
+      createCustomFieldBodySchema.safeParse({ type: 'text', name: 'Поле', isEmployee: true })
+        .success,
     ).toBe(false);
-    // Вид использования после создания не меняется: PATCH отвергает флаг.
-    expect(updateCustomFieldBodySchema.safeParse({ isEmployee: false }).success).toBe(false);
+    // PATCH принимает employeeCard полной заменой набора bindings.
+    expect(
+      updateCustomFieldBodySchema.safeParse({
+        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: true },
+      }).success,
+    ).toBe(true);
   });
 });

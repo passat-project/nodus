@@ -47,7 +47,7 @@ export class DefinitionsQueryService {
     }
     if (module === 'employee') {
       return this.mapper.toDtos(
-        rows.filter((row) => row.isEmployee),
+        rows.filter((row) => row.employeeCard),
         undefined,
         actor,
       );
@@ -86,9 +86,10 @@ export class DefinitionsQueryService {
     const usage = await this.usageReader.usage(definition);
     // Значения атрибутов сотрудников считает владелец таблицы users через
     // порт (I3): окно удаления показывает «Сотрудники: N» (#814).
-    if (definition.isEmployee) {
+    if (definition.employeeCard) {
       usage.values.employee = await this.employeeValues.countValues(definition.id);
     }
+    usage.bindings.employeeCard = definition.employeeCard;
     return usage;
   }
 }

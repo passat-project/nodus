@@ -28,7 +28,7 @@ import {
   settingsIssue,
   typeCategorySets,
 } from './custom-fields-mock-utils.js';
-import { employeeKindIssue } from './custom-fields-employee-mock.js';
+import { employeeCardIssue } from './custom-fields-employee-mock.js';
 import { counterPreview } from '../../mocks/data/numbering-store.js';
 import { invalidTriggers, unreachableTargets } from './numbering-hosts.js';
 import { seedCreatedCounter } from './numbering-responses.js';
@@ -55,7 +55,7 @@ export const registryHandlers = [
           case 'company':
             return entry.isCompany;
           case 'employee':
-            return entry.isEmployee;
+            return entry.bindings.employeeCard;
           case 'task':
             return entry.bindings.processTypeIds.some((id) => taskTypeIds.has(id));
           case 'letter':
@@ -80,12 +80,14 @@ export const registryHandlers = [
       return error(ErrorCode.VALIDATION_FAILED, 'Invalid body', 400, parsed.error.issues);
     }
     const body: CreateCustomFieldBody = parsed.data;
-    // Атрибут сотрудника (#814): без привязок и механик записей — те же
-    // отказы, что у сервера (422, reason в details).
-    if (body.isEmployee) {
-      const employeeIssue = employeeKindIssue(body);
-      if (employeeIssue) return employeeIssue;
-    }
+    // «Карточка сотрудника» (#814): вместе с глобальной переменной нельзя,
+    // счётчику недоступна — те же отказы, что у сервера (422, reason).
+    const employeeIssue = employeeCardIssue({
+      type: body.type,
+      isCompany: body.isCompany,
+      employeeCard: body.bindings?.employeeCard,
+    });
+    if (employeeIssue) return employeeIssue;
     // Настройки справочника/валюты (#646) — та же проверка, что на PATCH.
     const settingsRejected = settingsIssue(body.type, body.settings);
     if (settingsRejected) return settingsRejected;
@@ -96,7 +98,8 @@ export const registryHandlers = [
       body.bindings !== undefined &&
       (body.bindings.processTypeIds.length > 0 ||
         body.bindings.projectTypeIds.length > 0 ||
-        body.bindings.nodeKindIds.length > 0)
+        body.bindings.nodeKindIds.length > 0 ||
+        body.bindings.employeeCard)
     ) {
       return error(
         ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
@@ -125,11 +128,17 @@ export const registryHandlers = [
       return error(ErrorCode.CUSTOM_FIELD_LIMIT_REACHED, 'Field limit reached', 409);
     }
     const bindings = body.isCompany
-      ? { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] }
+      ? {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        }
       : {
           processTypeIds: body.bindings?.processTypeIds ?? [],
           projectTypeIds: body.bindings?.projectTypeIds ?? [],
           nodeKindIds: body.bindings?.nodeKindIds ?? [],
+          employeeCard: body.bindings?.employeeCard ?? false,
         };
     const targetError = (kind: 'process-type' | 'project-type' | 'node-kind', targetId: string) => {
       const state = bindingTargetState(kind, targetId);
@@ -173,7 +182,6 @@ export const registryHandlers = [
       defaultRefs: [],
       reportIndexed: body.reportIndexed,
       isCompany: body.isCompany,
-      isEmployee: body.isEmployee,
       companyValue: null,
       bindings,
       bindingFormulas: body.bindingFormulas ?? {},

@@ -27,7 +27,12 @@ describe('DefinitionsService.update (#631, Р3)', () => {
     await service.update(
       ROW.id,
       {
-        bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-1'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
       } as never,
       'actor-1',
     );
@@ -110,7 +115,11 @@ describe('DefinitionsService.update (#631, Р3)', () => {
     const { service, definitions } = makeService();
     definitions.findById.mockResolvedValue(row({ isCompany: true }));
     await expect(
-      service.update(ROW.id, { bindings: { processTypeIds: ['t-1'] } } as never, 'actor-1'),
+      service.update(
+        ROW.id,
+        { bindings: { processTypeIds: ['t-1'], employeeCard: false } } as never,
+        'actor-1',
+      ),
     ).rejects.toMatchObject({ code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID });
   });
 });

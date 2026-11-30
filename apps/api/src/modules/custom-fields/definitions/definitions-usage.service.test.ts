@@ -20,7 +20,7 @@ const row = (overrides: Partial<FieldDefinitionRow> = {}): FieldDefinitionRow =>
   defaultValue: null,
   reportIndexed: false,
   isCompany: false,
-  isEmployee: false,
+  employeeCard: false,
   sortOrder: 0,
   createdAt: new Date('2026-11-06T00:00:00.000Z'),
   updatedAt: new Date('2026-11-06T00:00:00.000Z'),
@@ -101,6 +101,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
         processTypes: [{ id: 't-1', name: 'Заявка' }],
         projectTypes: [{ id: 'pt-1', name: 'Тендер' }],
         nodeKinds: [{ id: 'nk-1', name: 'Комплект' }],
+        employeeCard: false,
       },
       companyValue: true,
       formulas: { ownCells: 4, typeDefaults: 1, windowSlots: 2 },
@@ -139,6 +140,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
       processTypes: [],
       projectTypes: [],
       nodeKinds: [],
+      employeeCard: false,
     });
   });
 });

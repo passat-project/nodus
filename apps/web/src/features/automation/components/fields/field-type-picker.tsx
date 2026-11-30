@@ -19,7 +19,7 @@ export function FieldTypePicker({
   locked,
   disabled,
   canManageDictionaries,
-  employeeKind,
+  employeeCard,
   onChange,
 }: {
   value: FieldFamily | null;
@@ -27,8 +27,8 @@ export function FieldTypePicker({
   disabled: boolean;
   /** Право `dictionary.manage`: без него списки не создать (#491). */
   canManageDictionaries: boolean;
-  /** Вид использования «Атрибут сотрудника» (#814): счётчик недоступен. */
-  employeeKind?: boolean;
+  /** Отмечена «Карточка сотрудника» (#814): счётчик ей недоступен. */
+  employeeCard?: boolean;
   onChange: (family: FieldFamily) => void;
 }) {
   const projectsReady = projectsAvailable();
@@ -46,7 +46,7 @@ export function FieldTypePicker({
               ? 'project'
               : family === 'list' && !canManageDictionaries
                 ? 'dictionaries'
-                : family === 'counter' && employeeKind
+                : family === 'counter' && employeeCard
                   ? 'counterEmployee'
                   : null;
           const unavailable = unavailableReason !== null;

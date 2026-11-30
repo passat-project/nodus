@@ -29,9 +29,13 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [PROJECT_TYPE], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [PROJECT_TYPE],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -159,6 +163,7 @@ describe('makeProjectTableFields: атрибутные колонки (#632, Р9
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: ['44000000-0000-4000-8000-000000000001'],
+        employeeCard: false,
       },
     });
     expect(

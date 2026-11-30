@@ -111,6 +111,7 @@ export class DefinitionsUsageService {
         processTypes: nameById(processTypes, bindings.processTypeIds),
         projectTypes: nameById(projectTypes, bindings.projectTypeIds),
         nodeKinds: nameById(nodeKinds, bindings.nodeKindIds),
+        employeeCard: bindings.employeeCard,
       },
       companyValue: definition.companyValue !== null,
       formulas: { ownCells, typeDefaults, windowSlots },

@@ -104,7 +104,12 @@ export async function setupTypeFormsFixture(): Promise<TypeFormsFixture> {
     body: {
       type: 'number',
       name: `Поле часы ${fx.runId}`,
-      bindings: { processTypeIds: [type.id], projectTypeIds: [], nodeKindIds: [] },
+      bindings: {
+        processTypeIds: [type.id],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        employeeCard: false,
+      },
     },
     key: `it-432-field-a-${fx.runId}`,
   });

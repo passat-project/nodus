@@ -2,64 +2,21 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CustomFieldDefinition } from '@nodus/contracts';
 import { Permission, ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../../shared/auth-store.js';
 import { FieldsTab } from './fields-tab.js';
+import {
+  EMPLOYEE_FIELD,
+  INVOICE,
+  TASK_TYPE,
+  definition,
+  definitions,
+} from './fields-tab.test-helpers.js';
 
 /** Вкладка «Атрибуты» «Автоматизации» (#631): один реестр с колонкой
  *  «Где используется», фильтром-модулем, окном создания и меню строки
  *  (порядок, удаление). Маршрут — /automation?tab=fields[&module][&field]. */
-
-const TASK_TYPE = '20000000-0000-4000-8000-000000000901';
-const LETTER_TYPE = '20000000-0000-4000-8000-000000000910';
-const NODE_KIND = '40000000-0000-4000-8000-000000000001';
-const INVOICE = 'c0000000-0000-4000-8000-0000000000d1';
-const GLOBAL_FLAG = 'c0000000-0000-4000-8000-0000000000d2';
-const UNBOUND = 'c0000000-0000-4000-8000-0000000000d3';
-const STAMP = '2026-11-01T10:00:00.000Z';
-
-function definition(id: string, extra: Partial<CustomFieldDefinition>): CustomFieldDefinition {
-  return {
-    id,
-    number: 1,
-    type: 'text',
-    name: 'Атрибут',
-    hint: null,
-    settings: {},
-    dictionary: null,
-    defaultValue: null,
-    defaultRefs: [],
-    reportIndexed: false,
-    isCompany: false,
-    isEmployee: false,
-    companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
-    sortOrder: 0,
-    createdAt: STAMP,
-    updatedAt: STAMP,
-    ...extra,
-  };
-}
-
-const EMPLOYEE_FIELD = 'c0000000-0000-4000-8000-0000000000d4';
-
-/** Реестр: атрибут задач/писем, глобальная переменная, атрибут вида папок. */
-const definitions: CustomFieldDefinition[] = [
-  definition(INVOICE, {
-    name: '№ накладной',
-    hint: 'Номер из накладной поставщика',
-    bindings: { processTypeIds: [TASK_TYPE, LETTER_TYPE], projectTypeIds: [], nodeKindIds: [] },
-    sortOrder: 0,
-  }),
-  definition(GLOBAL_FLAG, { type: 'bool', name: 'Флаг компании', isCompany: true, sortOrder: 1 }),
-  definition(UNBOUND, {
-    name: 'Шифр сметы',
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [NODE_KIND] },
-    sortOrder: 2,
-  }),
-];
 
 const state = vi.hoisted(() => ({
   search: {} as { module?: string; field?: string },
@@ -306,13 +263,18 @@ describe('вкладка «Атрибуты»: окно атрибута из р
   });
 });
 
-describe('вкладка «Атрибуты»: сотрудники (#814)', () => {
-  it('фильтр «Сотрудники» показывает только атрибуты сотрудника со сводкой', () => {
+describe('вкладка «Атрибуты»: карточка сотрудника (#814)', () => {
+  it('фильтр «Сотрудники» показывает только атрибуты с галочкой карточки и сводку', () => {
     state.definitions = [
       ...definitions,
       definition(EMPLOYEE_FIELD, {
         name: 'Юридическая должность',
-        isEmployee: true,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
         sortOrder: 3,
       }),
     ];
@@ -321,6 +283,27 @@ describe('вкладка «Атрибуты»: сотрудники (#814)', () 
     expect(screen.getByText('Юридическая должность')).toBeTruthy();
     expect(screen.queryByText('№ накладной')).toBeNull();
     expect(screen.getAllByText(ui.customFields.moduleNames.employee).length).toBeGreaterThan(0);
+  });
+
+  it('комбинированный атрибут виден и в «Сотрудниках», и в «Задачах»', () => {
+    state.definitions = [
+      definition(EMPLOYEE_FIELD, {
+        name: 'Договор и карточка',
+        bindings: {
+          processTypeIds: [TASK_TYPE],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
+      }),
+    ];
+    state.search = { module: 'employee' };
+    const employee = renderTab();
+    expect(screen.getByText('Договор и карточка')).toBeTruthy();
+    employee.unmount();
+    state.search = { module: 'task' };
+    renderTab();
+    expect(screen.getByText('Договор и карточка')).toBeTruthy();
   });
 
   it('в фильтре модулей есть пункт «Сотрудники»', async () => {

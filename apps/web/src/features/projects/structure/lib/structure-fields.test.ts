@@ -29,9 +29,8 @@ function definition(id: string, extra: Partial<CustomFieldDefinition> = {}): Cus
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -40,15 +39,30 @@ function definition(id: string, extra: Partial<CustomFieldDefinition> = {}): Cus
 }
 
 const taskAttribute = definition(TASK_FIELD, {
-  bindings: { processTypeIds: [TASK_TYPE], projectTypeIds: [], nodeKindIds: [] },
+  bindings: {
+    processTypeIds: [TASK_TYPE],
+    projectTypeIds: [],
+    nodeKindIds: [],
+    employeeCard: false,
+  },
   processCategories: ['task'],
 });
 const nodeAttribute = definition(NODE_FIELD, {
-  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [NODE_KIND] },
+  bindings: {
+    processTypeIds: [],
+    projectTypeIds: [],
+    nodeKindIds: [NODE_KIND],
+    employeeCard: false,
+  },
 });
 // Сквозной атрибут: вид папки + тип задачи (критерий приёмки «Марка»).
 const bothAttribute = definition(BOTH_FIELD, {
-  bindings: { processTypeIds: [TASK_TYPE], projectTypeIds: [], nodeKindIds: [NODE_KIND] },
+  bindings: {
+    processTypeIds: [TASK_TYPE],
+    projectTypeIds: [],
+    nodeKindIds: [NODE_KIND],
+    employeeCard: false,
+  },
   processCategories: ['task'],
 });
 

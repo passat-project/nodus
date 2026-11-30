@@ -32,9 +32,8 @@ function definition(id: string, extra: Partial<CustomFieldDefinition>): CustomFi
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: STAMP,
     updatedAt: STAMP,
@@ -47,13 +46,23 @@ const definitions: CustomFieldDefinition[] = [
   definition(INVOICE, {
     name: '№ накладной',
     hint: 'Номер из накладной поставщика',
-    bindings: { processTypeIds: [TASK_TYPE, LETTER_TYPE], projectTypeIds: [], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: [TASK_TYPE, LETTER_TYPE],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
   }),
   definition(GLOBAL_FLAG, { type: 'bool', name: 'Флаг компании', isCompany: true, sortOrder: 1 }),
   definition(UNBOUND, {
     name: 'Шифр сметы',
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [NODE_KIND] },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [NODE_KIND],
+      employeeCard: false,
+    },
     sortOrder: 2,
   }),
 ];

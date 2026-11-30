@@ -38,12 +38,12 @@ export function definition(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
     bindings: {
       processTypeIds: bindings.processTypeIds ?? [],
       projectTypeIds: bindings.projectTypeIds ?? [],
       nodeKindIds: bindings.nodeKindIds ?? [],
+      employeeCard: bindings.employeeCard ?? false,
     },
     sortOrder: 0,
     createdAt: STAMP,

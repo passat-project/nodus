@@ -96,6 +96,7 @@ export function FieldDeleteDialog({
     const bindings = query.data?.bindings;
     if (!bindings) return [];
     return [
+      ...(bindings.employeeCard ? [ui.customFields.bind.employeeCard] : []),
       ...bindings.processTypes.map((t) => t.name),
       ...bindings.projectTypes.map((t) => t.name),
       ...bindings.nodeKinds.map((k) => k.name),

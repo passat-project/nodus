@@ -164,7 +164,7 @@ describe('моки атрибутов сотрудника: /me (#814)', () => {
     );
 
     // Не-employee определение — чужой ключ для этого места.
-    const foreign = demoCustomFieldDefinitions.find((entry) => !entry.isEmployee)!;
+    const foreign = demoCustomFieldDefinitions.find((entry) => !entry.bindings.employeeCard)!;
     const wrong = await patch({ customFields: { [foreign.id]: 'x' } });
     expect(wrong.status).toBe(422);
 

@@ -6,7 +6,7 @@ import type {
   FormulaSource,
   NodeKind,
 } from '@nodus/contracts';
-import { FORMULA_SYSTEM_FIELDS, ui } from '@nodus/contracts';
+import { FORMULA_SYSTEM_FIELDS, isEmployeeOnlyCard, ui } from '@nodus/contracts';
 
 import type { FormulaHost } from './formula-api.js';
 
@@ -106,10 +106,12 @@ export function formulaSourceGroups({
   typeDefault?: boolean;
 }): SourceGroup[] {
   const hostKind: FormulaHostKind = host.kind;
-  // Атрибуты записей — всё, кроме глобальных переменных и атрибутов
-  // сотрудников (#814): значения employee у задачи/письма/проекта не живут.
+  // Атрибуты записей — всё, кроме глобальных переменных и атрибутов,
+  // живущих только в карточке сотрудника (#814): значения таких полей у
+  // задачи/письма/проекта не существуют. Атрибут с галочкой «Карточка
+  // сотрудника» И местом-записью — обычный.
   const normal = allDefinitions.filter(
-    (definition) => !definition.isCompany && !definition.isEmployee,
+    (definition) => !definition.isCompany && !isEmployeeOnlyCard(definition),
   );
   const company = allDefinitions.filter((definition) => definition.isCompany);
   const projectDefinitions = normal.filter(

@@ -23,9 +23,8 @@ function definition(extra: Partial<CustomFieldDefinition> = {}) {
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
-    isEmployee: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -35,15 +34,30 @@ function definition(extra: Partial<CustomFieldDefinition> = {}) {
 
 const boundTask = definition({
   id: '50000000-0000-4000-8000-000000000011',
-  bindings: { processTypeIds: [TYPE_TASK], projectTypeIds: [], nodeKindIds: [] },
+  bindings: {
+    processTypeIds: [TYPE_TASK],
+    projectTypeIds: [],
+    nodeKindIds: [],
+    employeeCard: false,
+  },
 });
 const boundProject = definition({
   id: '50000000-0000-4000-8000-000000000012',
-  bindings: { processTypeIds: [], projectTypeIds: [TYPE_PROJECT], nodeKindIds: [] },
+  bindings: {
+    processTypeIds: [],
+    projectTypeIds: [TYPE_PROJECT],
+    nodeKindIds: [],
+    employeeCard: false,
+  },
 });
 const boundNode = definition({
   id: '50000000-0000-4000-8000-000000000013',
-  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [KIND_NODE] },
+  bindings: {
+    processTypeIds: [],
+    projectTypeIds: [],
+    nodeKindIds: [KIND_NODE],
+    employeeCard: false,
+  },
 });
 const company = definition({
   id: '50000000-0000-4000-8000-000000000014',
@@ -52,6 +66,7 @@ const company = definition({
     processTypeIds: [TYPE_TASK],
     projectTypeIds: [TYPE_PROJECT],
     nodeKindIds: [KIND_NODE],
+    employeeCard: false,
   },
 });
 

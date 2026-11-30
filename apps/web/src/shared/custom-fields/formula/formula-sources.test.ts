@@ -19,10 +19,11 @@ let seq = 0;
 function def(
   id: string,
   name: string,
-  extra: Partial<Pick<CustomFieldDefinition, 'type' | 'isCompany' | 'isEmployee'>> & {
+  extra: Partial<Pick<CustomFieldDefinition, 'type' | 'isCompany'>> & {
     processTypeIds?: string[];
     projectTypeIds?: string[];
     nodeKindIds?: string[];
+    employeeCard?: boolean;
   } = {},
 ): CustomFieldDefinition {
   seq += 1;
@@ -38,12 +39,12 @@ function def(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: extra.isCompany ?? false,
-    isEmployee: extra.isEmployee ?? false,
     companyValue: null,
     bindings: {
       processTypeIds: extra.processTypeIds ?? [],
       projectTypeIds: extra.projectTypeIds ?? [],
       nodeKindIds: extra.nodeKindIds ?? [],
+      employeeCard: extra.employeeCard ?? false,
     },
     sortOrder: seq,
     createdAt: STAMP,
@@ -313,14 +314,23 @@ describe('formulaSourceGroups: типовое умолчание без выбо
   });
 });
 
-describe('formulaSourceGroups: атрибуты сотрудников не источники формул (#814)', () => {
-  it('employee-атрибут не попадает ни в одну группу палитры', () => {
+describe('formulaSourceGroups: employee-only не источник формул, комбинированный — да (#814)', () => {
+  it('employee-only атрибут не попадает ни в одну группу палитры', () => {
     const employee = def('a0000000-0000-4000-8000-00000000000e', 'Юридическая должность', {
-      isEmployee: true,
+      employeeCard: true,
     });
     const groups = taskGroups({ allDefinitions: [...ALL, employee] });
     // id определения присутствует в листе источника (leaf.definition.id) —
     // проверяем весь ответ палитры, включая вложенные группы.
     expect(JSON.stringify(groups)).not.toContain(employee.id);
+  });
+
+  it('карточка сотрудника + тип задачи — атрибут доступен формулам записи', () => {
+    const combined = def('a0000000-0000-4000-8000-00000000000f', 'Договор и карточка', {
+      employeeCard: true,
+      processTypeIds: ['t-1'],
+    });
+    const groups = taskGroups({ allDefinitions: [...ALL, combined] });
+    expect(JSON.stringify(groups)).toContain(combined.id);
   });
 });

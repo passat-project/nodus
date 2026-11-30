@@ -47,6 +47,9 @@ async function codeOf(res: Response): Promise<string> {
   return ((await res.json()) as { code: string }).code;
 }
 
+/** Живой тип задачи демо-каталога — цель привязки в паритетных кейсах. */
+const TASK_TYPE = mockTypes.find((type) => type.category === 'task' && !type.archivedAt)!.id;
+
 describe('паритет мока реестра с сервером (#655)', () => {
   it('глобальная переменная с привязками при создании — 422, как сервер', async () => {
     const res = await fetch(
@@ -56,9 +59,10 @@ describe('паритет мока реестра с сервером (#655)', ()
         name: `Переменная ${crypto.randomUUID()}`,
         isCompany: true,
         bindings: {
-          processTypeIds: ['40000000-0000-4000-8000-000000000001'],
+          processTypeIds: [TASK_TYPE],
           projectTypeIds: [],
           nodeKindIds: [],
+          employeeCard: false,
         },
       }),
     );
@@ -136,38 +140,83 @@ describe('паритет мока реестра с сервером (#655)', ()
   });
 });
 
-describe('паритет мока: атрибуты сотрудников (#814)', () => {
-  it('создание атрибута сотрудника — 201, флаг и пустые привязки', async () => {
+describe('паритет мока: «Карточка сотрудника» (#814)', () => {
+  it('создание с галочкой карточки — 201, employeeCard в bindings', async () => {
     const res = await fetch(
       '/api/v1/custom-fields/definitions',
       json('POST', {
         type: 'text',
         name: `ЮР-должность ${crypto.randomUUID()}`,
-        isEmployee: true,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
       }),
     );
     expect(res.status, await res.clone().text()).toBe(201);
     const created = (await res.json()) as {
-      isEmployee: boolean;
       isCompany: boolean;
-      bindings: { processTypeIds: string[] };
+      bindings: { processTypeIds: string[]; employeeCard: boolean };
     };
-    expect(created.isEmployee).toBe(true);
+    expect(created.bindings.employeeCard).toBe(true);
     expect(created.isCompany).toBe(false);
     expect(created.bindings.processTypeIds).toEqual([]);
   });
 
-  it('атрибут сотрудника с привязками — 422 reason employee', async () => {
+  it('карточка + тип задачи — 201: один атрибут в двух местах', async () => {
     const res = await fetch(
       '/api/v1/custom-fields/definitions',
       json('POST', {
         type: 'text',
-        name: `С привязкой ${crypto.randomUUID()}`,
-        isEmployee: true,
+        name: `Договор и карточка ${crypto.randomUUID()}`,
         bindings: {
-          processTypeIds: ['40000000-0000-4000-8000-000000000001'],
+          processTypeIds: [TASK_TYPE],
           projectTypeIds: [],
           nodeKindIds: [],
+          employeeCard: true,
+        },
+      }),
+    );
+    expect(res.status, await res.clone().text()).toBe(201);
+    const created = (await res.json()) as {
+      bindings: { processTypeIds: string[]; employeeCard: boolean };
+    };
+    expect(created.bindings.employeeCard).toBe(true);
+    expect(created.bindings.processTypeIds).toEqual([TASK_TYPE]);
+  });
+
+  it('счётчик в карточке сотрудника — 422 VALIDATION_FAILED reason employee_counter', async () => {
+    const counter = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'counter',
+        name: `Счётчик сотрудника ${crypto.randomUUID()}`,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
+      }),
+    );
+    expect(counter.status).toBe(422);
+    expect(await codeOf(counter)).toBe(ErrorCode.VALIDATION_FAILED);
+  });
+
+  it('глобальная переменная + карточка — 422 CUSTOM_FIELD_BINDING_INVALID', async () => {
+    const res = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'text',
+        name: `Глобальная и карточка ${crypto.randomUUID()}`,
+        isCompany: true,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
         },
       }),
     );
@@ -175,53 +224,58 @@ describe('паритет мока: атрибуты сотрудников (#814
     expect(await codeOf(res)).toBe(ErrorCode.CUSTOM_FIELD_BINDING_INVALID);
   });
 
-  it('счётчик/умолчание/отчёты у атрибута сотрудника — 422 VALIDATION_FAILED', async () => {
-    const counter = await fetch(
-      '/api/v1/custom-fields/definitions',
-      json('POST', {
-        type: 'counter',
-        name: `Счётчик сотрудника ${crypto.randomUUID()}`,
-        isEmployee: true,
+  it('PATCH снимает и ставит галочку карточки через bindings', async () => {
+    const field = demoCustomFieldDefinitions.find((entry) => entry.bindings.employeeCard)!;
+    const off = await fetch(
+      definitionUrl(field.id),
+      json('PATCH', {
+        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
       }),
     );
-    expect(counter.status).toBe(422);
-    expect(await codeOf(counter)).toBe(ErrorCode.VALIDATION_FAILED);
+    expect(off.status, await off.clone().text()).toBe(200);
+    expect(
+      ((await off.json()) as { bindings: { employeeCard: boolean } }).bindings.employeeCard,
+    ).toBe(false);
 
-    const withDefault = await fetch(
+    const on = await fetch(
+      definitionUrl(field.id),
+      json('PATCH', {
+        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: true },
+      }),
+    );
+    expect(on.status).toBe(200);
+    expect(
+      ((await on.json()) as { bindings: { employeeCard: boolean } }).bindings.employeeCard,
+    ).toBe(true);
+  });
+
+  it('фильтр module=employee: комбинированный атрибут тоже виден', async () => {
+    const created = await fetch(
       '/api/v1/custom-fields/definitions',
       json('POST', {
         type: 'text',
-        name: `С умолчанием ${crypto.randomUUID()}`,
-        isEmployee: true,
-        defaultValue: { kind: 'static', value: 'Юрист' },
-      }),
-    );
-    expect(withDefault.status).toBe(422);
-    expect(await codeOf(withDefault)).toBe(ErrorCode.VALIDATION_FAILED);
-  });
-
-  it('PATCH атрибута сотрудника: isEmployee — 400 (вид неизменяем), привязки — 422', async () => {
-    const field = demoCustomFieldDefinitions.find((entry) => entry.isEmployee)!;
-    const flag = await fetch(definitionUrl(field.id), json('PATCH', { isEmployee: false }));
-    expect(flag.status).toBe(400);
-
-    const bindings = await fetch(
-      definitionUrl(field.id),
-      json('PATCH', {
+        name: `Фильтр карточки ${crypto.randomUUID()}`,
         bindings: {
-          processTypeIds: ['40000000-0000-4000-8000-000000000001'],
+          processTypeIds: [TASK_TYPE],
           projectTypeIds: [],
           nodeKindIds: [],
+          employeeCard: true,
         },
       }),
     );
-    expect(bindings.status).toBe(422);
-    expect(await codeOf(bindings)).toBe(ErrorCode.CUSTOM_FIELD_BINDING_INVALID);
+    expect(created.status).toBe(201);
+    const field = (await created.json()) as { id: string };
+    const res = await fetch('/api/v1/custom-fields/definitions?module=employee');
+    const items = (await res.json()) as { id: string }[];
+    expect(items.some((entry) => entry.id === field.id)).toBe(true);
+    const tasks = await fetch('/api/v1/custom-fields/definitions?module=task');
+    const taskItems = (await tasks.json()) as { id: string }[];
+    expect(taskItems.some((entry) => entry.id === field.id)).toBe(true);
   });
 
   it('usage считает карточки сотрудников, удаление чистит их значения', async () => {
     const field = demoCustomFieldDefinitions.find(
-      (entry) => entry.isEmployee && entry.type === 'text',
+      (entry) => entry.bindings.employeeCard && entry.type === 'text',
     )!;
     const holders = demoUserCards.filter(
       (card) => card.customFields[field.id] !== undefined,

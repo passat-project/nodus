@@ -5,7 +5,7 @@ import type {
   FormulaHostKind,
   NodeKind,
 } from '@nodus/contracts';
-import { FORMULA_AGGREGATES, ui } from '@nodus/contracts';
+import { FORMULA_AGGREGATES, isEmployeeOnlyCard, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
@@ -237,7 +237,9 @@ export function FormulaAggregateDialog({
                   </SelectTrigger>
                   <SelectContent position="popper">
                     {definitions
-                      .filter((definition) => !definition.isCompany && !definition.isEmployee)
+                      .filter(
+                        (definition) => !definition.isCompany && !isEmployeeOnlyCard(definition),
+                      )
                       .map((definition) => (
                         <SelectItem key={definition.id} value={String(definition.number)}>
                           {definition.name}

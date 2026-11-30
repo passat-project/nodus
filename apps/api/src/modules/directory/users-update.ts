@@ -70,7 +70,7 @@ export async function updateUserOf(
   // валидацией реестра; в сырой `users.update` он не попадает (C18).
   const { roleIds, departmentId, customFields, ...fields } = dto;
 
-  return deps.tx.run(async (tx) => {
+  await deps.tx.run(async (tx) => {
     // #946: перевод карточкой сериализуется advisory-локом дерева с
     // назначением главы/зама — иначе встречные переводы/назначения одного
     // сотрудника могли бы оставить руководящую роль в чужом узле.
@@ -193,10 +193,11 @@ export async function updateUserOf(
       { userId: id, changedFields: Object.keys(dto) },
       { actorId: actor.id, aggregateType: 'user', aggregateId: id },
     );
-    return cardWithRefs(
-      toUserCard((await deps.users.findCardById(id, tx))!, deps.avatarUrlOf),
-      deps.fields,
-      actor,
-    );
   });
+  // Ответ собирается ПОСЛЕ коммита: `cardWithRefs` ходит в реестр и в
+  // справочники за именами ссылок, и внутри транзакции эти чтения занимали бы
+  // второе соединение пула, пока держится глобальный advisory-лок реестра
+  // (очередь параллельных PATCH могла выесть весь пул — security-аудит #814).
+  const updated = (await deps.users.findCardById(id))!;
+  return cardWithRefs(toUserCard(updated, deps.avatarUrlOf), deps.fields, actor);
 }

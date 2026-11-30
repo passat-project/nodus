@@ -28,8 +28,9 @@ export interface FieldDefinitionRow {
   defaultValue: unknown;
   reportIndexed: boolean;
   isCompany: boolean;
-  /** Атрибут сотрудника (#814): значения в `users.custom_fields`. */
-  isEmployee: boolean;
+  /** «Карточка сотрудника» (#814): место использования без цели; значения
+   *  в `users.custom_fields`. */
+  employeeCard: boolean;
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
@@ -159,7 +160,6 @@ export class DefinitionMapper {
       defaultValue: (row.defaultValue ?? null) as CustomFieldDefinition['defaultValue'],
       reportIndexed: row.reportIndexed,
       isCompany: row.isCompany,
-      isEmployee: row.isEmployee,
       companyValue: (row.companyValue?.value ?? null) as CustomFieldDefinition['companyValue'],
       // Привязки по видам целей; порядок детерминирован — id по возрастанию.
       bindings: bindingsOf(row),
@@ -173,7 +173,9 @@ export class DefinitionMapper {
 }
 
 /** Привязки строки → DTO (глобальная переменная связей не имеет). */
-export function bindingsOf(row: Pick<FieldDefinitionRow, 'bindings'>): CustomFieldBindings {
+export function bindingsOf(
+  row: Pick<FieldDefinitionRow, 'bindings' | 'employeeCard'>,
+): CustomFieldBindings {
   const processTypeIds: string[] = [];
   const projectTypeIds: string[] = [];
   const nodeKindIds: string[] = [];
@@ -186,6 +188,7 @@ export function bindingsOf(row: Pick<FieldDefinitionRow, 'bindings'>): CustomFie
     processTypeIds: processTypeIds.sort(),
     projectTypeIds: projectTypeIds.sort(),
     nodeKindIds: nodeKindIds.sort(),
+    employeeCard: row.employeeCard,
   };
 }
 

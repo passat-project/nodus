@@ -17,7 +17,6 @@ import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reade
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
 import { assertTargetsBindable } from './binding-targets.js';
-import { assertEmployeeShape } from './employee-guards.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
 import type { FieldBindingFormCleaner } from '../../projects/ports/field-binding-form-cleaner.port.js';
@@ -67,6 +66,7 @@ const EMPTY_BINDINGS: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  employeeCard: false,
 };
 
 /** Привязки создания (#631): глобальная переменная привязок не имеет —
@@ -78,7 +78,8 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
     requested !== undefined &&
     (requested.processTypeIds.length > 0 ||
       requested.projectTypeIds.length > 0 ||
-      requested.nodeKindIds.length > 0);
+      requested.nodeKindIds.length > 0 ||
+      requested.employeeCard);
   if (bound) {
     throw new DomainException(
       ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
@@ -204,9 +205,6 @@ export async function assertUpdateAllowed(
   nextDefault: CustomFieldDefinition['defaultValue'];
 }> {
   const nextType = dto.type ?? (current.type as CustomFieldDefinition['type']);
-  // Атрибут сотрудника (#814): вид неизменяем, механики записей недоступны —
-  // проверка до остальных (скрытые поля окно не отправляет).
-  assertEmployeeShape(current.isEmployee, { ...dto, type: nextType });
   if (!isCompatibleTypeChange(current.type as CustomFieldDefinition['type'], nextType)) {
     throw new DomainException(
       ErrorCode.CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE,
