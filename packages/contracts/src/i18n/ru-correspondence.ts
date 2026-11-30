@@ -168,6 +168,13 @@ export const lettersStrings = {
     readerPressed: 'Ознакомлен',
     readerWaiting: 'Не ознакомлен',
     loadError: 'Не удалось загрузить поручения',
+    add: 'Поручение',
+    addTitle: 'Что сделать — название поручения',
+    addAssignee: 'Исполнитель',
+    addDeadline: 'Срок',
+    addFullForm: 'Полная форма',
+    addHint: 'Enter — создать, Esc — отмена',
+    signedBy: 'Расписал',
   },
   /** Карточка письма. */
   card: {

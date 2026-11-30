@@ -232,12 +232,12 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
       sortOrder: 0,
       body: {
         name: 'Поручение',
-        title: { kind: 'system', source: { kind: 'self' }, entity: 'letter', key: 'subject' },
+        title: { kind: 'system', source: { kind: 'self' }, entity: 'letter', key: 'resolution' },
         description: {
           kind: 'system',
           source: { kind: 'self' },
           entity: 'letter',
-          key: 'resolution',
+          key: 'subject',
         },
         fields: [],
         assignee: { kind: 'ask' },

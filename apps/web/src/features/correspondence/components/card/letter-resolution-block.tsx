@@ -36,31 +36,36 @@ export function LetterResolutionBlock({ letter }: { letter: LetterDetail }) {
   }
 
   return (
-    <section className="mb-6 border-b border-border pb-5">
-      <div className="flex h-7 items-center gap-3">
-        <NodeLabel label={t.title} />
+    <section className="mb-6 flex flex-col gap-5 border-b border-border pb-6">
+      {/* Тело резолюции — своей рамкой (вердикт владельца 07.12): шапка
+          «Резолюция · кто и когда», текст, внизу срок — границы видны. */}
+      <div className="rounded-[14px] border border-border bg-muted/30">
+        <div className="flex h-9 items-center gap-3 border-b border-border px-4">
+          <NodeLabel label={t.title} />
+          <Signature person={letter.resolver} at={letter.resolvedAt} />
+        </div>
+        <div className="px-4 py-3">
+          {letter.resolution ? (
+            <div className="text-[15px] leading-relaxed whitespace-pre-wrap text-foreground">
+              <LinkifiedText text={letter.resolution} />
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{t.noText}</p>
+          )}
+        </div>
         {letter.responseDeadline ? (
-          <span className="ml-auto font-mono text-label-sm text-muted-foreground tabular-nums">
-            {t.deadline} {formatIsoDate(letter.responseDeadline)}
-          </span>
+          <div className="flex h-8 items-center border-t border-border px-4 text-label-sm text-muted-foreground">
+            {t.deadline}
+            <span className="ml-2 font-mono text-foreground tabular-nums">
+              {formatIsoDate(letter.responseDeadline)}
+            </span>
+          </div>
         ) : null}
       </div>
-      {letter.resolution ? (
-        <div className="mt-1 text-[15px] leading-relaxed whitespace-pre-wrap text-foreground">
-          <LinkifiedText text={letter.resolution} />
-        </div>
-      ) : (
-        <p className="mt-1 text-sm text-muted-foreground">{t.noText}</p>
-      )}
-      <Signature person={letter.resolver} at={letter.resolvedAt} />
       {letter.awaiting.length > 0 ? (
         <WaitingLine label={t.waiting} people={letter.awaiting} />
       ) : null}
-      {acquaint ? (
-        <LetterReadersList letter={letter} />
-      ) : (
-        <LetterAssignmentsList letterId={letter.id} />
-      )}
+      {acquaint ? <LetterReadersList letter={letter} /> : <LetterAssignmentsList letter={letter} />}
     </section>
   );
 }
@@ -71,9 +76,9 @@ export function LetterResolutionBlock({ letter }: { letter: LetterDetail }) {
 function Signature({ person, at }: { person: UserRef | null; at: string | null }) {
   if (!person) return null;
   return (
-    <div className="mt-2 flex items-center justify-end gap-1.5 text-label-sm text-muted-foreground">
+    <div className="ml-auto flex min-w-0 items-center gap-1.5 text-label-sm text-muted-foreground">
       <PersonAvatar name={person.displayName} avatarUrl={person.avatarUrl} className="size-4" />
-      <span>{withoutPatronymic(person.displayName)}</span>
+      <span className="truncate">{withoutPatronymic(person.displayName)}</span>
       {at ? (
         <>
           <span aria-hidden>·</span>
@@ -87,7 +92,7 @@ function Signature({ person, at }: { person: UserRef | null; at: string | null }
 /** «Ждёт: …» — от кого сейчас ждут кнопку (держатели письма). */
 function WaitingLine({ label, people }: { label: string; people: readonly UserRef[] }) {
   return (
-    <div className="mt-2 flex items-center gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-sm">
+    <div className="flex items-center gap-2 rounded-lg bg-muted/50 px-2.5 py-1.5 text-sm">
       <span className="size-1.5 shrink-0 rounded-full bg-port" aria-hidden />
       <span className="text-muted-foreground">{label}</span>
       <span className="min-w-0 truncate">

@@ -38,6 +38,7 @@ import { alreadyRegisteredNumber, registrationIssueOf } from '../../api/letters-
 import { useExecuteLetterTransition } from '../../api/letters-mutations.js';
 import { useLetterTransitions, useReceiptMethods } from '../../api/letters-queries.js';
 import { letterRegistrationInput } from '../../lib/registration-draft.js';
+import { isAssignmentAction } from '../../lib/assignment-action.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
 import { toastLetterTransition, useLetterTransitionRunner } from '../letter-transition-runner.js';
 
@@ -92,9 +93,11 @@ export function LetterActionBar({
   const closed = isFinalState(letter.stage.systemState);
   const { primary, visible, menu } = groupProcessButtons(transitions ?? []);
   // Действия (#633, аудит В1): обычные первыми, показ `menu` — в конце слота.
+  // «+ Поручение» (#463) живёт строкой блока «Поручения», не в баре.
+  const barActions = actionRunner.actions.filter((action) => !isAssignmentAction(action));
   const orderedActions = [
-    ...actionRunner.actions.filter((action) => action.display !== 'menu'),
-    ...actionRunner.actions.filter((action) => action.display === 'menu'),
+    ...barActions.filter((action) => action.display !== 'menu'),
+    ...barActions.filter((action) => action.display === 'menu'),
   ];
   const mainAction = !primary && visible.length === 0 ? (orderedActions[0] ?? null) : null;
   const slotActions = mainAction

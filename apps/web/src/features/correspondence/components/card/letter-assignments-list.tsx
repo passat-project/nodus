@@ -1,4 +1,4 @@
-import type { LetterAssignment } from '@nodus/contracts';
+import type { LetterAssignment, LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
@@ -8,6 +8,9 @@ import { formatDate, formatMinutes, withoutPatronymic } from '../../../../shared
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { TaskStatusBadge } from '../../../../shared/ui/task-status-badge.js';
 import { useLetterAssignments } from '../../api/letters-queries.js';
+import { isAssignmentAction } from '../../lib/assignment-action.js';
+import { useLetterActionRunner } from '../letter-action-runner.js';
+import { LetterAssignmentAdd } from './letter-assignment-add.js';
 
 const t = ui.letters.resolutionBlock;
 
@@ -18,12 +21,14 @@ const t = ui.letters.resolutionBlock;
  * и часы вместе с подзадачами: руководитель видит ход исполнения, не
  * открывая каждую задачу.
  */
-export function LetterAssignmentsList({ letterId }: { letterId: string }) {
-  const { data, isError } = useLetterAssignments(letterId);
+export function LetterAssignmentsList({ letter }: { letter: LetterDetail }) {
+  const { data, isError } = useLetterAssignments(letter.id);
+  const runner = useLetterActionRunner(letter);
+  const addAction = runner.actions.find(isAssignmentAction) ?? null;
   const items = data?.items ?? [];
 
   return (
-    <section className="mt-5">
+    <section>
       <div className="flex h-7 items-center gap-3">
         <NodeLabel label={t.assignments} />
         {items.length > 0 ? (
@@ -39,15 +44,23 @@ export function LetterAssignmentsList({ letterId }: { letterId: string }) {
       </div>
       {isError ? (
         <p className="mt-1 text-sm text-destructive">{t.loadError}</p>
-      ) : data && items.length === 0 ? (
+      ) : data && items.length === 0 && !addAction ? (
         <p className="mt-1 text-sm text-muted-foreground">{t.assignmentsEmpty}</p>
       ) : (
         <div className="mt-1 flex flex-col">
           {items.map((item) => (
             <AssignmentRow key={item.taskId} item={item} />
           ))}
+          {addAction ? (
+            <LetterAssignmentAdd
+              letter={letter}
+              action={addAction}
+              onFullForm={() => runner.run(addAction)}
+            />
+          ) : null}
         </div>
       )}
+      {runner.dialog}
     </section>
   );
 }

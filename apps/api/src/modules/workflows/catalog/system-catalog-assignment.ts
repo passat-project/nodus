@@ -25,15 +25,16 @@ export const ASSIGNMENT_PROCESS_TYPE: CatalogProcessType = {
     {
       code: 'assignment',
       name: 'Поручение',
-      // Формулы считаются по записи-источнику — по письму (#632).
-      title: { kind: 'system', source: { kind: 'self' }, entity: 'letter', key: 'subject' },
-      // Описание поручения — текст резолюции письма (#463): то же системное
-      // поле источника, что у названия.
+      // Формулы считаются по записи-источнику — по письму (#632). Название
+      // по умолчанию — текст резолюции («что сделать»): «Расписать сразу»
+      // даёт каждому «<резолюция> → <имя>»; в строке «+ Поручение» название
+      // пишет человек (вердикт владельца 07.12). Описание — тема письма.
+      title: { kind: 'system', source: { kind: 'self' }, entity: 'letter', key: 'resolution' },
       description: {
         kind: 'system',
         source: { kind: 'self' },
         entity: 'letter',
-        key: 'resolution',
+        key: 'subject',
       },
       deadline: {
         kind: 'formula',

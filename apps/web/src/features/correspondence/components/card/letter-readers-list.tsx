@@ -20,7 +20,7 @@ export function LetterReadersList({ letter }: { letter: LetterDetail }) {
   const total = letter.readers.length;
 
   return (
-    <section className="mt-5">
+    <section>
       <div className="flex h-7 items-center gap-3">
         <NodeLabel label={t.readers} />
         <span className="font-mono text-label-sm text-muted-foreground tabular-nums">
