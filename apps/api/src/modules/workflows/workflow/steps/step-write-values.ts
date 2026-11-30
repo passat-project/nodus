@@ -4,6 +4,7 @@ import type { TransactionClient } from '../../../../core/database/transaction-ru
 import type { StepFieldValues } from '../../../../core/ports/workflow-step-target.port.js';
 import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaCells } from '../../../custom-fields/ports/formula-cells.port.js';
+import { companyDayEnd } from '../../../../core/time/company-time.js';
 import { NIL_ACTOR_ID, isDeadline, isLetterSystemField, isPriority } from './step-field-values.js';
 import type { StepFieldWrite } from '@nodus/contracts';
 import type { StepRunContext } from './step-runner.service.js';
@@ -61,6 +62,11 @@ export async function stepWriteValues(
     // Системные поля проверяются здесь: значение формулы могло не совпасть
     // с типом (срок — ISO-момент, приоритет — словарь задачи), а писать
     // негодное в окно/писатель нельзя (аудит безопасности #634).
+    // Срок-дата (формула «срок письма», #463) — конец этого дня по поясу
+    // компании: задача ждёт момент, а не полночь UTC.
+    if (write.field === 'deadline' && typeof value === 'string' && DATE_ONLY.test(value)) {
+      value = companyDayEnd(value);
+    }
     if (fieldId !== null) customFields[fieldId] = value;
     else if (write.field === 'deadline' && isDeadline(value)) result.deadline = value;
     else if (write.field === 'priority' && isPriority(value)) result.priority = value;
@@ -74,3 +80,5 @@ export async function stepWriteValues(
     ...(Object.keys(system).length > 0 ? { system } : {}),
   };
 }
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;

@@ -158,7 +158,7 @@ describe('ProcessTypesService (#378)', () => {
   it('каталог писем под замком: новый тип письма — 409 letter_catalog (#55, Р4)', async () => {
     const { service, repo } = setup();
     await expect(
-      service.create(USER, body({ kind: 'simple' }, { category: 'letter', direction: 'incoming' })),
+      service.create(USER, body({ kind: 'simple' }, { category: 'letter', direction: 'outgoing' })),
     ).rejects.toMatchObject({
       code: ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED,
       details: { reason: 'letter_catalog' },

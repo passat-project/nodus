@@ -66,3 +66,30 @@ export function companyDateTimeRu(at: Date, timeZone: string = companyTimeZone()
   }).format(at);
   return `${date}, ${time}`;
 }
+
+/** Конец дня `YYYY-MM-DD` в поясе компании как ISO-момент (#463): срок-дата
+ *  (срок письма) становится сроком задачи «до конца этого дня по Минску», а
+ *  не полуночью UTC. Смещение пояса берётся на сам день (Intl). */
+export function companyDayEnd(date: string, timeZone: string = companyTimeZone()): string {
+  const utcEnd = Date.parse(`${date}T23:59:59.999Z`);
+  const offsetMs = zoneOffsetMs(new Date(utcEnd), timeZone);
+  return new Date(utcEnd - offsetMs).toISOString();
+}
+
+/** Смещение пояса от UTC в момент `at`, мс (Минск: +3 ч). */
+function zoneOffsetMs(at: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(at);
+  const n = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  const asUtc = Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second'));
+  return asUtc - Math.floor(at.getTime() / 1000) * 1000;
+}
