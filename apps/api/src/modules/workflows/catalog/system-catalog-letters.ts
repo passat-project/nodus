@@ -450,7 +450,7 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
       name: 'Закрыто: ответ направлен',
       from: 'in_work',
       to: 'closed_answered',
-      display: 'menu',
+      display: 'button',
       intent: 'service',
       rules: {
         conditions: [role('resolver')],
@@ -462,7 +462,7 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
       name: 'Отработано без ответа',
       from: 'in_work',
       to: 'closed_no_answer',
-      display: 'menu',
+      display: 'button',
       intent: 'service',
       rules: { conditions: [role('resolver')] },
       form: commentWindow('Причина', true),
