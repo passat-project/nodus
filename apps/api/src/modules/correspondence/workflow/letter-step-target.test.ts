@@ -9,6 +9,7 @@ import { LetterStepTarget } from './letter-step-target.js';
 
 const LETTER = '00000000-0000-4000-8000-000000000701';
 const FIELD = '00000000-0000-4000-8000-000000000702';
+const TYPE = '00000000-0000-4000-8000-000000000703';
 const ACTOR = '00000000-0000-4000-8000-000000000704';
 const AUTHOR = '00000000-0000-4000-8000-000000000705';
 const PROJECT = '00000000-0000-4000-8000-000000000706';
@@ -19,6 +20,7 @@ function setup(overrides: Record<string, unknown> = {}) {
   const letters = {
     findDetailById: vi.fn(async (): Promise<Record<string, unknown> | null> => ({
       id: LETTER,
+      typeId: TYPE,
       createdBy: AUTHOR,
       projectId: null,
       customFields: {},
@@ -29,15 +31,17 @@ function setup(overrides: Record<string, unknown> = {}) {
     lockedFieldIds: vi.fn(async () => new Set<string>()),
     applyFormulaValues: vi.fn(async () => []),
   };
+  const resolution = { apply: vi.fn(async () => void 0) };
   const projects = { usersWithRoles: vi.fn(async (): Promise<string[]> => []) };
   const profiles = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };
   const target = new LetterStepTarget(
     letters as never,
     fields as never,
+    resolution as never,
     projects as never,
     profiles as never,
   );
-  return { target, letters, fields, projects, profiles };
+  return { target, letters, fields, resolution, projects, profiles };
 }
 
 const by = { actorId: ACTOR };
@@ -65,14 +69,49 @@ describe('LetterStepTarget: запись полей шага (#634)', () => {
     expect(kit.fields.applyFormulaValues).not.toHaveBeenCalled();
   });
 
-  it('срок и приоритет у письма отсутствуют — 422 VALIDATION_FAILED', async () => {
+  it('приоритета у письма нет — 422; срок проходит писателем реквизитов (#463)', async () => {
     const kit = setup();
-    await expect(
-      kit.target.writeFields({} as never, LETTER, { deadline: '2026-01-01T00:00:00.000Z' }, by),
-    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
     await expect(
       kit.target.writeFields({} as never, LETTER, { priority: 'high' }, by),
     ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+    expect(kit.resolution.apply).not.toHaveBeenCalled();
+    expect(kit.fields.applyFormulaValues).not.toHaveBeenCalled();
+
+    await kit.target.writeFields({} as never, LETTER, { deadline: '2026-12-01T10:00:00.000Z' }, by);
+    expect(kit.resolution.apply).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ id: LETTER }),
+      { deadline: '2026-12-01T10:00:00.000Z' },
+      ACTOR,
+    );
+  });
+
+  it('системные поля шага (резолюция и люди письма) — единым писателем', async () => {
+    const kit = setup();
+    await kit.target.writeFields(
+      {} as never,
+      LETTER,
+      {
+        system: {
+          resolution: 'Подготовить ответ',
+          executor: MEMBER,
+          resolver: ACTOR,
+          addressee: COAUTHOR,
+        },
+      },
+      by,
+    );
+    expect(kit.resolution.apply).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ id: LETTER }),
+      {
+        resolution: 'Подготовить ответ',
+        executorId: MEMBER,
+        resolverId: ACTOR,
+        addresseeId: COAUTHOR,
+      },
+      ACTOR,
+    );
     expect(kit.fields.applyFormulaValues).not.toHaveBeenCalled();
   });
 

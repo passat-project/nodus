@@ -3,6 +3,7 @@ import {
   type CatalogStep,
   type CreateTasksPickSource,
   type StepFailureReason,
+  type StepTaskInput,
   type TaskTemplate,
 } from '@nodus/contracts';
 
@@ -18,6 +19,7 @@ import type { ConditionRuntime } from '../conditions/evaluator.service.js';
 import type { StepPickOptions } from './step-pick-options.service.js';
 import { EMPTY_RECORD } from './step-runner.helpers.js';
 import type { StepReportEntry, StepRunContext, StepRunner } from './step-runner.service.js';
+import { templateValuesOf, type TemplateValuesSource } from './step-template-values.js';
 
 type CreateTasksStep = Extract<CatalogStep, { kind: 'create_tasks' }>;
 
@@ -28,23 +30,25 @@ export interface CreateTasksInput {
    *  задачи — `''`. Принимается только правилом `ask` или `editable`. */
   assignees?: Record<string, string>;
   nodeId?: string;
+  /** Форма создания типа шаблона (#463, шаг с `form: true`, режим «одна
+   *  задача»): что нажавший ввёл поверх значений шаблона. У шага без формы
+   *  игнорируется — подделанный ввод не доверяем. */
+  task?: StepTaskInput;
 }
 
 /** Что исполнителю шагов нужно от окружения — без знания о модулях. */
-export interface CreateTasksDeps {
+export interface CreateTasksDeps extends TemplateValuesSource {
   creator: WorkflowTaskCreator;
   template(tx: TransactionClient, id: string): Promise<TaskTemplate | null>;
   /** Исходная запись (папка, проект, родитель) — общая выборка `self`. */
   source: ConditionRecordData;
   /** Варианты источника галочек (значение → подпись): окно предлагает только
-   *  их, поэтому отмеченное вне списка — подделка ввода, а не новое значение. */
-  pickOptions(pick: CreateTasksPickSource): Promise<ReadonlyMap<string, string>>;
-  title(template: TaskTemplate): Promise<string>;
-  fields(template: TaskTemplate): Promise<{
-    deadline: string | null;
-    priority?: StepTaskCreateInput['priority'];
-    customFields: Record<string, unknown>;
-  }>;
+   *  их, поэтому отмеченное вне списка — подделка ввода, а не новое значение.
+   *  У источника `employees` списка нет — это проверка присланных значений. */
+  pickOptions(
+    pick: CreateTasksPickSource,
+    values: readonly string[],
+  ): Promise<ReadonlyMap<string, string>>;
   /** Исполнитель шаблона «из записи/поля/роли» (первый подходящий). */
   people(template: TaskTemplate): Promise<string | null>;
   /** Руководители подразделений пачкой (`Map<подразделение, руководитель>`):
@@ -79,9 +83,14 @@ export async function runCreateTasks(
   if (values.length === 0) throw await deps.fail('step_input_missing');
   // Отмеченное значение обязано быть вариантом источника: окно предлагает
   // только их, поэтому чужое значение — подделанный ввод, а не новая галочка.
+  // У источника `employees` списка нет: варианты — проверка присланных
+  // значений (действующий сотрудник), уволенный id отказ и получает.
   const options =
     step.mode.kind === 'per_value'
-      ? await deps.pickOptions(step.mode.source)
+      ? await deps.pickOptions(
+          step.mode.source,
+          values.filter((value): value is string => value !== null),
+        )
       : new Map<string, string>();
   if (
     step.mode.kind === 'per_value' &&
@@ -119,24 +128,36 @@ export async function runCreateTasks(
         ? await deps.heads(values.filter((value): value is string => value !== null))
         : new Map<string, string>(),
   };
-  const baseTitle = await deps.title(template);
-  const fields = await deps.fields(template);
+  const templateValues = await templateValuesOf(deps, template);
+  const baseTitle = templateValues.title;
+  // Форма создания в окне (#463): только у шага с `form: true` в режиме «одна
+  // задача» — у остальных ввод `task` не доверяем.
+  const overrides = formOverrides(step, input);
+  const priority = overrides?.priority ?? templateValues.priority;
 
   const created: { id: string; name: string }[] = [];
   for (const value of values) {
     const label = value === null ? null : (options.get(value) ?? null);
-    const assigneeId = await assigneeOf(rule, value ?? '', value, input, defaults, deps);
+    const assigneeId =
+      overrides?.assigneeId ?? (await assigneeOf(rule, value ?? '', value, input, defaults, deps));
     created.push(
       await createGuarded(tx, deps, {
         typeId: template.typeId,
-        title: label ? `${baseTitle} → ${label}` : baseTitle,
+        title: overrides?.title ?? (label ? `${baseTitle} → ${label}` : baseTitle),
+        ...(overrides?.description ? { description: overrides.description } : {}),
         projectId: source.projectId,
         nodeId: place.nodeId,
         parentId: place.parentId,
         assigneeId,
-        deadline: fields.deadline,
-        ...(fields.priority ? { priority: fields.priority } : {}),
-        customFields: fields.customFields,
+        deadline: overrides?.deadline ?? templateValues.deadline,
+        ...(priority ? { priority } : {}),
+        // Поля шаблона — база, введённое в форме типа — поверх (Р4 формы).
+        customFields: { ...templateValues.customFields, ...(overrides?.customFields ?? {}) },
+        ...(overrides?.coexecutorIds ? { coexecutorIds: overrides.coexecutorIds } : {}),
+        ...(overrides?.observerIds ? { observerIds: overrides.observerIds } : {}),
+        ...(overrides ? { validateForm: true } : {}),
+        // Поручение из конфиденциального письма (#463): видимость источника.
+        confidential: source.confidential === true,
         creatorId: deps.creatorId,
         origin: {
           sourceKind: source.kind as StepTaskCreateInput['origin']['sourceKind'],
@@ -150,6 +171,15 @@ export async function runCreateTasks(
     );
   }
   return created;
+}
+
+/** Ввод формы создания задачи в окне (#463): принимается только у шага с
+ *  `form: true` в режиме «одна задача» — иначе подделанный `task` не доверяем. */
+function formOverrides(
+  step: CreateTasksStep,
+  input: CreateTasksInput | undefined,
+): StepTaskInput | null {
+  return step.form === true && step.mode.kind === 'single' ? (input?.task ?? null) : null;
 }
 
 /** Исполнители по правилу шаблона, посчитанные до создания задач. */
@@ -289,28 +319,17 @@ export async function createTasksStep(
     creator: services.creator,
     template: (innerTx, id) => services.templates.findById(id, innerTx),
     source,
-    pickOptions: async (pick) => {
-      const options = await services.picks.options(tx, source, pick, ctx.actor);
+    pickOptions: async (pick, values) => {
+      // Источник `employees` (#463): списка нет, проверяются присланные
+      // значения — действующие сотрудники с именами.
+      const options =
+        pick.kind === 'employees'
+          ? await services.picks.pickedOf(tx, values)
+          : await services.picks.options(tx, source, pick, ctx.actor);
       return new Map(options.map((option) => [option.value, option.label]));
     },
-    title: async (template) =>
-      runner.text(tx, { kind: 'formula', formula: template.title }, path, step.kind, ctx),
-    fields: async (template) => {
-      const values = await runner.values(
-        tx,
-        template.deadline
-          ? [...template.fields, { field: 'deadline', value: template.deadline }]
-          : template.fields,
-        path,
-        step.kind,
-        ctx,
-      );
-      return {
-        deadline: values.deadline ?? null,
-        ...(values.priority ? { priority: values.priority } : {}),
-        customFields: values.customFields ?? {},
-      };
-    },
+    title: async (formula) => runner.text(tx, { kind: 'formula', formula }, path, step.kind, ctx),
+    fields: async (writes) => runner.values(tx, writes, path, step.kind, ctx),
     people: async (template) =>
       template.assignee?.kind === 'people'
         ? ((await runner.people(tx, ctx.host, template.assignee.people))[0] ?? null)

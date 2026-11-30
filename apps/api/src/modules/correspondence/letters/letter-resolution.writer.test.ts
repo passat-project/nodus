@@ -1,0 +1,201 @@
+import { describe, expect, it, vi } from 'vitest';
+import { CORRESPONDENCE_EVENTS, ErrorCode } from '@nodus/contracts';
+
+import { LetterResolutionWriter } from './letter-resolution.writer.js';
+import type { LetterDetailRow } from './letter-row.js';
+
+/**
+ * Единый писатель реквизитов резолюции письма (#463): люди — только
+ * действующие, адресат не пустеет, проект запирается поручениями; запись и
+ * события — только по реальным изменениям, состав наблюдателей — диффом.
+ */
+
+const LETTER = '46300000-0000-4000-8000-000000000001';
+const TYPE = '46300000-0000-4000-8000-000000000002';
+const ACTOR = '46300000-0000-4000-8000-000000000003';
+const EXECUTOR = '46300000-0000-4000-8000-000000000004';
+const ADDRESSEE = '46300000-0000-4000-8000-000000000005';
+const PROJECT = '46300000-0000-4000-8000-000000000006';
+const OBSERVER = '46300000-0000-4000-8000-000000000007';
+const OLD_OBSERVER = '46300000-0000-4000-8000-000000000008';
+
+function letter(overrides: Partial<LetterDetailRow> = {}): LetterDetailRow {
+  return {
+    id: LETTER,
+    typeId: TYPE,
+    resolution: null,
+    executorId: null,
+    resolverId: null,
+    addresseeId: ADDRESSEE,
+    projectId: null,
+    responseDeadline: null,
+    ...overrides,
+  } as unknown as LetterDetailRow;
+}
+
+function setup(overrides: Partial<LetterDetailRow> = {}) {
+  const letters = {
+    update: vi.fn(async () => void 0),
+    replaceParticipants: vi.fn(async () => ({ added: [] as string[], removed: [] as string[] })),
+  };
+  const events = { emit: vi.fn(async () => void 0) };
+  const profiles = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };
+  const origins = { countCreatedFrom: vi.fn(async () => 0) };
+  const projects = { assertProjectAttachable: vi.fn(async () => void 0) };
+  const validator = { assertProjectAllowsType: vi.fn(async () => void 0) };
+  const writer = new LetterResolutionWriter(
+    letters as never,
+    events as never,
+    profiles as never,
+    origins as never,
+    projects as never,
+    validator as never,
+  );
+  return {
+    writer,
+    letters,
+    events,
+    profiles,
+    origins,
+    projects,
+    validator,
+    row: letter(overrides),
+  };
+}
+
+describe('LetterResolutionWriter (#463)', () => {
+  it('изменения реквизитов — одна запись и одно событие letter_updated', async () => {
+    const kit = setup();
+    await kit.writer.apply(
+      {} as never,
+      kit.row,
+      { resolution: 'Текст', executorId: EXECUTOR },
+      ACTOR,
+    );
+    expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, {
+      resolution: 'Текст',
+      executorId: EXECUTOR,
+    });
+    expect(kit.events.emit).toHaveBeenCalledTimes(1);
+    expect(kit.events.emit).toHaveBeenCalledWith(
+      {},
+      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      {
+        letterId: LETTER,
+        changes: [
+          { field: 'resolution', from: null, to: 'Текст' },
+          { field: 'executorId', from: null, to: EXECUTOR },
+        ],
+      },
+      { actorId: ACTOR, aggregateType: 'letter', aggregateId: LETTER },
+    );
+  });
+
+  it('без изменений — ни записи, ни событий', async () => {
+    const kit = setup();
+    await kit.writer.apply(
+      {} as never,
+      kit.row,
+      { resolution: null, executorId: null, addresseeId: ADDRESSEE, projectId: null },
+      ACTOR,
+    );
+    expect(kit.letters.update).not.toHaveBeenCalled();
+    expect(kit.letters.replaceParticipants).not.toHaveBeenCalled();
+    expect(kit.events.emit).not.toHaveBeenCalled();
+  });
+
+  it('неактивный сотрудник — 422 VALIDATION_FAILED с details.userIds', async () => {
+    const kit = setup();
+    kit.profiles.filterActiveUserIds.mockResolvedValueOnce([]);
+    await expect(
+      kit.writer.apply({} as never, kit.row, { executorId: EXECUTOR }, ACTOR),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { userIds: [EXECUTOR] },
+    });
+    expect(kit.letters.update).not.toHaveBeenCalled();
+  });
+
+  it('адресат обязателен всегда: null — 422', async () => {
+    const kit = setup();
+    await expect(
+      kit.writer.apply({} as never, kit.row, { addresseeId: null }, ACTOR),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { field: 'addresseeId' },
+    });
+    expect(kit.letters.update).not.toHaveBeenCalled();
+  });
+
+  it('проект заперт, пока из письма созданы поручения', async () => {
+    const kit = setup();
+    kit.origins.countCreatedFrom.mockResolvedValueOnce(1);
+    await expect(
+      kit.writer.apply({} as never, kit.row, { projectId: PROJECT }, ACTOR),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      details: { field: 'project' },
+    });
+    expect(kit.projects.assertProjectAttachable).not.toHaveBeenCalled();
+    expect(kit.letters.update).not.toHaveBeenCalled();
+  });
+
+  it('свободный проект проверяется той же связью, что у регистрации (#665)', async () => {
+    const kit = setup();
+    await kit.writer.apply({} as never, kit.row, { projectId: PROJECT }, ACTOR);
+    expect(kit.projects.assertProjectAttachable).toHaveBeenCalledWith(PROJECT);
+    expect(kit.validator.assertProjectAllowsType).toHaveBeenCalledWith(TYPE, PROJECT);
+    expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, { projectId: PROJECT });
+  });
+
+  it('наблюдатели — дифф набора и событие состава', async () => {
+    const kit = setup();
+    kit.letters.replaceParticipants.mockResolvedValueOnce({
+      added: [OBSERVER],
+      removed: [OLD_OBSERVER],
+    });
+    await kit.writer.apply({} as never, kit.row, { observerIds: [OBSERVER] }, ACTOR);
+    expect(kit.letters.replaceParticipants).toHaveBeenCalledWith({}, LETTER, 'observer', [
+      OBSERVER,
+    ]);
+    expect(kit.letters.update).not.toHaveBeenCalled();
+    expect(kit.events.emit).toHaveBeenCalledTimes(1);
+    expect(kit.events.emit).toHaveBeenCalledWith(
+      {},
+      CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
+      { letterId: LETTER, added: [OBSERVER], removed: [OLD_OBSERVER] },
+      { actorId: ACTOR, aggregateType: 'letter', aggregateId: LETTER },
+    );
+  });
+
+  it('получатели ознакомления пересобираются набором роли reader', async () => {
+    const kit = setup();
+    await kit.writer.apply({} as never, kit.row, { readerIds: [OBSERVER] }, ACTOR);
+    expect(kit.letters.replaceParticipants).toHaveBeenCalledWith({}, LETTER, 'reader', [OBSERVER]);
+    expect(kit.events.emit).not.toHaveBeenCalled();
+  });
+
+  it('срок письма: ISO-момент ложится днём по часовому поясу компании', async () => {
+    const kit = setup();
+    // 21:30 UTC — в Минске (UTC+3) уже следующий день.
+    await kit.writer.apply({} as never, kit.row, { deadline: '2026-12-01T21:30:00.000Z' }, ACTOR);
+    expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, {
+      responseDeadline: new Date('2026-12-02T00:00:00.000Z'),
+    });
+    expect(kit.events.emit).toHaveBeenCalledWith(
+      {},
+      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      {
+        letterId: LETTER,
+        changes: [{ field: 'responseDeadline', from: null, to: '2026-12-02' }],
+      },
+      { actorId: ACTOR, aggregateType: 'letter', aggregateId: LETTER },
+    );
+  });
+
+  it('очистка срока — null в колонке и изменение в событии', async () => {
+    const kit = setup({ responseDeadline: new Date('2026-12-02T00:00:00.000Z') });
+    await kit.writer.apply({} as never, kit.row, { deadline: null }, ACTOR);
+    expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, { responseDeadline: null });
+  });
+});

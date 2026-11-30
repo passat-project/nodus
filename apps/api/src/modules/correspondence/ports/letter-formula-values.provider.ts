@@ -11,6 +11,7 @@ import type {
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
+import { LetterRelationsRepository } from '../letters/letter-relations.repository.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type { LetterFormulaValues } from './letter-formula-values.port.js';
 
@@ -26,6 +27,11 @@ function systemOf(row: LetterDetailRow): Record<string, FormulaValue | undefined
     correspondent: row.counterpartyId,
     theirNumber: row.theirNumber,
     theirDate: isoDate(row.theirDate),
+    resolution: row.resolution,
+    deadline: isoDate(row.responseDeadline),
+    addressee: row.addresseeId,
+    executor: row.executorId,
+    resolver: row.resolverId,
   };
 }
 
@@ -45,7 +51,16 @@ const isoDate = (value: Date | null): string | null =>
  */
 @Injectable()
 export class LetterFormulaValuesProvider implements LetterFormulaValues {
-  constructor(private readonly letters: LettersRepository) {}
+  constructor(
+    private readonly letters: LettersRepository,
+    private readonly relations: LetterRelationsRepository,
+  ) {}
+
+  async conditionReplies(letterId: string, tx?: TransactionClient): Promise<ConditionRecordData[]> {
+    const ids = await this.relations.registeredReplyIds(letterId, tx);
+    const rows = await Promise.all(ids.map((id) => this.conditionLetter(id, tx)));
+    return rows.filter((row): row is ConditionRecordData => row !== null);
+  }
 
   /** Письмо полной выборки условий (#635): без фильтра видимости — квантор
    *  «все» не врёт из-за невидимых записей; видимость фильтрует причина. */
@@ -64,6 +79,8 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
       // Письмо не живёт в дереве: родителя и узла у него нет.
       parentId: null,
       nodeId: null,
+      // Поручение из конфиденциального письма (#463) наследует видимость.
+      confidential: row.confidential,
     };
   }
 

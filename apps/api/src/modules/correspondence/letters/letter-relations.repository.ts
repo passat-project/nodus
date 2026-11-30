@@ -32,6 +32,21 @@ export class LetterRelationsRepository {
     );
   }
 
+  /** Зарегистрированные письма-ответы на это письмо (#463, проверка «есть
+   *  зарегистрированный ответ»): связь «ответ на» держит отвечающее письмо. */
+  async registeredReplyIds(letterId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).letterRelation.findMany({
+      where: {
+        relatedLetterId: letterId,
+        kind: 'reply_to',
+        letter: { regNumber: { not: null }, deletedAt: null },
+      },
+      select: { letterId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((row) => row.letterId);
+  }
+
   /** Связь письма заданного вида (в транзакции — после блокировки). */
   relationOf(
     tx: TransactionClient,

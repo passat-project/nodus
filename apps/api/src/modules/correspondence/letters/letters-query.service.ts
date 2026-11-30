@@ -31,6 +31,10 @@ import {
 } from '../../crm/ports/counterparty-reader.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
+  TASK_ORIGIN_READER,
+  type TaskOriginReader,
+} from '../../tasks/ports/task-origin-reader.port.js';
+import {
   canRegisterLetters,
   canViewConfidential,
   canViewLetter,
@@ -65,6 +69,9 @@ export class LettersQueryService {
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
+    // Поручения письма (#463): связь «поручение ← письмо» читается только
+    // портом задач (I3) — карточке нужен признак «проект заперт».
+    @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
@@ -152,12 +159,22 @@ export class LettersQueryService {
           customFields: { ...((row.customFields ?? {}) as CustomFieldValues), ...formulas.values },
         }
       : row;
+    // Поручения письма (#463): после первого созданного проекта не сменить —
+    // признак карточки считает порт задач, не таблицы (I3).
+    const projectLocked = (await this.origins.countCreatedFrom({ kind: 'letter', id })) > 0;
     const detail = await this.mapper.toDetail(
       effectiveRow,
       attachments,
       letterAccessOf(user, row, isParticipant),
       user,
-      { replyTo, replySuggestion, counterpartySuggestion, attachedRefs },
+      {
+        replyTo,
+        replySuggestion,
+        counterpartySuggestion,
+        attachedRefs,
+        participants,
+        projectLocked,
+      },
     );
     return formulas ? { ...detail, customFieldFormulas: formulas.formulas } : detail;
   }

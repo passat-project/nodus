@@ -28,6 +28,10 @@ export interface LetterFormulaValues {
    *  честный), мягко удалённое — null. */
   conditionLetter(id: string, tx?: TransactionClient): Promise<ConditionRecordData | null>;
 
+  /** Зарегистрированные письма-ответы на письмо (#463, субъект `replies`):
+   *  без фильтра видимости — квантор честный, причину фильтрует движок. */
+  conditionReplies(letterId: string, tx?: TransactionClient): Promise<ConditionRecordData[]>;
+
   /** Видимые актору письма из ids (#635, «видимость одна») — та же функция,
    *  что у реестра и карточки. */
   visibleLetterIds(

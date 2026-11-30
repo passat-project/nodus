@@ -6,6 +6,8 @@ import { LetterWorkflowAdapter } from './letter-workflow.adapter.js';
 const LETTER = '00000000-0000-4000-8000-000000000401';
 const ACTOR = '00000000-0000-4000-8000-000000000402';
 const TYPE = '00000000-0000-4000-8000-000000000403';
+const EXECUTOR = '00000000-0000-4000-8000-000000000404';
+const ADDRESSEE = '00000000-0000-4000-8000-000000000405';
 
 function row(overrides: Record<string, unknown> = {}) {
   return {
@@ -19,13 +21,21 @@ function row(overrides: Record<string, unknown> = {}) {
     regNumber: null,
     addresseeId: null,
     registrarId: null,
+    executorId: null,
+    resolverId: null,
+    resolution: null,
+    projectId: null,
+    responseDeadline: null,
     createdBy: 'someone',
     customFields: {},
     ...overrides,
   };
 }
 
-function setup(overrides: Record<string, unknown> = {}, participants: { userId: string }[] = []) {
+function setup(
+  overrides: Record<string, unknown> = {},
+  participants: { userId: string; role: string }[] = [],
+) {
   const letters = {
     findDetailById: vi.fn(async () => row(overrides)),
     participants: vi.fn(async () => participants),
@@ -34,14 +44,25 @@ function setup(overrides: Record<string, unknown> = {}, participants: { userId: 
     byStagePage: vi.fn(async () => []),
     update: vi.fn(async () => void 0),
   };
+  const applier = {
+    apply: vi.fn(async () => ({ fields: {}, timeEntryId: null, result: null })),
+  };
   const events = { emit: vi.fn(async () => void 0) };
+  const resolution = { apply: vi.fn(async () => void 0) };
+  const fields = {
+    lockedFieldIds: vi.fn(async () => new Set<string>()),
+    applyFormulaValues: vi.fn(
+      async (): Promise<{ fieldId: string; from: unknown; to: unknown }[]> => [],
+    ),
+  };
   const adapter = new LetterWorkflowAdapter(
     letters as never,
-    { apply: vi.fn() } as never,
+    applier as never,
     { apply: vi.fn() } as never,
     { run: vi.fn() } as never,
     { definitions: vi.fn(async () => [{ id: 'cf-1' }]) } as never,
     {
+      rolesIn: vi.fn(async () => ({})),
       numberContext: vi.fn(async () => ({
         projects: [
           {
@@ -57,8 +78,10 @@ function setup(overrides: Record<string, unknown> = {}, participants: { userId: 
       })),
     } as never,
     events as never,
+    resolution as never,
+    fields as never,
   );
-  return { adapter, letters, events };
+  return { adapter, letters, events, applier, resolution, fields };
 }
 
 const actor = { id: ACTOR, permissions: [] };
@@ -67,7 +90,7 @@ describe('адаптер письма (#55, Р6)', () => {
   it('роли: регистратор, адресат, участник; автор — только у исходящего', async () => {
     const incoming = setup(
       { registrarId: ACTOR, addresseeId: ACTOR, direction: 'incoming', createdBy: ACTOR },
-      [{ userId: ACTOR }],
+      [{ userId: ACTOR, role: 'participant' }],
     );
     const subject = await incoming.adapter.subject({} as never, LETTER, actor);
     expect([...subject.roles].sort()).toEqual(['addressee', 'participant', 'registrar']);
@@ -87,6 +110,16 @@ describe('адаптер письма (#55, Р6)', () => {
     expect(outSubject.roles.has('registrar')).toBe(false);
   });
 
+  it('роли резолюции: исполнитель письма, расписавший, наблюдатель, получатель', async () => {
+    const { adapter } = setup({ executorId: ACTOR, resolverId: ACTOR }, [
+      { userId: ACTOR, role: 'observer' },
+      { userId: ACTOR, role: 'reader' },
+      { userId: ACTOR, role: 'task' },
+    ]);
+    const subject = await adapter.subject({} as never, LETTER, actor);
+    expect([...subject.roles].sort()).toEqual(['executor', 'observer', 'reader', 'resolver']);
+  });
+
   it('факты нейтральные: гейтов у писем нет', async () => {
     const { adapter } = setup();
     const subject = await adapter.subject({} as never, LETTER, actor);
@@ -96,6 +129,41 @@ describe('адаптер письма (#55, Р6)', () => {
       spentMinutes: 0,
       hasResult: false,
       resultFileCount: 0,
+    });
+  });
+
+  it('факты резолюции: срок письма и заполненность полей категории (#463)', async () => {
+    const deadline = new Date('2026-12-01T00:00:00.000Z');
+    const { adapter } = setup(
+      {
+        resolution: 'Поручить',
+        executorId: EXECUTOR,
+        projectId: 'project',
+        addresseeId: ADDRESSEE,
+        responseDeadline: deadline,
+      },
+      [{ userId: EXECUTOR, role: 'reader' }],
+    );
+    const subject = await adapter.subject({} as never, LETTER, actor);
+    expect(subject.facts.deadline).toEqual(deadline);
+    expect(subject.facts.filledFields).toEqual({
+      resolution: true,
+      executor: true,
+      project: true,
+      readers: true,
+      addressee: true,
+    });
+  });
+
+  it('пустые поля категории — заполненность false', async () => {
+    const { adapter } = setup();
+    const subject = await adapter.subject({} as never, LETTER, actor);
+    expect(subject.facts.filledFields).toEqual({
+      resolution: false,
+      executor: false,
+      project: false,
+      readers: false,
+      addressee: false,
     });
   });
 
@@ -113,7 +181,7 @@ describe('адаптер письма (#55, Р6)', () => {
   });
 });
 
-describe('окно письма (#634, аудит безопасности)', () => {
+describe('окно письма (#634, #463)', () => {
   it('поля задачи окно письма не принимает — 422 вместо тихого игнора', async () => {
     const { adapter } = setup();
     await expect(
@@ -124,13 +192,101 @@ describe('окно письма (#634, аудит безопасности)', ()
       code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
       details: { unexpected: ['fields.description'], missing: [] },
     });
+    await expect(
+      adapter.applyForm({} as never, LETTER, actor, {
+        fields: { assigneeId: EXECUTOR, plannedMinutes: 60 },
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      details: { unexpected: ['fields.assigneeId', 'fields.plannedMinutes'] },
+    });
   });
 
   it('комментарий окна применяет движок — адаптер его не отвергает', async () => {
-    const { adapter } = setup();
+    const { adapter, resolution } = setup();
     await expect(
       adapter.applyForm({} as never, LETTER, actor, { comment: 'Причина' }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ fields: {}, timeEntryId: null, result: null });
+    expect(resolution.apply).not.toHaveBeenCalled();
+  });
+
+  it('поля письма окна пишет писатель реквизитов резолюции (#463)', async () => {
+    const { adapter, resolution } = setup();
+    const applied = await adapter.applyForm({} as never, LETTER, actor, {
+      fields: {
+        resolution: 'Поручить подготовку',
+        executorId: EXECUTOR,
+        addresseeId: ADDRESSEE,
+        projectId: null,
+        deadline: '2026-12-01T10:00:00.000Z',
+        observerIds: [ACTOR],
+        readerIds: [ADDRESSEE],
+      },
+    });
+    expect(resolution.apply).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ id: LETTER }),
+      {
+        resolution: 'Поручить подготовку',
+        executorId: EXECUTOR,
+        addresseeId: ADDRESSEE,
+        projectId: null,
+        deadline: '2026-12-01T10:00:00.000Z',
+        observerIds: [ACTOR],
+        readerIds: [ADDRESSEE],
+      },
+      ACTOR,
+    );
+    // Дифф полей — в журнал перехода (#380): только реальные изменения.
+    expect(applied.fields).toEqual({
+      resolution: { from: null, to: 'Поручить подготовку' },
+      executorId: { from: null, to: EXECUTOR },
+      addresseeId: { from: null, to: ADDRESSEE },
+      deadline: { from: null, to: '2026-12-01' },
+      observerIds: { from: [], to: [ACTOR] },
+      readerIds: { from: [], to: [ADDRESSEE] },
+    });
+  });
+
+  it('атрибуты окна пишет штатный писатель значений письма', async () => {
+    const { adapter, fields } = setup();
+    fields.applyFormulaValues.mockResolvedValueOnce([
+      { fieldId: 'cf-1', from: null, to: 'значение' },
+    ]);
+    const applied = await adapter.applyForm({} as never, LETTER, actor, {
+      fields: { customFields: { 'cf-1': 'значение' } },
+    });
+    expect(fields.applyFormulaValues).toHaveBeenCalledWith(
+      {},
+      {
+        letterId: LETTER,
+        values: { 'cf-1': 'значение' },
+        actorId: ACTOR,
+      },
+    );
+    expect(applied.fields).toEqual({ 'cf.cf-1': { from: null, to: 'значение' } });
+  });
+
+  it('формульная ячейка в окне перехода — 422 FORMULA_CELL_LOCKED (#660)', async () => {
+    const { adapter, fields } = setup({ customFields: { 'cf-1': 'старое' } });
+    fields.lockedFieldIds.mockResolvedValueOnce(new Set(['cf-1']));
+    await expect(
+      adapter.applyForm({} as never, LETTER, actor, {
+        fields: { customFields: { 'cf-1': 'новое' } },
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.FORMULA_CELL_LOCKED,
+      details: { fields: ['cf-1'] },
+    });
+    expect(fields.applyFormulaValues).not.toHaveBeenCalled();
+  });
+
+  it('повтор того же значения формулу не проверяет', async () => {
+    const { adapter, fields } = setup({ customFields: { 'cf-1': 'значение' } });
+    await adapter.applyForm({} as never, LETTER, actor, {
+      fields: { customFields: { 'cf-1': 'значение' } },
+    });
+    expect(fields.lockedFieldIds).not.toHaveBeenCalled();
   });
 });
 
