@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { QueryClient } from '@tanstack/react-query';
 import type { ConversationListItem } from '@nodus/contracts';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { chatKeys } from './chat-keys.js';
-import { conversationRowKeys, patchConversationRowsRead } from './conversation-rows.js';
+import { conversationRowKeys } from './conversation-rows.js';
 
 /**
  * Одиночные строки беседы (#1051): значок непрочитанного на вкладке чата
  * карточки задачи читает строку беседы задачи, а не список. Событие любой
- * беседы больше не перечитывает весь куст — строку обновляет своя беседа и
- * собственное прочтение.
+ * беседы больше не перечитывает весь куст — строку обновляет событие своей
+ * беседы и подтверждение собственного прочтения (`read-receipt-cache.ts`).
  */
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
@@ -35,10 +35,6 @@ function clientWithRows() {
 const key = (k: readonly unknown[]) => JSON.stringify(k);
 
 describe('conversation-rows: одиночные строки беседы (#1051)', () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   it('находит строки этой беседы во всех витринах — списки и чужие строки не трогает', () => {
     const client = clientWithRows();
 
@@ -46,48 +42,5 @@ describe('conversation-rows: одиночные строки беседы (#1051
 
     expect(keys).toEqual([key(chatKeys.byTask('t-1')), key(chatKeys.conversationLookup(CONV))]);
     expect(conversationRowKeys(client, '00000000-0000-4000-8000-0000000000ff')).toEqual([]);
-  });
-
-  it('прочтение гасит счётчик и двигает отметку только вперёд — на месте, без запроса', () => {
-    const client = clientWithRows();
-    const invalidate = vi.spyOn(client, 'invalidateQueries');
-
-    patchConversationRowsRead(client, CONV, 12);
-    expect(client.getQueryData(chatKeys.byTask('t-1'))).toMatchObject({
-      unreadCount: 0,
-      myLastReadSeq: 12,
-    });
-
-    // Отставшая квитанция отметку не откатывает.
-    patchConversationRowsRead(client, CONV, 9);
-    expect(client.getQueryData(chatKeys.byTask('t-1'))).toMatchObject({
-      unreadCount: 0,
-      myLastReadSeq: 12,
-    });
-
-    // Выборка deep-link — та же беседа; канал проекта и списки не тронуты.
-    expect(client.getQueryData(chatKeys.conversationLookup(CONV))).toMatchObject({
-      unreadCount: 0,
-    });
-    expect(client.getQueryData(chatKeys.byProject('p-1'))).toMatchObject({ unreadCount: 3 });
-    expect(
-      (client.getQueryData(chatKeys.conversations()) as { items: { unreadCount: number }[] })
-        .items[0]!.unreadCount,
-    ).toBe(3);
-    expect(invalidate).not.toHaveBeenCalled();
-  });
-
-  it('летящий перезапрос строки отменяется: он ответил бы «непрочитано» поверх погашенного', async () => {
-    const client = clientWithRows();
-    const rowKey = chatKeys.byTask('t-1');
-    void client
-      .fetchQuery({ queryKey: rowKey, queryFn: () => new Promise<never>(() => {}), staleTime: 0 })
-      .catch(() => undefined);
-    expect(client.getQueryState(rowKey)?.fetchStatus).toBe('fetching');
-
-    patchConversationRowsRead(client, CONV);
-
-    expect(client.getQueryState(rowKey)?.fetchStatus).toBe('idle');
-    expect(client.getQueryData(rowKey)).toMatchObject({ unreadCount: 0 });
   });
 });

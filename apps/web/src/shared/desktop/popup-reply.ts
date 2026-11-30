@@ -1,11 +1,16 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { ChatMessage, MessageLookupResult, PopupReplyEvent } from '@nodus/contracts';
+import type {
+  ChatMessage,
+  MessageLookupResult,
+  PopupReplyEvent,
+  ReadConversationResult,
+} from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { cachedConversation } from '../chat/chat-queries.js';
+import { applyReadReceipt } from '../chat/read-receipt-cache.js';
 import { enqueueSend } from '../chat/send-queue.js';
-import { settleReadReceipt } from '../chat/use-viewport-read.js';
 import { isEntityId } from '../lib/entity-id.js';
 import { takePopupTarget, type PopupTarget } from './popup-targets.js';
 
@@ -57,12 +62,13 @@ export async function sendPopupReply(
 function markRepliedRead(queryClient: QueryClient, target: PopupTarget, replySeq: number): void {
   const upToSeq = target.seq ?? replySeq;
   const { conversationId, threadRootId } = target;
-  void api(`/chat/conversations/${conversationId}/read`, {
+  void api<ReadConversationResult>(`/chat/conversations/${conversationId}/read`, {
     method: 'POST',
     body: { upToSeq, ...(threadRootId ? { threadRootId } : {}) },
   })
+    // Число непрочитанного — из ответа сервера (#1127), не слепой ноль.
+    .then((receipt) => applyReadReceipt(queryClient, conversationId, receipt))
     .then(() => {
-      settleReadReceipt(queryClient, conversationId, upToSeq);
       if (threadRootId) {
         void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
       }

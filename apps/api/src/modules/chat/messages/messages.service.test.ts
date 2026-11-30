@@ -86,6 +86,7 @@ describe('MessagesService', () => {
     findMembership: vi.fn(),
     findTypeAndPermissions: vi.fn(),
     findLastSeq: vi.fn(),
+    unreadCountFor: vi.fn(async () => 0),
     listMembers: vi.fn(),
     clearDraft: vi.fn(),
     unsnooze: vi.fn(),
@@ -459,8 +460,22 @@ describe('MessagesService', () => {
       conversations.findLastSeq.mockResolvedValue(7n);
       repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: null });
       const result = await service.readConversation(ME, CONV, 999);
-      expect(result).toEqual({ upToSeq: 7 });
+      expect(result).toEqual({ upToSeq: 7, lastSeq: 7, unreadCount: 0 });
       expect(repo.advanceReadCursor).toHaveBeenCalledWith(CONV, ME, 7n, TX, { feed: true });
+    });
+
+    it('ответ несёт точный остаток непрочитанного — той же транзакцией, после курсоров (#1127)', async () => {
+      conversations.findLastSeq.mockResolvedValue(10n);
+      repo.advanceReadCursor.mockResolvedValue({ advanced: true, lastReadAt: null });
+      conversations.unreadCountFor.mockResolvedValueOnce(4);
+
+      const result = await service.readConversation(ME, CONV, 7);
+
+      expect(result).toEqual({ upToSeq: 7, lastSeq: 10, unreadCount: 4 });
+      expect(conversations.unreadCountFor).toHaveBeenCalledWith(CONV, ME, TX);
+      const advanceOrder = vi.mocked(repo.advanceReadCursor).mock.invocationCallOrder[0] ?? 0;
+      const countOrder = conversations.unreadCountFor.mock.invocationCallOrder[0] ?? 0;
+      expect(countOrder).toBeGreaterThan(advanceOrder); // число отвечает уже зафиксированному курсору
     });
 
     it('курсор двинулся → событие MESSAGE_READ с upToSeq и readAt из строки', async () => {
@@ -486,7 +501,7 @@ describe('MessagesService', () => {
       conversations.findLastSeq.mockResolvedValue(10n);
       repo.advanceReadCursor.mockResolvedValue({ advanced: false, lastReadAt: null });
       const result = await service.readConversation(ME, CONV, 4);
-      expect(result).toEqual({ upToSeq: 4 });
+      expect(result).toEqual({ upToSeq: 4, lastSeq: 10, unreadCount: 0 });
       expect(eventBus.emit).not.toHaveBeenCalled();
     });
   });

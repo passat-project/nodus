@@ -18,6 +18,7 @@ describe('MessagesService.readConversation: область квитанции (#
   const conversations = {
     findMembership: vi.fn(),
     findLastSeq: vi.fn(),
+    unreadCountFor: vi.fn(async () => 0),
   };
   const threadParticipants = { advanceReadCursor: vi.fn() };
   const threadReads = { advance: vi.fn() };
