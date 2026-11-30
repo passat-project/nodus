@@ -53,11 +53,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@nestjs/cli": "^12.0.11",
-    "@nestjs/testing": "^12.3.2",
+    "@nestjs/cli": "^12.0.15",
+    "@nestjs/testing": "^12.6.3",
     "@nodus/config": "workspace:*",
-    "@swc/core": "^1.16.21",
-    "@types/node": "^24.19.2",
+    "@swc/core": "^1.16.22",
+    "@types/node": "^24.19.4",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "pg": "^8.23.1",
