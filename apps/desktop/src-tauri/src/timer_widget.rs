@@ -37,6 +37,7 @@ use serde::Deserialize;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
 };
@@ -59,6 +60,13 @@ pub(crate) const MIN_W: f64 = 48.0;
 pub(crate) const MAX_W: f64 = 400.0;
 pub(crate) const MIN_H: f64 = 24.0;
 pub(crate) const MAX_H: f64 = 96.0;
+
+/// Ширина ОКНА плашки — фиксированная и максимальная (вердикт 30.11):
+/// окно никогда не ресайзится и не двигается при раскрытии/сужении —
+/// анимируется только плашка внутри, поэтому мерцания WebView2 нет ни на
+/// правом краю, ни сверху. Видимая/кликабельная площадь обрезается
+/// оконным регионом до границ плашки (пустота не ловит клики).
+pub(crate) const FIXED_W: f64 = MAX_W;
 
 /// Затихание Moved-шлейфа перетаскивания: спустя столько тишины считаем
 /// хват завершённым и примагничиваем окно к ближайшему ребру/углу.
@@ -486,7 +494,8 @@ pub(crate) fn reposition(app: &AppHandle) {
     let Some((area, scale)) = work_area_for(app) else {
         return;
     };
-    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    // Окно фиксированной ширины: позиция/размер не меняются при анимации.
+    let w = (FIXED_W * scale).round() as i32;
     let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
     let (x, y) = dock_to_xy(dock, area, w, h);
     {
@@ -577,12 +586,13 @@ fn create_window(app: &AppHandle) {
             let st = state();
             (st.width, st.height, st.dock)
         };
-        let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+        let _ = width;
+        let w = (FIXED_W * scale).round() as i32;
         let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
         let (x, y) = dock_to_xy(dock, area, w, h);
         (f64::from(x) / scale, f64::from(y) / scale)
     });
-    let (width, height) = {
+    let (_width, height) = {
         let st = state();
         (st.width, st.height)
     };
@@ -597,7 +607,7 @@ fn create_window(app: &AppHandle) {
         .focused(false)
         // Неактивируемое окно: клики работают, клавиатуру не крадёт (#709).
         .focusable(false)
-        .inner_size(width, height)
+        .inner_size(FIXED_W, height)
         .visible(false)
         .transparent(true)
         .shadow(false)
@@ -741,27 +751,43 @@ pub fn timer_widget_set_size(
     if !width.is_finite() || !height.is_finite() {
         return Err("invalid_payload".into());
     }
-    {
+    let (pill_w, dock) = {
         let mut st = state();
-        // Якорное расширение (30.11): рост ширины идёт в сторону стрелки —
-        // mirror: правый край прибит (рост влево), иначе левый (рост вправо).
-        let new_w = width.clamp(MIN_W, MAX_W);
-        if st.dock.edge == Edge::Top {
-            if let Some((area, scale)) = work_area_for(&app) {
-                let old_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
-                let phys_w = (new_w * scale).round() as i32;
-                let (ox, _) = dock_to_xy(st.dock, area, old_w, 1);
-                let span = (area.w - phys_w).max(1);
-                let anchor_x = if mirrored(st.dock) { ox + old_w - phys_w } else { ox };
-                st.dock.ratio = (f64::from(anchor_x) / f64::from(span)).clamp(0.0, 1.0);
-            }
-        }
-        st.width = new_w;
+        st.width = width.clamp(MIN_W, MAX_W);
         st.height = height.clamp(MIN_H, MAX_H);
         st.last_geom_change = Some(std::time::Instant::now());
-    }
-    reposition(&app);
+        (st.width, st.dock)
+    };
+    apply_region(&app, pill_w, dock);
     Ok(())
+}
+
+/// Обрезать окно до видимой площади плашки: SetWindowRgn — и отображение, и
+/// попадания мыши ограничены прямоугольником плашки (пустая часть окна не
+/// ловит клики по CAD). Якорь — по стороне раскрытия: mirror — плашка у
+/// правого края окна, иначе у левого.
+fn apply_region(app: &AppHandle, pill_w: f64, dock: Dock) {
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let Ok(hwnd) = win.hwnd() else { return };
+    let scale = work_area_for(app).map_or(1.0, |(_, s)| s);
+    let window_w = (FIXED_W * scale).round() as i32;
+    let window_h = {
+        let st = state();
+        (st.height.clamp(MIN_H, MAX_H) * scale).round() as i32
+    };
+    let pill = ((pill_w.clamp(MIN_W, MAX_W)) * scale).round() as i32;
+    let left = if mirrored(dock) { window_w - pill } else { 0 };
+    unsafe {
+        let rgn = CreateRectRgn(left, 0, left + pill, window_h);
+        if rgn.is_invalid() {
+            return;
+        }
+        SetWindowRgn(HWND(hwnd.0), Some(rgn), true);
+        // Регион скопирован системой — исходный объект удаляем (иначе утечка).
+        let _ = DeleteObject(rgn.into());
+    }
 }
 
 /// Перетаскивание за пилюлю: мини-UI зовёт нативный хват только после
@@ -829,11 +855,8 @@ fn snap_now(app: &AppHandle) {
     };
     let cx = position.x + size.width as i32 / 2;
     let cy = position.y + size.height as i32 / 2;
-    let (width, height) = {
-        let st = state();
-        (st.width, st.height)
-    };
-    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let height = state().height;
+    let w = (FIXED_W * scale).round() as i32;
     let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
     let dock = snap_to_edge(cx, cy, area, w, h);
     {
@@ -882,11 +905,11 @@ pub fn timer_widget_drag_to(
     let Some((area, scale)) = work_area_for(&app) else {
         return Ok(());
     };
-    let (width, height, prev) = {
+    let (height, prev) = {
         let st = state();
-        (st.width, st.height, st.dock_sig)
+        (st.height, st.dock_sig)
     };
-    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let w = (FIXED_W * scale).round() as i32;
     let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
     let cx = (x * scale).round() as i32;
     let cy = (y * scale).round() as i32;

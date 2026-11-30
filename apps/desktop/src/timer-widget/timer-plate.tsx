@@ -114,17 +114,16 @@ export function TimerPlate() {
   const expanded = expandedOverride ?? data?.settings.expanded ?? false;
   const showSeconds = showSecondsOverride ?? data?.settings.showSeconds ?? false;
 
-  // Размер окна (финальная схема 30.11): мгновенный ресайз, окно ВСЕГДА
-  // ровно по естественной ширине тела — один SetWindowPos на переход.
-  // Пружина невозможна (нет серии ресайзов — research Tauri #13270/#15569),
-  // застревание невозможно (единственное состояние — «окно = тело»).
-  // Плавность — безопасный CSS-pop тела (scale+opacity), без ресайзов.
+  // Фиксированное окно + анимация плашки внутри (вердикт 30.11, финал):
+  // окно создаётся максимальной ширины и НИКОГДА не ресайзится/не двигается
+  // при раскрытии — WebView2 нечего догонять, мерцания нет ни справа, ни
+  // сверху. Ширина плашки анимируется CSS-переходом 300мс (канон панелей)
+  // от якорного края; пустая площадь окна прозрачна, а Rust-регион обрезает
+  // её от кликов. reportSize сообщает ширину ПЛАШКИ — Rust ставит регион.
   const reportSize = useCallback((width: number, height: number) => {
     void invoke('timer_widget_set_size', { width, height })
       .catch(() => undefined)
       .then(() => {
-        // Готовность (#305): первый размер применён и кадр отрисован —
-        // просим показать окно (страховка таймаута на Rust-стороне).
         if (!readySent.current) {
           readySent.current = true;
           requestAnimationFrame(() =>
@@ -140,16 +139,53 @@ export function TimerPlate() {
     if (!data) return;
     const content = contentRef.current;
     if (!content) return;
-    const apply = () => {
-      const height = Math.ceil(content.getBoundingClientRect().height);
-      // +1 — страховка от субпиксельного округления DPI (как у попапов).
-      const width = Math.ceil(content.scrollWidth) + 1;
-      widthNow.current = width;
-      reportSize(width, height);
-    };
-    apply();
-    // Шрифты догрузились — пересчитать один раз (без анимации).
-    void document.fonts?.ready.then(apply, () => undefined);
+    const height = Math.ceil(content.getBoundingClientRect().height);
+    // Естественная ширина плашки: scrollWidth не зависит от заданной ширины.
+    const target = Math.ceil(content.scrollWidth) + 1;
+    const from = widthNow.current;
+    if (from === 0) {
+      // Первый показ — мгновенно, без анимации (антимерцание старта).
+      widthNow.current = target;
+      content.style.transition = '';
+      content.style.width = `${target}px`;
+      reportSize(target, height);
+      return;
+    }
+    if (Math.abs(target - from) < 0.5) {
+      content.style.width = `${target}px`;
+      reportSize(target, height);
+      return;
+    }
+    const grow = target > from;
+    // Раскрытие: регион сразу финальный (клики по пустоте не висят), плашка
+    // плавно растёт от якорного края. Сужение: плашка сжимается, регион —
+    // после анимации (transitionend + страховка таймаутом).
+    if (grow) reportSize(target, height);
+    content.style.transition = 'none';
+    content.style.width = `${from}px`;
+    void content.offsetWidth; // сброс кадра — переход стартует с from
+    content.style.transition = 'width 300ms cubic-bezier(0.22, 1, 0.36, 1)';
+    content.style.width = `${target}px`;
+    widthNow.current = target;
+    if (!grow) {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        content.style.transition = '';
+        reportSize(target, height);
+      };
+      const onEnd = (event: TransitionEvent) => {
+        if (event.propertyName !== 'width') return;
+        content.removeEventListener('transitionend', onEnd);
+        finish();
+      };
+      content.addEventListener('transitionend', onEnd);
+      window.setTimeout(() => {
+        content.removeEventListener('transitionend', onEnd);
+        finish();
+      }, 380);
+    }
   }, [data, expanded, showSeconds, reportSize]);
 
   // Локальный секундный тик: плашка дотикивет от якоря elapsedSeconds+
@@ -314,8 +350,7 @@ export function TimerPlate() {
     // же хватом, но только после порога 4 px. Магнит периметра делает Rust
     // после затихания Moved-шлейфа.
     <div
-      className="bg-primary flex h-screen w-screen cursor-grab items-start overflow-clip font-sans select-none"
-      style={{ borderRadius: radius }}
+      className={`flex h-screen w-screen cursor-grab items-start overflow-clip bg-transparent font-sans select-none ${mirror ? 'justify-end' : 'justify-start'}`}
       onClickCapture={onRootClickCapture}
       data-plate-root="true"
       onPointerDown={onBodyPointerDown}
@@ -328,8 +363,8 @@ export function TimerPlate() {
       <div
         ref={contentRef}
         key={expanded ? 'expanded' : 'compact'}
-        style={{ height: SHELL_PANEL_HEIGHT }}
-        className="plate-fade bg-primary text-primary-foreground flex w-max items-center gap-2 overflow-clip px-3"
+        style={{ height: SHELL_PANEL_HEIGHT, borderRadius: radius }}
+        className="bg-primary text-primary-foreground flex w-max items-center gap-2 overflow-clip px-3"
       >
         <StatusDot paused={paused} />
         {expanded ? (
