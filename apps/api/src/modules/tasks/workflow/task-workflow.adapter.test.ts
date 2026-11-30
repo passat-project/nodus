@@ -38,6 +38,7 @@ const facts = {
   plannedMinutes: null,
   hasResult: false,
   resultMessageIds: [],
+  resultAttachmentIds: [],
 };
 
 function makeAdapter() {
@@ -134,7 +135,9 @@ describe('TaskWorkflowAdapter (#428, ADR-0024)', () => {
     expect(subject.canOverrideGates).toBe(false);
     expect(subject.actsWithoutConditions).toBe(true);
     const gateFacts = Object.fromEntries(
-      Object.entries(facts).filter(([key]) => key !== 'resultMessageIds'),
+      Object.entries(facts).filter(
+        ([key]) => key !== 'resultMessageIds' && key !== 'resultAttachmentIds',
+      ),
     );
     expect(subject.facts).toMatchObject(gateFacts);
     expect(subject.facts.resultFileCount).toBe(0);

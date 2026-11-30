@@ -167,6 +167,9 @@ export const taskResultSchema = z.object({
   text: z.string(),
   /** Закреплённые сообщения чата задачи как часть результата. */
   messageIds: z.array(z.uuid()),
+  /** Выбранные вложения этих сообщений (файлы/изображения/видео). Пусто —
+   *  весь результат из сообщений (старые ревизии до выбора по файлам). */
+  attachmentIds: z.array(z.uuid()),
   author: userRefSchema,
   createdAt: z.iso.datetime(),
 });
@@ -175,6 +178,8 @@ export type TaskResult = z.infer<typeof taskResultSchema>;
 export const taskResultCreateBodySchema = z.object({
   text: z.string().trim().max(5000),
   messageIds: z.array(z.uuid()).max(50).optional(),
+  /** Вложения выбранных сообщений; пусто — все вложения этих сообщений. */
+  attachmentIds: z.array(z.uuid()).max(100).optional(),
 });
 export type TaskResultCreateBody = z.infer<typeof taskResultCreateBodySchema>;
 

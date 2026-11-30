@@ -326,10 +326,15 @@ export const transitionFormInputSchema = z
       .object({
         text: z.string().trim().max(5000),
         messageIds: z.array(z.uuid()).max(50),
+        /** Выбранные вложения сообщений; пусто — все вложения сообщений. */
+        attachmentIds: z.array(z.uuid()).max(100).optional(),
       })
       .strict()
       .refine((v) => new Set(v.messageIds).size === v.messageIds.length, {
         message: 'duplicate message ids',
+      })
+      .refine((v) => new Set(v.attachmentIds ?? []).size === (v.attachmentIds ?? []).length, {
+        message: 'duplicate attachment ids',
       })
       .optional(),
     comment: z.string().trim().min(1).max(2000).optional(),

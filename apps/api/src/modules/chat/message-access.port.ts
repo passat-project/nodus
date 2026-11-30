@@ -20,6 +20,8 @@ export interface ChatMessageSnapshot {
   excerpt: string;
   /** Живых вложений-файлов/изображений (стикеры не считаются, #380). */
   attachmentCount: number;
+  /** id живых вложений — проверка выбранных файлов итога (#965). */
+  attachmentIds: string[];
 }
 
 export interface ChatMessageAccess {

@@ -143,14 +143,23 @@ export class PressService {
     if (!result.text && result.messageIds.length === 0 && entry.result) {
       result = pressEntryResultSchema.parse(entry.result);
     }
-    if (result.messageIds.length > 0) {
+    if (result.messageIds.length > 0 || result.attachmentIds.length > 0) {
       // Чужие/удалённые/чужая беседа — одинаковый 404 (без оракула), как в
       // каноническом окне перехода: id из тела не доверяем (#434, security).
       const snaps = await this.messages.taskMessages(taskId, result.messageIds, user.id, tx);
       if (snaps.length !== result.messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
-      result.fileCount = snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
+      if (result.attachmentIds.length > 0) {
+        // Файл итога — вложение выбранного сообщения (#965).
+        const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
+        if (result.attachmentIds.some((id) => !allowed.has(id))) {
+          throw DomainException.notFound('Attachment not found');
+        }
+        result.fileCount = result.attachmentIds.length;
+      } else {
+        result.fileCount = snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
+      }
     }
     await this.repo.updateEntry(tx, entry.id, {
       state: 'pressed',

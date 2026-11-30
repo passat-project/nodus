@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '@nodus/contracts';
 
 import { ResultsService } from './results.service.js';
+import type { ChatMessageSnapshot } from '../../chat/message-access.port.js';
 
 /** Результат из карточки — тот же результат участника для сбора (#965). */
 
@@ -28,7 +29,7 @@ function setup() {
   const profiles = {
     findRefs: vi.fn(async () => [{ id: 'u1', displayName: 'Иван', avatarUrl: null }]),
   };
-  const messages = { taskMessages: vi.fn(async () => []) };
+  const messages = { taskMessages: vi.fn(async (): Promise<ChatMessageSnapshot[]> => []) };
   const press = { syncResult: vi.fn(async () => void 0) };
   const service = new ResultsService(
     repo as never,
@@ -74,5 +75,59 @@ describe('ResultsService: результат карточки и отметка 
       service.add(stranger, 't1', { text: 'Итог', messageIds: [] }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect(press.syncResult).not.toHaveBeenCalled();
+  });
+
+  it('выбранные вложения уходят в ревизию и отметку; чужое — 404 (#965)', async () => {
+    const { service, messages, revisions, press } = setup();
+    const messageId = crypto.randomUUID();
+    const attachmentId = crypto.randomUUID();
+    messages.taskMessages.mockResolvedValueOnce([
+      {
+        messageId,
+        conversationId: 'c1',
+        conversationTitle: null,
+        excerpt: '',
+        attachmentCount: 13,
+        attachmentIds: [attachmentId],
+      },
+    ]);
+
+    await service.add(USER, 't1', {
+      text: 'Итог',
+      messageIds: [messageId],
+      attachmentIds: [attachmentId],
+    });
+
+    expect(revisions.create).toHaveBeenCalledWith(
+      {},
+      'u1',
+      TASK,
+      { text: 'Итог', messageIds: [messageId], attachmentIds: [attachmentId] },
+      expect.any(Array),
+    );
+    expect(press.syncResult).toHaveBeenCalledWith(
+      {},
+      't1',
+      'u1',
+      expect.objectContaining({ attachmentIds: [attachmentId] }),
+    );
+
+    messages.taskMessages.mockResolvedValueOnce([
+      {
+        messageId,
+        conversationId: 'c1',
+        conversationTitle: null,
+        excerpt: '',
+        attachmentCount: 13,
+        attachmentIds: [attachmentId],
+      },
+    ]);
+    await expect(
+      service.add(USER, 't1', {
+        text: 'Итог',
+        messageIds: [messageId],
+        attachmentIds: [crypto.randomUUID()],
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 });

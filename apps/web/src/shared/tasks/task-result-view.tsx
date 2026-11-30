@@ -12,6 +12,8 @@ import { plural } from '../lib/format.js';
 export interface TaskResultViewData {
   text: string;
   messageIds: string[];
+  /** Выбранные вложения (#965); пусто — все вложения сообщений. */
+  attachmentIds?: string[];
 }
 
 /**
@@ -32,9 +34,17 @@ export function TaskResultView({
 }) {
   const { data } = useMessagesLookup(conversationId, result.messageIds, conversationId !== null);
   const messages = data?.items ?? [];
-  const attachments = messages.flatMap((m) =>
-    m.attachments.filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file'),
-  );
+  const selectedAttachments = new Set(result.attachmentIds ?? []);
+  // Если в сообщении выбраны конкретные файлы — показываем только их;
+  // сообщение без явного выбора (старая ревизия) — все вложения (#965).
+  const attachments = messages.flatMap((message) => {
+    const files = message.attachments.filter(
+      (attachment) =>
+        attachment.kind === 'image' || attachment.kind === 'video' || attachment.kind === 'file',
+    );
+    const chosen = files.filter((attachment) => selectedAttachments.has(attachment.id));
+    return chosen.length > 0 ? chosen : files;
+  });
   const messagesWithAttachments = new Set(
     messages.filter((m) => m.attachments.length > 0).map((m) => m.id),
   );

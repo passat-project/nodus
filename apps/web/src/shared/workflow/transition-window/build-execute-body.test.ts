@@ -17,7 +17,7 @@ const context: TransitionWindowContext = {
     customFields: {},
   },
   spentMinutes: 0,
-  lastResult: { text: 'Прошлый итог', messageIds: ['m-old'] },
+  lastResult: { text: 'Прошлый итог', messageIds: ['m-old'], attachmentIds: [] },
   access: { canEdit: true, canLogTime: true, canCheck: true },
   submission: null,
   scope: 'entity',
@@ -62,11 +62,12 @@ describe('buildExecuteBody (#380)', () => {
     const body = buildExecuteBody({
       sections: sections({ kind: 'result_files', label: 'Акт', origin: 'form' }),
       context,
-      draft: draft({ resultText: 'игнор', files: ['m-new'] }),
+      draft: draft({ resultText: 'игнор', files: [{ messageId: 'm-new', attachmentId: 'a-new' }] }),
     });
     expect(body.form?.result).toEqual({
       text: 'Прошлый итог',
       messageIds: ['m-old', 'm-new'],
+      attachmentIds: ['a-new'],
     });
   });
 

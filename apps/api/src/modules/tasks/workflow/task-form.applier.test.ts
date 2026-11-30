@@ -37,6 +37,7 @@ function setup(overrides: Record<string, unknown> = {}) {
         conversationTitle: null,
         excerpt: '',
         attachmentCount: 1,
+        attachmentIds: [],
       })),
     ),
   };
@@ -129,7 +130,7 @@ describe('TaskFormApplier — окно перехода задачи (#380)', ()
       TX,
       'bob',
       expect.objectContaining({ id: 't1' }),
-      { text: 'Сделано', messageIds: ids },
+      { text: 'Сделано', messageIds: ids, attachmentIds: [] },
       expect.any(Array),
     );
     expect(applied.result).toEqual({ resultId: 'result-1', fileCount: 2, messageCount: 2 });

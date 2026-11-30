@@ -102,6 +102,25 @@ describe('transitionFormInputSchema (#380)', () => {
     ).toThrow();
   });
 
+  it('attachmentIds: ≤ 100, уникальные; без списка — все вложения (#965)', () => {
+    const message = crypto.randomUUID();
+    const attachment = crypto.randomUUID();
+    expect(
+      transitionFormInputSchema.parse({ result: { text: '', messageIds: [message] } }),
+    ).toEqual({ result: { text: '', messageIds: [message] } });
+    expect(() =>
+      transitionFormInputSchema.parse({
+        result: { text: '', messageIds: [message], attachmentIds: [attachment, attachment] },
+      }),
+    ).toThrow();
+    const many = Array.from({ length: 101 }, () => crypto.randomUUID());
+    expect(() =>
+      transitionFormInputSchema.parse({
+        result: { text: '', messageIds: [message], attachmentIds: many },
+      }),
+    ).toThrow();
+  });
+
   it('поля — только известные ключи и хотя бы одно значение', () => {
     expect(
       transitionFormInputSchema.parse({ fields: { deadline: '2026-10-25T12:00:00.000Z' } }),

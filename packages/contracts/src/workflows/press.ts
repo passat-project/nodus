@@ -101,6 +101,8 @@ export type PressEntryState = z.infer<typeof pressEntryStateSchema>;
 export const pressEntryResultSchema = z.object({
   text: z.string(),
   messageIds: z.array(z.uuid()),
+  /** Выбранные вложения сообщений; пусто — все вложения (старые отметки). */
+  attachmentIds: z.array(z.uuid()).default([]),
   fileCount: z.number().int().min(0),
   minutes: z.number().int().min(0).nullable(),
   date: z.iso.date().nullable(),
@@ -120,10 +122,12 @@ export const PRESS_WINDOW_SECTION_KINDS = [
 /** Проекция ввода окна кнопки в строку «Статусы участников». */
 export function pressEntryResultOf(form: TransitionFormInput): PressEntryResult {
   const messageIds = [...new Set(form.result?.messageIds ?? [])];
+  const attachmentIds = [...new Set(form.result?.attachmentIds ?? [])];
   return {
     text: form.result?.text.trim() || form.comment?.trim() || '',
     messageIds,
-    fileCount: messageIds.length,
+    attachmentIds,
+    fileCount: attachmentIds.length > 0 ? attachmentIds.length : messageIds.length,
     minutes: form.time?.minutes ?? null,
     date: form.time?.date ?? null,
   };

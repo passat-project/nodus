@@ -38,6 +38,7 @@ export class ResultsService {
       id: r.id,
       text: r.text,
       messageIds: r.messageIds as string[],
+      attachmentIds: r.attachmentIds as string[],
       author: refs.get(r.authorId) ?? { id: r.authorId, displayName: '—', avatarUrl: null },
       createdAt: r.createdAt.toISOString(),
     }));
@@ -49,6 +50,7 @@ export class ResultsService {
       throw DomainException.forbidden('Result change not allowed');
     }
     const messageIds = [...new Set(body.messageIds ?? [])];
+    const attachmentIds = [...new Set(body.attachmentIds ?? [])];
     // Закрепить можно только видимое автору сообщение ИЗ БЕСЕДЫ САМОЙ
     // задачи (иначе результат стал бы ссылкой в чужую переписку, видимой
     // всем, кто видит задачу — security-гейты #37 и #252). Один батч-запрос
@@ -59,11 +61,17 @@ export class ResultsService {
       if (snaps.length !== messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
+      // Файл итога — вложение выбранного сообщения (#965): чужой id не
+      // принимаем, чтобы результат не ссылался на файл вне беседы задачи.
+      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
+      if (attachmentIds.some((id) => !allowed.has(id))) {
+        throw DomainException.notFound('Attachment not found');
+      }
       const created = await this.revisions.create(
         tx,
         user.id,
         row,
-        { text: body.text, messageIds },
+        { text: body.text, messageIds, attachmentIds },
         snaps,
       );
       // Результат из блока карточки — тот же результат участника для сбора:
@@ -72,6 +80,7 @@ export class ResultsService {
       await this.press.syncResult(tx, taskId, user.id, {
         text: created.result.text,
         messageIds,
+        attachmentIds,
         fileCount: created.fileCount,
         minutes: null,
         date: null,
@@ -83,6 +92,7 @@ export class ResultsService {
       id: created.result.id,
       text: created.result.text,
       messageIds,
+      attachmentIds,
       author: author ?? { id: user.id, displayName: user.displayName, avatarUrl: null },
       createdAt: created.result.createdAt.toISOString(),
     };

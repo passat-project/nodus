@@ -174,16 +174,22 @@ export class TaskFormApplier {
         throw DomainException.forbidden('Result change not allowed');
       }
       const messageIds = [...new Set(input.result.messageIds)];
+      const attachmentIds = [...new Set(input.result.attachmentIds ?? [])];
       // Чужое/удалённое/чужая беседа — одинаковый 404 (без оракула).
       const snaps = await this.messages.taskMessages(taskId, messageIds, actor.id, tx);
       if (snaps.length !== messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
+      // Выбранный файл обязан быть вложением этих сообщений (#965).
+      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
+      if (attachmentIds.some((id) => !allowed.has(id))) {
+        throw DomainException.notFound('Attachment not found');
+      }
       const created = await this.revisions.create(
         tx,
         actor.id,
         current,
-        { text: input.result.text, messageIds },
+        { text: input.result.text, messageIds, attachmentIds },
         snaps,
       );
       result = {

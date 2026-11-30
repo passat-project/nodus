@@ -38,6 +38,7 @@ const entry = (
       ? {
           text: 'Ознакомлен с материалами.',
           messageIds: [],
+          attachmentIds: [],
           fileCount: 0,
           minutes: null,
           date: new Date().toISOString().slice(0, 10),

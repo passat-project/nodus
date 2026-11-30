@@ -83,6 +83,7 @@ describe('PressRosterService (#965)', () => {
     await service.syncResult({} as never, 't1', 'u1', {
       text: 'Итог из карточки',
       messageIds: [],
+      attachmentIds: [],
       fileCount: 0,
       minutes: null,
       date: null,

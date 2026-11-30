@@ -13,13 +13,15 @@ import { uploadAttachment } from '../../../chat/upload-attachment.js';
 import { toViewerTarget } from '../../../chat/vault-list.js';
 import { useViewerStore } from '../../../files/viewer-store.js';
 import { ChatFilePicker } from '../chat-file-picker.js';
-import { draftMessageIds, type WindowDraft } from '../use-window-draft.js';
+import { selectedDraftAttachments, type DraftAttachment } from '../draft-files.js';
+import { draftMessageIds, type DraftFile, type WindowDraft } from '../use-window-draft.js';
 
 /**
  * «Файлы итога» (#380): зона «Перетащите файл или выберите» + «Выбрать из
  * чата задачи». Загрузка — существующим потоком вложений чата: сообщение с
  * подписью раздела уходит в беседу задачи, его id — в итог. Отмена окна
  * сообщение не удаляет (файл задачи живёт в её чате, так в issue).
+ * #965: выбор и снятие — по каждому вложению, а не по сообщению целиком.
  */
 export function ResultFilesSection({
   section,
@@ -27,13 +29,19 @@ export function ResultFilesSection({
   draft,
   addFiles,
   toggleFile,
+  detachCarried,
   disabled,
 }: {
   section: Extract<EffectiveSection, { kind: 'result_files' }>;
   conversationId: string | null;
   draft: WindowDraft;
-  addFiles: (messageIds: string[]) => void;
-  toggleFile: (messageId: string) => void;
+  addFiles: (entries: DraftFile[]) => void;
+  toggleFile: (messageId: string, attachmentId: string) => void;
+  detachCarried: (
+    messageId: string,
+    allAttachmentIds: readonly string[],
+    keep: DraftFile[],
+  ) => void;
   disabled: boolean;
 }) {
   const send = useSendChatMessage(conversationId ?? '');
@@ -42,13 +50,10 @@ export function ResultFilesSection({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const allIds = draftMessageIds(draft);
   const { data } = useMessagesLookup(conversationId, allIds, conversationId !== null);
-  const attachments = (data?.items ?? []).flatMap((message) =>
-    message.attachments
-      .filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file')
-      .map((attachment) => ({ attachment, messageId: message.id })),
-  );
-  const selectedFiles = new Set(draft.files);
-  const pickerAttachments = attachments.filter(({ messageId }) => selectedFiles.has(messageId));
+  const messages = data?.items ?? [];
+  const selected = selectedDraftAttachments(draft, messages);
+  const selectedIds = selected.map(({ attachment }) => attachment.id);
+  const explicit = new Set(draft.files.map((file) => `${file.messageId}:${file.attachmentId}`));
   const editable = !disabled && conversationId !== null;
 
   async function upload(files: FileList | File[]) {
@@ -66,12 +71,38 @@ export function ResultFilesSection({
         attachmentIds: uploaded.map((a) => a.id),
         attachments: uploaded,
       });
-      addFiles([message.id]);
+      addFiles(
+        uploaded.map((attachment) => ({ messageId: message.id, attachmentId: attachment.id })),
+      );
     } catch {
       toast.error(ui.chat.uploadFailed);
     } finally {
       setUploading(false);
     }
+  }
+
+  /** Снятие одного файла: явный выбор снимается точечно; у перенесённой
+   *  ревизии остальные её файлы становятся явным выбором (#965). */
+  function removeAttachment({ messageId, attachment }: DraftAttachment) {
+    if (explicit.has(`${messageId}:${attachment.id}`)) {
+      toggleFile(messageId, attachment.id);
+      return;
+    }
+    const carriedAttachments = new Set(draft.carriedAttachments);
+    const files = (messages.find((message) => message.id === messageId)?.attachments ?? []).filter(
+      (item) => item.kind === 'image' || item.kind === 'video' || item.kind === 'file',
+    );
+    const hasCarriedExplicit = files.some((item) => carriedAttachments.has(item.id));
+    const siblings = hasCarriedExplicit
+      ? files.filter((item) => carriedAttachments.has(item.id))
+      : files;
+    detachCarried(
+      messageId,
+      files.map((item) => item.id),
+      siblings
+        .filter((item) => item.id !== attachment.id)
+        .map((item) => ({ messageId, attachmentId: item.id })),
+    );
   }
 
   return (
@@ -132,15 +163,16 @@ export function ResultFilesSection({
           <PopoverContent
             side="bottom"
             align="start"
-            className="w-[min(32rem,calc(100vw-2rem))] p-2"
+            collisionPadding={16}
+            className="max-h-[min(70vh,32rem)] w-[min(32rem,calc(100vw-2rem))] overflow-y-auto p-2"
           >
-            {pickerAttachments.length > 0 ? (
-              <div className="mb-2 flex flex-wrap gap-1.5 border-b border-border pb-2">
-                {pickerAttachments.map(({ attachment, messageId }) => (
+            {selected.length > 0 ? (
+              <div className="mb-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto border-b border-border pb-2">
+                {selected.map((entry) => (
                   <AttachmentChip
-                    key={attachment.id}
-                    attachment={attachment}
-                    onRemove={() => toggleFile(messageId)}
+                    key={entry.attachment.id}
+                    attachment={entry.attachment}
+                    onRemove={() => removeAttachment(entry)}
                   />
                 ))}
               </div>
@@ -148,20 +180,20 @@ export function ResultFilesSection({
             {conversationId !== null ? (
               <ChatFilePicker
                 conversationId={conversationId}
-                selected={draft.files}
-                onToggle={toggleFile}
+                selected={selectedIds}
+                onToggle={(attachmentId, messageId) => toggleFile(messageId, attachmentId)}
               />
             ) : null}
           </PopoverContent>
         </Popover>
       )}
-      {attachments.length > 0 ? (
+      {selected.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
-          {attachments.map(({ attachment, messageId }) => (
+          {selected.map((entry) => (
             <AttachmentChip
-              key={attachment.id}
-              attachment={attachment}
-              onRemove={() => toggleFile(messageId)}
+              key={entry.attachment.id}
+              attachment={entry.attachment}
+              onRemove={() => removeAttachment(entry)}
             />
           ))}
         </div>

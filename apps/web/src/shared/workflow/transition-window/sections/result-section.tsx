@@ -22,7 +22,7 @@ export function ResultSection({
       onChange={(e) => onChange(e.target.value)}
       placeholder={ui.tasks.window.resultPlaceholder}
       aria-label={ui.tasks.window.resultLabel}
-      className="min-h-20 text-sm leading-relaxed [field-sizing:content]"
+      className="max-h-48 min-h-20 resize-none overflow-y-auto text-sm leading-relaxed"
     />
   );
 }
