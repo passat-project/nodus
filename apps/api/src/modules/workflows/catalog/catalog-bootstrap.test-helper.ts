@@ -64,6 +64,14 @@ export interface CatalogBootstrapRepo {
   findTransition: Mock;
   updateTransition: Mock;
   createTransition: Mock;
+  findWorkflowIdByCode: Mock;
+  findAction: Mock;
+  liveActions: Mock;
+  createAction: Mock;
+  updateAction: Mock;
+  archiveAction: Mock;
+  upsertTemplate: Mock;
+  saveRules: Mock;
 }
 
 export interface CatalogBootstrapStand {
@@ -151,10 +159,28 @@ export function setup(state: Partial<DbState> = {}): CatalogBootstrapStand {
     findTransition: vi
       .fn()
       .mockImplementation((_tx: unknown, wf: string) =>
-        Promise.resolve((state.emptyWorkflows ?? []).includes(wf) ? null : { id: 'tr' }),
+        Promise.resolve(
+          (state.emptyWorkflows ?? []).includes(wf) ? null : { id: 'tr', archivedAt: null },
+        ),
       ),
     updateTransition: vi.fn(),
     createTransition: vi.fn(),
+    findWorkflowIdByCode: vi
+      .fn()
+      .mockImplementation((_tx: unknown, code: string) =>
+        Promise.resolve(WORKFLOW_BY_CODE.has(code) ? wfId(code) : null),
+      ),
+    findAction: vi
+      .fn()
+      .mockImplementation((_tx: unknown, wf: string) =>
+        Promise.resolve((state.emptyWorkflows ?? []).includes(wf) ? null : { id: 'act' }),
+      ),
+    liveActions: vi.fn().mockResolvedValue([]),
+    createAction: vi.fn(),
+    updateAction: vi.fn(),
+    archiveAction: vi.fn(),
+    upsertTemplate: vi.fn(),
+    saveRules: vi.fn(),
   };
   const eventBus = { emit: vi.fn() };
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };

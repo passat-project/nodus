@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WORKFLOW_EVENTS } from '@nodus/contracts';
 
 import { stageDrift } from './catalog.bootstrap.js';
+import { catalogUuid } from './catalog-ids.js';
 import { CATALOG_REVISION } from './system-catalog.js';
 import { QUICK, STANDARD, setup, stale, uuidFor, wfId } from './catalog-bootstrap.test-helper.js';
 
@@ -14,6 +15,11 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     expect(repo.updateTransition).not.toHaveBeenCalled();
     expect(repo.createTransition).not.toHaveBeenCalled();
     expect(repo.archiveTransition).not.toHaveBeenCalled();
+    // Действия (#633), правила (#448) и шаблоны (#436) — та же ревизия.
+    expect(repo.createAction).not.toHaveBeenCalled();
+    expect(repo.updateAction).not.toHaveBeenCalled();
+    expect(repo.saveRules).not.toHaveBeenCalled();
+    expect(repo.upsertTemplate).not.toHaveBeenCalled();
     expect(repo.applyWorkflowRevision).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
@@ -38,6 +44,10 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
       name: 'На утверждении',
     });
     expect(repo.archiveTransition).toHaveBeenCalledWith(tx, 'tr-complete-new', expect.any(Date));
+    // Правил и действий вне каталога у некастомизированного маршрута не
+    // остаётся: раздел документа переписывается, живых действий нет.
+    expect(repo.saveRules).toHaveBeenCalledWith(tx, wfId(STANDARD.code), []);
+    expect(repo.createAction).not.toHaveBeenCalled();
     expect(repo.applyWorkflowRevision).toHaveBeenCalledWith(
       tx,
       wfId(STANDARD.code),
@@ -87,6 +97,12 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     const quickStages = repo.createStage.mock.calls.filter((c) => c[1] === wfId(QUICK.code));
     expect(quickStages).toHaveLength(QUICK.stages.length);
     expect(repo.createTransition).toHaveBeenCalledTimes(QUICK.transitions.length);
+    // id новых кнопок детерминирован от кодов каталога: на него ссылаются
+    // шаги `@transition:` своего маршрута ещё до записи строки (#463).
+    const ids = repo.createTransition.mock.calls.map((call) => call[4]);
+    expect(ids).toEqual(
+      QUICK.transitions.map((t) => catalogUuid(QUICK.code, 'transition', t.code)),
+    );
   });
 
   it('настроенное (customizedAt) не трогается никогда', async () => {
@@ -99,6 +115,8 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     await bootstrap.ensure();
     expect(repo.updateStage).not.toHaveBeenCalled();
     expect(repo.updateTransition).not.toHaveBeenCalled();
+    expect(repo.saveRules).not.toHaveBeenCalled();
+    expect(repo.upsertTemplate).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({ workflow: 'task.default' }),
