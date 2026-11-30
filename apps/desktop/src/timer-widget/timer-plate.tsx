@@ -64,11 +64,8 @@ export function TimerPlate() {
   const suppressClick = useRef(false);
   /** Текущая применённая ширина окна — старт анимации. */
   const widthNow = useRef(0);
-  const animFrame = useRef(0);
   /** rAF-троттлинг рельсового drag — один IPC на кадр. */
   const dragFrame = useRef(0);
-  /** Момент маунта: стартовые 600мс — без анимаций ширины (антимерцание). */
-  const mountedAt = useRef(Date.now());
   const readySent = useRef(false);
 
   // Прозрачное окно + запрет скролла (как у попапов): впритык-геометрия на
@@ -107,12 +104,12 @@ export function TimerPlate() {
   const expanded = expandedOverride ?? data?.settings.expanded ?? false;
   const showSeconds = showSecondsOverride ?? data?.settings.showSeconds ?? false;
 
-  // Размер окна и анимация (пересмотр 30.11, research Tauri #13270/#15569):
-  // WebView2 перерисовывает контент на кадр-два позже окна, поэтому серия
-  // SetWindowPos по кадрам у прибитого правого края давала «пружину».
-  // Теперь ОДНА перестановка окна на переход: раскрытие — окно сразу
-  // финальное, тело растёт внутри (CSS/rAF, край у рамки не двигается);
-  // сужение — тело сжимается внутри, окно ужимается после анимации.
+  // Размер окна (пересмотр 30.11, третий заход): никаких анимаций ширины.
+  // Research Tauri #13270/#15569 показал: WebView2 перерисовывает контент
+  // позже окна — любые серии ресайзов у прибитого края дают пружину, а
+  // анимация «внутри окна» оказалась хрупкой (окно застревало широким).
+  // Теперь окно ВСЕГДА ровно по естественной ширине тела: раскрытие и
+  // сворачивание — одна мгновенная перестановка. Просто и монолитно.
   const reportSize = useCallback((width: number, height: number) => {
     void invoke('timer_widget_set_size', { width, height })
       .catch(() => undefined)
@@ -134,52 +131,20 @@ export function TimerPlate() {
     if (!data) return;
     const content = contentRef.current;
     if (!content) return;
-    const height = Math.ceil(content.getBoundingClientRect().height);
-    // Естественная ширина тела: scrollWidth не зависит от inline-ширины
-    // клипа во время анимации.
-    const natural = () => Math.ceil(content.scrollWidth) + 1;
-    const target = natural();
-    const from = widthNow.current;
-    cancelAnimationFrame(animFrame.current);
-    // Первый показ и первые 600мс (догрузка шрифтов/лейаут) — без анимации:
-    // стартовые скачки ширины читались как «мерцание».
-    const instant = from === 0 || Date.now() - mountedAt.current < 600;
-    if (instant || Math.abs(target - from) < 0.5) {
-      content.style.width = '';
-      content.style.overflow = '';
-      widthNow.current = target;
-      reportSize(target, height);
-      return;
-    }
-    const grow = target > from;
-    // Раскрытие: окно финальное сразу — рост идёт внутрь, у рамки монолитно.
-    if (grow) reportSize(target, height);
-    content.style.overflow = 'clip';
-    const started = performance.now();
-    const step = (now: number) => {
-      const k = Math.min(1, (now - started) / 200);
-      const eased = 1 - (1 - k) * (1 - k);
-      const w = from + (target - from) * eased;
-      content.style.width = `${w}px`;
-      if (k < 1) {
-        animFrame.current = requestAnimationFrame(step);
+    const apply = () => {
+      const height = Math.ceil(content.getBoundingClientRect().height);
+      // +1 — страховка от субпиксельного округления DPI (как у попапов).
+      const width = Math.ceil(content.scrollWidth) + 1;
+      if (Math.abs(width - widthNow.current) < 0.5 && widthNow.current !== 0) {
+        reportSize(width, height);
         return;
       }
-      content.style.width = '';
-      content.style.overflow = '';
-      widthNow.current = target;
-      // Сужение: окно ужимаем после анимации — контент не обрезается.
-      if (!grow) reportSize(target, height);
+      widthNow.current = width;
+      reportSize(width, height);
     };
-    animFrame.current = requestAnimationFrame(step);
-    // Шрифты догрузились до анимации — пересчитать естественную ширину.
-    void document.fonts?.ready.then(() => {
-      if (!animFrame.current && Math.abs(natural() - widthNow.current) >= 1) {
-        widthNow.current = natural();
-        reportSize(widthNow.current, height);
-      }
-    });
-    return () => cancelAnimationFrame(animFrame.current);
+    apply();
+    // Шрифты догрузились — пересчитать один раз (без анимации).
+    void document.fonts?.ready.then(apply, () => undefined);
   }, [data, expanded, showSeconds, reportSize]);
 
   // Локальный секундный тик: плашка дотикивет от якоря elapsedSeconds+
@@ -344,8 +309,7 @@ export function TimerPlate() {
     // же хватом, но только после порога 4 px. Магнит периметра делает Rust
     // после затихания Moved-шлейфа.
     <div
-      className={`bg-primary text-primary-foreground flex h-screen w-screen cursor-grab items-stretch overflow-clip font-sans select-none ${mirror ? 'justify-end' : 'justify-start'}`}
-      style={{ borderRadius: radius }}
+      className="flex h-screen w-screen cursor-grab items-start overflow-clip bg-transparent font-sans select-none"
       onClickCapture={onRootClickCapture}
       onPointerDown={onBodyPointerDown}
       onPointerMove={onBodyPointerMove}
@@ -355,8 +319,8 @@ export function TimerPlate() {
     >
       <div
         ref={contentRef}
-        style={{ height: SHELL_PANEL_HEIGHT }}
-        className="flex w-max items-center gap-2 px-3"
+        style={{ height: SHELL_PANEL_HEIGHT, borderRadius: radius }}
+        className="bg-primary text-primary-foreground flex w-max items-center gap-2 overflow-clip px-3"
       >
         <StatusDot paused={paused} />
         {expanded ? (

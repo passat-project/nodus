@@ -708,19 +708,22 @@ pub async fn set_timer_widget_state(
 }
 
 /// Закрыть окно плашки: сброс состояния, close. Destroyed добивает уборку.
+/// Закрываем по факту наличия окна, а не по флагу: застрявший флаг не должен
+/// оставлять «вечную» плашку после стопа (вердикт 30.11).
 fn close_window(app: &AppHandle, reason: &'static str) {
-    let live = {
+    {
         let mut st = state();
         st.payload = None;
-        st.window_live
-    };
-    if !live {
+        st.window_live = false;
+        st.shown = false;
+        st.ready = false;
+        st.placed = None;
+    }
+    let Some(win) = app.get_webview_window(LABEL) else {
         return;
-    }
+    };
     log::info!("timer-widget: окно закрывается ({reason})");
-    if let Some(win) = app.get_webview_window(LABEL) {
-        let _ = win.close();
-    }
+    let _ = win.close();
 }
 
 /// Окно уничтожено (close после null-state или сбой): состояние зачищаем,
