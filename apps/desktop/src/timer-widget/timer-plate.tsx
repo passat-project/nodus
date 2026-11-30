@@ -70,7 +70,6 @@ export function TimerPlate() {
   const suppressClick = useRef(false);
   /** rAF-троттлинг рельсового drag — один IPC на кадр. */
   const dragFrame = useRef(0);
-  const readySent = useRef(false);
 
   // Прозрачное окно + запрет скролла (как у попапов): впритык-геометрия на
   // дробном DPI даёт субпиксельное переполнение — глушим на корне.
@@ -108,23 +107,12 @@ export function TimerPlate() {
   const expanded = expandedOverride ?? data?.settings.expanded ?? false;
   const showSeconds = showSecondsOverride ?? data?.settings.showSeconds ?? false;
 
-  // Ширина региона окна — Rust (окно неподвижно, см. use-plate-width).
-  const reportSize = useCallback((width: number) => {
-    void invoke('timer_widget_set_size', { width, height: SHELL_PANEL_HEIGHT })
-      .catch(() => undefined)
-      .then(() => {
-        // Готовность (#305): первый размер применён и кадр отрисован —
-        // просим показать окно (страховка таймаута на Rust-стороне).
-        if (!readySent.current) {
-          readySent.current = true;
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => {
-              void invoke('popup_ready').catch(() => undefined);
-            }),
-          );
-        }
-      });
-  }, []);
+  // Ширина пилюли — Rust (зона кликов неподвижного окна, см. use-plate-width).
+  const reportSize = useCallback(
+    (width: number) =>
+      invoke('timer_widget_set_size', { width, height: SHELL_PANEL_HEIGHT }).catch(() => undefined),
+    [],
+  );
 
   // Локальный секундный тик: плашка дотикивет от якоря elapsedSeconds+
   // updatedAt; push от портала редкий (только смена состояния/настроек).
@@ -305,6 +293,8 @@ export function TimerPlate() {
         data-plate-root="true"
         style={{ width: plate.width, height: SHELL_PANEL_HEIGHT, borderRadius: radius }}
         className={`bg-primary text-primary-foreground flex shrink-0 cursor-grab items-center overflow-clip ${
+          mirror ? 'justify-end' : 'justify-start'
+        } ${
           plate.animate
             ? 'transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none'
             : ''

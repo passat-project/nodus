@@ -36,10 +36,11 @@ use std::time::Duration;
 use serde::Deserialize;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
+    GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
+    SWP_NOCOPYBITS, SWP_NOZORDER, WS_EX_TRANSPARENT,
 };
 
 use crate::bridge;
@@ -65,9 +66,15 @@ pub(crate) const MAX_H: f64 = 96.0;
 /// широкой пилюли. Окно не двигается и не ресайзится при раскрытии/сужении:
 /// WebView2 рисует кадр позже перестановки окна (Tauri #13270/#15569) —
 /// любая смена геометрии окна в анимации даёт мерцание у правого ребра и
-/// сверху. Анимируется только пилюля внутри; видимость и попадания мыши
-/// обрезает оконный регион ровно по пилюле (как `setShape` у Electron).
+/// сверху. Анимируется только пилюля внутри, остальное окно прозрачно и
+/// пропускает клики насквозь (`start_hit_poller`). Оконный регион
+/// (SetWindowRgn) НЕ годится: он ломает прозрачность окна tao и проявляет
+/// классический заголовок — белая полоса с текстом (Tauri #16341, 30.11).
 pub(crate) const WIN_W: f64 = MAX_W;
+
+/// Период опроса курсора для сквозных кликов: пилюля «оживает» под
+/// курсором за кадр, вне её окно прозрачно для мыши.
+const HIT_POLL_MS: u64 = 16;
 
 /// Затихание Moved-шлейфа перетаскивания: спустя столько тишины считаем
 /// хват завершённым и примагничиваем окно к ближайшему ребру/углу.
@@ -224,12 +231,21 @@ pub(crate) fn frame_touches(
     )
 }
 
-/// Якорь пилюли: true — прибит правый конец, раскрытие идёт влево (правое
-/// ребро и правая половина верхнего). Считается только при постановке дока
-/// (хват/загрузка) и хранится в состоянии: пересчёт ratio при раскрытии на
-/// верхнем ребре не должен перебрасывать якорь через середину экрана.
-pub(crate) fn anchor_right_for(dock: Dock) -> bool {
-    dock.edge == Edge::Right || (dock.edge == Edge::Top && dock.ratio > 0.5)
+/// Якорь пилюли: true — прибит правый конец, раскрытие идёт влево. Правое
+/// ребро — всегда влево, левое — вправо. Верх — ВСЕГДА влево (вердикт
+/// 30.11: стрелка под курсором не уезжает, раскрыть-сузить можно не целясь);
+/// исключение — у левого угла, где слева нет места под широкую пилюлю.
+/// Считается только при постановке дока (хват/загрузка) и хранится в
+/// состоянии — пересчёт ratio при раскрытии якорь не перебрасывает.
+pub(crate) fn anchor_right_for(dock: Dock, area: WorkArea, chip_w: i32, h: i32) -> bool {
+    match dock.edge {
+        Edge::Right => true,
+        Edge::Left => false,
+        Edge::Top => {
+            let (x, _) = dock_to_xy(dock, area, chip_w, h);
+            x + chip_w - (MAX_W * area.scale).round() as i32 >= area.x
+        }
+    }
 }
 
 /// Левый край окна по геометрии пилюли: окно фиксированной ширины, пилюля
@@ -268,8 +284,9 @@ struct WidgetState {
     anchor_right: bool,
     /// Последняя применённая геометрия окна (физические px) — дедуп перестановок.
     placed: Option<(i32, i32, i32, i32)>,
-    /// Последний применённый регион (левый край, ширина, высота; физ. px).
-    region: Option<(i32, i32, i32)>,
+    /// Пилюля внутри окна (левый край, ширина, высота; физ. px) — зона
+    /// попаданий мыши для `start_hit_poller`.
+    hit: Option<(i32, i32, i32)>,
     /// Сигнатура последнего push геометрии в мини-UI: ребро + направление
     /// стрелки + касания рамок — скругления не отстают от drag (30.11).
     dock_sig: (Edge, bool, (bool, bool, bool, bool)),
@@ -299,7 +316,7 @@ const fn fresh_state() -> WidgetState {
         },
         anchor_right: false,
         placed: None,
-        region: None,
+        hit: None,
         dock_sig: (Edge::Top, false, (true, false, false, false)),
         last_geom_change: None,
         close_gen: 0,
@@ -522,10 +539,10 @@ fn set_window_pos(win: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) 
     }
 }
 
-/// Геометрия окна и региона (физические px) для текущего дока: окно
+/// Геометрия окна и пилюли в нём (физические px) для текущего дока: окно
 /// фиксированной ширины `WIN_W`, пилюля прижата к якорному концу. Якорный
 /// конец держит сама геометрия ребра/дока — раскрытие не двигает окно.
-/// Окно (x, y, w, h) и регион (левый край, ширина, высота) — физические px.
+/// Окно (x, y, w, h) и пилюля в нём (левый край, ширина, высота) — физ. px.
 type Geometry = ((i32, i32, i32, i32), (i32, i32, i32));
 
 fn window_geometry(st: &WidgetState, area: WorkArea, scale: f64) -> Geometry {
@@ -534,60 +551,87 @@ fn window_geometry(st: &WidgetState, area: WorkArea, scale: f64) -> Geometry {
     let win_w = (WIN_W * scale).round() as i32;
     let (chip_x, y) = dock_to_xy(st.dock, area, chip_w, h);
     let x = window_x_for(chip_x, chip_w, win_w, st.anchor_right);
-    let region_left = if st.anchor_right { win_w - chip_w } else { 0 };
-    ((x, y, win_w, h), (region_left, chip_w, h))
+    let chip_left = if st.anchor_right { win_w - chip_w } else { 0 };
+    ((x, y, win_w, h), (chip_left, chip_w, h))
 }
 
-/// Переставить окно по доку и обрезать регион по пилюле. Позиция меняется
-/// только при хвате/смене ребра; раскрытие/сужение меняет лишь регион.
+/// Якорь для текущих размеров пилюли и дока состояния.
+fn anchor_of(st: &WidgetState, area: WorkArea, scale: f64) -> bool {
+    let chip_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let h = (st.height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    anchor_right_for(st.dock, area, chip_w, h)
+}
+
+/// Переставить окно по доку и обновить зону попаданий пилюли. Позиция
+/// меняется только при хвате/смене ребра; раскрытие/сужение — лишь зону.
 pub(crate) fn reposition(app: &AppHandle) {
     let Some((area, scale)) = work_area_for(app) else {
         return;
     };
-    let (place, region) = {
+    let place = {
         let mut st = state();
         if !st.window_live {
             return;
         }
-        let (place, region) = window_geometry(&st, area, scale);
-        let place = (st.placed != Some(place)).then_some(place);
-        let region = (st.region != Some(region)).then_some(region);
-        if place.is_some() {
-            st.placed = place;
+        let (place, hit) = window_geometry(&st, area, scale);
+        st.hit = Some(hit);
+        if st.placed == Some(place) {
+            return;
         }
-        if region.is_some() {
-            st.region = region;
-        }
-        (place, region)
+        st.placed = Some(place);
+        place
     };
-    let Some(win) = app.get_webview_window(LABEL) else {
-        return;
-    };
-    if let Some((x, y, w, h)) = place {
-        set_window_pos(&win, x, y, w, h);
-    }
-    if let Some((left, w, h)) = region {
-        apply_region(&win, left, w, h);
+    if let Some(win) = app.get_webview_window(LABEL) {
+        set_window_pos(&win, place.0, place.1, place.2, place.3);
     }
 }
 
-/// Оконный регион ровно по пилюле: прозрачная часть окна не рисуется и не
-/// ловит клики (под ней CAD/другие программы). После успешного
-/// SetWindowRgn регионом владеет система — удалять его нельзя (MSDN);
-/// удаляем только при отказе. bRedraw = false: окно композитит DWM, а
-/// перерисовка по смене региона заливала срезаемую полосу фоном класса —
-/// белая вспышка у правого ребра в конце сужения (вердикт 30.11).
-fn apply_region(win: &WebviewWindow, left: i32, width: i32, height: i32) {
-    let Ok(hwnd) = win.hwnd() else { return };
-    unsafe {
-        let rgn = CreateRectRgn(left, 0, left + width, height);
-        if rgn.is_invalid() {
-            return;
+/// Сквозные клики прозрачной части окна (модель оверлеев: Electron
+/// `setIgnoreMouseEvents` + опрос курсора). Окно создаётся с
+/// `set_ignore_cursor_events(true)` — tao ставит WS_EX_LAYERED|TRANSPARENT
+/// один раз; дальше переключаем ТОЛЬКО WS_EX_TRANSPARENT: курсор над
+/// пилюлей — окно принимает мышь, вне — пропускает клики в CAD/другие
+/// программы. LAYERED не трогаем: его частое переключение ломает
+/// прозрачность (Tauri #15947). Зажатая кнопка держит текущий режим —
+/// рельсовый хват с pointer capture не обрывается. Поток живёт, пока
+/// живо это окно.
+fn start_hit_poller(hwnd_raw: isize) {
+    std::thread::spawn(move || {
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let mut interactive = false;
+        loop {
+            std::thread::sleep(Duration::from_millis(HIT_POLL_MS));
+            let rect = {
+                let st = state();
+                if !st.window_live || st.hwnd != hwnd_raw {
+                    return;
+                }
+                match (st.placed, st.hit) {
+                    (Some((x, y, _, _)), Some((left, w, h))) => Some((x + left, y, w, h)),
+                    _ => None,
+                }
+            };
+            let Some((rx, ry, rw, rh)) = rect else {
+                continue;
+            };
+            let mut pt = POINT::default();
+            if unsafe { GetCursorPos(&mut pt) }.is_err() {
+                continue;
+            }
+            let inside = pt.x >= rx && pt.x < rx + rw && pt.y >= ry && pt.y < ry + rh;
+            let held = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
+            let want = if held { interactive } else { inside };
+            interactive = want;
+            let flag = WS_EX_TRANSPARENT.0 as isize;
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let next = if want { ex & !flag } else { ex | flag };
+                if next != ex {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                }
+            }
         }
-        if SetWindowRgn(HWND(hwnd.0), Some(rgn), false) == 0 {
-            let _ = DeleteObject(rgn.into());
-        }
-    }
+    });
 }
 
 /// JSON как JS-литерал для eval: serde_json оставляет U+2028/U+2029 сырыми
@@ -655,14 +699,17 @@ fn create_window(app: &AppHandle) {
     }
     // Док — из локального файла позиции: файл пишется на каждый магнит,
     // поэтому он всегда не старше памяти; переживает перезапуск оболочки.
+    let area = work_area_for(app);
     {
         let mut st = state();
         st.dock = load_dock(app);
-        st.anchor_right = anchor_right_for(st.dock);
+        if let Some((a, scale)) = area {
+            st.anchor_right = anchor_of(&st, a, scale);
+        }
     }
     // Позиция билдера — док в логических px: системный каскад в левом верхнем
     // углу не показывается даже при неудачной раскладке (#588).
-    let position = work_area_for(app).map(|(area, scale)| {
+    let position = area.map(|(area, scale)| {
         let ((x, y, _, _), _) = window_geometry(&state(), area, scale);
         (f64::from(x) / scale, f64::from(y) / scale)
     });
@@ -697,6 +744,9 @@ fn create_window(app: &AppHandle) {
                     st.hwnd = handle.0 as isize;
                 }
             }
+            // Прозрачная часть окна пропускает клики; пилюлю «оживляет» опрос.
+            let _ = win.set_ignore_cursor_events(true);
+            start_hit_poller(state().hwnd);
             crate::bridge::apply_ui_theme(&win);
             log::info!("timer-widget: окно создано (показ после popup_ready)");
             crate::focus::reclaim(app, "создание плашки таймера");
@@ -782,7 +832,7 @@ fn close_window(app: &AppHandle, reason: &'static str) {
         st.shown = false;
         st.ready = false;
         st.placed = None;
-        st.region = None;
+        st.hit = None;
     }
     let Some(win) = app.get_webview_window(LABEL) else {
         return;
@@ -802,7 +852,6 @@ pub(crate) fn on_destroyed(app: &AppHandle) {
     {
         let mut st = state();
         st.dock = load_dock(app);
-        st.anchor_right = anchor_right_for(st.dock);
         st.payload = payload;
     }
     // Уничтожение окна с webview-ребёнком оставляет очередь ввода без фокуса
@@ -940,7 +989,7 @@ fn snap_now(app: &AppHandle) {
     {
         let mut st = state();
         st.dock = dock;
-        st.anchor_right = anchor_right_for(dock);
+        st.anchor_right = anchor_right_for(dock, area, w, h);
         // Следующая перестановка обязана примениться даже в ту же точку.
         st.placed = None;
     }
@@ -994,7 +1043,7 @@ pub fn timer_widget_drag_to(
     let dock = snap_to_edge(cx, cy, area, w, h);
     let (x, y) = dock_to_xy(dock, area, w, h);
     let touch = frame_touches(x, y, w, h, area);
-    let anchor_right = anchor_right_for(dock);
+    let anchor_right = anchor_right_for(dock, area, w, h);
     let sig = (dock.edge, anchor_right, touch);
     let changed = {
         let mut st = state();
@@ -1101,7 +1150,7 @@ mod tests {
         let win_w = 400;
         for (edge, anchor_right) in [(Edge::Left, false), (Edge::Right, true)] {
             let dock = Dock { edge, ratio: 0.3 };
-            assert_eq!(anchor_right_for(dock), anchor_right);
+            assert_eq!(anchor_right_for(dock, a, 110, H), anchor_right);
             let place = |w: i32| {
                 let (x, y) = dock_to_xy(dock, a, w, H);
                 (window_x_for(x, w, win_w, anchor_right), y)
@@ -1119,15 +1168,22 @@ mod tests {
             H,
         );
         assert_eq!(window_x_for(x, 110, win_w, true) + win_w, a.x + a.w);
-        // Верх, правая половина: якорь справа.
-        assert!(anchor_right_for(Dock {
-            edge: Edge::Top,
-            ratio: 0.8
-        }));
-        assert!(!anchor_right_for(Dock {
-            edge: Edge::Top,
-            ratio: 0.2
-        }));
+        // Верх: всегда раскрытие влево — и в середине, и в левой половине;
+        // у левого угла места нет — вправо.
+        let top = |ratio: f64| {
+            anchor_right_for(
+                Dock {
+                    edge: Edge::Top,
+                    ratio,
+                },
+                a,
+                110,
+                H,
+            )
+        };
+        assert!(top(0.8));
+        assert!(top(0.3));
+        assert!(!top(0.0));
     }
 
     /** Док раскладывает пилюлю заподлицо по периметру: верх — горизонталь,

@@ -1,17 +1,30 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+
+/** Дождаться n кадров отрисовки. */
+function frames(n: number): Promise<void> {
+  return new Promise((resolve) => {
+    const step = (left: number) =>
+      left === 0 ? resolve() : requestAnimationFrame(() => step(left - 1));
+    step(n);
+  });
+}
 
 /**
  * Ширина пилюли таймера (#1049, финальная схема 30.11): окно фиксированной
- * ширины стоит на месте, Rust обрезает его регионом по пилюле. Раскрытие и
- * сужение — CSS-переход ширины ПИЛЮЛИ внутри неподвижного окна (канон
+ * ширины стоит на месте и вне пилюли прозрачно для кликов (Rust). Раскрытие
+ * и сужение — CSS-переход ширины ПИЛЮЛИ внутри неподвижного окна (канон
  * node-rail: 300 мс, cubic-bezier(0.4,0,0.2,1)) — WebView2 нечего догонять,
  * ни мерцания, ни отрыва края (Tauri #13270/#15569).
  *
- * Регион: раскрытие — сразу финальный (лишняя площадь прозрачна), сужение —
- * после transitionend (пилюля не обрезается посреди анимации).
+ * Появление: окно показывается с пилюлей нулевой ширины, затем она плавно
+ * выезжает из якорного края до своего размера (вердикт 30.11 — не «резко
+ * появляется»).
  *
  * Ширина = сумма естественных ширин трёх групп (все shrink-0): замер не
- * зависит от текущей ширины пилюли и не врёт посреди перехода.
+ * зависит от текущей ширины пилюли и не врёт посреди перехода. Rust узнаёт
+ * ширину как зону попаданий мыши: раскрытие — сразу, сужение — после
+ * transitionend (пилюля кликабельна, пока видна).
  */
 export function usePlateWidth({
   active,
@@ -30,14 +43,16 @@ export function usePlateWidth({
     middle: RefObject<HTMLDivElement | null>;
     right: RefObject<HTMLDivElement | null>;
   };
-  /** Сообщить Rust ширину региона (логические px). */
-  report: (width: number) => void;
+  /** Сообщить Rust ширину пилюли (логические px). */
+  report: (width: number) => Promise<unknown>;
 }) {
   const [width, setWidth] = useState(0);
-  /** Переходы включаются, когда первый показ устоялся (антимерцание старта). */
+  /** Переходы включены — с началом выезда при появлении. */
   const [animate, setAnimate] = useState(false);
   const [fontsTick, setFontsTick] = useState(0);
   const widthNow = useRef(0);
+  /** Выезд при появлении начался — дальше ширина применяется сразу. */
+  const entered = useRef(false);
   const shrinkTarget = useRef<number | null>(null);
   const shrinkTimer = useRef(0);
 
@@ -46,14 +61,7 @@ export function usePlateWidth({
     const target = shrinkTarget.current;
     if (target === null) return;
     shrinkTarget.current = null;
-    // Срез региона — через два кадра: WebView2 сначала показывает финальную
-    // узкую пилюлю, иначе регион режет ещё не перерисованный кадр. Новое
-    // раскрытие за это время отменяет срез (ширина уже другая).
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (widthNow.current === target && shrinkTarget.current === null) report(target);
-      }),
-    );
+    void report(target);
   }, [report]);
 
   useLayoutEffect(() => {
@@ -68,11 +76,34 @@ export function usePlateWidth({
     const from = widthNow.current;
     if (target === from) return;
     widthNow.current = target;
+    if (!entered.current) {
+      // До выезда пилюля нулевой ширины: окно показывается пустым, затем
+      // пилюля выезжает до актуальной (уже догнавшей шрифты) ширины.
+      if (from !== 0) {
+        void report(target);
+        return;
+      }
+      entered.current = true;
+      void report(target)
+        .then(() => frames(2))
+        .then(() => invoke('popup_ready'))
+        .catch(() => undefined)
+        .then(() => frames(2))
+        .then(() => {
+          setAnimate(true);
+          setWidth(widthNow.current);
+        });
+      return;
+    }
+    if (!animate) {
+      void report(target);
+      return;
+    }
     setWidth(target);
     window.clearTimeout(shrinkTimer.current);
-    if (!animate || target > from) {
+    if (target > from) {
       shrinkTarget.current = null;
-      report(target);
+      void report(target);
       return;
     }
     shrinkTarget.current = target;
@@ -80,15 +111,14 @@ export function usePlateWidth({
     shrinkTimer.current = window.setTimeout(finishShrink, 400);
   }, [active, expanded, measureKey, fontsTick, animate, groups, report, finishShrink]);
 
+  // Догрузка шрифтов меняет ширину текста — перемерить.
   useEffect(() => {
-    if (!active || animate) return;
+    if (!active) return;
     void document.fonts?.ready.then(
       () => setFontsTick((n) => n + 1),
       () => undefined,
     );
-    const timer = window.setTimeout(() => setAnimate(true), 600);
-    return () => window.clearTimeout(timer);
-  }, [active, animate]);
+  }, [active]);
 
   useEffect(() => () => window.clearTimeout(shrinkTimer.current), []);
 
