@@ -34,6 +34,7 @@ import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
 } from '../../tasks/ports/task-origin-reader.port.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import {
   canRegisterLetters,
   canViewConfidential,
@@ -76,6 +77,8 @@ export class LettersQueryService {
     // Держатели «требует моего действия» (#463, ADR-0026 п.2) — проекция
     // движка, карточка читает её как есть.
     private readonly holders: LetterHoldersRepository,
+    // Сбор отметок письма (#463): раунд карточки — порт цикла движка.
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
@@ -169,6 +172,16 @@ export class LettersQueryService {
     // Держатели «требует моего действия» (#463, ADR-0026 п.2): проекция движка,
     // пересчитывается обработчиками событий; карточка только читает.
     const awaiting = (await this.holders.holdersOf([id])).get(id) ?? [];
+    // Раунд сбора «Кнопку жмут несколько» (#463, «Ознакомлен»): прогресс и
+    // права смотрящего считает движок; управляет сбором расписавший или
+    // канцелярия — та же пара, что у кнопок-«действий» письма.
+    const press = await this.press.viewForRecord(
+      'letter',
+      id,
+      row.stageId,
+      user.id,
+      canRegisterLetters(user) || row.resolverId === user.id,
+    );
     const detail = await this.mapper.toDetail(
       effectiveRow,
       attachments,
@@ -184,7 +197,12 @@ export class LettersQueryService {
         projectLocked,
       },
     );
-    return formulas ? { ...detail, customFieldFormulas: formulas.formulas } : detail;
+    // Раунд сбора подмешивает сервис: маппер не ходит в порты движка.
+    return {
+      ...detail,
+      press,
+      ...(formulas ? { customFieldFormulas: formulas.formulas } : {}),
+    };
   }
 
   /** Письмо, видимое сотруднику, или 404 (невидимое = «не найдено», Р7).

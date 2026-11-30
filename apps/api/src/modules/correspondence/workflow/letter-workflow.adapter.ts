@@ -37,6 +37,7 @@ import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js
 import { LetterFieldsWriter } from '../letters/letter-fields.writer.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LetterResolutionWriter } from '../letters/letter-resolution.writer.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterFormApplier } from './letter-form.applier.js';
 import {
   TASK_FIELDS,
@@ -74,6 +75,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     private readonly resolution: LetterResolutionWriter,
     private readonly fields: LetterFieldsWriter,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    // Сбор отметок «Кнопку жмут несколько» (#463) — цикл раунда в движке
+    // «Процессы», письмо даёт категорию и хост `LetterPressHost`.
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   async lock(tx: TransactionClient, letterId: string): Promise<void> {
@@ -101,6 +105,15 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
           (await this.projects.rolesIn(actor.id, [letter.projectId], tx))[letter.projectId] ?? [],
         )
       : new Set<ProjectRole>();
+    // Коллективная кнопка письма (#463, «Ознакомлен»): та, которую актор
+    // вправе нажать сейчас, и наличие открытого раунда (fallback кнопки).
+    const pressTransitionIds = await this.press.submittableTransitionIds(
+      tx,
+      'letter',
+      letterId,
+      actor.id,
+    );
+    const pressRoundExists = await this.press.hasOpenRound(tx, 'letter', letterId);
     return {
       workflowId: letter.workflowId,
       typeId: letter.typeId,
@@ -110,6 +123,8 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       canOverrideGates: false,
       actsWithoutConditions: false,
       projectRoles,
+      ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
+      pressRoundExists,
       facts: this.factsOf(
         letter,
         participants,
@@ -133,6 +148,31 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     if (people.length === 0) return [];
     const active = new Set(await this.profiles.filterActiveUserIds(people, tx));
     return people.filter((userId) => active.has(userId));
+  }
+
+  /** Ожидающие отметки открытого сбора (#463, ADR-0026 п.2): от них движок
+   *  ждёт кнопку «Ознакомлен», поэтому они — держатели «требует моего
+   *  действия». «По очереди» — ждёт только первый (как
+   *  `submittableTransitionIds`); завершённый раунд ждущих не даёт.
+   *  Читается портом `WORKFLOW_PRESS` — таблиц раундов письмо не знает (I3). */
+  async pressWaiting(tx: TransactionClient, letterId: string): Promise<string[]> {
+    const letter = await this.letters.findDetailById(letterId, tx);
+    if (!letter) return [];
+    const view = await this.press.viewForRecord(
+      'letter',
+      letterId,
+      letter.stageId,
+      letter.createdBy,
+      false,
+      tx,
+    );
+    if (!view || view.completed) return [];
+    const waiting = view.entries
+      .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
+      .sort((a, b) => a.order - b.order);
+    return (view.order === 'sequential' ? waiting.slice(0, 1) : waiting).map(
+      (entry) => entry.userId,
+    );
   }
 
   async applyForm(
@@ -224,6 +264,14 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     const letter = await this.letters.findDetailById(letterId, tx);
     if (!letter) throw DomainException.notFound('Letter not found');
     await this.mover.apply(tx, letter, target, actorId, meta);
+    // Вход в стадию с коллективной кнопкой (#463, «Ознакомление»): раунд и
+    // снимок состава стартуют той же транзакцией, что и смена стадии; выход
+    // из такой стадии закрывает открытый раунд (как у задачи).
+    await this.press.ensureForStage(tx, 'letter', letterId, {
+      notify: true,
+      actorId,
+      ...(meta.pressReturnUserIds ? { returnUserIds: meta.pressReturnUserIds } : {}),
+    });
   }
 
   countByStages(stageIds: readonly string[]): Promise<Record<string, number>> {
@@ -248,6 +296,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
             cause: 'workflow_migration',
             transitionName: 'Перенос статуса',
           });
+          // Перенесённое письмо могло попасть в стадию с коллективной
+          // кнопкой — раунд стартует так же, как при обычном переходе (#463).
+          await this.press.ensureForStage(tx, 'letter', letter.id);
         });
         moved += 1;
       }

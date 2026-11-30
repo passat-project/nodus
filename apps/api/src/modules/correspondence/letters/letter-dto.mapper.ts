@@ -327,8 +327,9 @@ export class LetterDtoMapper {
       observers: peopleOfRole(refs.users, extra.participants, 'observer'),
       readers: peopleOfRole(refs.users, extra.participants, 'reader'),
       // «От кого ждут кнопку» (#463, ADR-0026 п.2): держатели проекции —
-      // ссылки сотрудников, как адресат. Раунд сбора (`press`) подключает
-      // перенос цикла отметок в движок (оркестратор).
+      // ссылки сотрудников, как адресат. Раунд сбора (`press`) подмешивает
+      // сервис чтения (`LettersQueryService.detail`): маппер в порты движка
+      // не ходит.
       awaiting: extra.awaiting
         .map((userId) => refs.users.get(userId))
         .filter((user): user is UserRef => user !== undefined),

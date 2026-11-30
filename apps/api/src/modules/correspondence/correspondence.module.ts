@@ -51,6 +51,7 @@ import { LetterFormulaController } from './letters/letter-formula.controller.js'
 import { LetterFormulaService } from './letters/letter-formula.service.js';
 import { LetterHoldersRepository } from './letters/letter-holders.repository.js';
 import { LetterHoldersService } from './letters/letter-holders.service.js';
+import { LetterPressController } from './letters/letter-press.controller.js';
 import { LetterRelationsController } from './letters/letter-relations.controller.js';
 import { LetterRelationsRepository } from './letters/letter-relations.repository.js';
 import { LetterResolutionWriter } from './letters/letter-resolution.writer.js';
@@ -76,6 +77,9 @@ import { MailModule } from './mail/mail.module.js';
 import { MailPollJob } from './mail/mail-poll.job.js';
 import { SmtpOutboxTransport } from './mail/smtp-outbox.transport.js';
 import { LetterFormApplier } from './workflow/letter-form.applier.js';
+import { LetterPressEvents } from './workflow/letter-press-events.js';
+import { LetterPressHostRepository } from './workflow/letter-press-host.repository.js';
+import { LetterPressHost } from './workflow/letter-press-host.js';
 import { LetterStageMover } from './workflow/letter-stage.mover.js';
 import { LetterStepTarget } from './workflow/letter-step-target.js';
 import { LetterTransitionsService } from './workflow/letter-transitions.service.js';
@@ -108,7 +112,14 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     TasksPortsModule,
     MailModule,
   ],
-  controllers: [LettersController, LetterRelationsController, LetterFormulaController],
+  controllers: [
+    LettersController,
+    LetterRelationsController,
+    LetterFormulaController,
+    // Сбор отметок письма (#463): `/letters/:id/press/submit|withdraw|return|exclude` —
+    // цикл раунда в движке, контроллер у владельца записи (как у задачи).
+    LetterPressController,
+  ],
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
@@ -176,6 +187,13 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterFormApplier,
     LetterStageMover,
     LetterWorkflowAdapter,
+    // Сбор отметок письма (#463, «Ознакомлен»): хост категории `letter`
+    // (блокировка, права, роли и видимость, события `letter_press_*`),
+    // его события и SQL публикации. Реестр движка находит хост по
+    // `static readonly pressCategory` (DiscoveryService).
+    LetterPressHost,
+    LetterPressEvents,
+    LetterPressHostRepository,
     // Цель шагов кнопок «Процессов» для письма (#634): шаг меняет письмо
     // через порт, реализацию реестр находит по `stepRecordKind`.
     LetterStepTarget,

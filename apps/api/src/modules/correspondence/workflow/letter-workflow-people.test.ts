@@ -37,6 +37,11 @@ function setup(
     participants: vi.fn(async () => participants),
   };
   const profiles = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };
+  // Сбор отметок (#463): люди ролей читаются без раунда — порт пустой.
+  const press = {
+    submittableTransitionIds: vi.fn(async () => new Set<string>()),
+    hasOpenRound: vi.fn(async () => false),
+  };
   const adapter = new LetterWorkflowAdapter(
     letters as never,
     {} as never,
@@ -48,8 +53,9 @@ function setup(
     {} as never,
     {} as never,
     profiles as never,
+    press as never,
   );
-  return { adapter, letters, profiles };
+  return { adapter, letters, profiles, press };
 }
 
 describe('адаптер письма: люди ролей (#463)', () => {

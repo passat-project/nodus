@@ -37,7 +37,7 @@ function setup(
   participants: { userId: string; role: string }[] = [],
 ) {
   const letters = {
-    findDetailById: vi.fn(async () => row(overrides)),
+    findDetailById: vi.fn(async (): Promise<Record<string, unknown> | null> => row(overrides)),
     participants: vi.fn(async () => participants),
     countByStages: vi.fn(async () => ({ 'stage-new': 2 })),
     restateStage: vi.fn(async () => 1),
@@ -55,6 +55,18 @@ function setup(
     applyFormulaValues: vi.fn(
       async (): Promise<{ fieldId: string; from: unknown; to: unknown }[]> => [],
     ),
+  };
+  // Сбор отметок «Кнопку жмут несколько» (#463): цикл живёт в движке —
+  // адаптер спрашивает порт (кнопка актора и открытый раунд).
+  const press = {
+    submittableTransitionIds: vi.fn(async () => new Set<string>()),
+    hasOpenRound: vi.fn(async () => false),
+    viewForRecord: vi.fn(async () => null),
+    ensureForStage: vi.fn(async () => ({
+      transitionId: null,
+      roundStarted: false,
+      emptySources: false,
+    })),
   };
   const adapter = new LetterWorkflowAdapter(
     letters as never,
@@ -82,8 +94,9 @@ function setup(
     resolution as never,
     fields as never,
     profiles as never,
+    press as never,
   );
-  return { adapter, letters, events, applier, resolution, fields };
+  return { adapter, letters, events, applier, resolution, fields, press };
 }
 
 const actor = { id: ACTOR, permissions: [] };
@@ -289,6 +302,91 @@ describe('окно письма (#634, #463)', () => {
       fields: { customFields: { 'cf-1': 'значение' } },
     });
     expect(fields.lockedFieldIds).not.toHaveBeenCalled();
+  });
+});
+
+describe('сбор отметок письма (#463)', () => {
+  it('subject несёт коллективную кнопку актора и наличие открытого раунда', async () => {
+    const { adapter, press } = setup();
+    press.submittableTransitionIds.mockResolvedValueOnce(new Set(['tr-press']));
+    press.hasOpenRound.mockResolvedValueOnce(true);
+    const subject = await adapter.subject({} as never, LETTER, actor);
+    expect(press.submittableTransitionIds).toHaveBeenCalledWith({}, 'letter', LETTER, ACTOR);
+    expect(press.hasOpenRound).toHaveBeenCalledWith({}, 'letter', LETTER);
+    expect(subject.pressTransitionIds).toEqual(new Set(['tr-press']));
+    expect(subject.pressRoundExists).toBe(true);
+  });
+
+  it('кнопки актора нет — pressTransitionIds не заполняется (условия «кто» работают)', async () => {
+    const { adapter } = setup();
+    const subject = await adapter.subject({} as never, LETTER, actor);
+    expect(subject.pressTransitionIds).toBeUndefined();
+    expect(subject.pressRoundExists).toBe(false);
+  });
+
+  it('pressWaiting: ждущие отметки — держатели, сдавшие и снятые — нет', async () => {
+    const { adapter, press } = setup();
+    press.viewForRecord.mockResolvedValueOnce({
+      order: 'parallel',
+      completed: false,
+      entries: [
+        { userId: 'u1', order: 0, state: 'waiting' },
+        { userId: 'u2', order: 1, state: 'pressed' },
+        { userId: 'u3', order: 2, state: 'returned' },
+        { userId: 'u4', order: 3, state: 'excluded' },
+      ],
+    } as never);
+    await expect(adapter.pressWaiting({} as never, LETTER)).resolves.toEqual(['u1', 'u3']);
+    expect(press.viewForRecord).toHaveBeenCalledWith(
+      'letter',
+      LETTER,
+      'stage-new',
+      'someone',
+      false,
+      {},
+    );
+  });
+
+  it('pressWaiting: «по очереди» ждёт только первый в очереди', async () => {
+    const { adapter, press } = setup();
+    press.viewForRecord.mockResolvedValueOnce({
+      order: 'sequential',
+      completed: false,
+      entries: [
+        { userId: 'u2', order: 2, state: 'waiting' },
+        { userId: 'u1', order: 1, state: 'returned' },
+      ],
+    } as never);
+    await expect(adapter.pressWaiting({} as never, LETTER)).resolves.toEqual(['u1']);
+  });
+
+  it('pressWaiting: завершённый раунд и отсутствие письма — ждущих нет', async () => {
+    const { adapter, press, letters } = setup();
+    press.viewForRecord.mockResolvedValueOnce({ completed: true, entries: [] } as never);
+    await expect(adapter.pressWaiting({} as never, LETTER)).resolves.toEqual([]);
+    letters.findDetailById.mockResolvedValueOnce(null);
+    await expect(adapter.pressWaiting({} as never, LETTER)).resolves.toEqual([]);
+  });
+
+  it('смена стадии стартует раунд коллективной кнопки в той же транзакции', async () => {
+    const { adapter, press } = setup();
+    await adapter.applyStage(
+      {} as never,
+      LETTER,
+      { id: 'stage-acquaint', name: 'Ознакомление', systemState: 'active', outcome: null },
+      ACTOR,
+      {
+        transitionId: 'tr1',
+        cause: 'transition',
+        transitionName: 'Для ознакомления',
+        pressReturnUserIds: ['u1'],
+      },
+    );
+    expect(press.ensureForStage).toHaveBeenCalledWith({}, 'letter', LETTER, {
+      notify: true,
+      actorId: ACTOR,
+      returnUserIds: ['u1'],
+    });
   });
 });
 

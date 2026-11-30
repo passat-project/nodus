@@ -14,12 +14,18 @@ function error(code: WorkflowProblem['code'], transitionId: string): WorkflowPro
   return { code, severity: 'error', transitionId };
 }
 
+/** Категории, у которых есть хост сбора отметок `WorkflowPressHost`:
+ *  задачи и письма (#463). Категория без хоста раундов не получает —
+ *  публикация такую настройку не пропускает. */
+const PRESS_CATEGORIES: readonly ProcessCategory[] = ['task', 'letter'];
+
 /**
  * Проверка настройки «Кнопку жмут несколько» (#434) — до публикации, чтобы
  * несохранённая или неисполнимая настройка не давала «0 участников» в проде:
- * только задачи, непустые источники, роли/поля своей категории,
- * обычная кнопка-действие из конкретного статуса и одна коллективная кнопка
- * на статус (карточка показывает один раунд).
+ * только категории с хостом сбора (задачи, письма #463), непустые источники,
+ * источники своей категории (у письма нет соисполнителей), роли/поля своей
+ * категории, обычная кнопка-действие из конкретного статуса и одна
+ * коллективная кнопка на статус (карточка показывает один раунд).
  */
 export function checkPressRules(
   transitions: readonly WorkflowDraftTransition[],
@@ -31,7 +37,7 @@ export function checkPressRules(
     const press = transition.press;
     if (!press) continue;
     const ref = transition.id;
-    if (opts.category && opts.category !== 'task') {
+    if (opts.category && !PRESS_CATEGORIES.includes(opts.category)) {
       problems.push(error('press_not_in_category', ref));
     }
     if (press.sources.length === 0) problems.push(error('press_source_empty', ref));
@@ -45,6 +51,17 @@ export function checkPressRules(
     }
     const stageKey = transition.fromStageId ?? '*';
     byStage.set(stageKey, (byStage.get(stageKey) ?? 0) + 1);
+
+    // У письма нет соисполнителей (#463): источники задачи ему не подходят,
+    // иначе публикация обещала бы участников, которых хост не развернёт.
+    if (
+      opts.category === 'letter' &&
+      press.sources.some(
+        (source) => source.kind === 'coexecutors' || source.kind === 'assignee_and_coexecutors',
+      )
+    ) {
+      problems.push(error('press_source_invalid', ref));
+    }
 
     for (const source of press.sources) {
       if (source.kind === 'role' && opts.category) {

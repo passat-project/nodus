@@ -51,6 +51,13 @@ export class LetterHoldersHandler {
     CORRESPONDENCE_EVENTS.LETTER_UPDATED,
     CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
     CORRESPONDENCE_EVENTS.LETTER_ACTION_PRESSED,
+    // Сбор отметок письма (#463): прогресс, старт, возврат и блокировка
+    // кворума меняют «от кого ждут» — держатели догоняют тем же пересчётом.
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_UPDATED,
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED,
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_SUBMITTED,
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED,
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_COMPLETION_BLOCKED,
     // Надгробие спама: строки держателей удалённого письма жить не должны.
     CORRESPONDENCE_EVENTS.LETTER_DELETED,
   ] as const;

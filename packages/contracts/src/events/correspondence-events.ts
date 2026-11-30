@@ -32,6 +32,19 @@ export const CORRESPONDENCE_EVENTS = {
   /** Нажатие действия без смены статуса (#633): окно записано, статус прежний.
    *  История письма и журнал читают этот тип (аудит Б3 — второй канал). */
   LETTER_ACTION_PRESSED: 'correspondence.letter_action_pressed',
+  /** Прогресс раунда сбора «Кнопку жмут несколько» (#463): карточка перечитывает
+   *  `press`, кольцо и кнопки. Категория письма — свой набор событий (как
+   *  `task.press_*`), цикл раунда живёт в движке «Процессы». */
+  LETTER_PRESS_UPDATED: 'correspondence.letter_press_updated',
+  /** Участник сдал отметку сбора (#463): компактный блок в чате малых раундов. */
+  LETTER_PRESS_SUBMITTED: 'correspondence.letter_press_submitted',
+  /** Отметки возвращены на доработку (#463): адресное уведомление участникам. */
+  LETTER_PRESS_RETURNED: 'correspondence.letter_press_returned',
+  /** Кворум собран, но проверки кнопки не прошли (#463): отметка последнего
+   *  сохранена, расписавшему нужно устранить причину и нажать самому. */
+  LETTER_PRESS_COMPLETION_BLOCKED: 'correspondence.letter_press_completion_blocked',
+  /** Старт адресного раунда сбора (#463): участникам «Нужно сдать». */
+  LETTER_PRESS_STARTED: 'correspondence.letter_press_started',
   /** Состав участников письма (присоединение, адресат) — мост чата. */
   LETTER_PARTICIPANTS_CHANGED: 'correspondence.letter_participants_changed',
   /** Связь писем поставлена/заменена/снята (#461, Р6): история карточки
@@ -150,6 +163,71 @@ export const letterRelationsChangedPayloadSchema = z.object({
   action: letterRelationActionSchema,
 });
 export type LetterRelationsChangedPayload = z.infer<typeof letterRelationsChangedPayloadSchema>;
+
+/** Общая часть событий сбора отметок письма (#463): письмо, номер и адресаты
+ *  (круг письма: участники и роли — как `audience` у `task.press_*`). */
+export const letterPressEventBaseSchema = z.object({
+  letterId: z.uuid(),
+  /** Регистрационный номер; null — письмо ещё не зарегистрировано. */
+  regNumber: z.string().nullable(),
+  audience: z.array(z.uuid()),
+});
+export type LetterPressEventBase = z.infer<typeof letterPressEventBaseSchema>;
+
+/** Прогресс раунда (#463): карточке достаточно перечитать деталь — значения
+ *  отметок не патчатся (payload минимальный). */
+export const letterPressUpdatedPayloadSchema = letterPressEventBaseSchema.extend({
+  fields: z.array(z.string().min(1)),
+});
+export type LetterPressUpdatedPayload = z.infer<typeof letterPressUpdatedPayloadSchema>;
+
+/** Сдача отметки (#463): компактный блок в чате малых раундов; текст результата
+ *  обрезан до 500 — блок не заменяет окно и аналитику. */
+export const letterPressSubmittedPayloadSchema = letterPressEventBaseSchema.extend({
+  subject: z.string().nullable(),
+  transitionName: z.string().min(1).max(32),
+  broadcast: z.boolean(),
+  result: z.object({
+    text: z.string().max(500),
+    fileCount: z.number().int().min(0),
+    minutes: z.number().int().min(0).nullable(),
+  }),
+  pressed: z.number().int().min(0),
+  total: z.number().int().min(0),
+});
+export type LetterPressSubmittedPayload = z.infer<typeof letterPressSubmittedPayloadSchema>;
+
+/** Возврат на доработку (#463): адресаты — возвращённые участники, причина
+ *  обязательна; `broadcast` — малый раунд против «Все сотрудники». */
+export const letterPressReturnedPayloadSchema = letterPressEventBaseSchema.extend({
+  subject: z.string().nullable(),
+  transitionName: z.string().min(1).max(32),
+  broadcast: z.boolean(),
+  userIds: z.array(z.uuid()).min(1).max(500),
+  reason: z.string().trim().min(1).max(500),
+});
+export type LetterPressReturnedPayload = z.infer<typeof letterPressReturnedPayloadSchema>;
+
+/** Кворум собран, но кнопка не прошла проверки (#463, В1): причины получает
+ *  расписавший — он нажимает сам, повторного сбора нет. */
+export const letterPressCompletionBlockedPayloadSchema = letterPressEventBaseSchema.extend({
+  subject: z.string().nullable(),
+  transitionName: z.string().min(1).max(32),
+  reasons: z.array(z.string().max(200)).max(20),
+});
+export type LetterPressCompletionBlockedPayload = z.infer<
+  typeof letterPressCompletionBlockedPayloadSchema
+>;
+
+/** Старт сбора (#463). `broadcast` — источник «Все сотрудники»: персональные
+ *  уведомления не рассылаются (анти-спам), запрос виден в карточке. */
+export const letterPressStartedPayloadSchema = letterPressEventBaseSchema.extend({
+  subject: z.string().nullable(),
+  transitionName: z.string().min(1).max(32),
+  broadcast: z.boolean(),
+  participantIds: z.array(z.uuid()).min(1).max(500),
+});
+export type LetterPressStartedPayload = z.infer<typeof letterPressStartedPayloadSchema>;
 
 export const letterDeletedPayloadSchema = z.object({
   letterId: z.uuid(),

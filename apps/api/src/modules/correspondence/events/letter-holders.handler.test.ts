@@ -6,7 +6,11 @@ import {
   type WorkflowPublishedPayload,
 } from '@nodus/contracts';
 
-import { LetterHoldersPublishedHandler, LetterHoldersRunner } from './letter-holders.handler.js';
+import {
+  LetterHoldersHandler,
+  LetterHoldersPublishedHandler,
+  LetterHoldersRunner,
+} from './letter-holders.handler.js';
 
 /**
  * Держатели по событиям (#463, ADR-0026 п.2): событие письма — пересчёт в
@@ -61,6 +65,20 @@ function setupPublished(pages: { id: string }[][]) {
 }
 
 describe('LetterHoldersRunner (#463)', () => {
+  it('события сбора письма входят в набор пересчёта держателей', () => {
+    // Ждущие отметки — держатели «требует моего действия»: прогресс, старт,
+    // сдача, возврат и блокировка кворума обязаны пересчитывать проекцию.
+    expect([...LetterHoldersHandler.eventTypes]).toEqual(
+      expect.arrayContaining([
+        CORRESPONDENCE_EVENTS.LETTER_PRESS_UPDATED,
+        CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED,
+        CORRESPONDENCE_EVENTS.LETTER_PRESS_SUBMITTED,
+        CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED,
+        CORRESPONDENCE_EVENTS.LETTER_PRESS_COMPLETION_BLOCKED,
+      ]),
+    );
+  });
+
   it('событие письма — пересчёт в своей транзакции', async () => {
     const kit = setupRunner();
     await kit.runner.run(event({ letterId: LETTER }));
