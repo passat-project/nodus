@@ -1,0 +1,134 @@
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Res } from '@nestjs/common';
+import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
+import { z } from 'zod';
+import {
+  messageSchema,
+  pollEditBodySchema,
+  pollVoteBodySchema,
+  pollVotersResultSchema,
+  type ChatMessage,
+  type PollEditBody,
+  type PollVoteBody,
+  type PollVotersResult,
+} from '@nodus/contracts';
+
+import { Audit } from '../../../core/decorators/audit.decorator.js';
+import { GetUser } from '../../../core/decorators/get-user.decorator.js';
+import { RequireFeature } from '../../../core/decorators/require-feature.decorator.js';
+import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
+import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
+import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
+import { MessageDtoMapper } from '../messages/message-dto.mapper.js';
+import { PollsService } from './polls.service.js';
+
+const uuidSchema = z.uuid();
+
+/**
+ * Опросы в чатах (#1121): голосование, закрытие, правка до первого голоса,
+ * список голосующих и Excel-выгрузка. Создание опроса — общий путь отправки
+ * сообщения (`POST /chat/conversations/:id/messages` с полем `poll`).
+ */
+@ApiTags('chat')
+@ApiBearerAuth()
+@RequireFeature('chat')
+@Controller('chat/conversations/:id')
+export class PollsController {
+  constructor(
+    private readonly polls: PollsService,
+    private readonly mapper: MessageDtoMapper,
+  ) {}
+
+  @Post('messages/:messageId/poll/vote')
+  @HttpCode(200)
+  @Audit({ action: 'chat.poll_vote', entity: 'message' })
+  @ApiOperation({ summary: 'Проголосовать в опросе (итоговый набор вариантов)' })
+  @ApiOkResponse({ standardSchema: messageSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  async vote(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+    @Body({
+      schema: pollVoteBodySchema,
+      pipes: [new ZodValidationPipe(pollVoteBodySchema)],
+    })
+    dto: PollVoteBody,
+  ): Promise<ChatMessage> {
+    const result = await this.polls.vote(user.id, conversationId, messageId, dto);
+    return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
+  }
+
+  @Post('messages/:messageId/poll/close')
+  @HttpCode(200)
+  @Audit({ action: 'chat.poll_close', entity: 'message' })
+  @ApiOperation({ summary: 'Завершить опрос досрочно (автор или админ чата)' })
+  @ApiOkResponse({ standardSchema: messageSchema })
+  @ApiErrors(401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  async close(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+  ): Promise<ChatMessage> {
+    const result = await this.polls.close(user.id, conversationId, messageId);
+    return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
+  }
+
+  @Patch('messages/:messageId/poll')
+  @Audit({ action: 'chat.poll_edit', entity: 'message' })
+  @ApiOperation({ summary: 'Изменить опрос до первого голоса (только автор)' })
+  @ApiOkResponse({ standardSchema: messageSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  async edit(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+    @Body({
+      schema: pollEditBodySchema,
+      pipes: [new ZodValidationPipe(pollEditBodySchema)],
+    })
+    dto: PollEditBody,
+  ): Promise<ChatMessage> {
+    const result = await this.polls.edit(user.id, conversationId, messageId, dto);
+    return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
+  }
+
+  @Get('messages/:messageId/poll/voters')
+  @ApiOperation({ summary: 'Кто как голосовал (только открытый опрос)' })
+  @ApiOkResponse({ standardSchema: pollVotersResultSchema })
+  @ApiErrors(401, 403, 404)
+  async voters(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+  ): Promise<PollVotersResult> {
+    return this.polls.voters(user.id, conversationId, messageId);
+  }
+
+  @Get('messages/:messageId/poll/export.xlsx')
+  @Audit({ action: 'chat.poll_export', entity: 'message' })
+  @ApiOperation({ summary: 'Выгрузить результаты опроса в Excel (.xlsx)' })
+  @ApiProduces('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  @ApiErrors(401, 403, 404)
+  async export(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const { buffer, fileName } = await this.polls.export(user.id, conversationId, messageId);
+    reply.header(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    reply.header(
+      'Content-Disposition',
+      `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    );
+    reply.header('Cache-Control', 'no-store');
+    reply.send(buffer);
+  }
+}

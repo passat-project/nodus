@@ -269,6 +269,7 @@ export function buildMessageItems(input: MessageMenuInput): {
     message.kind !== 'letter_transition' &&
     message.kind !== 'task_action' &&
     message.kind !== 'task_press' &&
+    message.kind !== 'poll' &&
     variant !== 'source-window';
   return {
     items: items.filter((item) => {
@@ -276,6 +277,9 @@ export function buildMessageItems(input: MessageMenuInput): {
       if (item.id === 'copy') return !isSticker;
       if (item.id === 'favorite') return !hideFavorite;
       if (item.id === 'delete') return mine || canModerate;
+      // Опрос (#1121): копия/пересылка/задача не имеют смысла — правка и
+      // действия живут в карточке; в v1 опрос не пересылается.
+      if (message.kind === 'poll' && (item.id === 'forward' || item.id === 'toTask')) return false;
       if (variant === 'source-window') return SOURCE_WINDOW_ITEMS.has(item.id);
       return true;
     }),

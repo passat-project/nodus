@@ -429,6 +429,8 @@ export function ChatComposer({
                     islandRef={islandRef}
                     align={align}
                     disabled={pending !== null}
+                    conversationId={conversationId}
+                    pollEnabled={typingThreadRootId === null && conversationId !== undefined}
                   />
                 ) : leadingControl ? (
                   leadingControl

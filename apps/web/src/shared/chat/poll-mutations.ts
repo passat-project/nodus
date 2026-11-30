@@ -1,0 +1,173 @@
+import type { ChatMessage, PollEditBody, PollVotersResult } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+
+import { api, apiBlob } from '../api-client.js';
+import { chatKeys } from './chat-keys.js';
+import { mapMessage, restoreSnapshot, snapshotMessages } from './message-cache.js';
+
+/** Прогноз голоса (#1121): мгновенно пересчитать счётчики и «мой голос».
+ *  Одиночный выбор — замена прежнего; множественный — разница наборов. */
+export function predictPollVote(message: ChatMessage, optionIds: string[]): ChatMessage {
+  const poll = message.poll;
+  if (!poll) return message;
+  const next = new Set(optionIds);
+  const prev = new Set(poll.myOptionIds);
+  const options = poll.options.map((option) => {
+    let votes = option.votes;
+    if (prev.has(option.id) && !next.has(option.id)) votes = Math.max(0, votes - 1);
+    if (!prev.has(option.id) && next.has(option.id)) votes += 1;
+    return { ...option, votes, mine: next.has(option.id) };
+  });
+  const wasVoted = prev.size > 0;
+  const totalVoters = wasVoted ? poll.totalVoters : poll.totalVoters + 1;
+  const totalVotes = options.reduce((sum, option) => sum + option.votes, 0);
+  return {
+    ...message,
+    poll: {
+      ...poll,
+      options,
+      myOptionIds: optionIds,
+      totalVoters,
+      totalVotes,
+      // После голоса правка вопроса закрыта; переголосование — по настройке.
+      canVote: poll.revote,
+      canEdit: false,
+    },
+  };
+}
+
+export interface PollVoteVars {
+  messageId: string;
+  optionIds: string[];
+}
+
+/** Голос/переголосование: оптимистично, откат по ошибке (I4). */
+export function usePollVote(conversationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: PollVoteVars) =>
+      api<ChatMessage>(
+        `/chat/conversations/${conversationId}/messages/${vars.messageId}/poll/vote`,
+        { method: 'POST', body: { optionIds: vars.optionIds } },
+      ),
+    onMutate: async (vars) => {
+      await qc.cancelQueries({ queryKey: chatKeys.messages(conversationId) });
+      const snapshot = snapshotMessages(qc, conversationId);
+      mapMessage(qc, conversationId, vars.messageId, (message) =>
+        predictPollVote(message, vars.optionIds),
+      );
+      return { snapshot };
+    },
+    onError: (_error, _vars, context) => {
+      if (context) restoreSnapshot(qc, context.snapshot);
+      toast.error(ui.chat.poll.voteError);
+    },
+    onSuccess: (server, vars) => {
+      mapMessage(qc, conversationId, vars.messageId, () => server);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+    },
+  });
+}
+
+/** Досрочное закрытие: оптимистично «завершён», сервер — истина. */
+export function usePollClose(conversationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { messageId: string }) =>
+      api<ChatMessage>(
+        `/chat/conversations/${conversationId}/messages/${vars.messageId}/poll/close`,
+        { method: 'POST' },
+      ),
+    onMutate: async (vars) => {
+      await qc.cancelQueries({ queryKey: chatKeys.messages(conversationId) });
+      const snapshot = snapshotMessages(qc, conversationId);
+      const closedAt = new Date().toISOString();
+      mapMessage(qc, conversationId, vars.messageId, (message) =>
+        message.poll
+          ? {
+              ...message,
+              poll: {
+                ...message.poll,
+                closed: true,
+                closedAt,
+                canVote: false,
+                canClose: false,
+                canEdit: false,
+              },
+            }
+          : message,
+      );
+      return { snapshot };
+    },
+    onError: (_error, _vars, context) => {
+      if (context) restoreSnapshot(qc, context.snapshot);
+      toast.error(ui.chat.poll.closeError);
+    },
+    onSuccess: (server, vars) => {
+      mapMessage(qc, conversationId, vars.messageId, () => server);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+    },
+  });
+}
+
+/** Правка вопроса/вариантов до первого голоса (только автор). */
+export function usePollEdit(conversationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { messageId: string; body: PollEditBody }) =>
+      api<ChatMessage>(`/chat/conversations/${conversationId}/messages/${vars.messageId}/poll`, {
+        method: 'PATCH',
+        body: vars.body,
+      }),
+    onError: () => toast.error(ui.chat.poll.editError),
+    onSuccess: (server, vars) => {
+      mapMessage(qc, conversationId, vars.messageId, () => server);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+    },
+  });
+}
+
+/** Кто голосовал — ленивый запрос при открытии окна. */
+export function usePollVoters(conversationId: string, messageId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...chatKeys.all, 'poll-voters', conversationId, messageId] as const,
+    queryFn: () =>
+      api<PollVotersResult>(
+        `/chat/conversations/${conversationId}/messages/${messageId}/poll/voters`,
+      ),
+    enabled,
+    staleTime: 0,
+  });
+}
+
+/** Скачать Excel-выгрузку: Blob → файл с именем из ответа. */
+export function usePollExport(conversationId: string) {
+  return useMutation({
+    mutationFn: (vars: { messageId: string }) =>
+      apiBlob(`/chat/conversations/${conversationId}/messages/${vars.messageId}/poll/export.xlsx`),
+    onSuccess: ({ blob, fileName }) => {
+      saveBlob(blob, fileName ?? `${ui.chat.poll.exportFilePrefix}.xlsx`);
+    },
+    onError: () => toast.error(ui.chat.poll.exportError),
+  });
+}
+
+function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

@@ -48,6 +48,10 @@ export const DOMAIN_EVENTS = [
   'chat.message_unpinned',
   'chat.reaction_added',
   'chat.reaction_removed',
+  // Опросы (#1121): голос/закрытие/правка — рефеч ленты без нового сообщения.
+  CHAT_EVENTS.POLL_VOTE,
+  CHAT_EVENTS.POLL_CLOSED,
+  CHAT_EVENTS.POLL_EDITED,
   'chat.thread_created',
   'chat.conversation_created',
   // #186/#252: название/состав беседы — список и панель участников у всех

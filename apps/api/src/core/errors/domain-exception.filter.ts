@@ -88,6 +88,12 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // Лимит участников беседы (#186): значение корректно, действовать нельзя —
   // конфликт политики, но 400 читается понятнее в API-клиенте.
   [ErrorCode.CHAT_MEMBERS_LIMIT_REACHED]: HttpStatus.BAD_REQUEST,
+  // Опросы (#1121): закрыт/переголосование запрещено/правка после голосов —
+  // конфликт состояния; неверный вариант — 400 (выбор клиента).
+  [ErrorCode.CHAT_POLL_CLOSED]: HttpStatus.CONFLICT,
+  [ErrorCode.CHAT_POLL_REVOTE_DISABLED]: HttpStatus.CONFLICT,
+  [ErrorCode.CHAT_POLL_OPTION_INVALID]: HttpStatus.BAD_REQUEST,
+  [ErrorCode.CHAT_POLL_EDIT_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.FILE_SIZE_MISMATCH]: HttpStatus.BAD_REQUEST,
   [ErrorCode.FILE_QUARANTINED]: HttpStatus.GONE,
   // Range за пределами файла (#1005): протокол требует 416 и Content-Range.

@@ -48,6 +48,7 @@ function reader(): DictionaryReader {
 function profiles(): UserProfileReader {
   return {
     findRefs: vi.fn(async () => []),
+    findExportProfiles: vi.fn(async () => []),
     searchByDisplayName: vi.fn(async () => []),
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids.filter((id) => id !== U3)),
     listActiveIds: vi.fn(async () => []),

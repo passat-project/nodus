@@ -58,6 +58,8 @@ import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import { syncEditAttachments } from './messages-edit-attachments.js';
 import { StickersRepository, type StickerAttachmentRow } from '../stickers/stickers.repository.js';
+import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
+import { PollsRepository } from '../polls/polls.repository.js';
 
 const messageCursorSchema = z.object({ s: z.number().int().positive() });
 
@@ -101,6 +103,9 @@ export class MessagesService {
     // #433: необязателен для юнит-тестов сообщений; в приложении ChatModule
     // импортирует TasksPortsModule и токен есть.
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    // #1121: опросы — необязательны для старых юнит-тестов отправки; в
+    // приложении ChatModule всегда предоставляет репозиторий.
+    @Optional() private readonly polls?: PollsRepository,
   ) {}
 
   // ===== Чтение =====
@@ -260,7 +265,10 @@ export class MessagesService {
     const clientMessageId = idempotencyKey ?? randomUUID();
     // @упоминания (#176): токены → активные участники беседы, ДО tx (repro
     // chat-reliability: второе соединение пула внутри tx голодает его).
-    const mentionMatches = await this.resolveMentions(conversationId, body.text, userId);
+    // Опрос (#1121) — не текст с упоминаниями: разбор не нужен.
+    const mentionMatches = body.poll
+      ? []
+      : await this.resolveMentions(conversationId, body.text, userId);
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
@@ -281,11 +289,14 @@ export class MessagesService {
       const conversation = await this.conversations.findTypeAndPermissions(conversationId, tx);
       if (!conversation) throw DomainException.notFound('Conversation not found');
       const permissions = parsePermissions(conversation.permissions);
-      const threadRootId = body.threadRootId ?? null;
+      // Опрос (#1121): черновик собирается после типа беседы (в личной
+      // анонимность принудительно выключается). Опрос — корневой пост.
+      const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
+      const threadRootId = pollDraft === null ? (body.threadRootId ?? null) : null;
 
       // «Важное сообщение» (#100): лимит отправителя и потолок участников —
       // на бэкенде (I8); политика — чистая функция send-urgent.policy.ts.
-      const urgent = body.urgent ?? false;
+      const urgent = pollDraft === null ? (body.urgent ?? false) : false;
       if (urgent) {
         // Лок лимита автора ДО подсчёта (#177): гонка параллельных отправок
         // на границе лимита закрыта (паттерн advisory/FOR UPDATE #195).
@@ -322,13 +333,13 @@ export class MessagesService {
       }
 
       // Стикер (#143) и снапшот цитаты — messages-send-prepare.ts (I5).
-      const stickerHit = await resolveSendSticker(this.stickersRepo, body, userId, tx);
-      const { replySnapshot, replyOriginalRow } = await loadReplyQuote(
-        this.repo,
-        conversationId,
-        body,
-        tx,
-      );
+      // Опрос — самостоятельный корневой пост: ни стикера, ни цитаты.
+      const stickerHit =
+        pollDraft === null ? await resolveSendSticker(this.stickersRepo, body, userId, tx) : null;
+      const { replySnapshot, replyOriginalRow } =
+        pollDraft === null
+          ? await loadReplyQuote(this.repo, conversationId, body, tx)
+          : { replySnapshot: null, replyOriginalRow: null };
 
       const seq = await this.writes.allocateSeqs(conversationId, 1, tx);
       const inserted = await this.writes.insertMessage(
@@ -338,15 +349,17 @@ export class MessagesService {
           seq,
           authorId: userId,
           clientMessageId,
-          text: body.text,
+          text: pollDraft?.question ?? body.text,
           replyToId: body.replyToId ?? null,
           replySnapshot,
           threadRootId,
           fwd: null,
           urgent,
           mentionedUserIds: mentionMatches,
-          everMentionedUserIds: mentionTokenIds(body.text, userId),
+          everMentionedUserIds: pollDraft === null ? mentionTokenIds(body.text, userId) : [],
           createdAt: new Date(),
+          kind: pollDraft === null ? 'text' : 'poll',
+          payload: pollDraft === null ? null : buildPollBlock(pollDraft),
         },
         tx,
       );
@@ -361,31 +374,47 @@ export class MessagesService {
         };
       }
 
+      // Опрос (#1121): статический опрос + варианты в той же транзакции, до
+      // DTO/события — свежий DTO уже несёт динамику.
+      if (pollDraft !== null) {
+        if (!this.polls) throw new Error('MessagesService: PollsRepository is not available');
+        await this.polls.createForMessage(tx, inserted.id, pollDraft, userId);
+      }
       // Вложения: стикер — прямая вставка со снапшотом пака (#143), обычные —
       // одноразовый claim трея. Активность беседы — только корневые.
-      const claimedAttachments: (ClaimedAttachmentRow | StickerAttachmentRow)[] = stickerHit
-        ? [
-            await this.stickersRepo.insertAttachmentForMessage(
-              inserted.id,
-              userId,
-              stickerHit,
-              stickerHit.pack,
-              tx,
-            ),
-          ]
-        : await this.writes.claimAttachments(
-            inserted.id,
-            body.attachmentIds ?? [],
-            userId,
-            tx,
-            body.attachmentRenames ?? [],
-          );
+      const claimedAttachments: (ClaimedAttachmentRow | StickerAttachmentRow)[] =
+        pollDraft !== null
+          ? []
+          : stickerHit
+            ? [
+                await this.stickersRepo.insertAttachmentForMessage(
+                  inserted.id,
+                  userId,
+                  stickerHit,
+                  stickerHit.pack,
+                  tx,
+                ),
+              ]
+            : await this.writes.claimAttachments(
+                inserted.id,
+                body.attachmentIds ?? [],
+                userId,
+                tx,
+                body.attachmentRenames ?? [],
+              );
       // Витрина #211: проекция ссылок + Δ денормализованных счётчиков (та же
-      // tx; стикеры видом 'sticker' в счётчиках не участвуют).
-      await this.vault.applyMessageSent(tx, inserted, claimedAttachments, body.text);
+      // tx; стикеры видом 'sticker' в счётчиках не участвуют). Вопрос опроса
+      // не даёт превью ссылок — текст для витрины пуст.
+      await this.vault.applyMessageSent(
+        tx,
+        inserted,
+        claimedAttachments,
+        pollDraft === null ? body.text : '',
+      );
       // Стикер не гасит черновик композера (keepDraft, #143): набранный текст
-      // остаётся жить в PUT /draft после отправки стикера.
-      if (stickerHit === null) {
+      // остаётся жить в PUT /draft после отправки стикера. Опрос создаётся
+      // отдельным окном — набранный текст композера тоже сохраняется.
+      if (pollDraft === null && stickerHit === null) {
         await this.drafts.clearDraft(conversationId, userId, tx);
       }
       await this.memberships.unsnooze(conversationId, userId, tx);

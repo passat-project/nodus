@@ -95,6 +95,10 @@ import { FavoriteCardMapper } from './favorites/favorite-card.mapper.js';
 import { FavoritesRepository } from './favorites/favorites.repository.js';
 import { FavoriteSourcesRepository } from './favorites/favorite-sources.repository.js';
 import { FavoritesService } from './favorites/favorites.service.js';
+import { PollsController } from './polls/polls.controller.js';
+import { PollExportService } from './polls/poll-export.service.js';
+import { PollsRepository } from './polls/polls.repository.js';
+import { PollsService } from './polls/polls.service.js';
 import { StickersController } from './stickers/stickers.controller.js';
 import { StickerPackEvents } from './stickers/sticker-pack-events.js';
 import { StickersRepository } from './stickers/stickers.repository.js';
@@ -134,6 +138,7 @@ import {
     MessagesController,
     MessageActionsController,
     AttachmentsController,
+    PollsController,
     StickersController,
     FavoritesController,
     UrgentPolicyController,
@@ -184,6 +189,10 @@ import {
     VoiceProbeService,
     { provide: VOICE_TRANSCRIBER, useClass: DisabledVoiceTranscriber },
     MessageDtoMapper,
+    // Опросы в чатах (#1121): хранение/голоса/закрытие/правка/список/Excel.
+    PollsRepository,
+    PollsService,
+    PollExportService,
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     // Превью вложений (#150, ADR-0015): очередь (продюсер), генератор и

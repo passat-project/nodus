@@ -19,6 +19,11 @@ export interface UserProfileReader {
    *  раунд 3: payload message_sent собирается в транзакции). */
   findRefs(userIds: string[], tx?: TransactionClient): Promise<UserRef[]>;
 
+  /** Профили для выгрузки (#1121): ФИО + подразделение + должность.
+   *  Отдельный метод, чтобы DTO ленты не тянул лишние поля; отсутствующие
+   *  id пропускаются. */
+  findExportProfiles(userIds: string[], tx?: TransactionClient): Promise<UserExportProfile[]>;
+
   /** Подстрочный поиск по отображаемому имени (ILIKE, без курсора — объём ≤ штата). */
   searchByDisplayName(query: string, limit: number): Promise<UserRef[]>;
 
@@ -30,6 +35,14 @@ export interface UserProfileReader {
   /** Все активные сотрудники (#434, источник «Все сотрудники»): снимок
    *  состава на старте сбора; порядок — по ФИО для стабильных отметок. */
   listActiveIds(tx?: TransactionClient): Promise<string[]>;
+}
+
+/** Профиль для Excel-выгрузки опроса (#1121). */
+export interface UserExportProfile {
+  id: string;
+  displayName: string;
+  departmentName: string | null;
+  positionName: string | null;
 }
 
 export const USER_PROFILE_READER: InjectionToken = 'USER_PROFILE_READER';

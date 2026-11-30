@@ -7,6 +7,7 @@ import { taskRefSchema } from '../tasks/task.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { chatMessageBlockSchema, chatMessageKindSchema } from './chat-block.schemas.js';
 import { attachmentRenameSchema, messageAttachmentSchema } from './chat-attachment.schemas.js';
+import { pollCreateSchema, pollViewSchema } from './poll.schemas.js';
 
 /** Контракты модуля чата (chat.Conversation/Message). */
 
@@ -147,6 +148,9 @@ export const messageSchema = z.object({
   kind: chatMessageKindSchema.optional(),
   /** Данные блока (по виду); null — обычное сообщение или payload не разобрался. */
   block: chatMessageBlockSchema.nullable().optional(),
+  /** Динамическое состояние опроса (#1121); null/undefined — не опрос.
+   *  Optional — толерантность к старым записям events-лога и кэшам. */
+  poll: pollViewSchema.nullable().optional(),
   createdAt: z.iso.datetime(),
 });
 
@@ -423,14 +427,9 @@ export const listMessagesQuerySchema = cursorQuerySchema.extend({
 });
 export type ListMessagesQuery = z.infer<typeof listMessagesQuerySchema>;
 
-/** Отправка сообщения: в тред канала — с threadRootId (корень + ответы);
- *  ответ-цитата — replyToId; вложения — ids загруженных через
- *  POST /chat/attachments; стикер — stickerId (#143, отдельное
- *  стикер-сообщение без текста). Текст, вложения ИЛИ стикер обязательны
- *  (сообщение только с файлом/стикером — валидно, канон Telegram).
- *  attachmentRenames (#146): файл переименован в окне отправки уже ПОСЛЕ
- *  загрузки — имя применяется в транзакции отправки; ссылаться можно только
- *  на ids из attachmentIds. */
+/** Отправка: тред — threadRootId, цитата — replyToId, вложения — attachmentIds,
+ *  стикер — stickerId; текст/вложения/стикер или опрос обязательны (канон TG).
+ *  attachmentRenames (#146): переименование только отправляемых вложений. */
 export const sendMessageBodySchema = z
   .object({
     /** Текст необязателен на входе (сообщение только с файлом/стикером —
@@ -452,12 +451,27 @@ export const sendMessageBodySchema = z
     /** «Важное сообщение» (#100): прямые беседы и группы ≤20 участников;
      *  лимит на отправителя (по умолчанию 3/сутки) проверяет сервер. */
     urgent: z.boolean().optional(),
+    /** Опрос (#1121): текст = вопрос, динамика — отдельно; только корневой пост. */
+    poll: pollCreateSchema.optional(),
   })
   .refine(
-    (v) => v.text.length > 0 || (v.attachmentIds?.length ?? 0) > 0 || v.stickerId !== undefined,
-    {
-      message: 'text or attachmentIds or stickerId required',
-    },
+    (v) =>
+      v.text.length > 0 ||
+      (v.attachmentIds?.length ?? 0) > 0 ||
+      v.stickerId !== undefined ||
+      v.poll !== undefined,
+    { message: 'text or attachmentIds or stickerId or poll required' },
+  )
+  // Опрос — корневой пост: не смешивается с вложениями/стикером/ответом (v1).
+  .refine(
+    (v) =>
+      v.poll === undefined ||
+      (!v.attachmentIds?.length &&
+        v.stickerId === undefined &&
+        !v.urgent &&
+        v.threadRootId == null &&
+        v.replyToId == null),
+    { message: 'poll must be a standalone root message', path: ['poll'] },
   )
   // Переименование целится только в отправляемые вложения: иначе имя
   // «повисало» бы на чужой/непривязанной строке (граница прав #146).

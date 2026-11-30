@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { PollView } from '@nodus/contracts';
 
 /**
  * Сторы глобальных диалогов линии A (#87): пересылка и подтверждение
@@ -82,5 +83,27 @@ interface DeleteDialogState {
 export const useDeleteDialog = create<DeleteDialogState>((set) => ({
   request: null,
   ask: (conversationId, messageIds) => set({ request: { conversationId, messageIds } }),
+  close: () => set({ request: null }),
+}));
+
+/** Создание/правка опроса (#1121): одно окно на приложение, инициатор —
+ *  пункт скрепки или карточка опроса. */
+export interface PollDialogRequest {
+  conversationId: string;
+  edit?: { messageId: string; poll: PollView };
+}
+
+interface PollDialogState {
+  request: PollDialogRequest | null;
+  open: (conversationId: string) => void;
+  openEdit: (conversationId: string, messageId: string, poll: PollView) => void;
+  close: () => void;
+}
+
+export const usePollDialog = create<PollDialogState>((set) => ({
+  request: null,
+  open: (conversationId) => set({ request: { conversationId } }),
+  openEdit: (conversationId, messageId, poll) =>
+    set({ request: { conversationId, edit: { messageId, poll } } }),
   close: () => set({ request: null }),
 }));

@@ -1,0 +1,277 @@
+import type { ChatMessage, PollView } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+import { Check, Download, Lock, Pencil, Users, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { formatDateTimeShort } from '../lib/format.js';
+import { usePollDialog } from './dialog-stores.js';
+import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
+import { usePollClose, usePollExport, usePollVote } from './poll-mutations.js';
+
+/**
+ * Карточка опроса в ленте (#1121): вопрос, варианты с результатами,
+ * «мой голос», голосование, список голосующих, закрытие и Excel. Живёт
+ * ВНУТРИ пузыря/поста (заливку задаёт хост), поэтому все тона — через
+ * `current`: карточка одинаково читается на bubble-out и bubble-in, в обеих
+ * темах. Никаких node-* примитивов — это не панель, а сообщение.
+ */
+export function PollCard({
+  message,
+  disabled = false,
+}: {
+  message: ChatMessage;
+  /** Режим выделения: интерактивы гаснут, клик уходит строке. */
+  disabled?: boolean;
+}) {
+  const poll = message.poll;
+  if (!poll) return null;
+  return <PollCardBody message={message} poll={poll} disabled={disabled} />;
+}
+
+function PollCardBody({
+  message,
+  poll,
+  disabled,
+}: {
+  message: ChatMessage;
+  poll: PollView;
+  disabled: boolean;
+}) {
+  const vote = usePollVote(message.conversationId);
+  const close = usePollClose(message.conversationId);
+  const exportFile = usePollExport(message.conversationId);
+  const [selected, setSelected] = useState<string[]>(poll.myOptionIds);
+  const [votersOpen, setVotersOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  // Автозакрытие (#1121): сервер закрывает лениво по closesAt, но открытая
+  // карточка должна переключиться в «завершён» без рефетча — локальный таймер.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (poll.closed || !poll.closesAt) return;
+    const at = new Date(poll.closesAt).getTime();
+    if (at <= Date.now()) {
+      setNow(Date.now());
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(at - Date.now() + 50, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [poll.closed, poll.closesAt]);
+  const closedNow =
+    poll.closed || (poll.closesAt !== null && new Date(poll.closesAt).getTime() <= now);
+  const canVoteNow = poll.canVote && !closedNow;
+
+  // Серверная истина после голоса/правки: синхронизировать локальный выбор.
+  useEffect(() => {
+    setSelected(poll.myOptionIds);
+  }, [poll.pollId, poll.myOptionIds]);
+
+  const voted = poll.myOptionIds.length > 0;
+  const showResults = closedNow || voted || poll.canClose || poll.canExport;
+
+  function toggleOption(optionId: string): void {
+    if (disabled || !canVoteNow || vote.isPending) return;
+    if (!poll.multiple) {
+      vote.mutate({ messageId: message.id, optionIds: [optionId] });
+      return;
+    }
+    setSelected((current) =>
+      current.includes(optionId) ? current.filter((id) => id !== optionId) : [...current, optionId],
+    );
+  }
+
+  function submitMultiple(): void {
+    if (selected.length === 0 || disabled || !canVoteNow) return;
+    vote.mutate({ messageId: message.id, optionIds: selected });
+  }
+
+  function openVoters(): void {
+    setVotersOpen(true);
+  }
+
+  return (
+    <div
+      className={cn(
+        'flex w-[min(100%,30rem)] max-w-full flex-col gap-2',
+        disabled && 'pointer-events-none',
+      )}
+      aria-label={ui.chat.poll.createTitle}
+    >
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-current/10">
+          <Check className="size-3.5" strokeWidth={2.25} aria-hidden />
+        </span>
+        <span className="min-w-0 flex-1 text-sm leading-snug font-semibold wrap-break-word">
+          {poll.question}
+        </span>
+      </div>
+
+      <div
+        className="flex flex-col gap-1"
+        role={poll.multiple ? 'group' : 'radiogroup'}
+        aria-label={ui.chat.poll.options}
+      >
+        {poll.options.map((option) => {
+          const percent =
+            poll.totalVoters > 0 ? Math.round((option.votes / poll.totalVoters) * 100) : 0;
+          const selectedNow = poll.multiple ? selected.includes(option.id) : option.mine;
+          const canPress = !disabled && canVoteNow && !vote.isPending;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role={poll.multiple ? 'checkbox' : 'radio'}
+              aria-checked={selectedNow}
+              disabled={!canPress}
+              onClick={() => toggleOption(option.id)}
+              className={cn(
+                'relative flex min-h-9 w-full items-center gap-2 overflow-hidden rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors',
+                canPress ? 'cursor-pointer hover:bg-current/10' : 'cursor-default',
+                selectedNow && 'bg-current/10 ring-1 ring-current/30',
+                !selectedNow && 'bg-current/5',
+              )}
+            >
+              {showResults ? (
+                <span
+                  className="absolute inset-y-0 left-0 bg-current/10 transition-[width] duration-300"
+                  style={{ width: `${percent}%` }}
+                  aria-hidden
+                />
+              ) : null}
+              <span
+                className={cn(
+                  'relative flex size-4 shrink-0 items-center justify-center border border-current/40',
+                  poll.multiple ? 'rounded-[4px]' : 'rounded-full',
+                  selectedNow && 'border-current bg-current/20',
+                )}
+                aria-hidden
+              >
+                {selectedNow ? <Check className="size-3" strokeWidth={3} /> : null}
+              </span>
+              <span className="relative min-w-0 flex-1 wrap-break-word">{option.text}</span>
+              {showResults ? (
+                <span className="relative shrink-0 text-xs tabular-nums text-current/70">
+                  {option.votes} · {percent}%
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+
+      {poll.multiple && canVoteNow ? (
+        <button
+          type="button"
+          onClick={submitMultiple}
+          disabled={selected.length === 0 || disabled || vote.isPending}
+          className="h-8 self-start rounded-lg bg-current/10 px-3 text-sm font-medium transition-colors hover:bg-current/15 disabled:cursor-default disabled:opacity-50"
+        >
+          {voted ? ui.chat.poll.changeVote : ui.chat.poll.vote}
+        </button>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-current/70">
+        <span>
+          {poll.membersCount > 0
+            ? ui.chat.poll.votersCount(poll.totalVoters, poll.membersCount)
+            : ui.chat.poll.votes(poll.totalVoters)}
+        </span>
+        {poll.anonymous ? (
+          <span className="inline-flex items-center gap-1">
+            <Lock className="size-3" strokeWidth={2} aria-hidden />
+            {ui.chat.poll.anonymousNote}
+          </span>
+        ) : null}
+        {poll.multiple ? <span>{ui.chat.poll.multipleNote}</span> : null}
+        {closedNow ? (
+          <span>{ui.chat.poll.closed}</span>
+        ) : poll.closesAt ? (
+          <span>{ui.chat.poll.closesAt(formatDateTimeShort(poll.closesAt))}</span>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1">
+        {!poll.anonymous && poll.totalVoters > 0 ? (
+          <CardAction onClick={openVoters} icon={Users} disabled={disabled}>
+            {ui.chat.poll.voters}
+          </CardAction>
+        ) : null}
+        {poll.canExport ? (
+          <CardAction
+            onClick={() => exportFile.mutate({ messageId: message.id })}
+            icon={Download}
+            disabled={disabled || exportFile.isPending}
+          >
+            {exportFile.isPending ? ui.chat.poll.exportProgress : ui.chat.poll.export}
+          </CardAction>
+        ) : null}
+        {poll.canEdit && !closedNow ? (
+          <CardAction
+            onClick={() =>
+              usePollDialog.getState().openEdit(message.conversationId, message.id, poll)
+            }
+            icon={Pencil}
+            disabled={disabled}
+          >
+            {ui.chat.menu.edit}
+          </CardAction>
+        ) : null}
+        {poll.canClose && !closedNow ? (
+          <CardAction
+            onClick={() => setCloseOpen(true)}
+            icon={X}
+            disabled={disabled || close.isPending}
+          >
+            {ui.chat.poll.close}
+          </CardAction>
+        ) : null}
+      </div>
+
+      <PollVotersDialog
+        conversationId={message.conversationId}
+        messageId={message.id}
+        question={poll.question}
+        options={poll.options}
+        open={votersOpen}
+        onOpenChange={setVotersOpen}
+      />
+
+      <PollCloseDialog
+        open={closeOpen}
+        onOpenChange={setCloseOpen}
+        onConfirm={() => {
+          setCloseOpen(false);
+          close.mutate({ messageId: message.id });
+        }}
+        pending={close.isPending}
+      />
+    </div>
+  );
+}
+
+function CardAction({
+  onClick,
+  icon: Icon,
+  disabled,
+  children,
+}: {
+  onClick: () => void;
+  icon: typeof Users;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-current/70 transition-colors hover:bg-current/10 hover:text-current disabled:cursor-default disabled:opacity-50"
+    >
+      <Icon className="size-3.5" strokeWidth={2} aria-hidden />
+      {children}
+    </button>
+  );
+}

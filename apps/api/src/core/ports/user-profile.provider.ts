@@ -5,7 +5,7 @@ import { SignedUrlService } from '../crypto/signed-url.service.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { TransactionClient } from '../database/transaction-runner.js';
-import type { UserProfileReader } from './user-profile.port.js';
+import type { UserProfileReader, UserExportProfile } from './user-profile.port.js';
 
 /** Минимум полей профиля для гидратации чужих DTO (ADR-0012). */
 const userRefSelect = {
@@ -40,6 +40,28 @@ export class UserProfileProvider implements UserProfileReader {
       select: userRefSelect,
     });
     return rows.map((row) => this.toRef(row));
+  }
+
+  async findExportProfiles(
+    userIds: string[],
+    tx?: TransactionClient,
+  ): Promise<UserExportProfile[]> {
+    if (userIds.length === 0) return [];
+    const rows = await (tx ?? this.prisma).user.findMany({
+      where: { id: { in: userIds } },
+      select: {
+        id: true,
+        displayName: true,
+        department: { select: { name: true } },
+        position: { select: { name: true } },
+      },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      displayName: row.displayName,
+      departmentName: row.department?.name ?? null,
+      positionName: row.position?.name ?? null,
+    }));
   }
 
   async searchByDisplayName(query: string, limit: number): Promise<UserRef[]> {

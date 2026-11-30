@@ -1,5 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { ChatMessage, MessageAttachment, Paginated, ReplyPreview } from '@nodus/contracts';
+import type {
+  ChatMessage,
+  MessageAttachment,
+  Paginated,
+  PollBlock,
+  PollCreateBody,
+  PollView,
+  ReplyPreview,
+} from '@nodus/contracts';
 import type { UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -9,6 +17,7 @@ import { usersListKey } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { chatKeys } from './chat-keys.js';
+import { cachedConversation } from './chat-queries.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { composerSendErrorCode, useComposerErrors } from './composer-errors.js';
 import { enqueueSend } from './send-queue.js';
@@ -44,6 +53,8 @@ export interface SendChatVars {
   /** «Важное» (#177): флаг летит в тело отправки и в оптимистичный
    *  temp-пузырь (бордер/чип видны сразу, I4). */
   urgent?: boolean;
+  /** Опрос (#1121): создаётся тем же сообщением; текст = вопрос. */
+  poll?: PollCreateBody;
   /** Ключ идемпотентности = id оптимистичной записи (#48). Обычно НЕ передают:
    *  mutate генерирует temp id на отправку; явно — в тестах и для повторов
    *  ТОГО ЖЕ логического сообщения (двойной клик/ретрай после потери ответа
@@ -80,6 +91,7 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
             quoteText: vars.quoteText ?? null,
             threadRootId: vars.threadRootId ?? null,
             urgent: vars.urgent,
+            poll: vars.poll,
           },
         }),
       ),
@@ -97,6 +109,12 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
       const meCard = queryClient
         .getQueryData<Paginated<UserListItem>>(usersListKey)
         ?.items.find((u) => u.id === user?.id);
+      const optimisticPoll = vars.poll
+        ? buildOptimisticPoll(
+            vars.poll,
+            cachedConversation(queryClient, conversationId)?.membersCount ?? 0,
+          )
+        : null;
 
       const temp: ChatMessage = {
         id: vars.tempId,
@@ -110,24 +128,27 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
           displayName: user?.displayName ?? '',
           avatarUrl: meCard?.avatarUrl ?? null,
         },
-        text: vars.text,
-        replyToId: vars.replyToId ?? null,
-        reply: vars.reply ?? null,
+        text: optimisticPoll?.view.question ?? vars.text,
+        replyToId: optimisticPoll ? null : (vars.replyToId ?? null),
+        reply: optimisticPoll ? null : (vars.reply ?? null),
         deletedAt: null,
         pinned: false,
         forwardedFrom: null,
-        threadRootId: vars.threadRootId ?? null,
+        threadRootId: optimisticPoll ? null : (vars.threadRootId ?? null),
         threadRepliesCount: 0,
         reactions: [],
-        attachments: vars.optimisticAttachments ?? vars.attachments ?? [],
+        attachments: optimisticPoll ? [] : (vars.optimisticAttachments ?? vars.attachments ?? []),
         editedAt: null,
         readAt: null,
         readBy: [],
         // Оптимистичный пузырь важного (#177): бордер/чип видны сразу (I4).
-        urgent: vars.urgent ?? false,
+        urgent: optimisticPoll ? false : (vars.urgent ?? false),
         mentionedUserIds: [],
         // Свежая отправка: превью нет — скелетон по URL, WS дозреет (#212).
         linkPreview: null,
+        kind: optimisticPoll ? 'poll' : undefined,
+        block: optimisticPoll?.block ?? null,
+        poll: optimisticPoll?.view ?? null,
         createdAt: new Date().toISOString(),
       };
 
@@ -283,4 +304,46 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
   }
 
   return { ...mutation, mutate, mutateAsync };
+}
+
+/** Оптимистичный опрос для темпа (#1121): локальные ID, нулевые счётчики,
+ *  права автора. Серверный DTO заменит его по clientMessageId. */
+function buildOptimisticPoll(
+  body: PollCreateBody,
+  membersCount: number,
+): { view: PollView; block: PollBlock } {
+  const pollId = crypto.randomUUID();
+  const options = body.options.map((text) => ({ id: crypto.randomUUID(), text }));
+  const closesAt = body.closesAt ?? null;
+  return {
+    view: {
+      pollId,
+      question: body.question,
+      options: options.map((option) => ({ ...option, votes: 0, mine: false })),
+      multiple: body.multiple,
+      anonymous: body.anonymous,
+      revote: body.revote,
+      closesAt,
+      closedAt: null,
+      closed: false,
+      totalVoters: 0,
+      totalVotes: 0,
+      membersCount,
+      myOptionIds: [],
+      canVote: true,
+      canClose: true,
+      canEdit: true,
+      canExport: true,
+    },
+    block: {
+      kind: 'poll',
+      pollId,
+      question: body.question,
+      options,
+      multiple: body.multiple,
+      anonymous: body.anonymous,
+      revote: body.revote,
+      closesAt,
+    },
+  };
 }

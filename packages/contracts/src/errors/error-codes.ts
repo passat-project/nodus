@@ -134,6 +134,14 @@ export const ErrorCode = {
   CHAT_URGENT_GROUP_TOO_LARGE: 'CHAT_URGENT_GROUP_TOO_LARGE',
   /** Лимит участников беседы (200) достигнут — добавление отклонено (#186). */
   CHAT_MEMBERS_LIMIT_REACHED: 'CHAT_MEMBERS_LIMIT_REACHED',
+  /** Опрос закрыт — голосовать/менять голос нельзя (#1121). */
+  CHAT_POLL_CLOSED: 'CHAT_POLL_CLOSED',
+  /** Переголосование запрещено настройкой опроса (#1121). */
+  CHAT_POLL_REVOTE_DISABLED: 'CHAT_POLL_REVOTE_DISABLED',
+  /** Вариант не принадлежит опросу/дублируется/неверное число для режима. */
+  CHAT_POLL_OPTION_INVALID: 'CHAT_POLL_OPTION_INVALID',
+  /** Правка опроса после первого голоса запрещена (#1121). */
+  CHAT_POLL_EDIT_LOCKED: 'CHAT_POLL_EDIT_LOCKED',
   /** Фактический размер файла не совпал с заявленным (обрыв/подмена, #57). */
   FILE_SIZE_MISMATCH: 'FILE_SIZE_MISMATCH',
   /** Файл помещён в карантин (сканер пометил) и не отдаётся (ADR-0013). */
