@@ -172,6 +172,11 @@ export function MediaPickerButton({
           }}
           // «Вечный курсор» (канон #71): попап не крадёт фокус композера.
           onOpenAutoFocus={(event) => event.preventDefault()}
+          // Фокус возвращается в поле после вставки глифа (#130: «эмодзи
+          // ставят серией»), а non-modal Radix по focusOutside закрывает
+          // панель — уход фокуса из панели панель не гасит: закрывают Esc,
+          // клик мимо и выбор стикера (closeOnStickerPick), #1112.
+          onFocusOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
             // Каретка возвращается в ПОЛЕ, не на кнопку Smile (#288): клик по
             // стикеру уводил фокус в панель, закрытие — на триггер.
