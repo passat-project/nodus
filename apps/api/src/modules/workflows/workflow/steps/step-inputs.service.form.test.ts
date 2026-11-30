@@ -244,6 +244,7 @@ describe('StepInputs — форма создания в окне (#463)', () => 
       'step-1',
       'create_tasks',
       { host: { kind: 'task', id: 'task-1' }, actor: ACTOR },
+      5000,
     );
     expect(runner.values).toHaveBeenCalled();
   });
