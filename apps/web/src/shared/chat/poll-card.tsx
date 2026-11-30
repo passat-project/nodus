@@ -70,7 +70,7 @@ function PollCardBody({
   }, [poll.pollId, poll.myOptionIds]);
 
   const voted = poll.myOptionIds.length > 0;
-  const showResults = closedNow || voted || poll.canClose || poll.canExport;
+  const showResults = poll.resultsVisible;
 
   function toggleOption(optionId: string): void {
     if (disabled || !canVoteNow || vote.isPending) return;
@@ -98,7 +98,8 @@ function PollCardBody({
         'flex w-[min(100%,30rem)] max-w-full flex-col gap-2',
         disabled && 'pointer-events-none',
       )}
-      aria-label={ui.chat.poll.createTitle}
+      role="group"
+      aria-label={poll.question}
     >
       <div className="flex items-start gap-2">
         <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-current/10">
@@ -194,7 +195,7 @@ function PollCardBody({
       </div>
 
       <div className="flex flex-wrap items-center gap-1">
-        {!poll.anonymous && poll.totalVoters > 0 ? (
+        {poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0 ? (
           <CardAction onClick={openVoters} icon={Users} disabled={disabled}>
             {ui.chat.poll.voters}
           </CardAction>

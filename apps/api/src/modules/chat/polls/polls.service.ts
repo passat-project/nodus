@@ -25,6 +25,7 @@ import { fallbackRef } from '../messages/message-reply-preview.js';
 import type { MessageRow } from '../messages/message-row.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
 import { buildPollBlock, buildPollDraft } from './poll-draft.js';
+import { buildPollView } from './poll-dto.js';
 import { PollExportService } from './poll-export.service.js';
 import { PollsRepository } from './polls.repository.js';
 import type { PollRow } from './poll.types.js';
@@ -185,6 +186,11 @@ export class PollsService {
     if (!snapshot) throw DomainException.notFound('Poll not found');
     if (snapshot.row.anonymous) {
       throw DomainException.forbidden('Anonymous poll does not expose voters');
+    }
+    const members = await this.conversations.listMembers([conversationId]);
+    const view = buildPollView(snapshot, userId, members);
+    if (!view.resultsVisible) {
+      throw DomainException.forbidden('Vote in the poll to see who voted');
     }
     const voters = await this.polls.voters(snapshot.row.id);
     const refs = await this.userProfiles.findRefs(voters.map((voter) => voter.userId));

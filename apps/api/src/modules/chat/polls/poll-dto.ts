@@ -31,6 +31,9 @@ export function buildPollView(
   const canExport = canClose;
   const canVote = isMember && !closed && (myOptionIds.length === 0 || row.revote);
   const canEdit = isAuthor && !closed && totalVoters === 0;
+  // I8: распределение отдаём только тем, кому оно положено — закрытый опрос,
+  // уже голосовавший, автор или админ. Остальные видят лишь число голосов.
+  const resultsVisible = closed || myOptionIds.length > 0 || isAuthor || isModerator;
 
   const counts = new Map<string, number>();
   for (const vote of votes) counts.set(vote.optionId, (counts.get(vote.optionId) ?? 0) + 1);
@@ -42,8 +45,8 @@ export function buildPollView(
     options: options.map((option) => ({
       id: option.id,
       text: option.text,
-      votes: counts.get(option.id) ?? 0,
-      mine: mine.has(option.id),
+      votes: resultsVisible ? (counts.get(option.id) ?? 0) : 0,
+      mine: resultsVisible && mine.has(option.id),
     })),
     multiple: row.multiple,
     anonymous: row.anonymous,
@@ -52,7 +55,8 @@ export function buildPollView(
     closedAt: row.closedAt?.toISOString() ?? null,
     closed,
     totalVoters,
-    totalVotes: votes.length,
+    totalVotes: resultsVisible ? votes.length : 0,
+    resultsVisible,
     membersCount: members.length,
     myOptionIds,
     canVote,

@@ -9,6 +9,7 @@ const MESSAGE_ID = '22222222-2222-4222-8222-222222222222';
 const AUTHOR = '33333333-3333-4333-8333-333333333333';
 const USER_A = '44444444-4444-4444-8444-444444444444';
 const USER_B = '55555555-5555-4555-8555-555555555555';
+const USER_C = '99999999-9999-4999-8999-999999999999';
 const OPTION_A = '66666666-6666-4666-8666-666666666666';
 const OPTION_B = '77777777-7777-4777-8777-777777777777';
 const CONVERSATION_ID = '88888888-8888-4888-8888-888888888888';
@@ -70,6 +71,15 @@ describe('buildPollView (#1121)', () => {
     expect(view.canExport).toBe(true);
     // Голоса уже есть — правка вопроса закрыта.
     expect(view.canEdit).toBe(false);
+  });
+
+  it('не голосовавший член видит только число, без распределения', () => {
+    const view = buildPollView(snapshot(), USER_C, [...members, member(USER_C, 'member')]);
+    expect(view.resultsVisible).toBe(false);
+    expect(view.totalVoters).toBe(2);
+    expect(view.totalVotes).toBe(0);
+    expect(view.options.every((option) => option.votes === 0)).toBe(true);
+    expect(view.canVote).toBe(true);
   });
 
   it('«мой голос» и запрет переголосования', () => {

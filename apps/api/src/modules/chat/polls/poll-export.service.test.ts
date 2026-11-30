@@ -1,10 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const writer = vi.hoisted(() => ({ sheets: [] as unknown[] }));
+const writer = vi.hoisted(() => ({
+  sheets: [] as unknown[],
+  options: undefined as
+    | {
+        features?: Array<{
+          files?: {
+            transform?: Record<
+              string,
+              {
+                transform?: (
+                  content: string,
+                  options: unknown,
+                  props: { sheetIndex: number },
+                ) => string;
+              }
+            >;
+          };
+        }>;
+      }
+    | undefined,
+}));
 
 vi.mock('write-excel-file/node', () => ({
-  default: (sheets: unknown[]) => {
+  default: (sheets: unknown[], options: unknown) => {
     writer.sheets = sheets;
+    writer.options = options as typeof writer.options;
     return { toBuffer: async () => Buffer.from('PK') };
   },
 }));
@@ -113,6 +134,7 @@ function service(options: {
 
 beforeEach(() => {
   writer.sheets = [];
+  writer.options = undefined;
 });
 
 describe('PollExportService (#1121)', () => {
@@ -137,6 +159,18 @@ describe('PollExportService (#1121)', () => {
     expect(sheets[0]?.sheet).toBe('Итоги');
     expect(JSON.stringify(sheets)).not.toContain('Борис Ночной');
     expect(JSON.stringify(sheets)).toContain('Анонимный');
+  });
+
+  it('фильтры: autoFilter добавлен на листы', async () => {
+    const { instance } = service({});
+    await instance.build(AUTHOR, CONVERSATION_ID, MESSAGE_ID);
+    const feature = writer.options?.features?.[0];
+    const transform = feature?.files?.transform?.['xl/worksheets/sheet{id}.xml']?.transform;
+    expect(transform).toBeTypeOf('function');
+    const xml = '<worksheet><sheetData><row/></sheetData><mergeCells/></worksheet>';
+    const summary = transform!(xml, {}, { sheetIndex: 0 });
+    expect(summary).toContain('<autoFilter ref="A11:C13"/>');
+    expect(summary.indexOf('<autoFilter')).toBeLessThan(summary.indexOf('<mergeCells'));
   });
 
   it('чужой участник не выгружает, админ — выгружает', async () => {

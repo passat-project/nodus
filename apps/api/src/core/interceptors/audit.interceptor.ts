@@ -62,12 +62,16 @@ export class AuditInterceptor implements NestInterceptor {
           const params = (request as FastifyRequest & { params?: Record<string, unknown> }).params;
           // Записи времени адресуются параметром `entryId` — без фолбэка
           // журнал терял id сущности у pause/resume/delete (#1049).
+          // Сообщения (#1121): в маршруте есть и id беседы, и messageId —
+          // сущность журнала именно message, поэтому messageId приоритетнее.
           const paramId =
-            typeof params?.id === 'string'
-              ? params.id
-              : typeof params?.entryId === 'string'
-                ? params.entryId
-                : undefined;
+            metadata.entity === 'message' && typeof params?.messageId === 'string'
+              ? params.messageId
+              : typeof params?.id === 'string'
+                ? params.id
+                : typeof params?.entryId === 'string'
+                  ? params.entryId
+                  : undefined;
           const bodyEntryId =
             body !== null && typeof body === 'object' && 'entryId' in body
               ? (body as { entryId?: unknown }).entryId

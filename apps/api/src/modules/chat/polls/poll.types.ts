@@ -1,7 +1,3 @@
-import type { PollView } from '@nodus/contracts';
-
-import type { MemberRow } from '../conversations/conversations.repository.js';
-
 /** Черновик опроса, собранный до вставки сообщения (ID — из JS, чтобы
  *  payload-снапшот и строки БД совпадали). */
 export interface PollDraft {
@@ -59,5 +55,3 @@ export interface PollSnapshot {
   options: PollOptionRow[];
   votes: PollVoteRow[];
 }
-
-export type PollViewWithMembers = PollView & { members: MemberRow[] };

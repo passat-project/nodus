@@ -328,6 +328,7 @@ function buildOptimisticPoll(
       closed: false,
       totalVoters: 0,
       totalVotes: 0,
+      resultsVisible: true,
       membersCount,
       myOptionIds: [],
       canVote: true,

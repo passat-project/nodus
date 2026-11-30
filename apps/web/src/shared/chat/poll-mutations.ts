@@ -31,7 +31,9 @@ export function predictPollVote(message: ChatMessage, optionIds: string[]): Chat
       myOptionIds: optionIds,
       totalVoters,
       totalVotes,
-      // После голоса правка вопроса закрыта; переголосование — по настройке.
+      // После голоса распределение открывается зрителю (I8), правка вопроса
+      // закрыта; переголосование — по настройке.
+      resultsVisible: true,
       canVote: poll.revote,
       canEdit: false,
     },
@@ -94,6 +96,7 @@ export function usePollClose(conversationId: string) {
                 ...message.poll,
                 closed: true,
                 closedAt,
+                resultsVisible: true,
                 canVote: false,
                 canClose: false,
                 canEdit: false,

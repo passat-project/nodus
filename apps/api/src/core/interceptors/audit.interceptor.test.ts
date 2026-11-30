@@ -97,6 +97,17 @@ describe('AuditInterceptor', () => {
     expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'time-9' }));
   });
 
+  it('entity=message: messageId приоритетнее id беседы (#1121 poll_export)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_export',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(interceptor.intercept(context, createNext({ ok: true })));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'msg-1' }));
+  });
+
   it('сбой записи аудита не роняет ответ', async () => {
     const { interceptor, audit, logger } = createInterceptor(METADATA);
     audit.append.mockRejectedValue(new Error('db down'));

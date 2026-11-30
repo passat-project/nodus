@@ -91,6 +91,9 @@ export const pollViewSchema = z.object({
   totalVoters: z.number().int().min(0),
   /** Сумма выборов (при multiple больше totalVoters). */
   totalVotes: z.number().int().min(0),
+  /** Зритель видит распределение: закрыт, уже голосовал, автор или админ.
+   *  До этого сервер отдаёт только totalVoters/membersCount, а votes = 0. */
+  resultsVisible: z.boolean(),
   /** Участников чата на момент выдачи — знаменатель «X из Y». */
   membersCount: z.number().int().min(0),
   myOptionIds: z.array(z.uuid()),

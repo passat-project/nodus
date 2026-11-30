@@ -23,6 +23,7 @@ function poll(overrides: Partial<PollView> = {}): PollView {
     closed: false,
     totalVoters: 0,
     totalVotes: 0,
+    resultsVisible: false,
     membersCount: 3,
     myOptionIds: [],
     canVote: true,
@@ -71,6 +72,7 @@ describe('predictPollVote (#1121)', () => {
     expect(next.poll?.totalVoters).toBe(1);
     expect(next.poll?.totalVotes).toBe(1);
     expect(next.poll?.myOptionIds).toEqual([OPTION_A]);
+    expect(next.poll?.resultsVisible).toBe(true);
     expect(next.poll?.canEdit).toBe(false);
   });
 

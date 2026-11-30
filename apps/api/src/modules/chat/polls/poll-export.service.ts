@@ -95,7 +95,17 @@ export class PollExportService {
       );
     }
 
-    const buffer = await writeExcelFile(sheets).toBuffer();
+    const buffer = await writeExcelFile(sheets, {
+      features: [
+        autoFilterFeature([
+          `A11:C${11 + view.options.length}`,
+          snapshot.row.anonymous
+            ? null
+            : `A1:${columnLetter(6 + view.options.length)}${1 + voters.length}`,
+          snapshot.row.anonymous ? null : `A1:D${1 + nonVoterIds.length}`,
+        ]),
+      ],
+    }).toBuffer();
     const date = new Intl.DateTimeFormat('ru-RU', {
       timeZone: companyTimeZone(),
       day: '2-digit',
@@ -245,6 +255,39 @@ function conversationLabel(snapshot: PollSnapshot): string {
     default:
       return S.exportGroup;
   }
+}
+
+function autoFilterFeature(ranges: Array<string | null>) {
+  return {
+    files: {
+      transform: {
+        'xl/worksheets/sheet{id}.xml': {
+          transform: (
+            content: string,
+            _options: unknown,
+            { sheetIndex }: { sheetIndex: number },
+          ) => {
+            const range = ranges[sheetIndex];
+            if (!range) return content;
+            // autoFilter — после sheetData и до mergeCells (порядок OOXML).
+            return content.replace('</sheetData>', `</sheetData><autoFilter ref="${range}"/>`);
+          },
+        },
+      },
+    },
+  };
+}
+
+/** Номер колонки 1-based → буква Excel (1 → A, 27 → AA). */
+function columnLetter(index: number): string {
+  let value = index;
+  let letters = '';
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    letters = String.fromCharCode(65 + remainder) + letters;
+    value = Math.floor((value - 1) / 26);
+  }
+  return letters;
 }
 
 function formatDateTime(at: Date): string {
