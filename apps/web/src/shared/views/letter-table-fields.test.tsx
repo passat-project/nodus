@@ -77,6 +77,8 @@ function letterOf(extra: Partial<AttributeRow<LetterListItem>> = {}): AttributeR
     receiptMethod: null,
     project: null,
     addressee: null,
+    executor: null,
+    resolver: null,
     responseDeadline: null,
     replyTo: null,
     attachmentCount: 0,

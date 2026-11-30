@@ -22,6 +22,10 @@ export interface RegisteredLetter {
   method: string;
   project?: boolean;
   addressee: string;
+  /** Резолюция (#463): текст, расписавший и исполнитель — демо-сотрудники. */
+  resolution?: string;
+  resolver?: string;
+  executor?: string;
   deadline?: number;
   participants?: string[];
   customFields?: DemoLetter['customFields'];
@@ -80,6 +84,11 @@ export const registeredLetterSpecs: RegisteredLetter[] = [
     method: receiptMethodIds.email,
     project: true,
     addressee: userIds.klimovich,
+    // Демо резолюции и поручений (#463): директор расписал, исполнитель —
+    // главный архитектор; из резолюции выросли три поручения (tasks.ts).
+    resolution: 'Подготовить ответ заказчику, согласовать с ГИП',
+    resolver: userIds.shaiderova,
+    executor: userIds.vinnichek,
     deadline: -1,
     participants: [userIds.vinnichek, userIds.matorin],
     customFields: { [fieldIds.letterObjectCode]: '0359', ...replyRequired },

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- MSW-мутации писем: один реестр обработчиков ручного создания и правки (#463 добавил поля резолюции) */
 import type { LetterAttachment } from '@nodus/contracts';
 import {
   LETTER_LIMITS,
@@ -115,6 +116,11 @@ export const lettersMutationHandlers = [
       receiptMethod: null,
       project: null,
       addressee: null,
+      executor: null,
+      resolver: null,
+      resolution: null,
+      observers: [],
+      readers: [],
       responseDeadline: null,
       signer: null,
       registrar: null,
