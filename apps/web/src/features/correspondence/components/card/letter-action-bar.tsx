@@ -172,7 +172,7 @@ export function LetterActionBar({
           main
             ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
             : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
-          t.blockedBy.length > 0 && 'opacity-50',
+          dimmed(t) && 'opacity-50',
         )}
       >
         <Icon className={cn('size-4 shrink-0', running && 'animate-spin')} strokeWidth={1.75} />
@@ -274,4 +274,13 @@ export function LetterActionBar({
       <span className="ml-auto" />
     </div>
   );
+}
+
+/** Кнопка тусклая, только если её не разблокирует её же окно (#463): «не
+ *  заполнены поля» окно дозаполняет — такие кнопки выглядят обычными
+ *  (вердикт владельца 07.12: тусклые кнопки читались как «не нажимать»). */
+function dimmed(t: WorkflowTransition): boolean {
+  if (t.blockedBy.length === 0) return false;
+  const windowFixes = t.form !== null && t.blockedBy.every((r) => r.kind === 'fields_required');
+  return !windowFixes;
 }
