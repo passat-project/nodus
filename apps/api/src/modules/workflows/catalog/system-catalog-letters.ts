@@ -528,7 +528,7 @@ const INCOMING_INFO_TYPE: CatalogProcessType = {
   name: 'Информационное письмо',
   category: 'letter',
   direction: 'incoming',
-  icon: 'file-text',
+  icon: 'messages-square',
   color: 'info',
   description: 'Информационная корреспонденция: ознакомление без поручений',
   sortOrder: 12,

@@ -16,4 +16,4 @@ export const TASK_CATALOG_REVISION = 8;
  *  ознакомлением и итогами #463, ревизия 4 — сбор отметок «Ознакомлен»,
  *  ревизия 5 — «Расписать сразу» строками поручений #463, ревизия 11 —
  *  второй входящий тип «Информационное письмо» #463). */
-export const LETTER_CATALOG_REVISION = 12;
+export const LETTER_CATALOG_REVISION = 13;
