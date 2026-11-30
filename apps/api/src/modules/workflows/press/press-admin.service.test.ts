@@ -74,7 +74,7 @@ function setup(state = 'pressed') {
     rounds as never,
     hosts as never,
     records as never,
-    engine as never,
+    { get: vi.fn(() => engine) } as never,
   );
   return { service, repo, rounds, host, records, engine, round };
 }

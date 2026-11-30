@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   ErrorCode,
   pressConfigSchema,
@@ -50,9 +51,15 @@ export class PressService {
     private readonly rounds: PressRoundsService,
     @Inject(WORKFLOW_PRESS_HOSTS) private readonly hosts: WorkflowPressHosts,
     @Inject(WORKFLOW_RECORD_WRITER) private readonly records: WorkflowRecordWriter,
-    @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(WORKFLOW_PRESS_READER) private readonly pressReader: WorkflowPressReader,
+    private readonly moduleRef: ModuleRef,
   ) {}
+
+  /** Движок — лениво (#463): движок → адаптеры → сбор → движок — цикл
+   *  провайдеров, который `forwardRef` по символу не разрывает. */
+  private get engine(): WorkflowEnginePort {
+    return this.moduleRef.get<WorkflowEnginePort>(WORKFLOW_ENGINE, { strict: false });
+  }
 
   submit(
     user: AuthUser,

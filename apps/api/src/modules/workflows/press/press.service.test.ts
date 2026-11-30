@@ -95,8 +95,8 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
     rounds as never,
     hosts as never,
     records as never,
-    engine as never,
     reader as never,
+    { get: vi.fn(() => engine) } as never,
   );
   return { service, repo, rounds, host, records, engine, reader, round };
 }

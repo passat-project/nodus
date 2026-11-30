@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   ErrorCode,
   pressConfigSchema,
@@ -47,8 +48,13 @@ export class PressAdminService {
     private readonly rounds: PressRoundsService,
     @Inject(WORKFLOW_PRESS_HOSTS) private readonly hosts: WorkflowPressHosts,
     @Inject(WORKFLOW_RECORD_WRITER) private readonly records: WorkflowRecordWriter,
-    @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
+    private readonly moduleRef: ModuleRef,
   ) {}
+
+  /** Движок — лениво: цикл провайдеров движок → адаптеры → сбор → движок (#463). */
+  private get engine(): WorkflowEnginePort {
+    return this.moduleRef.get<WorkflowEnginePort>(WORKFLOW_ENGINE, { strict: false });
+  }
 
   returnEntries(
     user: AuthUser,
