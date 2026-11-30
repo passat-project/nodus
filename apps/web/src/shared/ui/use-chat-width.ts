@@ -73,17 +73,22 @@ export function useChatWidth(
       event.preventDefault();
       const startX = event.clientX;
       // Старт — от ОТРИСОВАННОЙ ширины, а не от памяти: потолок карточки
-      // сотрудника (#814) может быть ниже сохранённой (окно сузили), и
-      // память 850 при рендере 468 давала «мёртвый ход» до первого
-      // видимого пикселя. Ряд не измерен (потолка нет) — берём память.
-      const startW = Math.min(widthRef.current, ceilingRef.current + shrinkRef.current);
+      // сотрудника (#814) может быть ниже сохранённой (окно сузили), а пол —
+      // выше (панель съела ленту). Рендер: max(floor, min(память − shrink,
+      // ceiling)); в единицах памяти это max(floor + shrink, min(память,
+      // ceiling + shrink)). Ряд ещё не измерен — потолка нет (Infinity),
+      // квота пола при этом действует.
+      const startW = Math.max(
+        floorRef.current + shrinkRef.current,
+        Math.min(widthRef.current, ceilingRef.current + shrinkRef.current),
+      );
       let latest = startW;
       let raf = 0;
       setDragging(true);
       const onMove = (ev: globalThis.PointerEvent) => {
         // Пол — тот же, что у рендер-формулы карточки: drag и рендер не
         // расходятся в кадрах (карточка сотрудника: мягкий пол 350).
-        latest = clamp(startW + (startX - ev.clientX), floorRef.current);
+        latest = clamp(startW + (startX - ev.clientX), floorRef.current + shrinkRef.current);
         // Не чаще одного кадра (pointermove идёт плотнее refresh rate).
         if (raf) return;
         raf = requestAnimationFrame(() => {
@@ -108,8 +113,15 @@ export function useChatWidth(
         // значением — визуального скачка нет. Потолок (профиль слева) съедает
         // из памяти лишнее — перетаскивание на узком окне не копит «мертвый ход».
         // Целые px (#969): дробная ширина при DPR 1.25 давала слою дробное
-        // смещение — текст «мылился» до перерисовки.
-        const capped = Math.round(Math.min(latest, ceilingRef.current + shrinkRef.current));
+        // смещение — текст «мылился» до перерисовки. Квота памяти — не ниже
+        // пола с учётом съедающего панелью shrink: после отпускания рендер и
+        // состояние совпадают, мёртвого хода нет.
+        const capped = Math.round(
+          Math.max(
+            floorRef.current + shrinkRef.current,
+            Math.min(latest, ceilingRef.current + shrinkRef.current),
+          ),
+        );
         setChatW(capped);
         localStorage.setItem(STORE_KEY, String(capped));
       };
