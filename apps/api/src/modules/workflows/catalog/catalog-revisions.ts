@@ -15,4 +15,4 @@ export const TASK_CATALOG_REVISION = 8;
  *  #430, ревизия 3 — маршрут входящего с резолюцией, поручениями,
  *  ознакомлением и итогами #463, ревизия 4 — сбор отметок «Ознакомлен»,
  *  ревизия 5 — «Расписать сразу» строками поручений #463). */
-export const LETTER_CATALOG_REVISION = 7;
+export const LETTER_CATALOG_REVISION = 8;

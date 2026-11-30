@@ -445,7 +445,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(letter.stage.name).toBe('В работе');
       // «Расписать сразу» делает нажавшего и расписавшим, и исполнителем письма.
       expect(letter.resolver?.id).toBe(c.resolver.id);
-      expect(letter.executor?.id).toBe(c.resolver.id);
+      expect(letter.executor).toBeNull();
 
       const res = await c.api(c.resolver, 'GET', `/letters/${letterId}/assignments`);
       expect(res.status, await res.clone().text()).toBe(200);

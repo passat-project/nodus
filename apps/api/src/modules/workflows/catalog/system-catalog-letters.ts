@@ -351,11 +351,11 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
           requireRecords('У письма указан проект', { kind: 'project' }),
         ],
       },
+      // Расписавший — нажавший; исполнитель письма он НЕ становится (вердикт
+      // владельца 07.12: руководитель исполнителем письма не бывает) —
+      // ответственного за письмо можно указать в окне, не обязательно.
       steps: [
-        writeFields(
-          { field: 'resolver', value: { kind: 'actor' } },
-          { field: 'executor', value: { kind: 'actor' } },
-        ),
+        RESOLVER_IS_ACTOR,
         {
           kind: 'create_tasks',
           id: 'distribute_now',
@@ -367,7 +367,7 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
           untilClosed: false,
         },
       ],
-      form: fieldsWindow('resolution', 'deadline', 'project', 'observers'),
+      form: fieldsWindow('resolution', 'executor', 'deadline', 'project', 'observers'),
     },
     {
       code: 'for_acquaintance',
