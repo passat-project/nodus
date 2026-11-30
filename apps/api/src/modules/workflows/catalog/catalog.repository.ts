@@ -341,6 +341,10 @@ export class CatalogRepository {
       sortOrder,
       name: body.name,
       title: body.title as unknown as Prisma.InputJsonValue,
+      description:
+        body.description === null || body.description === undefined
+          ? Prisma.DbNull
+          : (body.description as unknown as Prisma.InputJsonValue),
       fields: body.fields as unknown as Prisma.InputJsonValue,
       assignee:
         body.assignee === null

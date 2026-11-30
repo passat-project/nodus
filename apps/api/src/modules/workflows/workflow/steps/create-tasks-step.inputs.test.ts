@@ -16,8 +16,8 @@ import type { ConditionRecordData } from '../../../custom-fields/ports/condition
 import { runCreateTasks, type CreateTasksDeps } from './create-tasks-step.js';
 
 /** Ввод окна шага «Создать задачи по шаблону» (#463): галочки-сотрудники
- *  (источник `employees`), форма создания в окне и конфиденциальность
- *  источника — продолжение набора `create-tasks-step.test.ts`. */
+ *  (источник `employees`), форма создания в окне, описание шаблона и
+ *  конфиденциальность источника — продолжение набора `create-tasks-step.test.ts`. */
 
 type CreateTasksStep = Extract<CatalogStep, { kind: 'create_tasks' }>;
 
@@ -88,7 +88,7 @@ function harness(
     template: vi.fn(async () => (opts.template === undefined ? template() : opts.template)),
     source: source(),
     pickOptions: vi.fn(async () => new Map<string, string>()),
-    title: vi.fn(async () => 'Проверить смету'),
+    text: vi.fn(async () => 'Проверить смету'),
     fields: vi.fn(async () => ({})),
     people: vi.fn(async () => null),
     heads: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, `head:${id}`]))),
@@ -256,5 +256,75 @@ describe('runCreateTasks — конфиденциальность источни
     await runCreateTasks(TX, step(), undefined, deps);
 
     expect(createdInput(creator).confidential).toBe(false);
+  });
+});
+
+describe('runCreateTasks — описание шаблона (#463)', () => {
+  /** Описание-формула шаблона: литерал «текст резолюции» записи-источника. */
+  const DESCRIPTION = { kind: 'literal', value: 'Текст резолюции' } as const;
+  /** Текст формул: описание возвращает свой литерал, название — шаблонное. */
+  const texts = (description: string) =>
+    vi.fn(async (formula: TaskTemplate['title']) =>
+      formula.kind === 'literal' && formula.value === 'Текст резолюции'
+        ? description
+        : 'Проверить смету',
+    );
+
+  it('шаблон с описанием-формулой: задача получает посчитанный текст', async () => {
+    const { deps, creator } = harness(
+      { text: texts('Текст резолюции') },
+      { template: template({ description: DESCRIPTION }) },
+    );
+
+    await runCreateTasks(TX, step(), undefined, deps);
+
+    expect(createdInput(creator).title).toBe('Проверить смету');
+    expect(createdInput(creator).description).toBe('Текст резолюции');
+  });
+
+  it('без описания в шаблоне — задача создаётся как раньше', async () => {
+    const { deps, creator } = harness();
+
+    await runCreateTasks(TX, step(), undefined, deps);
+
+    expect(createdInput(creator).description).toBeUndefined();
+  });
+
+  it('пустой текст формулы — описания нет', async () => {
+    const { deps, creator } = harness(
+      { text: texts('') },
+      { template: template({ description: DESCRIPTION }) },
+    );
+
+    await runCreateTasks(TX, step(), undefined, deps);
+
+    expect(createdInput(creator).description).toBeUndefined();
+  });
+
+  it('длинный текст обрезается до 5000 знаков', async () => {
+    const { deps, creator } = harness(
+      { text: texts('я'.repeat(6000)) },
+      { template: template({ description: DESCRIPTION }) },
+    );
+
+    await runCreateTasks(TX, step(), undefined, deps);
+
+    expect(createdInput(creator).description).toHaveLength(5000);
+  });
+
+  it('форма окна перекрывает описание шаблона', async () => {
+    const { deps, creator } = harness(
+      { text: texts('Текст резолюции') },
+      { template: template({ description: DESCRIPTION }) },
+    );
+
+    await runCreateTasks(
+      TX,
+      step({ form: true }),
+      { task: { description: 'Своё описание из окна' } },
+      deps,
+    );
+
+    expect(createdInput(creator).description).toBe('Своё описание из окна');
   });
 });

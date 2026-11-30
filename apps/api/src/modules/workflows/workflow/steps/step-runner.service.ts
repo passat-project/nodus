@@ -456,6 +456,7 @@ export class StepRunner {
     path: string,
     kind: string,
     ctx: Pick<StepRunContext, 'host' | 'actor'>,
+    limit: number = STEP_LIMITS.text,
   ): Promise<string> {
     if (text.kind === 'text') return text.text.trim();
     const computed = await this.cells.evaluate(ctx.host.kind, ctx.host.id, text.formula, {
@@ -466,9 +467,7 @@ export class StepRunner {
       throw await this.failure(tx, ctx, path, kind, 'formula_error', null);
     }
     const value = computed.value;
-    return (value === null || value === undefined ? '' : String(value))
-      .trim()
-      .slice(0, STEP_LIMITS.text);
+    return (value === null || value === undefined ? '' : String(value)).trim().slice(0, limit);
   }
 
   /** Люди источника — всегда через цель записи: «Сотрудники» тоже, иначе

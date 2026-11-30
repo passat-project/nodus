@@ -84,7 +84,12 @@ function harness(
     heads?: Map<string, string>;
     people?: string[];
     type?: ProcessType | null;
-    values?: { title: string; deadline: string | null; customFields: Record<string, unknown> };
+    values?: {
+      title: string;
+      description?: string;
+      deadline: string | null;
+      customFields: Record<string, unknown>;
+    };
   } = {},
 ) {
   const runtime = {
@@ -134,9 +139,13 @@ function harness(
     typeById: vi.fn(async () => (opts.type === undefined ? TYPE : opts.type)),
   };
   const values = opts.values ?? { title: 'Проверить смету', deadline: null, customFields: {} };
-  // Тот же расчёт значений шаблона, что на нажатии: формула названия и поля.
+  // Тот же расчёт значений шаблона, что на нажатии: формулы названия и
+  // описания, поля шаблона.
   const runner = {
-    text: vi.fn(async () => values.title),
+    // Литерал формулы — название задачи; остальные формулы — описание (#463).
+    text: vi.fn(async (_tx: unknown, text: { formula: TaskTemplate['title'] }) =>
+      text.formula.kind === 'literal' ? values.title : (values.description ?? ''),
+    ),
     values: vi.fn(async () => ({
       ...(values.deadline ? { deadline: values.deadline } : {}),
       customFields: values.customFields,
@@ -245,6 +254,33 @@ describe('StepInputs — форма создания в окне (#463)', () => 
     const [transition] = (await decorate(service)).transitions;
 
     expect(transition?.stepInputs?.[0]?.form).not.toBeNull();
+  });
+
+  it('описание шаблона — значение формы по умолчанию', async () => {
+    const { service } = harness({
+      steps: [formStep()],
+      template: template({
+        description: {
+          kind: 'system',
+          source: { kind: 'self' },
+          entity: 'letter',
+          key: 'resolution',
+        },
+      }),
+      values: {
+        title: 'Поручение по письму',
+        description: 'Текст резолюции',
+        deadline: null,
+        customFields: {},
+      },
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]?.form?.defaults).toMatchObject({
+      title: 'Поручение по письму',
+      description: 'Текст резолюции',
+    });
   });
 
   it('исполнитель по правилу шаблона — значение формы по умолчанию', async () => {

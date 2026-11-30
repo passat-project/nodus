@@ -134,6 +134,8 @@ export async function runCreateTasks(
   // задача» — у остальных ввод `task` не доверяем.
   const overrides = formOverrides(step, input);
   const priority = overrides?.priority ?? templateValues.priority;
+  // Описание: форма окна перекрывает значение шаблона (#463); пусто — без описания.
+  const description = overrides?.description ?? templateValues.description;
 
   const created: { id: string; name: string }[] = [];
   for (const value of values) {
@@ -144,7 +146,7 @@ export async function runCreateTasks(
       await createGuarded(tx, deps, {
         typeId: template.typeId,
         title: overrides?.title ?? (label ? `${baseTitle} → ${label}` : baseTitle),
-        ...(overrides?.description ? { description: overrides.description } : {}),
+        ...(description ? { description } : {}),
         projectId: source.projectId,
         nodeId: place.nodeId,
         parentId: place.parentId,
@@ -327,7 +329,7 @@ export async function createTasksStep(
           : await services.picks.options(tx, source, pick, ctx.actor);
       return new Map(options.map((option) => [option.value, option.label]));
     },
-    title: async (formula) => runner.text(tx, { kind: 'formula', formula }, path, step.kind, ctx),
+    text: async (formula) => runner.text(tx, { kind: 'formula', formula }, path, step.kind, ctx),
     fields: async (writes) => runner.values(tx, writes, path, step.kind, ctx),
     people: async (template) =>
       template.assignee?.kind === 'people'

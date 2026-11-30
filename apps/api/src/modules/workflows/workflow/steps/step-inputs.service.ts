@@ -215,6 +215,7 @@ export class StepInputs implements WorkflowStepInputsReader {
       creation: effectiveCreationForm(type.creationForm, type.category),
       defaults: {
         title: values.title,
+        ...(values.description ? { description: values.description } : {}),
         ...(assigneeId ? { assigneeId } : {}),
         ...(values.deadline ? { deadline: values.deadline } : {}),
         ...(Object.keys(values.customFields).length > 0

@@ -1098,24 +1098,27 @@ model ProcessType {
 /// «Создать задачи по шаблону» (`rules.steps`). Удаление — архивация: на
 /// шаблон ссылаются кнопки и ветки маршрутов.
 model TaskTemplate {
-  id         String    @id @default(uuid()) @db.Uuid
-  typeId     String    @map("type_id") @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
+  typeId      String    @map("type_id") @db.Uuid
   /// Имя шаблона в разделе «Шаблоны» (не название создаваемой задачи).
-  name       String
+  name        String
   /// Название создаваемой задачи — формула с подстановками (FormulaNode,
   /// contracts `taskTemplateBodySchema`); считается по исходной записи.
-  title      Json
+  title       Json
+  /// Описание создаваемой задачи — текст/формула того же вида, что название
+  /// (#463); null — описания нет.
+  description Json?
   /// Поля шаблона (StepFieldWrite[]): срок, приоритет, значения атрибутов.
-  fields     Json      @default("[]")
+  fields      Json      @default("[]")
   /// Исполнитель (TaskTemplateAssignee) или null — постановщик.
-  assignee   Json?
+  assignee    Json?
   /// Срок (StepValue) или null — без срока.
-  deadline   Json?
-  sortOrder  Int       @default(0) @map("sort_order")
+  deadline    Json?
+  sortOrder   Int       @default(0) @map("sort_order")
   /// Архив шаблона: ссылки кнопок и веток переживают удаление.
-  archivedAt DateTime? @map("archived_at") @db.Timestamptz()
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   type ProcessType @relation(fields: [typeId], references: [id], onDelete: Cascade)
 

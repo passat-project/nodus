@@ -45,6 +45,10 @@ export const taskTemplateBodySchema = z.object({
   name: z.string().trim().min(1).max(80),
   /** Название создаваемой задачи — формула с подстановками. */
   title: formulaNodeSchema,
+  /** Описание создаваемой задачи — текст/формула того же вида, что название
+   *  (#463): считается по исходной записи и обрезается до 5000; null — без
+   *  описания. */
+  description: formulaNodeSchema.nullable().optional(),
   fields: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
   assignee: taskTemplateAssigneeSchema.nullable().default(null),
   deadline: stepValueSchema.nullable().default(null),

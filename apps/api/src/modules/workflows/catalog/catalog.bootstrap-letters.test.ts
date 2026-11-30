@@ -224,7 +224,8 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
       recipients: [{ kind: 'role', roles: ['resolver'] }],
     });
 
-    // Шаблон «Поручение»: название — тема письма, срок — срок письма.
+    // Шаблон «Поручение»: название — тема письма, описание — текст резолюции
+    // (#463), срок — срок письма.
     expect(repo.upsertTemplate).toHaveBeenCalledWith(expect.anything(), {
       id: catalogUuid('task.assignment', 'template', 'assignment'),
       typeId: catalogUuid('type', 'task.assignment'),
@@ -232,6 +233,12 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
       body: {
         name: 'Поручение',
         title: { kind: 'system', source: { kind: 'self' }, entity: 'letter', key: 'subject' },
+        description: {
+          kind: 'system',
+          source: { kind: 'self' },
+          entity: 'letter',
+          key: 'resolution',
+        },
         fields: [],
         assignee: { kind: 'ask' },
         deadline: {

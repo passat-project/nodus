@@ -6,31 +6,39 @@ import type { StepFieldValues } from '../../../../core/ports/workflow-step-targe
 import type { ConditionHost } from '../../../custom-fields/ports/condition-records.port.js';
 import type { StepRunner } from './step-runner.service.js';
 
-/** Что нужно расчёту значений шаблона (#436): формула названия и поля
- *  шаблона, посчитанные по записи-источнику. */
+/** Что нужно расчёту значений шаблона (#436): формула названия и описания и
+ *  поля шаблона, посчитанные по записи-источнику. */
 export interface TemplateValuesSource {
-  title(formula: TaskTemplate['title']): Promise<string>;
+  text(formula: TaskTemplate['title']): Promise<string>;
   fields(writes: readonly StepFieldWrite[]): Promise<StepFieldValues>;
 }
 
 /** Значения шаблона по записи-источнику: то, что шаг создаёт без окна. */
 export interface StepTemplateValues {
   title: string;
+  /** Описание задачи (#463): текст формулы, обрезанный до потолка описания
+   *  задачи (`description` в `POST /tasks`); пусто — описания нет. */
+  description: string | null;
   deadline: string | null;
   priority?: TaskPriority;
   customFields: Record<string, unknown>;
 }
 
+/** Потолок описания задачи — тот же, что у `POST /tasks` (5000). */
+const DESCRIPTION_LIMIT = 5000;
+
 /**
  * Значения шаблона по записи-источнику (#436) — ОДИН расчёт на нажатии и в
- * окне кнопки (#463): название-формула, срок и поля шаблона считаются тем же
- * кодом, поэтому предзаполнение формы в окне не разъезжается с созданием.
+ * окне кнопки (#463): название-формула, описание-формула, срок и поля шаблона
+ * считаются тем же кодом, поэтому предзаполнение формы в окне не разъезжается
+ * с созданием.
  */
 export async function templateValuesOf(
   source: TemplateValuesSource,
   template: TaskTemplate,
 ): Promise<StepTemplateValues> {
-  const title = await source.title(template.title);
+  const title = await source.text(template.title);
+  const description = template.description ? await source.text(template.description) : '';
   const values = await source.fields(
     template.deadline
       ? [...template.fields, { field: 'deadline', value: template.deadline }]
@@ -38,6 +46,7 @@ export async function templateValuesOf(
   );
   return {
     title,
+    description: description.slice(0, DESCRIPTION_LIMIT) || null,
     deadline: values.deadline ?? null,
     ...(values.priority ? { priority: values.priority } : {}),
     customFields: values.customFields ?? {},
@@ -56,8 +65,15 @@ export function runnerTemplateValues(
 ): Promise<StepTemplateValues> {
   return templateValuesOf(
     {
-      title: (formula) =>
-        runner.text(tx, { kind: 'formula', formula }, path, 'create_tasks', { host, actor }),
+      text: (formula) =>
+        runner.text(
+          tx,
+          { kind: 'formula', formula },
+          path,
+          'create_tasks',
+          { host, actor },
+          DESCRIPTION_LIMIT,
+        ),
       fields: (writes) => runner.values(tx, writes, path, 'create_tasks', { host, actor }),
     },
     template,

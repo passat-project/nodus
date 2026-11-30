@@ -11,6 +11,7 @@ type Row = {
   typeId: string;
   name: string;
   title: unknown;
+  description: unknown;
   fields: unknown;
   assignee: unknown;
   deadline: unknown;
@@ -22,9 +23,16 @@ type Row = {
 export interface TaskTemplateWrite {
   name?: string;
   title?: unknown;
+  description?: unknown;
   fields?: unknown;
   assignee?: unknown;
   deadline?: unknown;
+}
+
+/** Новый шаблон: остальные поля тела обязательны, описание необязательно
+ *  (#463) — нет в теле, значит описания нет. */
+export interface TaskTemplateCreate extends Required<Omit<TaskTemplateWrite, 'description'>> {
+  description?: unknown;
 }
 
 /** JSONB шаблона → контракт; битая строка не исполняется (null). */
@@ -61,7 +69,7 @@ export class TaskTemplatesRepository {
    *  клиенту не приходилось угадывать `sortOrder`. */
   async create(
     tx: TransactionClient,
-    data: { typeId: string } & Required<TaskTemplateWrite>,
+    data: { typeId: string } & TaskTemplateCreate,
   ): Promise<TaskTemplate> {
     const last = await tx.taskTemplate.aggregate({
       where: { typeId: data.typeId },
@@ -72,6 +80,7 @@ export class TaskTemplatesRepository {
         typeId: data.typeId,
         name: data.name,
         title: data.title as Prisma.InputJsonValue,
+        description: jsonOf(data.description),
         fields: data.fields as Prisma.InputJsonValue,
         assignee: jsonOf(data.assignee),
         deadline: jsonOf(data.deadline),
@@ -87,6 +96,7 @@ export class TaskTemplatesRepository {
       data: {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.title !== undefined ? { title: data.title as Prisma.InputJsonValue } : {}),
+        ...(data.description !== undefined ? { description: jsonOf(data.description) } : {}),
         ...(data.fields !== undefined ? { fields: data.fields as Prisma.InputJsonValue } : {}),
         ...(data.assignee !== undefined ? { assignee: jsonOf(data.assignee) } : {}),
         ...(data.deadline !== undefined ? { deadline: jsonOf(data.deadline) } : {}),

@@ -56,6 +56,8 @@ export interface CatalogTemplate {
   code: string;
   name: string;
   title: TaskTemplateBody['title'];
+  /** Описание создаваемой задачи (#463) — та же формула, что у названия. */
+  description?: TaskTemplateBody['description'];
   fields?: TaskTemplateBody['fields'];
   assignee?: TaskTemplateBody['assignee'];
   deadline?: TaskTemplateBody['deadline'];

@@ -96,7 +96,7 @@ function harness(
     template: vi.fn(async () => (opts.template === undefined ? template() : opts.template)),
     source: source(),
     pickOptions: vi.fn(async () => PICK_LABELS),
-    title: vi.fn(async () => 'Проверить смету'),
+    text: vi.fn(async () => 'Проверить смету'),
     fields: vi.fn(async () => ({})),
     people: vi.fn(async () => null),
     heads: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, `head:${id}`]))),
