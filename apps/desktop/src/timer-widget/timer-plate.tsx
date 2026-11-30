@@ -57,7 +57,7 @@ const PLATE_GROW_CSS = `@keyframes plate-fade {
   from { opacity: 0.55; }
   to { opacity: 1; }
 }
-.plate-fade { animation: plate-fade 200ms ease-out; }`;
+.plate-fade { animation: plate-fade 300ms cubic-bezier(0.22, 1, 0.36, 1); }`;
 
 export function TimerPlate() {
   const [data, setData] = useState<TimerWidgetPayload | null>(null);
