@@ -303,7 +303,10 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
       rules: { conditions: [registerPermission] },
       form: REGISTRATION_WINDOW,
       // Номер выдаёт движок в той же транзакции (Р1/O8).
-      steps: [{ kind: 'assign_number' }],
+      steps: [
+        { kind: 'assign_number' },
+        notifyRoles(['addressee'], 'Поступило письмо на резолюцию'),
+      ],
     },
     {
       code: 'close_unregistered',

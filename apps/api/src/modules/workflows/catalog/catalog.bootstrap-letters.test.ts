@@ -50,7 +50,8 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
       form: { enabled: true, sections: [{ kind: 'registration' }] },
       rules: {
         conditions: [{ kind: 'permission', permission: 'correspondence.register' }],
-        steps: [{ kind: 'assign_number' }],
+        // Адресату — уведомление «на резолюцию» (#463, кейс канцелярии).
+        steps: [{ kind: 'assign_number' }, expect.objectContaining({ kind: 'notify' })],
       },
     });
   });
