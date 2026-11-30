@@ -46,7 +46,14 @@ export function usePlateWidth({
     const target = shrinkTarget.current;
     if (target === null) return;
     shrinkTarget.current = null;
-    report(target);
+    // Срез региона — через два кадра: WebView2 сначала показывает финальную
+    // узкую пилюлю, иначе регион режет ещё не перерисованный кадр. Новое
+    // раскрытие за это время отменяет срез (ширина уже другая).
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (widthNow.current === target && shrinkTarget.current === null) report(target);
+      }),
+    );
   }, [report]);
 
   useLayoutEffect(() => {

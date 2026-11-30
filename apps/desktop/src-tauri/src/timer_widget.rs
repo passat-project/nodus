@@ -574,7 +574,9 @@ pub(crate) fn reposition(app: &AppHandle) {
 /// Оконный регион ровно по пилюле: прозрачная часть окна не рисуется и не
 /// ловит клики (под ней CAD/другие программы). После успешного
 /// SetWindowRgn регионом владеет система — удалять его нельзя (MSDN);
-/// удаляем только при отказе.
+/// удаляем только при отказе. bRedraw = false: окно композитит DWM, а
+/// перерисовка по смене региона заливала срезаемую полосу фоном класса —
+/// белая вспышка у правого ребра в конце сужения (вердикт 30.11).
 fn apply_region(win: &WebviewWindow, left: i32, width: i32, height: i32) {
     let Ok(hwnd) = win.hwnd() else { return };
     unsafe {
@@ -582,7 +584,7 @@ fn apply_region(win: &WebviewWindow, left: i32, width: i32, height: i32) {
         if rgn.is_invalid() {
             return;
         }
-        if SetWindowRgn(HWND(hwnd.0), Some(rgn), true) == 0 {
+        if SetWindowRgn(HWND(hwnd.0), Some(rgn), false) == 0 {
             let _ = DeleteObject(rgn.into());
         }
     }
