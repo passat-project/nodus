@@ -70,7 +70,7 @@ function PollCardBody({
   }, [poll.pollId, poll.myOptionIds]);
 
   const voted = poll.myOptionIds.length > 0;
-  const showResults = poll.resultsVisible;
+  const showResults = poll.resultsVisible || closedNow;
 
   function toggleOption(optionId: string): void {
     if (disabled || !canVoteNow || vote.isPending) return;

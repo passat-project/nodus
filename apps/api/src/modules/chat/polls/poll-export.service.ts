@@ -62,6 +62,11 @@ export class PollExportService {
     const profileIds = [...new Set([...voterIds, ...nonVoterIds, snapshot.row.authorId, userId])];
     const profiles = await this.userProfiles.findExportProfiles(profileIds);
     const byId = new Map(profiles.map((profile) => [profile.id, profile]));
+    // Реально выведенные строки «Не голосовали»: профиль мог быть удалён —
+    // диапазон автофильтра не должен выходить за данные.
+    const nonVoterProfiles = nonVoterIds
+      .map((id) => byId.get(id))
+      .filter((profile): profile is UserExportProfile => profile !== undefined);
 
     const sheets: Array<Sheet<Buffer>> = [
       {
@@ -88,7 +93,7 @@ export class PollExportService {
         },
         {
           sheet: S.exportSheetNonVoters,
-          data: nonVotersData(nonVoterIds, byId),
+          data: nonVotersData(nonVoterProfiles),
           columns: [{ width: 5 }, { width: 30 }, { width: 24 }, { width: 24 }],
           stickyRowsCount: 1,
         },
@@ -102,7 +107,7 @@ export class PollExportService {
           snapshot.row.anonymous
             ? null
             : `A1:${columnLetter(6 + view.options.length)}${1 + voters.length}`,
-          snapshot.row.anonymous ? null : `A1:D${1 + nonVoterIds.length}`,
+          snapshot.row.anonymous ? null : `A1:D${1 + nonVoterProfiles.length}`,
         ]),
       ],
     }).toBuffer();
@@ -216,7 +221,7 @@ function votesData(
   return rows;
 }
 
-function nonVotersData(nonVoterIds: string[], byId: Map<string, UserExportProfile>): SheetData {
+function nonVotersData(profiles: UserExportProfile[]): SheetData {
   const rows: SheetData = [
     [
       headerCell(S.exportNumber),
@@ -225,10 +230,7 @@ function nonVotersData(nonVoterIds: string[], byId: Map<string, UserExportProfil
       headerCell(S.exportPosition),
     ],
   ];
-  const sorted = [...nonVoterIds]
-    .map((id) => byId.get(id))
-    .filter((profile): profile is UserExportProfile => profile !== undefined)
-    .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'));
+  const sorted = [...profiles].sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'));
   sorted.forEach((profile, index) => {
     rows.push([
       numberCell(index + 1),
