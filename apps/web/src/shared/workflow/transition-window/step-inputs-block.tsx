@@ -98,12 +98,20 @@ export function StepInputsBlock({
           <section
             key={descriptor.stepId}
             aria-label={`${w.title}: ${descriptor.templateName}`}
-            className="flex min-w-0 flex-col gap-2 rounded-xl bg-muted/50 p-3"
+            className={cn(
+              'flex min-w-0 flex-col gap-2',
+              // Форма создания — поля окна как есть, без вложенной подложки.
+              !(descriptor.form || descriptor.rows) && 'rounded-xl bg-muted/50 p-3',
+            )}
           >
-            <p className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
-              <FileStack className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate">{`${w.title}: ${descriptor.templateName}`}</span>
-            </p>
+            {/* Форма и строки создания (#463): окно само называется действием —
+                служебная шапка «Следующая задача: …» там лишняя. */}
+            {descriptor.form || descriptor.rows ? null : (
+              <p className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
+                <FileStack className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate">{`${w.title}: ${descriptor.templateName}`}</span>
+              </p>
+            )}
             {descriptor.rows ? (
               <StepRowsInput
                 descriptor={descriptor}

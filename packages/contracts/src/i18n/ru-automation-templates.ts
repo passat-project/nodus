@@ -65,7 +65,7 @@ export const templateStrings = {
     },
     pickSource: 'Галочки из',
     rowsTitle: 'Поручения',
-    rowsAdd: 'Поручение',
+    rowsAdd: 'Добавить поручение',
     rowsTitlePlaceholder: 'Что сделать',
     rowsEmpty: 'Добавьте хотя бы одно поручение',
     pickDepartments: 'Подразделения',

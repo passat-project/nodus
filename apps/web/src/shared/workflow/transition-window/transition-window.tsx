@@ -114,6 +114,8 @@ export function TransitionWindow({
   const [overrideReason, setOverrideReason] = useState('');
   const defaultReturn = effectiveContext?.pressReturn?.defaultUserIds;
   const stepDescriptors = transition.stepInputs ?? [];
+  // Окно-форма создания задачи (#463): подтверждение — «Создать», не имя кнопки.
+  const createsTask = stepDescriptors.some((d) => d.form !== null || d.rows);
   const [stepInputs, setStepInputs] = useState<StepInputsValue>({});
   const [pressReturnUserIds, setPressReturnUserIds] = useState<string[]>([
     ...(defaultReturn ?? []),
@@ -280,7 +282,9 @@ export function TransitionWindow({
             <div className="flex flex-col gap-4">
               {sections.map((section) => (
                 <section key={section.kind} className="flex flex-col gap-1.5">
-                  <NodeLabel label={sectionTitle(section)} />
+                  {/* У «Полей» своих подписей хватает — общий заголовок
+                      «Поля задачи» дублировал их (вердикт владельца 07.12). */}
+                  {section.kind === 'fields' ? null : <NodeLabel label={sectionTitle(section)} />}
                   {section.hint ? (
                     <p className="text-xs break-words text-muted-foreground">{section.hint}</p>
                   ) : null}
@@ -346,7 +350,7 @@ export function TransitionWindow({
               aria-busy={submitting || undefined}
             >
               {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
-              {submitLabel ?? transition.name}
+              {submitLabel ?? (createsTask ? ui.common.create : transition.name)}
             </Button>
           </DialogFooter>
           {mode === 'preview' ? (

@@ -63,6 +63,11 @@ export function useLetterActionRunner(letter: LetterDetail | undefined) {
         transition={windowSourceOf(open)}
         context={letterWindowContextOf(letter)}
         submitting={press.isPending}
+        // Действие без смены статуса (#633): подтверждение — «Сохранить»,
+        // а не повтор названия из заголовка окна; создание задачи — «Создать».
+        {...(open.stepInputs?.some((d) => d.form !== null || d.rows)
+          ? {}
+          : { submitLabel: ui.common.save })}
         error={null}
         onCancel={close}
         onSubmit={(body) =>

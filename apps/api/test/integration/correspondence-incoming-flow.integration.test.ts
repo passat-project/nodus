@@ -331,7 +331,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         { title: `Собрать документы ${c.fx.runId}`, assigneeId: c.resolver.id },
       ];
       for (const row of rows) {
-        const letter = await pressLetterAction(c.employee, flowLetterId, '+ Поручение', {
+        const letter = await pressLetterAction(c.employee, flowLetterId, 'Создать поручение', {
           form: { steps: { add_assignment: { task: row } } },
         });
         expect(letter.stage.name).toBe('Расписывается');

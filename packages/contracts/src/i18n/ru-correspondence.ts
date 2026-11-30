@@ -166,7 +166,7 @@ export const lettersStrings = {
     readerPressed: 'Ознакомлен',
     readerWaiting: 'Не ознакомлен',
     loadError: 'Не удалось загрузить поручения',
-    add: 'Поручение',
+    add: 'Добавить поручение',
     addTitle: 'Что сделать — название поручения',
     addAssignee: 'Исполнитель',
     addDeadline: 'Срок',

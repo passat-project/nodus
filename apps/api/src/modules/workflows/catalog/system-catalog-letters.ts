@@ -179,7 +179,7 @@ const addAssignment = (id: string): CatalogStep => ({
 const INCOMING_ACTIONS: CatalogAction[] = [
   {
     code: 'add_assignment',
-    name: '+ Поручение',
+    name: 'Создать поручение',
     stage: 'distributing',
     display: 'button',
     rules: { conditions: [role('executor', 'resolver')] },
@@ -187,7 +187,7 @@ const INCOMING_ACTIONS: CatalogAction[] = [
   },
   {
     code: 'add_assignment_in_work',
-    name: '+ Поручение',
+    name: 'Создать поручение',
     stage: 'in_work',
     display: 'button',
     rules: { conditions: [role('executor', 'resolver')] },
