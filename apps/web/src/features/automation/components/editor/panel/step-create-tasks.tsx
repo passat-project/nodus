@@ -32,6 +32,7 @@ const PLACES: readonly Place['kind'][] = [
 ];
 const PICK_TYPES = new Set(['user', 'users', 'enum', 'multienum', 'task', 'letter', 'node']);
 const DEPARTMENTS = '__departments__';
+const EMPLOYEES = '__employees__';
 
 /**
  * Строки шага «Создать задачи по шаблону» (#436): «Шаблон» (тип → его
@@ -195,7 +196,13 @@ export function CreateTasksRows({
         />
         {step.mode.kind === 'per_value' ? (
           <Select
-            value={step.mode.source.kind === 'departments' ? DEPARTMENTS : step.mode.source.field}
+            value={
+              step.mode.source.kind === 'departments'
+                ? DEPARTMENTS
+                : step.mode.source.kind === 'employees'
+                  ? EMPLOYEES
+                  : step.mode.source.field
+            }
             disabled={readOnly}
             onValueChange={(value) =>
               onChange({
@@ -205,7 +212,9 @@ export function CreateTasksRows({
                   source:
                     value === DEPARTMENTS
                       ? { kind: 'departments', ids: [] }
-                      : { kind: 'field', field: value as never },
+                      : value === EMPLOYEES
+                        ? { kind: 'employees' }
+                        : { kind: 'field', field: value as never },
                 },
               })
             }
@@ -215,6 +224,7 @@ export function CreateTasksRows({
             </SelectTrigger>
             <SelectContent position="popper" className="nokey">
               <SelectItem value={DEPARTMENTS}>{t.step.pickDepartments}</SelectItem>
+              <SelectItem value={EMPLOYEES}>{t.step.pickEmployees}</SelectItem>
               {pickFields.map((d) => (
                 <SelectItem key={d.id} value={customFieldKey(d.id)}>
                   {d.name}
@@ -235,6 +245,18 @@ export function CreateTasksRows({
                 mode: { kind: 'per_value', source: { kind: 'departments', ids } },
               })
             }
+          />
+        </PhraseRow>
+      ) : null}
+
+      {step.mode.kind === 'single' ? (
+        <PhraseRow label={t.step.rowForm}>
+          <SwitchRow
+            title={t.step.form}
+            hint={t.step.formHint}
+            checked={step.form === true}
+            disabled={readOnly}
+            onChange={(form) => onChange({ ...step, form })}
           />
         </PhraseRow>
       ) : null}

@@ -106,12 +106,17 @@ export const stepsStrings = {
       high: 'Высокий',
       urgent: 'Срочный',
     },
+    rowAttach: 'Приложить',
+    attachEventResult: 'Итог созданной задачи',
+    attachEventResultHint:
+      'Для правил «Созданная задача получила итог»: в чат уйдёт блок с номером, статусом и текстом итога задачи',
     peopleKinds: {
       users: 'Сотрудники',
       field: 'Из поля',
       record: 'Участник этой записи',
       project_role: 'Роль в проекте',
       manager_of: 'Руководитель',
+      role: 'Роль в записи',
     },
     peopleNone: 'Не менять',
     peopleKindPlaceholder: 'Откуда взять людей',

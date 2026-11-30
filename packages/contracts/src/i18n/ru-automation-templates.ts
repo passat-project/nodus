@@ -62,6 +62,7 @@ export const templateStrings = {
     },
     pickSource: 'Галочки из',
     pickDepartments: 'Подразделения',
+    pickEmployees: 'Сотрудники — выбирают в окне',
     pickDepartmentsList: 'Какие подразделения',
     pickDepartmentsHint: 'Смежники этой работы — в окне будут только они',
     pickDepartmentsAdd: 'Добавить подразделение',
@@ -69,6 +70,10 @@ export const templateStrings = {
     untilClosed: 'Не срабатывать, пока созданное не закрыто',
     untilClosedHint:
       'Кнопка назовёт незакрытую задачу; в режиме «по каждому» уже выданные значения недоступны',
+    rowForm: 'Окно',
+    form: 'Дозаполнить задачу в окне',
+    formHint:
+      'Нажавший видит форму создания типа: название, исполнитель, срок, поля — значения шаблона подставлены',
   },
   phrase: {
     create: 'Создать по шаблону',

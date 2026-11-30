@@ -149,6 +149,26 @@ export const lettersStrings = {
     presetMine: 'Мне адресованы',
     presetOverdue: 'Срок ответа истёк',
   },
+  /** Блок «Резолюция и поручения» — первый в левой колонке карточки
+   *  входящего (#463, указание владельца 07.12): главное для руководства. */
+  resolutionBlock: {
+    title: 'Резолюция',
+    waiting: 'Ждёт',
+    waitingResolution: 'Ждёт резолюции',
+    resolver: 'Расписал',
+    executor: 'Исполнитель письма',
+    deadline: 'Срок',
+    noText: 'Без текста резолюции',
+    observers: 'Наблюдатели',
+    assignments: 'Поручения',
+    assignmentsEmpty: 'Поручений пока нет',
+    assignmentsHidden: 'Есть поручения, которые вам не видны',
+    spent: 'ч',
+    readers: 'Ознакомление',
+    readerPressed: 'Ознакомлен',
+    readerWaiting: 'Не ознакомлен',
+    loadError: 'Не удалось загрузить поручения',
+  },
   /** Карточка письма. */
   card: {
     files: 'Файлы',

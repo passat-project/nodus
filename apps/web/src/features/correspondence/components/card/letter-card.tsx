@@ -46,6 +46,7 @@ import { LetterAttributes } from './letter-attributes.js';
 import { LetterAttachedRefsBlock } from './letter-attached-refs.js';
 import { LetterCardSkeleton } from './letter-card-skeleton.js';
 import { LetterFieldsBoard } from './letter-fields-board.js';
+import { LetterResolutionBlock } from './letter-resolution-block.js';
 import { LetterFilesBlock } from './letter-files-block.js';
 import { LetterRelationsDrawer } from './letter-relations-drawer.js';
 import { LetterSideTabs } from './letter-side-tabs.js';
@@ -238,6 +239,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
               </button>
             }
           >
+            <LetterResolutionBlock letter={letter} />
             <LetterFieldsBoard letter={letter} />
             <LetterAttributes letter={letter} />
             <LetterAttachedRefsBlock letter={letter} />

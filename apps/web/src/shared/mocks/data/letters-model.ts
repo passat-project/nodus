@@ -22,7 +22,7 @@ import type {
 import { isFinalState, Permission } from '@nodus/contracts';
 
 import { demoCounterparties } from './counterparties.js';
-import { letterProcessTypes } from './letter-catalog.js';
+import { letterProcessTypes, letterStages } from './letter-catalog.js';
 
 /** Запись письма мок-сервера (#55): поля `LetterDetail` без вычисляемых
  *  (тип-ссылка, счётчик файлов, права зрителя) + участники обсуждения и
@@ -44,6 +44,17 @@ export interface DemoLetter {
   receiptMethod: ReceiptMethodRef | null;
   project: ProjectRef | null;
   addressee: UserRef | null;
+  /** Исполнитель письма (#463): кому руководитель поручил расписать
+   *  поручения; null — резолюции «На исполнение» ещё не было. */
+  executor: UserRef | null;
+  /** Расписавший (#463): кто наложил резолюцию. */
+  resolver: UserRef | null;
+  /** Текст резолюции (#463) — реквизит письма. */
+  resolution: string | null;
+  /** Наблюдатели письма (#463): видят письмо и его чат, кнопок не ждут. */
+  observers: UserRef[];
+  /** Получатели ознакомления (#463): жмут «Ознакомлен». */
+  readers: UserRef[];
   responseDeadline: string | null;
   signer: ContactRef | null;
   registrar: UserRef | null;
@@ -135,6 +146,8 @@ export function letterListItemOf(
     receiptMethod: letter.receiptMethod,
     project: letter.project,
     addressee: letter.addressee,
+    executor: letter.executor,
+    resolver: letter.resolver,
     responseDeadline: letter.responseDeadline,
     replyTo: letter.replyTo,
     attachmentCount: letter.attachments.filter((a) => a.role !== 'source' && !a.inline).length,
@@ -156,6 +169,13 @@ export function counterpartySuggestionOf(letter: DemoLetter): LetterCounterparty
         .map((person) => ({ counterpartyId: card.id, signerId: person.id })),
     );
   return matches.length === 1 ? matches[0]! : null;
+}
+
+/** От кого сейчас ждут кнопку (#463): письмо на резолюции ждёт её от
+ *  адресата; после резолюции мок кнопок не ждёт. */
+function awaitingOf(letter: DemoLetter): UserRef[] {
+  if (letter.stage.id !== letterStages.onResolution.id || !letter.addressee) return [];
+  return [letter.addressee];
 }
 
 function accessOf(letter: DemoLetter, actor: LetterActor): LetterAccess {
@@ -204,5 +224,14 @@ export function letterDetailOf(letter: DemoLetter, actor: LetterActor): LetterDe
     attachedRefs: letter.attachedRefs,
     canManageRelations: canRegisterLetters(actor),
     access: accessOf(letter, actor),
+    // Резолюция и поручения (#463): текст, кто расписал и кто исполняет.
+    resolution: letter.resolution,
+    observers: letter.observers,
+    readers: letter.readers,
+    awaiting: awaitingOf(letter),
+    // Коллективную кнопку «Ознакомлен» мок не собирает; проект письма
+    // свободен — поручений из письма демо-мир не порождает в рантайме.
+    press: null,
+    projectLocked: false,
   };
 }

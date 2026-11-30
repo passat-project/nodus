@@ -1,5 +1,5 @@
 import type { CustomFieldKey, StepPeople } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { WORKFLOW_ROLES_BY_CATEGORY, ui, type WorkflowActorRole } from '@nodus/contracts';
 import {
   Select,
   SelectContent,
@@ -11,7 +11,7 @@ import {
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { PeopleField } from '../../../../../shared/ui/people-field.js';
 
-const KINDS = ['record', 'field', 'project_role', 'manager_of', 'users'] as const;
+const KINDS = ['record', 'role', 'field', 'project_role', 'manager_of', 'users'] as const;
 const NONE = '__none__';
 const RECORD_ROLES = ['assignee', 'creator', 'coexecutors', 'observers'] as const;
 
@@ -19,6 +19,11 @@ const RECORD_ROLES = ['assignee', 'creator', 'coexecutors', 'observers'] as cons
  *  постановщика/соисполнителей/наблюдателей и руководителя автора. */
 function kindsOf(category: 'task' | 'letter' | undefined): readonly StepPeople['kind'][] {
   return category === 'letter' ? KINDS.filter((kind) => kind !== 'manager_of') : KINDS;
+}
+
+/** Роли записи категории для источника «Роль в записи» (#463). */
+function categoryRolesOf(category: 'task' | 'letter' | undefined): readonly WorkflowActorRole[] {
+  return WORKFLOW_ROLES_BY_CATEGORY[category ?? 'task'];
 }
 
 function recordRolesOf(
@@ -43,6 +48,8 @@ function defaultPeople(
       return { kind, role: 'manager' };
     case 'manager_of':
       return { kind, of: 'assignee' };
+    case 'role':
+      return { kind, roles: [categoryRolesOf(category)[0]!] };
   }
 }
 
@@ -117,6 +124,25 @@ export function StepPeopleEditor({
             {recordRoles.map((role) => (
               <SelectItem key={role} value={role}>
                 {s.recordRoles[role]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+
+      {value?.kind === 'role' ? (
+        <Select
+          value={value.roles[0]}
+          disabled={readOnly}
+          onValueChange={(role) => onChange({ kind: 'role', roles: [role as WorkflowActorRole] })}
+        >
+          <SelectTrigger className="w-48 min-w-0" aria-label={s.peopleKinds.role}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" className="nokey">
+            {categoryRolesOf(category).map((role) => (
+              <SelectItem key={role} value={role}>
+                {ui.automation.roles[role]}
               </SelectItem>
             ))}
           </SelectContent>

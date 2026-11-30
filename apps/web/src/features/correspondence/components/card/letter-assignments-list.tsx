@@ -1,0 +1,91 @@
+import type { LetterAssignment } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+import { NodeLabel } from '@nodus/ui/components/node-label';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { openCardViaBridge } from '../../../../shared/lib/card-bridge.js';
+import { formatDate, formatMinutes, withoutPatronymic } from '../../../../shared/lib/format.js';
+import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
+import { TaskStatusBadge } from '../../../../shared/ui/task-status-badge.js';
+import { useLetterAssignments } from '../../api/letters-queries.js';
+
+const t = ui.letters.resolutionBlock;
+
+/**
+ * Поручения письма (#463): задачи, созданные кнопками письма, — строки в
+ * грамматике подзадач карточки задачи (номер, название, срок, исполнитель,
+ * статус). Клик открывает задачу поверх письма. Итог блока — «с итогом / всего»
+ * и часы вместе с подзадачами: руководитель видит ход исполнения, не
+ * открывая каждую задачу.
+ */
+export function LetterAssignmentsList({ letterId }: { letterId: string }) {
+  const { data, isError } = useLetterAssignments(letterId);
+  const items = data?.items ?? [];
+
+  return (
+    <section className="mt-5">
+      <div className="flex h-7 items-center gap-3">
+        <NodeLabel label={t.assignments} />
+        {items.length > 0 ? (
+          <span className="font-mono text-label-sm text-muted-foreground tabular-nums">
+            {data?.closed ?? 0}/{items.length}
+          </span>
+        ) : null}
+        {data && data.spentMinutes > 0 ? (
+          <span className="ml-auto font-mono text-label-sm text-muted-foreground tabular-nums">
+            {formatMinutes(data.spentMinutes)} {t.spent}
+          </span>
+        ) : null}
+      </div>
+      {isError ? (
+        <p className="mt-1 text-sm text-destructive">{t.loadError}</p>
+      ) : data && items.length === 0 ? (
+        <p className="mt-1 text-sm text-muted-foreground">{t.assignmentsEmpty}</p>
+      ) : (
+        <div className="mt-1 flex flex-col">
+          {items.map((item) => (
+            <AssignmentRow key={item.taskId} item={item} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AssignmentRow({ item }: { item: LetterAssignment }) {
+  const done = item.outcome !== null;
+  return (
+    <button
+      type="button"
+      onClick={(event) =>
+        openCardViaBridge(
+          { kind: 'task', id: item.taskId },
+          event.currentTarget.getBoundingClientRect(),
+        )
+      }
+      className="group/row -mx-2 flex min-h-8 items-center gap-2.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-accent/40"
+    >
+      <span className="w-10 shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+        {item.number}
+      </span>
+      <span className={cn('min-w-0 flex-1 truncate text-sm', done && 'text-muted-foreground')}>
+        {item.title}
+      </span>
+      {item.deadline ? (
+        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+          {formatDate(item.deadline)}
+        </span>
+      ) : null}
+      {item.assignee ? (
+        <span title={withoutPatronymic(item.assignee.displayName)} className="shrink-0">
+          <PersonAvatar
+            name={item.assignee.displayName}
+            avatarUrl={item.assignee.avatarUrl}
+            className="size-5"
+          />
+        </span>
+      ) : null}
+      <TaskStatusBadge stage={item.stage} />
+    </button>
+  );
+}

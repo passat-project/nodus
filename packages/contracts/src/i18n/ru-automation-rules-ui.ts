@@ -22,6 +22,8 @@ export const rulesUiStrings = {
     node_created: 'Папка появилась',
     node_field_changed: 'Поле папки изменено',
     project_status_changed: 'Статус проекта сменился',
+    created_closed: 'Созданная задача получила итог',
+    created_reopened: 'Созданная задача вернулась в работу',
   },
   rowConditions: 'Если',
   conditionsEmpty: 'Без условий — при каждом событии',
