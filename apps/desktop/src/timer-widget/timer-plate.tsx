@@ -104,12 +104,14 @@ export function TimerPlate() {
   const expanded = expandedOverride ?? data?.settings.expanded ?? false;
   const showSeconds = showSecondsOverride ?? data?.settings.showSeconds ?? false;
 
-  // Размер окна (пересмотр 30.11, третий заход): никаких анимаций ширины.
-  // Research Tauri #13270/#15569 показал: WebView2 перерисовывает контент
-  // позже окна — любые серии ресайзов у прибитого края дают пружину, а
-  // анимация «внутри окна» оказалась хрупкой (окно застревало широким).
-  // Теперь окно ВСЕГДА ровно по естественной ширине тела: раскрытие и
-  // сворачивание — одна мгновенная перестановка. Просто и монолитно.
+  // Размер окна и плавная анимация (пересмотр 30.11, финальная схема).
+  // Research Tauri #13270/#15569: WebView2 перерисовывает контент позже
+  // окна — серия ресайзов у прибитого края даёт пружину. Поэтому ресайз
+  // окна — ОДИН на переход, а ширину плашки анимирует CSS внутри окна:
+  //   раскрытие: окно сразу финальное (у рамки монолитно), тело плавно
+  //              растёт от якорного края, лишняя площадь прозрачна;
+  //   сворачивание: тело плавно сжимается, окно ужимается после анимации
+  //              (transitionend + страховка таймаутом — застрять не может).
   const reportSize = useCallback((width: number, height: number) => {
     void invoke('timer_widget_set_size', { width, height })
       .catch(() => undefined)
@@ -131,20 +133,51 @@ export function TimerPlate() {
     if (!data) return;
     const content = contentRef.current;
     if (!content) return;
-    const apply = () => {
-      const height = Math.ceil(content.getBoundingClientRect().height);
-      // +1 — страховка от субпиксельного округления DPI (как у попапов).
-      const width = Math.ceil(content.scrollWidth) + 1;
-      if (Math.abs(width - widthNow.current) < 0.5 && widthNow.current !== 0) {
-        reportSize(width, height);
-        return;
-      }
-      widthNow.current = width;
-      reportSize(width, height);
-    };
-    apply();
-    // Шрифты догрузились — пересчитать один раз (без анимации).
-    void document.fonts?.ready.then(apply, () => undefined);
+    const height = Math.ceil(content.getBoundingClientRect().height);
+    // Естественная ширина: scrollWidth не зависит от заданной ширины тела.
+    const target = Math.ceil(content.scrollWidth) + 1;
+    const from = widthNow.current;
+    // Первый показ — мгновенно, без анимации (антимерцание старта).
+    if (from === 0) {
+      widthNow.current = target;
+      content.style.width = `${target}px`;
+      reportSize(target, height);
+      return;
+    }
+    if (Math.abs(target - from) < 0.5) {
+      content.style.width = `${target}px`;
+      reportSize(target, height);
+      return;
+    }
+    const grow = target > from;
+    // Раскрытие: окно финальное сразу — рост идёт внутрь, у рамки монолитно.
+    if (grow) reportSize(target, height);
+    content.style.transition = 'none';
+    content.style.width = `${from}px`;
+    void content.offsetWidth; // сброс кадра — переход стартует с from
+    content.style.transition = 'width 180ms cubic-bezier(0.22, 1, 0.36, 1)';
+    content.style.width = `${target}px`;
+    widthNow.current = target;
+    if (!grow) {
+      // Сужение: окно ужимаем после анимации — контент не обрезается.
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        content.style.transition = '';
+        reportSize(target, height);
+      };
+      const onEnd = (event: TransitionEvent) => {
+        if (event.propertyName !== 'width') return;
+        content.removeEventListener('transitionend', onEnd);
+        finish();
+      };
+      content.addEventListener('transitionend', onEnd);
+      window.setTimeout(() => {
+        content.removeEventListener('transitionend', onEnd);
+        finish();
+      }, 260);
+    }
   }, [data, expanded, showSeconds, reportSize]);
 
   // Локальный секундный тик: плашка дотикивет от якоря elapsedSeconds+
@@ -309,7 +342,7 @@ export function TimerPlate() {
     // же хватом, но только после порога 4 px. Магнит периметра делает Rust
     // после затихания Moved-шлейфа.
     <div
-      className="flex h-screen w-screen cursor-grab items-start overflow-clip bg-transparent font-sans select-none"
+      className={`flex h-screen w-screen cursor-grab items-start overflow-clip bg-transparent font-sans select-none ${mirror ? 'justify-end' : 'justify-start'}`}
       onClickCapture={onRootClickCapture}
       onPointerDown={onBodyPointerDown}
       onPointerMove={onBodyPointerMove}
