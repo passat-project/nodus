@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-disable nodus-internal/max-lines-warn -- оркестратор live-stack держит единый сценарий up/down/bootstrap; разрез затруднял бы аварийную диагностику контура */
 /**
  * Песочница агента — контур разработки ветки (ADR-0002, карта портов в
  * AGENTS.md): api :3011 + gateway :3012 + web :4173 (non-mock). Режимы web
@@ -23,6 +24,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { dbName, loadDotEnv, sandboxMailEnv, sandboxSecrets } from './live-stack-env.mjs';
+import { replaceDatabaseName, resolveLiveStackInstance } from './live-stack-instance.mjs';
 import { mockEnvOf } from './live-stack-mock.mjs';
 import { printStatus } from './live-stack-status.mjs';
 
@@ -33,11 +35,12 @@ const MODE_FILE = path.join(STATE_DIR, 'mode');
 /** Единый источник тестовых пользователей сред (#247): CI, песочница, e2e. */
 const E2E_USERS = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/e2e/e2e-users.json'), 'utf8'));
 
-const PORTS = { api: 3011, gateway: 3012, web: 4173 };
+const INSTANCE = resolveLiveStackInstance({ root: ROOT });
+const PORTS = INSTANCE.ports;
 const HEALTH = {
-  api: 'http://127.0.0.1:3011/api/v1/health/ready',
-  gateway: 'http://127.0.0.1:3012/health',
-  web: 'http://127.0.0.1:4173/',
+  api: `http://127.0.0.1:${PORTS.api}/api/v1/health/ready`,
+  gateway: `http://127.0.0.1:${PORTS.gateway}/health`,
+  web: `http://127.0.0.1:${PORTS.web}/`,
 };
 
 /** Прослушивает ли кто-то порт (connect-проба; ошибка соединения = свободен). */
@@ -112,14 +115,15 @@ function run(command, args = [], env = process.env) {
 }
 
 /** Идемпотентный бутстрап изолированной БД песочницы (#178): создать
- *  nodus_night, если нет -> применить миграции -> сид (роли, флаги, CI-
- *  пользователи e2e с паролями из tests/e2e/e2e-users.json, #247) ->
+ *  БД instance (`nodus_night` у main, `nodus_night_<slug>` у worktree), если
+ *  нет -> применить миграции -> сид (роли, флаги, CI-
  *  night-пользователи для проб (scripts/night-users.mjs). Работает и как
  *  авто-шаг `up`, и как отдельная команда `pnpm live-stack bootstrap`. */
-function bootstrapNight(env) {
+function bootstrapNight(env, instance = INSTANCE) {
   const user = env.POSTGRES_USER ?? 'nodus';
+  const database = instance.database;
   const probe = spawnSync(
-    `docker exec nodus_postgres psql -U ${user} -tAc "SELECT 1 FROM pg_database WHERE datname='nodus_night'"`,
+    `docker exec nodus_postgres psql -U ${user} -tAc "SELECT 1 FROM pg_database WHERE datname='${database}'"`,
     { shell: true, encoding: 'utf8' },
   );
   if (probe.status !== 0) {
@@ -130,9 +134,9 @@ function bootstrapNight(env) {
     return;
   }
   if (probe.stdout.trim() !== '1') {
-    console.log('sandbox: создаю изолированную БД nodus_night (однократно)...');
+    console.log(`sandbox: создаю изолированную БД ${database} (однократно)...`);
     const created = spawnSync(
-      `docker exec nodus_postgres psql -U ${user} -c "CREATE DATABASE nodus_night"`,
+      `docker exec nodus_postgres psql -U ${user} -c "CREATE DATABASE ${database}"`,
       {
         shell: true,
         stdio: 'inherit',
@@ -140,23 +144,23 @@ function bootstrapNight(env) {
     );
     if (created.status !== 0) process.exit(created.status ?? 1);
   }
-  console.log('sandbox: миграции nodus_night (idempotent)...');
+  console.log(`sandbox: миграции ${database} (idempotent)...`);
   run('pnpm --filter @nodus/api exec prisma migrate deploy', [], {
     ...process.env,
     DATABASE_URL: env.DATABASE_URL,
   });
   // Пользователи с ПУБЛИЧНЫМИ паролями (сид, night-a/b) — ТОЛЬКО в
-  // nodus_night: на любой другой БД (SANDBOX_ON_PROD, явный DATABASE_URL у
-  // bootstrap) они перезаписали бы пароль боевого admin@nodus.by и завели бы
-  // известные учётки в проде.
-  if (dbName(env.DATABASE_URL ?? '') !== 'nodus_night') {
-    console.warn('sandbox: БД не nodus_night — сид и night-пользователи пропущены.');
+  // авто-изолированной БД instance: на любой другой БД (SANDBOX_ON_PROD,
+  // явный DATABASE_URL у bootstrap) они перезаписали бы пароль боевого
+  // admin@nodus.by и завели бы известные учётки в проде.
+  if (dbName(env.DATABASE_URL ?? '') !== database) {
+    console.warn(`sandbox: БД не ${database} — сид и night-пользователи пропущены.`);
     return;
   }
   // Клиент Prisma (gitignored) — до сида: свежий клон/worktree или смена
   // схемы на ветке, а `build` (generate) идёт позже бутстрапа.
   run('pnpm --filter @nodus/api db:generate');
-  console.log('sandbox: сид nodus_night — роли, флаги, пользователи e2e (idempotent)...');
+  console.log(`sandbox: сид ${database} — роли, флаги, пользователи e2e (idempotent)...`);
   run('pnpm --filter @nodus/api db:seed', [], {
     ...process.env,
     DATABASE_URL: env.DATABASE_URL,
@@ -164,7 +168,11 @@ function bootstrapNight(env) {
     SEED_DEMO_PASSWORD: E2E_USERS.second.password,
   });
   console.log('sandbox: night-пользователи для проб (idempotent)...');
-  run('node scripts/night-users.mjs', [], { ...process.env, DATABASE_URL: env.DATABASE_URL });
+  run('node scripts/night-users.mjs', [], {
+    ...process.env,
+    DATABASE_URL: env.DATABASE_URL,
+    NODUS_NIGHT_DB: database,
+  });
 }
 
 async function up(mode, mock) {
@@ -185,36 +193,40 @@ async function up(mode, mock) {
     }
   }
 
-  // Эфемерный конвертер песочницы (план-Б #56, Р10): прод-gotenberg теперь
-  // только во internal-сети без портов — api песочницы (хост) ходит в свой
-  // экземпляр профиля sandbox на loopback-порту. Живёт, пока песочница:
-  // down() его останавливает.
+  // Конвертер песочницы (план-Б #56, Р10) — shared stateless-сервис на
+  // loopback, как PostgreSQL/Redis: данными не владеет, поэтому несколько
+  // instance live-stack (#1115) могут использовать его одновременно. Прод-
+  // конвертер остаётся во internal-сети без портов.
   run('docker compose --profile sandbox up -d gotenberg-sandbox', [], { ...process.env });
 
-  // Изоляция песочницы (#178, урок-инцидент #175): без явного env процесса
-  // песочница САМА уходит на изолированные nodus_night + Redis db1 — из .env
+  // Изоляция песочницы (#178/#1115): без явного env процесса
+  // песочница САМА уходит на БД/Redis своего instance — из .env
   // (там прод-значения) конструируем песочные. Явный env процесса главнее;
   // осознанный прогон против прода — SANDBOX_ON_PROD=1 (не рекомендуется:
   // два outbox-диспетчера на одной БД воруют события, пробные данные — в прод).
   const dotenv = loadDotEnv(ROOT);
   const base = { ...dotenv, ...process.env };
-  const nightUrl = (url) => url.replace(/\/nodus(\?|$)/, '/nodus_night$1');
   if (!process.env.DATABASE_URL && base.DATABASE_URL) {
-    const rewritten = nightUrl(base.DATABASE_URL);
+    const rewritten = replaceDatabaseName(base.DATABASE_URL, INSTANCE.database);
     if (rewritten !== base.DATABASE_URL) {
       base.DATABASE_URL = rewritten;
       console.log(
-        'sandbox: DATABASE_URL -> nodus_night (авто-изоляция; прод — только SANDBOX_ON_PROD=1)',
+        `sandbox: DATABASE_URL -> ${INSTANCE.database} (авто-изоляция instance ${INSTANCE.slug}; прод — только SANDBOX_ON_PROD=1)`,
       );
     }
   }
   if (!process.env.REDIS_URL && base.REDIS_URL) {
     // Суффикс БД обязателен: без него redis-клиент сидит в db0 = ПРОД-редис —
     // два издателя одного стрима событий крадут fanout друг у друга.
-    const rewritten = base.REDIS_URL.replace(/^(rediss?:\/\/[^/?#]*)(\/\d+)?([?#].*)?$/, '$1/1$3');
+    const rewritten = base.REDIS_URL.replace(
+      /^(rediss?:\/\/[^/?#]*)(\/\d+)?([?#].*)?$/,
+      `$1/${INSTANCE.redisDb}$3`,
+    );
     if (rewritten !== base.REDIS_URL) {
       base.REDIS_URL = rewritten;
-      console.log('sandbox: REDIS_URL -> db1 (авто-изоляция стрима/очередей от прода)');
+      console.log(
+        `sandbox: REDIS_URL -> db${INSTANCE.redisDb} (авто-изоляция стрима/очередей instance ${INSTANCE.slug})`,
+      );
     }
   }
   if (dbName(base.DATABASE_URL ?? '') === 'nodus' && !process.env.SANDBOX_ON_PROD) {
@@ -321,7 +333,7 @@ async function up(mode, mock) {
   await waitHealthy('gateway', HEALTH.gateway, 30_000);
   await waitHealthy('web', HEALTH.web, 30_000);
   console.log(
-    `Ready (${mode}${mock ? `, моки: ${mock}` : ''}): web http://127.0.0.1:${PORTS.web} ` +
+    `Ready (${mode}${mock ? `, моки: ${mock}` : ''}; instance ${INSTANCE.slug}, db ${INSTANCE.database}): web http://127.0.0.1:${PORTS.web} ` +
       `(api :${PORTS.api}, gateway :${PORTS.gateway}); logs in .live-stack/`,
   );
 }
@@ -350,8 +362,9 @@ function down() {
   }
   fs.rmSync(PID_FILE, { force: true });
   fs.rmSync(MODE_FILE, { force: true });
-  // Эфемерный конвертер песочницы (план-Б #56, Р10) — гасим вместе со стеком.
-  run('docker compose --profile sandbox stop gotenberg-sandbox', [], { ...process.env });
+  // Gotenberg-sandbox — stateless shared service нескольких instance (#1115):
+  // как PostgreSQL/Redis, после down остаётся жить; иначе остановка одного
+  // контура ломала бы конвертацию соседнего.
   console.log(
     stopped === 0 ? 'Stack was not running (no/empty PID file).' : `Stopped processes: ${stopped}`,
   );
@@ -381,12 +394,12 @@ try {
     const dotenv = loadDotEnv(ROOT);
     const env = { ...dotenv, ...process.env };
     if (!process.env.DATABASE_URL && env.DATABASE_URL) {
-      env.DATABASE_URL = env.DATABASE_URL.replace(/\/nodus(\?|$)/, '/nodus_night$1');
+      env.DATABASE_URL = replaceDatabaseName(env.DATABASE_URL, INSTANCE.database);
     }
     bootstrapNight(env);
   } else {
     console.error(
-      'Usage: pnpm live-stack <up [--dev] [--mock <домены|all>] | up [--preview] | down | status | bootstrap>',
+      'Usage: pnpm live-stack <up [--dev] [--mock <домены|all>] [--instance slug] [--slot 1..8] | up [--preview] | down | status | bootstrap>',
     );
     process.exit(1);
   }
