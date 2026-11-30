@@ -15,6 +15,8 @@ const PRIVATE_TYPES = [
   TASK_EVENTS.PERSONAL_STAGE_CHANGED,
   TASK_EVENTS.TIMER_STARTED,
   TASK_EVENTS.TIMER_STOPPED,
+  TASK_EVENTS.TIMER_PAUSED,
+  TASK_EVENTS.TIMER_RESUMED,
 ];
 const cursorSchema = z.object({ seq: z.string().regex(/^\d+$/) });
 

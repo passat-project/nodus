@@ -15,6 +15,7 @@ mod popups;
 mod portal;
 mod reanchor;
 mod state;
+mod timer_widget;
 mod tray_menu;
 mod unc_paths;
 mod updates;
@@ -162,6 +163,11 @@ pub fn run() {
             WindowEvent::Destroyed if window.label() == download_slot::SLOT_LABEL => {
                 download_slot::on_destroyed(window.app_handle());
             }
+            // Плашка таймера (#1049): тоже метка `popup-*`, но не личный стек —
+            // своя уборка раньше общей ветки попапов.
+            WindowEvent::Destroyed if window.label() == timer_widget::LABEL => {
+                timer_widget::on_destroyed(window.app_handle());
+            }
             WindowEvent::Destroyed if window.label().starts_with("popup-") => {
                 popups::on_popup_destroyed(window.app_handle(), window.label());
             }
@@ -190,6 +196,12 @@ pub fn run() {
             // якорь (дедуп по геометрии внутри).
             WindowEvent::Moved(_) if window.label() == "main" => {
                 download_slot::reposition(window.app_handle());
+            }
+            // Хват плашки таймера (#1049): Moved-шлейф перетаскивания —
+            // после затихания (debounce) окно примагничивается к ближайшему
+            // разрешённому ребру/углу периметра.
+            WindowEvent::Moved(_) if window.label() == timer_widget::LABEL => {
+                timer_widget::on_moved(window.app_handle());
             }
             _ => {}
         })
@@ -230,6 +242,10 @@ pub fn run() {
             downloads::popup_reveal_download,
             download_registry::downloads_list,
             download_registry::download_reveal,
+            timer_widget::set_timer_widget_state,
+            timer_widget::timer_widget_set_size,
+            timer_widget::timer_widget_start_drag,
+            timer_widget::timer_widget_action,
         ])
         .run(tauri::generate_context!())
         .expect("оболочка Nodus упала");

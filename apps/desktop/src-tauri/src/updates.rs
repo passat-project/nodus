@@ -86,9 +86,26 @@ pub fn on_portal_ready(app: &AppHandle) {
     }
 }
 
+/// Бета-канал (`plugins.nodus.beta` в tauri.beta.conf.json) не ходит за
+/// прод-манифестом: обновлятор иначе предложил бы установить продукционную
+/// оболочку поверх побочной beta-личности. Канал читается из конфига, а не
+/// из имени продукта — «Beta» в названии остаётся только подписью для человека.
+fn beta_channel(app: &AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("nodus")
+        .and_then(|value| value.get("beta"))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
 /// Собрать апдейтер с эндпоинтом текущего портала (эндпоинт известен только
 /// после подключения — в рантайме через UpdaterBuilder).
 fn build_updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    if beta_channel(app) {
+        return Err("beta-channel-updater-disabled".into());
+    }
     let Some(root) = portal::portal_root(app) else {
         return Err("portal-not-connected".into());
     };
@@ -218,6 +235,9 @@ pub async fn run_updater(app: AppHandle) -> Result<UpdateOutcome, String> {
 /// Тихая проверка после подключения к порталу (фоновая, результат не
 /// блокирует вход): скачивает и ЖДЁТ решения пользователя (#263).
 pub fn spawn_startup_check(app: AppHandle) {
+    if beta_channel(&app) {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         match check_and_prepare(&app).await {
             Ok(true) => log::info!("обновление скачано — ждёт решения пользователя"),
@@ -233,6 +253,9 @@ pub fn spawn_startup_check(app: AppHandle) {
 /// без таймера новая версия не обнаружится до перезапуска. Один поток на
 /// процесс, стартует один раз из setup.
 pub fn start_periodic_check(app: AppHandle) {
+    if beta_channel(&app) {
+        return;
+    }
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;

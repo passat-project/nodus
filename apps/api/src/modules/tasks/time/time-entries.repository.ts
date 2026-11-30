@@ -61,9 +61,19 @@ export class TimeEntriesRepository {
     return tx.timeEntry.findUnique({ where: { id } });
   }
 
-  /** Идущий таймер сотрудника (внутри tx старта/остановки). */
+  /** Идущий таймер сотрудника (внутри tx старта/остановки). Открытый =
+   *  незакрытый, состояние paused (#1049) на открытость не влияет. */
   findRunningTimer(userId: string, tx: TransactionClient) {
     return tx.timeEntry.findFirst({ where: { userId, method: 'timer', endedAt: null } });
+  }
+
+  /** Идущий таймер с задачей внутри tx (пауза/продолжение, #1049): ссылка
+   *  на задачу нужна и событию (number), и ответу RunningTimer. */
+  findRunningTimerWithTaskInTx(tx: TransactionClient, userId: string) {
+    return tx.timeEntry.findFirst({
+      where: { userId, method: 'timer', endedAt: null },
+      include: { task: { select: { id: true, number: true, title: true } } },
+    });
   }
 
   /** Идущий таймер с задачей — виджет «таймер идёт» (вне tx). */
@@ -74,13 +84,44 @@ export class TimeEntriesRepository {
     });
   }
 
+  /** Пауза (#1049): сегмент досчитан в accumulatedSeconds вызывающим,
+   *  paused_at фиксирует момент остановки отсчёта. */
+  async pauseTimer(
+    tx: TransactionClient,
+    id: string,
+    pausedAt: Date,
+    accumulatedSeconds: number,
+  ): Promise<boolean> {
+    // Гонка со stop/start другой задачи: закрытую запись паузить нельзя,
+    // иначе журнал получит pausedAt уже после endedAt.
+    const updated = await tx.timeEntry.updateMany({
+      where: { id, endedAt: null, pausedAt: null },
+      data: { pausedAt, accumulatedSeconds },
+    });
+    return updated.count === 1;
+  }
+
+  /** Продолжение (#1049): новый рабочий сегмент начинается с startedAt=now,
+   *  признак паузы снимается; накопленное прошлых сегментов не трогаем. */
+  async resumeTimer(tx: TransactionClient, id: string, startedAt: Date): Promise<boolean> {
+    // Обновляем только живую paused-запись: проигрыш гонки stop не должен
+    // перезаписывать startedAt закрытой записи.
+    const updated = await tx.timeEntry.updateMany({
+      where: { id, endedAt: null, pausedAt: { not: null } },
+      data: { pausedAt: null, startedAt },
+    });
+    return updated.count === 1;
+  }
+
   async closeTimer(
     tx: TransactionClient,
     id: string,
     endedAt: Date,
     minutes: number,
   ): Promise<void> {
-    await tx.timeEntry.update({ where: { id }, data: { endedAt, minutes } });
+    // paused_at сбрасывается: закрытая запись не «на паузе» — признак
+    // состояния относится только к открытому таймеру (#1049).
+    await tx.timeEntry.update({ where: { id }, data: { endedAt, minutes, pausedAt: null } });
   }
 
   /** Пересчёт spentMinutes задачи в той же tx; задача с участниками (аудитория). */

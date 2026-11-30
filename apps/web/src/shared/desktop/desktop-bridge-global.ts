@@ -33,6 +33,9 @@ interface NodusDesktopGlobal {
   downloadsList?(): Promise<unknown>;
   downloadReveal?(path: string): Promise<void>;
   dismissPopups(conversationId: string): Promise<void>;
+  /** Плашка таймера (#1049): пуш состояния (null — скрыть). Только новые
+   *  оболочки — установленная старая команды не знает, веб молча no-op. */
+  setTimerWidgetState?(state: unknown): Promise<void>;
   setUiTheme(theme: 'light' | 'dark'): Promise<void>;
   getShellInfo(): Promise<unknown>;
   getUpdateState(): Promise<unknown>;

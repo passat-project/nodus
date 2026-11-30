@@ -55,6 +55,7 @@ pub fn initialization_script(shell_version: &str) -> String {
     windowStartDragging: function () {{ return invoke('window_start_dragging'); }},
     windowIsMaximized: function () {{ return invoke('window_is_maximized'); }},
     copyText: function (text) {{ return invoke('copy_text', {{ text: text }}); }},
+    setTimerWidgetState: function (state) {{ return invoke('set_timer_widget_state', {{ state: state }}); }},
     onEvent: function (type, fn) {{
       (listeners[type] = listeners[type] || []).push(fn);
       return function () {{
@@ -95,6 +96,8 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
         // Реестр загрузок (эпик #1038, раздел 5): панель «Загрузки» портала.
         .permission("allow-downloads-list")
         .permission("allow-download-reveal")
+        // Плашка таймера (#1049): портал пушит состояние таймера/настроек.
+        .permission("allow-set-timer-widget-state")
         // Snap-оверлей (ADR-0055): скрипт плагина инжектится и в портал;
         // пока кнопки максимизации в DOM портала нет, он гасит оверлей
         // командой detach (иначе над шапкой портала остаётся невидимая

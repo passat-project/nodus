@@ -1,24 +1,18 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "shell-ui",
-  "description": "Локальный мини-UI оболочки (экран подключения, попапы): события и команды окна без доступа к порталу.",
+  "description": "Локальный мини-UI окон оболочки (попапы и плашка таймера): только события и команды самих окон, без смены сервера/обновлений/файлов.",
   "local": true,
   "windows": ["main", "popup-*"],
   "permissions": [
     "core:default",
     "core:event:default",
-    "allow-connection-state",
-    "allow-submit-portal-address",
-    "allow-retry-connection",
-    "allow-change-server",
-    "allow-run-updater",
     "allow-popup-window",
     "allow-popup-actions",
+    "allow-timer-widget",
     "allow-window-controls",
     "allow-get-shell-info",
     "allow-get-update-state",
-    "allow-downloads-list",
-    "allow-download-reveal",
     "snap-layout:default"
   ]
 }

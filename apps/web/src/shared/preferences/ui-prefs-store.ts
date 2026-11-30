@@ -33,6 +33,9 @@ interface UiPrefsState {
   applyNav: (order: string[], hidden: string[]) => void;
   /** Личная раскладка карточки вида (#746): оптимистично, сразу. */
   setCardTabs: (kind: CardKind, pref: CardTabsPref) => void;
+  /** Плашка таймера (#1049): размер/секунды из плашки оболочки (частичный
+   *  патч — непереданные поля сохраняются). */
+  setTimerWidget: (patch: { expanded?: boolean; showSeconds?: boolean }) => void;
   /** Полная замена личного слоя (гидратация с сервера). */
   replacePersonal: (preferences: UiPreferences) => void;
   /** Сброс ЛИЧНОГО слоя — «Вернуть по умолчанию». */
@@ -89,6 +92,19 @@ export const useUiPrefsStore = create<UiPrefsState>()(
           },
           localRevision: s.localRevision + 1,
         })),
+      setTimerWidget: (patch) =>
+        set((s) => {
+          // undefined-поля патча не затирают сохранённые значения (#1049).
+          const current = s.personal.timerWidget ?? {};
+          const next = {
+            expanded: patch.expanded ?? current.expanded,
+            showSeconds: patch.showSeconds ?? current.showSeconds,
+          };
+          return {
+            personal: { ...s.personal, timerWidget: next },
+            localRevision: s.localRevision + 1,
+          };
+        }),
       replacePersonal: (preferences) => set({ personal: preferences }),
       resetPersonal: () => set((s) => ({ personal: {}, localRevision: s.localRevision + 1 })),
     }),

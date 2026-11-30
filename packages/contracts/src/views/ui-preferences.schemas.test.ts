@@ -110,6 +110,43 @@ describe('uiPreferencesSchema', () => {
   });
 });
 
+describe('timerWidget в настройках (#1049)', () => {
+  it('старые настройки без timerWidget и частично заполненные проходят', () => {
+    expect(uiPreferencesSchema.safeParse({ navOrder: ['home'] }).success).toBe(true);
+    expect(uiPreferencesSchema.safeParse({ timerWidget: {} }).success).toBe(true);
+    expect(uiPreferencesSchema.safeParse({ timerWidget: { expanded: true } }).success).toBe(true);
+    expect(uiPreferencesSchema.safeParse({ timerWidget: { showSeconds: false } }).success).toBe(
+      true,
+    );
+    expect(
+      uiPreferencesSchema.safeParse({ timerWidget: { expanded: false, showSeconds: true } })
+        .success,
+    ).toBe(true);
+  });
+
+  it('битое значение на чтении отбрасывается, остальные настройки выживают', () => {
+    const parsed = uiPreferencesSchema.parse({
+      navOrder: ['home'],
+      timerWidget: { expanded: 'да' },
+    });
+    expect(parsed.timerWidget).toBeUndefined();
+    expect(parsed.navOrder).toEqual(['home']);
+  });
+
+  it('на записи мусор — ошибка, а не тихая потеря (strict)', () => {
+    expect(
+      updateUserPreferencesBodySchema.safeParse({
+        preferences: { timerWidget: { expanded: 'да' } },
+      }).success,
+    ).toBe(false);
+    expect(
+      updateUserPreferencesBodySchema.safeParse({
+        preferences: { timerWidget: { expanded: true, showSeconds: true } },
+      }).success,
+    ).toBe(true);
+  });
+});
+
 describe('updateUserPreferencesBodySchema', () => {
   it('ограничивает размер предпочтений 32 КБ', () => {
     const huge = {

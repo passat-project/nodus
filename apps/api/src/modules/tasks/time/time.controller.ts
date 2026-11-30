@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -6,6 +6,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   cursorQuerySchema,
@@ -21,7 +22,7 @@ import {
   type TimeEntryCreateBody,
 } from '@nodus/contracts';
 
-import { Audit } from '../../../core/decorators/audit.decorator.js';
+import { Audit, AUDIT_SKIP_KEY } from '../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../../core/decorators/require-feature.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
@@ -55,6 +56,41 @@ export class TimeController {
   @ApiIdempotencyKey()
   stop(@GetUser() user: AuthUser): Promise<void> {
     return this.time.stop(user);
+  }
+
+  @Post('timer/pause')
+  @HttpCode(200)
+  @Audit({ action: 'task.timer_pause', entity: 'task' })
+  @ApiOperation({
+    summary:
+      'Приостановить свой таймер (#1049); повторная пауза — текущее состояние без нового события',
+  })
+  @ApiOkResponse({ standardSchema: runningTimerSchema })
+  @ApiErrors(401, 409)
+  @ApiIdempotencyKey()
+  async pause(@GetUser() user: AuthUser, @Req() request: FastifyRequest): Promise<RunningTimer> {
+    const { timer, changed } = await this.time.pause(user);
+    // Семантический no-op: состояние не изменилось — ни события, ни аудита.
+    if (!changed)
+      (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
+    return timer;
+  }
+
+  @Post('timer/resume')
+  @HttpCode(200)
+  @Audit({ action: 'task.timer_resume', entity: 'task' })
+  @ApiOperation({
+    summary:
+      'Продолжить свой таймер после паузы (#1049); повтор — текущее состояние без нового события',
+  })
+  @ApiOkResponse({ standardSchema: runningTimerSchema })
+  @ApiErrors(401, 409)
+  @ApiIdempotencyKey()
+  async resume(@GetUser() user: AuthUser, @Req() request: FastifyRequest): Promise<RunningTimer> {
+    const { timer, changed } = await this.time.resume(user);
+    if (!changed)
+      (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
+    return timer;
   }
 
   @Delete('time-entries/:entryId')
