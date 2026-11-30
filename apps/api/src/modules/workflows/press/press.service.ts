@@ -4,7 +4,6 @@ import {
   pressConfigSchema,
   pressEntryResultOf,
   transitionFormSchema,
-  ui,
   type AuthUser,
   type PressRoundView,
   type TransitionFormInput,
@@ -15,36 +14,33 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
-import { TasksRepository } from '../tasks/tasks.repository.js';
-import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { TimeService } from '../time/time.service.js';
-import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
-import { PressEvents } from './press-events.service.js';
 import {
-  WORKFLOW_ENGINE,
-  type WorkflowEnginePort,
-} from '../../workflows/ports/workflow-engine.port.js';
+  WORKFLOW_PRESS_HOSTS,
+  type PressCategory,
+  type WorkflowPressHost,
+  type WorkflowPressHosts,
+} from '../../../core/ports/workflow-press-host.port.js';
+import { WORKFLOW_ENGINE, type WorkflowEnginePort } from '../ports/workflow-engine.port.js';
 import {
   WORKFLOW_PRESS_READER,
   type WorkflowPressReader,
-} from '../../workflows/ports/workflow-press-reader.port.js';
+} from '../ports/workflow-press-reader.port.js';
 import {
   WORKFLOW_RECORD_WRITER,
   type WorkflowRecordWriter,
-} from '../../workflows/ports/workflow-record-writer.port.js';
+} from '../ports/workflow-record-writer.port.js';
 import { PressRepository } from './press.repository.js';
 import { PressRoundsService } from './press-rounds.service.js';
-
-type PressTask = Awaited<ReturnType<TasksRepository['findWithParticipants']>>;
+import { isBroadcastPress } from './press-sources.service.js';
 
 /**
- * Сдача/отзыв отметки сбора (#434). Одна транзакция и FOR UPDATE строки
- * задачи: два «последних» нажатия сериализуются, кворум срабатывает ровно
+ * Сдача/отзыв отметки сбора (#434, #463). Одна транзакция и блокировка записи
+ * категории: два «последних» нажатия сериализуются, кворум срабатывает ровно
  * один раз. Участник заполняет личные разделы окна кнопки (время, итог,
- * комментарий); время пишется сразу его записью, итог — в press_entries.
- * При кворуме движок выполняет обычный переход с `pressCompletion`, а ввод
- * закрывающего становится итогом задачи и блоком перехода в чате.
+ * комментарий); личные эффекты (запись времени, проверка сообщений итога)
+ * выполняет хост категории, итог — в press_entries. При кворуме движок
+ * выполняет обычный переход с `pressCompletion`, а ввод закрывающего
+ * становится итогом записи и блоком перехода в чате.
  */
 @Injectable()
 export class PressService {
@@ -52,60 +48,62 @@ export class PressService {
     private readonly txRunner: TransactionRunner,
     private readonly repo: PressRepository,
     private readonly rounds: PressRoundsService,
-    private readonly tasks: TasksRepository,
-    @Inject(PROJECT_READER) private readonly projects: ProjectReader,
-    private readonly time: TimeService,
-    @Inject(CHAT_MESSAGE_ACCESS) private readonly messages: ChatMessageAccess,
+    @Inject(WORKFLOW_PRESS_HOSTS) private readonly hosts: WorkflowPressHosts,
     @Inject(WORKFLOW_RECORD_WRITER) private readonly records: WorkflowRecordWriter,
-    private readonly pressEvents: PressEvents,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(WORKFLOW_PRESS_READER) private readonly pressReader: WorkflowPressReader,
   ) {}
 
   submit(
     user: AuthUser,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     input: TransitionFormInput,
   ): Promise<PressRoundView | null> {
-    return this.txRunner.run(async (tx) => this.submitInTx(tx, user, taskId, input));
+    return this.txRunner.run(async (tx) => this.submitInTx(tx, user, category, recordId, input));
   }
 
-  withdraw(user: AuthUser, taskId: string): Promise<PressRoundView | null> {
-    return this.txRunner.run(async (tx) => this.withdrawInTx(tx, user, taskId));
+  withdraw(
+    user: AuthUser,
+    category: PressCategory,
+    recordId: string,
+  ): Promise<PressRoundView | null> {
+    return this.txRunner.run(async (tx) => this.withdrawInTx(tx, user, category, recordId));
   }
 
-  /** Последний раунд (открытый или завершённый) без проверки видимости задачи:
-   *  ответ нажавшему после кворума, когда задача ему уже не видна (#434). */
-  latestView(viewerId: string, taskId: string): Promise<PressRoundView | null> {
-    return this.txRunner.run((tx) => this.rounds.viewLatestForTask(taskId, viewerId, false, tx));
-  }
-
-  private canManage(task: PressTask, user: AuthUser): boolean {
-    return taskAccess(actorRoles(task, user.id), user.permissions).canEdit;
+  /** Последний раунд (открытый или завершённый) без проверки видимости записи:
+   *  ответ нажавшему после кворума, когда запись ему уже не видна (#434). */
+  latestView(
+    viewerId: string,
+    category: PressCategory,
+    recordId: string,
+  ): Promise<PressRoundView | null> {
+    return this.txRunner.run((tx) =>
+      this.rounds.viewLatestForRecord(category, recordId, viewerId, false, tx),
+    );
   }
 
   private async submitInTx(
     tx: TransactionClient,
     user: AuthUser,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     input: TransitionFormInput,
   ): Promise<PressRoundView | null> {
-    // Единый порядок блокировок (#434, В6): проект → задача. Иначе правка
-    // задачи (проект → задача) и сдача отметки (задача) дают deadlock 40P01.
-    const preliminary = await this.tasks.findWithParticipants(taskId, tx);
-    if (preliminary.projectId) await this.projects.lockProject(tx, preliminary.projectId);
-    await this.tasks.lock(tx, taskId);
-    const task = await this.tasks.findWithParticipants(taskId, tx);
-    const canManage = this.canManage(task, user);
-    const round = await this.repo.findOpenRound(tx, 'task', taskId);
-    if (!round || round.stageId !== task.stageId) {
+    const host = this.hosts.get(category);
+    // Единый порядок блокировок категории (#434, В6): у задачи проект →
+    // задача. Иначе правка записи и сдача отметки дают deadlock 40P01.
+    const record = await host.lockForPress(tx, recordId);
+    const canManage = await host.canManage(tx, record, user);
+    const round = await this.repo.findOpenRound(tx, category, recordId);
+    if (!round || round.stageId !== record.stageId) {
       throw DomainException.notFound('Press round not found');
     }
     const entry = round.entries.find((item) => item.userId === user.id);
     if (!entry) throw DomainException.forbidden('Press is not allowed');
     if (entry.state === 'pressed') {
       // Идемпотентность повторного клика с новым ключом запроса.
-      return this.rounds.viewForTask(taskId, round.stageId, user.id, canManage, tx);
+      return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, canManage, tx);
     }
     const config = pressConfigSchema.parse(round.config);
     if (entry.state !== 'waiting' && entry.state !== 'returned') {
@@ -127,36 +125,24 @@ export class PressService {
       );
     }
 
-    const timeEntry =
-      input.time && form.sections.some((section) => section.kind === 'time')
-        ? await this.time.addManualInTx(
-            tx,
-            user.id,
-            { id: task.id, projectId: task.projectId },
-            input.time,
-          )
-        : null;
+    // Личные эффекты сдачи — забота категории: задача пишет время участника и
+    // проверяет закреплённые сообщения итога; письмо их не имеет.
+    const effects = host.submitEffects
+      ? await host.submitEffects(tx, record, user, input, form)
+      : { timeEntryId: null, fileCount: null };
     const result = pressEntryResultOf(input);
-    if (result.messageIds.length > 0) {
-      // Чужие/удалённые/чужая беседа — одинаковый 404 (без оракула), как в
-      // каноническом окне перехода: id из тела не доверяем (#434, security).
-      const snaps = await this.messages.taskMessages(taskId, result.messageIds, user.id, tx);
-      if (snaps.length !== result.messageIds.length) {
-        throw DomainException.notFound('Message not found');
-      }
-      result.fileCount = snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
-    }
+    if (effects.fileCount !== null) result.fileCount = effects.fileCount;
     await this.repo.updateEntry(tx, entry.id, {
       state: 'pressed',
       pressedAt: new Date(),
       input,
       result,
-      timeEntryId: timeEntry?.id ?? null,
+      timeEntryId: effects.timeEntryId,
       returnReason: null,
     });
     await this.records.write(tx, {
-      entityKind: 'task',
-      entityId: taskId,
+      entityKind: category,
+      entityId: recordId,
       transitionId: round.transitionId,
       stageId: round.stageId,
       actorId: user.id,
@@ -164,18 +150,18 @@ export class PressService {
       participantId: user.id,
       comment: result.text || input.comment || null,
       fields: this.recordFields(input),
-      timeEntryId: timeEntry?.id ?? null,
+      timeEntryId: effects.timeEntryId,
     });
     const pressed = round.entries.filter(
       (item) => item.state === 'pressed' || item.userId === user.id,
     ).length;
     const total = round.entries.filter((item) => item.state !== 'excluded').length;
-    const broadcast = this.pressEvents.isBroadcast(config);
-    await this.pressEvents.updated(tx, task, user.id, round, config);
+    const broadcast = isBroadcastPress(config);
+    await host.events.updated(tx, record, user.id, round, config);
     if (!broadcast) {
-      await this.pressEvents.submitted(
+      await host.events.submitted(
         tx,
-        task,
+        record,
         user.id,
         round.transitionName,
         result,
@@ -191,7 +177,7 @@ export class PressService {
           ? 1
           : Math.min(config.quorum.count, total);
     if (pressed < required) {
-      return this.rounds.viewForTask(taskId, round.stageId, user.id, canManage, tx);
+      return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, canManage, tx);
     }
 
     // Кворум: раунд закрывается сразу. Если проверки кнопки не пройдут,
@@ -208,8 +194,8 @@ export class PressService {
     try {
       await this.engine.execute(
         tx,
-        taskId,
-        'task',
+        recordId,
+        category,
         user,
         { transitionId: round.transitionId },
         { pressCompletion: true, ...(Object.keys(closing).length > 0 ? { form: closing } : {}) },
@@ -218,7 +204,13 @@ export class PressService {
     } catch (error) {
       await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT press_completion');
       if (!(error instanceof DomainException)) throw error;
-      await this.pressEvents.completionBlocked(tx, task, user.id, round, this.gateReasonsOf(error));
+      await host.events.completionBlocked(
+        tx,
+        record,
+        user.id,
+        round,
+        this.gateReasonsOf(error, host),
+      );
     }
     return null;
   }
@@ -234,11 +226,11 @@ export class PressService {
   }
 
   /** Причины отказа кнопки — человеческим текстом для уведомления. */
-  private gateReasonsOf(error: unknown): string[] {
+  private gateReasonsOf(error: unknown, host: WorkflowPressHost): string[] {
     if (!(error instanceof DomainException)) return [];
     const details = error.details?.reasons;
     if (!Array.isArray(details)) return [error.message];
-    const labels = ui.tasks.gate as Record<string, string>;
+    const labels = host.reasons.gateLabels;
     return details.map((reason) => {
       const kind =
         reason && typeof reason === 'object' && 'kind' in reason
@@ -251,23 +243,22 @@ export class PressService {
   private async withdrawInTx(
     tx: TransactionClient,
     user: AuthUser,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
   ): Promise<PressRoundView | null> {
-    const preliminary = await this.tasks.findWithParticipants(taskId, tx);
-    if (preliminary.projectId) await this.projects.lockProject(tx, preliminary.projectId);
-    await this.tasks.lock(tx, taskId);
-    const task = await this.tasks.findWithParticipants(taskId, tx);
-    const canManage = this.canManage(task, user);
-    const round = await this.repo.findOpenRound(tx, 'task', taskId);
-    if (!round || round.stageId !== task.stageId) {
+    const host = this.hosts.get(category);
+    const record = await host.lockForPress(tx, recordId);
+    const canManage = await host.canManage(tx, record, user);
+    const round = await this.repo.findOpenRound(tx, category, recordId);
+    if (!round || round.stageId !== record.stageId) {
       throw DomainException.notFound('Press round not found');
     }
     const entry = round.entries.find((item) => item.userId === user.id);
     if (!entry) throw DomainException.forbidden('Press is not allowed');
     if (entry.state !== 'pressed') {
-      return this.rounds.viewForTask(taskId, round.stageId, user.id, canManage, tx);
+      return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, canManage, tx);
     }
-    if (entry.timeEntryId) await this.time.removeInTx(tx, user.id, entry.timeEntryId);
+    await host.withdrawEffects?.(tx, record, user, { timeEntryId: entry.timeEntryId });
     await this.repo.updateEntry(tx, entry.id, {
       state: 'waiting',
       pressedAt: null,
@@ -276,8 +267,8 @@ export class PressService {
       timeEntryId: null,
     });
     await this.records.write(tx, {
-      entityKind: 'task',
-      entityId: taskId,
+      entityKind: category,
+      entityId: recordId,
       transitionId: round.transitionId,
       stageId: round.stageId,
       actorId: user.id,
@@ -285,7 +276,7 @@ export class PressService {
       participantId: user.id,
     });
     const config = pressConfigSchema.parse(round.config);
-    await this.pressEvents.updated(tx, task, user.id, round, config);
-    return this.rounds.viewForTask(taskId, round.stageId, user.id, canManage, tx);
+    await host.events.updated(tx, record, user.id, round, config);
+    return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, canManage, tx);
   }
 }

@@ -30,7 +30,7 @@ import { Placements } from '../personal/placements.js';
 import { PlacementsRepository } from '../personal/placements.repository.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 import { TaskFormulaService } from './task-formula.service.js';
 import { TasksQueryService } from './tasks-query.service.js';
@@ -76,7 +76,7 @@ export class TaskEditService {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
   ) {}
 
@@ -181,17 +181,17 @@ export class TaskEditService {
         );
       }
       if (changingAssignee) {
-        await this.press.assertCanRemove(tx, id, [fresh.assigneeId]);
+        await this.press.assertCanRemove(tx, 'task', id, [fresh.assigneeId]);
       }
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
       }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
-        await this.press.syncAdded(tx, id, body.assigneeId);
+        await this.press.syncAdded(tx, 'task', id, body.assigneeId);
       }
       // Смена стадии не должна обходить сбор (#434): раунд по настройке
       // текущей стадии стартует здесь, в мутации, а не при чтении карточки.
-      if (body.stageId || body.personalStageId) await this.press.ensureForStage(tx, id);
+      if (body.stageId || body.personalStageId) await this.press.ensureForStage(tx, 'task', id);
       if (body.stageId)
         await this.moveGlobal(tx, user, fresh, body.stageId, body.index, access.canEdit);
       if (body.personalStageId)

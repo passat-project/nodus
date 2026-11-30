@@ -1,47 +1,55 @@
 import { Injectable } from '@nestjs/common';
-import { pressEntryResultOf, TASK_EVENTS, type PressConfig } from '@nodus/contracts';
+import { TASK_EVENTS, type PressConfig, type PressEntryResult } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import type {
+  PressHostEvents,
+  PressRecord,
+  PressRoundRef,
+} from '../../../core/ports/workflow-press-host.port.js';
 import { audienceIds } from '../access/task-access.js';
-import type { TasksRepository } from '../tasks/tasks.repository.js';
-
-type PressTask = Awaited<ReturnType<TasksRepository['findWithParticipants']>>;
-type RoundEntries = { entries: readonly { userId: string }[] };
+import { TasksRepository } from '../tasks/tasks.repository.js';
 
 /**
- * События сбора отметок (#434): прогресс карточки, блоки чата и адресные
- * уведомления. Вынесено из PressService (I5): сервис держит транзакцию и
- * правила кворума, а адресация/анти-спам живут здесь.
+ * События сбора отметок категории `task` (#434, #463): прогресс карточки,
+ * блоки чата и адресные уведомления. Вынесено из хоста (I5): хост держит
+ * блокировки, права и источники, а адресация/анти-спам живут здесь.
  *
  * «Все сотрудники» — broadcast-раунд: блоки чата не пишутся и персональные
  * уведомления о старте не рассылаются (запрос виден в «Моих задачах»);
  * возврат остаётся адресным — уведомление получает только возвращённый.
  */
 @Injectable()
-export class PressEvents {
-  constructor(private readonly events: EventBus) {}
-
-  isBroadcast(config: Pick<PressConfig, 'sources'>): boolean {
-    return config.sources.some((source) => source.kind === 'all_employees');
-  }
+export class TaskPressEvents implements PressHostEvents {
+  constructor(
+    private readonly tasks: TasksRepository,
+    private readonly eventBus: EventBus,
+  ) {}
 
   /** Прогресс в карточке перечитать (payload task.updated): обычные роли
    *  задачи + участники адресного раунда (могут быть вне ролей). */
   async updated(
     tx: TransactionClient,
-    task: PressTask,
+    record: PressRecord,
     actorId: string,
-    round: RoundEntries,
+    round: PressRoundRef,
     config: Pick<PressConfig, 'sources'>,
   ): Promise<void> {
-    await this.events.emit(
+    const task = await this.tasks.findWithParticipants(record.id, tx);
+    const broadcast = config.sources.some((source) => source.kind === 'all_employees');
+    await this.eventBus.emit(
       tx,
       TASK_EVENTS.UPDATED,
       {
         taskId: task.id,
         number: task.number,
-        audience: this.audience(task, round, this.isBroadcast(config)),
+        audience: [
+          ...new Set([
+            ...audienceIds(task),
+            ...(broadcast ? [] : round.entries.map((entry) => entry.userId)),
+          ]),
+        ],
         fields: ['press'],
       },
       { actorId, aggregateType: 'task', aggregateId: task.id },
@@ -51,14 +59,15 @@ export class PressEvents {
   /** Сдача отметки в чат малых раундов: «Иванов сдал результат». */
   async submitted(
     tx: TransactionClient,
-    task: PressTask,
+    record: PressRecord,
     actorId: string,
     transitionName: string,
-    result: ReturnType<typeof pressEntryResultOf>,
+    result: PressEntryResult,
     pressed: number,
     total: number,
   ): Promise<void> {
-    await this.events.emit(
+    const task = await this.tasks.findWithParticipants(record.id, tx);
+    await this.eventBus.emit(
       tx,
       TASK_EVENTS.PRESS_SUBMITTED,
       {
@@ -84,14 +93,15 @@ export class PressEvents {
    *  действие адресное), блок чата слушатель пишет только для малых раундов. */
   async returned(
     tx: TransactionClient,
-    task: PressTask,
+    record: PressRecord,
     actorId: string,
-    round: RoundEntries & { transitionName: string },
+    round: PressRoundRef & { transitionName: string },
     userIds: string[],
     reason: string,
     broadcast: boolean,
   ): Promise<void> {
-    await this.events.emit(
+    const task = await this.tasks.findWithParticipants(record.id, tx);
+    await this.eventBus.emit(
       tx,
       TASK_EVENTS.PRESS_RETURNED,
       {
@@ -118,12 +128,13 @@ export class PressEvents {
    *  Повторного сбора нет: раунд уже закрыт. */
   async completionBlocked(
     tx: TransactionClient,
-    task: PressTask,
+    record: PressRecord,
     actorId: string | null,
     round: { transitionName: string },
     reasons: string[],
   ): Promise<void> {
-    await this.events.emit(
+    const task = await this.tasks.findWithParticipants(record.id, tx);
+    await this.eventBus.emit(
       tx,
       TASK_EVENTS.PRESS_BLOCKED,
       {
@@ -138,12 +149,32 @@ export class PressEvents {
     );
   }
 
-  private audience(task: PressTask, round: RoundEntries, broadcast: boolean): string[] {
-    return [
-      ...new Set([
-        ...audienceIds(task),
-        ...(broadcast ? [] : round.entries.map((entry) => entry.userId)),
-      ]),
-    ];
+  /** Старт адресного раунда: участникам «Нужно сдать результат». Для источника
+   *  «Все сотрудники» событие не эмитится (анти-спам #434) — решает движок. */
+  async started(
+    tx: TransactionClient,
+    record: PressRecord,
+    payload: {
+      transitionName: string;
+      participantIds: string[];
+      broadcast: boolean;
+      actorId: string | null;
+    },
+  ): Promise<void> {
+    const task = await this.tasks.findWithParticipants(record.id, tx);
+    await this.eventBus.emit(
+      tx,
+      TASK_EVENTS.PRESS_REQUESTED,
+      {
+        taskId: task.id,
+        number: task.number,
+        title: task.title,
+        audience: [...new Set([...audienceIds(task), ...payload.participantIds])],
+        transitionName: payload.transitionName,
+        broadcast: payload.broadcast,
+        participantIds: payload.participantIds,
+      },
+      { actorId: payload.actorId, aggregateType: 'task', aggregateId: task.id },
+    );
   }
 }

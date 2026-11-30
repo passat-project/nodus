@@ -55,7 +55,7 @@ import { TaskCreatePolicy } from './task-create.policy.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { DuplicateTaskSourceError, TasksRepository } from './tasks.repository.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 
 /**
@@ -86,7 +86,7 @@ export class TasksService {
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
     private readonly policy: TaskCreatePolicy,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
   ) {}
 
@@ -261,7 +261,7 @@ export class TasksService {
       await this.placementsRepo.removeAllForTask(tx, id);
       // Удалённая задача не держит открытый раунд сбора (#434): иначе он
       // навсегда блокировал бы публикацию своей кнопки.
-      await this.press.cancelForTask(tx, id);
+      await this.press.cancelForRecord(tx, 'task', id);
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.DELETED,

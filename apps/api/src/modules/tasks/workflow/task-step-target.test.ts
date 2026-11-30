@@ -140,7 +140,7 @@ describe('TaskStepTarget: участники шага (#634)', () => {
       ['assigneeId'],
       {},
     );
-    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 't1', 'dave');
+    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'dave');
     expect(kit.participantsRepo.assignRole).not.toHaveBeenCalled();
     expect(kit.eventBus.emit).not.toHaveBeenCalled();
   });
@@ -159,8 +159,8 @@ describe('TaskStepTarget: участники шага (#634)', () => {
     expect(kit.participantsRepo.assignRole).toHaveBeenCalledTimes(2);
     expect(kit.participantsRepo.assignRole).toHaveBeenCalledWith(TX, 't1', 'erin', 'coexecutor');
     expect(kit.participantsRepo.assignRole).toHaveBeenCalledWith(TX, 't1', 'frank', 'observer');
-    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 't1', 'erin');
-    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 't1', 'frank');
+    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'erin');
+    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'frank');
     expect(kit.placements.sync).toHaveBeenCalledTimes(1);
     expect(kit.tasks.touch).toHaveBeenCalledWith(TX, 't1');
     expect(kit.eventBus.emit).toHaveBeenCalledWith(
@@ -223,7 +223,7 @@ describe('TaskStepTarget: участники шага (#634)', () => {
       ACTOR,
     );
 
-    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 't1', ['bob']);
+    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 'task', 't1', ['bob']);
   });
 
   it('смена роли участника при открытом раунде — тоже снятие (#434)', async () => {
@@ -236,7 +236,7 @@ describe('TaskStepTarget: участники шага (#634)', () => {
       ACTOR,
     );
 
-    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 't1', ['carol']);
+    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 'task', 't1', ['carol']);
   });
 
   it('замок состава: шаг не обходит закреплённых соисполнителей (#496)', async () => {

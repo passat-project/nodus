@@ -38,6 +38,14 @@ import { WorkflowRulesReaderProvider } from './ports/workflow-rules-reader.provi
 import { WORKFLOW_RULES_READER } from './ports/workflow-rules-reader.port.js';
 import { WorkflowPressReaderProvider } from './ports/workflow-press-reader.provider.js';
 import { WORKFLOW_PRESS_READER } from './ports/workflow-press-reader.port.js';
+import { WorkflowPressHostRegistry } from './press/press-host.registry.js';
+import { PressAdminService } from './press/press-admin.service.js';
+import { PressRepository } from './press/press.repository.js';
+import { PressRoundsService } from './press/press-rounds.service.js';
+import { PressService } from './press/press.service.js';
+import { PressSourcesService } from './press/press-sources.service.js';
+import { WORKFLOW_PRESS } from './press/workflow-press.port.js';
+import { WorkflowPressProvider } from './press/workflow-press.provider.js';
 import { WorkflowRecordWriterProvider } from './ports/workflow-record-writer.provider.js';
 import { WORKFLOW_RECORD_WRITER } from './ports/workflow-record-writer.port.js';
 import { ProcessTypesRepository } from './types/process-types.repository.js';
@@ -114,6 +122,17 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     { provide: WORKFLOW_RULES_READER, useExisting: WorkflowRulesReaderProvider },
     WorkflowPressReaderProvider,
     { provide: WORKFLOW_PRESS_READER, useExisting: WorkflowPressReaderProvider },
+    // Сбор отметок (#434, #463): цикл раунда живёт в движке, категории
+    // записей — хосты WorkflowPressHost (задачи; письмо подключит #464).
+    // Реестр хостов — DiscoveryService по `static pressCategory`.
+    WorkflowPressHostRegistry,
+    PressRepository,
+    PressSourcesService,
+    PressRoundsService,
+    PressService,
+    PressAdminService,
+    WorkflowPressProvider,
+    { provide: WORKFLOW_PRESS, useExisting: WorkflowPressProvider },
     WorkflowRecordWriterProvider,
     { provide: WORKFLOW_RECORD_WRITER, useExisting: WorkflowRecordWriterProvider },
   ],
@@ -124,6 +143,15 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     WORKFLOW_RULES_READER,
     WORKFLOW_PRESS_READER,
     WORKFLOW_RECORD_WRITER,
+    // Сбор отметок (#434, #463): порт цикла для владельцев записей и реестр
+    // хостов категорий (WorkflowsModule — свои обработчики публикации и
+    // деактивации; задачи — WORKFLOW_PRESS_ROUNDS_READER).
+    WORKFLOW_PRESS,
+    WorkflowPressHostRegistry,
+    PressRoundsService,
+    // Обработчики публикации и деактивации (#463) живут в WorkflowsModule:
+    // раунды и записи журнала читает репозиторий движка.
+    PressRepository,
     PROCESS_TYPE_FORM_CLEANER,
     ROLE_MEMBERSHIP_READER,
     NUMBER_SERIES_STORE,

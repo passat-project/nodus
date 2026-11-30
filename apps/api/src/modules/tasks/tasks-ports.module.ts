@@ -17,8 +17,6 @@ import { ChecklistRepository } from './checklist/checklist.repository.js';
 import { Placements } from './personal/placements.js';
 import { PersonalBoardsRepository } from './personal/personal-boards.repository.js';
 import { PlacementsRepository } from './personal/placements.repository.js';
-import { PressRoundsService } from './press/press-rounds.service.js';
-import { PressSourcesService } from './press/press-sources.service.js';
 import { TaskCreatePolicy } from './tasks/task-create.policy.js';
 import { TaskCreationScope } from './tasks/task-creation-scope.service.js';
 import { TaskStepCreator } from './workflow/task-step-creator.js';
@@ -46,7 +44,6 @@ import { TasksExtRepository } from './tasks/tasks-ext.repository.js';
 import { TasksQueryRepository } from './tasks/tasks-query.repository.js';
 import { TasksRepository } from './tasks/tasks.repository.js';
 import { TaskNumberHostProvider } from './ports/number-host.provider.js';
-import { PressRepository } from './press/press.repository.js';
 import { WORKFLOW_PRESS_ROUNDS_READER } from '../workflows/ports/workflow-press-rounds.port.js';
 import { WorkflowPressRoundsProvider } from './ports/workflow-press-rounds.provider.js';
 import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.port.js';
@@ -77,11 +74,8 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     ViewerResolver,
-    // Ветка видимости «Статусы участников» (#434): порт-модуль читает отметки
-    // открытого раунда; доменный PressService остаётся в TasksModule.
-    PressRepository,
-    // Публикация маршрута (#434): открытые раунды сбора блокируют правку
-    // коллективной кнопки; порт читает отметки через репозиторий задач.
+    // Публикация маршрута (#434, #463): открытые раунды сбора блокируют правку
+    // коллективной кнопки; раунды и записи читает хост категории `task`.
     WorkflowPressRoundsProvider,
     { provide: WORKFLOW_PRESS_ROUNDS_READER, useExisting: WorkflowPressRoundsProvider },
     TaskDecidersRepository,
@@ -130,8 +124,6 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     PersonalBoardsRepository,
     PlacementsRepository,
     Placements,
-    PressSourcesService,
-    PressRoundsService,
     RelationsRepository,
     RecordOriginsRepository,
     // Текущий итог задачи (#463): снимок итога поручения для блока сообщения

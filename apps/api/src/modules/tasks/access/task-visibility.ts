@@ -8,7 +8,7 @@ import {
 } from '../../../core/ports/org-structure.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { TaskDeciders } from './task-deciders.service.js';
-import { PressRepository } from '../press/press.repository.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 
 /** Кто смотрит: id + права (из JWT) + подчинённые по оргструктуре +
  *  множества проектов (Р3: видимые — задачи открытых и моих секретных). */
@@ -214,7 +214,7 @@ export class ViewerResolver {
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     private readonly deciders: TaskDeciders,
-    private readonly press: PressRepository,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   async resolve(user: { id: AuthUser['id']; permissions: readonly string[] }): Promise<Viewer> {
@@ -222,7 +222,7 @@ export class ViewerResolver {
       this.org.subordinateIds(user.id),
       this.projects.viewScopeFor(user),
       this.deciders.taskIdsFor(user.id),
-      this.press.waitingTaskIds(user.id),
+      this.press.waitingRecordIds('task', user.id),
     ]);
     return {
       id: user.id,

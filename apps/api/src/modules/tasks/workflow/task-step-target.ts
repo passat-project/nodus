@@ -35,7 +35,7 @@ import {
   type ParticipantRole,
 } from '../participants/participants.repository.js';
 import { Placements } from '../personal/placements.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
@@ -69,7 +69,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
     private readonly participants: ParticipantsService,
     private readonly relations: RelationsRepository,
     private readonly placements: Placements,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly eventBus: EventBus,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
@@ -122,7 +122,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
       }
       // Открытый раунд сбора (#434, security): старый ответственный из
       // снимка не снимается на ходу — как при обычной смене ответственного.
-      await this.press.assertCanRemove(tx, recordId, [task.assigneeId]);
+      await this.press.assertCanRemove(tx, 'task', recordId, [task.assigneeId]);
       await this.writer.apply(
         tx,
         systemActor(by),
@@ -132,7 +132,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
         {},
       );
       // Новый ответственный входит в открытый раунд сбора (#434).
-      await this.press.syncAdded(tx, recordId, change.assigneeId);
+      await this.press.syncAdded(tx, 'task', recordId, change.assigneeId);
       task = await this.tasks.findWithParticipants(recordId, tx);
     }
     const wanted: { userId: string; role: ParticipantRole }[] = [
@@ -152,12 +152,12 @@ export class TaskStepTarget implements WorkflowStepTarget {
       if (current?.role === role) continue;
       // Смена роли при открытом раунде — это снятие: снимок состава не
       // переписывается на ходу (#434, security; как ParticipantsService.add).
-      if (current) await this.press.assertCanRemove(tx, recordId, [userId]);
+      if (current) await this.press.assertCanRemove(tx, 'task', recordId, [userId]);
       // Замок состава (#496, Р4): закреплённые соисполнители/наблюдатели
       // шагом не меняются — системная запись без прав и причины.
       await this.participants.assertParticipantLocked(tx, task, role, systemActor(by));
       await this.participantsRepo.assignRole(tx, recordId, userId, role);
-      await this.press.syncAdded(tx, recordId, userId);
+      await this.press.syncAdded(tx, 'task', recordId, userId);
       added.push({ userId, role });
     }
     if (added.length === 0) return;

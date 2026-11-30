@@ -2,7 +2,6 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   pressConfigSchema,
-  ui,
   type DomainEvent,
   type DomainEventHandler,
 } from '@nodus/contracts';
@@ -12,11 +11,13 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import {
+  WORKFLOW_PRESS_HOSTS,
+  type WorkflowPressHosts,
+} from '../../../core/ports/workflow-press-host.port.js';
+import {
   WORKFLOW_RECORD_WRITER,
   type WorkflowRecordWriter,
-} from '../../workflows/ports/workflow-record-writer.port.js';
-import { TasksRepository } from '../tasks/tasks.repository.js';
-import { PressEvents } from './press-events.service.js';
+} from '../ports/workflow-record-writer.port.js';
 import { PressRepository } from './press.repository.js';
 
 interface UserDeactivatedPayload {
@@ -24,22 +25,22 @@ interface UserDeactivatedPayload {
 }
 
 /**
- * Деактивация сотрудника (#434, В3): из открытых раундов он снимается
- * автоматически с причиной, кворум пересчитывается. Если после снятия кворум
- * собран — переход выполняется движком; сбой проверок оставляет отметки и
- * уведомляет ответственного (как В1).
+ * Деактивация сотрудника (#434, В3; #463): из открытых раундов он снимается
+ * автоматически с причиной категории, кворум пересчитывается. Раунды всех
+ * категорий: хост выбирается по `entity_kind` раунда. Если после снятия
+ * кворум собран — раунд закрывается и ответственный получает уведомление
+ * (как В1); перехода «от имени» ответственного не делаем.
  */
 @Injectable()
-export class TaskPressUserDeactivatedHandler implements DomainEventHandler<UserDeactivatedPayload> {
+export class UserDeactivatedPressHandler implements DomainEventHandler<UserDeactivatedPayload> {
   static readonly eventType = DIRECTORY_EVENTS.USER_DEACTIVATED;
 
-  private readonly logger = new Logger(TaskPressUserDeactivatedHandler.name);
+  private readonly logger = new Logger(UserDeactivatedPressHandler.name);
 
   constructor(
     private readonly txRunner: TransactionRunner,
     private readonly repo: PressRepository,
-    private readonly tasks: TasksRepository,
-    private readonly pressEvents: PressEvents,
+    @Inject(WORKFLOW_PRESS_HOSTS) private readonly hosts: WorkflowPressHosts,
     @Inject(WORKFLOW_RECORD_WRITER) private readonly records: WorkflowRecordWriter,
   ) {}
 
@@ -57,22 +58,23 @@ export class TaskPressUserDeactivatedHandler implements DomainEventHandler<UserD
     if (!round || round.completedAt || round.cancelledAt) return;
     const entry = round.entries.find((item) => item.userId === userId);
     if (!entry || entry.state === 'excluded') return;
-    await this.tasks.lock(tx, round.entityId);
+    const host = this.hosts.get(round.entityKind);
+    const record = await host.lockForPress(tx, round.entityId);
     await this.repo.updateEntry(tx, entry.id, {
       state: 'excluded',
-      returnReason: ui.tasks.press.deactivatedReason,
+      returnReason: host.reasons.deactivated,
       timeEntryId: null,
     });
     entry.state = 'excluded';
     await this.records.write(tx, {
-      entityKind: 'task',
+      entityKind: round.entityKind,
       entityId: round.entityId,
       transitionId: round.transitionId,
       stageId: round.stageId,
       actorId: null,
       recordKind: 'exclude',
       participantId: userId,
-      comment: ui.tasks.press.deactivatedReason,
+      comment: host.reasons.deactivated,
     });
     const config = pressConfigSchema.parse(round.config);
     const total = round.entries.filter((item) => item.state !== 'excluded').length;
@@ -84,17 +86,14 @@ export class TaskPressUserDeactivatedHandler implements DomainEventHandler<UserD
           ? 1
           : Math.min(config.quorum.count, total);
     this.logger.log(
-      `Сбор ${round.entityId}: снят деактивированный ${userId}; ${pressed}/${required}`,
+      `Сбор ${round.entityKind} ${round.entityId}: снят деактивированный ${userId}; ${pressed}/${required}`,
     );
     if (pressed < required) return;
 
-    const task = await this.tasks.findWithParticipants(round.entityId, tx);
     // Кворум собран снятием: перехода «от имени» ответственного не делаем
     // (это подмена личности в журнале/событиях). Раунд закрывается, кнопка
     // становится обычной — ответственный нажимает сам.
     await this.repo.completeRound(tx, round.id, new Date());
-    await this.pressEvents.completionBlocked(tx, task, null, round, [
-      ui.tasks.press.quorumAfterRemovalReason,
-    ]);
+    await host.events.completionBlocked(tx, record, null, round, [host.reasons.quorumAfterRemoval]);
   }
 }

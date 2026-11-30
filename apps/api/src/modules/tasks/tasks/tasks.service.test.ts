@@ -159,7 +159,7 @@ describe('TasksService', () => {
     expect(repo.liveAncestorId).toHaveBeenCalledWith(TX, 't1');
     expect(repo.reparentChildren).toHaveBeenCalledWith(TX, 't1', 'grand');
     expect(placementsRepo.removeAllForTask).toHaveBeenCalledWith(TX, 't1');
-    expect(press.cancelForTask).toHaveBeenCalledWith(TX, 't1');
+    expect(press.cancelForRecord).toHaveBeenCalledWith(TX, 'task', 't1');
     expect(repo.lockTree.mock.invocationCallOrder[0]).toBeLessThan(
       repo.liveAncestorId.mock.invocationCallOrder[0]!,
     );

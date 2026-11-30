@@ -4,15 +4,14 @@ import { ErrorCode } from '@nodus/contracts';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { PressService } from './press.service.js';
 
-const TASK = {
+const RECORD = {
   id: 't1',
-  number: 17,
-  title: 'Проверить раздел',
-  projectId: null,
   stageId: 's1',
+  workflowId: 'wf1',
+  typeId: 'type1',
+  projectId: null,
   creatorId: 'creator',
-  assigneeId: 'assignee',
-  participants: [],
+  systemState: 'active',
 };
 
 const entry = (state: string, timeEntryId: string | null = null) => ({
@@ -61,28 +60,30 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
     completeRound: vi.fn(async () => ({ ...round, completedAt: new Date() })),
   };
   const view = { id: 'r1', pressed: 1, total: 1 } as never;
-  const rounds = { viewForTask: vi.fn(async () => view) };
-  const tasks = {
-    lock: vi.fn(async () => void 0),
-    findWithParticipants: vi.fn(async () => TASK),
-  };
-  const time = {
-    addManualInTx: vi.fn(async () => ({ id: 'time1' })),
-    removeInTx: vi.fn(async () => void 0),
-  };
-  const pressEvents = {
-    isBroadcast: (config: { sources?: { kind: string }[] }) =>
-      config.sources?.some((source) => source.kind === 'all_employees') ?? false,
-    updated: vi.fn(async () => void 0),
-    submitted: vi.fn(async () => void 0),
-    returned: vi.fn(async () => void 0),
-    completionBlocked: vi.fn(async () => void 0),
-  };
-  const messages = {
-    taskMessages: vi.fn(async (_taskId: string, ids: string[]) =>
-      ids.map((id) => ({ messageId: id, attachmentCount: 0 })),
+  const rounds = { viewForRecord: vi.fn(async () => view) };
+  const host = {
+    lockForPress: vi.fn(async () => RECORD),
+    canManage: vi.fn(async () => false),
+    submitEffects: vi.fn(
+      async (
+        _tx: unknown,
+        _record: unknown,
+        _user: unknown,
+        input: { time?: unknown },
+      ): Promise<{ timeEntryId: string | null; fileCount: number | null }> => ({
+        timeEntryId: input.time ? 'time1' : null,
+        fileCount: null,
+      }),
     ),
+    withdrawEffects: vi.fn(async () => void 0),
+    events: {
+      updated: vi.fn(async () => void 0),
+      submitted: vi.fn(async () => void 0),
+      completionBlocked: vi.fn(async () => void 0),
+    },
+    reasons: { gateLabels: { time_logged: 'Не внесено затраченное время' } },
   };
+  const hosts = { get: vi.fn(() => host), has: vi.fn(() => true) };
   const records = { write: vi.fn(async () => void 0) };
   const engine = { execute: vi.fn(async () => ({ stage: {}, recordId: 'rec' })) };
   const reader = { checkPressInput: vi.fn(() => ({ missing: [], unexpected: [] })) };
@@ -92,41 +93,25 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
     } as never,
     repo as never,
     rounds as never,
-    tasks as never,
-    { lockProject: vi.fn() } as never,
-    time as never,
-    messages as never,
+    hosts as never,
     records as never,
-    pressEvents as never,
     engine as never,
     reader as never,
   );
-  return {
-    service,
-    repo,
-    rounds,
-    tasks,
-    time,
-    messages,
-    records,
-    pressEvents,
-    engine,
-    reader,
-    round,
-  };
+  return { service, repo, rounds, host, records, engine, reader, round };
 }
 
 describe('PressService (#434)', () => {
   it('сдача отметки без кворума пишет время и возвращает прогресс', async () => {
-    const { service, time, repo, engine, round } = setup();
+    const { service, host, repo, engine, round } = setup();
     repo.findOpenRound.mockResolvedValue({
       ...round,
       entries: [entry('waiting'), { ...entry('waiting'), id: 'e2', userId: 'u2', order: 1 }],
     });
-    const result = await service.submit({ id: 'u1', permissions: [] } as never, 't1', {
+    const result = await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {
       time: { minutes: 30, date: '2026-11-09' },
     });
-    expect(time.addManualInTx).toHaveBeenCalledTimes(1);
+    expect(host.submitEffects).toHaveBeenCalledTimes(1);
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
       'e1',
@@ -141,7 +126,7 @@ describe('PressService (#434)', () => {
       quorum: { kind: 'all' },
       order: 'parallel',
     });
-    const result = await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
+    const result = await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
     expect(repo.completeRound).toHaveBeenCalledTimes(1);
     expect(engine.execute).toHaveBeenCalledWith(
       expect.anything(),
@@ -159,7 +144,7 @@ describe('PressService (#434)', () => {
       quorum: { kind: 'any' },
       order: 'parallel',
     });
-    await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
+    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
     expect(engine.execute).toHaveBeenCalledTimes(1);
   });
 
@@ -172,12 +157,12 @@ describe('PressService (#434)', () => {
       ...round,
       entries: [entry('waiting'), { ...entry('waiting'), id: 'e2', userId: 'u2', order: 1 }],
     });
-    await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
+    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
     expect(engine.execute).not.toHaveBeenCalled();
   });
 
   it('кворум, но проверки не прошли: отметка и раунд сохранены, ответственный уведомлён (В1)', async () => {
-    const { service, engine, repo, pressEvents } = setup(undefined, {
+    const { service, engine, repo, host } = setup(undefined, {
       quorum: { kind: 'all' },
       order: 'parallel',
     });
@@ -186,7 +171,7 @@ describe('PressService (#434)', () => {
         reasons: [{ kind: 'time_logged' }],
       }),
     );
-    const result = await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
+    const result = await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
     expect(result).toBeNull();
     // Отметка и закрытие раунда не откатились: повторного сбора не будет.
     expect(repo.updateEntry).toHaveBeenCalledWith(
@@ -195,7 +180,7 @@ describe('PressService (#434)', () => {
       expect.objectContaining({ state: 'pressed' }),
     );
     expect(repo.completeRound).toHaveBeenCalledTimes(1);
-    expect(pressEvents.completionBlocked).toHaveBeenCalledWith(
+    expect(host.events.completionBlocked).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       'u1',
@@ -205,13 +190,20 @@ describe('PressService (#434)', () => {
   });
 
   it('отзыв нажатой отметки удаляет запись времени', async () => {
-    const { service, time, repo } = setup('pressed');
+    const { service, host, repo } = setup('pressed');
     repo.findOpenRound.mockResolvedValue({
       ...(await repo.findOpenRound()),
       entries: [entry('pressed', 'time1')],
     });
-    await service.withdraw({ id: 'u1', permissions: [] } as never, 't1');
-    expect(time.removeInTx).toHaveBeenCalledWith(expect.anything(), 'u1', 'time1');
+    await service.withdraw({ id: 'u1', permissions: [] } as never, 'task', 't1');
+    expect(host.withdrawEffects).toHaveBeenCalledWith(
+      expect.anything(),
+      RECORD,
+      expect.anything(),
+      {
+        timeEntryId: 'time1',
+      },
+    );
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
       'e1',
@@ -226,17 +218,14 @@ describe('PressService (#434)', () => {
       entries: [entry('waiting')],
     });
     await expect(
-      service.submit({ id: 'other', permissions: [] } as never, 't1', {}),
+      service.submit({ id: 'other', permissions: [] } as never, 'task', 't1', {}),
     ).rejects.toThrow();
   });
 
-  it('сдача: вложения сообщений проверяются и считаются по факту (#434)', async () => {
-    const { service, repo, messages, records } = setup();
-    messages.taskMessages.mockResolvedValueOnce([
-      { messageId: 'm1', attachmentCount: 2 },
-      { messageId: 'm2', attachmentCount: 1 },
-    ]);
-    await service.submit({ id: 'u1', permissions: [] } as never, 't1', {
+  it('сдача: вложения сообщений считает хост, журнал пишет отметку (#434)', async () => {
+    const { service, repo, records, host } = setup();
+    host.submitEffects.mockResolvedValueOnce({ timeEntryId: null, fileCount: 3 });
+    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {
       result: { text: 'Итог', messageIds: ['m1', 'm2'] },
     });
     expect(repo.updateEntry).toHaveBeenCalledWith(
@@ -248,25 +237,14 @@ describe('PressService (#434)', () => {
     );
     expect(records.write).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ recordKind: 'press', participantId: 'u1' }),
+      expect.objectContaining({ recordKind: 'press', participantId: 'u1', entityKind: 'task' }),
     );
   });
 
-  it('сдача: чужое/удалённое сообщение — 404 без записи отметки', async () => {
-    const { service, repo, messages } = setup();
-    messages.taskMessages.mockResolvedValueOnce([]);
-    await expect(
-      service.submit({ id: 'u1', permissions: [] } as never, 't1', {
-        result: { text: 'Итог', messageIds: ['alien'] },
-      }),
-    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    expect(repo.updateEntry).not.toHaveBeenCalled();
-  });
-
   it('сдача отметки пишет событие блока чата для адресного раунда', async () => {
-    const { service, pressEvents } = setup();
-    await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
-    expect(pressEvents.submitted).toHaveBeenCalledWith(
+    const { service, host } = setup();
+    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    expect(host.events.submitted).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       'u1',
@@ -278,7 +256,7 @@ describe('PressService (#434)', () => {
   });
 
   it('«Все сотрудники» — без событий блоков чата (анти-спам)', async () => {
-    const { service, pressEvents, repo, round } = setup(undefined, {
+    const { service, host, repo, round } = setup(undefined, {
       quorum: { kind: 'all' },
       order: 'parallel',
     });
@@ -286,7 +264,7 @@ describe('PressService (#434)', () => {
       ...round,
       config: { ...round.config, sources: [{ kind: 'all_employees' }] },
     });
-    await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
-    expect(pressEvents.submitted).not.toHaveBeenCalled();
+    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    expect(host.events.submitted).not.toHaveBeenCalled();
   });
 });

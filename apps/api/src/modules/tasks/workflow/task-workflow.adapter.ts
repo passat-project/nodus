@@ -42,7 +42,7 @@ import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { StageMover } from './stage-mover.js';
 import { TaskFormApplier } from './task-form.applier.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 
 /** Пачка переноса/пересчёта задач публикации (своя транзакция на задачу). */
 const BATCH = 100;
@@ -74,7 +74,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     private readonly events: EventBus,
     private readonly query: TasksQueryRepository,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   lock(tx: TransactionClient, taskId: string): Promise<void> {
@@ -119,8 +119,13 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       },
       actor.id,
     );
-    const pressTransitionIds = await this.press.submittableTransitionIds(tx, taskId, actor.id);
-    const pressRoundExists = await this.press.hasOpenRound(tx, taskId);
+    const pressTransitionIds = await this.press.submittableTransitionIds(
+      tx,
+      'task',
+      taskId,
+      actor.id,
+    );
+    const pressRoundExists = await this.press.hasOpenRound(tx, 'task', taskId);
     // Роли актора в проекте записи (#635): политика обхода проверок «руководство
     // проекта» и «роль в проекте». Личная задача — ролей нет.
     const projectRoles = task.projectId
@@ -218,7 +223,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     // Вход в стадию с коллективной кнопкой (#434): раунд и снимок состава
     // стартуют той же транзакцией, что и смена стадии; выход из такой стадии
     // закрывает открытый раунд.
-    await this.press.ensureForStage(tx, taskId, {
+    await this.press.ensureForStage(tx, 'task', taskId, {
       notify: true,
       actorId,
       ...(meta.pressReturnUserIds ? { returnUserIds: meta.pressReturnUserIds } : {}),
@@ -274,7 +279,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
             transitionId: null,
             cause: 'workflow_migration',
           });
-          await this.press.ensureForStage(tx, id);
+          await this.press.ensureForStage(tx, 'task', id);
         });
         moved += 1;
       }

@@ -24,7 +24,7 @@ describe('visibleTasksWhere (#37 + #52 Р3)', () => {
       { subordinateIds: async () => ['sub'] } as never,
       { viewScopeFor: async () => ({ visibleProjectIds: ['p1'], hiddenProjectIds: [] }) } as never,
       { taskIdsFor: async () => ['d1'] } as never,
-      { waitingTaskIds: async () => ['press1'] } as never,
+      { waitingRecordIds: async () => ['press1'] } as never,
     );
     await expect(resolver.resolve({ id: 'me', permissions: [] })).resolves.toMatchObject({
       subordinateIds: ['sub'],

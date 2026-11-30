@@ -47,6 +47,12 @@ export class TasksRepository {
     return tx.task.findUniqueOrThrow({ where: { id }, include: { participants: true } });
   }
 
+  /** Запись сбора отметок (#463): строка задачи или null, если её нет
+   *  (хост категории читает без исключения — раунд мог остаться от удалённой). */
+  findPressRecord(id: string, tx: TransactionClient) {
+    return tx.task.findUnique({ where: { id }, include: { participants: true } });
+  }
+
   /** Живая задача с составом (для событий по чужому триггеру); удалённая — null. */
   findLiveRoster(id: string, tx: TransactionClient) {
     return tx.task.findFirst({

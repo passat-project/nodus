@@ -1,0 +1,138 @@
+import { Injectable } from '@nestjs/common';
+import type {
+  AuthUser,
+  PressExcludeBody,
+  PressReturnBody,
+  PressRoundView,
+  TransitionFormInput,
+} from '@nodus/contracts';
+
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { PressCategory } from '../../../core/ports/workflow-press-host.port.js';
+import { PressAdminService } from './press-admin.service.js';
+import { PressRepository } from './press.repository.js';
+import { PressRoundsService } from './press-rounds.service.js';
+import { PressService } from './press.service.js';
+import type { PressStageState, WorkflowPress } from './workflow-press.port.js';
+
+/**
+ * Реализация порта `WORKFLOW_PRESS` (#463): модули-владельцы записей получают
+ * цикл сбора отметок только через интерфейс порта, доменные сервисы движка
+ * наружу не экспортируются (ADR-0012). Категория записи приходит от
+ * вызывающего: задачи передают `task`, письма — `letter`.
+ */
+@Injectable()
+export class WorkflowPressProvider implements WorkflowPress {
+  constructor(
+    private readonly rounds: PressRoundsService,
+    private readonly service: PressService,
+    private readonly admin: PressAdminService,
+    private readonly repo: PressRepository,
+  ) {}
+
+  ensureForStage(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    options?: {
+      notify?: boolean;
+      actorId?: string | null;
+      returnUserIds?: readonly string[];
+    },
+  ): Promise<PressStageState> {
+    return this.rounds.ensureForStage(tx, category, recordId, options);
+  }
+
+  cancelForRecord(tx: TransactionClient, category: PressCategory, recordId: string): Promise<void> {
+    return this.rounds.cancelForRecord(tx, category, recordId);
+  }
+
+  assertCanRemove(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    userIds: readonly string[],
+  ): Promise<void> {
+    return this.rounds.assertCanRemove(tx, category, recordId, userIds);
+  }
+
+  syncAdded(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    userId: string,
+  ): Promise<void> {
+    return this.rounds.syncAdded(tx, category, recordId, userId);
+  }
+
+  hasOpenRound(tx: TransactionClient, category: PressCategory, recordId: string): Promise<boolean> {
+    return this.rounds.hasOpenRound(tx, category, recordId);
+  }
+
+  submittableTransitionIds(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    actorId: string,
+  ): Promise<Set<string>> {
+    return this.rounds.submittableTransitionIds(tx, category, recordId, actorId);
+  }
+
+  viewForRecord(
+    category: PressCategory,
+    recordId: string,
+    stageId: string,
+    viewerId: string,
+    canManage?: boolean,
+    tx?: TransactionClient,
+  ): Promise<PressRoundView | null> {
+    return this.rounds.viewForRecord(category, recordId, stageId, viewerId, canManage, tx);
+  }
+
+  latestView(
+    viewerId: string,
+    category: PressCategory,
+    recordId: string,
+  ): Promise<PressRoundView | null> {
+    return this.service.latestView(viewerId, category, recordId);
+  }
+
+  waitingRecordIds(category: PressCategory, userId: string): Promise<string[]> {
+    return this.repo.waitingRecordIds(category, userId);
+  }
+
+  submit(
+    user: AuthUser,
+    category: PressCategory,
+    recordId: string,
+    input: TransitionFormInput,
+  ): Promise<PressRoundView | null> {
+    return this.service.submit(user, category, recordId, input);
+  }
+
+  withdraw(
+    user: AuthUser,
+    category: PressCategory,
+    recordId: string,
+  ): Promise<PressRoundView | null> {
+    return this.service.withdraw(user, category, recordId);
+  }
+
+  returnEntries(
+    user: AuthUser,
+    category: PressCategory,
+    recordId: string,
+    body: PressReturnBody,
+  ): Promise<PressRoundView | null> {
+    return this.admin.returnEntries(user, category, recordId, body);
+  }
+
+  excludeEntries(
+    user: AuthUser,
+    category: PressCategory,
+    recordId: string,
+    body: PressExcludeBody,
+  ): Promise<PressRoundView | null> {
+    return this.admin.excludeEntries(user, category, recordId, body);
+  }
+}

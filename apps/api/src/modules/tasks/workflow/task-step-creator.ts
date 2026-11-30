@@ -35,7 +35,7 @@ import { RelationsRepository } from '../activity/relations.repository.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { Placements } from '../personal/placements.js';
 import { PlacementsRepository } from '../personal/placements.repository.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { participantRows } from '../tasks/task-create.mapper.js';
 import { TaskCreatePolicy } from '../tasks/task-create.policy.js';
 import { TaskCreationScope } from '../tasks/task-creation-scope.service.js';
@@ -64,7 +64,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     private readonly checklist: ChecklistRepository,
     private readonly placements: Placements,
     private readonly placementsRepo: PlacementsRepository,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly relations: RelationsRepository,
     private readonly origins: RecordOriginsRepository,
     private readonly policy: TaskCreatePolicy,

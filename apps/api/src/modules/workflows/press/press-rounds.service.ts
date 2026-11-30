@@ -1,42 +1,36 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { pressConfigSchema, TASK_EVENTS, ui, type PressRoundView } from '@nodus/contracts';
+import { pressConfigSchema, type PressRoundView } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { EventBus } from '../../../core/events/event-bus.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import {
+  WORKFLOW_PRESS_HOSTS,
+  type PressCategory,
+  type WorkflowPressHosts,
+} from '../../../core/ports/workflow-press-host.port.js';
+import {
   WORKFLOW_PRESS_READER,
   type WorkflowPressReader,
-} from '../../workflows/ports/workflow-press-reader.port.js';
-import { audienceIds } from '../access/task-access.js';
-import { TasksRepository } from '../tasks/tasks.repository.js';
-import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+} from '../ports/workflow-press-reader.port.js';
 import { PressRepository } from './press.repository.js';
-import { PressSourcesService } from './press-sources.service.js';
+import { PressSourcesService, isBroadcastPress } from './press-sources.service.js';
 import { pressRoundViewOf } from './press-view.js';
-
-/** Итог проверки стадии для гардов смены стадии (#434/#705): настроена ли
- *  коллективная кнопка, удалось ли поднять раунд и не пусты ли источники. */
-export interface PressStageState {
-  /** Коллективная кнопка текущей стадии; null — такой кнопки нет. */
-  transitionId: string | null;
-  /** Раунд открыт (существующий или только что созданный). */
-  roundStarted: boolean;
-  /** Кнопка настроена, но источники не дали участников — кворум невозможен. */
-  emptySources: boolean;
-}
+import type { PressStageState } from './workflow-press.port.js';
 
 /**
- * Жизненный цикл раунда сбора (#434): старт при входе задачи в стадию с
- * коллективной кнопкой, снимок источников и окна, чтение для карточки.
- * Один открытый раунд на задачу (partial unique); смена стадии/кнопки
+ * Жизненный цикл раунда сбора (#434, #463): старт при входе записи в стадию
+ * с коллективной кнопкой, снимок источников и окна, чтение для карточки.
+ * Один открытый раунд на запись (partial unique); смена стадии/кнопки
  * закрывает прежний раунд. «Приостановлена/Отложена» прогресс НЕ сбрасывает:
  * раунд переживает паузу и продолжается после «Продолжить» (решение владельца
  * 11.11.2026). Завершённый раунд остаётся читаемым (аналитика/CSV).
+ *
+ * Категорию записи движок не знает: блокировку, состав источников, видимость
+ * и события отдаёт хост `WorkflowPressHost` (задачи, письма).
  */
 @Injectable()
 export class PressRoundsService {
@@ -45,23 +39,22 @@ export class PressRoundsService {
   constructor(
     private readonly repo: PressRepository,
     private readonly sources: PressSourcesService,
-    private readonly tasks: TasksRepository,
-    @Inject(PROJECT_READER) private readonly projects: ProjectReader,
-    private readonly events: EventBus,
+    @Inject(WORKFLOW_PRESS_HOSTS) private readonly hosts: WorkflowPressHosts,
     @Inject(WORKFLOW_PRESS_READER) private readonly pressReader: WorkflowPressReader,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
   ) {}
 
-  /** Вызывается в транзакции создания задачи и смены стадии. `notify` — только
+  /** Вызывается в транзакции создания записи и смены стадии. `notify` — только
    *  для путей-мутаций: ленивый старт при чтении карточки уведомлений не шлёт.
-   *  Строка задачи блокируется, стадия берётся из свежего чтения: два
+   *  Строка записи блокируется, стадия берётся из свежего чтения: два
    *  параллельных открытия карточки не создают раунд дважды, а смена стадии
    *  между чтением и стартом не оставляет раунд в старом статусе.
    *  «Все сотрудники» считается broadcast-раундом: событие не эмитится, чтобы
    *  не рассылать уведомления по всему штату (анти-спам #434). */
   async ensureForStage(
     tx: TransactionClient,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     options: {
       notify?: boolean;
       actorId?: string | null;
@@ -70,28 +63,25 @@ export class PressRoundsService {
       returnUserIds?: readonly string[];
     } = {},
   ): Promise<PressStageState> {
-    // Порядок блокировок (#434, В6): проект → задача.
-    const preliminary = await this.tasks.findWithParticipants(taskId, tx);
-    if (preliminary.projectId) await this.projects.lockProject(tx, preliminary.projectId);
-    await this.tasks.lock(tx, taskId);
-    const task = await this.tasks.findWithParticipants(taskId, tx);
-    const stageId = task.stageId;
-    const open = await this.repo.findOpenRound(tx, 'task', taskId);
+    const host = this.hosts.get(category);
+    const record = await host.lockForPress(tx, recordId);
+    const stageId = record.stageId;
+    const open = await this.repo.findOpenRound(tx, category, recordId);
     // Пауза прогресс сохраняет: раунд остаётся открытым, по «Продолжить»
     // карточка вернётся к тем же отметкам (решение владельца 11.11.2026).
-    if (task.systemState === 'paused') {
+    if (record.systemState === 'paused') {
       return { transitionId: null, roundStarted: open !== null, emptySources: false };
     }
     const transitions = (
-      await this.pressReader.pressTransitionsForStage(task.workflowId, stageId, tx)
+      await this.pressReader.pressTransitionsForStage(record.workflowId, stageId, tx)
     ).sort((a, b) => a.sortOrder - b.sortOrder);
     const transition = transitions[0];
     if (!transition) {
-      await this.repo.cancelOpenRound(tx, 'task', taskId, new Date());
+      await this.repo.cancelOpenRound(tx, category, recordId, new Date());
       return { transitionId: null, roundStarted: false, emptySources: false };
     }
     if (transitions.length > 1) {
-      // Один раунд на задачу (контракт карточки); публикация обязана не
+      // Один раунд на запись (контракт карточки); публикация обязана не
       // допускать две коллективные кнопки в стадии — до неё берём первую.
       this.logger.warn(
         `В стадии ${stageId} несколько коллективных кнопок — взят «${transition.name}»`,
@@ -101,11 +91,11 @@ export class PressRoundsService {
       if (open.stageId === stageId && open.transitionId === transition.id) {
         return { transitionId: transition.id, roundStarted: true, emptySources: false };
       }
-      await this.repo.cancelOpenRound(tx, 'task', taskId, new Date());
+      await this.repo.cancelOpenRound(tx, category, recordId, new Date());
     }
-    const sourceEntries = await this.sources.resolve(tx, taskId, transition.press);
+    const sourceEntries = await this.sources.resolve(tx, category, recordId, transition.press);
     const previous = options.returnUserIds?.length
-      ? await this.repo.findLatestCompletedRound(tx, 'task', taskId)
+      ? await this.repo.findLatestCompletedRound(tx, category, recordId)
       : null;
     // Возврат в тот же статус после полного сбора: выбранные снова видят
     // кнопку, остальные сохраняют отметки прошлого цикла (В2, 16.11).
@@ -121,7 +111,7 @@ export class PressRoundsService {
                 userId: entry.userId,
                 order: entry.order,
                 state: 'excluded',
-                returnReason: entry.returnReason ?? ui.tasks.press.excludedReason,
+                returnReason: entry.returnReason ?? host.reasons.excluded,
               };
             }
             // Выбранный начинает заново; невыбранный сохраняет отметку только
@@ -135,7 +125,7 @@ export class PressRoundsService {
                 input: null,
                 result: null,
                 timeEntryId: null,
-                returnReason: ui.tasks.press.returnedReason,
+                returnReason: host.reasons.returned,
               };
             }
             if (entry.state === 'pressed') {
@@ -155,7 +145,7 @@ export class PressRoundsService {
               userId: entry.userId,
               order: entry.order,
               state: 'excluded',
-              returnReason: ui.tasks.press.excludedReason,
+              returnReason: host.reasons.excluded,
               input: null,
               result: null,
             };
@@ -169,56 +159,53 @@ export class PressRoundsService {
       return { transitionId: transition.id, roundStarted: false, emptySources: true };
     }
     await this.repo.createRound(tx, {
-      entityKind: 'task',
-      entityId: taskId,
+      entityKind: category,
+      entityId: recordId,
       stageId,
       transitionId: transition.id,
       transitionName: transition.name,
-      cycle: await this.repo.nextCycle(tx, 'task', taskId),
+      cycle: await this.repo.nextCycle(tx, category, recordId),
       config: transition.press,
       form: transition.form,
       entries,
     });
-    const broadcast = transition.press.sources.some((source) => source.kind === 'all_employees');
+    const broadcast = isBroadcastPress(transition.press);
     const notifyIds = seeded
       ? seeded.filter((entry) => entry.state === 'returned').map((entry) => entry.userId)
       : entries.map((entry) => entry.userId);
     if (options.notify && !broadcast && notifyIds.length > 0) {
-      await this.events.emit(
-        tx,
-        TASK_EVENTS.PRESS_REQUESTED,
-        {
-          taskId,
-          number: task.number,
-          title: task.title,
-          audience: [...new Set([...audienceIds(task), ...notifyIds])],
-          transitionName: transition.name,
-          broadcast,
-          participantIds: notifyIds,
-        },
-        { actorId: options.actorId ?? null, aggregateType: 'task', aggregateId: taskId },
-      );
+      await host.events.started(tx, record, {
+        transitionName: transition.name,
+        participantIds: notifyIds,
+        broadcast,
+        actorId: options.actorId ?? null,
+      });
     }
     return { transitionId: transition.id, roundStarted: true, emptySources: false };
   }
 
-  /** Задача удалена: открытый раунд закрывается, чтобы не держать публикацию
+  /** Запись удалена: открытый раунд закрывается, чтобы не держать публикацию
    *  маршрута и не оставлять «вечный» сбор (#434). */
-  async cancelForTask(tx: TransactionClient, taskId: string): Promise<void> {
-    await this.repo.cancelOpenRound(tx, 'task', taskId, new Date());
+  async cancelForRecord(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+  ): Promise<void> {
+    await this.repo.cancelOpenRound(tx, category, recordId, new Date());
   }
 
   /** Снятие участника при открытом раунде запрещено (#434, security): иначе
-   *  снятый сохраняет доступ через `pressTaskIds`, может закрыть задачу и
+   *  снятый сохраняет доступ через `pressTaskIds`, может закрыть запись и
    *  одновременно блокирует кворум «все». Состав раунда — снимок на старте;
    *  сначала завершают сбор. */
   async assertCanRemove(
     tx: TransactionClient,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     userIds: readonly string[],
   ): Promise<void> {
     if (userIds.length === 0) return;
-    const round = await this.repo.findOpenRound(tx, 'task', taskId);
+    const round = await this.repo.findOpenRound(tx, category, recordId);
     if (!round) return;
     const wanted = new Set(userIds);
     const blocked = round.entries
@@ -233,8 +220,13 @@ export class PressRoundsService {
 
   /** Добавленный участник входит в открытый раунд отметкой «ждём» (#434):
    *  источник раунда решается заново, но только для этого человека. */
-  async syncAdded(tx: TransactionClient, taskId: string, userId: string): Promise<void> {
-    const round = await this.repo.findOpenRound(tx, 'task', taskId);
+  async syncAdded(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    userId: string,
+  ): Promise<void> {
+    const round = await this.repo.findOpenRound(tx, category, recordId);
     if (!round) return;
     const existing = round.entries.find((entry) => entry.userId === userId);
     if (existing) {
@@ -244,16 +236,20 @@ export class PressRoundsService {
       return;
     }
     const config = pressConfigSchema.parse(round.config);
-    const resolved = await this.sources.resolve(tx, taskId, config);
+    const resolved = await this.sources.resolve(tx, category, recordId, config);
     if (!resolved.some((entry) => entry.userId === userId)) return;
     const order = Math.max(-1, ...round.entries.map((entry) => entry.order)) + 1;
     await this.repo.addEntry(tx, round.id, userId, order);
   }
 
-  /** Есть ли открытый раунд (#434): false — источники пусты или задача
+  /** Есть ли открытый раунд (#434): false — источники пусты или запись
    *  вышла из стадии; движок разрешает обычный переход как fallback. */
-  async hasOpenRound(tx: TransactionClient, taskId: string): Promise<boolean> {
-    const round = await this.repo.findOpenRoundId(tx, 'task', taskId);
+  async hasOpenRound(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+  ): Promise<boolean> {
+    const round = await this.repo.findOpenRoundId(tx, category, recordId);
     return round !== null;
   }
 
@@ -261,10 +257,11 @@ export class PressRoundsService {
    *  участвует, ждёт/возвращён и его очередь по порядку. */
   async submittableTransitionIds(
     tx: TransactionClient,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     actorId: string,
   ): Promise<Set<string>> {
-    const round = await this.repo.findOpenRound(tx, 'task', taskId);
+    const round = await this.repo.findOpenRound(tx, category, recordId);
     if (!round) return new Set();
     const config = pressConfigSchema.parse(round.config);
     const entry = round.entries.find((item) => item.userId === actorId);
@@ -280,34 +277,36 @@ export class PressRoundsService {
 
   /** Раунд текущей стадии для карточки; после кворума — последний завершённый
    *  (read-only: аналитика/CSV остаются доступны, решение владельца 4A). */
-  async viewForTask(
-    taskId: string,
+  async viewForRecord(
+    category: PressCategory,
+    recordId: string,
     stageId: string,
     viewerId: string,
     canManage = false,
     tx?: TransactionClient,
   ): Promise<PressRoundView | null> {
-    const open = await this.repo.findOpenRound(tx, 'task', taskId);
+    const open = await this.repo.findOpenRound(tx, category, recordId);
     if (open) {
       if (open.stageId !== stageId) return null;
       return this.viewOf(open, viewerId, canManage, tx);
     }
-    const latest = await this.repo.findLatestCompletedRound(tx, 'task', taskId);
+    const latest = await this.repo.findLatestCompletedRound(tx, category, recordId);
     if (!latest) return null;
     return this.viewOf(latest, viewerId, canManage, tx);
   }
 
   /** Последний раунд без привязки к стадии — для ответа нажавшему, который
-   *  после кворума потерял видимость задачи (#434, решение 2). */
-  async viewLatestForTask(
-    taskId: string,
+   *  после кворума потерял видимость записи (#434, решение 2). */
+  async viewLatestForRecord(
+    category: PressCategory,
+    recordId: string,
     viewerId: string,
     canManage = false,
     tx?: TransactionClient,
   ): Promise<PressRoundView | null> {
     // Только раунд СВОЕЙ отметки: иначе внешний нажавший получает чужой
     // раунд следующей стадии (состав/результаты) — security-аудит #434.
-    const round = await this.repo.findLatestRoundForUser(tx, 'task', taskId, viewerId);
+    const round = await this.repo.findLatestRoundForUser(tx, category, recordId, viewerId);
     if (!round) return null;
     return this.viewOf(round, viewerId, canManage, tx);
   }

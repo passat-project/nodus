@@ -7,10 +7,10 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 type Round = Awaited<ReturnType<PressRepository['findOpenRound']>>;
 
 /**
- * Хранилище раунда сбора (#434). Раунд принадлежит модулю задач (карточка
- * «Статусы участников», видимость ожидающих); настройка кнопки приходит из
- * read-порта «Процессов». Все мутации — в транзакции вызывающего, которая
- * держит FOR UPDATE строки задачи (сериализация последних нажатий).
+ * Хранилище раунда сбора (#434, #463). Раунд принадлежит движку «Процессы»:
+ * карточку и видимость записи категории отдаёт хост, настройка кнопки — порт
+ * чтения маршрута. Все мутации — в транзакции вызывающего, которая держит
+ * блокировку записи (сериализация последних нажатий).
  */
 @Injectable()
 export class PressRepository {
@@ -183,16 +183,16 @@ export class PressRepository {
     });
   }
 
-  /** Задачи, где у сотрудника есть отметка ОТКРЫТОГО раунда — ветка
-   *  видимости карточки и списка «Мои задачи» (аналог решающих, #433):
+  /** Записи категории, где у сотрудника есть отметка ОТКРЫТОГО раунда —
+   *  ветка видимости карточки и списка «Мои задачи» (аналог решающих, #433):
    *  внешний участник видит запрос, пока идёт сбор. После кворума доступ
    *  определяется обычными ролями (запрос ушёл в следующий статус). */
-  async waitingTaskIds(userId: string, tx?: TransactionClient): Promise<string[]> {
+  async waitingRecordIds(entityKind: string, userId: string, tx?: TransactionClient) {
     const rows = await (tx ?? this.prisma).pressEntry.findMany({
       where: {
         userId,
         state: { in: ['waiting', 'returned', 'pressed', 'withdrawn'] },
-        round: { completedAt: null, cancelledAt: null },
+        round: { completedAt: null, cancelledAt: null, entityKind },
       },
       select: { round: { select: { entityId: true } } },
     });
@@ -206,50 +206,6 @@ export class PressRepository {
       select: { cycle: true },
     });
     return (last?.cycle ?? 0) + 1;
-  }
-
-  /** Кнопки с открытыми раундами в маршруте — защита публикации (#434):
-   *  менять/архивировать коллективную кнопку посреди сбора нельзя. */
-  async openTransitionIdsForWorkflow(
-    workflowId: string,
-    tx?: TransactionClient,
-  ): Promise<string[]> {
-    const rows = await (tx ?? this.prisma).$queryRaw<{ transition_id: string }[]>`
-      SELECT DISTINCT r.transition_id
-      FROM press_rounds r
-      JOIN tasks t ON t.id = r.entity_id
-      WHERE r.entity_kind = 'task'
-        AND r.completed_at IS NULL
-        AND r.cancelled_at IS NULL
-        AND t.deleted_at IS NULL
-        AND t.workflow_id = ${workflowId}::uuid
-    `;
-    return rows.map((row) => row.transition_id);
-  }
-
-  /** Задачи с открытыми раундами — публикация называет их в отказе (#434, В4). */
-  async openTasksForWorkflow(
-    workflowId: string,
-    tx?: TransactionClient,
-  ): Promise<{ transitionId: string; number: number; title: string }[]> {
-    const rows = await (tx ?? this.prisma).$queryRaw<
-      { transition_id: string; number: number; title: string }[]
-    >`
-      SELECT DISTINCT r.transition_id, t.number, t.title
-      FROM press_rounds r
-      JOIN tasks t ON t.id = r.entity_id
-      WHERE r.entity_kind = 'task'
-        AND r.completed_at IS NULL
-        AND r.cancelled_at IS NULL
-        AND t.deleted_at IS NULL
-        AND t.workflow_id = ${workflowId}::uuid
-      ORDER BY t.number
-    `;
-    return rows.map((row) => ({
-      transitionId: row.transition_id,
-      number: row.number,
-      title: row.title,
-    }));
   }
 }
 

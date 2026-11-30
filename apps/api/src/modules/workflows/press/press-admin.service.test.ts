@@ -2,15 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { PressAdminService } from './press-admin.service.js';
 
-const TASK = {
+const RECORD = {
   id: 't1',
-  number: 17,
-  title: 'Проверить раздел',
-  projectId: null,
   stageId: 's1',
+  workflowId: 'wf1',
+  typeId: 'type1',
+  projectId: null,
   creatorId: 'creator',
-  assigneeId: 'assignee',
-  participants: [],
+  systemState: 'active',
 };
 
 const entry = (state: string, id = 'e1', userId = 'u1', order = 0) => ({
@@ -57,39 +56,37 @@ function setup(state = 'pressed') {
     completeRound: vi.fn(async () => ({ ...round, completedAt: new Date() })),
   };
   const view = { id: 'r1', pressed: 1, total: 1 } as never;
-  const rounds = { viewForTask: vi.fn(async () => view) };
-  const tasks = {
-    lock: vi.fn(async () => void 0),
-    findWithParticipants: vi.fn(async () => TASK),
+  const rounds = { viewForRecord: vi.fn(async () => view) };
+  const host = {
+    lockForPress: vi.fn(async () => RECORD),
+    canManage: vi.fn(async (_tx, _record, user: { id: string }) => user.id === 'assignee'),
+    events: {
+      updated: vi.fn(async () => void 0),
+      returned: vi.fn(async () => void 0),
+    },
   };
+  const hosts = { get: vi.fn(() => host), has: vi.fn(() => true) };
   const records = { write: vi.fn(async () => void 0) };
-  const pressEvents = {
-    isBroadcast: () => false,
-    updated: vi.fn(async () => void 0),
-    returned: vi.fn(async () => void 0),
-  };
   const engine = { execute: vi.fn(async () => ({ stage: {}, recordId: 'rec' })) };
   const service = new PressAdminService(
     { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
     repo as never,
     rounds as never,
-    tasks as never,
-    { lockProject: vi.fn() } as never,
+    hosts as never,
     records as never,
-    pressEvents as never,
     engine as never,
   );
-  return { service, repo, rounds, tasks, records, pressEvents, engine, round };
+  return { service, repo, rounds, host, records, engine, round };
 }
 
 describe('PressAdminService (#434)', () => {
   it('возврат: нажатая отметка → returned, причина и журнал', async () => {
-    const { service, repo, records, pressEvents, round } = setup('pressed');
+    const { service, repo, records, host, round } = setup('pressed');
     repo.findOpenRound.mockResolvedValue({
       ...round,
       entries: [entry('pressed', 'e1', 'assignee')],
     });
-    await service.returnEntries({ id: 'assignee', permissions: [] } as never, 't1', {
+    await service.returnEntries({ id: 'assignee', permissions: [] } as never, 'task', 't1', {
       userIds: ['assignee'],
       reason: 'Доработать раздел',
     });
@@ -102,7 +99,7 @@ describe('PressAdminService (#434)', () => {
       expect.anything(),
       expect.objectContaining({ recordKind: 'return', participantId: 'assignee' }),
     );
-    expect(pressEvents.returned).toHaveBeenCalledWith(
+    expect(host.events.returned).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       'assignee',
@@ -116,7 +113,7 @@ describe('PressAdminService (#434)', () => {
   it('возврат чужих отметок — только ответственный/право правки', async () => {
     const { service } = setup('pressed');
     await expect(
-      service.returnEntries({ id: 'u1', permissions: [] } as never, 't1', {
+      service.returnEntries({ id: 'u1', permissions: [] } as never, 'task', 't1', {
         userIds: ['assignee'],
         reason: 'Причина',
       }),
@@ -126,7 +123,7 @@ describe('PressAdminService (#434)', () => {
   it('возврат без нажатых отметок — ошибка валидации', async () => {
     const { service, round } = setup('waiting');
     await expect(
-      service.returnEntries({ id: 'assignee', permissions: [] } as never, 't1', {
+      service.returnEntries({ id: 'assignee', permissions: [] } as never, 'task', 't1', {
         userIds: ['assignee'],
         reason: 'Причина',
       }),
@@ -140,10 +137,12 @@ describe('PressAdminService (#434)', () => {
       ...round,
       entries: [entry('waiting', 'e1', 'u1', 0), entry('waiting', 'e2', 'u2', 1)],
     });
-    const view = await service.excludeEntries({ id: 'assignee', permissions: [] } as never, 't1', {
-      userIds: ['u2'],
-      reason: 'Уволен',
-    });
+    const view = await service.excludeEntries(
+      { id: 'assignee', permissions: [] } as never,
+      'task',
+      't1',
+      { userIds: ['u2'], reason: 'Уволен' },
+    );
     expect(view).not.toBeNull();
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
@@ -159,7 +158,7 @@ describe('PressAdminService (#434)', () => {
   it('снятие последнего активного участника запрещено', async () => {
     const { service, round } = setup('waiting');
     await expect(
-      service.excludeEntries({ id: 'assignee', permissions: [] } as never, 't1', {
+      service.excludeEntries({ id: 'assignee', permissions: [] } as never, 'task', 't1', {
         userIds: ['u1'],
         reason: 'Причина',
       }),
@@ -173,10 +172,12 @@ describe('PressAdminService (#434)', () => {
       ...round,
       entries: [entry('pressed', 'e1', 'assignee', 0), entry('waiting', 'e2', 'u1', 1)],
     });
-    const view = await service.excludeEntries({ id: 'assignee', permissions: [] } as never, 't1', {
-      userIds: ['u1'],
-      reason: 'Уволен',
-    });
+    const view = await service.excludeEntries(
+      { id: 'assignee', permissions: [] } as never,
+      'task',
+      't1',
+      { userIds: ['u1'], reason: 'Уволен' },
+    );
     expect(view).toBeNull();
     expect(repo.completeRound).toHaveBeenCalled();
     expect(engine.execute).toHaveBeenCalledWith(
@@ -206,7 +207,7 @@ describe('PressAdminService (#434)', () => {
       ],
     } as never);
 
-    await service.excludeEntries({ id: 'assignee', permissions: [] } as never, 't1', {
+    await service.excludeEntries({ id: 'assignee', permissions: [] } as never, 'task', 't1', {
       userIds: ['u3'],
       reason: 'Выбыл',
     });

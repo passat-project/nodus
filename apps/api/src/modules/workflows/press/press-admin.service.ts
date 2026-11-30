@@ -14,27 +14,30 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { actorRoles, taskAccess } from '../access/task-access.js';
-import { TasksRepository } from '../tasks/tasks.repository.js';
-import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
-  WORKFLOW_ENGINE,
-  type WorkflowEnginePort,
-} from '../../workflows/ports/workflow-engine.port.js';
+  WORKFLOW_PRESS_HOSTS,
+  type PressCategory,
+  type PressRecord,
+  type WorkflowPressHost,
+  type WorkflowPressHosts,
+} from '../../../core/ports/workflow-press-host.port.js';
+import { WORKFLOW_ENGINE, type WorkflowEnginePort } from '../ports/workflow-engine.port.js';
 import {
   WORKFLOW_RECORD_WRITER,
   type WorkflowRecordWriter,
-} from '../../workflows/ports/workflow-record-writer.port.js';
-import { PressEvents } from './press-events.service.js';
+} from '../ports/workflow-record-writer.port.js';
 import { PressRepository } from './press.repository.js';
 import { PressRoundsService } from './press-rounds.service.js';
+import { isBroadcastPress } from './press-sources.service.js';
 
 /**
- * Действия ответственного над открытым сбором (#434): выборочный возврат и
- * снятие участников. Вынесено из PressService (I5): там остаются сдача/отзыв
- * участника, здесь — управление составом раунда. Все операции идут в
- * транзакции с `FOR UPDATE` задачи; снятие пишет журнал `exclude`, возврат —
- * `return`, и при достигнутом после снятия кворуме движок выполняет переход.
+ * Действия ответственного над открытым сбором (#434, #463): выборочный
+ * возврат и снятие участников. Вынесено из PressService (I5): там остаются
+ * сдача/отзыв участника, здесь — управление составом раунда. Все операции
+ * идут в транзакции с блокировкой записи категории; снятие пишет журнал
+ * `exclude`, возврат — `return`, и при достигнутом после снятия кворуме
+ * движок выполняет переход. Право управлять сбором и события отдаёт хост
+ * `WorkflowPressHost`.
  */
 @Injectable()
 export class PressAdminService {
@@ -42,52 +45,59 @@ export class PressAdminService {
     private readonly txRunner: TransactionRunner,
     private readonly repo: PressRepository,
     private readonly rounds: PressRoundsService,
-    private readonly tasks: TasksRepository,
-    @Inject(PROJECT_READER) private readonly projects: ProjectReader,
+    @Inject(WORKFLOW_PRESS_HOSTS) private readonly hosts: WorkflowPressHosts,
     @Inject(WORKFLOW_RECORD_WRITER) private readonly records: WorkflowRecordWriter,
-    private readonly pressEvents: PressEvents,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
   ) {}
 
   returnEntries(
     user: AuthUser,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     body: PressReturnBody,
   ): Promise<PressRoundView | null> {
-    return this.txRunner.run(async (tx) => this.returnInTx(tx, user, taskId, body));
+    return this.txRunner.run(async (tx) => this.returnInTx(tx, user, category, recordId, body));
   }
 
   excludeEntries(
     user: AuthUser,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     body: PressExcludeBody,
   ): Promise<PressRoundView | null> {
-    return this.txRunner.run(async (tx) => this.excludeInTx(tx, user, taskId, body));
+    return this.txRunner.run(async (tx) => this.excludeInTx(tx, user, category, recordId, body));
   }
 
-  private async load(tx: TransactionClient, user: AuthUser, taskId: string) {
-    // Порядок блокировок (#434, В6): проект → задача.
-    const preliminary = await this.tasks.findWithParticipants(taskId, tx);
-    if (preliminary.projectId) await this.projects.lockProject(tx, preliminary.projectId);
-    await this.tasks.lock(tx, taskId);
-    const task = await this.tasks.findWithParticipants(taskId, tx);
-    if (!taskAccess(actorRoles(task, user.id), user.permissions).canEdit) {
+  private async load(
+    tx: TransactionClient,
+    user: AuthUser,
+    category: PressCategory,
+    recordId: string,
+  ): Promise<{
+    host: WorkflowPressHost;
+    record: PressRecord;
+    round: NonNullable<Awaited<ReturnType<PressRepository['findOpenRound']>>>;
+  }> {
+    const host = this.hosts.get(category);
+    const record = await host.lockForPress(tx, recordId);
+    if (!(await host.canManage(tx, record, user))) {
       throw DomainException.forbidden('Press action is not allowed');
     }
-    const round = await this.repo.findOpenRound(tx, 'task', taskId);
-    if (!round || round.stageId !== task.stageId) {
+    const round = await this.repo.findOpenRound(tx, category, recordId);
+    if (!round || round.stageId !== record.stageId) {
       throw DomainException.notFound('Press round not found');
     }
-    return { task, round };
+    return { host, record, round };
   }
 
   private async returnInTx(
     tx: TransactionClient,
     user: AuthUser,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     body: PressReturnBody,
   ): Promise<PressRoundView | null> {
-    const { task, round } = await this.load(tx, user, taskId);
+    const { host, record, round } = await this.load(tx, user, category, recordId);
     const requested = new Set(body.userIds);
     const targets = round.entries.filter(
       (item) => requested.has(item.userId) && item.state === 'pressed',
@@ -103,8 +113,8 @@ export class PressAdminService {
         returnReason: body.reason,
       });
       await this.records.write(tx, {
-        entityKind: 'task',
-        entityId: taskId,
+        entityKind: category,
+        entityId: recordId,
         transitionId: round.transitionId,
         stageId: round.stageId,
         actorId: user.id,
@@ -115,26 +125,27 @@ export class PressAdminService {
       });
     }
     const config = pressConfigSchema.parse(round.config);
-    await this.pressEvents.updated(tx, task, user.id, round, config);
-    await this.pressEvents.returned(
+    await host.events.updated(tx, record, user.id, round, config);
+    await host.events.returned(
       tx,
-      task,
+      record,
       user.id,
       round,
       targets.map((target) => target.userId),
       body.reason,
-      this.pressEvents.isBroadcast(config),
+      isBroadcastPress(config),
     );
-    return this.rounds.viewForTask(taskId, round.stageId, user.id, true, tx);
+    return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, true, tx);
   }
 
   private async excludeInTx(
     tx: TransactionClient,
     user: AuthUser,
-    taskId: string,
+    category: PressCategory,
+    recordId: string,
     body: PressExcludeBody,
   ): Promise<PressRoundView | null> {
-    const { task, round } = await this.load(tx, user, taskId);
+    const { host, record, round } = await this.load(tx, user, category, recordId);
     const requested = new Set(body.userIds);
     const targets = round.entries.filter(
       (item) => requested.has(item.userId) && item.state !== 'excluded',
@@ -159,8 +170,8 @@ export class PressAdminService {
         returnReason: body.reason,
       });
       await this.records.write(tx, {
-        entityKind: 'task',
-        entityId: taskId,
+        entityKind: category,
+        entityId: recordId,
         transitionId: round.transitionId,
         stageId: round.stageId,
         actorId: user.id,
@@ -176,7 +187,7 @@ export class PressAdminService {
     const pressed = active.filter((entry) => entry.state === 'pressed').length;
     const total = active.length;
     const config = pressConfigSchema.parse(round.config);
-    await this.pressEvents.updated(tx, task, user.id, { entries: active }, config);
+    await host.events.updated(tx, record, user.id, { entries: active }, config);
     const required =
       config.quorum.kind === 'all'
         ? total
@@ -201,8 +212,8 @@ export class PressAdminService {
       await this.repo.completeRound(tx, round.id, new Date());
       await this.engine.execute(
         tx,
-        taskId,
-        'task',
+        recordId,
+        category,
         user,
         { transitionId: round.transitionId },
         {
@@ -212,6 +223,6 @@ export class PressAdminService {
       );
       return null;
     }
-    return this.rounds.viewForTask(taskId, round.stageId, user.id, true, tx);
+    return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, true, tx);
   }
 }

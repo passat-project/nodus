@@ -181,7 +181,7 @@ describe('TaskStepCreator.create (#436)', () => {
     });
     expect(f.checklist.createInitial).toHaveBeenCalledWith(TX, 't1', []);
     expect(f.placements.sync).toHaveBeenCalledWith(TX, CREATED, ['alice', 'bob'], 'alice');
-    expect(f.press.ensureForStage).toHaveBeenCalledWith(TX, 't1', {
+    expect(f.press.ensureForStage).toHaveBeenCalledWith(TX, 'task', 't1', {
       notify: true,
       actorId: 'alice',
     });
