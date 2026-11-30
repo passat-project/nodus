@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Paginated, TaskListItem } from '@nodus/contracts';
 
 import { projectsKeys } from '../api/projects-list.js';
+import { lettersKeys } from '../api/letters-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { userRelationsKeys } from '../api/user-relations.js';
 import { kanbanColumnKey } from '../lib/board/kanban-column-key.js';
@@ -162,6 +163,38 @@ describe('pushTaskKeys (#311, #317)', () => {
       { taskId: 't1' },
     );
     expect(has(keys, projectsKeys.structures())).toBe(false);
+  });
+
+  it('блок «Поручения» писем (#463): событие задачи перечитывает все открытые блоки', () => {
+    // Из события задачи не видно, из какого письма она создана: поручение —
+    // обычная задача, а блок «Поручения» живёт в карточке письма.
+    for (const type of [
+      'task.created',
+      'task.updated',
+      'task.stage_changed',
+      'task.assigned',
+      'task.participants_changed',
+      'task.time_logged',
+      'task.deleted',
+    ]) {
+      const { batcher, keys } = recordingBatcher();
+      pushTaskKeys(
+        batcher,
+        new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+        type,
+        { taskId: 't1' },
+      );
+      expect(has(keys, lettersKeys.assignmentsAll()), type).toBe(true);
+    }
+    // Личный перенос и просрочка карточку письма не трогают.
+    const { batcher, keys } = recordingBatcher();
+    pushTaskKeys(
+      batcher,
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      'task.personal_stage_changed',
+      { taskId: 't1', stageId: 'm1' },
+    );
+    expect(has(keys, lettersKeys.assignmentsAll())).toBe(false);
   });
 });
 

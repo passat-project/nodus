@@ -27,6 +27,7 @@ import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
+import { pushLetterKeys } from './letter-invalidation.js';
 import { pushProjectKeys } from './project-invalidation.js';
 import { pushTaskKeys } from './task-invalidation.js';
 import { pushWorkflowKeys } from './workflow-invalidation.js';
@@ -40,6 +41,8 @@ import { pushWorkflowKeys } from './workflow-invalidation.js';
  * пересортировки). Префикс messages(id) покрывает и трэд-ключи.
  * notification.* (#100): журнал/сводка — быстрый ярус; тосты — через мост
  * notification-bridge (фича регистрирует синк, shared не знает features).
+ * Письма (#463): событие несёт только `letterId` — карточка перечитывается,
+ * списки помечаются устаревшими без перезапроса (`letter-invalidation.ts`).
  *
  * Одна правка — один раунд (#1051): эхо собственной мутации не повторяет
  * перезапрос ключей, уже обновлённых по ответу (батчер помнит автора события,
@@ -320,6 +323,9 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // Отсутствия (#1097): значки «в отпуске» и график — у всех без F5.
           if (envelope.type.startsWith('task.'))
             pushTaskKeys(batcher, queryClient, envelope.type, payload);
+          // Живые письма (#463): карточка и журналы — своим роутером; списки
+          // помечаются устаревшими без перезапроса.
+          else if (pushLetterKeys(queryClient, envelope)) return;
           else if (pushCustomFieldKeys(batcher, queryClient, envelope.type, payload)) return;
           else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) return;
           else if (pushProjectKeys(batcher, envelope.type, payload)) return;

@@ -38,6 +38,12 @@ export const lettersKeys = {
   history: (id: string) => [...lettersKeys.all, 'history', id] as const,
   /** Дерево «ёлочки» (#461): корень — верх цепочки от письма. */
   tree: (id: string) => [...lettersKeys.all, 'tree', id] as const,
+  /** Поручения письма — задачи, созданные из него (блок «Поручения» карточки,
+   *  #463). Ветка detail: блок принадлежит карточке письма. */
+  assignments: (id: string) => [...lettersKeys.all, 'detail', 'assignments', id] as const,
+  /** Префикс всех блоков «Поручения»: из события задачи не видно, из какого
+   *  письма она создана, — перечитываются все открытые блоки разом. */
+  assignmentsAll: () => [...lettersKeys.all, 'detail', 'assignments'] as const,
   /** Держатели `correspondence.resolve` — группа «Принимают решения». */
   resolvers: () => [...lettersKeys.all, 'resolvers'] as const,
   /** Типы писем (`/workflows/types?category=letter`): префикс номера, выбор типа. */
