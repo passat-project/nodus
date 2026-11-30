@@ -37,6 +37,7 @@ use serde::Deserialize;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
 };
@@ -59,6 +60,14 @@ pub(crate) const MIN_W: f64 = 48.0;
 pub(crate) const MAX_W: f64 = 400.0;
 pub(crate) const MIN_H: f64 = 24.0;
 pub(crate) const MAX_H: f64 = 96.0;
+
+/// Ширина ОКНА плашки (логические px) — фиксированная, не меньше самой
+/// широкой пилюли. Окно не двигается и не ресайзится при раскрытии/сужении:
+/// WebView2 рисует кадр позже перестановки окна (Tauri #13270/#15569) —
+/// любая смена геометрии окна в анимации даёт мерцание у правого ребра и
+/// сверху. Анимируется только пилюля внутри; видимость и попадания мыши
+/// обрезает оконный регион ровно по пилюле (как `setShape` у Electron).
+pub(crate) const WIN_W: f64 = MAX_W;
 
 /// Затихание Moved-шлейфа перетаскивания: спустя столько тишины считаем
 /// хват завершённым и примагничиваем окно к ближайшему ребру/углу.
@@ -171,9 +180,21 @@ pub(crate) fn snap_to_edge(cx: i32, cy: i32, area: WorkArea, w: i32, h: i32) -> 
         }
     };
     // Верх: центр-линия y = y_lo, ближайшая точка — clamp cx в её пролёт.
-    consider(Edge::Top, clamp(cx, x_lo, x_hi), y_lo, area.w - w, cx - x_lo);
+    consider(
+        Edge::Top,
+        clamp(cx, x_lo, x_hi),
+        y_lo,
+        area.w - w,
+        cx - x_lo,
+    );
     // Лево/право: x = x_lo / x_hi (правое — линия центра у правой рамки).
-    consider(Edge::Left, x_lo, clamp(cy, y_lo, y_hi), area.h - h, cy - y_lo);
+    consider(
+        Edge::Left,
+        x_lo,
+        clamp(cy, y_lo, y_hi),
+        area.h - h,
+        cy - y_lo,
+    );
     consider(
         Edge::Right,
         area.x + area.w - w / 2,
@@ -188,21 +209,37 @@ pub(crate) fn snap_to_edge(cx: i32, cy: i32, area: WorkArea, w: i32, h: i32) -> 
 /// Каких рамок монитора касается пилюля при финальной геометрии — мини-UI
 /// строит скругления: угол у рамки прямой, скруглён только внутренний
 /// (концепт #1049). Чистая функция — юнит-тесты на углы и середины рёбер.
-pub(crate) fn frame_touches(x: i32, y: i32, w: i32, h: i32, area: WorkArea) -> (bool, bool, bool, bool) {
+pub(crate) fn frame_touches(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    area: WorkArea,
+) -> (bool, bool, bool, bool) {
     (
-        y <= area.y,                 // top
-        x + w >= area.x + area.w,    // right
-        y + h >= area.y + area.h,    // bottom (углы bl/br — на панели задач)
-        x <= area.x,                 // left
+        y <= area.y,              // top
+        x + w >= area.x + area.w, // right
+        y + h >= area.y + area.h, // bottom (углы bl/br — на панели задач)
+        x <= area.x,              // left
     )
 }
 
-/// Направление расширения пилюли (для стрелки, НЕ для flip раскладки —
-/// раскладка не зеркалится нигде, вердикт владельца 30.11: стрелка не должна
-/// прыгать с конца на конец). True — раскрытие идёт влево (правое ребро и
-/// правая половина верхнего): рост ширины там уводит левый край к центру.
-fn mirrored(dock: Dock) -> bool {
+/// Якорь пилюли: true — прибит правый конец, раскрытие идёт влево (правое
+/// ребро и правая половина верхнего). Считается только при постановке дока
+/// (хват/загрузка) и хранится в состоянии: пересчёт ratio при раскрытии на
+/// верхнем ребре не должен перебрасывать якорь через середину экрана.
+pub(crate) fn anchor_right_for(dock: Dock) -> bool {
     dock.edge == Edge::Right || (dock.edge == Edge::Top && dock.ratio > 0.5)
+}
+
+/// Левый край окна по геометрии пилюли: окно фиксированной ширины, пилюля
+/// прижата к его якорному концу — при смене ширины пилюли окно стоит на месте.
+pub(crate) fn window_x_for(chip_x: i32, chip_w: i32, win_w: i32, anchor_right: bool) -> i32 {
+    if anchor_right {
+        chip_x + chip_w - win_w
+    } else {
+        chip_x
+    }
 }
 
 /// Состояние плашки. Мьютекс-статика (как download_slot): команды и события
@@ -219,15 +256,20 @@ struct WidgetState {
     ready: bool,
     /// Окно сейчас видимо.
     shown: bool,
-    /// Фактические размеры от мини-UI (логические px).
+    /// Размеры пилюли от мини-UI (логические px): ширина — площадь региона
+    /// (во время сужения — ещё прежняя, до конца анимации).
     width: f64,
     height: f64,
     /// HWND — гварду клавиатурного фокуса (#709).
     hwnd: isize,
     /// Текущий док (последний применённый/восстановленный).
     dock: Dock,
-    /// Последняя применённая геометрия (физические px) — дедуп перестановок.
+    /// Якорь пилюли в окне (см. `anchor_right_for`).
+    anchor_right: bool,
+    /// Последняя применённая геометрия окна (физические px) — дедуп перестановок.
     placed: Option<(i32, i32, i32, i32)>,
+    /// Последний применённый регион (левый край, ширина, высота; физ. px).
+    region: Option<(i32, i32, i32)>,
     /// Сигнатура последнего push геометрии в мини-UI: ребро + направление
     /// стрелки + касания рамок — скругления не отстают от drag (30.11).
     dock_sig: (Edge, bool, (bool, bool, bool, bool)),
@@ -255,7 +297,9 @@ const fn fresh_state() -> WidgetState {
             edge: Edge::Top,
             ratio: 0.5,
         },
+        anchor_right: false,
         placed: None,
+        region: None,
         dock_sig: (Edge::Top, false, (true, false, false, false)),
         last_geom_change: None,
         close_gen: 0,
@@ -265,7 +309,9 @@ const fn fresh_state() -> WidgetState {
 static WIDGET: Mutex<WidgetState> = Mutex::new(fresh_state());
 
 fn state() -> std::sync::MutexGuard<'static, WidgetState> {
-    WIDGET.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    WIDGET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Метка — окно плашки таймера (маршрутизация команд в popups.rs/lib.rs).
@@ -386,12 +432,17 @@ fn state_invalid_reason(input: &TimerWidgetStateIn) -> Option<&'static str> {
 /// Payload для мини-UI: состояние портала + тема оболочки (authority для
 /// окон, #305) + геометрия дока (зеркало/касания рамок — порядок элементов
 /// и скругления считает UI, но факты геометрии знает только Rust).
-fn payload_for_ui(payload: &serde_json::Value, dock: Dock, area: Option<(WorkArea, i32, i32)>) -> serde_json::Value {
+fn payload_for_ui(
+    payload: &serde_json::Value,
+    dock: Dock,
+    anchor_right: bool,
+    area: Option<(WorkArea, i32, i32)>,
+) -> serde_json::Value {
     let mut value = payload.clone();
     value["theme"] = serde_json::json!(bridge::ui_theme());
     value["dock"] = serde_json::json!({
         "edge": dock.edge,
-        "mirror": mirrored(dock),
+        "mirror": anchor_right,
     });
     if let Some((area, w, h)) = area {
         let (x, y) = dock_to_xy(dock, area, w, h);
@@ -408,20 +459,20 @@ fn payload_for_ui(payload: &serde_json::Value, dock: Dock, area: Option<(WorkAre
 pub(crate) fn data_for_ui(app: &AppHandle) -> Option<serde_json::Value> {
     let st = state();
     let payload = st.payload.clone()?;
-    let dock = st.dock;
+    let (dock, anchor_right) = (st.dock, st.anchor_right);
     let (width, height) = (st.width, st.height);
     drop(st);
     let area = work_area_for(app).map(|(area, scale)| {
-        let w = (width * scale).round() as i32;
-        let h = (height * scale).round() as i32;
+        let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+        let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
         (area, w, h)
     });
-    Some(payload_for_ui(&payload, dock, area))
+    Some(payload_for_ui(&payload, dock, anchor_right, area))
 }
 
 // ---------------------------------------------------------------------------
 // Монитор и рабочая область. Истина — монитор окна (куда перетащили), резерв —
-/// курсор → главное окно → первичный (как anchor.rs #588).
+// курсор → главное окно → первичный (как anchor.rs #588).
 // ---------------------------------------------------------------------------
 
 fn work_area_for(app: &AppHandle) -> Option<(WorkArea, f64)> {
@@ -471,33 +522,69 @@ fn set_window_pos(win: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) 
     }
 }
 
-/// Переставить окно по доку и текущим размерам. Якорный конец держится самой
-/// геометрией ребра: на правом ребре правый край прибит (x = право − w), рост
-/// ширины уводит левый край к центру экрана — сужение/расширение к имени,
-/// как в концепте; на верхнем/левом левый край неподвижен относительно дока.
+/// Геометрия окна и региона (физические px) для текущего дока: окно
+/// фиксированной ширины `WIN_W`, пилюля прижата к якорному концу. Якорный
+/// конец держит сама геометрия ребра/дока — раскрытие не двигает окно.
+/// Окно (x, y, w, h) и регион (левый край, ширина, высота) — физические px.
+type Geometry = ((i32, i32, i32, i32), (i32, i32, i32));
+
+fn window_geometry(st: &WidgetState, area: WorkArea, scale: f64) -> Geometry {
+    let chip_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let h = (st.height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    let win_w = (WIN_W * scale).round() as i32;
+    let (chip_x, y) = dock_to_xy(st.dock, area, chip_w, h);
+    let x = window_x_for(chip_x, chip_w, win_w, st.anchor_right);
+    let region_left = if st.anchor_right { win_w - chip_w } else { 0 };
+    ((x, y, win_w, h), (region_left, chip_w, h))
+}
+
+/// Переставить окно по доку и обрезать регион по пилюле. Позиция меняется
+/// только при хвате/смене ребра; раскрытие/сужение меняет лишь регион.
 pub(crate) fn reposition(app: &AppHandle) {
-    let (width, height, dock) = {
-        let st = state();
-        if !st.window_live {
-            return;
-        }
-        (st.width, st.height, st.dock)
-    };
     let Some((area, scale)) = work_area_for(app) else {
         return;
     };
-    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
-    let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
-    let (x, y) = dock_to_xy(dock, area, w, h);
-    {
+    let (place, region) = {
         let mut st = state();
-        if st.placed == Some((x, y, w, h)) {
+        if !st.window_live {
             return;
         }
-        st.placed = Some((x, y, w, h));
-    }
-    if let Some(win) = app.get_webview_window(LABEL) {
+        let (place, region) = window_geometry(&st, area, scale);
+        let place = (st.placed != Some(place)).then_some(place);
+        let region = (st.region != Some(region)).then_some(region);
+        if place.is_some() {
+            st.placed = place;
+        }
+        if region.is_some() {
+            st.region = region;
+        }
+        (place, region)
+    };
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    if let Some((x, y, w, h)) = place {
         set_window_pos(&win, x, y, w, h);
+    }
+    if let Some((left, w, h)) = region {
+        apply_region(&win, left, w, h);
+    }
+}
+
+/// Оконный регион ровно по пилюле: прозрачная часть окна не рисуется и не
+/// ловит клики (под ней CAD/другие программы). После успешного
+/// SetWindowRgn регионом владеет система — удалять его нельзя (MSDN);
+/// удаляем только при отказе.
+fn apply_region(win: &WebviewWindow, left: i32, width: i32, height: i32) {
+    let Ok(hwnd) = win.hwnd() else { return };
+    unsafe {
+        let rgn = CreateRectRgn(left, 0, left + width, height);
+        if rgn.is_invalid() {
+            return;
+        }
+        if SetWindowRgn(HWND(hwnd.0), Some(rgn), true) == 0 {
+            let _ = DeleteObject(rgn.into());
+        }
     }
 }
 
@@ -569,23 +656,15 @@ fn create_window(app: &AppHandle) {
     {
         let mut st = state();
         st.dock = load_dock(app);
+        st.anchor_right = anchor_right_for(st.dock);
     }
     // Позиция билдера — док в логических px: системный каскад в левом верхнем
     // углу не показывается даже при неудачной раскладке (#588).
     let position = work_area_for(app).map(|(area, scale)| {
-        let (width, height, dock) = {
-            let st = state();
-            (st.width, st.height, st.dock)
-        };
-        let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
-        let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
-        let (x, y) = dock_to_xy(dock, area, w, h);
+        let ((x, y, _, _), _) = window_geometry(&state(), area, scale);
         (f64::from(x) / scale, f64::from(y) / scale)
     });
-    let (width, height) = {
-        let st = state();
-        (st.width, st.height)
-    };
+    let height = state().height.clamp(MIN_H, MAX_H);
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Nodus")
         .decorations(false)
@@ -597,7 +676,7 @@ fn create_window(app: &AppHandle) {
         .focused(false)
         // Неактивируемое окно: клики работают, клавиатуру не крадёт (#709).
         .focusable(false)
-        .inner_size(width, height)
+        .inner_size(WIN_W, height)
         .visible(false)
         .transparent(true)
         .shadow(false)
@@ -701,6 +780,7 @@ fn close_window(app: &AppHandle, reason: &'static str) {
         st.shown = false;
         st.ready = false;
         st.placed = None;
+        st.region = None;
     }
     let Some(win) = app.get_webview_window(LABEL) else {
         return;
@@ -717,17 +797,21 @@ pub(crate) fn on_destroyed(app: &AppHandle) {
     *state() = fresh_state();
     // Восстановим сохранённый док: fresh_state откатывает на дефолт, а
     // позиция пользователя переживает пересоздание окна.
-    state().dock = load_dock(app);
-    state().payload = payload;
+    {
+        let mut st = state();
+        st.dock = load_dock(app);
+        st.anchor_right = anchor_right_for(st.dock);
+        st.payload = payload;
+    }
     // Уничтожение окна с webview-ребёнком оставляет очередь ввода без фокуса
     // (winit #4345, #709) — возвращаем клавиатуру в портал.
     crate::focus::reclaim(app, "закрытие плашки таймера");
 }
 
-/// Фактические размеры от мини-UI (измерение контента, как popup_set_height
-/// #406 — rem-утилиты масштабируются --ui-scale, «на глаз» врёт). Валидация
-/// на границе IPC; анимация ширины 200 мс присылает серию кадров — каждый
-/// применяется атомарно SetWindowPos, дедуп внутри reposition.
+/// Ширина пилюли от мини-UI (измерение контента, как popup_set_height #406).
+/// Валидация на границе IPC. Вызов на переход один-два: раскрытие — сразу
+/// финальная ширина (регион шире пилюли, лишнее прозрачно), сужение — после
+/// конца CSS-анимации. Окно не двигается: меняется только регион.
 #[tauri::command]
 pub fn timer_widget_set_size(
     app: AppHandle,
@@ -752,8 +836,12 @@ pub fn timer_widget_set_size(
                 let phys_w = (new_w * scale).round() as i32;
                 let (ox, _) = dock_to_xy(st.dock, area, old_w, 1);
                 let span = (area.w - phys_w).max(1);
-                let anchor_x = if mirrored(st.dock) { ox + old_w - phys_w } else { ox };
-                st.dock.ratio = (f64::from(anchor_x) / f64::from(span)).clamp(0.0, 1.0);
+                let anchor_x = if st.anchor_right {
+                    ox + old_w - phys_w
+                } else {
+                    ox
+                };
+                st.dock.ratio = (f64::from(anchor_x - area.x) / f64::from(span)).clamp(0.0, 1.0);
             }
         }
         st.width = new_w;
@@ -809,7 +897,10 @@ fn snap_sender() -> &'static mpsc::Sender<AppHandle> {
 pub(crate) fn on_moved(app: &AppHandle) {
     // Программные перестановки (анимация ширины, рельса) сами шлют Moved —
     // им snap не нужен: док уже известен точно (вердикт 30.11, «пружина»).
-    if state().last_geom_change.is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+    if state()
+        .last_geom_change
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(400))
+    {
         return;
     }
     let _ = snap_sender().send(app.clone());
@@ -822,23 +913,32 @@ fn snap_now(app: &AppHandle) {
     let Some(win) = app.get_webview_window(LABEL) else {
         return;
     };
-    let Ok(position) = win.outer_position() else { return };
+    let Ok(position) = win.outer_position() else {
+        return;
+    };
     let Ok(size) = win.outer_size() else { return };
     let Some((area, scale)) = work_area_for(app) else {
         return;
     };
-    let cx = position.x + size.width as i32 / 2;
-    let cy = position.y + size.height as i32 / 2;
-    let (width, height) = {
+    let (width, height, anchor_right) = {
         let st = state();
-        (st.width, st.height)
+        (st.width, st.height, st.anchor_right)
     };
     let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
     let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    // Центр пилюли, а не окна: пилюля прижата к якорному концу окна.
+    let chip_x = if anchor_right {
+        position.x + size.width as i32 - w
+    } else {
+        position.x
+    };
+    let cx = chip_x + w / 2;
+    let cy = position.y + size.height as i32 / 2;
     let dock = snap_to_edge(cx, cy, area, w, h);
     {
         let mut st = state();
         st.dock = dock;
+        st.anchor_right = anchor_right_for(dock);
         // Следующая перестановка обязана примениться даже в ту же точку.
         st.placed = None;
     }
@@ -860,7 +960,6 @@ fn update_settings_types_valid(payload: &serde_json::Value) -> bool {
         .iter()
         .all(|key| payload.get(key).is_none_or(|value| value.is_boolean()))
 }
-
 
 /// Рельсовое перетаскивание (вердикт владельца 30.11): точка курсора в
 /// логических экранных px проецируется на периметр — пилюля мгновенно едет
@@ -893,10 +992,12 @@ pub fn timer_widget_drag_to(
     let dock = snap_to_edge(cx, cy, area, w, h);
     let (x, y) = dock_to_xy(dock, area, w, h);
     let touch = frame_touches(x, y, w, h, area);
-    let sig = (dock.edge, mirrored(dock), touch);
+    let anchor_right = anchor_right_for(dock);
+    let sig = (dock.edge, anchor_right, touch);
     let changed = {
         let mut st = state();
         st.dock = dock;
+        st.anchor_right = anchor_right;
         st.placed = None;
         let changed = sig != prev;
         st.dock_sig = sig;
@@ -943,10 +1044,7 @@ pub fn timer_widget_action(
     if !is_widget(window.label()) {
         return Err("invalid_window".into());
     }
-    let action = payload
-        .get("action")
-        .and_then(|a| a.as_str())
-        .unwrap_or("");
+    let action = payload.get("action").and_then(|a| a.as_str()).unwrap_or("");
     if !matches!(
         action,
         "pause" | "resume" | "stop" | "open-task" | "update-settings"
@@ -992,6 +1090,44 @@ mod tests {
     const W: i32 = 150;
     const H: i32 = 40;
 
+    /** Окно фиксированной ширины не двигается при раскрытии/сужении: на
+     *  боковых рёбрах пилюля прижата к якорному концу окна, смена её ширины
+     *  меняет только регион (вердикт 30.11 — мерцание справа и сверху). */
+    #[test]
+    fn окно_неподвижно_при_смене_ширины_пилюли() {
+        let a = area();
+        let win_w = 400;
+        for (edge, anchor_right) in [(Edge::Left, false), (Edge::Right, true)] {
+            let dock = Dock { edge, ratio: 0.3 };
+            assert_eq!(anchor_right_for(dock), anchor_right);
+            let place = |w: i32| {
+                let (x, y) = dock_to_xy(dock, a, w, H);
+                (window_x_for(x, w, win_w, anchor_right), y)
+            };
+            assert_eq!(place(110), place(320), "{edge:?}");
+        }
+        // Правое ребро: правый край окна — у рамки монитора.
+        let (x, _) = dock_to_xy(
+            Dock {
+                edge: Edge::Right,
+                ratio: 0.0,
+            },
+            a,
+            110,
+            H,
+        );
+        assert_eq!(window_x_for(x, 110, win_w, true) + win_w, a.x + a.w);
+        // Верх, правая половина: якорь справа.
+        assert!(anchor_right_for(Dock {
+            edge: Edge::Top,
+            ratio: 0.8
+        }));
+        assert!(!anchor_right_for(Dock {
+            edge: Edge::Top,
+            ratio: 0.2
+        }));
+    }
+
     /** Док раскладывает пилюлю заподлицо по периметру: верх — горизонталь,
      *  бока — вертикаль вдоль рамки; концы рёбер зажимаются (ratio clamp). */
     #[test]
@@ -999,43 +1135,107 @@ mod tests {
         let a = area();
         // Верх по центру: x центрируется в пролёте (1920−150)/2 = 885.
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Top, ratio: 0.5 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 0.5
+                },
+                a,
+                W,
+                H
+            ),
             (885, 0)
         );
         // Лево: вертикаль по центру (1040−40)/2 = 500.
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Left, ratio: 0.5 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Left,
+                    ratio: 0.5
+                },
+                a,
+                W,
+                H
+            ),
             (0, 500)
         );
         // Право: правый край прибит к рамке (1920−150), вертикаль по центру.
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Right, ratio: 0.5 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Right,
+                    ratio: 0.5
+                },
+                a,
+                W,
+                H
+            ),
             (1770, 500)
         );
         // Края углов: tl/tr/br/bl — ratio 0/1 на своих рёбрах.
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Top, ratio: 0.0 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 0.0
+                },
+                a,
+                W,
+                H
+            ),
             (0, 0),
             "угол tl через верхнее ребро"
         );
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Top, ratio: 1.0 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 1.0
+                },
+                a,
+                W,
+                H
+            ),
             (1770, 0),
             "угол tr через верхнее ребро"
         );
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Left, ratio: 1.0 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Left,
+                    ratio: 1.0
+                },
+                a,
+                W,
+                H
+            ),
             (0, 1000),
             "угол bl — конец левого ребра, ровно на панель задач"
         );
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Right, ratio: 1.0 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Right,
+                    ratio: 1.0
+                },
+                a,
+                W,
+                H
+            ),
             (1770, 1000),
             "угол br — конец правого ребра"
         );
         // Мусорный ratio зажимается, не уводя пилюлю за периметр.
         assert_eq!(
-            dock_to_xy(Dock { edge: Edge::Top, ratio: 2.5 }, a, W, H),
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 2.5
+                },
+                a,
+                W,
+                H
+            ),
             (1770, 0)
         );
     }
