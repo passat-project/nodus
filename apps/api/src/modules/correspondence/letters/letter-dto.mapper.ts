@@ -11,6 +11,7 @@ import {
   type LetterDetail,
   type LetterListItem,
   type LetterRef,
+  type UserRef,
 } from '@nodus/contracts';
 
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
@@ -229,6 +230,9 @@ export class LetterDtoMapper {
       attachedRefs: readonly LetterAttachedRefRow[];
       /** Строки `letter_participants` (#463): наблюдатели и получатели. */
       participants: readonly { userId: string; role: string }[];
+      /** Держатели «требует моего действия» (#463, ADR-0026 п.2) — сотрудники
+       *  из проекции `letter_action_holders`; имена гидрируются пачкой. */
+      awaiting: readonly string[];
       /** Из письма уже созданы поручения — проект только для чтения. */
       projectLocked: boolean;
     },
@@ -238,6 +242,7 @@ export class LetterDtoMapper {
       users: [
         ...(row.registrarId ? [row.registrarId] : []),
         ...extra.participants.map((participant) => participant.userId),
+        ...extra.awaiting,
       ],
       actor,
     });
@@ -321,8 +326,12 @@ export class LetterDtoMapper {
       resolution: row.resolution,
       observers: peopleOfRole(refs.users, extra.participants, 'observer'),
       readers: peopleOfRole(refs.users, extra.participants, 'reader'),
-      // «От кого ждут кнопку» и раунд сбора заполняются проекцией держателей (#463).
-      awaiting: [],
+      // «От кого ждут кнопку» (#463, ADR-0026 п.2): держатели проекции —
+      // ссылки сотрудников, как адресат. Раунд сбора (`press`) подключает
+      // перенос цикла отметок в движок (оркестратор).
+      awaiting: extra.awaiting
+        .map((userId) => refs.users.get(userId))
+        .filter((user): user is UserRef => user !== undefined),
       press: null,
       projectLocked: extra.projectLocked,
     };

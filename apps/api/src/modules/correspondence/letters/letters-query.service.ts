@@ -42,6 +42,7 @@ import {
 } from '../access/letter-access.js';
 import { LetterAttachedRefsRepository } from './letter-attached-refs.repository.js';
 import { LetterDtoMapper } from './letter-dto.mapper.js';
+import { LetterHoldersRepository } from './letter-holders.repository.js';
 import { LetterThreadingService } from './letter-threading.service.js';
 import type { LetterCursor, LetterDetailRow, LetterListRow } from './letter-row.js';
 import { LettersRepository, listOrderOf } from './letters.repository.js';
@@ -72,6 +73,9 @@ export class LettersQueryService {
     // Поручения письма (#463): связь «поручение ← письмо» читается только
     // портом задач (I3) — карточке нужен признак «проект заперт».
     @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
+    // Держатели «требует моего действия» (#463, ADR-0026 п.2) — проекция
+    // движка, карточка читает её как есть.
+    private readonly holders: LetterHoldersRepository,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
@@ -162,6 +166,9 @@ export class LettersQueryService {
     // Поручения письма (#463): после первого созданного проекта не сменить —
     // признак карточки считает порт задач, не таблицы (I3).
     const projectLocked = (await this.origins.countCreatedFrom({ kind: 'letter', id })) > 0;
+    // Держатели «требует моего действия» (#463, ADR-0026 п.2): проекция движка,
+    // пересчитывается обработчиками событий; карточка только читает.
+    const awaiting = (await this.holders.holdersOf([id])).get(id) ?? [];
     const detail = await this.mapper.toDetail(
       effectiveRow,
       attachments,
@@ -173,6 +180,7 @@ export class LettersQueryService {
         counterpartySuggestion,
         attachedRefs,
         participants,
+        awaiting,
         projectLocked,
       },
     );

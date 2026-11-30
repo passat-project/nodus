@@ -44,6 +44,21 @@ export interface CreatedTaskRow {
   createdAt: string;
 }
 
+/** Снимок итога задачи для сообщения шага «Написать в чат» (#463): задача,
+ *  созданная из записи-источника, получила итог — блок «Задача «…»: итог» в
+ *  чате записи. Снимок на момент события: правки итога блок не догоняют. */
+export interface TaskResultSnapshot {
+  taskId: string;
+  number: number;
+  title: string;
+  /** Название текущей стадии задачи (как в DTO). */
+  stageName: string;
+  /** Итог целевой стадии; null — не в итоге. */
+  outcome: 'success' | 'cancelled' | 'rejected' | null;
+  /** Текст последней ревизии итога (`task_results`), обрезан до 5000. */
+  text: string;
+}
+
 export interface TaskOriginReader {
   /** Живые задачи, созданные из записи, ВИДИМЫЕ смотрящему (та же функция
    *  видимости, что карточка/списки задач). Порядок created_at, id; не
@@ -65,4 +80,10 @@ export interface TaskOriginReader {
 
   /** Запись-источник задачи (по record_origins) или null. */
   originOf(taskId: string, tx?: TransactionClient): Promise<TaskOriginSource | null>;
+
+  /** Снимок итога задачи для блока сообщения шага (#463): БЕЗ проверки
+   *  видимости — видимость блока задаёт чат записи-источника (круг письма
+   *  включает участников поручений). Удалённая или несуществующая задача —
+   *  null; итога нет — пустой текст. */
+  resultSnapshot(taskId: string, tx?: TransactionClient): Promise<TaskResultSnapshot | null>;
 }

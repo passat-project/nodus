@@ -18,6 +18,11 @@ import {
 } from './events/letter-assignment-members.handler.js';
 import { LetterFormulaLifecycleHandler } from './events/letter-formula-lifecycle.handler.js';
 import {
+  LetterHoldersHandler,
+  LetterHoldersPublishedHandler,
+  LetterHoldersRunner,
+} from './events/letter-holders.handler.js';
+import {
   LetterFormulaDefinitionHandler,
   LetterFormulaRecalcHandler,
   LetterFormulaRegisteredHandler,
@@ -44,6 +49,8 @@ import { LetterFieldsValidator } from './letters/letter-fields.validator.js';
 import { LetterFieldsWriter } from './letters/letter-fields.writer.js';
 import { LetterFormulaController } from './letters/letter-formula.controller.js';
 import { LetterFormulaService } from './letters/letter-formula.service.js';
+import { LetterHoldersRepository } from './letters/letter-holders.repository.js';
+import { LetterHoldersService } from './letters/letter-holders.service.js';
 import { LetterRelationsController } from './letters/letter-relations.controller.js';
 import { LetterRelationsRepository } from './letters/letter-relations.repository.js';
 import { LetterResolutionWriter } from './letters/letter-resolution.writer.js';
@@ -112,6 +119,14 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LettersExtRepository,
     LetterRelationsRepository,
     LetterAttachedRefsRepository,
+    // Держатели «требует моего действия» (#463, ADR-0026 п.2): таблица
+    // `letter_action_holders`, пересчёт по событиям письма и публикации
+    // маршрута; карточка читает проекцию, журнал и счётчик (#465) — её же.
+    LetterHoldersRepository,
+    LetterHoldersService,
+    LetterHoldersRunner,
+    LetterHoldersHandler,
+    LetterHoldersPublishedHandler,
     // Уборка значений удалённого атрибута (#582): событие custom_field.definition_changed.
     LetterFieldValuesCleanupHandler,
     // Круг письма по поручениям (#463): события задач пересобирают роль `task`

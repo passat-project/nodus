@@ -2343,12 +2343,13 @@ model Letter {
   /// умолчанию флаг никому не выдаётся, даже администратору.
   confidential Boolean @default(false)
 
-  attachments  LetterAttachment[]
-  attachedRefs LetterAttachedRef[]
-  participants LetterParticipant[]
-  views        LetterView[]
-  relations    LetterRelation[]    @relation("LetterRelationsFrom")
-  replyToLink  LetterRelation[]    @relation("LetterRelationsTo")
+  attachments   LetterAttachment[]
+  attachedRefs  LetterAttachedRef[]
+  participants  LetterParticipant[]
+  views         LetterView[]
+  actionHolders LetterActionHolder[]
+  relations     LetterRelation[]    @relation("LetterRelationsFrom")
+  replyToLink   LetterRelation[]    @relation("LetterRelationsTo")
 
   @@unique([regSeriesId, regYear, regSeq])
   /// Очередь «Новые» и реестр зарегистрированных (keyset, id — tiebreak).
@@ -2425,6 +2426,23 @@ model LetterView {
   @@id([letterId, userId])
   @@index([userId])
   @@map("letter_views")
+}
+
+/// Держатель «требует моего действия» у письма (#463, ADR-0026 п.2): от кого
+/// сейчас ждут кнопку — люди ролей кнопок-переходов «действие» текущего статуса
+/// и ожидающие отметки сбора. Проекция движка «Процессы»: пересчитывается
+/// идемпотентно по событиям письма и публикации маршрута; в строке — только
+/// действующие сотрудники на момент пересчёта.
+model LetterActionHolder {
+  letterId  String   @map("letter_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@id([letterId, userId])
+  @@index([userId, letterId])
+  @@map("letter_action_holders")
 }
 
 /// Связь письма с письмом (#56, Р5; UI связей — #461): сейчас единственный

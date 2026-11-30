@@ -7,11 +7,16 @@ import {
   type CustomFieldValues,
   type ProjectRole,
   type TransitionFormInput,
+  type WorkflowActorRole,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import type {
   WorkflowActor,
   WorkflowActorSubject,
@@ -40,7 +45,7 @@ import {
   resolutionChangeOf,
   scalarDiff,
 } from './letter-form-fields.js';
-import { letterRolesOf } from './letter-role-people.js';
+import { letterRolePeople, letterRolesOf } from './letter-role-people.js';
 import { LetterStageMover } from './letter-stage.mover.js';
 
 /** Пачка фонового переноса писем (как у задач: своя транзакция на пачку). */
@@ -68,6 +73,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     private readonly events: EventBus,
     private readonly resolution: LetterResolutionWriter,
     private readonly fields: LetterFieldsWriter,
+    @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
 
   async lock(tx: TransactionClient, letterId: string): Promise<void> {
@@ -110,6 +116,23 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
         definitions.map((d) => d.id),
       ),
     };
+  }
+
+  /** Люди ролей письма (#463, ADR-0026 п.2) — обратная сторона
+   *  `subject().roles`: держатели «требует моего действия» и источник сбора
+   *  `role`. Только действующие сотрудники: уволенный кнопку не ждёт. */
+  async peopleOfRoles(
+    tx: TransactionClient,
+    letterId: string,
+    roles: readonly string[],
+  ): Promise<string[]> {
+    const letter = await this.letters.findDetailById(letterId, tx);
+    if (!letter) return [];
+    const participants = await this.letters.participants(letterId, tx);
+    const people = letterRolePeople(letter, participants, roles as readonly WorkflowActorRole[]);
+    if (people.length === 0) return [];
+    const active = new Set(await this.profiles.filterActiveUserIds(people, tx));
+    return people.filter((userId) => active.has(userId));
   }
 
   async applyForm(

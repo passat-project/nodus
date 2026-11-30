@@ -49,6 +49,7 @@ function setup(
   };
   const events = { emit: vi.fn(async () => void 0) };
   const resolution = { apply: vi.fn(async () => void 0) };
+  const profiles = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };
   const fields = {
     lockedFieldIds: vi.fn(async () => new Set<string>()),
     applyFormulaValues: vi.fn(
@@ -80,6 +81,7 @@ function setup(
     events as never,
     resolution as never,
     fields as never,
+    profiles as never,
   );
   return { adapter, letters, events, applier, resolution, fields };
 }
