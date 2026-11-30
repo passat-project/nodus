@@ -153,8 +153,6 @@ export const lettersStrings = {
    *  входящего (#463, указание владельца 07.12): главное для руководства. */
   resolutionBlock: {
     title: 'Резолюция',
-    waiting: 'Ждёт',
-    waitingResolution: 'Ждёт резолюции',
     resolver: 'Расписал',
     executor: 'Исполнитель письма',
     deadline: 'Срок',
@@ -174,7 +172,6 @@ export const lettersStrings = {
     addDeadline: 'Срок',
     addFullForm: 'Полная форма',
     addHint: 'Enter — создать, Esc — отмена',
-    signedBy: 'Расписал',
   },
   /** Карточка письма. */
   card: {
