@@ -125,6 +125,83 @@ export const shellInfoSchema = z.object({
 });
 export type ShellInfo = z.infer<typeof shellInfoSchema>;
 
+/**
+ * Настройки плашки таймера (#1049) в payload состояния — РАЗРЕШЁННЫЕ
+ * (дефолты применены, оба поля обязательны). Личная настройка сотрудника
+ * в ui prefs хранится частичной (`timerWidgetPrefSchema`, оба поля
+ * необязательны) — клиент моста дополняет дефолтами до этой формы:
+ * `expanded` false (компакт — дефолт концепта), `showSeconds` false.
+ */
+export const timerWidgetSettingsSchema = z.object({
+  /** Развёрнутый размер: имя задачи и стоп; false — компактная пилюля. */
+  expanded: z.boolean(),
+  /** Показывать секунды во времени (HH:MM:SS); false — HH:MM. */
+  showSeconds: z.boolean(),
+});
+export type TimerWidgetSettings = z.infer<typeof timerWidgetSettingsSchema>;
+
+/** Дефолты настроек плашки (#1049): компакт, без секунд — концепт 25.11. */
+export const TIMER_WIDGET_DEFAULT_SETTINGS: TimerWidgetSettings = {
+  expanded: false,
+  showSeconds: false,
+};
+
+/**
+ * Состояние плашки таймера для оболочки (#1049, веб → оболочка, команда
+ * `setTimerWidgetState`): всё, что нужно always-on-top окну-плашке.
+ * `null` — таймера нет, плашка скрыта. `elapsedSeconds` — полное учтённое
+ * время на момент `updatedAt` (у paused-таймера не тикает); плашка дотикивет
+ * локально от этого якоря, поэтому частые push не нужны — только смены
+ * состояния/задачи/настроек/темы. Тема дублируется из приложения (попапы
+ * получают её тем же путём): Rust-сторона при показе подменяет своей —
+ * она authority для окон оболочки.
+ */
+export const timerWidgetStateSchema = z.object({
+  /** Id открытой записи времени — действия плашки ссылаются на неё. */
+  entryId: z.uuid(),
+  /** Задача таймера: клик по имени открывает карточку. */
+  task: z.object({
+    id: z.uuid(),
+    number: z.number().int().min(0),
+    title: z.string().min(1).max(500),
+  }),
+  /** Тикает или на паузе (пауза НЕ прячет плашку — жёлтая точка, «Продолжить»). */
+  state: z.enum(['running', 'paused']),
+  /** Полное учтённое время на момент updatedAt, секунды. */
+  elapsedSeconds: z.number().int().min(0),
+  /** Момент, которому соответствует elapsedSeconds (ISO datetime). */
+  updatedAt: z.iso.datetime(),
+  /** Тема приложения: плашка следует за ней, не за Windows. */
+  theme: z.enum(['light', 'dark']),
+  /** Разрешённые настройки размера/секунд. */
+  settings: timerWidgetSettingsSchema,
+});
+export type TimerWidgetState = z.infer<typeof timerWidgetStateSchema>;
+
+/**
+ * Событие «оболочка → веб»: действие пользователя в плашке таймера (#1049).
+ * Оболочка не знает семантики — пересылает намерение; права и мутации —
+ * на веб-стороне (pause/resume/stop — команды таймера; open-task — карточка;
+ * update-settings — личная настройка ui prefs). Поля сгруппированы общей
+ * схемой: entryId обязателен для команд таймера, expanded/showSeconds —
+ * только у update-settings.
+ */
+export const timerWidgetActionEventSchema = z
+  .object({
+    action: z.enum(['pause', 'resume', 'stop', 'open-task', 'update-settings']),
+    /** Запись таймера, над которой действие (не требуется update-settings). */
+    entryId: z.uuid().optional(),
+    /** Новый размер — только update-settings. */
+    expanded: z.boolean().optional(),
+    /** Новый показ секунд — только update-settings. */
+    showSeconds: z.boolean().optional(),
+  })
+  .refine((a) => a.action === 'update-settings' || typeof a.entryId === 'string', {
+    message: 'entryId обязателен для действий таймера',
+    path: ['entryId'],
+  });
+export type TimerWidgetActionEvent = z.infer<typeof timerWidgetActionEventSchema>;
+
 /** Событие «оболочка → веб»: ответ из попапа (текст уже подтверждён пользователем). */
 export const popupReplyEventSchema = z.object({
   id: z.string().min(1).max(200),
@@ -197,6 +274,9 @@ export const DESKTOP_BRIDGE_EVENTS = {
   /** Загрузка завершилась (эпик #1038): payload — `downloadEntrySchema`,
    *  полная запись реестра (панель «Загрузки» портала живёт на ней). */
   downloadFinished: 'download-finished',
+  /** Действие пользователя в плашке таймера (#1049): payload —
+   *  `timerWidgetActionEventSchema` (pause/resume/stop/open-task/update-settings). */
+  timerWidgetAction: 'timer-widget-action',
 } as const;
 export type DesktopBridgeEventType =
   (typeof DESKTOP_BRIDGE_EVENTS)[keyof typeof DESKTOP_BRIDGE_EVENTS];

@@ -33,6 +33,9 @@ interface NodusDesktopGlobal {
   downloadsList?(): Promise<unknown>;
   downloadReveal?(path: string): Promise<void>;
   dismissPopups(conversationId: string): Promise<void>;
+  /** Плашка таймера (#1049): пуш состояния (null — скрыть). Только новые
+   *  оболочки — установленная старая команды не знает, веб молча no-op. */
+  setTimerWidgetState?(state: unknown): Promise<void>;
   setUiTheme(theme: 'light' | 'dark'): Promise<void>;
   getShellInfo(): Promise<unknown>;
   getUpdateState(): Promise<unknown>;
@@ -50,6 +53,16 @@ declare global {
 
 export function getDesktopBridge(): NodusDesktopGlobal | null {
   return typeof window !== 'undefined' && window.nodusDesktop ? window.nodusDesktop : null;
+}
+
+/**
+ * Плашка таймера (#1049) есть в этой оболочке: команда пуша объявлена.
+ * Старая установленная оболочка команды не знает — там остаётся чип топбара,
+ * иначе индикатор идущего таймера пропал бы совсем (обновление оболочки ждёт
+ * решения пользователя, #263).
+ */
+export function hasTimerWidget(): boolean {
+  return typeof getDesktopBridge()?.setTimerWidgetState === 'function';
 }
 
 /** Портал открыт внутри десктоп-оболочки (не в браузере). */

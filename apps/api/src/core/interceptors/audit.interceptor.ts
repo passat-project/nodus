@@ -10,7 +10,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { tap, type Observable } from 'rxjs';
 import type { AuthUser } from '@nodus/contracts';
 
-import { AUDIT_KEY, type AuditMetadata } from '../decorators/audit.decorator.js';
+import { AUDIT_KEY, AUDIT_SKIP_KEY, type AuditMetadata } from '../decorators/audit.decorator.js';
 import { REQUEST_USER_KEY } from '../decorators/get-user.decorator.js';
 import { AuditRepository } from '../audit/audit.repository.js';
 import { maskTokenPath } from '../logging/mask-token-path.js';
@@ -46,6 +46,9 @@ export class AuditInterceptor implements NestInterceptor {
     return next.handle().pipe(
       tap({
         next: (body: unknown) => {
+          // Семантический no-op (#1049): состояние не изменилось — повторное
+          // действие не оставляет следа ни в событиях, ни в аудите.
+          if ((request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY]) return;
           const reply = http.getResponse<FastifyReply>();
           const user = (request as FastifyRequest & { [REQUEST_USER_KEY]?: AuthUser })[
             REQUEST_USER_KEY
@@ -57,8 +60,20 @@ export class AuditInterceptor implements NestInterceptor {
               ? body.id
               : undefined;
           const params = (request as FastifyRequest & { params?: Record<string, unknown> }).params;
-          const paramId = typeof params?.id === 'string' ? params.id : undefined;
-          const entityId = bodyId ?? paramId;
+          // Записи времени адресуются параметром `entryId` — без фолбэка
+          // журнал терял id сущности у pause/resume/delete (#1049).
+          const paramId =
+            typeof params?.id === 'string'
+              ? params.id
+              : typeof params?.entryId === 'string'
+                ? params.entryId
+                : undefined;
+          const bodyEntryId =
+            body !== null && typeof body === 'object' && 'entryId' in body
+              ? (body as { entryId?: unknown }).entryId
+              : undefined;
+          const entityId =
+            bodyId ?? (typeof bodyEntryId === 'string' ? bodyEntryId : undefined) ?? paramId;
           this.audit
             .append({
               actorId: user?.id ?? null,

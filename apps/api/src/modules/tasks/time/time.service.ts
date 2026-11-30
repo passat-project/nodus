@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- таймер (#1049): единая машина состояний start/pause/resume/stop и серверная математика сегментов держатся рядом, разрез скрыл бы инвариант накопления */
 import { Inject, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
@@ -41,6 +42,8 @@ type EntryRow = {
   method: string;
   startedAt: Date | null;
   endedAt: Date | null;
+  pausedAt: Date | null;
+  accumulatedSeconds: number;
   comment: string | null;
   createdAt: Date;
 };
@@ -48,6 +51,30 @@ type EntryRow = {
 /** Идущая запись таймера (ещё не остановлена). */
 export function isRunningTimer(entry: { method: string; endedAt: Date | null }): boolean {
   return entry.method === 'timer' && entry.endedAt === null;
+}
+
+/** Секунды текущего рабочего сегмента (#1049): floor разницы моментов. */
+export function segmentSeconds(startedAt: Date, now: Date): number {
+  return Math.floor((now.getTime() - startedAt.getTime()) / 1000);
+}
+
+/** Полное учтённое время открытого таймера на момент now (#1049): накопленное
+ *  прошлых сегментов + текущий сегмент; на паузе сегмент не тикает. */
+export function elapsedSecondsOf(
+  entry: { startedAt: Date; pausedAt: Date | null; accumulatedSeconds: number },
+  now: Date,
+): number {
+  if (entry.pausedAt) return entry.accumulatedSeconds;
+  return entry.accumulatedSeconds + segmentSeconds(entry.startedAt, now);
+}
+
+/** Минуты закрываемой записи таймера (#1049): честное округление полных
+ *  секунд, потолок суток. */
+export function timerMinutesOf(
+  entry: { startedAt: Date; pausedAt: Date | null; accumulatedSeconds: number },
+  now: Date,
+): number {
+  return Math.min(TIMER_CAP_MINUTES, Math.round(elapsedSecondsOf(entry, now) / 60));
 }
 
 /**
@@ -157,7 +184,38 @@ export class TimeService {
       () => false,
     );
     if (!visible) return null;
-    return { entryId: entry.id, task: entry.task, startedAt: entry.startedAt.toISOString() };
+    const { startedAt, pausedAt, accumulatedSeconds, task } = entry;
+    return this.runningTimerDto({ id: entry.id, startedAt, pausedAt, accumulatedSeconds, task });
+  }
+
+  /** DTO открытого таймера (#1049): состояние и elapsedSeconds — на момент
+   *  ответа (running дотикал до now, paused заморожен накопленным). */
+  private runningTimerDto(
+    entry: {
+      id: string;
+      startedAt: Date;
+      pausedAt: Date | null;
+      accumulatedSeconds: number;
+      task: { id: string; number: number; title: string };
+    },
+    now: Date = new Date(),
+  ): RunningTimer {
+    return {
+      entryId: entry.id,
+      task: entry.task,
+      startedAt: entry.startedAt.toISOString(),
+      state: entry.pausedAt ? 'paused' : 'running',
+      accumulatedSeconds: entry.accumulatedSeconds,
+      pausedAt: entry.pausedAt?.toISOString() ?? null,
+      elapsedSeconds: elapsedSecondsOf(
+        {
+          startedAt: entry.startedAt,
+          pausedAt: entry.pausedAt,
+          accumulatedSeconds: entry.accumulatedSeconds,
+        },
+        now,
+      ),
+    };
   }
 
   async start(user: AuthUser, taskId: string): Promise<RunningTimer> {
@@ -188,6 +246,168 @@ export class TimeService {
       throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
   }
 
+  /**
+   * Пауза таймера (#1049): текущий сегмент досчитывается в accumulated_seconds,
+   * paused_at фиксирует момент остановки отсчёта. Семантически идемпотентна:
+   * повторная пауза в paused возвращает текущее состояние без нового события
+   * (changed=false — контроллер гасит и аудит); без открытого таймера — 409.
+   */
+  async pause(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
+    // Доступ мог быть отозван при открытом таймере: mutation не должна
+    // раскрывать актуальное название задачи, которую current() уже скрывает.
+    const probe = await this.repo.findRunningTimerWithTask(user.id);
+    if (probe?.task) {
+      const visible = await this.query.visibleRow(user, probe.task.id).then(
+        () => true,
+        () => false,
+      );
+      // Как current(): скрытый таймер неотличим от отсутствующего, иначе
+      // разница 404/409 сама раскрывала бы существование скрытой задачи.
+      if (!visible)
+        throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+    }
+    const result = await this.txRunner.run(async (tx) => {
+      const running = await this.repo.findRunningTimerWithTaskInTx(tx, user.id);
+      if (!running?.startedAt || !running.task) return null;
+      // В const — narrowing property access сбрасывается await-вызовами ниже.
+      const startedAt = running.startedAt;
+      const task = running.task;
+      const base = { id: running.id, startedAt, task };
+      if (running.pausedAt) {
+        return {
+          entry: {
+            ...base,
+            pausedAt: running.pausedAt,
+            accumulatedSeconds: running.accumulatedSeconds,
+          },
+          changed: false,
+        };
+      }
+      const now = new Date();
+      const accumulatedSeconds = running.accumulatedSeconds + segmentSeconds(startedAt, now);
+      const paused = await this.repo.pauseTimer(tx, running.id, now, accumulatedSeconds);
+      if (!paused) {
+        // Гонка с параллельной паузой (два клиента/двойной клик): запись уже
+        // в целевом состоянии — отдаём её как есть, без события и аудита.
+        const after = await this.repo.findByIdInTx(tx, running.id);
+        if (!after || after.endedAt || !after.pausedAt)
+          throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+        return {
+          entry: {
+            ...base,
+            pausedAt: after.pausedAt,
+            accumulatedSeconds: after.accumulatedSeconds,
+          },
+          changed: false,
+        };
+      }
+      await this.eventBus.emit(
+        tx,
+        TASK_EVENTS.TIMER_PAUSED,
+        {
+          taskId: task.id,
+          number: task.number,
+          audience: [user.id],
+          entryId: running.id,
+          userId: user.id,
+        },
+        { actorId: user.id, aggregateType: 'task', aggregateId: task.id },
+      );
+      return {
+        entry: { ...base, pausedAt: now as Date | null, accumulatedSeconds },
+        changed: true,
+      };
+    });
+    if (!result)
+      throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+    return { timer: this.runningTimerDto(result.entry), changed: result.changed };
+  }
+
+  /**
+   * Продолжение таймера (#1049): новый рабочий сегмент стартует с now,
+   * накопленное прошлых сегментов сохраняется. Семантически идемпотентно:
+   * повторный resume в running возвращает текущее состояние без нового
+   * события (changed=false — контроллер гасит и аудит); без открытого
+   * таймера — 409.
+   */
+  async resume(user: AuthUser): Promise<{ timer: RunningTimer; changed: boolean }> {
+    // Доступ мог быть отозван при открытом таймере: mutation не должна
+    // раскрывать актуальное название задачи, которую current() уже скрывает.
+    const probe = await this.repo.findRunningTimerWithTask(user.id);
+    if (probe?.task) {
+      const visible = await this.query.visibleRow(user, probe.task.id).then(
+        () => true,
+        () => false,
+      );
+      // Как current(): скрытый таймер неотличим от отсутствующего, иначе
+      // разница 404/409 сама раскрывала бы существование скрытой задачи.
+      if (!visible)
+        throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+    }
+    const result = await this.txRunner.run(async (tx) => {
+      const running = await this.repo.findRunningTimerWithTaskInTx(tx, user.id);
+      if (!running?.startedAt || !running.task) return null;
+      const startedAt = running.startedAt;
+      const task = running.task;
+      if (!running.pausedAt) {
+        return {
+          entry: {
+            id: running.id,
+            startedAt,
+            pausedAt: null,
+            accumulatedSeconds: running.accumulatedSeconds,
+            task,
+          },
+          changed: false,
+        };
+      }
+      const now = new Date();
+      const resumed = await this.repo.resumeTimer(tx, running.id, now);
+      if (!resumed) {
+        // Гонка с параллельным продолжением (два клиента/двойной клик):
+        // таймер уже тикает — отдаём его как есть, без второго события.
+        const after = await this.repo.findByIdInTx(tx, running.id);
+        if (!after || after.endedAt || after.pausedAt || !after.startedAt)
+          throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+        return {
+          entry: {
+            id: after.id,
+            startedAt: after.startedAt,
+            pausedAt: null,
+            accumulatedSeconds: after.accumulatedSeconds,
+            task,
+          },
+          changed: false,
+        };
+      }
+      await this.eventBus.emit(
+        tx,
+        TASK_EVENTS.TIMER_RESUMED,
+        {
+          taskId: task.id,
+          number: task.number,
+          audience: [user.id],
+          entryId: running.id,
+          userId: user.id,
+        },
+        { actorId: user.id, aggregateType: 'task', aggregateId: task.id },
+      );
+      return {
+        entry: {
+          id: running.id,
+          startedAt: now,
+          pausedAt: null,
+          accumulatedSeconds: running.accumulatedSeconds,
+          task,
+        },
+        changed: true,
+      };
+    });
+    if (!result)
+      throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+    return { timer: this.runningTimerDto(result.entry), changed: result.changed };
+  }
+
   private async stopRunning(tx: TransactionClient, userId: string): Promise<boolean> {
     const running = await this.repo.findRunningTimer(userId, tx);
     if (!running?.startedAt) return false;
@@ -197,9 +417,15 @@ export class TimeService {
     // фантомных минут в spent нет (10 старт-стопов по секунде ≠ +10 мин,
     // вердикт владельца 24.10.2026). Гейт time_logged на spent>0 такая
     // запись не откроет — клик туда-сюда «учёт времени» не имитирует.
-    const minutes = Math.min(
-      TIMER_CAP_MINUTES,
-      Math.round((now.getTime() - running.startedAt.getTime()) / 60_000),
+    // Пауза (#1049): полные секунды = накопленное прошлых сегментов + текущий
+    // сегмент; у paused-таймера текущий сегмент заморожен — только накопленное.
+    const minutes = timerMinutesOf(
+      {
+        startedAt: running.startedAt,
+        pausedAt: running.pausedAt,
+        accumulatedSeconds: running.accumulatedSeconds,
+      },
+      now,
     );
     await this.repo.closeTimer(tx, running.id, now, minutes);
     if (running.taskId) {
@@ -267,6 +493,8 @@ export class TimeService {
       method: r.method as TimeEntry['method'],
       startedAt: r.startedAt?.toISOString() ?? null,
       endedAt: r.endedAt?.toISOString() ?? null,
+      pausedAt: r.pausedAt?.toISOString() ?? null,
+      accumulatedSeconds: r.accumulatedSeconds,
       comment: r.comment,
       createdAt: r.createdAt.toISOString(),
     }));

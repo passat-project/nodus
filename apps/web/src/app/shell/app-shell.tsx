@@ -29,6 +29,7 @@ import { useWhatsNewAutoOpen } from '../../features/whats-new/model/use-whats-ne
 import { useAbsenceStatusSync } from '../../shared/absences/use-absence-status-sync.js';
 import { useUnreadTitle } from '../../shared/chat/unread-title.js';
 import { useDesktopBridge } from '../../shared/desktop/use-desktop-bridge.js';
+import { useTimerWidgetBridge } from '../../features/tasks/model/timer-widget-bridge.js';
 import { desktopSetUiTheme, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { useChatSocket } from '../../shared/socket/use-chat-socket.js';
 import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
@@ -136,6 +137,9 @@ export function AppShell() {
     [openCard],
   );
   useDesktopBridge({ onOpenLetter: openLetterFromPopup });
+  // Плашка таймера оболочки (#1049): пуш состояния таймера/настроек/темы и
+  // действия из плашки (pause/resume/stop/open-task/update-settings).
+  useTimerWidgetBridge();
   // Тосты уведомлений (#100): поверх карточек (z-[70] внутри хоста).
   const stressMode =
     typeof window !== 'undefined' &&

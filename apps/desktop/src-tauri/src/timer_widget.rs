@@ -1,0 +1,1452 @@
+//! Плашка таймера (#1049): always-on-top frameless окно на периметре монитора
+//! — живёт поверх CAD и других программ, пока идёт (или стоит на паузе)
+//! таймер учёта времени. НЕ часть личного стека попапов и НЕ слот скачивания:
+//! одиночное окно без угасания и автоскрытия — висит, пока портал не пришлёт
+//! `set_timer_widget_state(null)` (таймера нет — плашки на экране нет).
+//!
+//! Метка `popup-timer` — осознанно в пространстве `popup-*`: статическая
+//! capability `shell-ui` (windows: `popup-*`) и цикл темы `set_ui_theme`
+//! покрывают окно без правок ACL; маршрутизация `popup_ready`/`popup_get_data`
+//! — по метке, как у слота скачивания (#1038). В стек попапов окно НЕ
+//! входит: своя ветка Destroyed в lib.rs — раньше общей `popup-*`.
+//!
+//! Геометрия (канон концепта 25.11): пилюля всегда ГОРИЗОНТАЛЬНА и висит
+//! заподлицо на периметре рабочей области — верх/лево/право (низ занят
+//! панелью задач); углы tl/tr/bl/br — крайние точки боковых рёбер и верхнего,
+//! нижние углы садятся ровно на панель задач. Позиция = ребро + доля вдоль
+//! него (ratio 0..1) — переживает смену монитора/DPI; хранится локально в
+//! `timer-widget.json` конфиг-каталога (без токенов и кредов, ADR-0019).
+//! Перетаскивание — рельса периметра: мини-UI шлёт точку курсора
+//! (`timer_widget_drag_to`), Rust проецирует её на ближайшее разрешённое ребро
+//! (`snap_to_edge`) — свободного парения нет; по отпусканию док запоминается
+//! (`timer_widget_drag_end`).
+//!
+//! Фокус (#709): окно неактивируемое (`.focusable(false)` — tao держит
+//! `WS_EX_NOACTIVATE`), клики по кнопкам при этом работают, а клавиатуру
+//! плашка не крадёт ни при показе, ни при перетаскивании. Webview-ребёнок
+//! всё равно способен забрать фокус программно — HWND регистрируется в
+//! `popups::focus_targets`, гвард focus.rs возвращает каретку сам.
+//!
+//! Файл осознанно >500 строк: состояние окна (payload/готовность/геометрия/
+//! док), чистые функции геометрии и их inline-тесты держат один мьютекс и
+//! общие инварианты — по образцу download_slot.rs.
+
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Duration;
+
+use serde::Deserialize;
+use tauri::webview::WebviewWindowBuilder;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
+    SWP_NOCOPYBITS, SWP_NOZORDER, WS_EX_TRANSPARENT,
+};
+
+use crate::bridge;
+use crate::popups::show_without_activation;
+
+/// Метка окна плашки таймера. В пространстве `popup-*` — ради capability и
+/// темы (см. шапку), но маршруты стека её не знают.
+pub(crate) const LABEL: &str = "popup-timer";
+
+/// Геометрия пилюли (логические px): ширина — по факту контента (мини-UI
+/// измеряет и сообщает `timer_widget_set_size`, по образцу #406), константы —
+/// стартовые до первого измерения и границы валидации IPC. Узкая плашка:
+/// компактная пилюля ~120 px, развёрнутая с именем — до 300 (длинные имена
+/// обрезаются многоточием в самом UI).
+pub(crate) const START_W: f64 = 120.0;
+pub(crate) const START_H: f64 = 40.0;
+pub(crate) const MIN_W: f64 = 48.0;
+pub(crate) const MAX_W: f64 = 400.0;
+pub(crate) const MIN_H: f64 = 24.0;
+pub(crate) const MAX_H: f64 = 96.0;
+
+/// Ширина ОКНА плашки (логические px) — фиксированная, не меньше самой
+/// широкой пилюли. Окно не двигается и не ресайзится при раскрытии/сужении:
+/// WebView2 рисует кадр позже перестановки окна (Tauri #13270/#15569) —
+/// любая смена геометрии окна в анимации даёт мерцание у правого ребра и
+/// сверху. Анимируется только пилюля внутри, остальное окно прозрачно и
+/// пропускает клики насквозь (`start_hit_poller`). Оконный регион
+/// (SetWindowRgn) НЕ годится: он ломает прозрачность окна tao и проявляет
+/// классический заголовок — белая полоса с текстом (Tauri #16341, 30.11).
+pub(crate) const WIN_W: f64 = MAX_W;
+
+/// Период опроса курсора для сквозных кликов: пилюля «оживает» под
+/// курсором за кадр, вне её окно прозрачно для мыши.
+const HIT_POLL_MS: u64 = 16;
+
+/// Затихание Moved-шлейфа перетаскивания: спустя столько тишины считаем
+/// хват завершённым и примагничиваем окно к ближайшему ребру/углу.
+const SNAP_IDLE_MS: u64 = 220;
+
+/// Магнит углов (концепт #1049): смещение вдоль ребра ближе этого порога
+/// к концу защёлкивается ровно в угол — «примагнитка в любой угол».
+const CORNER_MAGNET_PX: i32 = 48;
+
+/// Готовность мини-UI (#305): показ только после применения темы и первого
+/// кадра; не прогрелся за таймаут — показываем как есть (таймер важнее кадра).
+const READY_FALLBACK_MS: u64 = 1200;
+
+/// Ребро периметра рабочей области, к которому примагничена пилюля.
+/// Низа нет — там панель задач; нижние углы достижимы как концы боковых рёбер.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Edge {
+    Top,
+    Left,
+    Right,
+}
+
+/// Док позиции: ребро + доля вдоль него (0 — начало, 1 — конец). Доля, а не
+/// пиксели: переживает смену разрешения/DPI/монитора без съезда в угол.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Dock {
+    pub(crate) edge: Edge,
+    pub(crate) ratio: f64,
+}
+
+impl Default for Dock {
+    /// Первый запуск: верхнее ребро по центру — герой-кадр концепта; не
+    /// накрывает ни кнопки окна (справа), ни заголовок (слева) целиком.
+    fn default() -> Self {
+        Dock {
+            edge: Edge::Top,
+            ratio: 0.5,
+        }
+    }
+}
+
+/// Рабочая область монитора в физических px + масштаб (DPI) для перевода
+/// логических размеров пилюли.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WorkArea {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+    pub(crate) scale: f64,
+}
+
+/// Куда ставить окно для дока: чистая функция (юнит-тесты). `w`/`h` —
+/// размер пилюли в физических px. Координаты — левый верх окна.
+pub(crate) fn dock_to_xy(dock: Dock, area: WorkArea, w: i32, h: i32) -> (i32, i32) {
+    let ratio = dock.ratio.clamp(0.0, 1.0);
+    match dock.edge {
+        Edge::Top => {
+            let span = (area.w - w).max(0);
+            (area.x + (ratio * f64::from(span)).round() as i32, area.y)
+        }
+        Edge::Left => {
+            let span = (area.h - h).max(0);
+            (area.x, area.y + (ratio * f64::from(span)).round() as i32)
+        }
+        Edge::Right => {
+            let span = (area.h - h).max(0);
+            (
+                area.x + area.w - w,
+                area.y + (ratio * f64::from(span)).round() as i32,
+            )
+        }
+    }
+}
+
+/// Ближайший разрешённый док к точке (cx, cy) — центру окна после хвата.
+/// Проецируем центр на центральные линии трёх рёбер (точка-отрезок), берём
+/// ближайшую проекцию. Чистая функция — юнит-тесты на все рёбра и углы.
+pub(crate) fn snap_to_edge(cx: i32, cy: i32, area: WorkArea, w: i32, h: i32) -> Dock {
+    // Центральные линии рёбер в координатах центра окна.
+    let x_lo = area.x + w / 2;
+    let x_hi = area.x + area.w - w / 2;
+    let y_lo = area.y + h / 2;
+    let y_hi = area.y + area.h - h / 2;
+    let clamp = |v: i32, lo: i32, hi: i32| v.max(lo).min(hi.max(lo));
+    // (квадрат расстояния, edge, ratio)
+    let mut best: Option<(i64, Edge, f64)> = None;
+    let mut consider = |edge: Edge, px: i32, py: i32, span: i32, along: i32| {
+        let dx = i64::from(cx - px);
+        let dy = i64::from(cy - py);
+        let dist = dx * dx + dy * dy;
+        let ratio = if span <= 0 {
+            0.0
+        } else {
+            // Магнит углов (концепт #1049): вблизи конца ребра доля защёлкивается
+            // ровно в 0/1 — пилюля встаёт в угол заподлицо, а не в 10 px от него.
+            let along_px = along.clamp(0, span);
+            let snapped = if along_px < CORNER_MAGNET_PX {
+                0
+            } else if span - along_px < CORNER_MAGNET_PX {
+                span
+            } else {
+                along_px
+            };
+            f64::from(snapped) / f64::from(span)
+        };
+        if best.is_none_or(|(d, _, _)| dist < d) {
+            best = Some((dist, edge, ratio));
+        }
+    };
+    // Верх: центр-линия y = y_lo, ближайшая точка — clamp cx в её пролёт.
+    consider(
+        Edge::Top,
+        clamp(cx, x_lo, x_hi),
+        y_lo,
+        area.w - w,
+        cx - x_lo,
+    );
+    // Лево/право: x = x_lo / x_hi (правое — линия центра у правой рамки).
+    consider(
+        Edge::Left,
+        x_lo,
+        clamp(cy, y_lo, y_hi),
+        area.h - h,
+        cy - y_lo,
+    );
+    consider(
+        Edge::Right,
+        area.x + area.w - w / 2,
+        clamp(cy, y_lo, y_hi),
+        area.h - h,
+        cy - y_lo,
+    );
+    let (_, edge, ratio) = best.expect("три ребра всегда дают кандидата");
+    Dock { edge, ratio }
+}
+
+/// Каких рамок монитора касается пилюля при финальной геометрии — мини-UI
+/// строит скругления: угол у рамки прямой, скруглён только внутренний
+/// (концепт #1049). Чистая функция — юнит-тесты на углы и середины рёбер.
+pub(crate) fn frame_touches(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    area: WorkArea,
+) -> (bool, bool, bool, bool) {
+    (
+        y <= area.y,              // top
+        x + w >= area.x + area.w, // right
+        y + h >= area.y + area.h, // bottom (углы bl/br — на панели задач)
+        x <= area.x,              // left
+    )
+}
+
+/// Якорь пилюли: true — прибит правый конец, раскрытие идёт влево. Правое
+/// ребро — всегда влево, левое — вправо. Верх — ВСЕГДА влево (вердикт
+/// 30.11: стрелка под курсором не уезжает, раскрыть-сузить можно не целясь);
+/// исключение — у левого угла, где слева нет места под широкую пилюлю.
+/// Считается только при постановке дока (хват/загрузка) и хранится в
+/// состоянии — пересчёт ratio при раскрытии якорь не перебрасывает.
+pub(crate) fn anchor_right_for(dock: Dock, area: WorkArea, chip_w: i32, h: i32) -> bool {
+    match dock.edge {
+        Edge::Right => true,
+        Edge::Left => false,
+        Edge::Top => {
+            let (x, _) = dock_to_xy(dock, area, chip_w, h);
+            x + chip_w - (MAX_W * area.scale).round() as i32 >= area.x
+        }
+    }
+}
+
+/// Левый край окна по геометрии пилюли: окно фиксированной ширины, пилюля
+/// прижата к его якорному концу — при смене ширины пилюли окно стоит на месте.
+pub(crate) fn window_x_for(chip_x: i32, chip_w: i32, win_w: i32, anchor_right: bool) -> i32 {
+    if anchor_right {
+        chip_x + chip_w - win_w
+    } else {
+        chip_x
+    }
+}
+
+/// Состояние плашки. Мьютекс-статика (как download_slot): команды и события
+/// приходят с разных потоков, лок не держится через вызовы окон.
+struct WidgetState {
+    /// Последний payload портала (валидированный JSON контракта) — источник
+    /// pull-модели и live-push. None — таймера нет, окна быть не должно.
+    payload: Option<serde_json::Value>,
+    window_live: bool,
+    /// Создание окна в полёте (async-билд): повторный state-push не плодит
+    /// дубли (гонка как у плашки «Скрыть все», #408).
+    creating: bool,
+    /// `popup_ready` пришёл (или fallback): показывать можно.
+    ready: bool,
+    /// Окно сейчас видимо.
+    shown: bool,
+    /// Размеры пилюли от мини-UI (логические px): ширина — площадь региона
+    /// (во время сужения — ещё прежняя, до конца анимации).
+    width: f64,
+    height: f64,
+    /// HWND — гварду клавиатурного фокуса (#709).
+    hwnd: isize,
+    /// Текущий док (последний применённый/восстановленный).
+    dock: Dock,
+    /// Якорь пилюли в окне (см. `anchor_right_for`).
+    anchor_right: bool,
+    /// Последняя применённая геометрия окна (физические px) — дедуп перестановок.
+    placed: Option<(i32, i32, i32, i32)>,
+    /// Пилюля внутри окна (левый край, ширина, высота; физ. px) — зона
+    /// попаданий мыши для `start_hit_poller`.
+    hit: Option<(i32, i32, i32)>,
+    /// Сигнатура последнего push геометрии в мини-UI: ребро + направление
+    /// стрелки + касания рамок — скругления не отстают от drag (30.11).
+    dock_sig: (Edge, bool, (bool, bool, bool, bool)),
+    /// Момент последнего программного ресайза/рельсового кадра: Moved-шлейф
+    /// от собственных перестановок не должен запускать повторный snap —
+    /// иначе пилюля «пружинит» у правого ребра при раскрытии.
+    last_geom_change: Option<std::time::Instant>,
+}
+
+const fn fresh_state() -> WidgetState {
+    WidgetState {
+        payload: None,
+        window_live: false,
+        creating: false,
+        ready: false,
+        shown: false,
+        width: START_W,
+        height: START_H,
+        hwnd: 0,
+        // Dock::default() не const — литерал того же дефолта (верх, центр).
+        dock: Dock {
+            edge: Edge::Top,
+            ratio: 0.5,
+        },
+        anchor_right: false,
+        placed: None,
+        hit: None,
+        dock_sig: (Edge::Top, false, (true, false, false, false)),
+        last_geom_change: None,
+    }
+}
+
+static WIDGET: Mutex<WidgetState> = Mutex::new(fresh_state());
+
+fn state() -> std::sync::MutexGuard<'static, WidgetState> {
+    WIDGET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Метка — окно плашки таймера (маршрутизация команд в popups.rs/lib.rs).
+pub(crate) fn is_widget(label: &str) -> bool {
+    label == LABEL
+}
+
+/// HWND плашки — гвард фокуса (#709): webview-ребёнок плашки тоже может
+/// украсть клавиатуру, гвард обязан узнавать окно как своё.
+pub(crate) fn widget_hwnd() -> Option<isize> {
+    let st = state();
+    (st.window_live && st.hwnd != 0).then_some(st.hwnd)
+}
+
+// ---------------------------------------------------------------------------
+// Локальное запоминание позиции (timer-widget.json в конфиг-каталоге).
+// Только геометрия — никаких токенов/кредов (ADR-0019); битый файл = дефолт.
+// ---------------------------------------------------------------------------
+
+fn dock_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("timer-widget.json"))
+}
+
+fn load_dock(app: &AppHandle) -> Dock {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        edge: Edge,
+        ratio: f64,
+    }
+    let parsed = dock_file(app)
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|raw| serde_json::from_str::<Saved>(&raw).ok());
+    match parsed {
+        Some(saved) if saved.ratio.is_finite() => Dock {
+            edge: saved.edge,
+            ratio: saved.ratio.clamp(0.0, 1.0),
+        },
+        _ => Dock::default(),
+    }
+}
+
+fn save_dock(app: &AppHandle, dock: Dock) {
+    let Some(file) = dock_file(app) else { return };
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(
+        &file,
+        serde_json::json!({ "edge": dock.edge, "ratio": dock.ratio }).to_string(),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Входной контракт портала (зеркало timerWidgetStateSchema, contracts).
+// Rust валидирует границу сам — рассинхрон = баг (security-аудит #254).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TimerWidgetTaskIn {
+    pub id: String,
+    pub number: i64,
+    pub title: String,
+}
+
+#[derive(Clone, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TimerWidgetSettingsIn {
+    pub expanded: bool,
+    pub show_seconds: bool,
+}
+
+#[derive(Clone, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TimerWidgetStateIn {
+    pub entry_id: String,
+    pub task: TimerWidgetTaskIn,
+    pub state: String,
+    pub elapsed_seconds: i64,
+    pub updated_at: String,
+    pub theme: String,
+    pub settings: TimerWidgetSettingsIn,
+}
+
+/// Причина отказа контракта состояния — стабильный код для лога. Чистая
+/// функция — юнит-тесты границы.
+fn state_invalid_reason(input: &TimerWidgetStateIn) -> Option<&'static str> {
+    if !bridge::is_valid_conversation(&input.entry_id) {
+        return Some("entry_id");
+    }
+    if !bridge::is_valid_conversation(&input.task.id) {
+        return Some("task_id");
+    }
+    if !(0..=999_999).contains(&input.task.number) {
+        return Some("task_number");
+    }
+    if input.task.title.is_empty() || input.task.title.chars().count() > 500 {
+        return Some("task_title");
+    }
+    if !matches!(input.state.as_str(), "running" | "paused") {
+        return Some("state");
+    }
+    if !(0..=86_400 * 365).contains(&input.elapsed_seconds) {
+        return Some("elapsed");
+    }
+    if input.updated_at.is_empty() || input.updated_at.len() > 40 {
+        return Some("updated_at");
+    }
+    if !matches!(input.theme.as_str(), "light" | "dark") {
+        return Some("theme");
+    }
+    None
+}
+
+/// Payload для мини-UI: состояние портала + тема оболочки (authority для
+/// окон, #305) + геометрия дока (зеркало/касания рамок — порядок элементов
+/// и скругления считает UI, но факты геометрии знает только Rust).
+fn payload_for_ui(
+    payload: &serde_json::Value,
+    dock: Dock,
+    anchor_right: bool,
+    area: Option<(WorkArea, i32, i32)>,
+) -> serde_json::Value {
+    let mut value = payload.clone();
+    value["theme"] = serde_json::json!(bridge::ui_theme());
+    value["dock"] = serde_json::json!({
+        "edge": dock.edge,
+        "mirror": anchor_right,
+    });
+    if let Some((area, w, h)) = area {
+        let (x, y) = dock_to_xy(dock, area, w, h);
+        let (top, right, bottom, left) = frame_touches(x, y, w, h, area);
+        value["dock"]["touch"] = serde_json::json!({
+            "top": top, "right": right, "bottom": bottom, "left": left,
+        });
+    }
+    value
+}
+
+/// Pull-модель: окно забирает данные само после загрузки (гонки с маунтом
+/// React нет). Тема прикладывается — видимые кадры всегда в теме портала.
+pub(crate) fn data_for_ui(app: &AppHandle) -> Option<serde_json::Value> {
+    let st = state();
+    let payload = st.payload.clone()?;
+    let (dock, anchor_right) = (st.dock, st.anchor_right);
+    let (width, height) = (st.width, st.height);
+    drop(st);
+    let area = work_area_for(app).map(|(area, scale)| {
+        let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+        let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+        (area, w, h)
+    });
+    Some(payload_for_ui(&payload, dock, anchor_right, area))
+}
+
+// ---------------------------------------------------------------------------
+// Монитор и рабочая область. Истина — монитор окна (куда перетащили), резерв —
+// курсор → главное окно → первичный (как anchor.rs #588).
+// ---------------------------------------------------------------------------
+
+fn work_area_for(app: &AppHandle) -> Option<(WorkArea, f64)> {
+    let monitor = app
+        .get_webview_window(LABEL)
+        .and_then(|win| win.current_monitor().ok().flatten())
+        .or_else(|| {
+            app.cursor_position()
+                .ok()
+                .and_then(|pos| app.monitor_from_point(pos.x, pos.y).ok().flatten())
+        })
+        .or_else(|| {
+            app.get_webview_window("main")
+                .and_then(|main| main.current_monitor().ok().flatten())
+        })
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let wa = monitor.work_area();
+    let scale = monitor.scale_factor();
+    Some((
+        WorkArea {
+            x: wa.position.x,
+            y: wa.position.y,
+            w: wa.size.width as i32,
+            h: wa.size.height as i32,
+            scale,
+        },
+        scale,
+    ))
+}
+
+/// Атомарная перестановка окна (семантика раскладчика стека): позиция+размер
+/// одним `SetWindowPos`, без смены z-порядка и без активации. Синхронно, без
+/// SWP_ASYNCWINDOWPOS: асинхронная очередь переставляла кадры анимации ширины
+/// вразнобой — правый край «пружинил» при раскрытии (вердикт 30.11).
+fn set_window_pos(win: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
+    let Ok(hwnd) = win.hwnd() else { return };
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(hwnd.0),
+            None,
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+        );
+    }
+}
+
+/// Геометрия окна и пилюли в нём (физические px) для текущего дока: окно
+/// фиксированной ширины `WIN_W`, пилюля прижата к якорному концу. Якорный
+/// конец держит сама геометрия ребра/дока — раскрытие не двигает окно.
+/// Окно (x, y, w, h) и пилюля в нём (левый край, ширина, высота) — физ. px.
+type Geometry = ((i32, i32, i32, i32), (i32, i32, i32));
+
+fn window_geometry(st: &WidgetState, area: WorkArea, scale: f64) -> Geometry {
+    let chip_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let h = (st.height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    let win_w = (WIN_W * scale).round() as i32;
+    let (chip_x, y) = dock_to_xy(st.dock, area, chip_w, h);
+    let x = window_x_for(chip_x, chip_w, win_w, st.anchor_right);
+    let chip_left = if st.anchor_right { win_w - chip_w } else { 0 };
+    ((x, y, win_w, h), (chip_left, chip_w, h))
+}
+
+/// Якорь для текущих размеров пилюли и дока состояния.
+fn anchor_of(st: &WidgetState, area: WorkArea, scale: f64) -> bool {
+    let chip_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let h = (st.height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    anchor_right_for(st.dock, area, chip_w, h)
+}
+
+/// Переставить окно по доку и обновить зону попаданий пилюли. Позиция
+/// меняется только при хвате/смене ребра; раскрытие/сужение — лишь зону.
+pub(crate) fn reposition(app: &AppHandle) {
+    let Some((area, scale)) = work_area_for(app) else {
+        return;
+    };
+    let place = {
+        let mut st = state();
+        if !st.window_live {
+            return;
+        }
+        let (place, hit) = window_geometry(&st, area, scale);
+        st.hit = Some(hit);
+        if st.placed == Some(place) {
+            return;
+        }
+        st.placed = Some(place);
+        place
+    };
+    if let Some(win) = app.get_webview_window(LABEL) {
+        set_window_pos(&win, place.0, place.1, place.2, place.3);
+    }
+}
+
+/// Сквозные клики прозрачной части окна (модель оверлеев: Electron
+/// `setIgnoreMouseEvents` + опрос курсора). Окно создаётся с
+/// `set_ignore_cursor_events(true)` — tao ставит WS_EX_LAYERED|TRANSPARENT
+/// один раз; дальше переключаем ТОЛЬКО WS_EX_TRANSPARENT: курсор над
+/// пилюлей — окно принимает мышь, вне — пропускает клики в CAD/другие
+/// программы. LAYERED не трогаем: его частое переключение ломает
+/// прозрачность (Tauri #15947). Зажатая кнопка держит текущий режим —
+/// рельсовый хват с pointer capture не обрывается. Поток живёт, пока
+/// живо это окно.
+fn start_hit_poller(hwnd_raw: isize) {
+    std::thread::spawn(move || {
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        let mut interactive = false;
+        loop {
+            std::thread::sleep(Duration::from_millis(HIT_POLL_MS));
+            let rect = {
+                let st = state();
+                if !st.window_live || st.hwnd != hwnd_raw {
+                    return;
+                }
+                match (st.placed, st.hit) {
+                    (Some((x, y, _, _)), Some((left, w, h))) => Some((x + left, y, w, h)),
+                    _ => None,
+                }
+            };
+            let Some((rx, ry, rw, rh)) = rect else {
+                continue;
+            };
+            let mut pt = POINT::default();
+            if unsafe { GetCursorPos(&mut pt) }.is_err() {
+                continue;
+            }
+            let inside = pt.x >= rx && pt.x < rx + rw && pt.y >= ry && pt.y < ry + rh;
+            let held = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) } < 0;
+            let want = if held { interactive } else { inside };
+            interactive = want;
+            let flag = WS_EX_TRANSPARENT.0 as isize;
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let next = if want { ex & !flag } else { ex | flag };
+                if next != ex {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                }
+            }
+        }
+    });
+}
+
+/// JSON как JS-литерал для eval: serde_json оставляет U+2028/U+2029 сырыми
+/// внутри строк, а для JavaScript это разделители строки — eval такого
+/// литерала ломается. Экранируем только эти два символа, остальное уже
+/// экранирует serde_json.
+fn json_for_eval(value: &serde_json::Value) -> String {
+    serde_json::to_string(value)
+        .unwrap_or_else(|_| "null".into())
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029")
+}
+
+/// Live-push нового состояния в живое окно: полный payload мини-UI одним
+/// eval (без pull-переспрашивания — данные и так в Rust). Геометрия дока
+/// прикладывается — смена ребра меняет зеркало и скругления тем же кадром.
+fn push_state_to_window(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let Some(json) = data_for_ui(app) else { return };
+    let js = format!(
+        "window.__timerWidgetState && window.__timerWidgetState({})",
+        json_for_eval(&json)
+    );
+    let _ = win.eval(js.as_str());
+}
+
+/// Решить показ/скрытие: показываем, когда есть payload и мини-UI прогрет.
+/// Никаких фокус-гейтов (плашка живёт поверх ЧУЖИХ программ — в этом её
+/// смысл) и никакого автоскрытия: таймер есть — плашка видна всегда.
+fn sync_visibility(app: &AppHandle, reason: &'static str) {
+    let show = {
+        let st = state();
+        match (st.payload.is_some() && st.ready, st.shown) {
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            _ => None,
+        }
+    };
+    let Some(show) = show else { return };
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    state().shown = show;
+    if show {
+        show_without_activation(&win, LABEL);
+        log::info!("timer-widget: показан ({reason})");
+    } else {
+        let _ = win.hide();
+        log::info!("timer-widget: скрыт ({reason})");
+    }
+}
+
+/// Создать скрытое окно плашки — сразу на своём месте (док), показ — только
+/// по готовности. Флаги — как у попапов: неактивируемое, поверх, без рамки
+/// и тени, прозрачное (скругления рисует карточка CSS).
+fn create_window(app: &AppHandle) {
+    {
+        let mut st = state();
+        if st.window_live || st.creating {
+            return;
+        }
+        st.creating = true;
+    }
+    // Док — из локального файла позиции: файл пишется на каждый магнит,
+    // поэтому он всегда не старше памяти; переживает перезапуск оболочки.
+    let area = work_area_for(app);
+    {
+        let mut st = state();
+        st.dock = load_dock(app);
+        if let Some((a, scale)) = area {
+            st.anchor_right = anchor_of(&st, a, scale);
+        }
+    }
+    // Позиция билдера — док в логических px: системный каскад в левом верхнем
+    // углу не показывается даже при неудачной раскладке (#588).
+    let position = area.map(|(area, scale)| {
+        let ((x, y, _, _), _) = window_geometry(&state(), area, scale);
+        (f64::from(x) / scale, f64::from(y) / scale)
+    });
+    let height = state().height.clamp(MIN_H, MAX_H);
+    let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+        .title("Nodus")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .focused(false)
+        // Неактивируемое окно: клики работают, клавиатуру не крадёт (#709).
+        .focusable(false)
+        .inner_size(WIN_W, height)
+        .visible(false)
+        .transparent(true)
+        .shadow(false)
+        .additional_browser_args(crate::WEBVIEW2_BROWSER_ARGS);
+    if let Some((x, y)) = position {
+        builder = builder.position(x, y);
+    }
+    match builder.build() {
+        Ok(win) => {
+            {
+                let mut st = state();
+                st.creating = false;
+                st.window_live = true;
+                st.ready = false;
+                if let Ok(handle) = win.hwnd() {
+                    st.hwnd = handle.0 as isize;
+                }
+            }
+            // Прозрачная часть окна пропускает клики; пилюлю «оживляет» опрос.
+            let _ = win.set_ignore_cursor_events(true);
+            // Windows 11 сама скругляет углы окна — внешние углы пилюли у
+            // рамки монитора обязаны быть прямыми (скругления рисует CSS по
+            // касаниям). Пока стоял регион, DWM не скруглял; без него — явно.
+            if let Ok(handle) = win.hwnd() {
+                let pref = DWMWCP_DONOTROUND;
+                let _ = unsafe {
+                    DwmSetWindowAttribute(
+                        HWND(handle.0),
+                        DWMWA_WINDOW_CORNER_PREFERENCE,
+                        std::ptr::from_ref(&pref).cast(),
+                        std::mem::size_of_val(&pref) as u32,
+                    )
+                };
+            }
+            start_hit_poller(state().hwnd);
+            crate::bridge::apply_ui_theme(&win);
+            log::info!("timer-widget: окно создано (показ после popup_ready)");
+            crate::focus::reclaim(app, "создание плашки таймера");
+            crate::focus::arm_guard(app, "сторож после создания плашки");
+            reposition(app);
+            // Страховка ready-gate (#305): вебвью не поднялся — считать
+            // готовым принудительно, таймер важнее одного некрасивого кадра.
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(READY_FALLBACK_MS));
+                if state().window_live {
+                    ready(&app);
+                }
+            });
+        }
+        Err(e) => {
+            log::error!("timer-widget: окно НЕ создано: {e}");
+            state().creating = false;
+        }
+    }
+}
+
+/// Мини-UI прогрет (тема применена, первый кадр, #305): показать можно.
+pub(crate) fn ready(app: &AppHandle) {
+    {
+        let mut st = state();
+        if !st.window_live || st.ready {
+            return;
+        }
+        st.ready = true;
+    }
+    sync_visibility(app, "popup_ready");
+}
+
+/// Состояние от портала: валидировано, сохранено, окно создано/обновлено
+/// или закрыто. Async обязателен: создание окна в синхронном контексте
+/// дедлокит WebView2 (gotcha «Десктоп»). `None` — таймера нет: плашка
+/// закрывается целиком (не прячем — уничтожаем: WebView2-процесс не должен
+/// висеть без дела; следующий старт таймера создаст окно заново).
+#[tauri::command]
+pub async fn set_timer_widget_state(
+    app: AppHandle,
+    state: Option<TimerWidgetStateIn>,
+) -> Result<(), String> {
+    let Some(input) = state else {
+        // Мгновенное закрытие: плашка живёт ровно пока идёт/стоит таймер.
+        // Дебаунс оказался не нужен (мерцание старта было не от этого) и
+        // мешал: после стопа плашка обязана исчезать сразу (вердикт 30.11).
+        close_window(&app, "нет таймера");
+        return Ok(());
+    };
+    if let Some(reason) = state_invalid_reason(&input) {
+        log::warn!("timer-widget: state отклонён reason={reason}");
+        return Err("invalid_payload".into());
+    }
+    let payload = serde_json::to_value(&input).map_err(|_| "invalid_payload")?;
+    let need_window = {
+        // Параметр команды зовётся `state` (контракт IPC) и затеняет
+        // доступ к мьютексу — обращаемся путём модуля.
+        let mut st = self::state();
+        st.payload = Some(payload);
+        !st.window_live
+    };
+    if need_window {
+        create_window(&app);
+    } else {
+        // Живое окно: полный live-push тем же кадром (данные+тема+док).
+        push_state_to_window(&app);
+        sync_visibility(&app, "новое состояние таймера");
+    }
+    Ok(())
+}
+
+/// Закрыть окно плашки: сброс состояния, close. Destroyed добивает уборку.
+/// Закрываем по факту наличия окна, а не по флагу: застрявший флаг не должен
+/// оставлять «вечную» плашку после стопа (вердикт 30.11).
+fn close_window(app: &AppHandle, reason: &'static str) {
+    {
+        let mut st = state();
+        st.payload = None;
+        st.window_live = false;
+        st.shown = false;
+        st.ready = false;
+        st.placed = None;
+        st.hit = None;
+    }
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    log::info!("timer-widget: окно закрывается ({reason})");
+    let _ = win.close();
+}
+
+/// Окно уничтожено (close после null-state или сбой): состояние зачищаем,
+/// но payload портала СОХРАНЯЕМ — если таймер ещё идёт, следующий push
+/// состояния создаст окно заново (пережитое падение webview не гасит таймер).
+pub(crate) fn on_destroyed(app: &AppHandle) {
+    let payload = state().payload.clone();
+    *state() = fresh_state();
+    // Восстановим сохранённый док: fresh_state откатывает на дефолт, а
+    // позиция пользователя переживает пересоздание окна.
+    {
+        let mut st = state();
+        st.dock = load_dock(app);
+        st.payload = payload;
+    }
+    // Уничтожение окна с webview-ребёнком оставляет очередь ввода без фокуса
+    // (winit #4345, #709) — возвращаем клавиатуру в портал.
+    crate::focus::reclaim(app, "закрытие плашки таймера");
+}
+
+/// Ширина пилюли от мини-UI (измерение контента, как popup_set_height #406).
+/// Валидация на границе IPC. Вызов на переход один-два: раскрытие — сразу
+/// финальная ширина (регион шире пилюли, лишнее прозрачно), сужение — после
+/// конца CSS-анимации. Окно не двигается: меняется только регион.
+#[tauri::command]
+pub fn timer_widget_set_size(
+    app: AppHandle,
+    window: WebviewWindow,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if !is_widget(window.label()) {
+        return Err("invalid_window".into());
+    }
+    if !width.is_finite() || !height.is_finite() {
+        return Err("invalid_payload".into());
+    }
+    {
+        let mut st = state();
+        // Якорное расширение (30.11): рост ширины идёт в сторону стрелки —
+        // mirror: правый край прибит (рост влево), иначе левый (рост вправо).
+        let new_w = width.clamp(MIN_W, MAX_W);
+        if st.dock.edge == Edge::Top {
+            if let Some((area, scale)) = work_area_for(&app) {
+                let old_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+                let phys_w = (new_w * scale).round() as i32;
+                let (ox, _) = dock_to_xy(st.dock, area, old_w, 1);
+                let span = (area.w - phys_w).max(1);
+                let anchor_x = if st.anchor_right {
+                    ox + old_w - phys_w
+                } else {
+                    ox
+                };
+                st.dock.ratio = (f64::from(anchor_x - area.x) / f64::from(span)).clamp(0.0, 1.0);
+            }
+        }
+        st.width = new_w;
+        st.height = height.clamp(MIN_H, MAX_H);
+        st.last_geom_change = Some(std::time::Instant::now());
+    }
+    reposition(&app);
+    Ok(())
+}
+
+/// Канал единственного debounce-сторожа перетаскивания. На каждый Moved
+/// поток не создаётся: сторож поднимается один раз за процесс, каждое новое
+/// событие просто перезапускает его таймер тишины.
+static SNAP_TX: OnceLock<mpsc::Sender<AppHandle>> = OnceLock::new();
+
+fn snap_sender() -> &'static mpsc::Sender<AppHandle> {
+    SNAP_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<AppHandle>();
+        std::thread::spawn(move || {
+            // Первое Moved ждём блокирующе — сторож не крутит пустой цикл.
+            while let Ok(first) = rx.recv() {
+                let mut app = first;
+                loop {
+                    match rx.recv_timeout(Duration::from_millis(SNAP_IDLE_MS)) {
+                        // Шлейф продолжается: таймер тишины начинается заново.
+                        Ok(next) => app = next,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            snap_now(&app);
+                            break;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+            }
+        });
+        tx
+    })
+}
+
+/// Moved окна плашки: debounce — после затихания шлейфа примагнитить к
+/// ближайшему ребру/углу.
+pub(crate) fn on_moved(app: &AppHandle) {
+    // Программные перестановки (анимация ширины, рельса) сами шлют Moved —
+    // им snap не нужен: док уже известен точно (вердикт 30.11, «пружина»).
+    if state()
+        .last_geom_change
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(400))
+    {
+        return;
+    }
+    let _ = snap_sender().send(app.clone());
+}
+
+/// Примагнитить окно к ближайшему разрешённому ребру/углу по текущему центру;
+/// док запоминается локально (переживает перезапуск). Мини-UI получает новый
+/// док live-push — зеркало и скругления перестраиваются тем же кадром.
+fn snap_now(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let Ok(position) = win.outer_position() else {
+        return;
+    };
+    let Ok(size) = win.outer_size() else { return };
+    let Some((area, scale)) = work_area_for(app) else {
+        return;
+    };
+    let (width, height, anchor_right) = {
+        let st = state();
+        (st.width, st.height, st.anchor_right)
+    };
+    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    // Центр пилюли, а не окна: пилюля прижата к якорному концу окна.
+    let chip_x = if anchor_right {
+        position.x + size.width as i32 - w
+    } else {
+        position.x
+    };
+    let cx = chip_x + w / 2;
+    let cy = position.y + size.height as i32 / 2;
+    let dock = snap_to_edge(cx, cy, area, w, h);
+    {
+        let mut st = state();
+        st.dock = dock;
+        st.anchor_right = anchor_right_for(dock, area, w, h);
+        // Следующая перестановка обязана примениться даже в ту же точку.
+        st.placed = None;
+    }
+    save_dock(app, dock);
+    reposition(app);
+    push_state_to_window(app);
+    log::info!(
+        "timer-widget: примагничен к {:?} ratio={:.3}",
+        dock.edge,
+        dock.ratio
+    );
+}
+
+/// Настройки плашки приходят частичным патчем: поле может отсутствовать,
+/// но если присутствует — только boolean. Rust проверяет типы на границе
+/// сам, а не полагается на зеркальную zod-схему портала.
+fn update_settings_types_valid(payload: &serde_json::Value) -> bool {
+    ["expanded", "showSeconds"]
+        .iter()
+        .all(|key| payload.get(key).is_none_or(|value| value.is_boolean()))
+}
+
+/// Рельсовое перетаскивание (вердикт владельца 30.11): точка курсора в
+/// логических экранных px проецируется на периметр — пилюля мгновенно едет
+/// за пальцем вдоль ребра, в том числе огибая углы. Вызывается серией из
+/// pointermove мини-UI; магнит углов и выбор ребра — тот же snap_to_edge.
+#[tauri::command]
+pub fn timer_widget_drag_to(
+    app: AppHandle,
+    window: WebviewWindow,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    if !is_widget(window.label()) {
+        return Err("invalid_window".into());
+    }
+    if !x.is_finite() || !y.is_finite() {
+        return Err("invalid_payload".into());
+    }
+    let Some((area, scale)) = work_area_for(&app) else {
+        return Ok(());
+    };
+    let (width, height, prev) = {
+        let st = state();
+        (st.width, st.height, st.dock_sig)
+    };
+    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    let cx = (x * scale).round() as i32;
+    let cy = (y * scale).round() as i32;
+    let dock = snap_to_edge(cx, cy, area, w, h);
+    let (x, y) = dock_to_xy(dock, area, w, h);
+    let touch = frame_touches(x, y, w, h, area);
+    let anchor_right = anchor_right_for(dock, area, w, h);
+    let sig = (dock.edge, anchor_right, touch);
+    let changed = {
+        let mut st = state();
+        st.dock = dock;
+        st.anchor_right = anchor_right;
+        st.placed = None;
+        let changed = sig != prev;
+        st.dock_sig = sig;
+        st.last_geom_change = Some(std::time::Instant::now());
+        changed
+    };
+    reposition(&app);
+    // Зеркало/скругления зависят от ребра и касаний — пушим мини-UI только
+    // на смену сигнатуры (кадры вдоль ребра eval не спамят).
+    if changed {
+        push_state_to_window(&app);
+    }
+    Ok(())
+}
+
+/// Завершение рельсового хвата: док запоминается локально один раз, а не
+/// каждый кадр движения.
+#[tauri::command]
+pub fn timer_widget_drag_end(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if !is_widget(window.label()) {
+        return Err("invalid_window".into());
+    }
+    let dock = state().dock;
+    save_dock(&app, dock);
+    log::info!(
+        "timer-widget: рельсовый хват завершён на {:?} ratio={:.3}",
+        dock.edge,
+        dock.ratio
+    );
+    Ok(())
+}
+
+/// Действие пользователя из мини-UI (pause/resume/stop/open-task/
+/// update-settings): оболочка семантики не знает — валидирует форму и
+/// пересылает намерение порталу событием `timer-widget-action` (права и
+/// мутации — на веб-стороне). open-task дополнительно поднимает главное
+/// окно — карточке задачи нужен видимый портал (как popup_open, #618).
+#[tauri::command]
+pub fn timer_widget_action(
+    app: AppHandle,
+    window: WebviewWindow,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    if !is_widget(window.label()) {
+        return Err("invalid_window".into());
+    }
+    let action = payload.get("action").and_then(|a| a.as_str()).unwrap_or("");
+    if !matches!(
+        action,
+        "pause" | "resume" | "stop" | "open-task" | "update-settings"
+    ) {
+        return Err("invalid_payload".into());
+    }
+    if action == "update-settings" && !update_settings_types_valid(&payload) {
+        return Err("invalid_payload".into());
+    }
+    // entryId обязателен для команд таймера и валиден как uuid (граница
+    // контракта, security-аудит #254); update-settings его не несёт.
+    if action != "update-settings" {
+        let valid = payload
+            .get("entryId")
+            .and_then(|id| id.as_str())
+            .is_some_and(bridge::is_valid_conversation);
+        if !valid {
+            return Err("invalid_payload".into());
+        }
+    }
+    if action == "open-task" {
+        crate::show_main(&app);
+    }
+    bridge::push_to_portal(&app, "timer-widget-action", &payload);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area() -> WorkArea {
+        // Типовой FullHD без панели задач сверху/сбоку: 1920×1040 от (0,0).
+        WorkArea {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1040,
+            scale: 1.0,
+        }
+    }
+
+    const W: i32 = 150;
+    const H: i32 = 40;
+
+    /** Окно фиксированной ширины не двигается при раскрытии/сужении: на
+     *  боковых рёбрах пилюля прижата к якорному концу окна, смена её ширины
+     *  меняет только регион (вердикт 30.11 — мерцание справа и сверху). */
+    #[test]
+    fn окно_неподвижно_при_смене_ширины_пилюли() {
+        let a = area();
+        let win_w = 400;
+        for (edge, anchor_right) in [(Edge::Left, false), (Edge::Right, true)] {
+            let dock = Dock { edge, ratio: 0.3 };
+            assert_eq!(anchor_right_for(dock, a, 110, H), anchor_right);
+            let place = |w: i32| {
+                let (x, y) = dock_to_xy(dock, a, w, H);
+                (window_x_for(x, w, win_w, anchor_right), y)
+            };
+            assert_eq!(place(110), place(320), "{edge:?}");
+        }
+        // Правое ребро: правый край окна — у рамки монитора.
+        let (x, _) = dock_to_xy(
+            Dock {
+                edge: Edge::Right,
+                ratio: 0.0,
+            },
+            a,
+            110,
+            H,
+        );
+        assert_eq!(window_x_for(x, 110, win_w, true) + win_w, a.x + a.w);
+        // Верх: всегда раскрытие влево — и в середине, и в левой половине;
+        // у левого угла места нет — вправо.
+        let top = |ratio: f64| {
+            anchor_right_for(
+                Dock {
+                    edge: Edge::Top,
+                    ratio,
+                },
+                a,
+                110,
+                H,
+            )
+        };
+        assert!(top(0.8));
+        assert!(top(0.3));
+        assert!(!top(0.0));
+    }
+
+    /** Док раскладывает пилюлю заподлицо по периметру: верх — горизонталь,
+     *  бока — вертикаль вдоль рамки; концы рёбер зажимаются (ratio clamp). */
+    #[test]
+    fn док_ставит_пилюлю_заподлицо() {
+        let a = area();
+        // Верх по центру: x центрируется в пролёте (1920−150)/2 = 885.
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 0.5
+                },
+                a,
+                W,
+                H
+            ),
+            (885, 0)
+        );
+        // Лево: вертикаль по центру (1040−40)/2 = 500.
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Left,
+                    ratio: 0.5
+                },
+                a,
+                W,
+                H
+            ),
+            (0, 500)
+        );
+        // Право: правый край прибит к рамке (1920−150), вертикаль по центру.
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Right,
+                    ratio: 0.5
+                },
+                a,
+                W,
+                H
+            ),
+            (1770, 500)
+        );
+        // Края углов: tl/tr/br/bl — ratio 0/1 на своих рёбрах.
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 0.0
+                },
+                a,
+                W,
+                H
+            ),
+            (0, 0),
+            "угол tl через верхнее ребро"
+        );
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 1.0
+                },
+                a,
+                W,
+                H
+            ),
+            (1770, 0),
+            "угол tr через верхнее ребро"
+        );
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Left,
+                    ratio: 1.0
+                },
+                a,
+                W,
+                H
+            ),
+            (0, 1000),
+            "угол bl — конец левого ребра, ровно на панель задач"
+        );
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Right,
+                    ratio: 1.0
+                },
+                a,
+                W,
+                H
+            ),
+            (1770, 1000),
+            "угол br — конец правого ребра"
+        );
+        // Мусорный ratio зажимается, не уводя пилюлю за периметр.
+        assert_eq!(
+            dock_to_xy(
+                Dock {
+                    edge: Edge::Top,
+                    ratio: 2.5
+                },
+                a,
+                W,
+                H
+            ),
+            (1770, 0)
+        );
+    }
+
+    /** Магнит выбирает ближайшее ребро по центру окна и сохраняет долю
+     *  вдоль него; углы достижимы концами рёбер, свободного парения нет. */
+    #[test]
+    fn магнит_к_ближайшему_ребру() {
+        let a = area();
+        // У верхней рамки по центру — верхнее ребро, середина.
+        let dock = snap_to_edge(960, 20, a, W, H);
+        assert_eq!(dock.edge, Edge::Top);
+        assert!((dock.ratio - 0.5).abs() < 0.01);
+        // У правой рамки — правое ребро. Ratio параметризует позицию окна
+        // (не центр): центр 520 ↔ y=500 ↔ ровно середина пролёта 1000.
+        let dock = snap_to_edge(1845, 520, a, W, H);
+        assert_eq!(dock.edge, Edge::Right);
+        assert!((dock.ratio - 0.5).abs() < 0.02);
+        // Левый верхний угол: ближайшая точка — конец левого или начало
+        // верхнего ребра, в любом случае пилюля встанет в угол.
+        let dock = snap_to_edge(30, 30, a, W, H);
+        let (x, y) = dock_to_xy(dock, a, W, H);
+        assert_eq!((x, y), (0, 0), "угол tl заподлицо");
+        // Правый нижний угол — на панель задач.
+        let dock = snap_to_edge(1890, 1020, a, W, H);
+        let (x, y) = dock_to_xy(dock, a, W, H);
+        assert_eq!((x, y), (1770, 1000), "угол br заподлицо");
+        // Середина экрана: куда ближе — туда и магнит (здесь — верх: до
+        // верхней центр-линии 500−20=480 по y? нет — ближе боковые? считаем:
+        // центр (960,520); верх dy=500, лево dx=885, право dx=885 → верх).
+        let dock = snap_to_edge(960, 520, a, W, H);
+        assert_eq!(dock.edge, Edge::Top);
+    }
+
+    /** Касания рамок — скругления концепта: в углу прямые углы у обеих
+     *  рамок, на ребре — только у своей; нижние углы лежат на панели задач. */
+    #[test]
+    fn касания_рамок_для_скруглений() {
+        let a = area();
+        // Угол tl: верх+лево.
+        assert_eq!(frame_touches(0, 0, W, H, a), (true, false, false, true));
+        // Угол br: право+низ.
+        assert_eq!(
+            frame_touches(1770, 1000, W, H, a),
+            (false, true, true, false)
+        );
+        // Середина верхнего ребра — только верх.
+        assert_eq!(frame_touches(885, 0, W, H, a), (true, false, false, false));
+        // Середина правого ребра — только право.
+        assert_eq!(
+            frame_touches(1770, 500, W, H, a),
+            (false, true, false, false)
+        );
+    }
+
+    /** Монитор слева от первичного (отрицательные координаты) — норма:
+     *  магнит и док считаются в его собственной рамке. */
+    #[test]
+    fn второй_монитор_с_отрицательными_координатами() {
+        let a = WorkArea {
+            x: -1920,
+            y: 0,
+            w: 1920,
+            h: 1080,
+            scale: 1.0,
+        };
+        let dock = snap_to_edge(-100, 500, a, W, H);
+        assert_eq!(dock.edge, Edge::Right);
+        let (x, _y) = dock_to_xy(dock, a, W, H);
+        assert_eq!(x, -150, "правый край у рамки левого монитора");
+    }
+
+    /** Граница контракта состояния: uuid целей, разумные пределы чисел,
+     *  закрытые перечисления — мусор отклоняется стабильными кодами. */
+    #[test]
+    fn контракт_состояния_валидируется() {
+        let valid = TimerWidgetStateIn {
+            entry_id: "00000000-0000-4000-8000-0000000000c1".into(),
+            task: TimerWidgetTaskIn {
+                id: "00000000-0000-4000-8000-0000000000c2".into(),
+                number: 123,
+                title: "Разработать чертёж".into(),
+            },
+            state: "running".into(),
+            elapsed_seconds: 3600,
+            updated_at: "2026-11-30T10:00:00Z".into(),
+            theme: "dark".into(),
+            settings: TimerWidgetSettingsIn {
+                expanded: false,
+                show_seconds: false,
+            },
+        };
+        assert_eq!(state_invalid_reason(&valid), None);
+        let mut bad = TimerWidgetStateIn {
+            entry_id: "not-a-uuid".into(),
+            ..valid.clone()
+        };
+        assert_eq!(state_invalid_reason(&bad), Some("entry_id"));
+        bad = TimerWidgetStateIn {
+            state: "flying".into(),
+            ..valid.clone()
+        };
+        assert_eq!(state_invalid_reason(&bad), Some("state"));
+        bad = TimerWidgetStateIn {
+            elapsed_seconds: -5,
+            ..valid.clone()
+        };
+        assert_eq!(state_invalid_reason(&bad), Some("elapsed"));
+        bad = TimerWidgetStateIn {
+            task: TimerWidgetTaskIn {
+                title: String::new(),
+                ..valid.task.clone()
+            },
+            ..valid.clone()
+        };
+        assert_eq!(state_invalid_reason(&bad), Some("task_title"));
+        bad = TimerWidgetStateIn {
+            theme: "blue".into(),
+            ..valid.clone()
+        };
+        assert_eq!(state_invalid_reason(&bad), Some("theme"));
+    }
+
+    /** JSON в eval не должен нести сырые U+2028/U+2029: для JSON это обычные
+     *  символы строки, а для JS — разделители строки, ломающие литерал. */
+    #[test]
+    fn json_eval_экранирует_разделители_строк() {
+        let value = serde_json::json!({ "title": "до\u{2028}после\u{2029}конец" });
+        let js = json_for_eval(&value);
+        assert!(js.contains("\\u2028"));
+        assert!(js.contains("\\u2029"));
+        assert!(!js.contains('\u{2028}'));
+        assert!(!js.contains('\u{2029}'));
+    }
+
+    /** update-settings — частичный патч: отсутствие поля норма, но присутствующее
+     *  expanded/showSeconds обязано быть boolean, не строкой/числом/null. */
+    #[test]
+    fn update_settings_проверяет_boolean_типы() {
+        assert!(update_settings_types_valid(&serde_json::json!({})));
+        assert!(update_settings_types_valid(
+            &serde_json::json!({ "expanded": true, "showSeconds": false })
+        ));
+        assert!(!update_settings_types_valid(
+            &serde_json::json!({ "expanded": "true" })
+        ));
+        assert!(!update_settings_types_valid(
+            &serde_json::json!({ "showSeconds": 0 })
+        ));
+        assert!(!update_settings_types_valid(
+            &serde_json::json!({ "expanded": null })
+        ));
+    }
+}

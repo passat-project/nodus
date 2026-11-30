@@ -17,6 +17,7 @@ import {
 } from '@nodus/contracts';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { usePresenceStore } from './presence-store.js';
@@ -170,6 +171,10 @@ export function connectChatSocket(queryClient: QueryClient): void {
       emitJoin(conversationId);
     }
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    // Таймер учёта времени (#1049): за обрыв его могли поставить на паузу
+    // или продолжить с другого устройства (события личные и пропущены) —
+    // табло и чип перечитывают состояние, не ждут staleTime.
+    void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
     // Реконнект = сервер жив и, возможно, уже обновлён: подписчики реестра
     // (#1038, детект версии портала) сверяют /version.json со сборкой.
     notifySocketReconnect();

@@ -16,3 +16,11 @@ export interface AuditMetadata {
  */
 export const Audit = (metadata: AuditMetadata): CustomDecorator<typeof AUDIT_KEY> =>
   SetMetadata(AUDIT_KEY, metadata);
+
+/**
+ * Ключ-флаг на объекте запроса (#1049): контроллер ставит `true`, когда
+ * мутация оказалась семантическим no-op (повторная пауза уже paused-таймера),
+ * и `AuditInterceptor` пропускает запись — журнал аудита не раздувается
+ * повторами, не изменившими состояние. Тот же паттерн, что REQUEST_USER_KEY.
+ */
+export const AUDIT_SKIP_KEY = 'nodus:audit-skip';

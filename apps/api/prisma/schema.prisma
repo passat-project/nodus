@@ -1617,6 +1617,9 @@ model TaskRelation {
 /// Трудозатраты (I14). taskId и projectId необязательны (задел «раскида
 /// дня» без миграций). Идущий таймер — method=timer, ended_at NULL; один на
 /// сотрудника — частичный unique в миграции.
+/// Пауза (#1049): started_at — начало ТЕКУЩЕГО рабочего сегмента,
+/// accumulated_seconds — секунды прошлых сегментов, paused_at != NULL — таймер
+/// на паузе (сегмент не тикает). Оба поля сбрасываются/замораживаются закрытием.
 model TimeEntry {
   id        String    @id @default(uuid()) @db.Uuid
   taskId    String?   @map("task_id") @db.Uuid
@@ -1629,6 +1632,10 @@ model TimeEntry {
   method    String
   startedAt DateTime? @map("started_at") @db.Timestamptz()
   endedAt   DateTime? @map("ended_at") @db.Timestamptz()
+  /// Момент постановки на паузу (#1049); NULL — тикает или запись ручная/закрыта.
+  pausedAt DateTime? @map("paused_at") @db.Timestamptz()
+  /// Секунды прошлых рабочих сегментов таймера (#1049).
+  accumulatedSeconds Int @default(0) @map("accumulated_seconds")
   comment   String?
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz()

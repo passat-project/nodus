@@ -4,7 +4,7 @@ import { lastValueFrom, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AuditRepository } from '../audit/audit.repository.js';
-import { AUDIT_KEY } from '../decorators/audit.decorator.js';
+import { AUDIT_KEY, AUDIT_SKIP_KEY } from '../decorators/audit.decorator.js';
 import { AuditInterceptor } from './audit.interceptor.js';
 
 const METADATA = { action: 'task.create', entity: 'task' };
@@ -30,7 +30,7 @@ function createInterceptor(metadata: unknown) {
   return { interceptor, audit, logger };
 }
 
-function createContext() {
+function createContext(requestExtra: Record<string, unknown> = {}) {
   return {
     getHandler: () => () => undefined,
     getClass: () => class {},
@@ -42,6 +42,7 @@ function createContext() {
         ip: '10.0.0.1',
         id: 'req-1',
         user: USER,
+        ...requestExtra,
       }),
       getResponse: () => ({ statusCode: 201 }),
     }),
@@ -80,6 +81,22 @@ describe('AuditInterceptor', () => {
     });
   });
 
+  it('entityId берётся из entryId ответа, когда поля id нет (#1049 timer pause/resume)', async () => {
+    const { interceptor, audit } = createInterceptor(METADATA);
+    await lastValueFrom(interceptor.intercept(createContext(), createNext({ entryId: 'time-1' })));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'time-1' }));
+  });
+
+  it('entityId берётся из параметра entryId, когда id в маршруте нет (#1049 time_delete)', async () => {
+    const { interceptor, audit } = createInterceptor(METADATA);
+    const context = createContext({ params: { entryId: 'time-9' } });
+    // DELETE/стоп-подобные ответы без тела id — единственный источник это параметр.
+    await lastValueFrom(interceptor.intercept(context, createNext({ ok: true })));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'time-9' }));
+  });
+
   it('сбой записи аудита не роняет ответ', async () => {
     const { interceptor, audit, logger } = createInterceptor(METADATA);
     audit.append.mockRejectedValue(new Error('db down'));
@@ -87,5 +104,16 @@ describe('AuditInterceptor', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(result).toEqual({ id: 't1' });
     expect(logger.error).toHaveBeenCalledOnce();
+  });
+
+  it('флаг AUDIT_SKIP_KEY на запросе гасит запись — семантический no-op без аудита (#1049)', async () => {
+    const { interceptor, audit } = createInterceptor(METADATA);
+    const result = await lastValueFrom(
+      interceptor.intercept(createContext({ [AUDIT_SKIP_KEY]: true }), createNext()),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    // Ответ пользователю не меняется — пропускается только запись в журнал.
+    expect(result).toEqual({ id: 't1' });
+    expect(audit.append).not.toHaveBeenCalled();
   });
 });

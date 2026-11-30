@@ -41,3 +41,8 @@ commands.allow = [
     "popup_close_all",
     "popup_reveal_download",
 ]
+
+[[permission]]
+identifier = "allow-timer-widget"
+description = "Плашка таймера (#1049): размеры по измерению контента, перетаскивание по периметру, действия пользователя (pause/resume/stop/open-task/update-settings)."
+commands.allow = ["timer_widget_set_size", "timer_widget_drag_to", "timer_widget_drag_end", "timer_widget_action"]

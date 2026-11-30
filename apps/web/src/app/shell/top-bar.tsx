@@ -17,7 +17,7 @@ import { HomeGreeting } from '../../features/home/components/home-greeting.js';
 import { BellPopover } from '../../features/notifications/components/bell-popover.js';
 import { RunningTimerChip } from '../../features/tasks/components/running-timer-chip.js';
 import { useAuthStore } from '../../shared/auth-store.js';
-import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import { hasTimerWidget, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 import { useSearchStore } from '../../features/search/model/search-store.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
@@ -157,7 +157,7 @@ export function TopBar() {
 
       <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
         {/* Идущий таймер учёта времени (#311) — виден из любого раздела */}
-        <RunningTimerChip />
+        {hasTimerWidget() ? null : <RunningTimerChip />}
         {/* Плашка «Портал обновился» (#1038, фаза F): только браузер, в потоке
             правой группы — иконки отступают влево. */}
         <PortalUpdatePlate />

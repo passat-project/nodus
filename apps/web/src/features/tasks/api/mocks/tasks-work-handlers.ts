@@ -88,16 +88,38 @@ const notFound = () =>
   HttpResponse.json({ code: ErrorCode.NOT_FOUND, message: 'Task not found' }, { status: 404 });
 
 const timeEntries: TimeEntry[] = [];
-let running: { entryId: string; taskId: string; startedAt: string } | null = null;
+/** Открытый таймер демо-пользователя (#1049): startedAt — начало ТЕКУЩЕГО
+ *  сегмента, accumulatedSeconds — секунды прошлых сегментов, pausedAt != null
+ *  означает «на паузе». Математика повторяет серверную (TimeService). */
+let running: {
+  entryId: string;
+  taskId: string;
+  startedAt: string;
+  pausedAt: string | null;
+  accumulatedSeconds: number;
+} | null = null;
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function segmentSeconds(startedAt: string, nowMs: number): number {
+  return Math.floor((nowMs - Date.parse(startedAt)) / 1000);
+}
+
+function elapsedSeconds(nowMs: number): number {
+  if (!running) return 0;
+  if (running.pausedAt) return running.accumulatedSeconds;
+  return running.accumulatedSeconds + segmentSeconds(running.startedAt, nowMs);
+}
+
 function stopRunning(): void {
   if (!running) return;
   const task = findTask(running.taskId);
-  const minutes = Math.max(1, Math.round((Date.now() - Date.parse(running.startedAt)) / 60_000));
+  const now = new Date();
+  // Честное округление без принудительного минимума, как на сервере:
+  // пробежка <30 сек пишет 0 минут; потолок одной записи — 1440.
+  const minutes = Math.min(1440, Math.round(elapsedSeconds(now.getTime()) / 60));
   timeEntries.unshift({
     id: running.entryId,
     taskId: running.taskId,
@@ -106,9 +128,12 @@ function stopRunning(): void {
     date: today(),
     method: 'timer',
     startedAt: running.startedAt,
-    endedAt: new Date().toISOString(),
+    endedAt: now.toISOString(),
+    // Закрытая запись не «на паузе» — признак сбрасывается, как на сервере.
+    pausedAt: null,
+    accumulatedSeconds: running.accumulatedSeconds,
     comment: null,
-    createdAt: new Date().toISOString(),
+    createdAt: now.toISOString(),
   });
   if (task) task.spentMinutes += minutes;
   running = null;
@@ -121,8 +146,18 @@ function timerDto(): RunningTimer | null {
     entryId: running.entryId,
     task: { id: task.id, number: task.number, title: task.title },
     startedAt: running.startedAt,
+    state: running.pausedAt ? 'paused' : 'running',
+    accumulatedSeconds: running.accumulatedSeconds,
+    pausedAt: running.pausedAt,
+    elapsedSeconds: elapsedSeconds(Date.now()),
   };
 }
+
+const timerNotRunning = () =>
+  HttpResponse.json(
+    { code: ErrorCode.TASK_TIMER_NOT_RUNNING, message: 'Timer is not running' },
+    { status: 409 },
+  );
 
 export const tasksWorkHandlers = [
   // GET /workflows/types переехал в automation-handlers (#378): расширенный DTO
@@ -132,13 +167,35 @@ export const tasksWorkHandlers = [
   http.get('/api/v1/tasks/timer', () => HttpResponse.json(timerDto())),
 
   http.post('/api/v1/tasks/timer/stop', () => {
-    if (!running)
-      return HttpResponse.json(
-        { code: ErrorCode.TASK_TIMER_NOT_RUNNING, message: 'Timer is not running' },
-        { status: 409 },
-      );
+    if (!running) return timerNotRunning();
     stopRunning();
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  // Пауза (#1049): сегмент досчитывается в accumulatedSeconds, pausedAt = now.
+  // Семантически идемпотентна: повторная пауза в paused — текущее состояние.
+  http.post('/api/v1/tasks/timer/pause', () => {
+    if (!running) return timerNotRunning();
+    if (!running.pausedAt) {
+      const now = new Date();
+      running = {
+        ...running,
+        accumulatedSeconds:
+          running.accumulatedSeconds + segmentSeconds(running.startedAt, now.getTime()),
+        pausedAt: now.toISOString(),
+      };
+    }
+    return HttpResponse.json(timerDto());
+  }),
+
+  // Продолжение (#1049): новый сегмент с now, накопленное сохраняется.
+  // Повторный resume в running — текущее состояние без изменений.
+  http.post('/api/v1/tasks/timer/resume', () => {
+    if (!running) return timerNotRunning();
+    if (running.pausedAt) {
+      running = { ...running, pausedAt: null, startedAt: new Date().toISOString() };
+    }
+    return HttpResponse.json(timerDto());
   }),
 
   http.delete('/api/v1/tasks/time-entries/:entryId', ({ params }) => {
@@ -172,6 +229,8 @@ export const tasksWorkHandlers = [
       method: 'manual',
       startedAt: null,
       endedAt: null,
+      pausedAt: null,
+      accumulatedSeconds: 0,
       comment: parsed.data.comment ?? null,
       createdAt: new Date().toISOString(),
     };
@@ -188,6 +247,8 @@ export const tasksWorkHandlers = [
       entryId: crypto.randomUUID(),
       taskId: task.id,
       startedAt: new Date().toISOString(),
+      pausedAt: null,
+      accumulatedSeconds: 0,
     };
     return HttpResponse.json(timerDto());
   }),

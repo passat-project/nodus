@@ -264,6 +264,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'DELETE /tasks/time-entries/:entryId': TASK_ACCESS,
   'POST /tasks/:id/timer/start': TASK_ACCESS,
   'POST /tasks/timer/stop': SELF,
+  'POST /tasks/timer/pause': SELF,
+  'POST /tasks/timer/resume': SELF,
   'POST /tasks/personal-stages': PERSONAL_PLAN,
   'PATCH /tasks/personal-stages/:stageId': PERSONAL_PLAN,
   'DELETE /tasks/personal-stages/:stageId': PERSONAL_PLAN,
