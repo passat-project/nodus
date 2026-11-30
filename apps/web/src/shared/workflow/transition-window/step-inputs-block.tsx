@@ -1,4 +1,4 @@
-import type { StepInputDescriptor } from '@nodus/contracts';
+import type { StepInputDescriptor, StepTaskInput } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { cn } from '@nodus/ui/lib/utils';
@@ -6,6 +6,7 @@ import { FileStack } from 'lucide-react';
 
 import { TaskCreateStructure, useTaskCreateStructure } from '../../tasks/task-create-structure.js';
 import { PeopleField } from '../../ui/people-field.js';
+import { StepTaskForm, stepTaskValue } from './step-task-form.js';
 
 /** Ввод окна по шагу: `TransitionFormInput.steps[stepId]`. Исполнитель —
  *  у каждой создаваемой задачи свой: ключ — отмеченное значение, у одиночной
@@ -14,6 +15,8 @@ export interface StepInputValue {
   picks?: string[];
   assignees?: Readonly<Record<string, string>>;
   nodeId?: string;
+  /** Форма создаваемой задачи (#463): введённое поверх значений шаблона. */
+  task?: StepTaskInput;
 }
 export type StepInputsValue = Readonly<Record<string, StepInputValue>>;
 
@@ -37,6 +40,7 @@ export function stepInputsComplete(
   return descriptors.every((descriptor) => {
     const input = value[descriptor.stepId] ?? {};
     if (descriptor.folder && !input.nodeId) return false;
+    if (descriptor.form) return Boolean(stepTaskValue(descriptor.form, input.task).title?.trim());
     if (descriptor.picks) {
       const picked = new Set(input.picks ?? []);
       if (picked.size === 0) return false;
@@ -96,7 +100,14 @@ export function StepInputsBlock({
               <FileStack className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="truncate">{`${w.title}: ${descriptor.templateName}`}</span>
             </p>
-            {descriptor.picks ? (
+            {descriptor.form ? (
+              <StepTaskForm
+                form={descriptor.form}
+                task={input.task}
+                disabled={disabled}
+                onChange={(task) => patch(descriptor.stepId, { task })}
+              />
+            ) : descriptor.picks ? (
               <fieldset className="flex min-w-0 flex-col gap-1">
                 <legend className="mb-1 flex w-full justify-between text-xs text-muted-foreground">
                   <span>{w.picks}</span>
@@ -216,4 +227,28 @@ function FolderInput({
       <TaskCreateStructure structure={structure} value={value} onChange={onChange} />
     </div>
   );
+}
+
+/** Тело `form.steps` (#463): у шага с формой задачи уходят значения шаблона
+ *  с правками человека — нетронутая форма тоже создаёт задачу по шаблону. */
+export function stepInputsBody(
+  descriptors: readonly StepInputDescriptor[],
+  value: StepInputsValue,
+): StepInputsValue {
+  const out: Record<string, StepInputValue> = { ...value };
+  for (const descriptor of descriptors) {
+    if (!descriptor.form) continue;
+    const input = value[descriptor.stepId] ?? {};
+    const task = stepTaskValue(descriptor.form, input.task);
+    out[descriptor.stepId] = { ...input, task: cleanTask(task) };
+  }
+  return out;
+}
+
+/** Пустые строки и списки не отправляются: схема ввода их не принимает. */
+function cleanTask(task: StepTaskInput): StepTaskInput {
+  const entries = Object.entries(task).filter(([, v]) =>
+    Array.isArray(v) ? v.length > 0 : typeof v === 'string' ? v.trim().length > 0 : v != null,
+  );
+  return Object.fromEntries(entries) as StepTaskInput;
 }

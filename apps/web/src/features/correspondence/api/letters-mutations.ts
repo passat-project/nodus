@@ -70,6 +70,10 @@ export function useExecuteLetterTransition() {
       attempts.current.delete(`${vars.letterId}:${vars.transition.id}`);
       applyLetter(queryClient, result.letter);
       queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
+      // Действия статуса (#633) и поручения (#463) зависят от новой стадии и
+      // ролей: «+ Поручение» появляется сразу после «На исполнение».
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
       listsStale(queryClient);
@@ -101,6 +105,7 @@ export function usePressLetterAction() {
       applyLetter(queryClient, result.letter);
       queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
       void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
       listsStale(queryClient);

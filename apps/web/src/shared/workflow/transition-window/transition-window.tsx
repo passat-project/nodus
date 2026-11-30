@@ -22,7 +22,12 @@ import { gateReasonsText } from '../../tasks/transition-error.js';
 import { buildExecuteBody } from './build-execute-body.js';
 import { ConditionsList } from './conditions-list.js';
 import { PressReturnSection } from './press-return-section.js';
-import { StepInputsBlock, stepInputsComplete, type StepInputsValue } from './step-inputs-block.js';
+import {
+  StepInputsBlock,
+  stepInputsBody,
+  stepInputsComplete,
+  type StepInputsValue,
+} from './step-inputs-block.js';
 import type { GateDetailsHost } from './gate-details.js';
 import { SubmissionBlock } from './submission-block.js';
 import { useWindowDraft, draftMessageIds } from './use-window-draft.js';
@@ -200,7 +205,7 @@ export function TransitionWindow({
     const form = {
       ...(body.form ?? {}),
       ...(pressReturnUserIds.length > 0 ? { pressReturnUserIds } : {}),
-      ...(stepDescriptors.length > 0 ? { steps: stepInputs } : {}),
+      ...(stepDescriptors.length > 0 ? { steps: stepInputsBody(stepDescriptors, stepInputs) } : {}),
     };
     return Object.keys(form).length > 0 ? { ...body, form } : body;
   };
