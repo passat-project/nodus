@@ -404,6 +404,20 @@ export const transitionFormInputSchema = z
              *  типа (скрытые значения, обязательность) той же функцией, что
              *  `POST /tasks`; проект задачи — всегда проект записи-источника. */
             task: stepTaskInputSchema.optional(),
+            /** Строки поручений (#463, режим `rows`): по задаче на строку. */
+            rows: z
+              .array(
+                z
+                  .object({
+                    title: z.string().trim().min(1).max(200),
+                    assigneeId: z.uuid().optional(),
+                    deadline: z.iso.datetime().optional(),
+                  })
+                  .strict(),
+              )
+              .min(1)
+              .max(30)
+              .optional(),
           })
           .strict(),
       )

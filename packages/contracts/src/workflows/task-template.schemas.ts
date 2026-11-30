@@ -117,6 +117,10 @@ export const stepInputDescriptorSchema = z.object({
    *  `employees`): окно показывает выбор людей вместо готового списка;
    *  `picks` при этом пуст. */
   pickPeople: z.boolean(),
+  /** Строки поручений в окне (#463, режим `rows`): название, исполнитель,
+   *  срок на строку; `rowDefaults` — значения шаблона для новой строки. */
+  rows: z.boolean(),
+  rowDefaults: z.object({ deadline: z.iso.datetime().nullable() }).nullable(),
   /** Форма создания типа шаблона в окне (#463, шаг с `form: true`): форма
    *  типа и значения шаблона по умолчанию, посчитанные по записи-источнику. */
   form: z

@@ -467,6 +467,7 @@ function checkCreateTasks(
   if (
     nested &&
     (step.mode.kind === 'per_value' ||
+      step.mode.kind === 'rows' ||
       step.place.kind === 'window_folder' ||
       template?.assigneeKind === 'ask' ||
       step.form === true)
@@ -488,7 +489,7 @@ function checkCreateTasks(
   // а у одиночного режима отмеченного значения нет вовсе.
   if (
     template?.assigneeKind === 'picked' &&
-    (step.mode.kind === 'single' || !picksArePeople(step.mode.source, ctx))
+    (step.mode.kind !== 'per_value' || !picksArePeople(step.mode.source, ctx))
   ) {
     push(ctx, 'step_picked_not_people', path);
   }
@@ -504,7 +505,7 @@ function checkCreateTasks(
   // подразделениями — у сотрудника или варианта списка руководителя нет.
   if (
     template?.assigneeKind === 'picked_head' &&
-    (step.mode.kind === 'single' || step.mode.source.kind !== 'departments')
+    (step.mode.kind !== 'per_value' || step.mode.source.kind !== 'departments')
   ) {
     push(ctx, 'step_picked_not_departments', path);
   }

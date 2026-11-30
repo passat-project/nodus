@@ -56,12 +56,18 @@ export const templateStrings = {
     modes: {
       single: 'Одну задачу',
       per_value: 'По задаче на каждое отмеченное',
+      rows: 'Строками в окне',
     },
     modeHints: {
       single: 'Кнопка создаёт одну задачу',
       per_value: 'В окне — галочки, по задаче на каждую',
+      rows: 'Нажавший пишет поручения строками: название, исполнитель, срок — по задаче на строку',
     },
     pickSource: 'Галочки из',
+    rowsTitle: 'Поручения',
+    rowsAdd: 'Поручение',
+    rowsTitlePlaceholder: 'Что сделать',
+    rowsEmpty: 'Добавьте хотя бы одно поручение',
     pickDepartments: 'Подразделения',
     pickEmployees: 'Сотрудники — выбирают в окне',
     pickDepartmentsList: 'Какие подразделения',

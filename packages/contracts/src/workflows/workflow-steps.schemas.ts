@@ -294,6 +294,10 @@ export type CreateTasksPickSource = z.infer<typeof createTasksPickSourceSchema>;
 export const createTasksModeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('single') }),
   z.object({ kind: z.literal('per_value'), source: createTasksPickSourceSchema }),
+  /** Строки в окне (#463, «Расписать сразу»): нажавший пишет поручения
+   *  строками — название, исполнитель, срок; по задаче на строку, значения
+   *  шаблона — умолчания. Только у кнопки с окном. */
+  z.object({ kind: z.literal('rows') }),
 ]);
 export type CreateTasksMode = z.infer<typeof createTasksModeSchema>;
 
