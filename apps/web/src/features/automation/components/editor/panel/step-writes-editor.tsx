@@ -6,7 +6,14 @@ import type {
   StepFieldKey,
   StepFieldWrite,
 } from '@nodus/contracts';
-import { STEP_LIMITS, customFieldIdOfKey, customFieldKey, ui } from '@nodus/contracts';
+import {
+  STEP_LIMITS,
+  STEP_PERSON_SYSTEM_FIELDS,
+  STEP_SYSTEM_FIELDS_BY_CATEGORY,
+  customFieldIdOfKey,
+  customFieldKey,
+  ui,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import {
@@ -23,7 +30,10 @@ import { TypeFormulaControl } from '../../../../../shared/custom-fields/formula/
 import { CustomFieldEditor } from '../../../../../shared/custom-fields/value-editor.js';
 import { PanelAction } from '../../../../../shared/ui/panel/panel-kit.js';
 
-type Mode = 'value' | 'formula';
+type Mode = 'value' | 'formula' | 'actor';
+
+/** Поля-люди письма (#463): туда пишут «нажавшего». */
+const PERSON_FIELDS: ReadonlySet<string> = new Set(STEP_PERSON_SYSTEM_FIELDS);
 
 /**
  * Поля, которые пишет шаг (#634): строка «поле → как задать → значение».
@@ -55,12 +65,10 @@ export function StepWritesEditor({
   );
   const hostDefinitions = (useCustomFieldDefinitions(category).data ??
     []) as CustomFieldDefinition[];
-  const systemKeys =
-    category === 'task'
-      ? allowPriority
-        ? (['deadline', 'priority'] as const)
-        : (['deadline'] as const)
-      : [];
+  // Системные поля категории (#463: у письма — резолюция и люди письма).
+  const systemKeys = STEP_SYSTEM_FIELDS_BY_CATEGORY[
+    category === 'letter' ? 'letter' : 'task'
+  ].filter((key) => allowPriority || key !== 'priority');
   const used = new Set(writes.map((write) => write.field));
   const update = (index: number, write: StepFieldWrite) =>
     onChange(writes.map((current, i) => (i === index ? write : current)));
@@ -78,7 +86,12 @@ export function StepWritesEditor({
         const id = customFieldIdOfKey(write.field);
         const definition = id ? definitions.find((d) => d.id === id) : undefined;
         const mode: Mode =
-          write.value.kind === 'formula' || pending.has(write.field) ? 'formula' : 'value';
+          write.value.kind === 'actor'
+            ? 'actor'
+            : write.value.kind === 'formula' || pending.has(write.field)
+              ? 'formula'
+              : 'value';
+        const person = PERSON_FIELDS.has(write.field) || definition?.type === 'user';
         return (
           <div
             key={`${write.field}:${index}`}
@@ -128,6 +141,9 @@ export function StepWritesEditor({
                 if (next === 'value') {
                   update(index, { field: write.field, value: { kind: 'value', value: null } });
                 }
+                if (next === 'actor') {
+                  update(index, { field: write.field, value: { kind: 'actor' } });
+                }
               }}
             >
               <SelectTrigger className="w-36 min-w-0" aria-label={s.valueModes.value}>
@@ -136,10 +152,15 @@ export function StepWritesEditor({
               <SelectContent position="popper" className="nokey">
                 <SelectItem value="value">{s.valueModes.value}</SelectItem>
                 <SelectItem value="formula">{s.valueModes.formula}</SelectItem>
+                {person ? <SelectItem value="actor">{s.valueModes.actor}</SelectItem> : null}
               </SelectContent>
             </Select>
             <div className="min-w-48 flex-1">
-              {mode === 'formula' ? (
+              {mode === 'actor' ? (
+                <span className="flex h-8 items-center text-sm text-muted-foreground">
+                  {s.valueModes.actorHint}
+                </span>
+              ) : mode === 'formula' ? (
                 <TypeFormulaControl
                   hostKind={category}
                   definition={definition}
@@ -244,6 +265,18 @@ function ConstantValue({
             event.target.value ? new Date(`${event.target.value}T18:00:00`).toISOString() : null,
           )
         }
+      />
+    );
+  }
+  if (write.field === 'resolution') {
+    return (
+      <Input
+        className="h-8"
+        aria-label={s.systemFields.resolution}
+        disabled={readOnly}
+        maxLength={5000}
+        value={typeof value === 'string' ? value : ''}
+        onChange={(event) => onChange(event.target.value || null)}
       />
     );
   }

@@ -94,11 +94,17 @@ export const stepsStrings = {
       value: 'Значение',
       formula: 'Формулой',
       clear: 'Очистить',
+      actor: 'Нажавший',
+      actorHint: 'Сотрудник, нажавший кнопку (у правила — его владелец)',
     },
     clearedValue: 'Поле будет очищено',
     systemFields: {
       deadline: 'Срок',
       priority: 'Приоритет',
+      resolution: 'Текст резолюции',
+      executor: 'Исполнитель письма',
+      resolver: 'Расписавший',
+      addressee: 'Адресат',
     },
     priorities: {
       low: 'Низкий',
