@@ -2306,6 +2306,9 @@ model Letter {
   resolverId       String?   @map("resolver_id") @db.Uuid
   /// Текст резолюции (#463): реквизит письма, а не комментарий перехода.
   resolution       String?   @db.Text
+  /// Когда расписавший наложил резолюцию (#463) — подпись под её текстом;
+  /// null — резолюции нет. Обновляется при смене расписавшего и редакции текста.
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz()
   /// Кастомные поля (FieldDefinition области `letter`); GIN — в миграции.
   customFields     Json      @default("{}") @map("custom_fields")
 

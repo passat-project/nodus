@@ -10,7 +10,7 @@ const STAGE = '46300000-0000-4000-8000-000000000803';
 const AWAITING = '46300000-0000-4000-8000-000000000804';
 const ACTOR = '46300000-0000-4000-8000-000000000805';
 
-function row() {
+function row(overrides: Record<string, unknown> = {}) {
   return {
     id: LETTER,
     typeId: TYPE,
@@ -38,6 +38,7 @@ function row() {
     signerId: null,
     registrarId: null,
     resolution: null,
+    resolvedAt: null,
     mailMessageId: null,
     mailParseIssue: false,
     mailStorageIncomplete: false,
@@ -48,6 +49,7 @@ function row() {
     mailReferences: null,
     createdBy: ACTOR,
     deletedAt: null,
+    ...overrides,
   };
 }
 
@@ -75,9 +77,13 @@ function setup(knownUsers: string[] = [AWAITING]) {
 
 const access = { canEdit: false, canDeleteSpam: false, canJoin: false, isParticipant: true };
 
-function detailOf(mapper: LetterDtoMapper, awaiting: string[]) {
+function detailOf(
+  mapper: LetterDtoMapper,
+  awaiting: string[],
+  overrides: Record<string, unknown> = {},
+) {
   return mapper.toDetail(
-    row() as never,
+    row(overrides) as never,
     [],
     access,
     { id: ACTOR, permissions: [] },
@@ -107,5 +113,16 @@ describe('LetterDtoMapper: держатели «требует моего дей
     const { mapper } = setup([]);
     expect((await detailOf(mapper, [AWAITING])).awaiting).toEqual([]);
     expect((await detailOf(mapper, [])).awaiting).toEqual([]);
+  });
+});
+
+describe('LetterDtoMapper: подпись резолюции (#463)', () => {
+  it('resolvedAt — ISO-момент; без резолюции — null', async () => {
+    const { mapper } = setup();
+    const resolved = await detailOf(mapper, [], {
+      resolvedAt: new Date('2026-12-07T12:00:00.000Z'),
+    });
+    expect(resolved.resolvedAt).toBe('2026-12-07T12:00:00.000Z');
+    expect((await detailOf(mapper, [])).resolvedAt).toBeNull();
   });
 });

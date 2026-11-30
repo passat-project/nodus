@@ -3,7 +3,7 @@ import { ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 
 import { LinkifiedText } from '../../../../shared/chat/message-text.js';
-import { withoutPatronymic } from '../../../../shared/lib/format.js';
+import { formatDateTime, withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
 import { LetterAssignmentsList } from './letter-assignments-list.js';
@@ -52,15 +52,7 @@ export function LetterResolutionBlock({ letter }: { letter: LetterDetail }) {
       ) : (
         <p className="mt-1 text-sm text-muted-foreground">{t.noText}</p>
       )}
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <Person label={t.resolver} person={letter.resolver} />
-        {letter.executor && letter.executor.id !== letter.resolver?.id ? (
-          <Person label={t.executor} person={letter.executor} />
-        ) : null}
-        {letter.observers.length > 0 ? (
-          <People label={t.observers} people={letter.observers} />
-        ) : null}
-      </div>
+      <Signature person={letter.resolver} at={letter.resolvedAt} />
       {letter.awaiting.length > 0 ? (
         <WaitingLine label={t.waiting} people={letter.awaiting} />
       ) : null}
@@ -73,36 +65,22 @@ export function LetterResolutionBlock({ letter }: { letter: LetterDetail }) {
   );
 }
 
-function Person({ label, person }: { label: string; person: UserRef | null }) {
+/** Подпись резолюции — кто и когда расписал, как на бумажной резолюции:
+ *  справа под текстом, мелко. Исполнитель письма и наблюдатели — поля
+ *  письма, не часть резолюции (вердикт владельца 07.12). */
+function Signature({ person, at }: { person: UserRef | null; at: string | null }) {
   if (!person) return null;
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <PersonAvatar name={person.displayName} avatarUrl={person.avatarUrl} className="size-5" />
-      <span className="truncate">{withoutPatronymic(person.displayName)}</span>
-    </span>
-  );
-}
-
-function People({ label, people }: { label: string; people: readonly UserRef[] }) {
-  return (
-    <span className="flex min-w-0 items-center gap-1.5 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="flex -space-x-1">
-        {people.slice(0, 5).map((person) => (
-          <span key={person.id} title={withoutPatronymic(person.displayName)}>
-            <PersonAvatar
-              name={person.displayName}
-              avatarUrl={person.avatarUrl}
-              className="size-5 ring-2 ring-card"
-            />
-          </span>
-        ))}
-      </span>
-      {people.length > 5 ? (
-        <span className="font-mono text-label-sm text-muted-foreground">+{people.length - 5}</span>
+    <div className="mt-2 flex items-center justify-end gap-1.5 text-label-sm text-muted-foreground">
+      <PersonAvatar name={person.displayName} avatarUrl={person.avatarUrl} className="size-4" />
+      <span>{withoutPatronymic(person.displayName)}</span>
+      {at ? (
+        <>
+          <span aria-hidden>·</span>
+          <span className="tabular-nums">{formatDateTime(at)}</span>
+        </>
       ) : null}
-    </span>
+    </div>
   );
 }
 

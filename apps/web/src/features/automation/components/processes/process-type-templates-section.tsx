@@ -156,6 +156,18 @@ function TemplateEditor({ template }: { template: TaskTemplate }) {
           onChange={(title) => title && patch({ title })}
         />
       </PanelField>
+      <PanelField label={t().description}>
+        <TypeFormulaControl
+          hostKind="task"
+          targetType="text"
+          label={t().description}
+          ownDefinitions={definitions}
+          value={template.description ?? null}
+          readOnly={readOnly}
+          allowRelated
+          onChange={(description) => patch({ description: description ?? null })}
+        />
+      </PanelField>
       <PanelField label={t().fields}>
         <StepWritesEditor
           writes={template.fields}

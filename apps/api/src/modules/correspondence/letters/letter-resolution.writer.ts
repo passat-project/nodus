@@ -65,7 +65,9 @@ function deadlineDay(deadline: string | null | undefined): string | null | undef
  *   `VALIDATION_FAILED` с `details.field = 'project'`); до этого — та же
  *   проверка привязки, что у регистрации и PATCH (#52 Р5, #665);
  * - наблюдатели/получатели — производные строки `letter_participants`,
- *   пересобираются набором (`replaceParticipants`).
+ *   пересобираются набором (`replaceParticipants`);
+ * - `resolvedAt` — подпись резолюции: момент назначается при появлении
+ *   расписавшего и при каждой новой редакции текста, снимается вместе с ним.
  *
  * Запись — `LettersRepository` в транзакции вызывающего (переход движка, шаг;
  * строка письма там залочена). Событий два: одно `letter_updated` на
@@ -107,6 +109,21 @@ export class LetterResolutionWriter {
     set('resolverId', letter.resolverId, change.resolverId, () => {
       data.resolverId = change.resolverId ?? null;
     });
+    // Подпись резолюции (#463): момент наложения — назначение расписавшего и
+    // каждая новая редакция текста при уже назначенном; снятие расписавшего
+    // убирает подпись. В событии/истории поля нет — это производная реквизита.
+    const resolverAfter = change.resolverId === undefined ? letter.resolverId : change.resolverId;
+    const resolverChanged =
+      change.resolverId !== undefined && change.resolverId !== letter.resolverId;
+    const textChanged = change.resolution !== undefined && change.resolution !== letter.resolution;
+    if (resolverChanged || textChanged) {
+      if (resolverAfter === null) {
+        // Снятие расписавшего — подпись исчезает (без него она бессмысленна).
+        if (letter.resolvedAt !== null) data.resolvedAt = null;
+      } else {
+        data.resolvedAt = new Date();
+      }
+    }
     set('addresseeId', letter.addresseeId, change.addresseeId, () => {
       data.addresseeId = change.addresseeId ?? null;
     });

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CORRESPONDENCE_EVENTS, ErrorCode } from '@nodus/contracts';
 
 import { LetterResolutionWriter } from './letter-resolution.writer.js';
@@ -18,12 +18,14 @@ const ADDRESSEE = '46300000-0000-4000-8000-000000000005';
 const PROJECT = '46300000-0000-4000-8000-000000000006';
 const OBSERVER = '46300000-0000-4000-8000-000000000007';
 const OLD_OBSERVER = '46300000-0000-4000-8000-000000000008';
+const RESOLVER = '46300000-0000-4000-8000-000000000009';
 
 function letter(overrides: Partial<LetterDetailRow> = {}): LetterDetailRow {
   return {
     id: LETTER,
     typeId: TYPE,
     resolution: null,
+    resolvedAt: null,
     executorId: null,
     resolverId: null,
     addresseeId: ADDRESSEE,
@@ -197,5 +199,52 @@ describe('LetterResolutionWriter (#463)', () => {
     const kit = setup({ responseDeadline: new Date('2026-12-02T00:00:00.000Z') });
     await kit.writer.apply({} as never, kit.row, { deadline: null }, ACTOR);
     expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, { responseDeadline: null });
+  });
+});
+
+describe('LetterResolutionWriter: момент наложения резолюции (#463)', () => {
+  const NOW = new Date('2026-12-07T12:00:00.000Z');
+  const OLD = new Date('2026-12-01T09:00:00.000Z');
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('назначение расписавшего — момент наложения в колонке, в событии поля нет', async () => {
+    const kit = setup();
+    await kit.writer.apply({} as never, kit.row, { resolverId: RESOLVER }, ACTOR);
+    expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, {
+      resolverId: RESOLVER,
+      resolvedAt: NOW,
+    });
+    expect(kit.events.emit).toHaveBeenCalledWith(
+      {},
+      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      { letterId: LETTER, changes: [{ field: 'resolverId', from: null, to: RESOLVER }] },
+      { actorId: ACTOR, aggregateType: 'letter', aggregateId: LETTER },
+    );
+  });
+
+  it('новая редакция текста при назначенном расписавшем — момент обновляется', async () => {
+    const kit = setup({ resolverId: RESOLVER, resolution: 'Старый текст', resolvedAt: OLD });
+    await kit.writer.apply({} as never, kit.row, { resolution: 'Новый текст' }, ACTOR);
+    expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, {
+      resolution: 'Новый текст',
+      resolvedAt: NOW,
+    });
+  });
+
+  it('снятие расписавшего — подпись исчезает', async () => {
+    const kit = setup({ resolverId: RESOLVER, resolvedAt: OLD });
+    await kit.writer.apply({} as never, kit.row, { resolverId: null }, ACTOR);
+    expect(kit.letters.update).toHaveBeenCalledWith({}, LETTER, {
+      resolverId: null,
+      resolvedAt: null,
+    });
   });
 });

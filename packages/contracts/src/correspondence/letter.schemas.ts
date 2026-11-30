@@ -296,6 +296,8 @@ export const letterDetailSchema = letterListItemSchema.extend({
   access: letterAccessSchema,
   /** Текст резолюции (#463) — реквизит письма. */
   resolution: z.string().nullable(),
+  /** Когда расписавший наложил резолюцию (подпись под текстом); null — нет. */
+  resolvedAt: z.iso.datetime().nullable(),
   /** Наблюдатели письма (#463): видят письмо и его чат, кнопок не ждут. */
   observers: z.array(userRefSchema),
   /** Получатели ознакомления (#463): жмут «Ознакомлен». */

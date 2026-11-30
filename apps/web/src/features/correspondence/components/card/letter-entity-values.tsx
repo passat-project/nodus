@@ -263,3 +263,22 @@ export function ProjectValue({
     </span>
   );
 }
+
+/** Люди письма только для чтения (#463): исполнитель письма, наблюдатели —
+ *  аватар и имя, несколько — через запятую. */
+export function PeopleValue({ people }: { people: readonly UserRef[] }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      {people.map((person) => (
+        <span key={person.id} className="flex min-w-0 items-center gap-1.5">
+          <PersonAvatar
+            name={person.displayName}
+            avatarUrl={person.avatarUrl}
+            className="size-6 shrink-0"
+          />
+          <span className="truncate">{person.displayName}</span>
+        </span>
+      ))}
+    </span>
+  );
+}

@@ -78,6 +78,7 @@ function detail(patch: Partial<LetterDetail> = {}): LetterDetail {
     canManageRelations: true,
     access: { canEdit: true, canDeleteSpam: false, canJoin: false, isParticipant: true },
     resolution: null,
+    resolvedAt: null,
     observers: [],
     readers: [],
     awaiting: [],

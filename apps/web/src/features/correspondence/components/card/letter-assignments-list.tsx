@@ -71,21 +71,26 @@ function AssignmentRow({ item }: { item: LetterAssignment }) {
       <span className={cn('min-w-0 flex-1 truncate text-sm', done && 'text-muted-foreground')}>
         {item.title}
       </span>
-      {item.deadline ? (
-        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-          {formatDate(item.deadline)}
-        </span>
-      ) : null}
-      {item.assignee ? (
-        <span title={withoutPatronymic(item.assignee.displayName)} className="shrink-0">
+      {/* Колонки фиксированной ширины: срок, исполнитель и статус стоят
+          друг под другом при любой длине названия статуса. */}
+      <span className="w-24 shrink-0 text-right font-mono text-label-sm text-muted-foreground tabular-nums">
+        {item.deadline ? formatDate(item.deadline) : ''}
+      </span>
+      <span
+        title={item.assignee ? withoutPatronymic(item.assignee.displayName) : undefined}
+        className="flex w-5 shrink-0 justify-center"
+      >
+        {item.assignee ? (
           <PersonAvatar
             name={item.assignee.displayName}
             avatarUrl={item.assignee.avatarUrl}
             className="size-5"
           />
-        </span>
-      ) : null}
-      <TaskStatusBadge stage={item.stage} />
+        ) : null}
+      </span>
+      <span className="flex w-28 shrink-0 justify-end">
+        <TaskStatusBadge stage={item.stage} className="max-w-full truncate" />
+      </span>
     </button>
   );
 }

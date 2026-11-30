@@ -226,6 +226,8 @@ export function letterDetailOf(letter: DemoLetter, actor: LetterActor): LetterDe
     access: accessOf(letter, actor),
     // Резолюция и поручения (#463): текст, кто расписал и кто исполняет.
     resolution: letter.resolution,
+    // Демо-мир момент наложения резолюции не хранит — подпись без даты.
+    resolvedAt: null,
     observers: letter.observers,
     readers: letter.readers,
     awaiting: awaitingOf(letter),

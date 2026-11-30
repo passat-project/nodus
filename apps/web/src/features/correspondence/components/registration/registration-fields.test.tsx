@@ -136,6 +136,7 @@ const LETTER: LetterDetail = {
   canManageRelations: false,
   access: { canEdit: true, canDeleteSpam: false, canJoin: false, isParticipant: false },
   resolution: null,
+  resolvedAt: null,
   observers: [],
   readers: [],
   awaiting: [],

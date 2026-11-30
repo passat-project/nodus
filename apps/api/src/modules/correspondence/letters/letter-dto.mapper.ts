@@ -324,6 +324,7 @@ export class LetterDtoMapper {
       // Резолюция (#463): текст — реквизит карточки; наблюдатели и получатели
       // ознакомления — строки участников своих ролей.
       resolution: row.resolution,
+      resolvedAt: row.resolvedAt?.toISOString() ?? null,
       observers: peopleOfRole(refs.users, extra.participants, 'observer'),
       readers: peopleOfRole(refs.users, extra.participants, 'reader'),
       // «От кого ждут кнопку» (#463, ADR-0026 п.2): держатели проекции —
