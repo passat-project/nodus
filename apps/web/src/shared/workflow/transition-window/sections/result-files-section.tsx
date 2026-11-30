@@ -47,6 +47,8 @@ export function ResultFilesSection({
       .filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file')
       .map((attachment) => ({ attachment, messageId: message.id })),
   );
+  const selectedFiles = new Set(draft.files);
+  const pickerAttachments = attachments.filter(({ messageId }) => selectedFiles.has(messageId));
   const editable = !disabled && conversationId !== null;
 
   async function upload(files: FileList | File[]) {
@@ -132,6 +134,17 @@ export function ResultFilesSection({
             align="start"
             className="w-[min(32rem,calc(100vw-2rem))] p-2"
           >
+            {pickerAttachments.length > 0 ? (
+              <div className="mb-2 flex flex-wrap gap-1.5 border-b border-border pb-2">
+                {pickerAttachments.map(({ attachment, messageId }) => (
+                  <AttachmentChip
+                    key={attachment.id}
+                    attachment={attachment}
+                    onRemove={() => toggleFile(messageId)}
+                  />
+                ))}
+              </div>
+            ) : null}
             {conversationId !== null ? (
               <ChatFilePicker
                 conversationId={conversationId}
@@ -145,44 +158,58 @@ export function ResultFilesSection({
       {attachments.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {attachments.map(({ attachment, messageId }) => (
-            <span
+            <AttachmentChip
               key={attachment.id}
-              className="flex max-w-44 min-w-0 items-center rounded-md border border-border text-xs transition-colors hover:bg-accent/40"
-            >
-              <button
-                type="button"
-                onClick={() => useViewerStore.getState().open(toViewerTarget(attachment))}
-                className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-1.5 text-left"
-                title={attachment.name}
-              >
-                {attachment.kind === 'image' && (attachment.thumbnailUrl ?? attachment.url) ? (
-                  <img
-                    src={attachment.thumbnailUrl ?? attachment.url ?? ''}
-                    alt={attachment.name}
-                    className="size-6 shrink-0 rounded object-cover"
-                    loading="lazy"
-                  />
-                ) : (
-                  <FileText
-                    className="size-3.5 shrink-0 text-muted-foreground"
-                    strokeWidth={1.75}
-                  />
-                )}
-                <span className="min-w-0 truncate">{attachment.name}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={`${ui.common.remove}: ${attachment.name}`}
-                title={ui.common.remove}
-                onClick={() => toggleFile(messageId)}
-                className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <X className="size-3.5" strokeWidth={1.75} />
-              </button>
-            </span>
+              attachment={attachment}
+              onRemove={() => toggleFile(messageId)}
+            />
           ))}
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Выбранный файл итога: имя открывает просмотр, крестик снимает выбор.
+ * Крестик намеренно без подсветки при наведении и нажатии (#965).
+ */
+function AttachmentChip({
+  attachment,
+  onRemove,
+}: {
+  attachment: MessageAttachment;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="flex max-w-44 min-w-0 items-center rounded-md border border-border text-xs">
+      <button
+        type="button"
+        onClick={() => useViewerStore.getState().open(toViewerTarget(attachment))}
+        className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-1.5 text-left transition-colors hover:bg-accent/40"
+        title={attachment.name}
+      >
+        {attachment.kind === 'image' && (attachment.thumbnailUrl ?? attachment.url) ? (
+          <img
+            src={attachment.thumbnailUrl ?? attachment.url ?? ''}
+            alt={attachment.name}
+            className="size-6 shrink-0 rounded object-cover"
+            loading="lazy"
+          />
+        ) : (
+          <FileText className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        )}
+        <span className="min-w-0 truncate">{attachment.name}</span>
+      </button>
+      <button
+        type="button"
+        aria-label={`${ui.common.remove}: ${attachment.name}`}
+        title={ui.common.remove}
+        onClick={onRemove}
+        className="shrink-0 cursor-pointer p-1 text-muted-foreground focus:outline-none"
+      >
+        <X className="size-4" strokeWidth={1.75} />
+      </button>
+    </span>
   );
 }
