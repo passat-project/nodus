@@ -7,7 +7,7 @@ export function StatusDot({ paused }: { paused: boolean }) {
   return (
     <span
       aria-hidden
-      className="size-2.5 shrink-0 rounded-full"
+      className="size-2 shrink-0 rounded-full"
       style={{ background: paused ? '#facc15' : '#4ade80' }}
     />
   );
@@ -73,7 +73,7 @@ export function PlateButton({
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+      className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/15 hover:text-white"
     >
       {children}
     </button>

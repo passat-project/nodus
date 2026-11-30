@@ -332,7 +332,7 @@ export function TimerPlate() {
       onPointerCancel={endBodyPointer}
       onClick={onBodyClick}
     >
-      <div ref={contentRef} className="flex h-[50px] w-max items-center gap-2 px-3">
+      <div ref={contentRef} className="flex h-[40px] w-max items-center gap-2 px-3">
         <StatusDot paused={paused} />
         {expanded ? (
           // Имя задачи кликабельно — карточка задачи в портале; длинное
@@ -356,7 +356,7 @@ export function TimerPlate() {
           onClick={activateTime}
           aria-label={`${timeText} — ${timeAction}`}
           title={timeTitle}
-          className={`shrink-0 cursor-pointer rounded text-[15px] leading-none font-semibold tabular-nums ${
+          className={`shrink-0 cursor-pointer rounded text-[14px] leading-none font-semibold tabular-nums ${
             paused ? 'text-white/60' : ''
           }`}
         >
@@ -364,16 +364,16 @@ export function TimerPlate() {
         </button>
         {paused ? (
           <PlateButton label={ui.tasks.timer.resume} onClick={() => sendAction('resume')}>
-            <PlayGlyph className="size-4" />
+            <PlayGlyph className="size-3.5" />
           </PlateButton>
         ) : (
           <PlateButton label={ui.tasks.timer.pause} onClick={() => sendAction('pause')}>
-            <PauseGlyph className="size-4" />
+            <PauseGlyph className="size-3.5" />
           </PlateButton>
         )}
         {expanded ? (
           <PlateButton label={ui.tasks.timer.stop} onClick={() => sendAction('stop')}>
-            <StopGlyph className="size-4" />
+            <StopGlyph className="size-3.5" />
           </PlateButton>
         ) : null}
         <PlateButton label={expanded ? t.timerCollapse : t.timerExpand} onClick={toggleExpanded}>

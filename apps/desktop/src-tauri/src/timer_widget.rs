@@ -54,7 +54,7 @@ pub(crate) const LABEL: &str = "popup-timer";
 /// компактная пилюля ~120 px, развёрнутая с именем — до 300 (длинные имена
 /// обрезаются многоточием в самом UI).
 pub(crate) const START_W: f64 = 120.0;
-pub(crate) const START_H: f64 = 50.0;
+pub(crate) const START_H: f64 = 40.0;
 pub(crate) const MIN_W: f64 = 48.0;
 pub(crate) const MAX_W: f64 = 400.0;
 pub(crate) const MIN_H: f64 = 24.0;
@@ -228,6 +228,9 @@ struct WidgetState {
     dock: Dock,
     /// Последняя применённая геометрия (физические px) — дедуп перестановок.
     placed: Option<(i32, i32, i32, i32)>,
+    /// Сигнатура последнего push геометрии в мини-UI: ребро + направление
+    /// стрелки + касания рамок — скругления не отстают от drag (30.11).
+    dock_sig: (Edge, bool, (bool, bool, bool, bool)),
 }
 
 const fn fresh_state() -> WidgetState {
@@ -246,6 +249,7 @@ const fn fresh_state() -> WidgetState {
             ratio: 0.5,
         },
         placed: None,
+        dock_sig: (Edge::Top, false, (true, false, false, false)),
     }
 }
 
@@ -722,7 +726,20 @@ pub fn timer_widget_set_size(
     }
     {
         let mut st = state();
-        st.width = width.clamp(MIN_W, MAX_W);
+        // Якорное расширение (30.11): рост ширины идёт в сторону стрелки —
+        // mirror: правый край прибит (рост влево), иначе левый (рост вправо).
+        let new_w = width.clamp(MIN_W, MAX_W);
+        if st.dock.edge == Edge::Top {
+            if let Some((area, scale)) = work_area_for(&app) {
+                let old_w = (st.width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+                let phys_w = (new_w * scale).round() as i32;
+                let (ox, _) = dock_to_xy(st.dock, area, old_w, 1);
+                let span = (area.w - phys_w).max(1);
+                let anchor_x = if mirrored(st.dock) { ox + old_w - phys_w } else { ox };
+                st.dock.ratio = (f64::from(anchor_x) / f64::from(span)).clamp(0.0, 1.0);
+            }
+        }
+        st.width = new_w;
         st.height = height.clamp(MIN_H, MAX_H);
     }
     reposition(&app);
@@ -844,23 +861,28 @@ pub fn timer_widget_drag_to(
     };
     let (width, height, prev) = {
         let st = state();
-        (st.width, st.height, (st.dock.edge, mirrored(st.dock)))
+        (st.width, st.height, st.dock_sig)
     };
     let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
     let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
     let cx = (x * scale).round() as i32;
     let cy = (y * scale).round() as i32;
     let dock = snap_to_edge(cx, cy, area, w, h);
-    let changed_edge = {
+    let (x, y) = dock_to_xy(dock, area, w, h);
+    let touch = frame_touches(x, y, w, h, area);
+    let sig = (dock.edge, mirrored(dock), touch);
+    let changed = {
         let mut st = state();
         st.dock = dock;
         st.placed = None;
-        (dock.edge, mirrored(dock)) != prev
+        let changed = sig != prev;
+        st.dock_sig = sig;
+        changed
     };
     reposition(&app);
-    // Зеркало/скругления зависят от ребра — пушим мини-UI только на смену
-    // (кадры движения вдоль одного ребра eval не спамят).
-    if changed_edge {
+    // Зеркало/скругления зависят от ребра и касаний — пушим мини-UI только
+    // на смену сигнатуры (кадры вдоль ребра eval не спамят).
+    if changed {
         push_state_to_window(&app);
     }
     Ok(())
