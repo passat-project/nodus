@@ -16,6 +16,7 @@ import type {
   CatalogStep,
   CatalogTemplate,
 } from './catalog-content.js';
+import { buildAssignmentCatalog } from './system-catalog-assignment.js';
 import { KIT_CATALOG_PROCESS_TYPES } from './system-catalog-kit.js';
 import { LETTER_CATALOG_PROCESS_TYPES } from './system-catalog-letters.js';
 import { buildQuickWorkflow, QUICK_PROCESS_TYPE } from './system-catalog-quick.js';
@@ -334,6 +335,9 @@ export const CATALOG_PROCESS_TYPES: readonly {
   },
   ...LETTER_CATALOG_PROCESS_TYPES,
   ...KIT_CATALOG_PROCESS_TYPES,
+  // «Поручение» (#463) — маршрут «Стандартной» и шаблон `assignment`, на
+  // который ссылается шаг входящего (`@template:task.assignment/assignment`).
+  ...buildAssignmentCatalog(STANDARD_WORKFLOW),
 ];
 
 /** Пост-функции каталога: явные (#55 `assign_number`) + route_if с целью по

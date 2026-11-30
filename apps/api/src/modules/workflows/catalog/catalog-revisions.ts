@@ -6,9 +6,11 @@
  */
 
 /** Ревизия каталога задач (ADR-0021; ревизия 4 — окна перехода #380,
- *  ревизия 5 — смысл кнопок action/service #430). */
-export const TASK_CATALOG_REVISION = 5;
+ *  ревизия 5 — смысл кнопок action/service #430, ревизия 6 — тип «Поручение»
+ *  и его шаблон #463). */
+export const TASK_CATALOG_REVISION = 6;
 
 /** Ревизия каталога писем (#55, Р5; ревизия 2 — служебные кнопки отмены
- *  #430). */
-export const LETTER_CATALOG_REVISION = 2;
+ *  #430, ревизия 3 — маршрут входящего с резолюцией, поручениями,
+ *  ознакомлением и итогами #463). */
+export const LETTER_CATALOG_REVISION = 3;

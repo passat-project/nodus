@@ -1,6 +1,7 @@
 import { vi, type Mock } from 'vitest';
 
 import { CatalogBootstrap } from './catalog.bootstrap.js';
+import { catalogUuid } from './catalog-ids.js';
 import { CATALOG_PROCESS_TYPES } from './system-catalog.js';
 
 /** Мок-стенд бутстрапа каталога (#55): общий для тестов задач и писем —
@@ -110,10 +111,12 @@ export function setup(state: Partial<DbState> = {}): CatalogBootstrapStand {
   };
   const created: string[] = [];
   const repo = {
+    // id типа — uuid: на него ссылаются `@type:` правила и шаги каталога
+    // (`type_is`, кнопка цели перевода), а схемы требуют uuid.
     ensureType: vi
       .fn()
       .mockImplementation((_tx: unknown, def: { code: string }) =>
-        Promise.resolve({ id: `type-${def.code}` }),
+        Promise.resolve({ id: catalogUuid('type', def.code) }),
       ),
     ensureSeries: vi
       .fn()
@@ -145,9 +148,11 @@ export function setup(state: Partial<DbState> = {}): CatalogBootstrapStand {
       .mockImplementation((_tx: unknown, wf: string, code: string) =>
         Promise.resolve((state.emptyWorkflows ?? []).includes(wf) ? null : stageRow(wf, code)),
       ),
-    createStage: vi.fn().mockImplementation((_tx: unknown, wf: string) => {
+    // id стадии — тот же детерминированный uuid, что у существующих строк:
+    // на него ссылаются `@stage:` правил и шагов каталога (схемы ждут uuid).
+    createStage: vi.fn().mockImplementation((_tx: unknown, wf: string, code: string) => {
       created.push(wf);
-      return Promise.resolve({ id: `created-${created.length}` });
+      return Promise.resolve({ id: uuidFor(code) });
     }),
     updateStage: vi.fn(),
     liveTransitions: vi

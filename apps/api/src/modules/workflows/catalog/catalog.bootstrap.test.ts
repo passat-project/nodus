@@ -59,7 +59,7 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
       WORKFLOW_EVENTS.PUBLISHED,
       {
         workflowId: wfId(STANDARD.code),
-        typeIds: ['type-task'],
+        typeIds: [catalogUuid('type', 'task')],
         version: 5,
         category: 'task',
         moves: [],

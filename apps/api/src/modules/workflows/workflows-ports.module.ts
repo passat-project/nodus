@@ -39,6 +39,7 @@ import { WORKFLOW_RULES_READER } from './ports/workflow-rules-reader.port.js';
 import { WorkflowPressReaderProvider } from './ports/workflow-press-reader.provider.js';
 import { WORKFLOW_PRESS_READER } from './ports/workflow-press-reader.port.js';
 import { WorkflowPressHostRegistry } from './press/press-host.registry.js';
+import { WORKFLOW_PRESS_HOSTS } from '../../core/ports/workflow-press-host.port.js';
 import { PressAdminService } from './press/press-admin.service.js';
 import { PressRepository } from './press/press.repository.js';
 import { PressRoundsService } from './press/press-rounds.service.js';
@@ -126,6 +127,7 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     // записей — хосты WorkflowPressHost (задачи; письмо подключит #464).
     // Реестр хостов — DiscoveryService по `static pressCategory`.
     WorkflowPressHostRegistry,
+    { provide: WORKFLOW_PRESS_HOSTS, useExisting: WorkflowPressHostRegistry },
     PressRepository,
     PressSourcesService,
     PressRoundsService,
@@ -148,6 +150,7 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     // деактивации; задачи — WORKFLOW_PRESS_ROUNDS_READER).
     WORKFLOW_PRESS,
     WorkflowPressHostRegistry,
+    WORKFLOW_PRESS_HOSTS,
     PressRoundsService,
     // Обработчики публикации и деактивации (#463) живут в WorkflowsModule:
     // раунды и записи журнала читает репозиторий движка.
