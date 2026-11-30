@@ -1,36 +1,50 @@
-/* eslint-disable nodus-internal/max-lines-warn -- каталог входящего письма (#463): стадии, кнопки, окна, гейты, действия и правила одного маршрута; разбивка спрятала бы общую картину */
-import {
-  DEFAULT_GATE_OVERRIDE,
-  Permission,
-  type ConditionQuantifier,
-  type ConditionSubject,
-  type StepFieldWrite,
-  type TransitionForm,
-  type TransitionWindowField,
-  type WorkflowActorRole,
-  type WorkflowCondition,
-  type WorkflowFieldKey,
-  type WorkflowValidator,
-} from '@nodus/contracts';
-
+/* eslint-disable nodus-internal/max-lines-warn -- каталог писем (#463): маршруты входящего, информационного и исходящего письма — кнопки, окна, гейты, действия и правила; словарь стадий и условий — system-catalog-letters-shared.ts */
 import { commentWindow } from './catalog-forms.js';
 import { LETTER_CATALOG_REVISION } from './catalog-revisions.js';
+import {
+  ACQUAINTED,
+  ACQUAINTING,
+  AWAITING_CLOSE,
+  CANCELLED,
+  CLOSED_ANSWERED,
+  CLOSED_NO_ANSWER,
+  DISTRIBUTING,
+  DRAFT,
+  INCOMING_TYPE_REF,
+  IN_WORK,
+  NEW,
+  NOT_REGISTERED,
+  ON_RESOLUTION,
+  REGISTERED_BY_MISTAKE,
+  REGISTRATION_WINDOW,
+  RESOLVER_IS_ACTOR,
+  TEMPLATE,
+  catalogAdmin,
+  fieldsWindow,
+  letterAt,
+  notifyRoles,
+  registerPermission,
+  requireFields,
+  requireRecords,
+  role,
+} from './system-catalog-letters-shared.js';
 import type {
   CatalogAction,
-  CatalogCondition,
   CatalogProcessType,
   CatalogRule,
-  CatalogStage,
   CatalogStep,
   CatalogWorkflow,
 } from './system-catalog.js';
 
 /**
  * Каталог писем (#55, Р5; ревизия 3 — входящие #463, ревизия 4 — сбор
- * отметок «Ознакомлен»): маршрут входящего с
- * резолюцией, поручениями, ознакомлением и итогами; исходящее — заготовка
+ * отметок «Ознакомлен», ревизия 11 — второй входящий тип «Информационное
+ * письмо» #463): маршрут входящего с
+ * резолюцией, поручениями, ознакомлением и итогами; маршрут информационного
+ * (ознакомление без поручений); исходящее — заготовка
  * до #464. Коды стадий и кнопок стабильны: на них ссылаются шаги, правила и
- * проверки каталога.
+ * проверки каталога. Стадии, условия, окна, гейты и шаги — словарь
+ * `system-catalog-letters-shared.ts`.
  *
  * Маршрут входящего — чистая настройка ядра (ADR-0027 «Дополнение (16.11)»,
  * `core-recipes.md` «Входящее письмо»): кнопки резолюции жмёт адресат,
@@ -42,126 +56,11 @@ import type {
 
 /** Коды серий нумерации писем (создаёт каталог, `NumberSeries`); правило
  *  серии — «общий разрез, каждый год, префикс-ГГГГ/N» (#630, посев и
- *  backfill миграции идентичны). */
+ *  backfill миграции идентичны). Серия «Вх» одна на оба входящих типа. */
 export const LETTER_SERIES = {
   incoming: { code: 'letter-incoming', prefix: 'Вх', name: 'Входящие письма' },
   outgoing: { code: 'letter-outgoing', prefix: 'Исх', name: 'Исходящие письма' },
 } as const;
-
-const registerPermission = {
-  kind: 'permission',
-  permission: Permission.CORRESPONDENCE_REGISTER,
-} as const;
-
-/** Служебные кнопки правил (#463): человеку они не нужны — их жмёт автоматика,
- *  обходя условия «кто»; условие держит кнопку у настройщика маршрута. */
-const catalogAdmin: WorkflowCondition = {
-  kind: 'permission',
-  permission: Permission.WORKFLOW_MANAGE,
-};
-
-const TEMPLATE = '@template:task.assignment/assignment';
-const INCOMING_TYPE_REF = '@type:letter-incoming';
-
-/** Условие «кто жмёт» — роль письма из словаря категории (#463). */
-const role = (...roles: WorkflowActorRole[]): WorkflowCondition => ({
-  kind: 'role_in',
-  roles,
-});
-
-/** Окно «Поля» (#496): реквизиты резолюции, которые вводит нажавший. */
-const fieldsWindow = (...fields: TransitionWindowField[]): TransitionForm => ({
-  enabled: true,
-  sections: [{ kind: 'fields', fields }],
-});
-
-/** Гейт «Заполнены поля»: без этих реквизитов кнопка не пускает. */
-const requireFields = (...fields: WorkflowFieldKey[]): WorkflowValidator => ({
-  kind: 'fields_required',
-  fields,
-});
-
-/** Гейт общей выборки (#635): «у записи есть проект», «есть поручение»,
- *  «есть зарегистрированный ответ» — без фильтров, квантор по смыслу. */
-const requireRecords = (
-  title: string,
-  subject: ConditionSubject,
-  quantifier: ConditionQuantifier = 'any',
-): WorkflowValidator => ({
-  kind: 'records',
-  title,
-  query: { subject, where: [], quantifier },
-  override: DEFAULT_GATE_OVERRIDE,
-});
-
-/** Шаг «Изменить поля» этой записи (письма). */
-const writeFields = (...writes: StepFieldWrite[]): CatalogStep => ({
-  kind: 'set_fields',
-  target: { subject: { kind: 'self' } },
-  writes,
-});
-
-/** «Расписавший = нажавший» (#463): шаг кнопки резолюции. */
-const RESOLVER_IS_ACTOR = writeFields({ field: 'resolver', value: { kind: 'actor' } });
-
-/** Шаг «Уведомить» людей роли письма. */
-const notifyRoles = (roles: WorkflowActorRole[], text: string): CatalogStep => ({
-  kind: 'notify',
-  recipients: [{ kind: 'role', roles }],
-  text: { kind: 'text', text },
-});
-
-/** Стадия каталога: код, подпись, цвет и системная группа (+ итог/старт). */
-const stage = (
-  code: string,
-  name: string,
-  color: CatalogStage['color'],
-  systemState: CatalogStage['systemState'],
-  extra: Partial<CatalogStage> = {},
-): CatalogStage => ({ code, name, color, systemState, ...extra });
-
-/** Условие правила «это письмо в статусе …»: свой тип и своя стадия. */
-const letterAt = (code: string): CatalogCondition => ({
-  kind: 'records',
-  query: {
-    subject: { kind: 'self' },
-    where: [
-      { kind: 'type_is', typeId: INCOMING_TYPE_REF },
-      { kind: 'stage_is', stageId: `@stage:${code}` },
-    ],
-    quantifier: 'any',
-  },
-});
-
-/** Окно регистрации: ввод реквизитов; номер выдаёт пост-действие. */
-const REGISTRATION_WINDOW: TransitionForm = {
-  enabled: true,
-  sections: [{ kind: 'registration' }],
-};
-
-const NEW = stage('new', 'Новое', 'neutral', 'backlog', { isInitial: true });
-const ON_RESOLUTION = stage('on_resolution', 'На резолюции', 'info', 'active');
-const DISTRIBUTING = stage('distributing', 'Расписывается', 'info', 'active');
-const IN_WORK = stage('in_work', 'В работе', 'success', 'active');
-const AWAITING_CLOSE = stage('awaiting_close', 'Ждёт закрытия', 'warning', 'active');
-const ACQUAINTING = stage('acquainting', 'Ознакомление', 'info', 'active');
-const CLOSED_ANSWERED = stage('closed_answered', 'Закрыто: ответ направлен', 'success', 'closed', {
-  outcome: 'success',
-});
-const CLOSED_NO_ANSWER = stage('closed_no_answer', 'Отработано без ответа', 'success', 'closed', {
-  outcome: 'success',
-});
-const ACQUAINTED = stage('acquainted', 'Ознакомлены', 'success', 'closed', { outcome: 'success' });
-const NOT_REGISTERED = stage('not_registered', 'Не зарегистрировано', 'neutral', 'closed', {
-  outcome: 'cancelled',
-});
-const REGISTERED_BY_MISTAKE = stage(
-  'registered_by_mistake',
-  'Ошибочно зарегистрировано',
-  'danger',
-  'closed',
-  { outcome: 'cancelled' },
-);
 
 /** «+ Поручение» (#463): одна задача по шаблону «Поручение», форма создания
  *  типа — в окне действия (шаг с `form: true`), защита от повтора снята:
@@ -512,8 +411,83 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
   rules: INCOMING_RULES,
 };
 
-const DRAFT = stage('draft', 'Черновик', 'neutral', 'backlog', { isInitial: true });
-const CANCELLED = stage('cancelled', 'Отменено', 'danger', 'closed', { outcome: 'cancelled' });
+/**
+ * Информационное письмо (#463) — второй входящий тип: письмо только для
+ * ознакомления. Регистрация и отмены канцелярии те же, что у входящего;
+ * резолюции-поручений нет — адресат сразу отправляет письмо на ознакомление
+ * («Ознакомить»), получатели ставят отметку «Ознакомлен» сбором (#434).
+ * Серия нумерации — общая с входящим (`LETTER_SERIES.incoming`): номеров
+ * «Вх-ГГГГ/N» на направление один счётчик.
+ */
+const INCOMING_INFO_WORKFLOW: CatalogWorkflow = {
+  code: 'letter.incoming_info',
+  name: 'Информационное письмо',
+  kind: 'letter',
+  revision: LETTER_CATALOG_REVISION,
+  stages: [NEW, ON_RESOLUTION, ACQUAINTING, ACQUAINTED, NOT_REGISTERED, REGISTERED_BY_MISTAKE],
+  transitions: [
+    {
+      code: 'register',
+      name: 'Зарегистрировать',
+      from: 'new',
+      to: 'on_resolution',
+      display: 'primary',
+      rules: { conditions: [registerPermission] },
+      form: REGISTRATION_WINDOW,
+      // Номер выдаёт движок в той же транзакции — серия «Вх» общая с входящим.
+      steps: [
+        { kind: 'assign_number' },
+        notifyRoles(['addressee'], 'Поступило письмо на резолюцию'),
+      ],
+    },
+    {
+      code: 'close_unregistered',
+      name: 'Закрыть без регистрации',
+      from: 'new',
+      to: 'not_registered',
+      display: 'button',
+      intent: 'service',
+      rules: { conditions: [registerPermission] },
+      form: commentWindow('Причина', true),
+    },
+    {
+      code: 'cancel_registration',
+      name: 'Отменить регистрацию',
+      from: 'on_resolution',
+      to: 'registered_by_mistake',
+      display: 'menu',
+      intent: 'service',
+      rules: { conditions: [registerPermission] },
+      form: commentWindow('Причина', true),
+    },
+    {
+      code: 'to_acquaint',
+      name: 'Ознакомить',
+      from: 'on_resolution',
+      to: 'acquainting',
+      display: 'primary',
+      rules: { conditions: [role('addressee')], validators: [requireFields('readers')] },
+      steps: [RESOLVER_IS_ACTOR, notifyRoles(['reader'], 'Ознакомьтесь с письмом')],
+      form: fieldsWindow('readers', 'deadline'),
+    },
+    {
+      code: 'acquainted',
+      name: 'Ознакомлен',
+      from: 'acquainting',
+      to: 'acquainted',
+      display: 'primary',
+      rules: { conditions: [role('reader')] },
+      // Сбор отметок (#434): жмёт каждый получатель ознакомления, кворум
+      // «все», одновременно — как у входящего.
+      press: {
+        sources: [{ kind: 'role', roles: ['reader'] }],
+        quorum: { kind: 'all' },
+        order: 'parallel',
+        excludeAuthor: false,
+      },
+    },
+  ],
+};
 
 const OUTGOING_WORKFLOW: CatalogWorkflow = {
   code: 'letter.outgoing',
@@ -547,6 +521,20 @@ const INCOMING_TYPE: CatalogProcessType = {
   numbering: LETTER_SERIES.incoming,
 };
 
+/** Второй входящий тип (#463): письмо только для ознакомления — без
+ *  резолюции-поручений; серия нумерации общая с входящим. */
+const INCOMING_INFO_TYPE: CatalogProcessType = {
+  code: 'letter-incoming-info',
+  name: 'Информационное письмо',
+  category: 'letter',
+  direction: 'incoming',
+  icon: 'file-text',
+  color: 'info',
+  description: 'Информационная корреспонденция: ознакомление без поручений',
+  sortOrder: 12,
+  numbering: LETTER_SERIES.incoming,
+};
+
 const OUTGOING_TYPE: CatalogProcessType = {
   code: 'letter-outgoing',
   name: 'Исходящее письмо',
@@ -565,5 +553,6 @@ export const LETTER_CATALOG_PROCESS_TYPES: readonly {
   workflow: CatalogWorkflow;
 }[] = [
   { type: INCOMING_TYPE, workflow: INCOMING_WORKFLOW },
+  { type: INCOMING_INFO_TYPE, workflow: INCOMING_INFO_WORKFLOW },
   { type: OUTGOING_TYPE, workflow: OUTGOING_WORKFLOW },
 ];

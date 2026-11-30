@@ -253,3 +253,77 @@ describe('маршрут входящего — резолюция, поруче
     expect(document.transitions.filter((transition) => transition.press)).toHaveLength(1);
   });
 });
+
+describe('маршрут информационного письма — ознакомление без поручений (#463)', () => {
+  const info = LETTER_CATALOG_PROCESS_TYPES[1]!;
+  const incoming = LETTER_CATALOG_PROCESS_TYPES[0]!;
+
+  it('тип: второе входящее, серия «Вх» общая с входящим', () => {
+    expect(info.type).toMatchObject({
+      code: 'letter-incoming-info',
+      name: 'Информационное письмо',
+      category: 'letter',
+      direction: 'incoming',
+      sortOrder: 12,
+    });
+    // Номера «Вх-ГГГГ/N» — один счётчик на направление: серия та же.
+    expect(info.type.numbering).toEqual(incoming.type.numbering);
+    expect(info.type.numbering!.code).toBe('letter-incoming');
+  });
+
+  it('стадии и кнопки: регистрация, ознакомление и отмены — без поручений', () => {
+    expect(info.workflow.stages.map((stage) => stage.code)).toEqual([
+      'new',
+      'on_resolution',
+      'acquainting',
+      'acquainted',
+      'not_registered',
+      'registered_by_mistake',
+    ]);
+    expect(info.workflow.transitions.map((item) => item.code)).toEqual([
+      'register',
+      'close_unregistered',
+      'cancel_registration',
+      'to_acquaint',
+      'acquainted',
+    ]);
+    // Резолюции-поручений у информационного нет: ни действий, ни правил.
+    expect(info.workflow.actions ?? []).toEqual([]);
+    expect(info.workflow.rules ?? []).toEqual([]);
+  });
+
+  it('«Ознакомить»: окно получателей и срока, гейт, расписавший = нажавший', async () => {
+    const document = await documentOf(info.workflow);
+    const toAcquaint = document.transitions.find((item) => item.code === 'to_acquaint')!;
+    expect(toAcquaint.display).toBe('primary');
+    expect(toAcquaint.rules.conditions).toEqual([{ kind: 'role_in', roles: ['addressee'] }]);
+    expect(toAcquaint.rules.validators).toEqual([{ kind: 'fields_required', fields: ['readers'] }]);
+    expect(toAcquaint.form).toEqual({
+      enabled: true,
+      sections: [{ kind: 'fields', fields: ['readers', 'deadline'] }],
+    });
+    expect(toAcquaint.rules.steps).toEqual([
+      expect.objectContaining({
+        kind: 'set_fields',
+        writes: [{ field: 'resolver', value: { kind: 'actor' } }],
+      }),
+      expect.objectContaining({
+        kind: 'notify',
+        recipients: [{ kind: 'role', roles: ['reader'] }],
+      }),
+    ]);
+  });
+
+  it('«Ознакомлен» собирает отметки получателей — как у входящего (#434)', async () => {
+    const document = await documentOf(info.workflow);
+    const acquainted = document.transitions.find((item) => item.code === 'acquainted')!;
+    expect(acquainted.press).toEqual({
+      sources: [{ kind: 'role', roles: ['reader'] }],
+      quorum: { kind: 'all' },
+      order: 'parallel',
+      excludeAuthor: false,
+    });
+    // Остальные кнопки маршрута — обычные: сбора нет.
+    expect(document.transitions.filter((transition) => transition.press)).toHaveLength(1);
+  });
+});
