@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- шаг «Создать задачи по шаблону» (#436/#463): режимы × места × исполнитель × строки окна — один сценарий шага */
 import {
   ErrorCode,
   type CatalogStep,
@@ -34,6 +35,17 @@ export interface CreateTasksInput {
    *  задача»): что нажавший ввёл поверх значений шаблона. У шага без формы
    *  игнорируется — подделанный ввод не доверяем. */
   task?: StepTaskInput;
+  /** Строки поручений (#463, режим `rows`): по задаче на строку — название,
+   *  исполнитель и срок строки перекрывают значения шаблона. */
+  rows?: CreateTasksRow[];
+}
+
+/** Строка окна режима `rows` (#463): название обязательно, исполнитель и
+ *  срок — перекрывают значения шаблона. */
+export interface CreateTasksRow {
+  title: string;
+  assigneeId?: string;
+  deadline?: string;
 }
 
 /** Что исполнителю шагов нужно от окружения — без знания о модулях. */
@@ -44,7 +56,9 @@ export interface CreateTasksDeps extends TemplateValuesSource {
   source: ConditionRecordData;
   /** Варианты источника галочек (значение → подпись): окно предлагает только
    *  их, поэтому отмеченное вне списка — подделка ввода, а не новое значение.
-   *  У источника `employees` списка нет — это проверка присланных значений. */
+   *  У источника `employees` списка нет — это проверка присланных значений.
+   *  Той же проверкой режим строк (#463) убеждается, что исполнитель строки —
+   *  действующий сотрудник. */
   pickOptions(
     pick: CreateTasksPickSource,
     values: readonly string[],
@@ -62,12 +76,13 @@ export interface CreateTasksDeps extends TemplateValuesSource {
 }
 
 /**
- * Шаг «Создать задачи по шаблону» (#436): одна задача или по задаче на
- * каждое отмеченное значение, в месте шага, с происхождением. Защита от
- * повтора — до создания, в той же транзакции: одиночная кнопка не
- * срабатывает, пока созданное ею из этой записи не закрыто; в режиме «по
- * каждому» нельзя повторно выдать незакрытое значение. Любой отказ —
- * исключение: нажатие откатывается целиком (ничего не создано).
+ * Шаг «Создать задачи по шаблону» (#436): одна задача, по задаче на каждое
+ * отмеченное значение или по задаче на строку окна (#463), в месте шага, с
+ * происхождением. Защита от повтора — до создания, в той же транзакции:
+ * одиночная кнопка не срабатывает, пока созданное ею из этой записи не
+ * закрыто; в режиме «по каждому» нельзя повторно выдать незакрытое значение;
+ * к строкам окна защита не применяется — поручений у записи сколько угодно.
+ * Любой отказ — исключение: нажатие откатывается целиком (ничего не создано).
  */
 export async function runCreateTasks(
   tx: TransactionClient,
@@ -78,9 +93,16 @@ export async function runCreateTasks(
   const template = step.templateId ? await deps.template(tx, step.templateId) : null;
   if (!template || template.archivedAt !== null) throw await deps.fail('template_missing');
 
+  // Строки окна (#463): по задаче на строку, пусто — отказ. Строки заменяют
+  // галочки: значений источника у этого режима нет.
+  const rows = step.mode.kind === 'rows' ? await rowsOf(input, deps) : null;
   const values: (string | null)[] =
-    step.mode.kind === 'single' ? [null] : [...new Set(input?.picks ?? [])];
-  if (values.length === 0) throw await deps.fail('step_input_missing');
+    step.mode.kind === 'single'
+      ? [null]
+      : step.mode.kind === 'rows'
+        ? []
+        : [...new Set(input?.picks ?? [])];
+  if (rows === null && values.length === 0) throw await deps.fail('step_input_missing');
   // Отмеченное значение обязано быть вариантом источника: окно предлагает
   // только их, поэтому чужое значение — подделанный ввод, а не новая галочка.
   // У источника `employees` списка нет: варианты — проверка присланных
@@ -100,7 +122,7 @@ export async function runCreateTasks(
   }
 
   const source = deps.source;
-  if (step.untilClosed) {
+  if (step.untilClosed && rows === null) {
     // Вложенный шаг «для каждой записи»: строка цикла движком не залочена —
     // берём её, чтобы «прочитал открытые происхождения → создал» не
     // разъехалось с параллельным нажатием (у нажатой записи лок повторный).
@@ -137,21 +159,45 @@ export async function runCreateTasks(
   // Описание: форма окна перекрывает значение шаблона (#463); пусто — без описания.
   const description = overrides?.description ?? templateValues.description;
 
+  const items: TaskItem[] = [];
+  if (rows !== null) {
+    // Строка окна (#463): название, исполнитель и срок строки — поверх
+    // значений шаблона. Исполнитель строки заменяет правило без `editable`:
+    // строку пишет нажавший. Подпись « → имя» к названию не добавляется.
+    for (const row of rows) {
+      items.push({
+        title: row.title,
+        assigneeId: row.assigneeId ?? (await assigneeOf(rule, '', null, input, defaults, deps)),
+        deadline: row.deadline ?? templateValues.deadline,
+        valueKey: null,
+      });
+    }
+  } else {
+    for (const value of values) {
+      const label = value === null ? null : (options.get(value) ?? null);
+      items.push({
+        title: overrides?.title ?? (label ? `${baseTitle} → ${label}` : baseTitle),
+        assigneeId:
+          overrides?.assigneeId ??
+          (await assigneeOf(rule, value ?? '', value, input, defaults, deps)),
+        deadline: overrides?.deadline ?? templateValues.deadline,
+        valueKey: value,
+      });
+    }
+  }
+
   const created: { id: string; name: string }[] = [];
-  for (const value of values) {
-    const label = value === null ? null : (options.get(value) ?? null);
-    const assigneeId =
-      overrides?.assigneeId ?? (await assigneeOf(rule, value ?? '', value, input, defaults, deps));
+  for (const item of items) {
     created.push(
       await createGuarded(tx, deps, {
         typeId: template.typeId,
-        title: overrides?.title ?? (label ? `${baseTitle} → ${label}` : baseTitle),
+        title: item.title,
         ...(description ? { description } : {}),
         projectId: source.projectId,
         nodeId: place.nodeId,
         parentId: place.parentId,
-        assigneeId,
-        deadline: overrides?.deadline ?? templateValues.deadline,
+        assigneeId: item.assigneeId,
+        deadline: item.deadline,
         ...(priority ? { priority } : {}),
         // Поля шаблона — база, введённое в форме типа — поверх (Р4 формы).
         customFields: { ...templateValues.customFields, ...(overrides?.customFields ?? {}) },
@@ -165,7 +211,7 @@ export async function runCreateTasks(
           sourceId: source.id,
           ...deps.origin,
           stepId: step.id,
-          valueKey: value,
+          valueKey: item.valueKey,
         },
         ...(place.relation ? { relation: place.relation } : {}),
       }),
@@ -189,6 +235,37 @@ interface AssigneeDefaults {
   people: string | null;
   /** Руководители отмеченных подразделений: значение галочки → сотрудник. */
   heads: ReadonlyMap<string, string>;
+}
+
+/** Одна создаваемая задача шага: строка окна (#463) или отмеченное значение
+ *  (#436) — дальше общий путь создания. */
+interface TaskItem {
+  title: string;
+  assigneeId: string | null;
+  deadline: string | null;
+  /** Происхождение: значение галочки; у строки окна — `null`. */
+  valueKey: string | null;
+}
+
+/**
+ * Строки окна режима `rows` (#463): каждая — задача. Строк нет — отказ
+ * `step_input_missing`. Исполнитель строки обязан быть действующим
+ * сотрудником: строку пишет нажавший, поэтому чужой или уволенный id —
+ * подделка ввода (та же проверка присланных значений, что у галочек
+ * источника `employees`), а не новое назначение.
+ */
+async function rowsOf(
+  input: CreateTasksInput | undefined,
+  deps: CreateTasksDeps,
+): Promise<CreateTasksRow[]> {
+  const rows = input?.rows ?? [];
+  if (rows.length === 0) throw await deps.fail('step_input_missing');
+  const assignees = [...new Set(rows.flatMap((row) => (row.assigneeId ? [row.assigneeId] : [])))];
+  if (assignees.length > 0) {
+    const active = await deps.pickOptions({ kind: 'employees' }, assignees);
+    if (assignees.some((id) => !active.has(id))) throw await deps.fail('step_input_missing');
+  }
+  return rows;
 }
 
 /**

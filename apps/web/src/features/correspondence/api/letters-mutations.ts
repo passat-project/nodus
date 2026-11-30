@@ -116,6 +116,34 @@ export function usePressLetterAction() {
   });
 }
 
+/** Отметка коллективной кнопки письма (#463, «Ознакомлен»): своя отметка
+ *  в сборе; при кворуме сервер переводит письмо. Ответ — письмо и кнопки. */
+export function useSubmitLetterPress() {
+  const queryClient = useQueryClient();
+  const attempts = useRef(new Map<string, string>());
+  return useMutation({
+    mutationFn: (vars: { letterId: string }) => {
+      const idempotencyKey = attempts.current.get(vars.letterId) ?? crypto.randomUUID();
+      attempts.current.set(vars.letterId, idempotencyKey);
+      return api<ExecuteLetterTransitionResult>(`/letters/${vars.letterId}/press/submit`, {
+        method: 'POST',
+        body: {},
+        idempotencyKey,
+      });
+    },
+    onSuccess: (result, vars) => {
+      attempts.current.delete(vars.letterId);
+      applyLetter(queryClient, result.letter);
+      queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
+      listsStale(queryClient);
+    },
+    onError: (error) => {
+      letterPressErrorToast(error);
+    },
+  });
+}
+
 /** Выбор основного документа звездой («Основной документ письма» #56):
  *  вкладка «Письмо» меняется мгновенно (I4), ошибка — откат снапшотом. */
 export function useSetMainDocument(id: string) {
