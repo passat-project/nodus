@@ -463,3 +463,66 @@ describe('TimeService.current (#1049)', () => {
     }
   });
 });
+
+describe('Гонка двух клиентов (#1049): pause/resume из плашки и портала', () => {
+  it('вторая пауза проиграла гонку updateMany — отдаёт состояние, но без второго события', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T10:02:30Z'));
+    try {
+      const { service, repo, eventBus } = setup({});
+      repo.findRunningTimerWithTaskInTx.mockResolvedValue(openTimer());
+      // Параллельная пауза уже записала состояние между чтением и update.
+      repo.pauseTimer.mockResolvedValue(false);
+      repo.findByIdInTx.mockResolvedValue(
+        openTimer({ pausedAt: new Date('2026-11-30T10:02:30Z'), accumulatedSeconds: 150 }),
+      );
+      const { timer, changed } = await service.pause(USER);
+      expect(changed).toBe(false);
+      expect(eventBus.emit).not.toHaveBeenCalled();
+      expect(timer).toMatchObject({ state: 'paused', accumulatedSeconds: 150 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('пауза проиграла гонку остановке — 409, состояние не выдумывается', async () => {
+    const { service, repo, eventBus } = setup({});
+    repo.findRunningTimerWithTaskInTx.mockResolvedValue(openTimer());
+    repo.pauseTimer.mockResolvedValue(false);
+    repo.findByIdInTx.mockResolvedValue(
+      openTimer({ endedAt: new Date('2026-11-30T10:02:30Z'), minutes: 2 }),
+    );
+    await expect(service.pause(USER)).rejects.toMatchObject({
+      code: ErrorCode.TASK_TIMER_NOT_RUNNING,
+    });
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('второе продолжение проиграло гонку updateMany — таймер уже тикает, без второго события', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-30T10:02:40Z'));
+    try {
+      const { service, repo, eventBus } = setup({});
+      repo.findRunningTimerWithTaskInTx.mockResolvedValue(
+        openTimer({ pausedAt: new Date('2026-11-30T10:02:00Z'), accumulatedSeconds: 120 }),
+      );
+      repo.resumeTimer.mockResolvedValue(false);
+      repo.findByIdInTx.mockResolvedValue(
+        openTimer({
+          startedAt: new Date('2026-11-30T10:02:35Z'),
+          accumulatedSeconds: 120,
+        }),
+      );
+      const { timer, changed } = await service.resume(USER);
+      expect(changed).toBe(false);
+      expect(eventBus.emit).not.toHaveBeenCalled();
+      expect(timer).toMatchObject({
+        state: 'running',
+        accumulatedSeconds: 120,
+        elapsedSeconds: 125,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

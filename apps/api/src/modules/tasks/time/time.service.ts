@@ -286,8 +286,21 @@ export class TimeService {
       const now = new Date();
       const accumulatedSeconds = running.accumulatedSeconds + segmentSeconds(startedAt, now);
       const paused = await this.repo.pauseTimer(tx, running.id, now, accumulatedSeconds);
-      if (!paused)
-        throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+      if (!paused) {
+        // Гонка с параллельной паузой (два клиента/двойной клик): запись уже
+        // в целевом состоянии — отдаём её как есть, без события и аудита.
+        const after = await this.repo.findByIdInTx(tx, running.id);
+        if (!after || after.endedAt || !after.pausedAt)
+          throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+        return {
+          entry: {
+            ...base,
+            pausedAt: after.pausedAt,
+            accumulatedSeconds: after.accumulatedSeconds,
+          },
+          changed: false,
+        };
+      }
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TIMER_PAUSED,
@@ -350,8 +363,23 @@ export class TimeService {
       }
       const now = new Date();
       const resumed = await this.repo.resumeTimer(tx, running.id, now);
-      if (!resumed)
-        throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+      if (!resumed) {
+        // Гонка с параллельным продолжением (два клиента/двойной клик):
+        // таймер уже тикает — отдаём его как есть, без второго события.
+        const after = await this.repo.findByIdInTx(tx, running.id);
+        if (!after || after.endedAt || after.pausedAt || !after.startedAt)
+          throw new DomainException(ErrorCode.TASK_TIMER_NOT_RUNNING, 'Timer is not running');
+        return {
+          entry: {
+            id: after.id,
+            startedAt: after.startedAt,
+            pausedAt: null,
+            accumulatedSeconds: after.accumulatedSeconds,
+            task,
+          },
+          changed: false,
+        };
+      }
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TIMER_RESUMED,
