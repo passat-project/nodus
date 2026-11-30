@@ -38,7 +38,7 @@ use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
 };
 
 use crate::bridge;
@@ -235,6 +235,9 @@ struct WidgetState {
     /// от собственных перестановок не должен запускать повторный snap —
     /// иначе пилюля «пружинит» у правого ребра при раскрытии.
     last_geom_change: Option<std::time::Instant>,
+    /// Поколение отложенного закрытия: null-пуш не закрывает окно, если
+    /// состояние вернулось раньше дебаунса (антимерцание).
+    close_gen: u64,
 }
 
 const fn fresh_state() -> WidgetState {
@@ -255,6 +258,7 @@ const fn fresh_state() -> WidgetState {
         placed: None,
         dock_sig: (Edge::Top, false, (true, false, false, false)),
         last_geom_change: None,
+        close_gen: 0,
     }
 }
 
@@ -449,7 +453,9 @@ fn work_area_for(app: &AppHandle) -> Option<(WorkArea, f64)> {
 }
 
 /// Атомарная перестановка окна (семантика раскладчика стека): позиция+размер
-/// одним `SetWindowPos`, без смены z-порядка и без активации.
+/// одним `SetWindowPos`, без смены z-порядка и без активации. Синхронно, без
+/// SWP_ASYNCWINDOWPOS: асинхронная очередь переставляла кадры анимации ширины
+/// вразнобой — правый край «пружинил» при раскрытии (вердикт 30.11).
 fn set_window_pos(win: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) {
     let Ok(hwnd) = win.hwnd() else { return };
     unsafe {
@@ -460,7 +466,7 @@ fn set_window_pos(win: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) 
             y,
             width,
             height,
-            SWP_ASYNCWINDOWPOS | SWP_NOZORDER | SWP_NOACTIVATE,
+            SWP_NOZORDER | SWP_NOACTIVATE,
         );
     }
 }
@@ -655,8 +661,27 @@ pub async fn set_timer_widget_state(
     state: Option<TimerWidgetStateIn>,
 ) -> Result<(), String> {
     let Some(input) = state else {
-        log::info!("timer-widget: state=null — таймера нет, окно закрывается");
-        close_window(&app, "нет таймера");
+        // Мерцание при старте таймера (вердикт 30.11): портал на инвалидации
+        // запроса кратко пушит null между состояниями — мгновенное закрытие
+        // давало create/close/create-мигание. Закрываем с задержкой: если
+        // состояние вернулось, окно живёт дальше без пересоздания.
+        let gen = {
+            let mut st = self::state();
+            st.close_gen += 1;
+            st.close_gen
+        };
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            let still_empty = {
+                let st = self::state();
+                st.close_gen == gen && st.payload.is_none()
+            };
+            if still_empty {
+                log::info!("timer-widget: state=null — таймера нет, окно закрывается");
+                close_window(&app2, "нет таймера");
+            }
+        });
         return Ok(());
     };
     if let Some(reason) = state_invalid_reason(&input) {
@@ -669,6 +694,7 @@ pub async fn set_timer_widget_state(
         // доступ к мьютексу — обращаемся путём модуля.
         let mut st = self::state();
         st.payload = Some(payload);
+        st.close_gen += 1;
         !st.window_live
     };
     if need_window {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { ui } from '@nodus/contracts';
+import { SHELL_PANEL_HEIGHT, ui } from '@nodus/contracts';
 
 import {
   ChevronGlyph,
@@ -323,7 +323,7 @@ export function TimerPlate() {
     // же хватом, но только после порога 4 px. Магнит периметра делает Rust
     // после затихания Moved-шлейфа.
     <div
-      className="bg-primary text-primary-foreground flex h-screen w-screen cursor-grab items-stretch overflow-clip border border-white/20 font-sans select-none"
+      className="bg-primary text-primary-foreground flex h-screen w-screen cursor-grab items-stretch overflow-clip font-sans select-none"
       style={{ borderRadius: radius }}
       onClickCapture={onRootClickCapture}
       onPointerDown={onBodyPointerDown}
@@ -332,7 +332,11 @@ export function TimerPlate() {
       onPointerCancel={endBodyPointer}
       onClick={onBodyClick}
     >
-      <div ref={contentRef} className="flex h-[40px] w-max items-center gap-2 px-3">
+      <div
+        ref={contentRef}
+        style={{ height: SHELL_PANEL_HEIGHT }}
+        className="flex w-max items-center gap-2 px-3"
+      >
         <StatusDot paused={paused} />
         {expanded ? (
           // Имя задачи кликабельно — карточка задачи в портале; длинное
