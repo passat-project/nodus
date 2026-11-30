@@ -238,6 +238,14 @@ export const readConversationResultSchema = z.object({
   /** Клэмпнутый upToSeq запроса (min(upToSeq, last_seq)); НЕ текущий
    *  watermark участника — при отставшей квитанции может быть меньше его. */
   upToSeq: z.number().int().nonnegative(),
+  /** Последний seq беседы в момент квитанции. Строка кэша, знающая сообщения
+   *  новее, квитанцией не правится: её число непрочитанного уже учитывает их. */
+  lastSeq: z.number().int().nonnegative(),
+  /** Точный остаток непрочитанного после квитанции — тот же предикат, что в
+   *  списке бесед и сводке вкладок, в той же транзакции (#1127). Клиент число
+   *  не угадывает: «видел часть» не значит «прочитал всё», а новые сообщения
+   *  ниже вьюпорта остаются в счётчике. */
+  unreadCount: z.number().int().nonnegative(),
 });
 export type ReadConversationResult = z.infer<typeof readConversationResultSchema>;
 

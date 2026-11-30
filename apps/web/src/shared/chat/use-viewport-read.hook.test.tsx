@@ -9,6 +9,7 @@ import { api } from '../api-client.js';
 import { resetAttentionForTests, startAttentionTracking } from '../attention/attention-store.js';
 import { registerModalLayer, resetModalLayersForTests } from '../attention/modal-layers.js';
 import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
+import { chatKeys } from './chat-keys.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 
 vi.mock('../api-client.js', () => ({ api: vi.fn(async () => ({})) }));
@@ -84,11 +85,22 @@ function renderFeed(visible = true) {
     </QueryClientProvider>
   );
   const { rerender } = render(tree());
+  const unreadCount = (): number | undefined =>
+    queryClient
+      .getQueryData<{ items: { id: string; unreadCount: number }[] }>(chatKeys.conversations())
+      ?.items.find((item) => item.id === CONV)?.unreadCount;
   return {
     show: () => {
       surfaceVisible = true;
       rerender(tree());
     },
+    seedUnread: () => {
+      queryClient.setQueryData(chatKeys.conversations(), {
+        items: [{ id: CONV, type: 'direct', unreadCount: 8, snoozed: false }],
+        nextCursor: null,
+      });
+    },
+    unreadCount,
   };
 }
 
@@ -102,7 +114,7 @@ function readCalls(): number[] {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
-  vi.mocked(api).mockResolvedValue({} as never);
+  vi.mocked(api).mockResolvedValue({ upToSeq: 7, lastSeq: 9, unreadCount: 0 } as never);
   MockIntersectionObserver.instances = [];
   globalThis.IntersectionObserver =
     MockIntersectionObserver as unknown as typeof IntersectionObserver;
@@ -183,5 +195,38 @@ describe('useFeedViewportRead + внимание (#770)', () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(readCalls()).toEqual([7]);
+  });
+
+  /** Ответ сервера — точный остаток непрочитанного (#1127): клиент применяет
+   *  его к кэшу, слепого нуля больше нет; отказ возвращается по паузе. */
+  it('ответ сервера несёт остаток непрочитанного — в кэш ложится он, а не ноль (#1127)', async () => {
+    const feed = renderFeed();
+    feed.seedUnread();
+    vi.mocked(api).mockResolvedValue({ upToSeq: 7, lastSeq: 9, unreadCount: 3 } as never);
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+
+    expect(readCalls()).toEqual([7]);
+    expect(feed.unreadCount()).toBe(3);
+  });
+
+  it('отказ сервера: квитанция возвращается через секунду, счётчик не зависает (#1127)', async () => {
+    const feed = renderFeed();
+    feed.seedUnread();
+    vi.mocked(api).mockRejectedValueOnce(new Error('network') as never);
+
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(readCalls()).toEqual([7]);
+    expect(feed.unreadCount()).toBe(8); // сервер не подтвердил — число не выдумываем
+
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(readCalls()).toEqual([7, 7]); // повтор по паузе — без нового прокрута
+    expect(feed.unreadCount()).toBe(0);
   });
 });

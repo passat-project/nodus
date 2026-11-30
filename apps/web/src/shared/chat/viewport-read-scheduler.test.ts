@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createReadReceiptScheduler } from './viewport-read-scheduler.js';
 
-/** Квитанции просмотров (#102 раунд 2; #770): троттл-планировщик — только
- *  вперёд, не чаще раза в THROTTLE_MS, в фоне НЕ копит наблюдения, flush на
- *  уходе отправляет уже увиденное. */
+/** Квитанции просмотров (#102 раунд 2; #770; #1127): троттл-планировщик —
+ *  только вперёд от ПОДТВЕРЖДЁННОГО, не чаще раза в THROTTLE_MS, в фоне НЕ
+ *  копит наблюдения, flush на уходе отправляет уже увиденное, отказ сервера
+ *  возвращается по нарастающей паузе. */
 describe('createReadReceiptScheduler', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -17,7 +18,10 @@ describe('createReadReceiptScheduler', () => {
   function makeSuite(canRead: () => boolean = () => true) {
     const sends: number[] = [];
     const scheduler = createReadReceiptScheduler({
-      send: (seq) => sends.push(seq),
+      send: (seq, done) => {
+        sends.push(seq);
+        done(true);
+      },
       throttleMs: 500,
       canRead,
     });
@@ -120,7 +124,10 @@ describe('createReadReceiptScheduler', () => {
   it('дефолтный canRead в jsdom: документ видим — читает', () => {
     const sends: number[] = [];
     const scheduler = createReadReceiptScheduler({
-      send: (seq) => sends.push(seq),
+      send: (seq, done) => {
+        sends.push(seq);
+        done(true);
+      },
       throttleMs: 500,
     });
     scheduler.observe(2);
@@ -130,35 +137,125 @@ describe('createReadReceiptScheduler', () => {
 
   /** Догон правок (#880): правка старого сообщения не двигает seq, но держит
    *  непрочитанное по edited_at. Квитанция на том же seq гасит правку. */
-  it('догон правок: тот же seq при hasUnread шлёт квитанцию (last_read_at обновится)', () => {
+  it('догон правок: тот же seq при непрочитанном шлёт квитанцию (last_read_at обновится)', () => {
     const sends: number[] = [];
-    let unread = false;
+    let unread = 0;
     const scheduler = createReadReceiptScheduler({
-      send: (seq) => {
+      send: (seq, done) => {
         sends.push(seq);
-        unread = false; // applyReadToCache обнуляет счётчик после квитанции
+        done(true);
       },
       throttleMs: 500,
-      hasUnread: () => unread,
+      unread: () => unread,
     });
+    unread = 2;
     scheduler.observe(10);
     vi.advanceTimersByTime(500);
-    expect(sends).toEqual([10]); // прочитали до 10
-    unread = true; // прилетела правка сообщения seq<=10 — счётчик снова >0
+    expect(sends).toEqual([10]); // прочитали до 10 — сервер ответил: остаток 2
+    unread = 3; // прилетела правка сообщения seq<=10 — счётчик вырос
     scheduler.observe(10); // seq не продвинулся, но есть непрочитанное
     vi.advanceTimersByTime(500);
     expect(sends).toEqual([10, 10]); // догон правок тем же seq
-    scheduler.observe(10); // счётчик обнулён — больше не спамим
+    scheduler.observe(10); // число сервера совпадает с кэшем — больше не спамим
     vi.advanceTimersByTime(500);
     expect(sends).toEqual([10, 10]);
   });
 
-  it('без hasUnread тот же seq — тишина (прежнее поведение, без спама)', () => {
+  it('без сведений о непрочитанном тот же seq — тишина (прежнее поведение, без спама)', () => {
     const { scheduler, sends } = makeSuite();
     scheduler.observe(10);
     vi.advanceTimersByTime(500);
     scheduler.observe(10);
     vi.advanceTimersByTime(500);
     expect(sends).toEqual([10]);
+  });
+
+  /** Квитанция в полёте — одна (#1127): увиденное за время полёта не теряется
+   *  и уходит сразу после подтверждения, без лишнего троттла. */
+  it('в полёте одна квитанция: увиденное за время полёта уходит сразу после подтверждения', () => {
+    const sends: number[] = [];
+    const acks: Array<(ok: boolean) => void> = [];
+    const scheduler = createReadReceiptScheduler({
+      send: (seq, done) => {
+        sends.push(seq);
+        acks.push(done);
+      },
+      throttleMs: 500,
+    });
+    scheduler.observe(5);
+    vi.advanceTimersByTime(500);
+    expect(sends).toEqual([5]); // в полёте
+    scheduler.observe(7);
+    vi.advanceTimersByTime(500);
+    expect(sends).toEqual([5]); // вторая не летит рядом с первой
+    acks[0]?.(true);
+    expect(sends).toEqual([5, 7]); // подтверждение отправило накопленное
+  });
+
+  it('отказ сервера: квитанция возвращается по нарастающей паузе, до подтверждения', () => {
+    const sends: number[] = [];
+    const acks: Array<(ok: boolean) => void> = [];
+    const scheduler = createReadReceiptScheduler({
+      send: (seq, done) => {
+        sends.push(seq);
+        acks.push(done);
+      },
+      throttleMs: 500,
+    });
+    scheduler.observe(6);
+    vi.advanceTimersByTime(500);
+    expect(sends).toEqual([6]);
+
+    acks[0]?.(false); // сеть отказала
+    vi.advanceTimersByTime(999);
+    expect(sends).toEqual([6]);
+    vi.advanceTimersByTime(1);
+    expect(sends).toEqual([6, 6]); // повтор через секунду
+
+    acks[1]?.(false);
+    vi.advanceTimersByTime(1000);
+    expect(sends).toHaveLength(2); // пауза выросла вдвое
+    vi.advanceTimersByTime(1000);
+    expect(sends).toHaveLength(3);
+
+    acks[2]?.(true);
+    vi.advanceTimersByTime(60_000);
+    expect(sends).toHaveLength(3); // подтверждено — тишина
+  });
+
+  it('отказ уже закрытой беседы повторов не порождает', () => {
+    const sends: number[] = [];
+    const acks: Array<(ok: boolean) => void> = [];
+    const scheduler = createReadReceiptScheduler({
+      send: (seq, done) => {
+        sends.push(seq);
+        acks.push(done);
+      },
+      throttleMs: 500,
+    });
+    scheduler.observe(6);
+    vi.advanceTimersByTime(500);
+    scheduler.dispose(); // беседу закрыли, пока квитанция была в полёте
+    acks[0]?.(false);
+    vi.advanceTimersByTime(60_000);
+    expect(sends).toEqual([6]);
+  });
+
+  it('повторный ответ по одной квитанции (done дважды) учёт не ломает', () => {
+    const sends: number[] = [];
+    const acks: Array<(ok: boolean) => void> = [];
+    const scheduler = createReadReceiptScheduler({
+      send: (seq, done) => {
+        sends.push(seq);
+        acks.push(done);
+      },
+      throttleMs: 500,
+    });
+    scheduler.observe(6);
+    vi.advanceTimersByTime(500);
+    acks[0]?.(true);
+    acks[0]?.(false); // «ложный отказ» после подтверждения
+    vi.advanceTimersByTime(60_000);
+    expect(sends).toEqual([6]);
   });
 });

@@ -4,6 +4,8 @@ import { cardRefFromString, isCardId, parseCardStack, type CardRef } from './car
  *
  *  - `cards` — внутренняя карточка стека (deep-link `?cards=…` или `portal://…`):
  *    открываем ВНУТРИ приложения, без браузера и новой вкладки;
+ *  - `internal` — адрес СВОЕГО портала (сообщение, беседа, страница): внутри
+ *    приложения — роутером, из другой программы — через `nodus://open` (#1126);
  *  - `external` — внешний http(s): в десктоп-оболочке — системный браузер;
  *  - `system` — `mailto:`/`tel:`: системное приложение (почта/телефон);
  *  - `default` — всё остальное: штатное поведение браузера/навигации.
@@ -12,13 +14,33 @@ import { cardRefFromString, isCardId, parseCardStack, type CardRef } from './car
 export type LinkTarget =
   | { kind: 'default' }
   | { kind: 'cards'; cards: CardRef[] }
+  | { kind: 'internal'; url: string }
   | { kind: 'external'; url: string }
   | { kind: 'system'; url: string };
 
 /** Канонический URI сущности `portal://<вид>/<id>` (api-conventions). */
 const PORTAL_URI_RE = /^portal:\/\/([a-z_]+)\/(.+)$/i;
 
+/** Маршруты, которые остаются за браузером: вход, приглашение, сброс пароля —
+ *  «там, где ссылку открыли» (в приложении у сотрудника уже есть сессия). */
+const BROWSER_OWNED_ROUTES = [/^\/login(\/|$)/, /^\/invite\//, /^\/reset\//];
+
+/** Адрес файла (статика, установщик — расширение в последнем сегменте). */
+const FILE_PATH_RE = /\.[a-z0-9]{2,5}$/i;
+
+/** Адрес маршрута портала — путь с запросом и якорем, без origin. null — не
+ *  маршрут: API, файл или маршрут, принадлежащий браузеру. Одна классификация
+ *  для перехватчика кликов и моста «браузер → приложение» (#1126). */
+export function internalRouteOf(url: URL): string | null {
+  const path = url.pathname;
+  if (path.startsWith('/api/') || FILE_PATH_RE.test(path)) return null;
+  if (BROWSER_OWNED_ROUTES.some((route) => route.test(path))) return null;
+  return `${path}${url.search}${url.hash}`;
+}
+
 export function resolveLinkTarget(href: string, base: string): LinkTarget {
+  // Чистый якорь — переход внутри страницы, не ссылка на маршрут.
+  if (href.startsWith('#')) return { kind: 'default' };
   const portal = PORTAL_URI_RE.exec(href);
   if (portal) {
     const id = portal[2]!;
@@ -49,5 +71,7 @@ export function resolveLinkTarget(href: string, base: string): LinkTarget {
 
   // parseCardStack уже отбрасывает не-UUID id (#908): второй проверки нет.
   const cards = parseCardStack(url.searchParams.get('cards') ?? undefined);
-  return cards.length > 0 ? { kind: 'cards', cards } : { kind: 'default' };
+  if (cards.length > 0) return { kind: 'cards', cards };
+  const internal = internalRouteOf(url);
+  return internal === null ? { kind: 'default' } : { kind: 'internal', url: internal };
 }

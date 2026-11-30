@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import type { ChatMessage, ChatUnreadSummary } from '@nodus/contracts';
+import { useQueryClient } from '@tanstack/react-query';
+import type { ChatMessage, ReadConversationResult } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { isUserActive, subscribeAttention } from '../attention/attention-store.js';
@@ -8,10 +8,9 @@ import { useModalLayerCovered } from '../attention/modal-layers.js';
 import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
 import { wsDebugLog } from '../socket/ws-debug.js';
+import { cachedConversation } from './chat-queries.js';
 import { chatKeys } from './chat-keys.js';
-import { invalidateConversationLists } from './conversation-list-invalidation.js';
-import { wasInvalidatedRecently } from '../api/task-invalidate.js';
-import { patchConversationRowsRead } from './conversation-rows.js';
+import { applyReadReceipt } from './read-receipt-cache.js';
 import {
   createReadReceiptScheduler,
   type ReadReceiptScheduler,
@@ -29,7 +28,10 @@ import {
  *
  * Квитанция двигает watermark БЕСЕДЫ («увидел где угодно = просмотрено»);
  * threadRootId — квитанция ИЗ ТРЕДА: дополнительно гасит точку «есть новые»
- * на посте (watermark трэда наблюдателя, раунд 3).
+ * на посте (watermark трэда наблюдателя, раунд 3). Ответ сервера — точный
+ * остаток непрочитанного (#1127): клиент применяет его к кэшу
+ * (`read-receipt-cache.ts`), число не угадывает; отказ возвращается по паузе
+ * (`viewport-read-scheduler.ts`).
  */
 
 type SeqSource = Pick<ChatMessage, 'id' | 'seq'>;
@@ -53,84 +55,6 @@ export function maxSeenSeq(
   return max;
 }
 
-/**
- * Кэш списка бесед после квитанции: не ждём рефеча — unreadCount беседы
- * зануляется сразу (квитанция покрывает всю видимость). Гонка «GET ушёл
- * раньше коммита read» возвращала старый unreadCount, и заголовок/бейдж
- * оболочки зависали до F5 (зомби-бейдж #254). Чистая функция — юнит-тест.
- * Сводка вкладок (#409) уменьшается на прочитанное сразу же; скрытая из
- * счётчиков snoozed-беседа не вычитается, рефеч после инвалидации уточнит.
- *
- * upToSeq квитанции двигает и `myLastReadSeq` (только вперёд, как GREATEST на
- * сервере): иначе отставший знак в следующем снимке списка «воскрешал» плашку
- * «Непрочитанные сообщения» над уже прочитанным (#845). Параметр необязателен
- * для вызовов, которым нужен только счётчик.
- *
- * Одиночная строка той же беседы (вкладка чата карточки задачи, #1051) гасится
- * вместе со списком: её значок непрочитанного читает та же строка.
- */
-export function applyReadToCache(
-  queryClient: QueryClient,
-  conversationId: string,
-  upToSeq?: number,
-): void {
-  const list = queryClient.getQueryData<{
-    items?: {
-      id: string;
-      type: string;
-      unreadCount: number;
-      myLastReadSeq?: number;
-      snoozed: boolean;
-    }[];
-  }>(chatKeys.conversations());
-  const target = list?.items?.find((c) => c.id === conversationId);
-  queryClient.setQueryData<{
-    items?: { id: string; unreadCount: number; myLastReadSeq?: number }[];
-  }>(chatKeys.conversations(), (old) =>
-    old
-      ? {
-          ...old,
-          items: old.items?.map((c) => {
-            if (c.id !== conversationId) return c;
-            const next = { ...c, unreadCount: 0 };
-            if (upToSeq === undefined) return next;
-            return { ...next, myLastReadSeq: Math.max(c.myLastReadSeq ?? 0, upToSeq) };
-          }),
-        }
-      : old,
-  );
-  const cleared = target?.snoozed ? 0 : (target?.unreadCount ?? 0);
-  patchConversationRowsRead(queryClient, conversationId, upToSeq);
-  if (cleared > 0) {
-    const entity = target?.type === 'task' || target?.type === 'letter';
-    queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
-      if (!old) return old;
-      const chats = Math.max(0, old.chats - (entity ? 0 : cleared));
-      const entities = Math.max(0, old.entities - (entity ? cleared : 0));
-      return { chats, entities, total: chats + entities };
-    });
-  }
-}
-
-/**
- * Кэш после квитанции прочтения. Бейдж непрочитанного гаснет сразу и без WS
- * (событие придёт — инвалидация идемпотентна); `myLastReadSeq` двигается на
- * тот же upToSeq — граница плашки не откатывается отставшим снимком.
- *
- * Списки перезапрашиваются, только если их не обновили только что (#1051):
- * квитанция по своему сообщению шла сразу за отправкой и повторяла её раунд.
- */
-export function settleReadReceipt(
-  queryClient: QueryClient,
-  conversationId: string,
-  upToSeq?: number,
-): void {
-  applyReadToCache(queryClient, conversationId, upToSeq);
-  if (!wasInvalidatedRecently(chatKeys.conversations())) {
-    invalidateConversationLists(queryClient);
-  }
-}
-
 function useReadReceiptScheduler(
   conversationId: string,
   threadRootIdRef: RefObject<string | null>,
@@ -151,20 +75,17 @@ function useReadReceiptScheduler(
       canRead: () => isUserActive() && surfaceVisibleRef.current && !coveredRef.current,
       // Догон правок (#880): есть непрочитанное — квитанция на том же seq
       // гасит правку (edited_at > last_read_at). Кэш списка — источник счётчика.
-      hasUnread: () => {
-        const list = queryClient.getQueryData<{
-          items?: { id: string; unreadCount: number }[];
-        }>(chatKeys.conversations());
-        return (list?.items?.find((c) => c.id === conversationId)?.unreadCount ?? 0) > 0;
-      },
-      send: (upToSeq) => {
+      unread: () => cachedConversation(queryClient, conversationId)?.unreadCount ?? null,
+      send: (upToSeq, done) => {
         const threadRootId = threadRootIdRef.current;
-        void api(`/chat/conversations/${conversationId}/read`, {
+        void api<ReadConversationResult>(`/chat/conversations/${conversationId}/read`, {
           method: 'POST',
           body: { upToSeq, ...(threadRootId ? { threadRootId } : {}) },
         })
+          // Число непрочитанного — из ответа сервера, в кэш — до подтверждения:
+          // планировщик запоминает остаток для догона правок.
+          .then((receipt) => applyReadReceipt(queryClient, conversationId, receipt))
           .then(() => {
-            settleReadReceipt(queryClient, conversationId, upToSeq);
             if (threadRootId) {
               // Точка «есть новые» на посте гасится квитанцией трэда.
               void queryClient.invalidateQueries({
@@ -181,8 +102,9 @@ function useReadReceiptScheduler(
                 });
               }, 2500);
             }
+            done(true);
           })
-          .catch(() => undefined); // квитанция — фоновая; догонит следующая
+          .catch(() => done(false)); // отказ вернётся по паузе (планировщик)
       },
     });
     schedulerRef.current = scheduler;

@@ -5,18 +5,23 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import { chatKeys } from './chat-keys.js';
-import { applyReadToCache } from './use-viewport-read.js';
+import { applyReadReceipt } from './read-receipt-cache.js';
 import { useUnreadTitle } from './unread-title.js';
 
 /**
- * ЦЕПОЧКА бейджа (#254, #409): title считается из ТОЧНОЙ сводки
- * непрочитанных (не первой страницы списка); квитанция прочтения обязана
- * уменьшить сводку немедленно — даже если следующий сетевой рефеч (гонка с
- * коммитом read) вернул СТАРОЕ число.
+ * ЦЕПОЧКА бейджа (#254, #409, #1127): title считается из ТОЧНОЙ сводки
+ * непрочитанных (не первой страницы списка); подтверждение квитанции прочтения
+ * обязано уменьшить сводку немедленно — на остаток из ответа сервера.
  */
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
 const OTHER = '00000000-0000-4000-8000-0000000000c2';
+
+const receipt = (unreadCount: number, upToSeq: number, lastSeq = 20) => ({
+  upToSeq,
+  lastSeq,
+  unreadCount,
+});
 
 function withClient(qc: QueryClient) {
   return ({ children }: { children: ReactNode }) => (
@@ -27,31 +32,25 @@ function withClient(qc: QueryClient) {
 describe('цепочка бейджа непрочитанных', () => {
   it('квитанция гасит сводку; title обновляется из неё', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const list = {
+    qc.setQueryData(chatKeys.conversations(), {
       items: [
         { id: CONV, type: 'direct', unreadCount: 3, snoozed: false },
         { id: OTHER, type: 'direct', unreadCount: 0, snoozed: false },
       ],
-    };
-    qc.setQueryData(chatKeys.conversations(), list);
+    });
     qc.setQueryData(chatKeys.unreadSummary(), { chats: 3, entities: 0, total: 3 });
 
     const { result } = renderHook(() => useUnreadTitle(), { wrapper: withClient(qc) });
     await waitFor(() => expect(document.title).toBe('(3) Nodus'));
 
     await act(async () => {
-      applyReadToCache(qc, CONV);
-      // Гонка: фоновый рефеч принёс старые данные (и список, и сводку) —
-      // патч квитанции обязан снова погасить счётчики.
-      qc.setQueryData(chatKeys.conversations(), list);
-      qc.setQueryData(chatKeys.unreadSummary(), { chats: 3, entities: 0, total: 3 });
-      applyReadToCache(qc, CONV);
+      await applyReadReceipt(qc, CONV, receipt(0, 20));
     });
     await waitFor(() => expect(result.current).toBeUndefined());
     await waitFor(() => expect(document.title).toBe('Nodus'));
   });
 
-  it('applyReadToCache зануляет только прочитанную беседу и её вкладку', () => {
+  it('гасит только прочитанную беседу и её вкладку сводки', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(chatKeys.conversations(), {
       items: [
@@ -61,13 +60,13 @@ describe('цепочка бейджа непрочитанных', () => {
     });
     qc.setQueryData(chatKeys.unreadSummary(), { chats: 4, entities: 2, total: 6 });
 
-    applyReadToCache(qc, CONV);
+    await applyReadReceipt(qc, CONV, receipt(0, 20));
 
     expect(
       qc.getQueryData<{ items: { id: string; unreadCount: number }[] }>(chatKeys.conversations())
         ?.items,
     ).toEqual([
-      { id: CONV, type: 'direct', unreadCount: 0, snoozed: false },
+      { id: CONV, type: 'direct', unreadCount: 0, snoozed: false, myLastReadSeq: 20 },
       { id: OTHER, type: 'task', unreadCount: 2, snoozed: false },
     ]);
     expect(qc.getQueryData(chatKeys.unreadSummary())).toEqual({
@@ -77,29 +76,28 @@ describe('цепочка бейджа непрочитанных', () => {
     });
   });
 
-  it('snoozed-беседа не вычитается из сводки (её там не было)', () => {
+  it('snoozed-беседа не вычитается из сводки (её там не было)', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     qc.setQueryData(chatKeys.conversations(), {
       items: [{ id: CONV, type: 'direct', unreadCount: 4, snoozed: true }],
     });
     qc.setQueryData(chatKeys.unreadSummary(), { chats: 0, entities: 0, total: 0 });
 
-    applyReadToCache(qc, CONV);
+    await applyReadReceipt(qc, CONV, receipt(0, 20));
 
     expect(qc.getQueryData(chatKeys.unreadSummary())).toEqual({ chats: 0, entities: 0, total: 0 });
   });
 
-  it('applyReadToCache двигает myLastReadSeq на upToSeq и только вперёд (#845)', () => {
+  it('двигает myLastReadSeq на upToSeq и только вперёд (#845)', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const list = () => ({
+    qc.setQueryData(chatKeys.conversations(), {
       items: [
         { id: CONV, type: 'direct', unreadCount: 2, snoozed: false, myLastReadSeq: 10 },
         { id: OTHER, type: 'task', unreadCount: 1, snoozed: false, myLastReadSeq: 4 },
       ],
     });
-    qc.setQueryData(chatKeys.conversations(), list());
 
-    applyReadToCache(qc, CONV, 12);
+    await applyReadReceipt(qc, CONV, receipt(0, 12));
     expect(
       qc.getQueryData<{ items: { id: string; unreadCount: number; myLastReadSeq: number }[] }>(
         chatKeys.conversations(),
@@ -109,8 +107,8 @@ describe('цепочка бейджа непрочитанных', () => {
       { id: OTHER, type: 'task', unreadCount: 1, snoozed: false, myLastReadSeq: 4 },
     ]);
 
-    // Квитанция «назад» (видимое окно выше прежнего знака) не откатывает.
-    applyReadToCache(qc, CONV, 9);
+    // Отставшая квитанция (видимое окно выше прежнего знака) не откатывает.
+    await applyReadReceipt(qc, CONV, receipt(0, 9));
     expect(
       qc.getQueryData<{ items: { id: string; myLastReadSeq: number }[] }>(chatKeys.conversations())
         ?.items[0]?.myLastReadSeq,

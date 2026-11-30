@@ -2,7 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 
-import type { OpenLetterEvent } from '@nodus/contracts';
+import type { OpenLetterEvent, OpenUrlEvent } from '@nodus/contracts';
 
 import { cachedConversation } from '../chat/chat-queries.js';
 import { chatConversationUrl } from '../chat/messenger-nav.js';
@@ -10,6 +10,12 @@ import { requestMessageJump } from '../chat/jump-store.js';
 import { openOrFocusTab } from '../lib/tab-bridge.js';
 import { bindDesktopShellEvents, isDesktopShell } from './desktop-bridge.js';
 import { sendPopupReply } from './popup-reply.js';
+
+/** Префикс вкладки модуля — первый сегмент пути (`/tasks/123` → `/tasks`). */
+export function moduleTabPrefix(url: string): string {
+  const first = url.split('?')[0]?.split('/')[1];
+  return first ? `/${first}` : '/';
+}
 
 /**
  * Хост моста оболочки (монтируется в app-shell рядом с useUnreadTitle):
@@ -49,6 +55,18 @@ export function useDesktopBridge(handlers: {
     [navigate, queryClient],
   );
 
+  // Ссылка на портал из другой программы (#1126, `nodus://open?url=…`):
+  // адрес пришёл маршрутом (оболочка свернула origin), ведёт роутер — во
+  // вкладку своего модуля (нет — новая), `?cards=` в адресе раскрывает стек
+  // карточек сам (источник истины стека — URL, ADR-0009).
+  const openUrl = useCallback(
+    ({ url }: OpenUrlEvent) => {
+      openOrFocusTab(url, moduleTabPrefix(url));
+      void navigate({ href: url });
+    },
+    [navigate],
+  );
+
   useEffect(() => {
     if (!isDesktopShell()) return;
     return bindDesktopShellEvents({
@@ -66,6 +84,7 @@ export function useDesktopBridge(handlers: {
       // Клик по попапу «Поступило письмо» (#618): карточка письма поверх
       // текущего раздела — тем же стеком, что клик по уведомлению журнала.
       onOpenLetter: handlers.onOpenLetter,
+      onOpenUrl: openUrl,
     });
-  }, [queryClient, openConversation, handlers.onOpenLetter]);
+  }, [queryClient, openConversation, openUrl, handlers.onOpenLetter]);
 }

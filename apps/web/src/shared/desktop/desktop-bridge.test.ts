@@ -230,10 +230,12 @@ describe('видимость и фокус оболочки (#770)', () => {
     const onReply = vi.fn();
     const onOpen = vi.fn();
     const onLetter = vi.fn();
+    const onUrl = vi.fn();
     const un = bindDesktopShellEvents({
       onPopupReply: onReply,
       onOpenConversation: onOpen,
       onOpenLetter: onLetter,
+      onOpenUrl: onUrl,
     });
 
     emit('popup-reply', { id: 'm1', conversationId: CONV, text: 'Ответ' });
@@ -249,6 +251,16 @@ describe('видимость и фокус оболочки (#770)', () => {
     expect(onOpen).toHaveBeenCalledWith({ conversationId: CONV });
     expect(onLetter).toHaveBeenCalledTimes(1);
     expect(onLetter).toHaveBeenCalledWith({ letterId: LETTER });
+    // Адрес портала из глубокого входа (#1126): только маршрут — внешний
+    // origin, `//host` и API границей не проходят.
+    emit('open-url', { url: '/tasks?cards=task:11111111-1111-4111-8111-111111111111' });
+    emit('open-url', { url: 'https://evil.example/tasks' });
+    emit('open-url', { url: '//evil.example/tasks' });
+    emit('open-url', { url: '/api/v1/users' });
+    expect(onUrl).toHaveBeenCalledTimes(1);
+    expect(onUrl).toHaveBeenCalledWith({
+      url: '/tasks?cards=task:11111111-1111-4111-8111-111111111111',
+    });
     expect(isWindowAttentive()).toBe(false); // трей — не внимание
 
     emit('shell-visibility', { visible: true });
@@ -273,6 +285,7 @@ describe('видимость и фокус оболочки (#770)', () => {
       onPopupReply: vi.fn(),
       onOpenConversation: vi.fn(),
       onOpenLetter: vi.fn(),
+      onOpenUrl: vi.fn(),
     });
     expect(bridge.shellReady).toHaveBeenCalled();
   });
