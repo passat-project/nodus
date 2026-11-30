@@ -38,7 +38,7 @@ use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowPos, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER,
 };
 
 use crate::bridge;
@@ -466,7 +466,7 @@ fn set_window_pos(win: &WebviewWindow, x: i32, y: i32, width: i32, height: i32) 
             y,
             width,
             height,
-            SWP_NOZORDER | SWP_NOACTIVATE,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
         );
     }
 }

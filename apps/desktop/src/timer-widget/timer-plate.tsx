@@ -39,7 +39,7 @@ const t = ui.desktop;
  */
 
 /** Порог различения клика и хвата: до 4 px — клик тела, после — нативный drag. */
-const DRAG_THRESHOLD_PX = 4;
+const DRAG_THRESHOLD_PX = 6;
 
 /** Трек одного pointer-хвата по телу пилюли. */
 interface DragTrack {
@@ -67,6 +67,8 @@ export function TimerPlate() {
   const animFrame = useRef(0);
   /** rAF-троттлинг рельсового drag — один IPC на кадр. */
   const dragFrame = useRef(0);
+  /** Момент маунта: стартовые 600мс — без анимаций ширины (антимерцание). */
+  const mountedAt = useRef(Date.now());
   const readySent = useRef(false);
 
   // Прозрачное окно + запрет скролла (как у попапов): впритык-геометрия на
@@ -105,9 +107,12 @@ export function TimerPlate() {
   const expanded = expandedOverride ?? data?.settings.expanded ?? false;
   const showSeconds = showSecondsOverride ?? data?.settings.showSeconds ?? false;
 
-  // Измерение max-content внутренней строки → размер окна в Rust. Анимация
-  // ширины 200 мс (концепт): серия кадров rAF, каждый — атомарный
-  // SetWindowPos на Rust-стороне; высота едет тем же сообщением.
+  // Размер окна и анимация (пересмотр 30.11, research Tauri #13270/#15569):
+  // WebView2 перерисовывает контент на кадр-два позже окна, поэтому серия
+  // SetWindowPos по кадрам у прибитого правого края давала «пружину».
+  // Теперь ОДНА перестановка окна на переход: раскрытие — окно сразу
+  // финальное, тело растёт внутри (CSS/rAF, край у рамки не двигается);
+  // сужение — тело сжимается внутри, окно ужимается после анимации.
   const reportSize = useCallback((width: number, height: number) => {
     void invoke('timer_widget_set_size', { width, height })
       .catch(() => undefined)
@@ -129,43 +134,52 @@ export function TimerPlate() {
     if (!data) return;
     const content = contentRef.current;
     if (!content) return;
-    const measure = () => {
-      const rect = content.getBoundingClientRect();
-      // +1 — страховка от субпиксельного округления DPI (как у попапов).
-      return { width: Math.ceil(rect.width) + 1, height: Math.ceil(rect.height) };
-    };
-    const animate = () => {
-      const target = measure();
-      if (widthNow.current === 0) {
-        widthNow.current = target.width;
-        reportSize(target.width, target.height);
+    const height = Math.ceil(content.getBoundingClientRect().height);
+    // Естественная ширина тела: scrollWidth не зависит от inline-ширины
+    // клипа во время анимации.
+    const natural = () => Math.ceil(content.scrollWidth) + 1;
+    const target = natural();
+    const from = widthNow.current;
+    cancelAnimationFrame(animFrame.current);
+    // Первый показ и первые 600мс (догрузка шрифтов/лейаут) — без анимации:
+    // стартовые скачки ширины читались как «мерцание».
+    const instant = from === 0 || Date.now() - mountedAt.current < 600;
+    if (instant || Math.abs(target - from) < 0.5) {
+      content.style.width = '';
+      content.style.overflow = '';
+      widthNow.current = target;
+      reportSize(target, height);
+      return;
+    }
+    const grow = target > from;
+    // Раскрытие: окно финальное сразу — рост идёт внутрь, у рамки монолитно.
+    if (grow) reportSize(target, height);
+    content.style.overflow = 'clip';
+    const started = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - started) / 200);
+      const eased = 1 - (1 - k) * (1 - k);
+      const w = from + (target - from) * eased;
+      content.style.width = `${w}px`;
+      if (k < 1) {
+        animFrame.current = requestAnimationFrame(step);
         return;
       }
-      const from = widthNow.current;
-      if (Math.abs(target.width - from) < 0.5) {
-        reportSize(target.width, target.height);
-        return;
+      content.style.width = '';
+      content.style.overflow = '';
+      widthNow.current = target;
+      // Сужение: окно ужимаем после анимации — контент не обрезается.
+      if (!grow) reportSize(target, height);
+    };
+    animFrame.current = requestAnimationFrame(step);
+    // Шрифты догрузились до анимации — пересчитать естественную ширину.
+    void document.fonts?.ready.then(() => {
+      if (!animFrame.current && Math.abs(natural() - widthNow.current) >= 1) {
+        widthNow.current = natural();
+        reportSize(widthNow.current, height);
       }
-      cancelAnimationFrame(animFrame.current);
-      const started = performance.now();
-      const step = (now: number) => {
-        const k = Math.min(1, (now - started) / 200);
-        // ease-out: плавное сужение/расширение без дёрганья.
-        const eased = 1 - (1 - k) * (1 - k);
-        widthNow.current = from + (target.width - from) * eased;
-        reportSize(widthNow.current, target.height);
-        if (k < 1) animFrame.current = requestAnimationFrame(step);
-      };
-      animFrame.current = requestAnimationFrame(step);
-    };
-    animate();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(animate);
-    observer?.observe(content);
-    void document.fonts?.ready.then(animate, () => undefined);
-    return () => {
-      observer?.disconnect();
-      cancelAnimationFrame(animFrame.current);
-    };
+    });
+    return () => cancelAnimationFrame(animFrame.current);
   }, [data, expanded, showSeconds, reportSize]);
 
   // Локальный секундный тик: плашка дотикивет от якоря elapsedSeconds+
@@ -265,7 +279,14 @@ export function TimerPlate() {
   function endBodyPointer(event: React.PointerEvent<HTMLDivElement>) {
     const drag = dragTrack.current;
     if (drag?.pointerId !== event.pointerId) return;
-    if (drag.dragging) void invoke('timer_widget_drag_end').catch(() => undefined);
+    if (drag.dragging) {
+      void invoke('timer_widget_drag_end').catch(() => undefined);
+      // Подавление живёт только до клика, который браузер шлёт сразу после
+      // pointerup; следующая задача его снимает — клики по стопу не глотаются.
+      window.setTimeout(() => {
+        suppressClick.current = false;
+      }, 0);
+    }
     dragTrack.current = null;
   }
 
@@ -323,7 +344,7 @@ export function TimerPlate() {
     // же хватом, но только после порога 4 px. Магнит периметра делает Rust
     // после затихания Moved-шлейфа.
     <div
-      className="bg-primary text-primary-foreground flex h-screen w-screen cursor-grab items-stretch overflow-clip font-sans select-none"
+      className={`bg-primary text-primary-foreground flex h-screen w-screen cursor-grab items-stretch overflow-clip font-sans select-none ${mirror ? 'justify-end' : 'justify-start'}`}
       style={{ borderRadius: radius }}
       onClickCapture={onRootClickCapture}
       onPointerDown={onBodyPointerDown}
