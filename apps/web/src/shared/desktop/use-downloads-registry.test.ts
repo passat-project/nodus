@@ -66,6 +66,7 @@ function bindShell(): () => void {
     onPopupReply: vi.fn(),
     onOpenConversation: vi.fn(),
     onOpenLetter: vi.fn(),
+    onOpenUrl: vi.fn(),
   });
 }
 

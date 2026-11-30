@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveLinkTarget } from './link-target.js';
+import { internalRouteOf, resolveLinkTarget } from './link-target.js';
 
-/** Классификация ссылок для перехватчика (#644): внутренние карточки — в
- *  приложение, внешние/системные — системными приложениями в десктопе. */
+/** Классификация ссылок для перехватчика (#644, #1126): внутренние карточки и
+ *  адреса портала — в приложение, внешние/системные — системными приложениями
+ *  в десктопе. */
 
-const BASE = 'https://nodus.by/chat/00000000-0000-4000-8000-000000000001';
+const CONV = '00000000-0000-4000-8000-000000000001';
+const BASE = `https://nodus.by/chat/direct/${CONV}`;
 const TASK = '11111111-1111-4111-8111-111111111111';
 const LETTER = '22222222-2222-4222-8222-222222222222';
 
@@ -47,9 +49,13 @@ describe('resolveLinkTarget', () => {
     expect(resolveLinkTarget(`portal://unknown/${TASK}`, BASE)).toEqual({ kind: 'default' });
   });
 
-  it('не-UUID id карточки — не открываем (защита пути API)', () => {
+  it('не-UUID id карточки — карточкой не открываем (защита пути API)', () => {
     expect(resolveLinkTarget('portal://task/../../users', BASE)).toEqual({ kind: 'default' });
-    expect(resolveLinkTarget('?cards=task:../../users', BASE)).toEqual({ kind: 'default' });
+    // Тот же адрес, что стоял в ссылке: стек его разберёт и снова отбросит.
+    expect(resolveLinkTarget('?cards=task:../../users', BASE)).toEqual({
+      kind: 'internal',
+      url: `/chat/direct/${CONV}?cards=task:../../users`,
+    });
   });
 
   it('внешний http(s) — external', () => {
@@ -65,9 +71,45 @@ describe('resolveLinkTarget', () => {
     });
   });
 
-  it('свой origin без ?cards= — штатная навигация', () => {
-    expect(resolveLinkTarget('https://nodus.by/tasks', BASE)).toEqual({ kind: 'default' });
-    expect(resolveLinkTarget('/projects', BASE)).toEqual({ kind: 'default' });
+  it('свой origin без ?cards= — адрес портала: путь с запросом и якорем, без origin (#1126)', () => {
+    expect(resolveLinkTarget('https://nodus.by/tasks', BASE)).toEqual({
+      kind: 'internal',
+      url: '/tasks',
+    });
+    expect(resolveLinkTarget('/projects', BASE)).toEqual({
+      kind: 'internal',
+      url: '/projects',
+    });
+    const message = `/chat/direct/${CONV}?message=25#msg-25`;
+    expect(resolveLinkTarget(message, BASE)).toEqual({ kind: 'internal', url: message });
+    expect(resolveLinkTarget('https://nodus.by/letters?tab=in', BASE)).toEqual({
+      kind: 'internal',
+      url: '/letters?tab=in',
+    });
+  });
+
+  it('адрес портала с невалидным ?cards= — маршрут, а не карточка', () => {
+    const href = 'https://nodus.by/tasks?cards=task:../../users';
+    expect(resolveLinkTarget(href, BASE)).toEqual({
+      kind: 'internal',
+      url: '/tasks?cards=task:../../users',
+    });
+  });
+
+  it('вход, приглашение, сброс пароля, API и файлы — не маршрут портала', () => {
+    for (const path of [
+      '/login',
+      '/login/success',
+      '/invite/abc123',
+      '/reset/abc123',
+      '/api/v1/tasks',
+      '/desktop/latest.json',
+      '/setup.exe',
+    ]) {
+      expect(resolveLinkTarget(`https://nodus.by${path}`, BASE), path).toEqual({ kind: 'default' });
+      expect(internalRouteOf(new URL(`https://nodus.by${path}`)), path).toBeNull();
+    }
+    expect(internalRouteOf(new URL('https://nodus.by/home?tab=1'))).toBe('/home?tab=1');
   });
 
   it('mailto/tel — системные схемы', () => {

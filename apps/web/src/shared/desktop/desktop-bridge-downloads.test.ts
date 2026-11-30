@@ -101,6 +101,7 @@ describe('событие download-finished (эпик #1038)', () => {
       onPopupReply: vi.fn(),
       onOpenConversation: vi.fn(),
       onOpenLetter: vi.fn(),
+      onOpenUrl: vi.fn(),
     });
 
     emit('download-finished', DOWNLOAD_ENTRY);
@@ -125,6 +126,7 @@ describe('событие download-finished (эпик #1038)', () => {
       onPopupReply: vi.fn(),
       onOpenConversation: vi.fn(),
       onOpenLetter: vi.fn(),
+      onOpenUrl: vi.fn(),
     });
 
     emit('download-finished', DOWNLOAD_ENTRY);

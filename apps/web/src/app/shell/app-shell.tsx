@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect } from 'react';
-import { Outlet } from '@tanstack/react-router';
+import { Outlet, useNavigate } from '@tanstack/react-router';
 import type { OpenLetterEvent } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -69,13 +69,18 @@ function ShellFallback() {
  * для будущей итерации живого фона, тест graph-stress). */
 export function AppShell() {
   const theme = useShellStore((s) => s.theme);
+  const navigate = useNavigate();
   const openCard = useOpenCard();
   const openCards = useOpenCards();
   const cardStack = useCardStack();
   const replaceTopCard = useReplaceTopCard();
-  // Ссылки портала (#644): внутренние карточки — стеком, внешние в десктопе —
-  // системным браузером через мост open_external (иначе клики глушились ACL).
-  useLinkInterception(openCards);
+  // Ссылки портала (#644, #1126): внутренние карточки — стеком, адреса своего
+  // портала — роутером (модификатор/средний клик — новой вкладкой), внешние в
+  // десктопе — системным браузером через мост open_external.
+  useLinkInterception(
+    openCards,
+    useCallback((href: string) => void navigate({ href }), [navigate]),
+  );
   // Геометрия вьюера вложений = канон карточек (ADR-0009): правый край у
   // служебной полосы; на модуле мессенджера полоса скрыта — stripW=0.
   const railHidden = useRailHidden();

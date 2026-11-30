@@ -228,6 +228,21 @@ export const openLetterEventSchema = z.object({
 });
 export type OpenLetterEvent = z.infer<typeof openLetterEventSchema>;
 
+/** Событие «оболочка → веб»: открыть адрес портала — путь с запросом
+ *  (`/chat/<id>?message=…`, `/tasks?cards=task:<id>`): deep link
+ *  `nodus://open?url=<адрес портала>` из другой программы (#1126). Оболочка
+ *  пропускает только адрес СВОЕГО портала и передаёт путь без origin; полный
+ *  адрес, чужой origin, `//host` и `/api/` границу не проходят. */
+export const openUrlEventSchema = z.object({
+  url: z
+    .string()
+    .min(1)
+    .max(2048)
+    // Без пробелов и обратных слэшей: `/\\host` браузер читает как `//host`.
+    .regex(/^\/(?!(\/|api\/))[^\s\\]*$/),
+});
+export type OpenUrlEvent = z.infer<typeof openUrlEventSchema>;
+
 /**
  * Событие «оболочка → веб»: видимость окна (скрытие в трей может не менять
  * `document.hidden` в WebView2 — портал обязан знать, что он «в фоне»).
@@ -277,6 +292,9 @@ export const DESKTOP_BRIDGE_EVENTS = {
   /** Действие пользователя в плашке таймера (#1049): payload —
    *  `timerWidgetActionEventSchema` (pause/resume/stop/open-task/update-settings). */
   timerWidgetAction: 'timer-widget-action',
+  /** Открыть адрес портала из другой программы (#1126): payload —
+   *  `openUrlEventSchema` (путь с запросом; `nodus://open?url=…`). */
+  openUrl: 'open-url',
 } as const;
 export type DesktopBridgeEventType =
   (typeof DESKTOP_BRIDGE_EVENTS)[keyof typeof DESKTOP_BRIDGE_EVENTS];

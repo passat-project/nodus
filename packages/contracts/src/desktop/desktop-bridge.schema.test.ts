@@ -4,6 +4,7 @@ import {
   DESKTOP_BRIDGE_EVENTS,
   downloadEntrySchema,
   openLetterEventSchema,
+  openUrlEventSchema,
   popupDiagnosticSchema,
   popupPayloadSchema,
   shellFocusEventSchema,
@@ -113,6 +114,24 @@ describe('shellFocusEventSchema (#770)', () => {
     expect(shellFocusEventSchema.safeParse({ focused: 'да' }).success).toBe(false);
     expect(shellFocusEventSchema.safeParse({}).success).toBe(false);
     expect(DESKTOP_BRIDGE_EVENTS.shellFocus).toBe('shell-focus');
+  });
+});
+
+describe('openUrlEventSchema (#1126)', () => {
+  it('путь с запросом — валиден; полный адрес, чужой origin, //host и /api/ — нет', () => {
+    expect(openUrlEventSchema.safeParse({ url: '/chat' }).success).toBe(true);
+    expect(
+      openUrlEventSchema.safeParse({
+        url: `/chat/${CONVERSATION_ID}?tab=tasks&message=n1`,
+      }).success,
+    ).toBe(true);
+    expect(openUrlEventSchema.safeParse({ url: 'https://evil.example/chat' }).success).toBe(false);
+    expect(openUrlEventSchema.safeParse({ url: '//evil.example/chat' }).success).toBe(false);
+    expect(openUrlEventSchema.safeParse({ url: '/\\evil.example/chat' }).success).toBe(false);
+    expect(openUrlEventSchema.safeParse({ url: '/api/v1/users' }).success).toBe(false);
+    expect(openUrlEventSchema.safeParse({ url: '/chat a' }).success).toBe(false);
+    expect(openUrlEventSchema.safeParse({ url: '' }).success).toBe(false);
+    expect(DESKTOP_BRIDGE_EVENTS.openUrl).toBe('open-url');
   });
 });
 
