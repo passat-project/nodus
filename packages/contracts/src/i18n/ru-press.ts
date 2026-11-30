@@ -7,7 +7,7 @@ export const pressStrings = {
     excluded: 'Снято',
     withdrawn: 'Отозвано',
     submitTitle: 'Ваш результат',
-    send: 'Сдать',
+    send: 'Подтвердить',
     cancel: 'Отмена',
     saved: 'Отметка сохранена',
     withdraw: 'Отозвать отметку',

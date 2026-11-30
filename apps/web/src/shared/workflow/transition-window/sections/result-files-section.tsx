@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import type { EffectiveSection, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
@@ -112,24 +113,33 @@ export function ResultFilesSection({
       {conversationId === null && !disabled ? (
         <p className="text-xs text-muted-foreground">{ui.tasks.window.noConversation}</p>
       ) : (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="self-start"
-          disabled={!editable}
-          onClick={() => setPickerOpen((open) => !open)}
-        >
-          {ui.tasks.window.chooseFromChat}
-        </Button>
+        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="self-start"
+              disabled={!editable}
+            >
+              {ui.tasks.window.chooseFromChat}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            side="bottom"
+            align="start"
+            className="w-[min(32rem,calc(100vw-2rem))] p-2"
+          >
+            {conversationId !== null ? (
+              <ChatFilePicker
+                conversationId={conversationId}
+                selected={draft.files}
+                onToggle={toggleFile}
+              />
+            ) : null}
+          </PopoverContent>
+        </Popover>
       )}
-      {pickerOpen && conversationId !== null ? (
-        <ChatFilePicker
-          conversationId={conversationId}
-          selected={draft.files}
-          onToggle={toggleFile}
-        />
-      ) : null}
       {attachments.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {attachments.map((attachment) => (
