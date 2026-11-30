@@ -15,6 +15,18 @@ export interface WindowFieldValues {
   assigneeId: string | null;
   plannedMinutes: number | null;
   customFields: CustomFieldValues;
+  /** Поля письма (#463): резолюция и люди письма; у задачи — нет. */
+  letter?: LetterWindowFields;
+}
+
+/** Реквизиты резолюции письма в окне (#463). */
+export interface LetterWindowFields {
+  resolution: string;
+  executorId: string | null;
+  addresseeId: string | null;
+  projectId: string | null;
+  observerIds: string[];
+  readerIds: string[];
 }
 
 /** Сдача исполнителя для блока «Что сдаёт исполнитель». */

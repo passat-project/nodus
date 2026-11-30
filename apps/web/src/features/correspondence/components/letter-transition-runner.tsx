@@ -23,14 +23,26 @@ export function letterWindowContextOf(letter: LetterDetail): TransitionWindowCon
     currentStageName: letter.stage.name,
     fields: {
       description: '',
-      deadline: null,
+      // Срок письма — дата; окно держит момент (полдень UTC — та же дата в
+      // поясе компании), сервер пишет дату.
+      deadline: letter.responseDeadline ? `${letter.responseDeadline}T12:00:00.000Z` : null,
       assigneeId: null,
       plannedMinutes: null,
       customFields: letter.customFields,
+      letter: {
+        resolution: letter.resolution ?? '',
+        executorId: letter.executor?.id ?? null,
+        addresseeId: letter.addressee?.id ?? null,
+        projectId: letter.project?.id ?? null,
+        observerIds: letter.observers.map((person) => person.id),
+        readerIds: letter.readers.map((person) => person.id),
+      },
     },
     spentMinutes: 0,
     lastResult: null,
-    access: { canEdit: false, canLogTime: false, canCheck: false },
+    // Поля окна письма (#463) правит нажавший кнопку: права проверяет сервер
+    // (условия кнопки), окно не гасит редакторы.
+    access: { canEdit: true, canLogTime: false, canCheck: false },
     submission: null,
     scope: 'entity',
     customFieldDefinitions: [],

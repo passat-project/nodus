@@ -1,4 +1,5 @@
 import {
+  type pressConfigSchema,
   type StageOutcome,
   type TransitionDisplay,
   type TransitionForm,
@@ -7,6 +8,7 @@ import {
   type WorkflowTransitionRules,
   type WorkflowValidator,
 } from '@nodus/contracts';
+import type { z } from 'zod';
 
 import { TASK_CATALOG_REVISION } from './catalog-revisions.js';
 import { commentWindow, resultWindow } from './catalog-forms.js';
@@ -53,6 +55,11 @@ export interface CatalogStage {
   isInitial?: boolean;
 }
 
+/** Сбор отметок кнопки (#434) — вход схемы `pressConfig`: источник обязателен,
+ *  умолчания (`order`, `excludeAuthor`) дозаполняет разбор при посеве
+ *  (`parsePress`), в данных каталога их писать не обязательно. */
+export type CatalogPress = z.input<typeof pressConfigSchema>;
+
 export interface CatalogTransition {
   code: string;
   name: string;
@@ -69,6 +76,8 @@ export interface CatalogTransition {
   routeWhen?: 'creator_is_assignee' | 'approver_is_actor';
   /** Окно при нажатии (#380, ревизия 4); пусто — окно выключено. */
   form?: TransitionForm;
+  /** Сбор отметок «кнопку жмут несколько» (#434); пусто — обычная кнопка. */
+  press?: CatalogPress;
   /** Пост-действия сверх route_if (#55: `assign_number` у регистрации). */
   steps?: CatalogStep[];
 }

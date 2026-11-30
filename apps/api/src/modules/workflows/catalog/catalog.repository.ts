@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type {
+  PressConfig,
   TaskTemplateBody,
   TransitionForm,
   WorkflowRule,
@@ -34,6 +35,8 @@ export interface CatalogTransitionData {
   sortOrder: number;
   rules: WorkflowTransitionRules;
   form: TransitionForm;
+  /** Сбор отметок (#434) — часть документа маршрута; null — обычная кнопка. */
+  press: PressConfig | null;
 }
 
 /** Действие маршрута (#633): та же строка `workflow_actions`, что пишет
@@ -55,14 +58,26 @@ export interface CatalogTemplateData {
   body: TaskTemplateBody;
 }
 
-/** Правила и форма перехода/действия — JSONB (разобраны parseRules/parseForm —
- *  закрытые реестры contracts). */
-function json<T extends { rules: WorkflowTransitionRules; form: TransitionForm }>(data: T) {
+/** Правила, форма и сбор перехода/действия — JSONB (разобраны
+ *  parseRules/parseForm/parsePress — закрытые реестры contracts); у кнопки без
+ *  сбора колонка `press` пишется `Prisma.DbNull` — как публикация документа
+ *  (`editor/publish.repository.ts`). */
+function json<
+  T extends {
+    rules: WorkflowTransitionRules;
+    form: TransitionForm;
+    press?: PressConfig | null;
+  },
+>(data: T) {
+  const { press, ...rest } = data;
   return {
-    ...data,
-    rules: data.rules as Prisma.InputJsonValue,
+    ...rest,
+    rules: rest.rules as Prisma.InputJsonValue,
     // AST формул слота (#632) несёт optional-поля — на границе БД это JSON.
-    form: data.form as unknown as Prisma.InputJsonValue,
+    form: rest.form as unknown as Prisma.InputJsonValue,
+    ...(press === undefined
+      ? {}
+      : { press: press === null ? Prisma.DbNull : (press as unknown as Prisma.InputJsonValue) }),
   };
 }
 

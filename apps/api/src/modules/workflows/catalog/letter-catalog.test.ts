@@ -6,7 +6,7 @@ import { createCatalogRefs, resolveCatalogRefs } from './catalog-refs.js';
 import { catalogPostFunctions } from './system-catalog.js';
 import { LETTER_CATALOG_PROCESS_TYPES } from './system-catalog-letters.js';
 import { parseForm } from '../workflow/transition-form.js';
-import { parseRules } from '../workflow/transition-rules.js';
+import { parsePress, parseRules } from '../workflow/transition-rules.js';
 
 /**
  * Каталог писем обязан проходить проверку документа категории `letter`
@@ -14,8 +14,8 @@ import { parseRules } from '../workflow/transition-rules.js';
  * движок отверг бы заготовку на публикации — тест ловит это до ревью.
  *
  * Документ собирается из данных каталога ТЕМ ЖЕ разбором, что у засева
- * (`parseRules`/`parseForm` и `workflowRuleSchema`): умолчания шагов и
- * правил (#634/#448) дозаполняются, как в БД. Ссылки по кодам
+ * (`parseRules`/`parseForm`/`parsePress` и `workflowRuleSchema`): умолчания
+ * шагов, правил и сбора отметок (#434) дозаполняются, как в БД. Ссылки по кодам
  * (`@stage:`/`@transition:`/`@template:`/`@type:`) подменяются на
  * детерминированные id — тот же резолвер, что у `CatalogBootstrap`.
  */
@@ -54,6 +54,7 @@ async function documentOf(
         ),
       ),
       form: parseForm(transition.form ?? {}),
+      press: parsePress(transition.press ?? null),
     });
   }
   const actions = [];
@@ -230,5 +231,19 @@ describe('маршрут входящего — резолюция, поруче
     for (const code of ['auto_awaiting', 'auto_back', 'close_answered_in_work']) {
       expect(byCode.get(code)!.intent).toBe('service');
     }
+  });
+
+  it('«Ознакомлен» собирает отметки получателей ознакомления (#434)', async () => {
+    const document = await documentOf(incoming.workflow);
+    const acquainted = document.transitions.find((transition) => transition.code === 'acquainted');
+    // Сбор на границе публикации: умолчания схемы дозаполнены разбором засева.
+    expect(acquainted!.press).toEqual({
+      sources: [{ kind: 'role', roles: ['reader'] }],
+      quorum: { kind: 'all' },
+      order: 'parallel',
+      excludeAuthor: false,
+    });
+    // Остальные кнопки маршрута — обычные: сбора нет.
+    expect(document.transitions.filter((transition) => transition.press)).toHaveLength(1);
   });
 });

@@ -3,7 +3,7 @@ import { customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
 
 import { timeEntryBody } from '../../tasks/time-entry-fields.js';
 import { draftMessageIds, type WindowDraft } from './use-window-draft.js';
-import type { TransitionWindowContext } from './window-context.js';
+import type { LetterWindowFields, TransitionWindowContext } from './window-context.js';
 
 /**
  * Сборщик тела выполнения перехода (#380) — чистая функция: отправляется
@@ -80,6 +80,7 @@ export function buildExecuteBody({
       }
     }
     if (Object.keys(customFields).length > 0) fields.customFields = customFields;
+    Object.assign(fields, letterFieldsInput(allowed, draft.fields.letter, context.fields.letter));
     if (Object.keys(fields).length > 0) form.fields = fields;
   }
 
@@ -117,4 +118,39 @@ export function buildExecuteBody({
   }
 
   return Object.keys(form).length > 0 ? { form } : {};
+}
+
+/** Поля письма окна (#463): уходят изменённые, ключи ввода — как у сервера. */
+function letterFieldsInput(
+  allowed: ReadonlySet<string>,
+  next: LetterWindowFields | undefined,
+  prev: LetterWindowFields | undefined,
+): Partial<NonNullable<ExecuteTransitionBody['form']>['fields']> {
+  if (!next) return {};
+  const out: Record<string, unknown> = {};
+  const changed = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+  const resolution = next.resolution.trim();
+  if (allowed.has('resolution') && changed(resolution, prev?.resolution ?? '')) {
+    out.resolution = resolution || null;
+  }
+  if (allowed.has('executor') && changed(next.executorId, prev?.executorId ?? null)) {
+    out.executorId = next.executorId;
+  }
+  if (
+    allowed.has('addressee') &&
+    next.addresseeId &&
+    changed(next.addresseeId, prev?.addresseeId)
+  ) {
+    out.addresseeId = next.addresseeId;
+  }
+  if (allowed.has('project') && changed(next.projectId, prev?.projectId ?? null)) {
+    out.projectId = next.projectId;
+  }
+  if (allowed.has('observers') && changed(next.observerIds, prev?.observerIds ?? [])) {
+    out.observerIds = next.observerIds;
+  }
+  if (allowed.has('readers') && changed(next.readerIds, prev?.readerIds ?? [])) {
+    out.readerIds = next.readerIds;
+  }
+  return out;
 }

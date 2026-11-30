@@ -55,7 +55,7 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
     });
   });
 
-  it('ревизия 3: резолюция, поручения, ознакомление и итоги входящего', async () => {
+  it('ревизия 4: резолюция, поручения, ознакомление и итоги входящего', async () => {
     const { bootstrap, repo } = setup({
       workflows: {
         'letter.incoming': { customizedAt: null, catalogRevision: 0 },
@@ -109,6 +109,7 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
         display: string;
         intent: string;
         form: { enabled: boolean; sections: { kind: string; fields?: string[] }[] };
+        press: unknown;
         rules: {
           conditions: unknown[];
           validators: { kind: string; fields?: string[] }[];
@@ -164,6 +165,16 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
     expect(dataOf('auto_back').intent).toBe('service');
     expect(dataOf('close_answered_in_work').intent).toBe('service');
     expect(dataOf('close_answered').intent).toBe('action');
+
+    // «Ознакомлен» (#434): сбор отметок получателей ознакомления — все, сразу,
+    // автор не исключается; у остальных кнопок сбора нет.
+    expect(dataOf('acquainted').press).toEqual({
+      sources: [{ kind: 'role', roles: ['reader'] }],
+      quorum: { kind: 'all' },
+      order: 'parallel',
+      excludeAuthor: false,
+    });
+    expect(dataOf('to_execution').press).toBeNull();
 
     // Действия: «+ Поручение» на «Расписывается» и «В работе» — одна задача с
     // формой создания в окне; «Передать другому руководителю» пишет адресата.

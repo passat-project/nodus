@@ -17,7 +17,7 @@ import {
   type CatalogTransition,
   type CatalogWorkflow,
 } from './system-catalog.js';
-import { parseRules } from '../workflow/transition-rules.js';
+import { parseRules, parsePress } from '../workflow/transition-rules.js';
 import { parseForm } from '../workflow/transition-form.js';
 import { catalogUuid } from './catalog-ids.js';
 import { createCatalogRefs, resolveCatalogRefs, type CatalogRefs } from './catalog-refs.js';
@@ -336,6 +336,9 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       sortOrder: index,
       rules: parseRules(rules),
       form: parseForm(t.form ?? {}),
+      // Сбор отметок (#434): умолчания схемы (`order`, `excludeAuthor`)
+      // дозаполняет разбор — в БД ложится опубликованная настройка.
+      press: parsePress(t.press ?? null),
     };
     if (row.exists) await this.repo.updateTransition(tx, row.id, data);
     else await this.repo.createTransition(tx, workflowId, t.code, data, row.id);
