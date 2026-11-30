@@ -129,11 +129,18 @@ export class WorkflowStepMessageService {
     event: DomainEvent<Record<string, unknown>>,
     payload: WorkflowStepMessagePayload,
   ): Promise<void> {
-    const authorId = payload.authorId;
+    let authorId = payload.authorId;
     // Тот же предохранитель, что у блоков перехода (#741): автор вне состава
     // беседы в чужую переписку не пишет (например, шаг правила от лица
     // сотрудника, которого в проекте записи нет).
-    const roster = await participantRoster(this.conversations, conversationId, authorId, tx);
+    let roster = await participantRoster(this.conversations, conversationId, authorId, tx);
+    // Системное правило без владельца (#463, каталог): автора-человека нет —
+    // сообщение пишется от первого участника беседы (у письма — адресат),
+    // в чужую беседу системный шаг не попадает: беседа — записи правила.
+    if (authorId === SYSTEM_AUTHOR_ID && roster.members.length > 0) {
+      authorId = roster.members[0]!.userId;
+      roster = await participantRoster(this.conversations, conversationId, authorId, tx);
+    }
     if (!roster.isMember) {
       this.logger.warn(
         { recordKind: payload.recordKind, recordId: payload.recordId, authorId },
@@ -231,3 +238,6 @@ export class WorkflowStepMessageService {
     };
   }
 }
+
+/** Системный актор правил без владельца (`workflow-rules.worker.ts`). */
+const SYSTEM_AUTHOR_ID = '00000000-0000-0000-0000-000000000000';
