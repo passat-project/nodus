@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { resolveModule } from '../model/group-release.js';
 import { AUTO_OPEN_DELAY_MS, useWhatsNewAutoOpen } from '../model/use-whats-new-auto-open.js';
 import { LATEST_RELEASE } from '../model/releases.js';
 import { useWhatsNewStore } from '../model/whats-new-store.js';
@@ -69,12 +70,17 @@ describe('панель «Что нового»', () => {
     const totalItems = dialog.querySelectorAll('li').length;
     expect(totalItems).toBe(LATEST_RELEASE!.items.length);
 
-    // Модуль, который есть в свежем выпуске (у «Мессенджера» может не быть
-    // изменений — тогда панель честно показывает выпуск, где они были).
-    fireEvent.click(screen.getByRole('button', { name: ui.nav.tasks }));
-    const taskItems = LATEST_RELEASE!.items.filter((i) => i.module === 'tasks').length;
-    expect(taskItems).toBeGreaterThan(0);
-    expect(dialog.querySelectorAll('li').length).toBe(taskItems);
+    // Чип первого модуля СВЕЖЕГО выпуска (у конкретного модуля — «Мессенджера»,
+    // «Задачи» — в очередном выпуске изменений может не быть): фильтр оставляет
+    // только его пункты, включая «Общее» — туда сваливаются неизвестные id.
+    const first = LATEST_RELEASE!.items[0]!;
+    const module = resolveModule(first.module);
+    fireEvent.click(screen.getByRole('button', { name: module.label }));
+    const moduleItems = LATEST_RELEASE!.items.filter(
+      (item) => resolveModule(item.module).id === module.id,
+    ).length;
+    expect(moduleItems).toBeGreaterThan(0);
+    expect(dialog.querySelectorAll('li').length).toBe(moduleItems);
   });
 
   it('фильтр по модулю без изменений в свежем выпуске: первый показанный выпуск развёрнут', () => {
