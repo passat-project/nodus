@@ -24,6 +24,10 @@ export const letterListSelect = {
   projectId: true,
   addresseeId: true,
   responseDeadline: true,
+  // Резолюция (#463): исполнитель и расписавший — видимость письма и состав
+  // чата; текст резолюции — реквизит карточки (в детали ниже).
+  executorId: true,
+  resolverId: true,
   // Конверт почты (#56): строка очереди «Новые» — отправитель и бейдж связи.
   mailFromAddress: true,
   mailFromName: true,
@@ -40,6 +44,8 @@ export const letterDetailSelect = {
   signerId: true,
   registrarId: true,
   createdBy: true,
+  // Текст резолюции (#463) — реквизит карточки, а не комментарий перехода.
+  resolution: true,
   // Полный конверт и флаги приёма (#56) — карточка письма.
   mailMessageId: true,
   mailInReplyTo: true,

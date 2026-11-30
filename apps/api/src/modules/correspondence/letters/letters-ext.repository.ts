@@ -70,11 +70,15 @@ export class LettersExtRepository {
     }
     // «Новые» видит только канцелярия — конфиденциальный гейт не нужен
     // (как в LettersQueryService.list); вне круга зрителя строки не даются.
+    // Круг тот же, что у карточки: регистратор, адресат, исполнитель письма
+    // и расписавший (#463), участники любых ролей.
     if (q.box !== 'new' && !canViewConfidential) {
       and.push(Prisma.sql`(
         l.confidential = false
         OR l.registrar_id = ${userId}::uuid
         OR l.addressee_id = ${userId}::uuid
+        OR l.executor_id = ${userId}::uuid
+        OR l.resolver_id = ${userId}::uuid
         OR EXISTS (
           SELECT 1 FROM letter_participants lp
           WHERE lp.letter_id = l.id AND lp.user_id = ${userId}::uuid

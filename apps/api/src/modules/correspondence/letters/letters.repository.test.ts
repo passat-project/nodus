@@ -49,6 +49,85 @@ describe('LettersRepository.findIdsBySearch (#956)', () => {
   });
 });
 
+describe('LettersRepository.participantsOf (#463)', () => {
+  it('схлопывает пару письмо+сотрудник: несколько ролей — одна запись', async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      { letterId: 'l1', userId: 'u1' },
+      { letterId: 'l1', userId: 'u1' },
+      { letterId: 'l1', userId: 'u2' },
+      { letterId: 'l2', userId: 'u1' },
+    ]);
+    const repo = new LettersRepository({ letterParticipant: { findMany } } as never);
+
+    await expect(repo.participantsOf(['l1', 'l2'])).resolves.toEqual([
+      { letterId: 'l1', userId: 'u1' },
+      { letterId: 'l1', userId: 'u2' },
+      { letterId: 'l2', userId: 'u1' },
+    ]);
+  });
+
+  it('писем нет — запрос не нужен', async () => {
+    const findMany = vi.fn();
+    const repo = new LettersRepository({ letterParticipant: { findMany } } as never);
+
+    await expect(repo.participantsOf([])).resolves.toEqual([]);
+    expect(findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('LettersRepository.replaceParticipants (#463)', () => {
+  const LETTER = '46300000-0000-4000-8000-000000000001';
+
+  function makeTx(existing: readonly string[]) {
+    const findMany = vi.fn(async () => existing.map((userId) => ({ userId })));
+    const deleteMany = vi.fn(async () => ({ count: 0 }));
+    const createMany = vi.fn(async () => ({ count: 0 }));
+    const tx = { letterParticipant: { findMany, deleteMany, createMany } };
+    return { tx, findMany, deleteMany, createMany };
+  }
+
+  it('дифф роли: лишние удаляются, недостающие вставляются, дубли входа схлопнуты', async () => {
+    const { tx, deleteMany, createMany } = makeTx(['u1', 'u2']);
+    const repo = new LettersRepository({} as never);
+
+    await expect(
+      repo.replaceParticipants(tx as never, LETTER, 'task', ['u2', 'u3', 'u3']),
+    ).resolves.toEqual({ added: ['u3'], removed: ['u1'] });
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { letterId: LETTER, role: 'task', userId: { in: ['u1'] } },
+    });
+    expect(createMany).toHaveBeenCalledWith({
+      data: [{ letterId: LETTER, userId: 'u3', role: 'task' }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('состав не изменился — записи не трогаются', async () => {
+    const { tx, deleteMany, createMany } = makeTx(['u1', 'u2']);
+    const repo = new LettersRepository({} as never);
+
+    await expect(
+      repo.replaceParticipants(tx as never, LETTER, 'reader', ['u2', 'u1']),
+    ).resolves.toEqual({ added: [], removed: [] });
+    expect(deleteMany).not.toHaveBeenCalled();
+    expect(createMany).not.toHaveBeenCalled();
+  });
+
+  it('пустой набор снимает всю роль', async () => {
+    const { tx, deleteMany, createMany } = makeTx(['u1', 'u2']);
+    const repo = new LettersRepository({} as never);
+
+    await expect(repo.replaceParticipants(tx as never, LETTER, 'observer', [])).resolves.toEqual({
+      added: [],
+      removed: ['u1', 'u2'],
+    });
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { letterId: LETTER, role: 'observer', userId: { in: ['u1', 'u2'] } },
+    });
+    expect(createMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('LettersRepository.projectIdOf (#634)', () => {
   const PROJECT = '63400000-0000-4000-8000-000000000001';
 

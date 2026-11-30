@@ -14,6 +14,8 @@ const REGISTERED = {
   systemState: 'active',
   addresseeId: 'u2',
   registrarId: 'u1',
+  executorId: null,
+  resolverId: null,
   confidential: false,
 };
 const NEW = {
@@ -21,6 +23,8 @@ const NEW = {
   systemState: 'backlog',
   addresseeId: null,
   registrarId: null,
+  executorId: null,
+  resolverId: null,
   confidential: false,
 };
 const SECRET = {
@@ -28,6 +32,8 @@ const SECRET = {
   systemState: 'active',
   addresseeId: 'u3',
   registrarId: 'u1',
+  executorId: null,
+  resolverId: null,
   confidential: true,
 };
 
@@ -63,6 +69,35 @@ describe('конфиденциальное письмо (#461, Р4, В3)', () =>
     expect(letterAccessOf(CONFIDENTIAL_READER, SECRET, false).canJoin).toBe(true);
     // Участнику присоединяться незачем.
     expect(letterAccessOf({ id: 'u3', permissions: [] }, SECRET, false).canJoin).toBe(false);
+  });
+});
+
+describe('резолюция письма (#463): круг видимости конфиденциального', () => {
+  const RESOLVED = { ...SECRET, executorId: 'u6', resolverId: 'u7' };
+
+  it('исполнитель письма и расписавший видят конфиденциальное', () => {
+    expect(canViewLetter({ id: 'u6', permissions: [] }, RESOLVED)).toBe(true);
+    expect(canViewLetter({ id: 'u7', permissions: [] }, RESOLVED)).toBe(true);
+  });
+
+  it('чужой не видит — прочая канцелярия без участия тоже', () => {
+    expect(canViewLetter(EMPLOYEE, RESOLVED)).toBe(false);
+    expect(
+      canViewLetter({ id: 'u8', permissions: [Permission.CORRESPONDENCE_REGISTER] }, RESOLVED),
+    ).toBe(false);
+  });
+
+  it('участник любой роли — reader (ознакомление) и task (поручение) — видит', () => {
+    // Роль не сужает видимость: строка любой роли даёт участие (видимость —
+    // по составу, а не по роли).
+    const members = new Set(
+      [
+        { userId: 'u9', role: 'reader' },
+        { userId: 'u10', role: 'task' },
+      ].map((row) => row.userId),
+    );
+    expect(canViewLetter({ id: 'u9', permissions: [] }, RESOLVED, members)).toBe(true);
+    expect(canViewLetter({ id: 'u10', permissions: [] }, RESOLVED, members)).toBe(true);
   });
 });
 

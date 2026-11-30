@@ -178,7 +178,8 @@ export class LettersQueryService {
   }
 
   /** Фильтр реестров: конфиденциальные — только участникам и держателям
-   *  права (#461, Р4). У держателя фильтра нет — видит всё. */
+   *  права (#461, Р4; круг резолюции #463 — исполнитель и расписавший).
+   *  У держателя фильтра нет — видит всё. */
   private confidentialityWhere(user: AuthUser) {
     if (canViewConfidential(user)) return {};
     return {
@@ -186,6 +187,8 @@ export class LettersQueryService {
         { confidential: false },
         { registrarId: user.id },
         { addresseeId: user.id },
+        { executorId: user.id },
+        { resolverId: user.id },
         { participants: { some: { userId: user.id } } },
       ],
     };
