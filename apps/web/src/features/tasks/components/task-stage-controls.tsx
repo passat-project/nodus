@@ -207,8 +207,6 @@ export function TaskActionBar({
   const secondaryItems = secondary
     .map((t) => transitionItem(t))
     .filter((item): item is ProcessSlotItem => item !== null);
-  const noButtons =
-    orderedActions.length === 0 && primaryItem === null && secondaryItems.length === 0 && !press;
 
   return (
     <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5">
@@ -272,11 +270,6 @@ export function TaskActionBar({
           participants={pressedNames}
           onOpenStatuses={() => setAnalyticsOpen(true)}
         />
-      ) : null}
-      {noButtons ? (
-        <span className="px-1 text-sm text-muted-foreground">
-          {task.access.canEdit ? ui.tasks.processNoActions : ui.tasks.processObserving}
-        </span>
       ) : null}
       <span className="ml-auto" />
       {showTime ? <TaskTimerButton task={task} /> : null}

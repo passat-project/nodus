@@ -305,11 +305,6 @@ export function LetterActionBar({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-      {transitions && transitions.length === 0 && !closed ? (
-        <span className="truncate px-1 text-sm text-muted-foreground">
-          {ui.letters.card.noActions}
-        </span>
-      ) : null}
       <span className="ml-auto" />
     </div>
   );
