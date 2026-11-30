@@ -8,6 +8,7 @@ const PROJECT = '00000000-0000-4000-8000-000000000202';
 const AUTHOR = '00000000-0000-4000-8000-000000000203';
 const CONVERSATION = '00000000-0000-4000-8000-000000000204';
 const BUTTON = '00000000-0000-4000-8000-000000000205';
+const EVENT_TASK = '00000000-0000-4000-8000-000000000206';
 
 const payload = {
   to: 'record_chat' as const,
@@ -37,15 +38,30 @@ function event(overrides: Record<string, unknown> = {}): DomainEvent<Record<stri
   };
 }
 
-function setup(options: { member?: boolean; projectId?: string | null } = {}) {
+function setup(
+  options: {
+    member?: boolean;
+    projectId?: string | null;
+    snapshot?: {
+      taskId: string;
+      number: number;
+      title: string;
+      stageName: string;
+      outcome: 'success' | 'cancelled' | 'rejected' | null;
+      text: string;
+    } | null;
+  } = {},
+) {
   const writes = {
     allocateSeqs: vi.fn(async () => 9n),
-    insertMessage: vi.fn(async () => ({
-      id: 'msg-1',
-      conversationId: CONVERSATION,
-      seq: 9n,
-      text: payload.text,
-    })),
+    insertMessage: vi.fn<(data: { payload: Record<string, unknown> }) => Promise<unknown>>(
+      async () => ({
+        id: 'msg-1',
+        conversationId: CONVERSATION,
+        seq: 9n,
+        text: payload.text,
+      }),
+    ),
     touchLastMessageAt: vi.fn(async () => void 0),
   };
   const eventBus = { emit: vi.fn(async () => void 0) };
@@ -62,6 +78,7 @@ function setup(options: { member?: boolean; projectId?: string | null } = {}) {
   const letters = {
     projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
   };
+  const origins = { resultSnapshot: vi.fn(async () => options.snapshot ?? null) };
   const service = new WorkflowStepMessageService(
     { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
     taskChat as never,
@@ -75,6 +92,7 @@ function setup(options: { member?: boolean; projectId?: string | null } = {}) {
     eventBus as never,
     { isEnabled: vi.fn(async () => true) } as never,
     tasks as never,
+    origins as never,
     letters as never,
     logger as never,
   );
@@ -88,6 +106,7 @@ function setup(options: { member?: boolean; projectId?: string | null } = {}) {
     projectChat,
     tasks,
     letters,
+    origins,
   };
 }
 
@@ -119,6 +138,54 @@ describe('шаг «Написать в чат» (#634)', () => {
       expect.objectContaining({ conversationId: CONVERSATION, authorId: AUTHOR }),
       expect.anything(),
     );
+  });
+
+  it('итог «записи события» (#463) — цитата задачи в блоке, потолки контракта', async () => {
+    const { service, writes, origins } = setup({
+      snapshot: {
+        taskId: EVENT_TASK,
+        number: 12,
+        title: 'Д'.repeat(201),
+        stageName: 'С'.repeat(41),
+        outcome: 'success',
+        text: 'Комплект собран — проверьте состав',
+      },
+    });
+
+    await service.post(event({ eventRecord: { kind: 'task', id: EVENT_TASK } }));
+
+    // Снимок берётся клиентом транзакции записи (gotcha realtime: без второго
+    // соединения пула), а не мимо неё.
+    expect(origins.resultSnapshot).toHaveBeenCalledWith(EVENT_TASK, expect.anything());
+    const [data] = writes.insertMessage.mock.calls[0]!;
+    expect(data.payload.eventResult).toEqual({
+      taskId: EVENT_TASK,
+      number: 12,
+      title: 'Д'.repeat(200),
+      stageName: 'С'.repeat(40),
+      outcome: 'success',
+      text: 'Комплект собран — проверьте состав',
+    });
+  });
+
+  it('без записи события блок едет как раньше — без eventResult', async () => {
+    const { service, writes, origins } = setup();
+
+    await service.post(event());
+
+    expect(origins.resultSnapshot).not.toHaveBeenCalled();
+    const [data] = writes.insertMessage.mock.calls[0]!;
+    expect(data.payload).not.toHaveProperty('eventResult');
+  });
+
+  it('задачи-поручения уже нет (удалена) — блок без eventResult', async () => {
+    const { service, writes, origins } = setup({ snapshot: null });
+
+    await service.post(event({ eventRecord: { kind: 'task', id: EVENT_TASK } }));
+
+    expect(origins.resultSnapshot).toHaveBeenCalledWith(EVENT_TASK, expect.anything());
+    const [data] = writes.insertMessage.mock.calls[0]!;
+    expect(data.payload).not.toHaveProperty('eventResult');
   });
 
   it('повтор доставки события не дублирует сообщение (client_message_id)', async () => {

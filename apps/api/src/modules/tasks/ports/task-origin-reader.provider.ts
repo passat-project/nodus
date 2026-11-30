@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { recordOriginSchema } from '@nodus/contracts';
 
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
   PROCESS_CATALOG_READER,
@@ -8,6 +9,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
+import { ResultsRepository } from '../activity/results.repository.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import {
@@ -18,11 +20,15 @@ import type {
   CreatedTaskRow,
   TaskOriginReader,
   TaskOriginSource,
+  TaskResultSnapshot,
 } from './task-origin-reader.port.js';
 import type { TaskRefViewer } from './task-ref-reader.port.js';
 
 /** Потолок строк блока «Поручения» записи-источника (#463). */
 const CREATED_FROM_LIMIT = 200;
+
+/** Потолок текста итога в блоке сообщения шага (#463, контракт блока). */
+const RESULT_TEXT_LIMIT = 5000;
 
 /**
  * Реализация read-порта «задачи, созданные из записи» (#463): происхождение
@@ -37,6 +43,8 @@ export class TaskOriginReaderProvider implements TaskOriginReader {
     private readonly origins: RecordOriginsRepository,
     private readonly tasks: TasksRepository,
     private readonly reads: TasksQueryRepository,
+    private readonly prisma: PrismaService,
+    private readonly results: ResultsRepository,
     private readonly viewers: ViewerResolver,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
   ) {}
@@ -82,6 +90,31 @@ export class TaskOriginReaderProvider implements TaskOriginReader {
     // строка (аномалия данных) источником не считается.
     const kind = recordOriginSchema.shape.sourceKind.safeParse(row.sourceKind);
     return kind.success ? { kind: kind.data, id: row.sourceId } : null;
+  }
+
+  async resultSnapshot(taskId: string, tx?: TransactionClient): Promise<TaskResultSnapshot | null> {
+    // Удалённая (или уже несуществующая) задача — null: блок итога писать не
+    // по чему. Видимость не проверяется — её задаёт чат записи-источника.
+    const task = await (tx ?? this.prisma).task.findFirst({
+      where: { id: taskId, deletedAt: null },
+      select: { id: true, number: true, title: true, stageId: true },
+    });
+    if (!task) return null;
+    const [stages, result] = await Promise.all([
+      this.catalog.stagesByIds([task.stageId]),
+      this.results.findCurrent(taskId, tx),
+    ]);
+    // Стадия и итог — тем же каталогом, что строка блока «Поручения».
+    const stage = stages[0];
+    return {
+      taskId: task.id,
+      number: task.number,
+      title: task.title,
+      stageName: stage?.name ?? '—',
+      outcome: (stage?.outcome ?? null) as TaskResultSnapshot['outcome'],
+      // Текущий итог — последняя ревизия `task_results` (append-only).
+      text: (result?.text ?? '').slice(0, RESULT_TEXT_LIMIT),
+    };
   }
 
   /** Строка задачи → строка порта: стадия каталогом, время — с поддеревом. */

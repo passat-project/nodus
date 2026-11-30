@@ -5,6 +5,7 @@ import {
   CHAT_EVENTS,
   workflowStepMessagePayloadSchema,
   type DomainEvent,
+  type StepMessageBlock,
   type WorkflowStepMessagePayload,
 } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
@@ -19,6 +20,10 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
+  TASK_ORIGIN_READER,
+  type TaskOriginReader,
+} from '../../tasks/ports/task-origin-reader.port.js';
 import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
@@ -38,7 +43,9 @@ import { TaskChatService } from './task-chat.service.js';
  * `kind='step_message'` в чат записи (`record_chat`: беседа задачи или письма)
  * или в канал проекта записи (`project_channel`). Автор — нажавший (у
  * правила — владелец правила), текст сообщения — текст шага, payload — данные
- * блока (кнопка/правило и запись-источник). Идемпотентность —
+ * блока (кнопка/правило и запись-источник). Итог «записи события» (#463,
+ * `attach: 'event_result'`) — цитата задачи-поручения в `eventResult` блока,
+ * снимком на момент события (порт `TASK_ORIGIN_READER`). Идемпотентность —
  * `client_message_id` из id события: повторная доставка outbox не дублирует
  * строку.
  *
@@ -62,6 +69,7 @@ export class WorkflowStepMessageService {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     @Inject(TASK_PROJECT_READER) private readonly tasks: TaskProjectReader,
+    @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
     @Inject(LETTER_CHAT_READER) private readonly letters: LetterChatReader,
     private readonly logger: PinoLogger,
   ) {
@@ -134,6 +142,7 @@ export class WorkflowStepMessageService {
       return;
     }
     const members = roster.members;
+    const eventResult = await this.eventResultOf(payload, tx);
     const seq = await this.writes.allocateSeqs(conversationId, 1, tx);
     const inserted = await this.writes.insertMessage(
       {
@@ -153,6 +162,7 @@ export class WorkflowStepMessageService {
           ).slice(0, 60),
           sourceKind: payload.via.sourceKind,
           sourceId: payload.via.sourceId,
+          ...(eventResult ? { eventResult } : {}),
         },
         replyToId: null,
         replySnapshot: null,
@@ -198,5 +208,26 @@ export class WorkflowStepMessageService {
       { recordKind: payload.recordKind, recordId: payload.recordId, conversationId },
       'chat: сообщение шага записано',
     );
+  }
+
+  /** Итог «записи события» (#463): шаг с `attach: 'event_result'` несёт
+   *  задачу, созданную из записи, — блок получает снимок её итога. Задачи
+   *  уже нет (удалена) или события нет — блок без цитаты. Потолки — контракта
+   *  блока: название 200, стадия 40. */
+  private async eventResultOf(
+    payload: WorkflowStepMessagePayload,
+    tx: TransactionClient,
+  ): Promise<StepMessageBlock['eventResult']> {
+    if (payload.eventRecord?.kind !== 'task') return undefined;
+    const snapshot = await this.origins.resultSnapshot(payload.eventRecord.id, tx);
+    if (!snapshot) return undefined;
+    return {
+      taskId: snapshot.taskId,
+      number: snapshot.number,
+      title: snapshot.title.slice(0, 200),
+      stageName: snapshot.stageName.slice(0, 40),
+      outcome: snapshot.outcome,
+      text: snapshot.text,
+    };
   }
 }

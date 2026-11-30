@@ -12,6 +12,7 @@ import { TaskDeciderRecipients } from './access/task-decider-recipients.service.
 import { TaskDecidersRepository } from './access/task-deciders.repository.js';
 import { ViewerResolver } from './access/task-visibility.js';
 import { RelationsRepository } from './activity/relations.repository.js';
+import { ResultsRepository } from './activity/results.repository.js';
 import { ChecklistRepository } from './checklist/checklist.repository.js';
 import { Placements } from './personal/placements.js';
 import { PersonalBoardsRepository } from './personal/personal-boards.repository.js';
@@ -133,6 +134,9 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     PressRoundsService,
     RelationsRepository,
     RecordOriginsRepository,
+    // Текущий итог задачи (#463): снимок итога поручения для блока сообщения
+    // шага читается портом через репозиторий модуля (I5).
+    ResultsRepository,
     TaskCreatePolicy,
     TaskCreationScope,
     TaskStepCreator,

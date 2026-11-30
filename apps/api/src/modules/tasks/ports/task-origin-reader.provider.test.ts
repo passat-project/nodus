@@ -40,6 +40,9 @@ const STAGE: CatalogStage = {
   archivedAt: null,
 };
 
+/** Строка задачи, которую отдаёт чтение снимка (порт `resultSnapshot`). */
+const SNAPSHOT_TASK = { id: T1, number: 7, title: 'Внести изменения в ОВ1.1', stageId: 's-1' };
+
 function row(overrides: Partial<OriginTaskRow> = {}): OriginTaskRow {
   return {
     id: T1,
@@ -63,6 +66,8 @@ function make(opts: {
   stages?: CatalogStage[];
   spent?: [string, number][];
   origin?: { sourceKind: string; sourceId: string } | null;
+  task?: { id: string; number: number; title: string; stageId: string } | null;
+  result?: { text: string } | null;
 }) {
   const origins = {
     createdTasks: vi.fn(async () => opts.rows ?? []),
@@ -76,16 +81,22 @@ function make(opts: {
       async (ids) => opts.visible ?? ids,
     ),
   };
+  const prisma = {
+    task: { findFirst: vi.fn(async () => (opts.task === undefined ? SNAPSHOT_TASK : opts.task)) },
+  };
+  const results = { findCurrent: vi.fn(async () => opts.result ?? null) };
   const viewers = { resolve: vi.fn(async () => RESOLVED) };
   const catalog = { stagesByIds: vi.fn(async () => opts.stages ?? [STAGE]) };
   const provider = new TaskOriginReaderProvider(
     origins as never,
     tasks as never,
     reads as never,
+    prisma as never,
+    results as never,
     viewers as never,
     catalog as never,
   );
-  return { provider, origins, tasks, reads, viewers, catalog };
+  return { provider, origins, tasks, reads, prisma, results, viewers, catalog };
 }
 
 describe('TaskOriginReaderProvider.createdFrom (#463)', () => {
@@ -196,6 +207,64 @@ describe('TaskOriginReaderProvider.originOf (#463)', () => {
     const f = make({ origin: { sourceKind: 'chat', sourceId: SOURCE.id } });
 
     await expect(f.provider.originOf(T1)).resolves.toBeNull();
+  });
+});
+
+describe('TaskOriginReaderProvider.resultSnapshot (#463)', () => {
+  it('снимок: номер, название, стадия, итог стадии и текст последней ревизии', async () => {
+    const f = make({ result: { text: 'Комплект собран — проверьте состав' } });
+
+    await expect(f.provider.resultSnapshot(T1)).resolves.toEqual({
+      taskId: T1,
+      number: 7,
+      title: 'Внести изменения в ОВ1.1',
+      stageName: 'В работе',
+      outcome: null,
+      text: 'Комплект собран — проверьте состав',
+    });
+    // Видимость порт не проверяет (её задаёт чат записи-источника): задача
+    // читается по id без смотрящего, мягко удалённая — null.
+    expect(f.prisma.task.findFirst).toHaveBeenCalledWith({
+      where: { id: T1, deletedAt: null },
+      select: { id: true, number: true, title: true, stageId: true },
+    });
+  });
+
+  it('итоговая стадия отдаёт свой outcome', async () => {
+    const f = make({ stages: [{ ...STAGE, systemState: 'closed', outcome: 'success' }] });
+
+    await expect(f.provider.resultSnapshot(T1)).resolves.toMatchObject({ outcome: 'success' });
+  });
+
+  it('удалённая/несуществующая задача — null, без чтения каталога и итогов', async () => {
+    const f = make({ task: null });
+
+    await expect(f.provider.resultSnapshot(T1)).resolves.toBeNull();
+    expect(f.catalog.stagesByIds).not.toHaveBeenCalled();
+    expect(f.results.findCurrent).not.toHaveBeenCalled();
+  });
+
+  it('итога нет и стадии нет в каталоге — пустой текст и «—»', async () => {
+    const snapshot = await make({ stages: [], result: null }).provider.resultSnapshot(T1);
+
+    expect(snapshot).toMatchObject({ stageName: '—', outcome: null, text: '' });
+  });
+
+  it('текст итога обрезается до 5000 символов (потолок контракта блока)', async () => {
+    const snapshot = await make({ result: { text: 'я'.repeat(5001) } }).provider.resultSnapshot(T1);
+
+    expect(snapshot?.text).toHaveLength(5000);
+  });
+
+  it('в транзакции читает клиентом tx, а не пулом', async () => {
+    const f = make({ result: { text: 'Готово' } });
+    const tx = { task: { findFirst: vi.fn(async () => SNAPSHOT_TASK) } };
+
+    await f.provider.resultSnapshot(T1, tx as never);
+
+    expect(tx.task.findFirst).toHaveBeenCalledTimes(1);
+    expect(f.prisma.task.findFirst).not.toHaveBeenCalled();
+    expect(f.results.findCurrent).toHaveBeenCalledWith(T1, tx);
   });
 });
 
