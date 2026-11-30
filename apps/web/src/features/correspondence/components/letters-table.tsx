@@ -51,7 +51,7 @@ import {
 } from '../../../shared/views/list-ext/saved-views-api.js';
 import { useViewStore } from '../../../shared/views/view-store.js';
 import { useGroupKeyLabeler } from '../../../shared/views/list-ext/use-list-lookups.js';
-import { usePrefetchLetter } from '../api/letters-queries.js';
+import { useLetterTypes, usePrefetchLetter } from '../api/letters-queries.js';
 import { LettersEmpty, LettersLoadError } from './letters-empty.js';
 import { LettersHeader } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
@@ -125,7 +125,16 @@ export function LettersTable({ box }: { box: LetterBox }) {
   const { data: definitions } = useCustomFieldDefinitions('letter');
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
   // Реестр колонок — хук: атрибуты писем (#632) приходят с сервера.
-  const fields = useLetterTableFields({ box });
+  // Значок типа письма в строке (#463): типы уже кэшируются карточкой.
+  const { data: letterTypes } = useLetterTypes();
+  const typeGlyphs = useMemo(
+    () =>
+      new Map(
+        (letterTypes ?? []).map((type) => [type.id, { icon: type.icon, name: type.name }] as const),
+      ),
+    [letterTypes],
+  );
+  const fields = useLetterTableFields({ box, typeGlyphs });
   // Атрибутные фильтры — предикаты на сервер (#435); запрос уже применил их —
   // локально только не переведённые поля.
   const split = useMemo(

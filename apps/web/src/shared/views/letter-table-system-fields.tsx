@@ -1,5 +1,10 @@
 import { Lock, Paperclip } from 'lucide-react';
-import type { CustomFieldDefinition, LetterBox, LetterListItem } from '@nodus/contracts';
+import type {
+  CustomFieldDefinition,
+  LetterBox,
+  LetterListItem,
+  ProcessTypeIcon,
+} from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { cn } from '@nodus/ui/lib/utils';
@@ -10,19 +15,29 @@ import { formatDateTimeShort } from '../lib/format.js';
 import { monoCell, PersonCell } from '../ui/person-cell.js';
 import { ProjectIdentityIcon } from '../ui/project-identity-icon.js';
 import { StageChip } from '../ui/stage-chip.js';
+import { ProcessTypeGlyph } from '../workflow/process-type-icon.js';
 import { attributeColumnFields } from './attribute-fields.js';
 import type { DataTableField } from './data-table.js';
 
 import { dash, ResponseDeadline, theirReference } from './letter-table-cells.js';
 
+/** Значок типа письма для строки журнала (#463): тип выбирает канцелярия,
+ *  и по значку видно, какой это маршрут (обычное / информационное). */
+export interface LetterTypeGlyph {
+  icon: string;
+  name: string;
+}
+
 export function makeLetterTableFields({
   counterpartyVisible = true,
   box,
   definitions,
+  typeGlyphs,
 }: {
   counterpartyVisible?: boolean;
   box?: LetterBox;
   definitions?: readonly CustomFieldDefinition[];
+  typeGlyphs?: ReadonlyMap<string, LetterTypeGlyph>;
 } = {}): DataTableField<LetterListItem>[] {
   const fresh = box === 'new';
   const fields: DataTableField<LetterListItem>[] = [
@@ -114,8 +129,17 @@ export function makeLetterTableFields({
         // почтовому паттерну: необработанная строка читается весом, открытая
         // стихает до обычного medium.
         const unread = fresh && !letter.viewed;
+        const glyph = typeGlyphs?.get(letter.typeId) ?? null;
         return (
           <span className="min-w-0 truncate text-sm" title={letter.subject ?? undefined}>
+            {/* Тип письма — значком перед темой, как тип задачи в её списке. */}
+            {glyph ? (
+              <ProcessTypeGlyph
+                icon={glyph.icon as ProcessTypeIcon}
+                className="mr-1.5 inline size-3.5 shrink-0 align-middle text-muted-foreground"
+                label={glyph.name}
+              />
+            ) : null}
             {/* «Конфиденциально» (#461): бейдж-замок только видящим письмо —
                 остальным строки нет вовсе (списки фильтрует сервер). */}
             {letter.confidential ? (
