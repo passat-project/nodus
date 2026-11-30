@@ -26,6 +26,10 @@ import { StickerCreateDialog } from './sticker-create-dialog.js';
  * панель вспыхивала бы при каждом проводе мыши) и КЛИКОМ; открытая
  * наведением закрывается, когда курсор покинул и кнопку, и панель;
  * открытая кликом живёт по-старому (вне клика/ Esc / выбор стикера).
+ * #1111: клик по кнопке панель, открытую наведением, не закрывает, а пинит
+ * (канон #288) — иначе нажатие сразу после наведения читалось как
+ * мгновенное закрытие; нажатие кнопки мыши отменяет ещё не сработавшее
+ * открытие по наведению; grace ухода — 500мс по канону #821 (NN/g).
  *
  * ТЯЖЁЛЫЕ ДИАЛОГИ (создание/переименование/удаление пака) рендерятся ЗДЕСЬ,
  * ВНЕ поповера: клик мимо закрывает поповер и уносит потомков вместе с
@@ -35,6 +39,15 @@ import { StickerCreateDialog } from './sticker-create-dialog.js';
  */
 
 type MediaTab = 'emoji' | 'stickers';
+
+/** Задержка открытия по наведению: намеренность (кнопка в ряду с молнией и
+ *  «Отправить» — без неё панель вспыхивала бы при каждом проводе мыши). */
+const OPEN_HOVER_DELAY_MS = 250;
+/** Задержка закрытия при уходе курсора с кнопки/панели (hover-intent, канон
+ *  #821: NN/g — намерение свернуть контент, показанный по наведению, только
+ *  когда курсор отсутствует дольше 0.5 с). Прежние 150 мс «съедали» панель
+ *  при промахе на переезде к панели и при возврате на кнопку (#1111). */
+const CLOSE_GRACE_MS = 500;
 
 export function MediaPickerButton({
   onPickEmoji,
@@ -80,6 +93,9 @@ export function MediaPickerButton({
   // Все переключения open — через обёртку с наружным зеркалом.
   const queryClient = useQueryClient();
   const setOpenBoth = (open: boolean) => {
+    // Закрытие гасит и отложенные hover-таймеры: наведение, случившееся до
+    // Esc/клика мимо, не должно воскресить панель.
+    if (!open) clearHoverTimers();
     // #1094: паки — заранее, к переходу на вкладку стикеров они уже в кэше.
     if (open) prefetchStickerPacks(queryClient);
     setOpen(open);
@@ -88,7 +104,7 @@ export function MediaPickerButton({
 
   const scheduleCloseOnLeave = () => {
     clearHoverTimers();
-    leaveTimer.current = window.setTimeout(() => setOpenBoth(false), 150);
+    leaveTimer.current = window.setTimeout(() => setOpenBoth(false), CLOSE_GRACE_MS);
   };
 
   return (
@@ -98,13 +114,23 @@ export function MediaPickerButton({
             ломая раскладку триггера (канон #71: фокус не крадётся). */}
         <span
           className="contents"
-          onMouseEnter={() => {
-            if (open) return;
+          // Нажатие отменяет ещё не сработавшее открытие по наведению: иначе
+          // таймер успевает сработать между нажатием и отпусканием — панель
+          // открывается и тут же закрывается кликом (#1111).
+          onPointerDown={clearHoverTimers}
+          onMouseEnter={(event) => {
+            // Возврат курсора отменяет запланированное закрытие — в том числе
+            // когда панель ещё открыта (иначе она гаснет, хотя курсор уже на
+            // кнопке, #1111).
             clearHoverTimers();
+            // Выделение текста: указатель заехал на кнопку с зажатой кнопкой
+            // мыши — это не наведение, панель не открываем (#620, как у
+            // скрепки).
+            if (event.buttons !== 0 || open) return;
             hoverTimer.current = window.setTimeout(() => {
               openViaRef.current = 'hover';
               setOpenBoth(true);
-            }, 250);
+            }, OPEN_HOVER_DELAY_MS);
           }}
           onMouseLeave={() => {
             clearHoverTimers();
@@ -113,8 +139,13 @@ export function MediaPickerButton({
         >
           <PopoverTrigger
             asChild
-            onClick={() => {
+            onClick={(event) => {
               clearHoverTimers();
+              // Панель, открытая наведением, от клика не закрывается — клик её
+              // «пинит» (канон #288): иначе нажатие после наведения читается
+              // как мгновенное закрытие (#1111). Radix пропускает свой toggle,
+              // когда событие помечено defaultPrevented.
+              if (open && openViaRef.current === 'hover') event.preventDefault();
               openViaRef.current = 'click';
             }}
           >
@@ -141,6 +172,11 @@ export function MediaPickerButton({
           }}
           // «Вечный курсор» (канон #71): попап не крадёт фокус композера.
           onOpenAutoFocus={(event) => event.preventDefault()}
+          // Фокус возвращается в поле после вставки глифа (#130: «эмодзи
+          // ставят серией»), а non-modal Radix по focusOutside закрывает
+          // панель — уход фокуса из панели панель не гасит: закрывают Esc,
+          // клик мимо и выбор стикера (closeOnStickerPick), #1112.
+          onFocusOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
             // Каретка возвращается в ПОЛЕ, не на кнопку Smile (#288): клик по
             // стикеру уводил фокус в панель, закрытие — на триггер.

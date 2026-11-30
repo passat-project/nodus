@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -58,6 +58,10 @@ function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
+      {/* Кнопка вне пикера: проверки ухода фокуса и клика мимо (#1112). */}
+      <button type="button" aria-label="Вне панели">
+        outside
+      </button>
       <MediaPickerButton onPickEmoji={PICKED} onPickSticker={vi.fn()}>
         <button type="button" aria-label="Эмодзи">
           smile
@@ -167,4 +171,147 @@ describe('MediaPickerButton: вкладка эмодзи (#130/#143)', () => {
     // Тот же DOM-узел: вкладка не создавалась заново — стикеры не грузятся повторно.
     expect(panel.isConnected).toBe(true);
   }, 30000);
+});
+
+/**
+ * Наведение vs нажатие (#1111) и пути закрытия панели (#1112): панель
+ * открывается и наведением (250 мс), и кликом. Клик по кнопке, когда панель
+ * уже открыта наведением, НЕ закрывает её (пинит, канон #288) — иначе
+ * нажатие сразу после наведения выглядело как мгновенное закрытие. Нажатие
+ * кнопки мыши отменяет ещё не сработавшее открытие; возврат курсора отменяет
+ * закрытие; grace ухода — 500 мс (#821). Фокус в поле после вставки глифа
+ * панель не гасит (#1112), Esc и клик мимо — гасят.
+ * React синтезирует enter/leave из mouseover/mouseout — шлём их, не mouseEnter.
+ */
+describe('MediaPickerButton: наведение, нажатие и фокус (#1111/#1112)', () => {
+  const HOVER_OPEN_MS = 250;
+  const CLOSE_GRACE_MS = 500;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const trigger = () => document.body.querySelector('button[aria-label="Эмодзи"]') as HTMLElement;
+  const panel = () => document.body.querySelector('[role="tablist"]');
+  const enter = (init: MouseEventInit = {}) =>
+    fireEvent.mouseOver(trigger(), { relatedTarget: document.body, ...init });
+  const leave = () => fireEvent.mouseOut(trigger(), { relatedTarget: document.body });
+  const tick = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+
+  it('наведение открывает панель через 250 мс', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS - 1);
+    expect(panel()).toBeNull();
+    tick(1);
+    expect(panel()).not.toBeNull();
+  });
+
+  it('клик по кнопке не закрывает панель, открытую наведением (репро #1111)', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS);
+    expect(panel()).not.toBeNull();
+    // Клик «пинит»: панель остаётся, а не вспыхивает и исчезает.
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+    // Повторный клик по закреплённой панели — обычное закрытие.
+    fireEvent.click(trigger());
+    expect(panel()).toBeNull();
+  });
+
+  it('нажатие до срабатывания наведения отменяет hover-открытие', () => {
+    setup();
+    enter();
+    tick(100);
+    fireEvent.pointerDown(trigger());
+    tick(HOVER_OPEN_MS); // без отмены таймер открыл бы панель на 250-й мс
+    expect(panel()).toBeNull();
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+  });
+
+  it('возврат курсора на кнопку отменяет запланированное закрытие', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS);
+    leave();
+    tick(CLOSE_GRACE_MS - 100);
+    enter();
+    tick(CLOSE_GRACE_MS * 2);
+    expect(panel()).not.toBeNull();
+  });
+
+  it('уход курсора закрывает панель через полсекунды', () => {
+    setup();
+    enter();
+    tick(HOVER_OPEN_MS);
+    leave();
+    tick(CLOSE_GRACE_MS - 1);
+    expect(panel()).not.toBeNull();
+    tick(1);
+    expect(panel()).toBeNull();
+  });
+
+  it('панель, открытая кликом, от ухода курсора не закрывается', () => {
+    setup();
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+    leave();
+    tick(CLOSE_GRACE_MS * 2);
+    expect(panel()).not.toBeNull();
+  });
+
+  it('перетаскивание выделения через кнопку панель не открывает (#620)', () => {
+    setup();
+    enter({ buttons: 1 });
+    tick(HOVER_OPEN_MS);
+    expect(panel()).toBeNull();
+  });
+
+  it('уход фокуса из панели её не закрывает (#130: эмодзи ставят серией)', () => {
+    setup();
+    fireEvent.click(trigger());
+    // Фокус внутри панели (поиск эмодзи) — как после клика по глифу.
+    const search = document.body.querySelector('[role="tablist"] ~ div input') as HTMLElement;
+    expect(search).not.toBeNull();
+    act(() => {
+      search.focus();
+    });
+    // Вставка глифа возвращает фокус в поле композера: non-modal Radix
+    // закрывал панель по focusOutside — серия эмодзи рвалась (#1112).
+    const outside = document.body.querySelector('button[aria-label="Вне панели"]') as HTMLElement;
+    act(() => {
+      outside.focus();
+    });
+    expect(panel()).not.toBeNull();
+  });
+
+  it('Esc закрывает панель (#1112: прочие пути закрытия не задеты)', () => {
+    setup();
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(panel()).toBeNull();
+  });
+
+  it('клик мимо панели закрывает её (#1112: прочие пути закрытия не задеты)', () => {
+    setup();
+    fireEvent.click(trigger());
+    expect(panel()).not.toBeNull();
+    tick(1); // Radix вешает слушатель pointerdown после тика эффекта
+    const outside = document.body.querySelector('button[aria-label="Вне панели"]') as HTMLElement;
+    // deferPointerDownOutside у Radix: левый клик закрывает на click, не на pointerdown.
+    fireEvent.pointerDown(outside);
+    fireEvent.pointerUp(outside);
+    fireEvent.click(outside);
+    tick(1);
+    expect(panel()).toBeNull();
+  });
 });
