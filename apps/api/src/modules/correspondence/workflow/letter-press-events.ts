@@ -187,12 +187,13 @@ export class LetterPressEvents implements PressHostEvents {
   }
 
   /** Круг письма (#461): регистратор, адресат, исполнитель письма,
-   *  расписавший, автор и все строки участников — адресаты событий. */
+   *  расписавший и все строки участников — адресаты событий. Создатель
+   *  записи в круг конфиденциального письма не входит (security #463) —
+   *  адресатом не делается. */
   private async audienceOf(letter: LetterDetailRow, tx: TransactionClient): Promise<string[]> {
     const participants = await this.letters.participants(letter.id, tx);
     return [
       ...new Set([
-        letter.createdBy,
         ...(letter.registrarId ? [letter.registrarId] : []),
         ...(letter.addresseeId ? [letter.addresseeId] : []),
         ...(letter.executorId ? [letter.executorId] : []),
