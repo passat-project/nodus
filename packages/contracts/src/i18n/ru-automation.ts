@@ -171,6 +171,13 @@ export const automationStrings = {
     deadline: 'Срок',
     assignee: 'Исполнитель',
     plannedMinutes: 'Плановое время',
+    // Поля письма (#463).
+    resolution: 'Текст резолюции',
+    executor: 'Исполнитель письма',
+    project: 'Проект',
+    observers: 'Наблюдатели',
+    readers: 'Получатели ознакомления',
+    addressee: 'Адресат',
   },
   /** Раздел «Окно перехода» инспектора кнопки (#380). */
   window: {
