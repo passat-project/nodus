@@ -120,7 +120,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       stageId: letter.stageId,
       roles,
       bypassConditions: false,
-      canOverrideGates: false,
+      // Расписавший проходит гейт с причиной (#463: «Закрыто: ответ
+      // направлен» без зарегистрированного ответа) — он принял решение.
+      canOverrideGates: roles.has('resolver'),
       actsWithoutConditions: false,
       projectRoles,
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
