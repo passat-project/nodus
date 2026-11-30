@@ -231,6 +231,10 @@ struct WidgetState {
     /// Сигнатура последнего push геометрии в мини-UI: ребро + направление
     /// стрелки + касания рамок — скругления не отстают от drag (30.11).
     dock_sig: (Edge, bool, (bool, bool, bool, bool)),
+    /// Момент последнего программного ресайза/рельсового кадра: Moved-шлейф
+    /// от собственных перестановок не должен запускать повторный snap —
+    /// иначе пилюля «пружинит» у правого ребра при раскрытии.
+    last_geom_change: Option<std::time::Instant>,
 }
 
 const fn fresh_state() -> WidgetState {
@@ -250,6 +254,7 @@ const fn fresh_state() -> WidgetState {
         },
         placed: None,
         dock_sig: (Edge::Top, false, (true, false, false, false)),
+        last_geom_change: None,
     }
 }
 
@@ -741,6 +746,7 @@ pub fn timer_widget_set_size(
         }
         st.width = new_w;
         st.height = height.clamp(MIN_H, MAX_H);
+        st.last_geom_change = Some(std::time::Instant::now());
     }
     reposition(&app);
     Ok(())
@@ -789,6 +795,11 @@ fn snap_sender() -> &'static mpsc::Sender<AppHandle> {
 /// Moved окна плашки: debounce — после затихания шлейфа примагнитить к
 /// ближайшему ребру/углу.
 pub(crate) fn on_moved(app: &AppHandle) {
+    // Программные перестановки (анимация ширины, рельса) сами шлют Moved —
+    // им snap не нужен: док уже известен точно (вердикт 30.11, «пружина»).
+    if state().last_geom_change.is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+        return;
+    }
     let _ = snap_sender().send(app.clone());
 }
 
@@ -877,6 +888,7 @@ pub fn timer_widget_drag_to(
         st.placed = None;
         let changed = sig != prev;
         st.dock_sig = sig;
+        st.last_geom_change = Some(std::time::Instant::now());
         changed
     };
     reposition(&app);

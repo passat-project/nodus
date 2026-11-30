@@ -157,7 +157,7 @@ export function TopBar() {
 
       <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
         {/* Идущий таймер учёта времени (#311) — виден из любого раздела */}
-        <RunningTimerChip />
+        {isDesktopShell() ? null : <RunningTimerChip />}
         {/* Плашка «Портал обновился» (#1038, фаза F): только браузер, в потоке
             правой группы — иконки отступают влево. */}
         <PortalUpdatePlate />

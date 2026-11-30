@@ -132,7 +132,7 @@ export function TimerPlate() {
     const measure = () => {
       const rect = content.getBoundingClientRect();
       // +1 — страховка от субпиксельного округления DPI (как у попапов).
-      return { width: Math.ceil(rect.width) + 1, height: Math.ceil(rect.height) + 1 };
+      return { width: Math.ceil(rect.width) + 1, height: Math.ceil(rect.height) };
     };
     const animate = () => {
       const target = measure();
