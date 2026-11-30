@@ -3,8 +3,8 @@
  *  проб и приёмки (двухпользовательские сценарии: WS-догон, реакции, треды).
  *  Идемпотентно: существующим перегенерирует пароль и имя.
  *
- *  БД — ТОЛЬКО ИЗОЛИРОВАННАЯ nodus_night (из .env заменой базы); другая
- *  база — отказ (пароли публичны, security-ревью #247).
+ *  БД — ТОЛЬКО ИЗОЛИРОВАННАЯ nodus_night или nodus_night_<slug> instance
+ *  live-stack (#1115); другая база — отказ (пароли публичны, security-ревью #247).
  *
  *  Пароль — тестовый секрет одноразовой песочницы, не репо-секрет: пользователи
  *  живут только в nodus_night и сбрасываются вместе с ней. */
@@ -28,11 +28,16 @@ const url =
     if (!m) throw new Error('нет DATABASE_URL ни в env, ни в .env');
     return m[1].trim().replace(/\/nodus(\?|$)/, '/nodus_night$1');
   })();
+const expectedDb = process.env.NODUS_NIGHT_DB ?? null;
 
 // Публичный пароль — только в песочной базе (security-ревью #247): прод-база
 // с известными учётками = вход для любого, кто читал репозиторий.
-if (new URL(url).pathname !== '/nodus_night') {
-  throw new Error('night-users: только БД nodus_night (публичные тестовые пароли)');
+const database = decodeURIComponent(new URL(url).pathname.replace(/^\//, ''));
+const sandboxDb = /^nodus_night(?:_[a-z0-9_]+)?$/.test(database);
+if (!sandboxDb || (expectedDb && database !== expectedDb)) {
+  throw new Error(
+    `night-users: только изолированная БД live-stack nodus_night[_slug], получено «${database}»`,
+  );
 }
 const client = new pg.Client({ connectionString: url });
 await client.connect();
