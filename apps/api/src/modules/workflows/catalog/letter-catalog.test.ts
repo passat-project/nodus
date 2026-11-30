@@ -222,7 +222,7 @@ describe('маршрут входящего — резолюция, поруче
       { kind: 'role_in', roles: ['addressee'] },
     ]);
     expect(byCode.get('assignments_done')!.rules.conditions).toEqual([
-      { kind: 'role_in', roles: ['executor', 'resolver'] },
+      { kind: 'role_in', roles: ['executor'] },
     ]);
     expect(byCode.get('close_answered')!.rules.conditions).toEqual([
       { kind: 'role_in', roles: ['resolver'] },

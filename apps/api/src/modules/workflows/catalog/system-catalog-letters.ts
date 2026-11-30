@@ -384,7 +384,7 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
       to: 'in_work',
       display: 'primary',
       rules: {
-        conditions: [role('executor', 'resolver')],
+        conditions: [role('executor')],
         validators: [
           requireRecords('У письма указан проект', { kind: 'project' }),
           requireRecords('Есть хотя бы одно поручение', { kind: 'created_from_this' }),
