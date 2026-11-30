@@ -171,19 +171,20 @@ export function CreateTasksRows({
       </PhraseRow>
 
       <PhraseRow label={t.step.rowMode}>
-        <ModeChoices<'single' | 'per_value'>
+        <ModeChoices<'single' | 'per_value' | 'rows'>
           value={step.mode.kind}
           disabled={readOnly}
           ariaLabel={t.step.rowMode}
           options={[
             { value: 'single', label: t.step.modes.single, hint: t.step.modeHints.single },
             { value: 'per_value', label: t.step.modes.per_value, hint: t.step.modeHints.per_value },
+            { value: 'rows', label: t.step.modes.rows, hint: t.step.modeHints.rows },
           ]}
           onChange={(kind) =>
             onChange({
               ...step,
               mode:
-                kind === 'single'
+                kind === 'single' || kind === 'rows'
                   ? { kind }
                   : {
                       kind,

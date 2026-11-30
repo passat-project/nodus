@@ -6,6 +6,7 @@ import { FileStack } from 'lucide-react';
 
 import { TaskCreateStructure, useTaskCreateStructure } from '../../tasks/task-create-structure.js';
 import { PeopleField } from '../../ui/people-field.js';
+import { StepRowsInput, filledRows, type StepRow } from './step-rows-input.js';
 import { StepTaskForm, stepTaskValue } from './step-task-form.js';
 
 /** Ввод окна по шагу: `TransitionFormInput.steps[stepId]`. Исполнитель —
@@ -17,6 +18,8 @@ export interface StepInputValue {
   nodeId?: string;
   /** Форма создаваемой задачи (#463): введённое поверх значений шаблона. */
   task?: StepTaskInput;
+  /** Строки поручений (#463, режим «строки в окне»). */
+  rows?: StepRow[];
 }
 export type StepInputsValue = Readonly<Record<string, StepInputValue>>;
 
@@ -41,6 +44,7 @@ export function stepInputsComplete(
     const input = value[descriptor.stepId] ?? {};
     if (descriptor.folder && !input.nodeId) return false;
     if (descriptor.form) return Boolean(stepTaskValue(descriptor.form, input.task).title?.trim());
+    if (descriptor.rows) return filledRows(input.rows).length > 0;
     if (descriptor.picks) {
       const picked = new Set(input.picks ?? []);
       if (picked.size === 0) return false;
@@ -100,7 +104,14 @@ export function StepInputsBlock({
               <FileStack className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <span className="truncate">{`${w.title}: ${descriptor.templateName}`}</span>
             </p>
-            {descriptor.form ? (
+            {descriptor.rows ? (
+              <StepRowsInput
+                descriptor={descriptor}
+                rows={input.rows ?? []}
+                disabled={disabled}
+                onChange={(rows) => patch(descriptor.stepId, { rows })}
+              />
+            ) : descriptor.form ? (
               <StepTaskForm
                 form={descriptor.form}
                 task={input.task}
@@ -237,6 +248,13 @@ export function stepInputsBody(
 ): StepInputsValue {
   const out: Record<string, StepInputValue> = { ...value };
   for (const descriptor of descriptors) {
+    if (descriptor.rows) {
+      out[descriptor.stepId] = {
+        ...value[descriptor.stepId],
+        rows: filledRows(value[descriptor.stepId]?.rows),
+      };
+      continue;
+    }
     if (!descriptor.form) continue;
     const input = value[descriptor.stepId] ?? {};
     const task = stepTaskValue(descriptor.form, input.task);
