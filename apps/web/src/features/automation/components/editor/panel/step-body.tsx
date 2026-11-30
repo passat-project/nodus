@@ -247,15 +247,6 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
               onChange={(text) => onChange({ ...step, text })}
             />
           </PhraseRow>
-          <PhraseRow label={s.rowAttach}>
-            <SwitchRow
-              title={s.attachEventResult}
-              hint={s.attachEventResultHint}
-              checked={step.attach === 'event_result'}
-              disabled={readOnly}
-              onChange={(on) => onChange({ ...step, attach: on ? 'event_result' : 'none' })}
-            />
-          </PhraseRow>
         </>
       );
     case 'post_message':
@@ -287,6 +278,15 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
               category={category}
               readOnly={readOnly}
               onChange={(text) => onChange({ ...step, text })}
+            />
+          </PhraseRow>
+          <PhraseRow label={s.rowAttach}>
+            <SwitchRow
+              title={s.attachEventResult}
+              hint={s.attachEventResultHint}
+              checked={step.attach === 'event_result'}
+              disabled={readOnly}
+              onChange={(on) => onChange({ ...step, attach: on ? 'event_result' : 'none' })}
             />
           </PhraseRow>
         </>
