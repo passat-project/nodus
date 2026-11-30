@@ -98,11 +98,11 @@ describe('шаг «Изменить поля» (#634)', () => {
     expect(calls.at(-1)).toEqual([write('deadline'), write('priority'), write(FIELD)]);
   });
 
-  it('письмо: системных полей задачи нет — первым идёт атрибут', () => {
+  it('письмо (#463): первым идёт системное поле письма — срок', () => {
     const { calls } = renderWrites([], { category: 'letter' });
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(s.addWrite) }));
-    expect(calls.at(-1)).toEqual([write(FIELD)]);
+    expect(calls.at(-1)).toEqual([write('deadline')]);
   });
 
   it('смена поля сбрасывает значение: старое значение чужому полю не годится', () => {
@@ -198,7 +198,15 @@ describe('поля шага — вид записи', () => {
     renderWrites([write(FIELD)], { category: 'letter' });
     fireEvent.click(screen.getByRole('combobox', { name: s.rowFields }));
     const names = screen.getAllByRole('option').map((option) => option.textContent);
-    expect(names).toEqual(['Комплект']);
-    expect(names).not.toContain(s.systemFields.deadline);
+    // Поля письма (#463): срок, резолюция и люди письма; приоритета задачи нет.
+    expect(names).toEqual([
+      s.systemFields.deadline,
+      s.systemFields.resolution,
+      s.systemFields.executor,
+      s.systemFields.resolver,
+      s.systemFields.addressee,
+      'Комплект',
+    ]);
+    expect(names).not.toContain(s.systemFields.priority);
   });
 });
