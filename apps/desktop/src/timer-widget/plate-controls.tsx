@@ -1,11 +1,14 @@
 import type { ReactNode } from 'react';
 
-/** Точка статуса: зелёная — тикает, жёлтая — пауза (концепт). */
+/** Точка статуса на фиолетовом поле плашки (#1049): яркие оригиналы
+ *  semantic-цветов — насыщенный primary глушит тёмные theme-варианты,
+ *  поэтому здесь светлые green/amber, читаемые на фиолетовом в обеих темах. */
 export function StatusDot({ paused }: { paused: boolean }) {
   return (
     <span
       aria-hidden
-      className={`size-2 shrink-0 rounded-full ${paused ? 'bg-warning' : 'bg-success'}`}
+      className="size-2.5 shrink-0 rounded-full"
+      style={{ background: paused ? '#facc15' : '#4ade80' }}
     />
   );
 }
@@ -53,7 +56,8 @@ export function ChevronGlyph({ className, right }: { className?: string; right: 
   );
 }
 
-/** Кнопка действия пилюли: компактная, ховер по канону карточек оболочки. */
+/** Кнопка действия пилюли на primary-поле: ховер — белая вуаль, не theme-accent
+ *  (тот рассчитан на карточный фон и на фиолетовом почти не виден). */
 export function PlateButton({
   label,
   onClick,
@@ -69,7 +73,7 @@ export function PlateButton({
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-5 shrink-0 cursor-pointer items-center justify-center rounded"
+      className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-white/75 transition-colors hover:bg-white/15 hover:text-white"
     >
       {children}
     </button>

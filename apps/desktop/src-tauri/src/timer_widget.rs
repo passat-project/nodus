@@ -54,7 +54,7 @@ pub(crate) const LABEL: &str = "popup-timer";
 /// компактная пилюля ~120 px, развёрнутая с именем — до 300 (длинные имена
 /// обрезаются многоточием в самом UI).
 pub(crate) const START_W: f64 = 120.0;
-pub(crate) const START_H: f64 = 34.0;
+pub(crate) const START_H: f64 = 50.0;
 pub(crate) const MIN_W: f64 = 48.0;
 pub(crate) const MAX_W: f64 = 400.0;
 pub(crate) const MIN_H: f64 = 24.0;
@@ -197,10 +197,11 @@ pub(crate) fn frame_touches(x: i32, y: i32, w: i32, h: i32, area: WorkArea) -> (
     )
 }
 
-/// Зеркало порядка элементов: только правое ребро — имя у рамки монитора,
-/// кнопки к центру экрана (концепт). Лево/верх — обычный порядок.
+/// Зеркало порядка элементов: правое ребро и правая половина верхнего —
+/// раскрытие идёт влево, к центру экрана: имя у рамки, кнопки к центру,
+/// стрелка смотрит в сторону расширения/сужения (вердикт владельца #1049).
 fn mirrored(dock: Dock) -> bool {
-    dock.edge == Edge::Right
+    dock.edge == Edge::Right || (dock.edge == Edge::Top && dock.ratio > 0.5)
 }
 
 /// Состояние плашки. Мьютекс-статика (как download_slot): команды и события

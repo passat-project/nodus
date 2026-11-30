@@ -228,9 +228,6 @@ export function TimerPlate() {
   function onBodyPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     suppressClick.current = false;
-    const target = event.target as HTMLElement;
-    const button = target.closest('button');
-    if (button && !button.hasAttribute('data-timer-time')) return;
     dragTrack.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -252,6 +249,15 @@ export function TimerPlate() {
 
   function endBodyPointer(event: React.PointerEvent<HTMLDivElement>) {
     if (dragTrack.current?.pointerId === event.pointerId) dragTrack.current = null;
+  }
+
+  /** Capture-фаза: если был настоящий хват, клик (в т.ч. по кнопке под
+   *  пальцем) не является намерением — гасим до обработчиков контролов. */
+  function onRootClickCapture(event: React.MouseEvent<HTMLDivElement>) {
+    if (!suppressClick.current) return;
+    suppressClick.current = false;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   /** Click здесь надёжнее ручного сравнения координат up/down: браузер сам
@@ -289,9 +295,9 @@ export function TimerPlate() {
   const touch = data.dock?.touch;
   const round = '999px';
   const radius = touch
-    ? `${touch.top && touch.left ? '0' : round} ${touch.top && touch.right ? '0' : round} ${
-        touch.bottom && touch.right ? '0' : round
-      } ${touch.bottom && touch.left ? '0' : round}`
+    ? `${touch.top || touch.left ? '0' : round} ${touch.top || touch.right ? '0' : round} ${
+        touch.bottom || touch.right ? '0' : round
+      } ${touch.bottom || touch.left ? '0' : round}`
     : round;
 
   return (
@@ -299,8 +305,9 @@ export function TimerPlate() {
     // же хватом, но только после порога 4 px. Магнит периметра делает Rust
     // после затихания Moved-шлейфа.
     <div
-      className="bg-card text-card-foreground flex h-screen w-screen items-stretch overflow-clip border font-sans select-none"
+      className="bg-primary text-primary-foreground flex h-screen w-screen cursor-grab items-stretch overflow-clip border border-white/20 font-sans select-none"
       style={{ borderRadius: radius }}
+      onClickCapture={onRootClickCapture}
       onPointerDown={onBodyPointerDown}
       onPointerMove={onBodyPointerMove}
       onPointerUp={endBodyPointer}
@@ -309,7 +316,7 @@ export function TimerPlate() {
     >
       <div
         ref={contentRef}
-        className={`flex h-full w-max items-center gap-1.5 px-2 ${mirror ? 'flex-row-reverse' : ''}`}
+        className={`flex h-[50px] w-max items-center gap-2 px-3 ${mirror ? 'flex-row-reverse' : ''}`}
       >
         <StatusDot paused={paused} />
         {expanded ? (
@@ -322,10 +329,10 @@ export function TimerPlate() {
             title={`${data.task.title} — ${t.timerOpenTask}`}
             className="flex min-w-0 max-w-[150px] shrink cursor-pointer items-baseline gap-1 text-left"
           >
-            <span className="text-muted-foreground shrink-0 text-[11px] leading-none tabular-nums">
+            <span className="text-white/70 shrink-0 text-[12px] leading-none tabular-nums">
               №{data.task.number}
             </span>
-            <span className="truncate text-[12px] leading-none font-medium">{data.task.title}</span>
+            <span className="truncate text-[13px] leading-none font-medium">{data.task.title}</span>
           </button>
         ) : null}
         <button
@@ -334,28 +341,28 @@ export function TimerPlate() {
           onClick={activateTime}
           aria-label={`${timeText} — ${timeAction}`}
           title={timeTitle}
-          className={`shrink-0 cursor-pointer rounded text-[12px] leading-none font-medium tabular-nums ${
-            paused ? 'text-muted-foreground' : ''
+          className={`shrink-0 cursor-pointer rounded text-[15px] leading-none font-semibold tabular-nums ${
+            paused ? 'text-white/60' : ''
           }`}
         >
           {timeText}
         </button>
         {paused ? (
           <PlateButton label={ui.tasks.timer.resume} onClick={() => sendAction('resume')}>
-            <PlayGlyph className="size-3" />
+            <PlayGlyph className="size-4" />
           </PlateButton>
         ) : (
           <PlateButton label={ui.tasks.timer.pause} onClick={() => sendAction('pause')}>
-            <PauseGlyph className="size-3" />
+            <PauseGlyph className="size-4" />
           </PlateButton>
         )}
         {expanded ? (
           <PlateButton label={ui.tasks.timer.stop} onClick={() => sendAction('stop')}>
-            <StopGlyph className="size-3" />
+            <StopGlyph className="size-4" />
           </PlateButton>
         ) : null}
         <PlateButton label={expanded ? t.timerCollapse : t.timerExpand} onClick={toggleExpanded}>
-          <ChevronGlyph className="size-3" right={arrowRight} />
+          <ChevronGlyph className="size-4" right={arrowRight} />
         </PlateButton>
       </div>
     </div>
