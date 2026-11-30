@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- тест шага «Создать задачи по шаблону» (#436/#463): создание, конфиденциальность, замок источника и происхождение живут одним набором */
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, TASK_EVENTS } from '@nodus/contracts';
 
@@ -263,6 +264,17 @@ describe('TaskStepCreator.create (#436)', () => {
     expect(f.tasks.create).not.toHaveBeenCalled();
     expect(f.origins.insert).not.toHaveBeenCalled();
   });
+
+  it('конфиденциальное поручение (#463): флаг доходит до записи, без него — нет', async () => {
+    const f = setup();
+    await f.creator.create(TX, { ...INPUT, confidential: true });
+    expect(f.tasks.create.mock.calls[0]![0]).toMatchObject({ confidential: true });
+
+    // Ручные двери поле не принимают: без флага колонка не пишется вовсе.
+    const plain = setup();
+    await plain.creator.create(TX, INPUT);
+    expect(plain.tasks.create.mock.calls[0]![0]).not.toHaveProperty('confidential');
+  });
 });
 
 describe('TaskStepCreator.lockSource (#436)', () => {
@@ -318,7 +330,11 @@ describe('RecordOriginsRepository.open (#436)', () => {
     ];
     const tx = { recordOrigin: { findMany: vi.fn(async () => rows) } } as never;
 
-    const result = await new RecordOriginsRepository().open(tx, { kind: 'task', id: 'src-1' }, '1');
+    const result = await new RecordOriginsRepository({} as never).open(
+      tx,
+      { kind: 'task', id: 'src-1' },
+      '1',
+    );
 
     const args = (tx as unknown as { recordOrigin: { findMany: { mock: { calls: unknown[][] } } } })
       .recordOrigin.findMany.mock.calls[0]![0];

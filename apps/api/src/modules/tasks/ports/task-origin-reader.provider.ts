@@ -1,0 +1,112 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { recordOriginSchema } from '@nodus/contracts';
+
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import {
+  PROCESS_CATALOG_READER,
+  type CatalogStage,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
+import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
+import { TasksRepository } from '../tasks/tasks.repository.js';
+import {
+  RecordOriginsRepository,
+  type OriginTaskRow,
+} from '../workflow/record-origins.repository.js';
+import type {
+  CreatedTaskRow,
+  TaskOriginReader,
+  TaskOriginSource,
+} from './task-origin-reader.port.js';
+import type { TaskRefViewer } from './task-ref-reader.port.js';
+
+/** Потолок строк блока «Поручения» записи-источника (#463). */
+const CREATED_FROM_LIMIT = 200;
+
+/**
+ * Реализация read-порта «задачи, созданные из записи» (#463): происхождение
+ * читается из `record_origins` (#436), видимость — та же функция, что у
+ * списка и карточки задачи (`visibleTasksWhere`), стадия и итог — каталогом
+ * «Процессов» (ADR-0024: FK между модулями нет). Наружу только интерфейс
+ * порта; таблицы задач и происхождений читает модуль tasks.
+ */
+@Injectable()
+export class TaskOriginReaderProvider implements TaskOriginReader {
+  constructor(
+    private readonly origins: RecordOriginsRepository,
+    private readonly tasks: TasksRepository,
+    private readonly reads: TasksQueryRepository,
+    private readonly viewers: ViewerResolver,
+    @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+  ) {}
+
+  async createdFrom(
+    source: TaskOriginSource,
+    viewer: TaskRefViewer,
+    tx?: TransactionClient,
+  ): Promise<CreatedTaskRow[]> {
+    const rows = await this.origins.createdTasks(source, CREATED_FROM_LIMIT, tx);
+    if (rows.length === 0) return [];
+    const resolved = await this.viewers.resolve(viewer);
+    const visible = await this.reads.visibleIds(
+      rows.map((row) => row.id),
+      visibleTasksWhere(resolved, 'all'),
+    );
+    const shownIds = new Set(visible);
+    const shown = rows.filter((row) => shownIds.has(row.id));
+    if (shown.length === 0) return [];
+    const [stages, spent] = await Promise.all([
+      this.catalog.stagesByIds([...new Set(shown.map((row) => row.stageId))]),
+      this.tasks.spentWithSubtasks(
+        shown.map((row) => row.id),
+        tx,
+      ),
+    ]);
+    const stageById = new Map(stages.map((stage) => [stage.id, stage]));
+    return shown.map((row) => this.toCreatedTask(row, stageById.get(row.stageId), spent));
+  }
+
+  countCreatedFrom(source: TaskOriginSource, tx?: TransactionClient): Promise<number> {
+    return this.origins.countCreated(source, tx);
+  }
+
+  participantsOfCreated(source: TaskOriginSource, tx?: TransactionClient): Promise<string[]> {
+    return this.origins.participantsOfCreated(source, tx);
+  }
+
+  async originOf(taskId: string, tx?: TransactionClient): Promise<TaskOriginSource | null> {
+    const row = await this.origins.originOf(taskId, tx);
+    if (!row) return null;
+    // Вид записи — закрытый enum контракта происхождения (#436): чужая
+    // строка (аномалия данных) источником не считается.
+    const kind = recordOriginSchema.shape.sourceKind.safeParse(row.sourceKind);
+    return kind.success ? { kind: kind.data, id: row.sourceId } : null;
+  }
+
+  /** Строка задачи → строка порта: стадия каталогом, время — с поддеревом. */
+  private toCreatedTask(
+    row: OriginTaskRow,
+    stage: CatalogStage | undefined,
+    spent: ReadonlyMap<string, number>,
+  ): CreatedTaskRow {
+    return {
+      id: row.id,
+      number: row.number,
+      title: row.title,
+      typeId: row.typeId,
+      stageId: row.stageId,
+      // Стадия живого маршрута в каталоге есть всегда; «—» — как у DTO.
+      stageName: stage?.name ?? '—',
+      stageColor: stage?.color ?? null,
+      systemState: row.systemState,
+      outcome: (stage?.outcome ?? null) as CreatedTaskRow['outcome'],
+      assigneeId: row.assigneeId,
+      deadline: row.deadline?.toISOString() ?? null,
+      spentMinutes: row.spentMinutes,
+      spentWithSubtasks: spent.get(row.id) ?? row.spentMinutes,
+      hasResult: row.resultCount > 0,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+}

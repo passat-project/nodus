@@ -60,6 +60,8 @@ export interface TaskCreatePlan {
   personalColumn: PersonalColumn | null;
   /** Проверять видимость проекта актёру (дверь создания); шаг — от имени системы. */
   assertProjectVisible: boolean;
+  /** Конфиденциальная задача (#463): поручение из конфиденциального письма. */
+  confidential?: boolean;
 }
 
 /** Сотрудники модуля задач, которыми ядро создаёт запись. */
@@ -163,6 +165,7 @@ export async function createTaskInTx(
       participants: plan.participants,
       customFields,
       fieldLocks: plan.fieldLocks,
+      confidential: plan.confidential,
     }),
     tx,
   );

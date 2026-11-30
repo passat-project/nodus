@@ -241,6 +241,19 @@ export class TaskStepTarget implements WorkflowStepTarget {
         const managerId = managers.get(personId);
         return managerId ? [managerId] : [];
       }
+      case 'role': {
+        // Роли задачи словаря категории (#463): те же люди, что у «record».
+        const byRole: Record<string, StepRecordRole> = {
+          creator: 'creator',
+          assignee: 'assignee',
+          coexecutor: 'coexecutors',
+          observer: 'observers',
+        };
+        const ids = source.roles.flatMap((role) =>
+          byRole[role] ? this.recordPeople(task, byRole[role]) : [],
+        );
+        return this.activeInOrder(ids, tx);
+      }
     }
   }
 

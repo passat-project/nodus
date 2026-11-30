@@ -30,6 +30,11 @@ export type StepFieldValues = Readonly<{
   deadline?: string | null;
   priority?: TaskPriority;
   customFields?: Readonly<Record<string, unknown>>;
+  /** Системные поля письма (#463): текст резолюции и люди письма (id
+   *  сотрудника; null — очистить). Чужой категории цель отказывает. */
+  system?: Readonly<
+    Partial<Record<'resolution' | 'executor' | 'resolver' | 'addressee', string | null>>
+  >;
 }>;
 
 export interface StepParticipantsChange {
@@ -87,6 +92,8 @@ export interface StepTaskCreateInput {
   customFields: Record<string, unknown>;
   /** Постановщик: нажавший; у правила — ответственный исходной записи. */
   creatorId: string;
+  /** Задача видна только участникам (поручение из конфиденциального письма, #463). */
+  confidential?: boolean;
   origin: RecordOrigin;
   /** Связь с исходной задачей (место «связанная задача»). */
   relation?: { kind: 'relates' | 'blocks' | 'precedes' | 'duplicates'; toTaskId: string };

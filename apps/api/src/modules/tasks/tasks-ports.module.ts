@@ -31,6 +31,8 @@ import { ProjectStaffingProvider } from './ports/project-staffing.provider.js';
 import { TaskProjectReaderProvider } from './ports/task-project-reader.provider.js';
 import { TASK_REF_READER } from './ports/task-ref-reader.port.js';
 import { TaskRefReaderProvider } from './ports/task-ref-reader.provider.js';
+import { TASK_ORIGIN_READER } from './ports/task-origin-reader.port.js';
+import { TaskOriginReaderProvider } from './ports/task-origin-reader.provider.js';
 import { TASK_VIEWER_READER } from './ports/task-viewer.port.js';
 import { TaskViewerProvider } from './ports/task-viewer.provider.js';
 import { TaskSearchSourceProvider } from './ports/task-search-source.provider.js';
@@ -102,6 +104,11 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     ProjectStaffingProvider,
     TaskRefReaderProvider,
     { provide: TASK_REF_READER, useExisting: TaskRefReaderProvider },
+    // Задачи, созданные из записи (#463): письмо читает связь «поручение ←
+    // письмо» из record_origins только портом (I3), видимость — та же, что у
+    // карточки/списков задач.
+    TaskOriginReaderProvider,
+    { provide: TASK_ORIGIN_READER, useExisting: TaskOriginReaderProvider },
     // Наборы видимости задач для pre-filter поиска (#952): те же ветви,
     // что visibleTasksWhere, без доступа search к таблицам задач.
     TaskViewerProvider,
@@ -137,6 +144,7 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     CUSTOM_FIELD_VALUES_READER,
     TASK_PROJECT_READER,
     TASK_REF_READER,
+    TASK_ORIGIN_READER,
     TASK_VIEWER_READER,
     TASK_FORMULA_VALUES,
     WORKFLOW_PRESS_ROUNDS_READER,

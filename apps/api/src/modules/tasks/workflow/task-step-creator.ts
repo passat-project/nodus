@@ -149,6 +149,8 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       targetIsInitial,
       personalColumn: null,
       assertProjectVisible: false,
+      // Поручение из конфиденциального письма (#463) видно только участникам.
+      confidential: input.confidential,
     });
     await this.origins.insert(tx, {
       taskId: task.id,
