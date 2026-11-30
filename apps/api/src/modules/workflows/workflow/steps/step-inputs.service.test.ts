@@ -1,7 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- окно дозаполнения (#436): галочки × исполнитель × папка — один сценарий кнопки */
 import { describe, expect, it, vi } from 'vitest';
 import {
-  effectiveCreationForm,
   workflowStepSchema,
   type CreationForm,
   type ProcessType,
@@ -87,8 +86,6 @@ function harness(
     source?: Partial<ConditionRecordData>;
     heads?: Map<string, string>;
     people?: string[];
-    type?: ProcessType | null;
-    values?: { title: string; deadline: string | null; customFields: Record<string, unknown> };
   } = {},
 ) {
   const runtime = {
@@ -110,14 +107,18 @@ function harness(
     findById: vi.fn(async () => (opts.template === undefined ? template() : opts.template)),
   };
   const picks = {
-    options: vi.fn(
-      async () =>
+    options: vi.fn(async (...args: unknown[]) => {
+      // Источник `employees` списка не отдаёт (#463) — как и настоящий сервис.
+      const pick = args[2] as { kind: string };
+      if (pick.kind === 'employees') return [];
+      return (
         opts.options ?? [
           { value: DEPT_1, label: 'АР' },
           { value: DEPT_2, label: 'КЖ' },
           { value: DEPT_3, label: 'ВК' },
-        ],
-    ),
+        ]
+      );
+    }),
     headsOf: vi.fn(async () => opts.heads ?? new Map<string, string>()),
   };
   const targets = {
@@ -137,12 +138,12 @@ function harness(
     ),
   };
   const catalog = {
-    typeById: vi.fn(async () => (opts.type === undefined ? TYPE : opts.type)),
+    typeById: vi.fn(async () => TYPE),
   };
+  // Расчёт значений шаблона в окне формы (#463) — в отдельном наборе.
   const runner = {
-    templateValues: vi.fn(
-      async () => opts.values ?? { title: 'Проверить смету', deadline: null, customFields: {} },
-    ),
+    text: vi.fn(async () => 'Проверить смету'),
+    values: vi.fn(async () => ({ customFields: {} })),
   };
   const service = new StepInputs(
     conditions as never,
@@ -266,6 +267,8 @@ describe('StepInputs — какие шаги попадают в окно (#436)
         defaultAssignee: null,
         folder: false,
         projectId: 'project-1',
+        pickPeople: false,
+        form: null,
       },
     ]);
   });

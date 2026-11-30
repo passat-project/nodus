@@ -83,10 +83,16 @@ export interface WorkflowStepTarget {
 export interface StepTaskCreateInput {
   typeId: string;
   title: string;
+  /** Описание задачи (форма создания в окне шага, #463). */
+  description?: string;
   projectId: string | null;
   nodeId: string | null;
   parentId: string | null;
   assigneeId: string | null;
+  /** Соисполнители и наблюдатели из формы окна (#463): только действующие
+   *  сотрудники — как ответственный, иначе 422. */
+  coexecutorIds?: string[];
+  observerIds?: string[];
   deadline: string | null;
   priority?: TaskPriority;
   customFields: Record<string, unknown>;

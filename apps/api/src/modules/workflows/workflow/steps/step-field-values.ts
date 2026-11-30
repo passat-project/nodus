@@ -33,3 +33,15 @@ export function formOf(values: StepFieldValues, comment: string): TransitionForm
   };
   return Object.keys(form).length > 0 ? form : undefined;
 }
+
+/** Системные поля письма в шаге «Изменить поля» (#463). */
+export function isLetterSystemField(
+  field: string,
+): field is 'resolution' | 'executor' | 'resolver' | 'addressee' {
+  return (
+    field === 'resolution' || field === 'executor' || field === 'resolver' || field === 'addressee'
+  );
+}
+
+/** Системный актор правил без владельца (`workflow-rules.worker.ts`). */
+export const NIL_ACTOR_ID = '00000000-0000-0000-0000-000000000000';

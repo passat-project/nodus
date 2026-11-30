@@ -63,6 +63,9 @@ export interface ConditionRecordData {
   projectId: string | null;
   parentId: string | null;
   nodeId: string | null;
+  /** Запись видна только участникам (#463): поручение из конфиденциального
+   *  письма наследует видимость источника. У проекта и папки признака нет. */
+  confidential?: boolean;
 }
 
 /** Запись-хост выборки: категория сущности движка маршрутов. `node` — папка

@@ -155,7 +155,6 @@ export async function runCreateTasks(
         customFields: { ...templateValues.customFields, ...(overrides?.customFields ?? {}) },
         ...(overrides?.coexecutorIds ? { coexecutorIds: overrides.coexecutorIds } : {}),
         ...(overrides?.observerIds ? { observerIds: overrides.observerIds } : {}),
-        ...(overrides ? { validateForm: true } : {}),
         // Поручение из конфиденциального письма (#463): видимость источника.
         confidential: source.confidential === true,
         creatorId: deps.creatorId,

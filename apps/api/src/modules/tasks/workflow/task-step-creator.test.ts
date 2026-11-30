@@ -275,6 +275,68 @@ describe('TaskStepCreator.create (#436)', () => {
     await plain.creator.create(TX, INPUT);
     expect(plain.tasks.create.mock.calls[0]![0]).not.toHaveProperty('confidential');
   });
+
+  it('форма окна (#463): описание, соисполнители и наблюдатели доходят до создания', async () => {
+    const f = setup();
+
+    await f.creator.create(TX, {
+      ...INPUT,
+      description: 'Текст резолюции',
+      coexecutorIds: ['carol'],
+      observerIds: ['dave'],
+    });
+
+    expect(f.tasks.create.mock.calls[0]![0]).toMatchObject({
+      description: 'Текст резолюции',
+      participants: expect.arrayContaining([
+        { userId: 'carol', role: 'coexecutor', muted: false },
+        { userId: 'dave', role: 'observer', muted: true },
+      ]),
+    });
+    // Участники — только действующие, как ответственный.
+    expect(f.profiles.filterActiveUserIds).toHaveBeenCalledWith(['bob', 'carol', 'dave'], TX);
+  });
+
+  it('обязательность формы проверяет ядро создания один раз', async () => {
+    const f = setup();
+
+    await f.creator.create(TX, INPUT);
+
+    expect(f.policy.assertComplete).toHaveBeenCalledWith(
+      TYPE,
+      expect.objectContaining({ title: 'Задача по шаблону' }),
+    );
+    // Обязательность проверяет ядро создания один раз — после умолчаний
+    // атрибутов (ранняя проверка отвергала бы поле, которое заполнит умолчание).
+    expect(f.policy.assertComplete.mock.calls.length).toBe(1);
+  });
+
+  it('пустое обязательное поле формы — 422 PROCESS_TYPE_FIELDS_REQUIRED', async () => {
+    const f = setup();
+    f.policy.assertComplete.mockImplementation(() => {
+      throw new DomainException(
+        ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
+        'Required creation fields are missing',
+      );
+    });
+
+    await expect(f.creator.create(TX, INPUT)).rejects.toMatchObject({
+      code: ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
+    });
+    expect(f.tasks.create).not.toHaveBeenCalled();
+  });
+
+  it('уволенный соисполнитель — 422, задача не пишется', async () => {
+    const f = setup();
+    f.profiles.filterActiveUserIds.mockImplementation(async (ids: string[]) =>
+      ids.filter((id) => id !== 'gone'),
+    );
+
+    await expect(f.creator.create(TX, { ...INPUT, coexecutorIds: ['gone'] })).rejects.toMatchObject(
+      { code: ErrorCode.VALIDATION_FAILED, details: { userIds: ['gone'] } },
+    );
+    expect(f.tasks.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('TaskStepCreator.lockSource (#436)', () => {

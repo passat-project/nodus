@@ -97,7 +97,7 @@ function harness(
     source: source(),
     pickOptions: vi.fn(async () => PICK_LABELS),
     title: vi.fn(async () => 'Проверить смету'),
-    fields: vi.fn(async () => ({ deadline: null, customFields: {} })),
+    fields: vi.fn(async () => ({})),
     people: vi.fn(async () => null),
     heads: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, `head:${id}`]))),
     refNode: vi.fn(async () => null),
@@ -135,6 +135,8 @@ describe('runCreateTasks — одна задача (#436)', () => {
       assigneeId: null,
       deadline: null,
       customFields: {},
+      // Обычный источник — задача не конфиденциальная (#463).
+      confidential: false,
       creatorId: ACTOR,
       origin: {
         sourceKind: 'task',

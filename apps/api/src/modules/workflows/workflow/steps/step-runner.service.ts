@@ -4,7 +4,6 @@ import {
   ErrorCode,
   STEP_LIMITS,
   WORKFLOW_EVENTS,
-  customFieldIdOfKey,
   isCatalogStep,
   type AutomationVia,
   type CatalogStep,
@@ -40,8 +39,9 @@ import {
 } from '../../../custom-fields/ports/formula-cells.port.js';
 import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
 import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
-import { formOf, isDeadline, isPriority } from './step-field-values.js';
+import { formOf } from './step-field-values.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
+import { stepWriteValues } from './step-write-values.js';
 import { detailOf, entry, reasonOf } from './step-runner.helpers.js';
 import {
   createTasksStep,
@@ -422,51 +422,24 @@ export class StepRunner {
   }
 
   /** Значения полей шага: формулы считаются по записи-хозяину шага. */
-  /** @internal — общая обвязка шагов (create-tasks-step.ts). */
-  async values(
+  /** @internal — общая обвязка шагов (create-tasks-step.ts): `stepWriteValues`. */
+  values(
     tx: TransactionClient,
     writes: readonly StepFieldWrite[],
     path: string,
     kind: string,
-    ctx: StepRunContext,
+    ctx: Pick<StepRunContext, 'host' | 'actor'>,
   ): Promise<StepFieldValues> {
-    if (writes.length === 0) return {};
-    const definitions = new Map(
-      (await this.registry.definitions({}, tx)).map((definition) => [definition.id, definition]),
+    return stepWriteValues(
+      {
+        registry: this.registry,
+        cells: this.cells,
+        fail: (reason) => this.failure(tx, ctx, path, kind, reason, null),
+      },
+      tx,
+      writes,
+      ctx,
     );
-    const customFields: Record<string, unknown> = {};
-    const result: { deadline?: string | null; priority?: StepFieldValues['priority'] } = {};
-    for (const write of writes) {
-      const fieldId = customFieldIdOfKey(write.field);
-      const definition = fieldId !== null ? definitions.get(fieldId) : undefined;
-      let value: unknown;
-      if (write.value.kind === 'value') {
-        value = write.value.value;
-      } else {
-        const computed = await this.cells.evaluate(
-          ctx.host.kind,
-          ctx.host.id,
-          write.value.formula,
-          {
-            actor: ctx.actor,
-            tx,
-            ...(definition ? { fieldId: definition.id, fieldType: definition.type } : {}),
-          },
-        );
-        if (computed.error !== null) {
-          throw await this.failure(tx, ctx, path, kind, 'formula_error', null);
-        }
-        value = computed.value ?? null;
-      }
-      // Системные поля проверяются здесь: значение формулы могло не совпасть
-      // с типом (срок — ISO-момент, приоритет — словарь задачи), а писать
-      // негодное в окно/писатель нельзя (аудит безопасности #634).
-      if (fieldId !== null) customFields[fieldId] = value;
-      else if (write.field === 'deadline' && isDeadline(value)) result.deadline = value;
-      else if (write.field === 'priority' && isPriority(value)) result.priority = value;
-      else throw await this.failure(tx, ctx, path, kind, 'field_invalid', null);
-    }
-    return Object.keys(customFields).length > 0 ? { ...result, customFields } : result;
   }
 
   /** @internal — общая обвязка шагов (create-tasks-step.ts). */
@@ -475,7 +448,7 @@ export class StepRunner {
     text: StepText,
     path: string,
     kind: string,
-    ctx: StepRunContext,
+    ctx: Pick<StepRunContext, 'host' | 'actor'>,
   ): Promise<string> {
     if (text.kind === 'text') return text.text.trim();
     const computed = await this.cells.evaluate(ctx.host.kind, ctx.host.id, text.formula, {
@@ -543,7 +516,7 @@ export class StepRunner {
   /** @internal — общая обвязка шагов (create-tasks-step.ts). */
   async failure(
     tx: TransactionClient,
-    ctx: StepRunContext,
+    ctx: Pick<StepRunContext, 'host' | 'actor'>,
     path: string,
     kind: string,
     reason: StepFailureReason,
