@@ -37,6 +37,9 @@ use serde::Deserialize;
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow};
 use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
@@ -746,6 +749,20 @@ fn create_window(app: &AppHandle) {
             }
             // Прозрачная часть окна пропускает клики; пилюлю «оживляет» опрос.
             let _ = win.set_ignore_cursor_events(true);
+            // Windows 11 сама скругляет углы окна — внешние углы пилюли у
+            // рамки монитора обязаны быть прямыми (скругления рисует CSS по
+            // касаниям). Пока стоял регион, DWM не скруглял; без него — явно.
+            if let Ok(handle) = win.hwnd() {
+                let pref = DWMWCP_DONOTROUND;
+                let _ = unsafe {
+                    DwmSetWindowAttribute(
+                        HWND(handle.0),
+                        DWMWA_WINDOW_CORNER_PREFERENCE,
+                        std::ptr::from_ref(&pref).cast(),
+                        std::mem::size_of_val(&pref) as u32,
+                    )
+                };
+            }
             start_hit_poller(state().hwnd);
             crate::bridge::apply_ui_theme(&win);
             log::info!("timer-widget: окно создано (показ после popup_ready)");
