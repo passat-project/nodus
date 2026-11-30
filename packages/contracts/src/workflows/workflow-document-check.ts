@@ -266,6 +266,8 @@ export function checkWorkflowDocument(
       category: opts.category,
       customFields: opts.customFields,
       definitions: opts.definitions,
+      // Стадии нужны письму: сбор до регистрации (#463) — ошибка публикации.
+      stages,
     }),
   );
 

@@ -41,13 +41,16 @@ function setup(origin: { kind: string; id: string } | null = { kind: 'letter', i
     replaceParticipants: vi.fn(async () => ({ added: [ASSIGNEE], removed: [] as string[] })),
   };
   const events = { emit: vi.fn(async () => void 0) };
+  // Открытый раунд сбора письма (#434): добавленный входит отметкой «ждём».
+  const press = { syncAdded: vi.fn(async () => void 0) };
   const runner = new LetterAssignmentMembersRunner(
     txRunner as never,
     origins as never,
     letters as never,
     events as never,
+    press as never,
   );
-  return { runner, txRunner, origins, letters, events };
+  return { runner, txRunner, origins, letters, events, press };
 }
 
 describe('LetterAssignmentMembersRunner (#463)', () => {
@@ -69,6 +72,8 @@ describe('LetterAssignmentMembersRunner (#463)', () => {
       { letterId: LETTER, added: [ASSIGNEE], removed: [] },
       { actorId: CREATOR, aggregateType: 'letter', aggregateId: LETTER },
     );
+    // Открытый раунд сбора (#434): добавленный человек — отметкой «ждём».
+    expect(kit.press.syncAdded).toHaveBeenCalledWith({}, 'letter', LETTER, ASSIGNEE);
   });
 
   it('источник-задача — письма не касается', async () => {
@@ -91,6 +96,7 @@ describe('LetterAssignmentMembersRunner (#463)', () => {
     kit.letters.replaceParticipants.mockResolvedValueOnce({ added: [], removed: [] });
     await kit.runner.run(event());
     expect(kit.events.emit).not.toHaveBeenCalled();
+    expect(kit.press.syncAdded).not.toHaveBeenCalled();
   });
 
   it('битый payload — ранний выход без транзакции', async () => {

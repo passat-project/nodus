@@ -101,6 +101,7 @@ function harness(
     people: vi.fn(async () => null),
     heads: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, `head:${id}`]))),
     refNode: vi.fn(async () => null),
+    creationForm: vi.fn(async () => ({ fields: [], chips: [] })),
     creatorId: ACTOR,
     origin: { ownerKind: 'button', ownerId: 'button-1', ownerName: 'Создать задания' },
     fail: async (reason: StepFailureReason, record?: { id: string; name: string } | null) =>

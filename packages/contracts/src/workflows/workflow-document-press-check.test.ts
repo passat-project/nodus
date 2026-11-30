@@ -88,6 +88,28 @@ describe('checkPressRules (#434)', () => {
     ).toContain('press_not_in_category');
   });
 
+  it('письмо: сбор на стадии до регистрации — press_source_invalid (#463)', () => {
+    const codes = checkPressRules([base(press({ kind: 'role', roles: ['reader'] }))], {
+      category: 'letter',
+      stages: [
+        { id: S1, systemState: 'backlog' },
+        { id: S2, systemState: 'active' },
+      ],
+    }).map((problem) => problem.code);
+    expect(codes).toContain('press_source_invalid');
+
+    // Та же кнопка из стадии после регистрации — ошибок нет.
+    expect(
+      checkPressRules([base(press({ kind: 'role', roles: ['reader'] }))], {
+        category: 'letter',
+        stages: [
+          { id: S1, systemState: 'active' },
+          { id: S2, systemState: 'active' },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
   it('пустые источники запрещены', () => {
     expect(
       checkPressRules([base(press({ kind: 'coexecutors' }, { sources: [] }))], {

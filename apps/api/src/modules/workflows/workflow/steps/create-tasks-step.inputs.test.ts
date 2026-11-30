@@ -73,6 +73,19 @@ const step = (extra: Record<string, unknown> = {}): CreateTasksStep =>
 
 const perValue = { kind: 'per_value', source: { kind: 'departments', ids: [DEPT_1, DEPT_2] } };
 
+/** Форма создания типа шаблона (`effectiveCreationForm`): слоты окна; слот с
+ *  пресетом скрыт и заполняется сервером — править его нельзя (#463). */
+const creationForm = (slots: readonly { key: string; preset?: unknown }[]) =>
+  ({
+    fields: slots.map((slot) => ({
+      key: slot.key,
+      label: null,
+      required: false,
+      preset: slot.preset ?? null,
+    })),
+    chips: [],
+  }) as never;
+
 function harness(
   overrides: Partial<CreateTasksDeps> = {},
   opts: { template?: TaskTemplate | null } = {},
@@ -95,6 +108,8 @@ function harness(
     people: vi.fn(async () => null),
     heads: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, `head:${id}`]))),
     refNode: vi.fn(async () => null),
+    // Слоты формы создания типа шаблона: ключи тестов — редактируемые.
+    creationForm: vi.fn(async () => creationForm([{ key: 'cf.a' }, { key: 'cf.b' }])),
     creatorId: ACTOR,
     origin: { ownerKind: 'button', ownerId: 'button-1', ownerName: 'Создать задания' },
     fail: async (reason: StepFailureReason, record?: { id: string; name: string } | null) =>
@@ -161,7 +176,11 @@ describe('runCreateTasks — форма создания в окне (#463)', ()
   const askTemplate = { template: template({ assignee: { kind: 'ask' as const } }) };
 
   it('ввод формы перекрывает шаблон: название, описание, исполнитель, участники, срок', async () => {
-    const { deps, creator } = harness({}, askTemplate);
+    // Исполнитель формы — действующий сотрудник (проверка присланных значений).
+    const { deps, creator } = harness(
+      { pickOptions: vi.fn(async () => new Map([[USER_1, 'Иванов']])) },
+      askTemplate,
+    );
 
     await runCreateTasks(
       TX,
@@ -240,6 +259,42 @@ describe('runCreateTasks — форма создания в окне (#463)', ()
     );
 
     expect(createdInput(creator).title).toBe('Проверить смету → АР');
+  });
+
+  it('customFields — только редактируемые слоты формы создания типа (#463)', async () => {
+    const { deps, creator } = harness({
+      creationForm: vi.fn(async () =>
+        creationForm([
+          { key: 'cf.a' },
+          // Слот скрыт пресетом: значение задаёт тип, правка нажавшего — нет.
+          { key: 'cf.b', preset: 'из типа' },
+        ]),
+      ),
+    });
+
+    await runCreateTasks(
+      TX,
+      formStep(),
+      { task: { customFields: { a: 'правка', b: 'подделка', c: 'чужой форме' } } },
+      deps,
+    );
+
+    // Остаётся только редактируемый слот: пресет типа и чужие атрибуты — прочь.
+    expect(createdInput(creator).customFields).toEqual({ a: 'правка' });
+    expect(deps.creationForm).toHaveBeenCalledTimes(1);
+  });
+
+  it('исполнитель формы — только действующий сотрудник (#463)', async () => {
+    const { deps, creator } = harness(
+      { pickOptions: vi.fn(async () => new Map<string, string>()) },
+      askTemplate,
+    );
+
+    await expect(
+      runCreateTasks(TX, formStep(), { task: { assigneeId: USER_1 } }, deps),
+    ).rejects.toMatchObject({ details: { reason: 'step_input_missing' } });
+    expect(deps.pickOptions).toHaveBeenCalledWith({ kind: 'employees' }, [USER_1]);
+    expect(creator.create).not.toHaveBeenCalled();
   });
 });
 

@@ -1,7 +1,11 @@
 /* eslint-disable nodus-internal/max-lines-warn -- шаг «Создать задачи по шаблону» (#436/#463): режимы × места × исполнитель × строки окна — один сценарий шага */
 import {
+  creationSlots,
+  customFieldKey,
+  effectiveCreationForm,
   ErrorCode,
   type CatalogStep,
+  type CreationForm,
   type CreateTasksPickSource,
   type StepFailureReason,
   type StepTaskInput,
@@ -15,6 +19,7 @@ import type {
   WorkflowTaskCreator,
 } from '../../../../core/ports/workflow-step-target.port.js';
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
+import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import type { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import type { ConditionRuntime } from '../conditions/evaluator.service.js';
 import type { StepPickOptions } from './step-pick-options.service.js';
@@ -70,6 +75,9 @@ export interface CreateTasksDeps extends TemplateValuesSource {
   heads(departmentIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Значение папки из поля-ссылки исходной записи. */
   refNode(field: string): Promise<string | null>;
+  /** Форма создания типа шаблона (`effectiveCreationForm` — тот же расчёт,
+   *  что у окна дозаполнения): по ней фильтруется ввод формы `task` (#463). */
+  creationForm(template: TaskTemplate): Promise<CreationForm>;
   creatorId: string;
   origin: Pick<StepTaskCreateInput['origin'], 'ownerKind' | 'ownerId' | 'ownerName'>;
   fail(reason: StepFailureReason, record?: { id: string; name: string } | null): Promise<Error>;
@@ -154,7 +162,7 @@ export async function runCreateTasks(
   const baseTitle = templateValues.title;
   // Форма создания в окне (#463): только у шага с `form: true` в режиме «одна
   // задача» — у остальных ввод `task` не доверяем.
-  const overrides = formOverrides(step, input);
+  const overrides = await formOverrides(step, input, template, deps);
   const priority = overrides?.priority ?? templateValues.priority;
   // Описание: форма окна перекрывает значение шаблона (#463); пусто — без описания.
   const description = overrides?.description ?? templateValues.description;
@@ -222,13 +230,37 @@ export async function runCreateTasks(
   return created;
 }
 
-/** Ввод формы создания задачи в окне (#463): принимается только у шага с
- *  `form: true` в режиме «одна задача» — иначе подделанный `task` не доверяем. */
-function formOverrides(
+/**
+ * Ввод формы создания задачи в окне (#463): принимается только у шага с
+ * `form: true` в режиме «одна задача» — иначе подделанный `task` не доверяем.
+ * Ввод проверяется формой создания типа шаблона (та же `effectiveCreationForm`,
+ * что у окна): `customFields` проходят только РЕДАКТИРУЕМЫЕ слоты — атрибут
+ * вне формы и скрытое пресетом значение отбрасываются (их задаёт тип или
+ * шаблон), исполнитель формы — только действующий сотрудник (форма — это
+ * разрешение нажавшего выбрать человека, но не назначение уволенному).
+ */
+async function formOverrides(
   step: CreateTasksStep,
   input: CreateTasksInput | undefined,
-): StepTaskInput | null {
-  return step.form === true && step.mode.kind === 'single' ? (input?.task ?? null) : null;
+  template: TaskTemplate,
+  deps: CreateTasksDeps,
+): Promise<StepTaskInput | null> {
+  if (step.form !== true || step.mode.kind !== 'single') return null;
+  const task = input?.task;
+  if (!task) return null;
+  const editable = new Set(
+    creationSlots(await deps.creationForm(template))
+      .filter((slot) => slot.preset === null)
+      .map((slot) => slot.key),
+  );
+  const customFields = Object.fromEntries(
+    Object.entries(task.customFields ?? {}).filter(([id]) => editable.has(customFieldKey(id))),
+  );
+  if (task.assigneeId) {
+    const active = await deps.pickOptions({ kind: 'employees' }, [task.assigneeId]);
+    if (!active.has(task.assigneeId)) throw await deps.fail('step_input_missing');
+  }
+  return { ...task, customFields };
 }
 
 /** Исполнители по правилу шаблона, посчитанные до создания задач. */
@@ -375,6 +407,9 @@ export interface CreateTasksServices {
   /** Варианты галочек источника (#436): подписи и проверка подделки ввода;
    *  он же отдаёт руководителей подразделений (тот же порт оргструктуры). */
   picks: StepPickOptions;
+  /** Каталог типов (#463): форма создания типа шаблона для фильтра ввода
+   *  формы окна — тот же порт, что у окна (`StepInputs.formOf`). */
+  catalog: Pick<ProcessCatalogReader, 'typeById'>;
 }
 
 /** Создать задачи по шаблону (#436) — логика в `runCreateTasks`, здесь —
@@ -418,6 +453,13 @@ export async function createTasksStep(
     refNode: async (field) => {
       const value = source.values[field.replace(/^cf\./, '')];
       return typeof value === 'string' ? value : null;
+    },
+    // Форма создания типа шаблона — тот же расчёт, что у окна (StepInputs):
+    // тип, который шаг создать не может (нет/архивный), даёт умолчание
+    // категории — нажатие всё равно откажет, а ввод формы уже отфильтрован.
+    creationForm: async (template) => {
+      const type = await services.catalog.typeById(template.typeId);
+      return effectiveCreationForm(type?.creationForm ?? null, type?.category ?? 'task');
     },
     creatorId,
     origin: { ownerKind: ctx.owner.kind, ownerId: ctx.owner.id, ownerName: ctx.owner.name },

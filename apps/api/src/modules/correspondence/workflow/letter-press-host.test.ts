@@ -57,6 +57,7 @@ const RECORD = {
 function host(
   overrides: Record<string, unknown> = {},
   participants: { userId: string; role: string }[] = [],
+  holders: Partial<Record<Permission, string[]>> = {},
 ) {
   const letters = {
     findDetailById: vi.fn(async (): Promise<Record<string, unknown> | null> => row(overrides)),
@@ -75,6 +76,12 @@ function host(
     ]),
   };
   const users = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };
+  // Права участников раунда — порт ролей: держатели права одним запросом.
+  const membership = {
+    holdersOf: vi.fn(async (permission: Permission) =>
+      (holders[permission] ?? []).map((id) => ({ id, displayName: `holder:${id}` })),
+    ),
+  };
   const events = {
     updated: vi.fn(),
     submitted: vi.fn(),
@@ -87,9 +94,10 @@ function host(
     hostRepo as never,
     customFields as never,
     users as never,
+    membership as never,
     events as never,
   );
-  return { service, letters, hostRepo, customFields, users, events };
+  return { service, letters, hostRepo, customFields, users, membership, events };
 }
 
 const user = (permissions: string[] = [], id = READER_1) => ({ id, permissions }) as never;
@@ -175,12 +183,42 @@ describe('LetterPressHost (#463)', () => {
     ).resolves.toEqual([READER_1, REGISTRAR]);
   });
 
-  it('видимость: обычное письмо источники не режет', async () => {
-    const { service } = host();
+  it('видимость: держатель «видеть конфиденциальные» проходит с РЕАЛЬНЫМ правом', async () => {
+    const { service, membership } = host(
+      { confidential: true },
+      [{ userId: READER_1, role: 'reader' }],
+      { [Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL]: [STRANGER] },
+    );
+    await expect(
+      service.visibleOnly({} as never, RECORD, [READER_1, READER_2, STRANGER, REGISTRAR]),
+    ).resolves.toEqual([READER_1, STRANGER, REGISTRAR]);
+    // Права читаются пачкой: один запрос держателей на раунд, не по человеку.
+    expect(membership.holdersOf).toHaveBeenCalledTimes(1);
+    expect(membership.holdersOf).toHaveBeenCalledWith(
+      Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL,
+      {},
+    );
+  });
+
+  it('видимость: незарегистрированное письмо — только держатели регистрации', async () => {
+    const { service, letters, membership } = host({ registeredAt: null }, [], {
+      [Permission.CORRESPONDENCE_REGISTER]: [REGISTRAR],
+    });
+    await expect(
+      service.visibleOnly({} as never, RECORD, [READER_1, REGISTRAR, STRANGER]),
+    ).resolves.toEqual([REGISTRAR]);
+    expect(membership.holdersOf).toHaveBeenCalledWith(Permission.CORRESPONDENCE_REGISTER, {});
+    // Круг обсуждения незарегистрированному видимость не расширяет — не читаем.
+    expect(letters.participants).not.toHaveBeenCalled();
+  });
+
+  it('видимость: обычное письмо источники не режет и права не читает', async () => {
+    const { service, membership } = host();
     await expect(service.visibleOnly({} as never, RECORD, [READER_1, STRANGER])).resolves.toEqual([
       READER_1,
       STRANGER,
     ]);
+    expect(membership.holdersOf).not.toHaveBeenCalled();
   });
 
   it('публикация: живые письма стадий и открытые кнопки — через хост', async () => {

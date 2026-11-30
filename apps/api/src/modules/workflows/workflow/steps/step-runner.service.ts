@@ -38,6 +38,10 @@ import {
   type FormulaCells,
 } from '../../../custom-fields/ports/formula-cells.port.js';
 import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../ports/process-catalog-reader.port.js';
 import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
 import { formOf } from './step-field-values.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
@@ -119,8 +123,11 @@ export class StepRunner {
     @Inject(WORKFLOW_TASK_CREATOR) creator: WorkflowTaskCreator,
     templates: TaskTemplatesRepository,
     picks: StepPickOptions,
+    // Каталог типов (#463): форма создания типа шаблона — фильтр ввода формы
+    // окна шага «Создать задачи по шаблону».
+    @Inject(PROCESS_CATALOG_READER) catalog: ProcessCatalogReader,
   ) {
-    this.deps436 = { creator, templates, picks };
+    this.deps436 = { creator, templates, picks, catalog };
   }
 
   private readonly deps436: CreateTasksServices;

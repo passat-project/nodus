@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CORRESPONDENCE_EVENTS, ErrorCode } from '@nodus/contracts';
 
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import { LetterResolutionWriter } from './letter-resolution.writer.js';
 import type { LetterDetailRow } from './letter-row.js';
 
@@ -45,6 +46,12 @@ function setup(overrides: Partial<LetterDetailRow> = {}) {
   const origins = { countCreatedFrom: vi.fn(async () => 0) };
   const projects = { assertProjectAttachable: vi.fn(async () => void 0) };
   const validator = { assertProjectAllowsType: vi.fn(async () => void 0) };
+  // Открытый раунд сбора письма (#434): снятие при сборе — 409, добавление —
+  // отметка «ждём».
+  const press = {
+    assertCanRemove: vi.fn(async () => void 0),
+    syncAdded: vi.fn(async () => void 0),
+  };
   const writer = new LetterResolutionWriter(
     letters as never,
     events as never,
@@ -52,6 +59,7 @@ function setup(overrides: Partial<LetterDetailRow> = {}) {
     origins as never,
     projects as never,
     validator as never,
+    press as never,
   );
   return {
     writer,
@@ -61,6 +69,7 @@ function setup(overrides: Partial<LetterDetailRow> = {}) {
     origins,
     projects,
     validator,
+    press,
     row: letter(overrides),
   };
 }
@@ -174,6 +183,30 @@ describe('LetterResolutionWriter (#463)', () => {
     const kit = setup();
     await kit.writer.apply({} as never, kit.row, { readerIds: [OBSERVER] }, ACTOR);
     expect(kit.letters.replaceParticipants).toHaveBeenCalledWith({}, LETTER, 'reader', [OBSERVER]);
+    expect(kit.events.emit).not.toHaveBeenCalled();
+  });
+
+  it('добавленный при открытом сборе входит в раунд отметкой «ждём» (#434)', async () => {
+    const kit = setup();
+    kit.letters.replaceParticipants.mockResolvedValueOnce({ added: [OBSERVER], removed: [] });
+    await kit.writer.apply({} as never, kit.row, { readerIds: [OBSERVER] }, ACTOR);
+    expect(kit.press.syncAdded).toHaveBeenCalledWith({}, 'letter', LETTER, OBSERVER);
+    expect(kit.press.assertCanRemove).not.toHaveBeenCalled();
+  });
+
+  it('снятие участника при открытом сборе — 409, как у задач (#434)', async () => {
+    const kit = setup();
+    kit.letters.replaceParticipants.mockResolvedValueOnce({ added: [], removed: [OLD_OBSERVER] });
+    kit.press.assertCanRemove.mockRejectedValueOnce(
+      DomainException.conflict('Press round is open for these participants', {
+        userIds: [OLD_OBSERVER],
+      }),
+    );
+    await expect(
+      kit.writer.apply({} as never, kit.row, { observerIds: [] }, ACTOR),
+    ).rejects.toMatchObject({ code: ErrorCode.CONFLICT, details: { userIds: [OLD_OBSERVER] } });
+    expect(kit.press.assertCanRemove).toHaveBeenCalledWith({}, 'letter', LETTER, [OLD_OBSERVER]);
+    expect(kit.press.syncAdded).not.toHaveBeenCalled();
     expect(kit.events.emit).not.toHaveBeenCalled();
   });
 

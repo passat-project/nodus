@@ -15,6 +15,7 @@ import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
 } from '../../tasks/ports/task-origin-reader.port.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterFieldsValidator, asDate } from './letter-fields.validator.js';
 import type { LetterDetailRow } from './letter-row.js';
 import { LettersRepository } from './letters.repository.js';
@@ -65,7 +66,9 @@ function deadlineDay(deadline: string | null | undefined): string | null | undef
  *   `VALIDATION_FAILED` с `details.field = 'project'`); до этого — та же
  *   проверка привязки, что у регистрации и PATCH (#52 Р5, #665);
  * - наблюдатели/получатели — производные строки `letter_participants`,
- *   пересобираются набором (`replaceParticipants`);
+ *   пересобираются набором (`replaceParticipants`); с открытым раундом сбора
+ *   согласуются как у задач (#434): добавленный входит отметкой «ждём»,
+ *   снятие при открытом сборе — 409;
  * - `resolvedAt` — подпись резолюции: момент назначается при появлении
  *   расписавшего и при каждой новой редакции текста, снимается вместе с ним.
  *
@@ -83,6 +86,9 @@ export class LetterResolutionWriter {
     @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     private readonly validator: LetterFieldsValidator,
+    // Открытый раунд сбора письма (#434, #463): снятый участник не должен
+    // сохранить доступ через отметку — как у задач, снятие при сборе ждёт.
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   async apply(
@@ -146,6 +152,17 @@ export class LetterResolutionWriter {
       const diff = await this.letters.replaceParticipants(tx, letter.id, role, userIds);
       added.push(...diff.added);
       removed.push(...diff.removed);
+    }
+    // Открытый раунд сбора письма (#434, #463): состав раунда — снимок на
+    // старте. Снятый участник при открытом сборе ждёт его завершения (409,
+    // как у задач: иначе он закрыл бы письмо через свою отметку), добавленный
+    // входит в раунд отметкой «ждём». Транзакция откатывает пересборку, если
+    // снятие запрещено.
+    if (removed.length > 0) {
+      await this.press.assertCanRemove(tx, 'letter', letter.id, removed);
+    }
+    for (const userId of added) {
+      await this.press.syncAdded(tx, 'letter', letter.id, userId);
     }
     if (Object.keys(data).length > 0) {
       await this.letters.update(tx, letter.id, data);

@@ -15,6 +15,7 @@ import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
 } from '../../tasks/ports/task-origin-reader.port.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 
 /**
@@ -32,6 +33,9 @@ export class LetterAssignmentMembersRunner {
     @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
     private readonly letters: LettersRepository,
     private readonly events: EventBus,
+    // Открытый раунд сбора письма (#434, #463): новый человек круга входит
+    // в снимок раунда отметкой «ждём», если источник кнопки его включает.
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   async run(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -57,6 +61,14 @@ export class LetterAssignmentMembersRunner {
       people,
     );
     if (added.length === 0 && removed.length === 0) return;
+    // Открытый раунд сбора (#434, #463): добавленный входит в снимок раунда
+    // отметкой «ждём» — как у задач. Системного снятия из снимка в порте
+    // `WORKFLOW_PRESS` нет (`excludeEntries` требует пользователя с правом
+    // управлять сбором), поэтому снятый до конца раунда остаётся его
+    // участником — это отдельная доработка порта, а не отказ события задачи.
+    for (const userId of added) {
+      await this.press.syncAdded(tx, 'letter', origin.id, userId);
+    }
     await this.events.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,

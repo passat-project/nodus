@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   customFieldIdOfKey,
+  Permission,
   ui,
   type AuthUser,
   type PressSource,
@@ -9,6 +10,10 @@ import {
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -34,9 +39,10 @@ import { letterRolePeople } from './letter-role-people.js';
  * Хост сбора отметок категории `letter` (#463): всё письменное, что нужно
  * циклу движка «Процессов», — блокировка строки письма, право управлять
  * сбором (расписавший или канцелярия), люди источников (роли письма,
- * атрибут «Сотрудник(и)»), видимость конфиденциального письма и события
- * `correspondence.letter_press_*` (`LetterPressEvents`). Регистрируется
- * DiscoveryService по `pressCategory` — зеркало `TaskPressHost`.
+ * атрибут «Сотрудник(и)»), видимость письма (регистрация и
+ * конфиденциальность) и события `correspondence.letter_press_*`
+ * (`LetterPressEvents`). Регистрируется DiscoveryService по `pressCategory` —
+ * зеркало `TaskPressHost`.
  *
  * Личных эффектов сдачи у письма нет (нет времени и итога карточки): отметка
  * участника живёт в `press_entries`, поэтому `submitEffects`/`withdrawEffects`
@@ -62,6 +68,7 @@ export class LetterPressHost implements WorkflowPressHost {
     private readonly hostRepo: LetterPressHostRepository,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
+    @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     events: LetterPressEvents,
   ) {
     this.events = events;
@@ -120,9 +127,15 @@ export class LetterPressHost implements WorkflowPressHost {
     }
   }
 
-  /** Конфиденциальное письмо (#461): в раунд попадает только круг письма —
-   *  иначе push «Нужно сдать» раскрывает существование письма и создаёт
-   *  вечный кворум из тех, кто карточку открыть не может. */
+  /** Видимость категории (#461, security): в раунд попадает только тот, кто
+   *  реально видит письмо — полной `canViewLetter` с ЕГО правами, а не с
+   *  пустым набором. Иначе push «Нужно сдать» раскрывает существование
+   *  письма и создаёт вечный кворум из тех, кто карточку открыть не может.
+   *  Незарегистрированное письмо видят только держатели
+   *  `correspondence.register` («Новые» — рабочее место канцелярии), у
+   *  конфиденциального право `correspondence.view_confidential` расширяет
+   *  круг. Права читаются портом ролей пачкой (держатели права — одним
+   *  запросом): N+1 на раунде «Все сотрудники» недопустим. */
   async visibleOnly(
     tx: TransactionClient,
     record: PressRecord,
@@ -130,12 +143,37 @@ export class LetterPressHost implements WorkflowPressHost {
   ): Promise<string[]> {
     if (userIds.length === 0) return userIds;
     const letter = await this.letters.findDetailById(record.id, tx);
-    if (!letter || !letter.confidential) return userIds;
-    const participants = new Set(
-      (await this.letters.participants(record.id, tx)).map((participant) => participant.userId),
+    if (!letter) return userIds;
+    // Право, которое решает видимость этого письма: до регистрации — только
+    // канцелярия, у конфиденциального — «видеть конфиденциальные». У
+    // зарегистрированного обычного письма ограничения нет: состав не режем и
+    // права не читаем (лишний запрос на каждом раунде).
+    const permission =
+      letter.registeredAt === null
+        ? Permission.CORRESPONDENCE_REGISTER
+        : letter.confidential
+          ? Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL
+          : null;
+    if (permission === null) return userIds;
+    const holders = new Set(
+      (await this.membership.holdersOf(permission, tx)).map((holder) => holder.id),
     );
+    // Круг обсуждения нужен только конфиденциальному: у незарегистрированного
+    // видимость решает право регистрации, участники её не расширяют.
+    const participants =
+      permission === Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL
+        ? new Set(
+            (await this.letters.participants(record.id, tx)).map(
+              (participant) => participant.userId,
+            ),
+          )
+        : undefined;
     const allowed = userIds.filter((userId) =>
-      canViewLetter({ id: userId, permissions: [] }, letter, participants),
+      canViewLetter(
+        { id: userId, permissions: holders.has(userId) ? [permission] : [] },
+        letter,
+        participants,
+      ),
     );
     if (allowed.length !== userIds.length) {
       this.logger.warn(
