@@ -49,22 +49,15 @@ interface DragTrack {
   dragging: boolean;
 }
 
-/** Плавное раскрытие/сужение плашки (канон панелей Nodus — 300мс):
- *  clip-path reveal от якорного края рамки. Плашка «выезжает» строго в одну
- *  сторону: у правой половины экрана — влево (от правого края), у левой —
- *  вправо. Никаких scale/translate всего тела: контент не сжимается, края
- *  у рамки не отрываются, ресайзов окна во время анимации нет — мерцать и
- *  пружинить нечему (research Tauri #13270/#15569). */
-const PLATE_GROW_CSS = `@keyframes plate-grow-from-right {
-  from { clip-path: inset(0 0 0 100%); }
-  to { clip-path: inset(0 0 0 0); }
+/** Проявление контента при смене вида (канон панелей — 300мс): окно
+ *  ресайзится мгновенно, но фон корня сплошной — ресайз читается как смена
+ *  размера плашки, а не «телепорт» пустого окна. Контент мягко проявляется
+ *  200мс: маскирует кадр перерисовки WebView2 (research Tauri #13270). */
+const PLATE_GROW_CSS = `@keyframes plate-fade {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
 }
-@keyframes plate-grow-from-left {
-  from { clip-path: inset(0 100% 0 0); }
-  to { clip-path: inset(0 0 0 0); }
-}
-.plate-grow-left { animation: plate-grow-from-right 300ms cubic-bezier(0.22, 1, 0.36, 1); }
-.plate-grow-right { animation: plate-grow-from-left 300ms cubic-bezier(0.22, 1, 0.36, 1); }`;
+.plate-fade { animation: plate-fade 200ms ease-out; }`;
 
 export function TimerPlate() {
   const [data, setData] = useState<TimerWidgetPayload | null>(null);
@@ -321,7 +314,8 @@ export function TimerPlate() {
     // же хватом, но только после порога 4 px. Магнит периметра делает Rust
     // после затихания Moved-шлейфа.
     <div
-      className="flex h-screen w-screen cursor-grab items-start overflow-clip bg-transparent font-sans select-none"
+      className="bg-primary flex h-screen w-screen cursor-grab items-start overflow-clip font-sans select-none"
+      style={{ borderRadius: radius }}
       onClickCapture={onRootClickCapture}
       data-plate-root="true"
       onPointerDown={onBodyPointerDown}
@@ -334,8 +328,8 @@ export function TimerPlate() {
       <div
         ref={contentRef}
         key={expanded ? 'expanded' : 'compact'}
-        style={{ height: SHELL_PANEL_HEIGHT, borderRadius: radius }}
-        className={`bg-primary text-primary-foreground flex w-max items-center gap-2 overflow-clip px-3 ${mirror ? 'plate-grow-left' : 'plate-grow-right'}`}
+        style={{ height: SHELL_PANEL_HEIGHT }}
+        className="plate-fade bg-primary text-primary-foreground flex w-max items-center gap-2 overflow-clip px-3"
       >
         <StatusDot paused={paused} />
         {expanded ? (
