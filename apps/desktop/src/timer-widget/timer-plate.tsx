@@ -49,13 +49,22 @@ interface DragTrack {
   dragging: boolean;
 }
 
-/** Плавное появление тела при смене вида: scale+opacity 140мс — чистая
- *  композиция, без ресайзов окна (застрять/пружинить нечему). */
-const PLATE_POP_CSS = `@keyframes plate-pop {
-  from { transform: scaleX(0.96); opacity: 0.85; }
-  to { transform: scaleX(1); opacity: 1; }
+/** Плавное раскрытие/сужение плашки (канон панелей Nodus — 300мс):
+ *  clip-path reveal от якорного края рамки. Плашка «выезжает» строго в одну
+ *  сторону: у правой половины экрана — влево (от правого края), у левой —
+ *  вправо. Никаких scale/translate всего тела: контент не сжимается, края
+ *  у рамки не отрываются, ресайзов окна во время анимации нет — мерцать и
+ *  пружинить нечему (research Tauri #13270/#15569). */
+const PLATE_GROW_CSS = `@keyframes plate-grow-from-right {
+  from { clip-path: inset(0 0 0 100%); }
+  to { clip-path: inset(0 0 0 0); }
 }
-.plate-pop { animation: plate-pop 140ms cubic-bezier(0.22, 1, 0.36, 1); }`;
+@keyframes plate-grow-from-left {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+.plate-grow-left { animation: plate-grow-from-right 300ms cubic-bezier(0.22, 1, 0.36, 1); }
+.plate-grow-right { animation: plate-grow-from-left 300ms cubic-bezier(0.22, 1, 0.36, 1); }`;
 
 export function TimerPlate() {
   const [data, setData] = useState<TimerWidgetPayload | null>(null);
@@ -321,12 +330,12 @@ export function TimerPlate() {
       onPointerCancel={endBodyPointer}
       onClick={onBodyClick}
     >
-      <style>{PLATE_POP_CSS}</style>
+      <style>{PLATE_GROW_CSS}</style>
       <div
         ref={contentRef}
         key={expanded ? 'expanded' : 'compact'}
         style={{ height: SHELL_PANEL_HEIGHT, borderRadius: radius }}
-        className="plate-pop bg-primary text-primary-foreground flex w-max items-center gap-2 overflow-clip px-3"
+        className={`bg-primary text-primary-foreground flex w-max items-center gap-2 overflow-clip px-3 ${mirror ? 'plate-grow-left' : 'plate-grow-right'}`}
       >
         <StatusDot paused={paused} />
         {expanded ? (
