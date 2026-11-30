@@ -69,6 +69,9 @@ export const conditionSubjectSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('created_from_this'), ownerId: z.uuid().optional() }),
   /** Запись, из которой создана эта задача (#635, #436): единичная. */
   z.object({ kind: z.literal('created_source') }),
+  /** Зарегистрированные письма-ответы на это письмо (связь «ответ на»,
+   *  #463): проверка «есть зарегистрированный ответ» перед закрытием. */
+  z.object({ kind: z.literal('replies') }),
 ]);
 export type ConditionSubject = z.infer<typeof conditionSubjectSchema>;
 export type ConditionSubjectKind = ConditionSubject['kind'];
@@ -90,7 +93,15 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'created_from_this',
     'created_source',
   ],
-  letter: ['self', 'project_tasks', 'project_folders', 'project', 'ref_field', 'created_from_this'],
+  letter: [
+    'self',
+    'project_tasks',
+    'project_folders',
+    'project',
+    'ref_field',
+    'created_from_this',
+    'replies',
+  ],
 } as const satisfies Record<ProcessCategory, readonly ConditionSubjectKind[]>;
 
 /** Операторы сравнения значения поля. Совместимость оператора с типом

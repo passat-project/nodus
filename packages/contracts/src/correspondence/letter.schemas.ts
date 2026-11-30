@@ -19,6 +19,7 @@ import {
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { projectRefSchema } from '../projects/project.schemas.js';
 import { taskStageSchema } from '../tasks/task.schemas.js';
+import { pressRoundViewSchema } from '../workflows/press.js';
 import { letterDirectionSchema, processTypeRefSchema } from '../workflows/process-type.schemas.js';
 import { LETTER_LIMITS, letterAttachedRefInputSchema } from './letter-registration.schemas.js';
 
@@ -201,6 +202,11 @@ export const letterListItemSchema = z.object({
   receiptMethod: receiptMethodRefSchema.nullable(),
   project: projectRefSchema.nullable(),
   addressee: userRefSchema.nullable(),
+  /** Исполнитель письма (#463): кому руководитель поручил расписать
+   *  поручения; null — резолюции «На исполнение» ещё не было. */
+  executor: userRefSchema.nullable(),
+  /** Расписавший (#463): кто наложил резолюцию — закрывает только он. */
+  resolver: userRefSchema.nullable(),
   /** Срок ответа (ISO-дата); по умолчанию не ставится. */
   responseDeadline: z.iso.date().nullable(),
   /** Авто-связь «ответ на» по почтовой цепочке (#56, Р5): предок-исходящее
@@ -288,8 +294,50 @@ export const letterDetailSchema = letterListItemSchema.extend({
   /** Канцелярия правит связи (#461, Р1а, В2): «Добавить/Заменить/Снять». */
   canManageRelations: z.boolean(),
   access: letterAccessSchema,
+  /** Текст резолюции (#463) — реквизит письма. */
+  resolution: z.string().nullable(),
+  /** Наблюдатели письма (#463): видят письмо и его чат, кнопок не ждут. */
+  observers: z.array(userRefSchema),
+  /** Получатели ознакомления (#463): жмут «Ознакомлен». */
+  readers: z.array(userRefSchema),
+  /** От кого сейчас ждут кнопку (#463, ADR-0026): та же проекция, что у
+   *  «требует моего действия» журнала и счётчика (#465). */
+  awaiting: z.array(userRefSchema),
+  /** Текущий раунд коллективной кнопки (#463, «Ознакомлен»); null — сбора нет. */
+  press: pressRoundViewSchema.nullable(),
+  /** Проект письма только для чтения: из письма уже созданы поручения (#463). */
+  projectLocked: z.boolean(),
 });
 export type LetterDetail = z.infer<typeof letterDetailSchema>;
+
+/** Поручение письма (#463): задача, созданная кнопкой письма (происхождение
+ *  `record_origins`). Список — только задачи, которые смотрящий видит в
+ *  карточке задачи; сумма часов — по ним же. */
+export const letterAssignmentSchema = z.object({
+  taskId: z.uuid(),
+  number: z.number().int(),
+  title: z.string(),
+  stage: taskStageSchema,
+  /** Итог итогового статуса; null — поручение ещё в работе. */
+  outcome: z.enum(['success', 'cancelled', 'rejected']).nullable(),
+  assignee: userRefSchema.nullable(),
+  deadline: z.iso.datetime().nullable(),
+  spentMinutes: z.number().int().min(0),
+  /** Своё время и время всех подзадач. */
+  spentWithSubtasks: z.number().int().min(0),
+  hasResult: z.boolean(),
+});
+export type LetterAssignment = z.infer<typeof letterAssignmentSchema>;
+
+/** `GET /letters/:id/assignments`: поручения и итог блока «Поручения». */
+export const letterAssignmentsSchema = z.object({
+  items: z.array(letterAssignmentSchema),
+  /** Сколько поручений с итогом (любым) из видимых. */
+  closed: z.number().int().min(0),
+  /** Сумма часов видимых поручений вместе с подзадачами, минуты. */
+  spentMinutes: z.number().int().min(0),
+});
+export type LetterAssignments = z.infer<typeof letterAssignmentsSchema>;
 
 /** `GET /letters`: без `box` — зарегистрированные обоих направлений
  *  (палитра, вкладка «Письма» контрагента); `box=new` — только

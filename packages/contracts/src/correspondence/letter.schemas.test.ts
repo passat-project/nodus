@@ -33,6 +33,8 @@ const listItem = {
   receiptMethod: null,
   project: null,
   addressee: null,
+  executor: null,
+  resolver: null,
   responseDeadline: null,
   replyTo: null,
   attachmentCount: 1,
@@ -79,6 +81,12 @@ describe('письмо v3 (#55)', () => {
       customFieldRefs: [],
       attachedRefs: [],
       canManageRelations: false,
+      resolution: null,
+      observers: [],
+      readers: [],
+      awaiting: [],
+      press: null,
+      projectLocked: false,
       access: { canEdit: false, canDeleteSpam: true, canJoin: true, isParticipant: false },
     });
     expect(detail.subject).toBeNull();
@@ -168,6 +176,12 @@ describe('письмо v3 (#55)', () => {
       customFieldRefs: [],
       attachedRefs: [],
       canManageRelations: false,
+      resolution: null,
+      observers: [],
+      readers: [],
+      awaiting: [],
+      press: null,
+      projectLocked: false,
       access: { canEdit: false, canDeleteSpam: true, canJoin: true, isParticipant: false },
     });
     expect(detail.mail?.messageId).toBe('<abc@silium.by>');

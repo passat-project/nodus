@@ -269,6 +269,10 @@ export const workflowProblemCodeSchema = z.enum([
    *  присвоения номера — предупреждение. */
   'role_not_in_category',
   'section_not_in_category',
+  /** Системное поле окна или гейта «Заполнены поля» чужой категории (#463):
+   *  «Исполнитель письма» в окне задачи, «План. время» у письма. */
+  'window_field_not_in_category',
+  'gate_field_not_in_category',
   'gate_not_in_category',
   'step_not_in_category',
   'numbering_not_configured',
@@ -377,6 +381,11 @@ export const workflowProblemCodeSchema = z.enum([
   'step_template_unknown',
   'step_place_field_not_folder',
   'step_pick_field_invalid',
+  /** #463: «нажавший» пишется не в поле-человека; итог записи события у
+   *  владельца без такой записи; форма создания в режиме «по каждому». */
+  'step_value_actor_invalid',
+  'step_event_record_unavailable',
+  'step_form_single_only',
   'step_input_nested',
   'step_picked_not_people',
   'step_picked_not_departments',

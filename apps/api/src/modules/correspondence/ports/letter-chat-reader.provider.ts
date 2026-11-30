@@ -11,11 +11,12 @@ import type {
 
 /**
  * Реализация порта письма для чата (#55, Р10): состав беседы (адресат —
- * владелец, участники — члены), ссылки для превью и видимость той же
- * функцией, что у карточки (Р7). Незарегистрированное письмо получает
- * беседу с первым участником-владельцем, когда обсуждение начато
- * (редизайн #56); состав переживает регистрацию — sync после неё делает
- * владельцем адресата, прежний владелец остаётся участником (осознанно).
+ * владелец, члены — исполнитель письма, расписавший и участники любых ролей,
+ * #463), ссылки для превью и видимость той же функцией, что у карточки (Р7).
+ * Незарегистрированное письмо получает беседу с первым участником-владельцем,
+ * когда обсуждение начато (редизайн #56); состав переживает регистрацию — sync
+ * после неё делает владельцем адресата, прежний владелец остаётся участником
+ * (осознанно).
  */
 @Injectable()
 export class LetterChatReaderProvider implements LetterChatReader {
@@ -24,28 +25,29 @@ export class LetterChatReaderProvider implements LetterChatReader {
   async roster(letterId: string): Promise<LetterChatRoster | null> {
     const row = await this.letters.chatRoster(letterId);
     if (!row || row.deletedAt !== null) return null;
+    const participants = await this.letters.participants(letterId);
     if (row.registeredAt !== null) {
       // Зарегистрированное: владелец — адресат (без адресата беседы нет).
       if (!row.addresseeId) return null;
-      return {
-        ownerId: row.addresseeId,
-        members: (await this.letters.participants(letterId)).map((participant) => ({
-          userId: participant.userId,
-          muted: false,
-        })),
-      };
+      return { ownerId: row.addresseeId, members: this.membersOf(row, participants) };
     }
     // Незарегистрированное: обсуждение существует, только если канцелярия
     // его начала (есть участники); создатель — первый по времени участник.
-    const participants = await this.letters.participants(letterId);
     if (participants.length === 0) return null;
-    return {
-      ownerId: participants[0]!.userId,
-      members: participants.map((participant) => ({
-        userId: participant.userId,
-        muted: false,
-      })),
-    };
+    return { ownerId: participants[0]!.userId, members: this.membersOf(row, participants) };
+  }
+
+  /** Члены беседы письма (#463): исполнитель письма, расписавший и все
+   *  участники любых ролей — без дублей (у человека может быть несколько
+   *  ролей). Регистратор в чат не входит (В2). */
+  private membersOf(
+    row: { executorId: string | null; resolverId: string | null },
+    participants: readonly { userId: string }[],
+  ): { userId: string; muted: boolean }[] {
+    const userIds = [row.executorId, row.resolverId, ...participants.map((item) => item.userId)];
+    return [...new Set(userIds)]
+      .filter((userId): userId is string => Boolean(userId))
+      .map((userId) => ({ userId, muted: false }));
   }
 
   refs(ids: readonly string[]): Promise<LetterRef[]> {

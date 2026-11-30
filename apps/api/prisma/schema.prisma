@@ -2297,6 +2297,12 @@ model Letter {
   projectId        String?   @map("project_id") @db.Uuid
   addresseeId      String?   @map("addressee_id") @db.Uuid
   responseDeadline DateTime? @map("response_deadline") @db.Date
+  /// Исполнитель письма (#463): кому руководитель поручил расписать поручения.
+  executorId       String?   @map("executor_id") @db.Uuid
+  /// Расписавший (#463): кто наложил резолюцию; закрывает письмо только он.
+  resolverId       String?   @map("resolver_id") @db.Uuid
+  /// Текст резолюции (#463): реквизит письма, а не комментарий перехода.
+  resolution       String?   @db.Text
   /// Кастомные поля (FieldDefinition области `letter`); GIN — в миграции.
   customFields     Json      @default("{}") @map("custom_fields")
 
@@ -2350,6 +2356,8 @@ model Letter {
   @@index([registeredAt(sort: Desc), id])
   @@index([counterpartyId, registeredAt(sort: Desc), id])
   @@index([addresseeId, systemState])
+  @@index([executorId, systemState])
+  @@index([resolverId, systemState])
   @@index([stageId])
   @@index([typeId])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "letters_custom_fields_gin")
@@ -2384,19 +2392,22 @@ model LetterAttachment {
   @@map("letter_attachments")
 }
 
-/// Участник обсуждения письма («Присоединиться к обсуждению»). Состав чата —
-/// адресат + участники; регистратор в чат не входит (В2).
+/// Участник письма в одной из ролей (#463): состав чата — адресат, исполнитель,
+/// расписавший и все участники письма; регистратор в чат не входит (В2).
 model LetterParticipant {
   letterId  String   @map("letter_id") @db.Uuid
   userId    String   @map("user_id") @db.Uuid
-  /// participant (в #55 единственная роль; задел #461/#463).
+  /// participant — участник обсуждения, observer — наблюдатель, reader —
+  /// получатель ознакомления, task — участник поручения (производная строка:
+  /// модуль писем пересобирает её по событиям задач). CHECK — в миграции.
   role      String   @default("participant")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
 
-  @@id([letterId, userId])
+  @@id([letterId, userId, role])
   @@index([userId])
+  @@index([letterId, role])
   @@map("letter_participants")
 }
 

@@ -1,7 +1,15 @@
 import type { ProcessCategory } from './process-type.schemas.js';
-import { TRANSITION_FORM_SECTION_ORDER } from './transition-form.schemas.js';
+import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
+import {
+  TRANSITION_FORM_SECTION_ORDER,
+  WORKFLOW_WINDOW_FIELDS_BY_CATEGORY,
+  windowFieldKeys,
+  type TransitionForm,
+  type TransitionFormDraft,
+} from './transition-form.schemas.js';
 import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
 import {
+  WORKFLOW_REQUIRABLE_FIELDS_BY_CATEGORY,
   WORKFLOW_STEPS_BY_CATEGORY,
   WORKFLOW_ROLES_BY_CATEGORY,
   WORKFLOW_VALIDATORS_BY_CATEGORY,
@@ -22,12 +30,29 @@ import {
 
 type SectionKind = (typeof TRANSITION_FORM_SECTION_ORDER)[number];
 
-/** Разделы окна по категории: регистрация — только у писем; у писем в #55
- *  есть ещё причина/комментарий (закрыть без регистрации, отмена). */
+/** Разделы окна по категории: регистрация — только у писем; у писем есть
+ *  причина/комментарий (закрыть без регистрации, отмена) и с #463 «Поля» —
+ *  реквизиты резолюции (свой словарь полей категории). */
 export const WORKFLOW_SECTIONS_BY_CATEGORY = {
   task: ['fields', 'time', 'result', 'result_files', 'result_messages', 'comment'],
-  letter: ['registration', 'comment'],
+  letter: ['registration', 'fields', 'comment'],
 } as const satisfies Record<ProcessCategory, readonly SectionKind[]>;
+
+/** Системные поля окна вне словаря категории (атрибуты `cf.*` — всегда свои). */
+function foreignWindowField(
+  form: TransitionForm | TransitionFormDraft | undefined,
+  category: ProcessCategory,
+): boolean {
+  if (!form?.enabled) return false;
+  const own: readonly string[] = WORKFLOW_WINDOW_FIELDS_BY_CATEGORY[category];
+  return form.sections.some(
+    (section) =>
+      section.kind === 'fields' &&
+      windowFieldKeys(section).some(
+        (key) => customFieldIdOfKey(key) === null && !own.includes(key),
+      ),
+  );
+}
 
 export interface CategoryCheckOptions {
   category: ProcessCategory;
@@ -72,8 +97,20 @@ export function checkCategoryDictionary(
     if (windowSections.some((s) => !sections.includes(s.kind))) {
       problems.push({ code: 'section_not_in_category', severity: 'error', ...refs });
     }
+    if (foreignWindowField(t.form, category)) {
+      problems.push({ code: 'window_field_not_in_category', severity: 'error', ...refs });
+    }
     if (t.rules.validators.some((v) => !validators.includes(v.kind))) {
       problems.push({ code: 'gate_not_in_category', severity: 'error', ...refs });
+    }
+    const requirable: readonly string[] = WORKFLOW_REQUIRABLE_FIELDS_BY_CATEGORY[category];
+    const foreignGateField = t.rules.validators.some(
+      (v) =>
+        v.kind === 'fields_required' &&
+        v.fields.some((key) => customFieldIdOfKey(key) === null && !requirable.includes(key)),
+    );
+    if (foreignGateField) {
+      problems.push({ code: 'gate_field_not_in_category', severity: 'error', ...refs });
     }
     if (t.rules.steps.some((pf) => !steps.includes(pf.kind))) {
       problems.push({ code: 'step_not_in_category', severity: 'error', ...refs });
@@ -99,6 +136,18 @@ export function checkCategoryDictionary(
     }
     if (windowSections.some((s) => s.kind === 'registration') && !assignsNumber) {
       problems.push({ code: 'registration_without_number', severity: 'warning', ...refs });
+    }
+  }
+  // Окна действий (#633): тот же словарь полей категории; задачное время
+  // письму не положено.
+  for (const a of doc.actions ?? []) {
+    const refs = { actionId: a.id };
+    if (foreignWindowField(a.form, category)) {
+      problems.push({ code: 'window_field_not_in_category', severity: 'error', ...refs });
+    }
+    const windowSections = a.form?.enabled ? a.form.sections : [];
+    if (windowSections.some((s) => !sections.includes(s.kind))) {
+      problems.push({ code: 'section_not_in_category', severity: 'error', ...refs });
     }
   }
   return problems;

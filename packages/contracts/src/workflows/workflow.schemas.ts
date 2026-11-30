@@ -57,7 +57,23 @@ export const workflowRequirableFieldSchema = z.enum([
   'assignee',
   'plannedMinutes',
   'result',
+  /** Поля письма (#463): заполненность отдаёт адаптер письма. */
+  'resolution',
+  'executor',
+  'project',
+  'readers',
+  'addressee',
 ]);
+
+/** Требуемые поля гейта «Заполнены поля» по категории (#463): чужое —
+ *  `gate_field_not_in_category`. */
+export const WORKFLOW_REQUIRABLE_FIELDS_BY_CATEGORY = {
+  task: ['description', 'deadline', 'assignee', 'plannedMinutes', 'result'],
+  letter: ['resolution', 'executor', 'deadline', 'project', 'readers', 'addressee'],
+} as const satisfies Record<
+  'task' | 'letter',
+  readonly z.infer<typeof workflowRequirableFieldSchema>[]
+>;
 export type WorkflowRequirableField = z.infer<typeof workflowRequirableFieldSchema>;
 
 /** Ключ поля гейта «Заполнены поля»: системное поле или кастомное `cf.<uuid>`
@@ -183,7 +199,7 @@ export const WORKFLOW_VALIDATORS_BY_CATEGORY = {
     'records',
     'formula',
   ],
-  letter: ['records', 'formula'],
+  letter: ['fields_required', 'records', 'formula'],
 } as const satisfies Record<ProcessCategory, readonly WorkflowValidator['kind'][]>;
 
 /** Правила кнопки: кто видит и жмёт, проверки, шаги (#634 — один список

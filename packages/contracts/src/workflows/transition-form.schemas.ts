@@ -29,14 +29,30 @@ import {
  */
 
 /** Поля карточки, доступные для дозаполнения в окне. `result` сюда не входит —
- *  у итога свой раздел; `assignee` в теле перехода — `assigneeId`. */
+ *  у итога свой раздел; `assignee` в теле перехода — `assigneeId`. Поля
+ *  письма (#463) — реквизиты резолюции: текст, исполнитель письма, срок,
+ *  проект, наблюдатели, получатели ознакомления, адресат. Чьё поле — решает
+ *  словарь категории (`WORKFLOW_WINDOW_FIELDS_BY_CATEGORY`), чужое —
+ *  ошибка публикации `window_field_not_in_category`. */
 export const transitionWindowFieldSchema = z.enum([
   'description',
   'deadline',
   'assignee',
   'plannedMinutes',
+  'resolution',
+  'executor',
+  'project',
+  'observers',
+  'readers',
+  'addressee',
 ]);
 export type TransitionWindowField = z.infer<typeof transitionWindowFieldSchema>;
+
+/** Системные поля окна по категории типа: у письма свой набор (#463). */
+export const WORKFLOW_WINDOW_FIELDS_BY_CATEGORY = {
+  task: ['description', 'deadline', 'assignee', 'plannedMinutes'],
+  letter: ['resolution', 'executor', 'deadline', 'project', 'observers', 'readers', 'addressee'],
+} as const satisfies Record<'task' | 'letter', readonly TransitionWindowField[]>;
 
 /** Ключ поля раздела: системное поле или кастомное `cf.<uuid>` (#431, Р7).
  *  Union — надмножество: документы маршрутов до #431 остаются валидными. */
@@ -285,6 +301,24 @@ export type TransitionFormDraft = z.infer<typeof transitionFormDraftSchema>;
 
 export const DEFAULT_TRANSITION_FORM = { enabled: false, sections: [] } as const;
 
+/** Ввод формы создания задачи в окне шага (#463): подмножество тела
+ *  `POST /tasks` без проекта/родителя/типа — их задаёт шаг. Копия без
+ *  импорта `tasks/*` (цикл `workflow.schemas → task.schemas`); паритет
+ *  приоритета — тест. */
+export const stepTaskInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().max(5000).optional(),
+    assigneeId: z.uuid().optional(),
+    coexecutorIds: z.array(z.uuid()).max(50).optional(),
+    observerIds: z.array(z.uuid()).max(50).optional(),
+    deadline: z.iso.datetime().optional(),
+    priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+    customFields: customFieldValuesInputSchema.optional(),
+  })
+  .strict();
+export type StepTaskInput = z.infer<typeof stepTaskInputSchema>;
+
 /** Введённое в окне (тело выполнения перехода). Время — копия
  *  `timeEntryCreateBodySchema` без импорта из `tasks/*`: иначе цикл
  *  `workflow.schemas → task.schemas → workflow.schemas`. Поведение совпадает
@@ -302,14 +336,33 @@ export const transitionFormInputSchema = z
         assigneeId: z.uuid().optional(),
         /** `null` — осознанная очистка планового времени (пустое поле). */
         plannedMinutes: z.number().int().min(1).max(100_000).nullable().optional(),
+        /** Поля письма (#463): текст резолюции, исполнитель письма, проект
+         *  (`null` — очистить, пока у письма нет поручений), наблюдатели и
+         *  получатели ознакомления (полный состав), адресат. Срок письма —
+         *  `deadline` (дата по часовому поясу компании берётся от него). */
+        resolution: z.string().trim().min(1).max(5000).optional(),
+        executorId: z.uuid().optional(),
+        projectId: z.uuid().nullable().optional(),
+        observerIds: z.array(z.uuid()).max(50).optional(),
+        readerIds: z.array(z.uuid()).max(500).optional(),
+        addresseeId: z.uuid().optional(),
         customFields: customFieldValuesInputSchema.optional(),
       })
       .strict()
       .refine(
         (v) =>
-          [v.description, v.deadline, v.assigneeId, v.plannedMinutes].some(
-            (value) => value !== undefined,
-          ) ||
+          [
+            v.description,
+            v.deadline,
+            v.assigneeId,
+            v.plannedMinutes,
+            v.resolution,
+            v.executorId,
+            v.projectId,
+            v.observerIds,
+            v.readerIds,
+            v.addresseeId,
+          ].some((value) => value !== undefined) ||
           (v.customFields !== undefined && Object.keys(v.customFields).length > 0),
         { message: 'empty fields' },
       )
@@ -345,6 +398,12 @@ export const transitionFormInputSchema = z
              *  одиночной задачи — `''`. Не задано — по правилу шаблона. */
             assignees: z.record(z.string().max(200), z.uuid()).optional(),
             nodeId: z.uuid().optional(),
+            /** Форма создания задачи (#463, шаг с `form: true`, режим «одна
+             *  задача»): что нажавший ввёл в форме типа шаблона, поверх
+             *  значений шаблона. Сервер проверяет ввод по форме создания
+             *  типа (скрытые значения, обязательность) той же функцией, что
+             *  `POST /tasks`; проект задачи — всегда проект записи-источника. */
+            task: stepTaskInputSchema.optional(),
           })
           .strict(),
       )

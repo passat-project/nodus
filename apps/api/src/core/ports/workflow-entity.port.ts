@@ -50,6 +50,11 @@ export interface WorkflowGateFacts {
   /** Все id атрибутов области, включая скрытые: скрытый в условии гейта
    *  допустим, а неизвестный/удалённый ключ перехода не блокирует. */
   activeCustomFieldIds: ReadonlySet<string>;
+  /** Заполненность полей категории сверх задачных (письмо, #463: текст
+   *  резолюции, исполнитель письма, проект, получатели, адресат). */
+  filledFields?: Readonly<
+    Partial<Record<'resolution' | 'executor' | 'project' | 'readers' | 'addressee', boolean>>
+  >;
 }
 
 /** Кто актор относительно сущности и что ему можно в маршруте. */

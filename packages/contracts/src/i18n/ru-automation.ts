@@ -139,7 +139,8 @@ export const automationStrings = {
     executor: 'Исполнитель письма',
     resolver: 'Расписавший',
     author: 'Автор',
-    participant: 'Участники',
+    participant: 'Участники обсуждения',
+    reader: 'Получатели ознакомления',
   },
   /** Решающие (#433): строки вынесены в ru-automation-deciders.ts. */
   ...deciderStrings,
