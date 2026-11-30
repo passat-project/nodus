@@ -661,27 +661,10 @@ pub async fn set_timer_widget_state(
     state: Option<TimerWidgetStateIn>,
 ) -> Result<(), String> {
     let Some(input) = state else {
-        // Мерцание при старте таймера (вердикт 30.11): портал на инвалидации
-        // запроса кратко пушит null между состояниями — мгновенное закрытие
-        // давало create/close/create-мигание. Закрываем с задержкой: если
-        // состояние вернулось, окно живёт дальше без пересоздания.
-        let gen = {
-            let mut st = self::state();
-            st.close_gen += 1;
-            st.close_gen
-        };
-        let app2 = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(800));
-            let still_empty = {
-                let st = self::state();
-                st.close_gen == gen && st.payload.is_none()
-            };
-            if still_empty {
-                log::info!("timer-widget: state=null — таймера нет, окно закрывается");
-                close_window(&app2, "нет таймера");
-            }
-        });
+        // Мгновенное закрытие: плашка живёт ровно пока идёт/стоит таймер.
+        // Дебаунс оказался не нужен (мерцание старта было не от этого) и
+        // мешал: после стопа плашка обязана исчезать сразу (вердикт 30.11).
+        close_window(&app, "нет таймера");
         return Ok(());
     };
     if let Some(reason) = state_invalid_reason(&input) {
