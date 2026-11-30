@@ -144,7 +144,10 @@ describe('EmployeeProfileDialog (#923)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
 
-    expect(hooks.updateSelf.mutate).toHaveBeenCalledWith({ mobilePhone: '+375291234567' });
+    expect(hooks.updateSelf.mutate).toHaveBeenCalledWith({
+      body: { mobilePhone: '+375291234567' },
+      customFieldRefs: [],
+    });
     expect(hooks.updateUser.mutate).not.toHaveBeenCalled();
   });
 
@@ -272,13 +275,36 @@ describe('EmployeeProfileDialog (#923)', () => {
     });
   });
 
-  it('сотрудник видит значение атрибута, но не правит его (#814)', () => {
+  it('сотрудник правит СВОЁ значение атрибута — патч уходит в /me (#814)', () => {
     customFieldsState.definitions = [employeeField('cf-1', 'Юридическая должность')];
     render(
       <EmployeeProfileDialog
         open
         onOpenChange={vi.fn()}
         card={card({ id: ME, customFields: { 'cf-1': 'Ведущий юрист' } })}
+        users={[]}
+        canManage={false}
+      />,
+    );
+    const input = screen.getByRole('textbox', { name: 'Юридическая должность' });
+    fireEvent.change(input, { target: { value: 'Главный юрист' } });
+    fireEvent.blur(input);
+    fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
+
+    expect(hooks.updateSelf.mutate).toHaveBeenCalledWith({
+      body: { customFields: { 'cf-1': 'Главный юрист' } },
+      customFieldRefs: [],
+    });
+    expect(hooks.updateUser.mutate).not.toHaveBeenCalled();
+  });
+
+  it('чужая карточка без directory.manage: атрибуты только для чтения (#814)', () => {
+    customFieldsState.definitions = [employeeField('cf-1', 'Юридическая должность')];
+    render(
+      <EmployeeProfileDialog
+        open
+        onOpenChange={vi.fn()}
+        card={card({ id: OTHER, customFields: { 'cf-1': 'Ведущий юрист' } })}
         users={[]}
         canManage={false}
       />,

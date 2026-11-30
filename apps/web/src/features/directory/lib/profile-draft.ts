@@ -13,9 +13,10 @@ import { sameCustomFieldValue } from '@nodus/contracts';
  * Черновик окна профиля (#923): все редактируемые поля одной формы, а на
  * сохранение уходят ТОЛЬКО изменённые. Разделение патчей повторяет матрицу
  * владельца: сотрудник правит себя через `PATCH /directory/users/me`
- * (ФИО + личные/контактные поля), админ — карточку через
- * `PATCH /directory/users/:id` (плюс HR-поля и структура). Руководитель
- * в черновике отсутствует — он производный.
+ * (ФИО, личные/контактные поля и свои значения кастомных атрибутов), админ —
+ * карточку через `PATCH /directory/users/:id` (плюс HR-поля, структура и
+ * атрибуты чужой карточки). Руководитель в черновике отсутствует — он
+ * производный.
  */
 export interface ProfileDraft {
   lastName: string;
@@ -33,7 +34,8 @@ export interface ProfileDraft {
   departmentId: string | null;
   positionId: string | null;
   /** Кастомные атрибуты сотрудника (#814): значения по id определения;
-   *  отсутствие ключа — «не задано». Правятся только администратором. */
+   *  отсутствие ключа — «не задано». Свои значения правит сам сотрудник
+   *  (через `/me`), чужие — администратор (`directory.manage`). */
   customFields: CustomFieldValues;
   /** Ссылки значений (имена выбранных записей) — для показа до ответа. */
   customFieldRefs: CustomFieldRef[];
@@ -99,6 +101,10 @@ function selfPatchOf(card: UserCard, draft: ProfileDraft): UpdateMyProfileDto {
   if (birthDate !== card.birthDate) patch.birthDate = birthDate;
   const workdayStart = textOrNull(draft.workdayStart);
   if (workdayStart !== card.workdayStart) patch.workdayStart = workdayStart;
+  // Свои значения атрибутов (#814, решение 27.11): сотрудник правит их в
+  // своей карточке через `/me`; сравнение — каноническое (#632, C11).
+  const customFields = customFieldsPatchOf(card, draft);
+  if (Object.keys(customFields).length > 0) patch.customFields = customFields;
   return patch;
 }
 
@@ -119,7 +125,10 @@ function customFieldsPatchOf(
   return patch;
 }
 
-/** Изменившиеся admin-поля карточки (`PATCH /directory/users/:id`). */
+/** Изменившиеся admin-поля карточки (`PATCH /directory/users/:id`).
+ *  `withSelf` — единственный патч чужой карточки: в него входят и self-поля,
+ *  и кастомные атрибуты. Своя карточка шлёт атрибуты через `/me`, поэтому
+ *  в admin-патче их нет. */
 function adminPatchOf(card: UserCard, draft: ProfileDraft, withSelf: boolean): UpdateUserDto {
   const patch: UpdateUserDto = {};
   if (withSelf) Object.assign(patch, selfPatchOf(card, draft));
@@ -129,8 +138,10 @@ function adminPatchOf(card: UserCard, draft: ProfileDraft, withSelf: boolean): U
   if (hiredAt !== card.hiredAt) patch.hiredAt = hiredAt;
   if (draft.departmentId !== card.departmentId) patch.departmentId = draft.departmentId;
   if (draft.positionId !== card.positionId) patch.positionId = draft.positionId;
-  const customFields = customFieldsPatchOf(card, draft);
-  if (Object.keys(customFields).length > 0) patch.customFields = customFields;
+  if (withSelf) {
+    const customFields = customFieldsPatchOf(card, draft);
+    if (Object.keys(customFields).length > 0) patch.customFields = customFields;
+  }
   return patch;
 }
 

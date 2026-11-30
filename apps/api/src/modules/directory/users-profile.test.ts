@@ -38,15 +38,24 @@ function cardRow(overrides: Record<string, unknown> = {}) {
 }
 
 describe('updateMyProfileOf: displayName (#923)', () => {
-  const users = { findCardById: vi.fn(), update: vi.fn() };
+  const users = {
+    findCardById: vi.fn(),
+    update: vi.fn(),
+    lockForUpdate: vi.fn(),
+  };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
+  const registry = {
+    refs: vi.fn(async () => []),
+    lockRegistry: vi.fn(),
+    prepareUpdate: vi.fn(),
+  };
   const deps = {
     users,
     tx,
     eventBus,
     avatarUrlOf: () => null,
-    registry: { refs: vi.fn(async () => []) },
+    registry,
   };
   const actor = { id: 'user-1', permissions: [] };
 
@@ -84,5 +93,50 @@ describe('updateMyProfileOf: displayName (#923)', () => {
       { userId: 'user-1', changedFields: ['city'] },
       expect.objectContaining({ actorId: 'user-1' }),
     );
+  });
+
+  it('свои атрибуты: реестр под локом registry → user, в запись — next', async () => {
+    registry.prepareUpdate.mockResolvedValue({
+      next: { 'cf-1': 'Ведущий юрист' },
+      changes: [{ fieldId: 'cf-1', from: null, to: 'Ведущий юрист' }],
+    });
+
+    await updateMyProfileOf(
+      'user-1',
+      { customFields: { 'cf-1': 'Ведущий юрист' } },
+      actor,
+      deps as never,
+    );
+
+    expect(registry.lockRegistry).toHaveBeenCalledWith('tx-handle');
+    expect(users.lockForUpdate).toHaveBeenCalledWith('user-1', 'tx-handle');
+    expect(registry.prepareUpdate).toHaveBeenCalledWith(
+      {
+        current: {},
+        patch: { 'cf-1': 'Ведущий юрист' },
+        actor,
+        target: { kind: 'employee' },
+      },
+      'tx-handle',
+    );
+    expect(users.update).toHaveBeenCalledWith(
+      'user-1',
+      { customFields: { 'cf-1': 'Ведущий юрист' } },
+      'tx-handle',
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      'tx-handle',
+      'directory.user.updated',
+      { userId: 'user-1', changedFields: ['customFields'] },
+      expect.objectContaining({ actorId: 'user-1' }),
+    );
+  });
+
+  it('без customFields реестр и строка не лочатся', async () => {
+    await updateMyProfileOf('user-1', { city: 'Минск' }, actor, deps as never);
+
+    expect(registry.lockRegistry).not.toHaveBeenCalled();
+    expect(users.lockForUpdate).not.toHaveBeenCalled();
+    expect(registry.prepareUpdate).not.toHaveBeenCalled();
   });
 });

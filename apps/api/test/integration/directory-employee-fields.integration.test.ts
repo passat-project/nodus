@@ -15,11 +15,11 @@ import { setupRolesFixture, type RoleUser } from './roles-fixtures.js';
 /**
  * #814: атрибуты модуля «Сотрудники» на боевом пути. Проверяется то, что не
  * покрыто unit-тестами: карточка отдаёт `customFields`, патч идёт под локом
- * реестра и строки (два параллельных PATCH не теряют ключи), сотрудник без
- * `directory.manage` не правит значения, `/me` отвергает атрибуты strict-
- * схемой, удаление определения чистит значения событием, usage считает
- * карточки. Пользователи — общая фикстура ролей: manager (custom_field.manage),
- * directory (directory.manage), employee (только directory.read).
+ * реестра и строки (два параллельных PATCH не теряют ключи), сотрудник правит
+ * СВОИ значения через `/me` (чужие — только `directory.manage`), удаление
+ * определения чистит значения событием, usage считает карточки. Пользователи —
+ * общая фикстура ролей: manager (custom_field.manage), directory
+ * (directory.manage), employee (только directory.read).
  */
 describe('Атрибуты сотрудника (#814)', () => {
   let f: Awaited<ReturnType<typeof setupRolesFixture>>;
@@ -101,7 +101,7 @@ describe('Атрибуты сотрудника (#814)', () => {
     expect(denied.status).toBe(403);
   });
 
-  it('ссылки значений гидрируются именами; self-патч атрибуты не принимает', async () => {
+  it('ссылки значений гидрируются именами; сотрудник правит свои значения через /me', async () => {
     const colleague = await createEmployeeField('Куратор', 'user');
     const patched = await patchCard(f.users.directory, f.users.employee.id, {
       customFields: { [colleague.id]: f.users.limited.id },
@@ -112,12 +112,57 @@ describe('Атрибуты сотрудника (#814)', () => {
     const ref = card.customFieldRefs?.find((entry) => entry.id === f.users.limited.id);
     expect(ref?.name).toBe(f.users.limited.displayName);
 
-    // /me — strict allowlist: атрибуты сотрудник себе не пишет (I8).
+    // Своё значение — через /me (#814, решение 27.11): PATCH 200 и GET видит.
+    const own = await createEmployeeField('Своё значение');
     const self = await f.api(f.users.employee, 'PATCH', '/directory/users/me', {
-      body: { customFields: { [colleague.id]: f.users.limited.id } },
+      body: { customFields: { [own.id]: 'Своё' } },
       key: randomUUID(),
     });
-    expect(self.status).toBe(400);
+    expect(self.status, await self.clone().text()).toBe(200);
+    expect(userCardSchema.parse(await self.json()).customFields[own.id]).toBe('Своё');
+    expect((await readCard(f.users.employee, f.users.employee.id)).customFields[own.id]).toBe(
+      'Своё',
+    );
+  });
+
+  it('/me: чужие значения — 403, невалидные — 422, без customFields — как раньше', async () => {
+    const field = await createEmployeeField('Своё числовое', 'number');
+
+    // Чужая карточка — по-прежнему только directory.manage.
+    const denied = await patchCard(f.users.employee, f.users.limited.id, {
+      customFields: { [field.id]: 1 },
+    });
+    expect(denied.status).toBe(403);
+    const foreign = await f.api(
+      f.users.employee,
+      'PATCH',
+      `/directory/users/${f.users.limited.id}`,
+      {
+        body: { customFields: { [field.id]: 1 } },
+        key: randomUUID(),
+      },
+    );
+    expect(foreign.status).toBe(403);
+
+    // Неверное значение и чужой ключ — 422 с issues (реестр — единственный валидатор).
+    const invalid = await f.api(f.users.employee, 'PATCH', '/directory/users/me', {
+      body: { customFields: { [field.id]: 'не число' } },
+      key: randomUUID(),
+    });
+    expect(invalid.status).toBe(422);
+    const unknown = await f.api(f.users.employee, 'PATCH', '/directory/users/me', {
+      body: { customFields: { [randomUUID()]: 1 } },
+      key: randomUUID(),
+    });
+    expect(unknown.status).toBe(422);
+
+    // /me без атрибутов работает как раньше (контактный блок).
+    const plain = await f.api(f.users.employee, 'PATCH', '/directory/users/me', {
+      body: { city: 'Минск' },
+      key: randomUUID(),
+    });
+    expect(plain.status).toBe(200);
+    expect(userCardSchema.parse(await plain.json()).city).toBe('Минск');
   });
 
   it('два параллельных PATCH разными ключами не теряют значения', async () => {

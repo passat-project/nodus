@@ -7,9 +7,7 @@ import type {
   OrgUnitKind,
   Position,
   UpdateDepartmentDto,
-  UpdateMyProfileDto,
   UpdatePositionDto,
-  UpdateUserDto,
   UserCard,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -23,7 +21,11 @@ import { invalidateChatAvatarCaches } from '../../../shared/chat/avatar-cache.js
 import { uploadAvatar } from '../../../shared/chat/avatar-upload.js';
 import { insertDepartment, patchDepartment } from '../lib/department-tree.js';
 import { directoryKeys } from './directory-keys.js';
-import { mergedRefs, patchedValues, type UpdateUserVars } from './user-card-cache.js';
+import {
+  applyCardPatch,
+  type UpdateMyProfileVars,
+  type UpdateUserVars,
+} from './user-card-cache.js';
 
 // Канонический хук справочника людей — shared (единый ключ/кэш); реэкспорт
 // для обратной совместимости импортов фичи.
@@ -135,19 +137,7 @@ export function useUpdateUser(id: string, options?: { successMessage?: string })
       await queryClient.cancelQueries({ queryKey: cardKey });
       const previous = queryClient.getQueryData<UserCard>(cardKey);
       if (previous) {
-        // roleIds — не поле карточки: в оптимистичный кэш его не кладём.
-        // customFields — патч ключей, а не весь JSONB: мержим (null удаляет),
-        // иначе правка одного атрибута стирала бы остальные (Р15).
-        const fields: Partial<UpdateUserDto> = { ...body };
-        delete fields.roleIds;
-        delete fields.customFields;
-        const next = { ...previous, ...fields } as UserCard;
-        if (body.customFields) {
-          next.customFields = patchedValues(previous.customFields, body.customFields);
-        }
-        const refs = mergedRefs(previous.customFieldRefs, customFieldRefs);
-        if (refs.length > 0) next.customFieldRefs = refs;
-        queryClient.setQueryData(cardKey, next);
+        queryClient.setQueryData(cardKey, applyCardPatch(previous, body, customFieldRefs));
       }
       return { previous };
     },
@@ -165,28 +155,30 @@ export function useUpdateUser(id: string, options?: { successMessage?: string })
   });
 }
 
-/** Саморедактирование своего профиля (#923): ФИО и личные/контактные поля —
- *  структура, email-логин, ставка/дата приёма и роли в схему не входят
- *  (серверный allowlist, I8). Оптимистично патчит СВОЮ карточку; после ответа
- *  обновляет auth-store — имя в топбаре меняется без перезагрузки. */
+/** Саморедактирование своего профиля (#923/#814): ФИО, личные/контактные
+ *  поля и СВОИ значения кастомных атрибутов — структура, email-логин,
+ *  ставка/дата приёма и роли в схему не входят (серверный allowlist, I8).
+ *  Оптимистично патчит СВОЮ карточку (частичный JSONB-патч атрибутов мержим,
+ *  ссылки — свежие поверх прежних); после ответа обновляет auth-store — имя в
+ *  топбаре меняется без перезагрузки. */
 export function useUpdateMyProfile() {
   const queryClient = useQueryClient();
   const meId = useAuthStore((s) => s.user?.id);
   const cardKey = meId ? directoryKeys.userCard(meId) : null;
   return useMutation({
-    mutationFn: (body: UpdateMyProfileDto) =>
+    mutationFn: ({ body }: UpdateMyProfileVars) =>
       api<UserCard>('/directory/users/me', { method: 'PATCH', body }),
-    onMutate: async (body) => {
+    onMutate: async ({ body, customFieldRefs }) => {
       if (!cardKey) return { previous: undefined };
       await queryClient.cancelQueries({ queryKey: cardKey });
       const previous = queryClient.getQueryData<UserCard>(cardKey);
       if (previous) {
-        const next = { ...previous, ...body };
+        const next = applyCardPatch(previous, body, customFieldRefs);
         // Имя — денормализация ФИО в топбаре и списках.
         if (body.lastName !== undefined || body.firstName !== undefined) {
           next.displayName = [next.lastName, next.firstName].filter(Boolean).join(' ');
         }
-        queryClient.setQueryData(cardKey, next as UserCard);
+        queryClient.setQueryData(cardKey, next);
       }
       return { previous };
     },

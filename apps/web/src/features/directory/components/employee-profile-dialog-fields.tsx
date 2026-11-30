@@ -51,6 +51,7 @@ export function ProfileDialogSections({
   draft,
   users,
   canManage,
+  canEditCustomFields,
   lastNameRef,
   autoSelectGuard,
   onChange,
@@ -59,6 +60,9 @@ export function ProfileDialogSections({
   draft: ProfileDraft;
   users: UserListItem[];
   canManage: boolean;
+  /** Секция «Кастомные атрибуты»: своя карточка (isSelf) или админ — правка,
+   *  иначе только чтение (#814, решение 27.11). */
+  canEditCustomFields: boolean;
   /** Фокус окна — в «Фамилию» без выделения (паттерн окна подразделения). */
   lastNameRef?: React.RefObject<HTMLInputElement | null>;
   autoSelectGuard?: React.MutableRefObject<boolean>;
@@ -287,7 +291,7 @@ export function ProfileDialogSections({
       <EmployeeProfileCustomFields
         fields={draft.customFields}
         refs={draft.customFieldRefs}
-        canManage={canManage}
+        editable={canEditCustomFields}
         onChange={onChange}
       />
     </div>

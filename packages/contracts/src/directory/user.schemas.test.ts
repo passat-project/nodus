@@ -70,9 +70,16 @@ describe('карточка сотрудника и кастомные атриб
     );
   });
 
-  it('саморедактирование атрибуты не принимает (strict allowlist)', () => {
+  it('саморедактирование принимает свои атрибуты, структура/HR — по-прежнему 400', () => {
     expect(updateMyProfileSchema.safeParse({ customFields: { [FIELD]: 'Юрист' } }).success).toBe(
-      false,
+      true,
     );
+    expect(updateMyProfileSchema.safeParse({ customFields: { [FIELD]: null } }).success).toBe(true);
+    expect(
+      updateMyProfileSchema.safeParse({ customFields: { [FIELD]: { amount: 1 } } }).success,
+    ).toBe(false);
+    // Strict-allowlist не расширен: ставка/роли в /me не проходят.
+    expect(updateMyProfileSchema.safeParse({ workRate: 0.5 }).success).toBe(false);
+    expect(updateMyProfileSchema.safeParse({ roleIds: [FIELD] }).success).toBe(false);
   });
 });

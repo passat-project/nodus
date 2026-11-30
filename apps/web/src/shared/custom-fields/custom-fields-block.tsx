@@ -51,6 +51,7 @@ export function CustomFieldsBlock({
   title,
   className,
   heading,
+  stackBelow,
 }: {
   module: Exclude<CustomFieldModule, 'company'>;
   /** Тип процесса / тип проекта / вид папки: показываются только его
@@ -79,6 +80,10 @@ export function CustomFieldsBlock({
    *  заголовков. Без пропа — канонический `NodeLabel` (записи, #431).
    *  `count` не задан в состояниях загрузки/ошибки, когда определений нет. */
   heading?: (count?: number) => ReactNode;
+  /** Employee-профиль (#814): та же лестница строк, что у системных полей
+   *  карточки (`FieldRow` stacked ниже 22rem контейнера). Записи (задачи/
+   *  письма/проекты) проп не передают — их раскладка не меняется. */
+  stackBelow?: '22rem';
 }) {
   const query = useCustomFieldDefinitions(module);
   const label = title ?? ui.customFields.block.title;
@@ -142,6 +147,7 @@ export function CustomFieldsBlock({
               hint={definition.hint}
               hintId={hintId}
               wide={definition.type === 'long_text'}
+              stackedBelow={stackBelow === '22rem'}
             >
               {host && definition.type !== 'counter' ? (
                 <FormulaCell

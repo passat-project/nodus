@@ -1,4 +1,3 @@
-import { Lock } from 'lucide-react';
 import type { CustomFieldRef, CustomFieldValues } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -21,21 +20,23 @@ function isEmptyValue(value: CustomFieldValues[string] | undefined): boolean {
 
 /**
  * Секция «Кастомные атрибуты» окна «Редактировать профиль» (#814): значения
- * всех атрибутов сотрудника последней секцией внизу. Правит только
- * администратор (`directory.manage`); сотрудник в своей карточке видит
- * значения без возможности правки. Нет определений — секции нет; загрузка —
- * скелеты полей; ошибка реестра — строка с повтором (значения не теряются).
+ * всех атрибутов сотрудника последней секцией внизу. В своей карточке
+ * сотрудник правит свои значения (`/me`), в чужой — только администратор
+ * (`directory.manage`); неадмину чужое окно не открывается, но секция
+ * защищена и по состоянию (read-only). Нет определений — секции нет; загрузка
+ * — скелеты полей; ошибка реестра — строка с повтором (значения не теряются).
  */
 export function EmployeeProfileCustomFields({
   fields,
   refs,
-  canManage,
+  editable,
   onChange,
 }: {
   /** Значения черновика: отсутствие ключа — «не задано». */
   fields: CustomFieldValues;
   refs: readonly CustomFieldRef[];
-  canManage: boolean;
+  /** Правка разрешена: своя карточка (isSelf) или админ. */
+  editable: boolean;
   onChange: (patch: {
     customFields: CustomFieldValues;
     customFieldRefs?: CustomFieldRef[];
@@ -100,18 +101,7 @@ export function EmployeeProfileCustomFields({
 
   return (
     <section className="flex flex-col gap-2.5">
-      {/* Метка секции и причина только-чтения — в одной строке: записка
-          ПОД полями сдвигала бы сетку и нарушала «метка — поле» (канон
-          форм). У администратора пометки нет: поля правятся. */}
-      <div className="flex items-baseline justify-between gap-3">
-        <ProfileSectionHeading label={ui.employees.customAttributes} />
-        {canManage ? null : (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-            <Lock className="size-3" strokeWidth={1.75} aria-hidden />
-            {ui.employees.customAttributesAdmin}
-          </span>
-        )}
-      </div>
+      <ProfileSectionHeading label={ui.employees.customAttributes} />
       <div className="grid grid-cols-1 gap-3 @min-[32rem]:grid-cols-2">
         {definitions.map((definition) => {
           const empty = isEmptyValue(fields[definition.id]);
@@ -127,7 +117,7 @@ export function EmployeeProfileCustomFields({
                   definition={definition}
                   value={fields[definition.id]}
                   refs={refs}
-                  disabled={!canManage}
+                  disabled={!editable}
                   variant="form"
                   onCommit={(value, picked) => commit(definition.id, value, picked)}
                 />

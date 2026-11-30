@@ -1,10 +1,12 @@
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  type CustomFieldValues,
   type UpdateMyProfileDto,
   type UserCard,
 } from '@nodus/contracts';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import type { TransactionRunner } from '../../core/database/transaction-runner.js';
@@ -30,8 +32,11 @@ export interface ProfileDeps {
   registry: CustomFieldRegistry;
 }
 
-/** Правка своего профиля (#923): только разрешённые поля по strict-allowlist,
- *  displayName пересчитывается из ФИО, событие — в той же транзакции. */
+/** Правка своего профиля (#923/#814): только разрешённые поля по strict-allowlist,
+ *  displayName пересчитывается из ФИО, событие — в той же транзакции.
+ *  Свои значения кастомных атрибутов — через реестр под локом реестра и
+ *  строки сотрудника: read-modify-write JSONB без лока терял параллельные
+ *  ключи, а патч против удаления определения оставлял осиротевший ключ. */
 export async function updateMyProfileOf(
   userId: string,
   dto: UpdateMyProfileDto,
@@ -51,12 +56,38 @@ export async function updateMyProfileOf(
   // должна откатывать имя, изменённое параллельно из устаревшего снимка (#923).
   const namesProvided =
     dto.lastName !== undefined || dto.firstName !== undefined || dto.middleName !== undefined;
+  // #814: customFields — не колонка «как есть», а патч значений под
+  // валидацией реестра; в сырой `users.update` он не попадает.
+  const { customFields, ...fields } = dto;
   return deps.tx.run(async (tx) => {
+    // Порядок локов — как у карточки администратора: registry (431,0) → user.
+    let nextCustomFields: CustomFieldValues | undefined;
+    if (customFields !== undefined) {
+      await deps.registry.lockRegistry(tx);
+      await deps.users.lockForUpdate(userId, tx);
+      const fresh = (await deps.users.findCardById(userId, tx))!;
+      const prepared = await deps.registry.prepareUpdate(
+        {
+          current: (fresh.customFields ?? {}) as CustomFieldValues,
+          patch: customFields,
+          actor,
+          target: { kind: 'employee' },
+        },
+        tx,
+      );
+      nextCustomFields = prepared.next;
+    }
     // displayName — денормализация ФИО для всех ~40 мест UI: смена имени в
     // профиле обязана обновить топбар и списки (событие ниже).
     await deps.users.update(
       userId,
-      { ...dto, ...(namesProvided ? { displayName: buildDisplayName(names) } : {}) },
+      {
+        ...fields,
+        ...(nextCustomFields !== undefined
+          ? { customFields: nextCustomFields as Prisma.InputJsonValue }
+          : {}),
+        ...(namesProvided ? { displayName: buildDisplayName(names) } : {}),
+      },
       tx,
     );
     await deps.eventBus.emit(

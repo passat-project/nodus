@@ -21,11 +21,13 @@ import {
 } from '../../../../shared/mocks/data/users.js';
 import { demoPositions } from '../../../../shared/mocks/data/positions.js';
 import { demoRoles } from '../../../../shared/mocks/data/roles.js';
-import { demoCustomFieldDefinitions } from '../../../../shared/mocks/data/custom-fields.js';
-import { applyDemoPatch } from '../../../../shared/mocks/data/custom-fields-rules.js';
 import { demoRefsForValues } from '../../../../shared/mocks/data/custom-fields-refs.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { departmentHandlers } from './department-handlers.js';
+import {
+  applyEmployeeFieldsPatch,
+  invalidCustomFieldResponse,
+} from './directory-mock-custom-fields.js';
 import { invitationHandlers } from './invitation-handlers.js';
 
 /**
@@ -187,8 +189,9 @@ export const directoryHandlers = [
     },
   }),
   http.get('/api/v1/directory/presence', () => HttpResponse.json(demoPresence)),
-  /** Саморедактирование профиля (#923): только self-поля по строгому
-   *  allowlist; демо-стор мутируется на время сессии (как подразделения). */
+  /** Саморедактирование профиля (#923/#814): строгий allowlist профиля +
+   *  СВОИ значения атрибутов (типы/ссылки — как сервер, 422), демо-стор
+   *  мутируется на время сессии (как подразделения). */
   http.patch('/api/v1/directory/users/me', async ({ request }) => {
     const parsed = updateMyProfileSchema.safeParse(await request.json());
     if (!parsed.success)
@@ -200,7 +203,15 @@ export const directoryHandlers = [
     const card = demoUserCards.find((u) => u.id === actor.id);
     if (!card)
       return HttpResponse.json({ code: 'NOT_FOUND', message: 'User not found' }, { status: 404 });
-    Object.assign(card, parsed.data);
+    const { customFields, ...fields } = parsed.data;
+    // Проверяем ДО мутации: отказ не оставляет частичных правок.
+    let nextCustomFields = card.customFields;
+    if (customFields) {
+      const { next, issues } = applyEmployeeFieldsPatch(card.customFields, customFields);
+      if (issues.length > 0) return invalidCustomFieldResponse(issues);
+      nextCustomFields = next;
+    }
+    Object.assign(card, fields, { customFields: nextCustomFields });
     card.displayName = [card.lastName, card.firstName].filter(Boolean).join(' ');
     userState = userState.map((user) =>
       user.id === actor.id ? { ...user, displayName: card.displayName } : user,
@@ -228,20 +239,8 @@ export const directoryHandlers = [
     // Проверяем ДО мутации: отказ не оставляет частичных правок.
     let nextCustomFields = card.customFields;
     if (customFields) {
-      const employeeIds = new Set(
-        demoCustomFieldDefinitions.filter((entry) => entry.isEmployee).map((entry) => entry.id),
-      );
-      const { next, issues } = applyDemoPatch(card.customFields, customFields, employeeIds);
-      if (issues.length > 0) {
-        return HttpResponse.json(
-          {
-            code: ErrorCode.CUSTOM_FIELD_VALUE_INVALID,
-            message: 'Custom field value is invalid',
-            details: { issues },
-          },
-          { status: 422 },
-        );
-      }
+      const { next, issues } = applyEmployeeFieldsPatch(card.customFields, customFields);
+      if (issues.length > 0) return invalidCustomFieldResponse(issues);
       nextCustomFields = next;
     }
     const previousDepartmentId = card.departmentId;

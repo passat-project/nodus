@@ -221,6 +221,11 @@ export const updateMyProfileSchema = z
       birthDate: true,
       workdayStart: true,
     }).shape,
+    /** Свои значения кастомных атрибутов (#814): частичный патч по id
+     *  определения, `null` удаляет ключ. Атрибуты — данные карточки, а не
+     *  структура/HR: сотрудник правит только свои значения, чужие — только
+     *  администратор. Типы и активность значений проверяет реестр (422). */
+    customFields: customFieldValuesPatchSchema,
   })
   .partial()
   .strict();

@@ -119,14 +119,29 @@ describe('кастомные атрибуты профиля (#814)', () => {
     expect(adminPatch).toEqual({ customFields: { 'cf-1': 'Новое', 'cf-2': null } });
   });
 
-  it('сотрудник без directory.manage атрибуты не отправляет', () => {
+  it('сотрудник правит СВОИ атрибуты через /me, admin-патч пуст', () => {
     const current = card({ customFields: { 'cf-1': 'Старое' } });
     const draft = { ...draftOf(current), customFields: { 'cf-1': 'Новое' } };
     const { adminPatch, selfPatch } = buildProfilePatches(current, draft, {
       self: true,
       manage: false,
     });
+    expect(selfPatch).toEqual({ customFields: { 'cf-1': 'Новое' } });
     expect(adminPatch).toEqual({});
-    expect(selfPatch).not.toHaveProperty('customFields');
+  });
+
+  it('админ своей карточки: атрибуты — в self-патч, не в admin', () => {
+    const current = card({ customFields: { 'cf-1': 'Старое' } });
+    const draft = {
+      ...draftOf(current),
+      customFields: { 'cf-1': 'Новое' },
+      workRate: '0.5',
+    };
+    const { selfPatch, adminPatch } = buildProfilePatches(current, draft, {
+      self: true,
+      manage: true,
+    });
+    expect(selfPatch).toEqual({ customFields: { 'cf-1': 'Новое' } });
+    expect(adminPatch).toEqual({ workRate: 0.5 });
   });
 });

@@ -173,18 +173,17 @@ export function EmployeeProfileTab({
               ) : null}
             </div>
           </div>
-          {/* Поля — справа от фото на широкой зоне (#923). Совсем узкая зона
-              (пол профиля 320dp, #750): строка поля разваливается на две, и
-              стандартный ритм `FieldRow` делает значение БЛИЖЕ к чужой метке,
-              чем к своей (px-2 + min-h-8 значения). Здесь ритм подтягивается
-              под пару «метка → значение»; лечится это в самом `FieldRow`
-              (общий примитив — вне скоупа правки), поэтому — компенсация
-              только для узкой колонки. */}
-          <div className="@container min-w-0 w-full max-w-[56rem] @min-[46rem]/zone:flex-1 @min-[46rem]/zone:basis-[30rem] @max-[28rem]:[&>div>div>span:last-child]:min-h-0 @max-[28rem]:[&>div>div]:gap-y-1 @max-[28rem]:[&>div>div]:py-1.5">
+          {/* Поля — справа от фото на широкой зоне (#923). Явная лестница
+              (#814): ≥ 55rem контейнера — сетка 2 колонки; 22–55rem — строка
+              «метка слева, значение справа» без переноса; < 22rem — метка над
+              значением. Случайного `flex-wrap` между ступенями больше нет —
+              компенсации ритма для «развалившейся» строки не нужны. */}
+          <div className="@container min-w-0 w-full max-w-[56rem] @min-[46rem]/zone:flex-1 @min-[46rem]/zone:basis-[30rem]">
             <ProfileSectionHeading label={ui.employees.profileInfo} />
             <EntityFields
               defs={employeeProfileDefs({ card, listItem, manager, openCard })}
               storageKey={VISIBILITY_KEY}
+              stackBelow="22rem"
               className="mt-1.5 @min-[55rem]/zone:grid-cols-2"
             />
           </div>
@@ -203,6 +202,7 @@ export function EmployeeProfileTab({
             refs={card.customFieldRefs ?? []}
             canEdit={false}
             title={ui.employees.customAttributes}
+            stackBelow="22rem"
             className="mt-9"
             heading={(count) => (
               <ProfileSectionHeading label={ui.employees.customAttributes} count={count} />
