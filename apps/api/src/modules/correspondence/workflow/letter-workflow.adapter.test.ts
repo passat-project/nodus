@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
 

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import type { CatalogStep, ConditionSubjectKind, WorkflowNestedStep } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import { Injectable } from '@nestjs/common';
 import type { LetterBox, LetterRef } from '@nodus/contracts';
 
