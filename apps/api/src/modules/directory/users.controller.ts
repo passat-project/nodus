@@ -87,9 +87,9 @@ export class UsersController {
 
   @Patch('me')
   @Audit({ action: 'directory.user.update_profile', entity: 'user' })
-  @ApiOperation({ summary: 'Саморедактирование своего профиля (контактный блок)' })
+  @ApiOperation({ summary: 'Саморедактирование своего профиля (контакты и свои атрибуты)' })
   @ApiOkResponse({ standardSchema: userCardSchema })
-  @ApiErrors(400, 401)
+  @ApiErrors(400, 401, 404, 422)
   updateMyProfile(
     @GetUser() user: AuthUser,
     @Body({ schema: updateMyProfileSchema, pipes: [new ZodValidationPipe(updateMyProfileSchema)] })

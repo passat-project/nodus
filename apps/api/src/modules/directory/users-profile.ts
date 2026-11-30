@@ -1,6 +1,7 @@
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  Permission,
   type CustomFieldValues,
   type UpdateMyProfileDto,
   type UserCard,
@@ -59,7 +60,7 @@ export async function updateMyProfileOf(
   // #814: customFields — не колонка «как есть», а патч значений под
   // валидацией реестра; в сырой `users.update` он не попадает.
   const { customFields, ...fields } = dto;
-  return deps.tx.run(async (tx) => {
+  await deps.tx.run(async (tx) => {
     // Порядок локов — как у карточки администратора: registry (431,0) → user.
     let nextCustomFields: CustomFieldValues | undefined;
     if (customFields !== undefined) {
@@ -96,11 +97,16 @@ export async function updateMyProfileOf(
       { userId, changedFields: Object.keys(dto) },
       { actorId: userId, aggregateType: 'user', aggregateId: userId },
     );
-    return cardWithRefs(
-      toUserCard((await deps.users.findCardById(userId, tx))!, deps.avatarUrlOf),
-      deps.registry,
-      actor,
-    );
+  });
+  // Ответ собирается ПОСЛЕ коммита: `cardWithRefs` ходит в реестр и в
+  // справочники за именами ссылок, и внутри транзакции эти чтения занимали бы
+  // второе соединение пула, пока держится глобальный advisory-лок реестра
+  // (очередь параллельных PATCH могла выесть весь пул — security-аудит #814).
+  const updated = (await deps.users.findCardById(userId))!;
+  return cardWithRefs(toUserCard(updated, deps.avatarUrlOf), deps.registry, actor, {
+    // `/me` — только auth (без directory.read): имена сотрудников в ссылках
+    // не гидрируем, если актёр не вправе читать справочник (id — опак).
+    hydrateRefs: actor.permissions.includes(Permission.DIRECTORY_READ),
   });
 }
 

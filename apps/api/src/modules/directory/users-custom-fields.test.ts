@@ -39,4 +39,13 @@ describe('cardWithRefs (#814)', () => {
     expect(result.customFields).toEqual({});
     expect(registry.definitions).not.toHaveBeenCalled();
   });
+
+  it('актёр без directory.read: значения есть, имена ссылок не гидрируются', async () => {
+    const registry = registryMock(['known']);
+    const result = await cardWithRefs(card({ known: 'user-uuid' }), registry, ACTOR, {
+      hydrateRefs: false,
+    });
+    expect(result.customFields).toEqual({ known: 'user-uuid' });
+    expect(registry.refs).not.toHaveBeenCalled();
+  });
 });

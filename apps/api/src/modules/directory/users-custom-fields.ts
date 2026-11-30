@@ -12,11 +12,16 @@ import type { ProjectActor } from '../projects/ports/project-reader.port.js';
  *
  * Остальные ответы directory (создание, увольнение, аватар) ссылок не несут:
  * веб после мутации инвалидирует карточку и перечитывает её.
+ *
+ * `hydrateRefs: false` — актёр без `directory.read` (саморедактирование `/me`
+ * доступно любому вошедшему): значения остаются, имена ссылок не отдаются —
+ * гидрант справочника не проверяет видимость на уровне полей (#814).
  */
 export async function cardWithRefs(
   card: UserCard,
   registry: CustomFieldRegistry,
   actor: ProjectActor,
+  options: { hydrateRefs?: boolean } = {},
 ): Promise<UserCard> {
   if (Object.keys(card.customFields).length === 0) return card;
   // Осиротевшие ключи (определение удалено, а уборка-событие потерялось) не
@@ -29,6 +34,7 @@ export async function cardWithRefs(
   );
   const visible: UserCard = { ...card, customFields };
   if (Object.keys(customFields).length === 0) return visible;
+  if (options.hydrateRefs === false) return visible;
   const refs = await registry.refs(customFields, actor);
   return refs.length > 0 ? { ...visible, customFieldRefs: refs } : visible;
 }

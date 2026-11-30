@@ -165,6 +165,28 @@ describe('Атрибуты сотрудника (#814)', () => {
     expect(userCardSchema.parse(await plain.json()).city).toBe('Минск');
   });
 
+  it('/me: ссылка-сотрудник гидрируется именем, null удаляет ключ (#814)', async () => {
+    const curator = await createEmployeeField('Свой куратор', 'user');
+    const set = await f.api(f.users.employee, 'PATCH', '/directory/users/me', {
+      body: { customFields: { [curator.id]: f.users.limited.id } },
+      key: randomUUID(),
+    });
+    expect(set.status, await set.clone().text()).toBe(200);
+    const setCard = userCardSchema.parse(await set.json());
+    const ref = setCard.customFieldRefs?.find((entry) => entry.id === f.users.limited.id);
+    expect(ref?.name).toBe(f.users.limited.displayName);
+
+    const cleared = await f.api(f.users.employee, 'PATCH', '/directory/users/me', {
+      body: { customFields: { [curator.id]: null } },
+      key: randomUUID(),
+    });
+    expect(cleared.status).toBe(200);
+    expect(userCardSchema.parse(await cleared.json()).customFields[curator.id]).toBeUndefined();
+    expect((await readCard(f.users.employee, f.users.employee.id)).customFields[curator.id]).toBe(
+      undefined,
+    );
+  });
+
   it('два параллельных PATCH разными ключами не теряют значения', async () => {
     const first = await createEmployeeField('Атрибут А');
     const second = await createEmployeeField('Атрибут Б');
