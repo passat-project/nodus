@@ -556,7 +556,15 @@ pub fn route_deep_link(app: &AppHandle, raw: &str) {
         crate::deep_link::PortalLink::OpenUrl(target) => {
             let root = portal::portal_root(app).unwrap_or_default();
             match crate::deep_link::open_url_target(&target, &root) {
-                Some(url) => push_to_portal(app, "open-url", &serde_json::json!({ "url": url })),
+                Some(url) => {
+                    // Журнал — единственный след «тихого» пути (доставка в портал
+                    // не логируется): путь без запроса, адрес целиком не пишем.
+                    log::info!(
+                        "nodus://open: порталу передан маршрут {}",
+                        url.split('?').next().unwrap_or_default()
+                    );
+                    push_to_portal(app, "open-url", &serde_json::json!({ "url": url }));
+                }
                 None => log::info!("nodus://open ведёт вне портала — проигнорирован"),
             }
         }
