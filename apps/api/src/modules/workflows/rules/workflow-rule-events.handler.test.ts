@@ -79,15 +79,17 @@ function makeWriter(
       overflowed: false,
     })),
   };
+  const origins = { originOf: vi.fn(async () => null) };
   const writer = new RuleEventWriter(
     repo as never,
     queue as never,
     types as never,
     workflows as never,
     records as never,
+    origins as never,
     { setContext: vi.fn(), warn: vi.fn() } as never,
   );
-  return { writer, queue, repo, types, workflows, records };
+  return { writer, queue, repo, types, workflows, records, origins };
 }
 
 function event(
@@ -220,6 +222,63 @@ describe('RuleEventWriter (#448)', () => {
         eventId: EVENT,
       },
     ]);
+  });
+
+  it('созданная задача получила итог — задание правилу письма-источника с записью события (#463)', async () => {
+    const made = makeWriter([rule('r1', { event: { kind: 'created_closed' } })]);
+    made.origins.originOf.mockResolvedValueOnce({ kind: 'letter', id: LETTER } as never);
+    made.records.selection
+      .mockResolvedValueOnce({ records: [], overflowed: false } as never)
+      .mockResolvedValueOnce({
+        records: [{ kind: 'letter', id: LETTER, typeId: TYPE, stageId: STAGE }],
+        overflowed: false,
+      } as never);
+    await made.writer.write(
+      event(TASK_EVENTS.STAGE_CHANGED, {
+        taskId: TASK,
+        toStageId: STAGE,
+        fromState: 'active',
+        toState: 'closed',
+      }),
+    );
+    expect(made.origins.originOf).toHaveBeenCalledWith(TASK);
+    expect(made.queue.enqueue).toHaveBeenLastCalledWith([
+      {
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'letter',
+        recordId: LETTER,
+        eventId: EVENT,
+        eventRecord: { kind: 'task', id: TASK },
+      },
+    ]);
+  });
+
+  it('вернулась в работу — только «вернулась», «получила итог» не будится (#463)', async () => {
+    const made = makeWriter([
+      rule('closed', { event: { kind: 'created_closed' } }),
+      rule('reopened', { event: { kind: 'created_reopened' } }),
+    ]);
+    made.origins.originOf.mockResolvedValueOnce({ kind: 'letter', id: LETTER } as never);
+    await made.writer.write(
+      event(TASK_EVENTS.STAGE_CHANGED, { taskId: TASK, fromState: 'closed', toState: 'active' }),
+    );
+    const last = made.queue.enqueue.mock.calls.at(-1) as unknown as [{ ruleIds: string[] }[]];
+    expect(last[0][0]!.ruleIds).toEqual(['reopened']);
+  });
+
+  it('смена стадии без входа/выхода из итога источник не трогает (#463)', async () => {
+    const made = makeWriter([rule('r1', { event: { kind: 'created_closed' } })]);
+    await made.writer.write(
+      event(TASK_EVENTS.STAGE_CHANGED, { taskId: TASK, fromState: 'active', toState: 'done' }),
+    );
+    expect(made.origins.originOf).not.toHaveBeenCalled();
+  });
+
+  it('обычное событие записи не будит правила «созданная задача» (#463)', async () => {
+    const made = makeWriter([rule('r1', { event: { kind: 'created_closed' } })]);
+    await made.writer.write(event(TASK_EVENTS.CREATED, { taskId: TASK }));
+    expect(made.queue.enqueue).toHaveBeenCalledWith([]);
   });
 
   it('запись без типа (удалена/без маршрута) — очередь не трогается', async () => {

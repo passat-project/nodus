@@ -1,7 +1,10 @@
 /* eslint-disable nodus-internal/max-lines-warn -- окно дозаполнения (#436): галочки × исполнитель × папка — один сценарий кнопки */
 import { describe, expect, it, vi } from 'vitest';
 import {
+  effectiveCreationForm,
   workflowStepSchema,
+  type CreationForm,
+  type ProcessType,
   type TaskTemplate,
   type WorkflowAction,
   type WorkflowStep,
@@ -18,7 +21,19 @@ import { StepInputs } from './step-inputs.service.js';
 
 const TX = { tx: true } as never;
 const TEMPLATE = '00000000-0000-4000-8000-0000000000b1';
+const TYPE_ID = '00000000-0000-4000-8000-0000000000a1';
 const ACTOR: WorkflowActor = { id: 'bob', permissions: [] };
+/** Форма создания типа шаблона (#463): окно рисует по ней. */
+const CREATION: CreationForm = {
+  fields: [{ key: 'description', label: null, required: true, preset: null }],
+  chips: [],
+};
+const TYPE = {
+  id: TYPE_ID,
+  category: 'task',
+  archivedAt: null,
+  creationForm: CREATION,
+} as unknown as ProcessType;
 /** Подразделения шага — галочки окна. */
 const DEPT_1 = '00000000-0000-4000-8000-0000000000e1';
 const DEPT_2 = '00000000-0000-4000-8000-0000000000e2';
@@ -40,7 +55,7 @@ const source = (extra: Partial<ConditionRecordData> = {}): ConditionRecordData =
 
 const template = (extra: Partial<TaskTemplate> = {}): TaskTemplate => ({
   id: TEMPLATE,
-  typeId: '00000000-0000-4000-8000-0000000000a1',
+  typeId: TYPE_ID,
   name: 'Задание сметчику',
   title: { kind: 'literal', value: 'Проверить смету' },
   fields: [],
@@ -72,6 +87,8 @@ function harness(
     source?: Partial<ConditionRecordData>;
     heads?: Map<string, string>;
     people?: string[];
+    type?: ProcessType | null;
+    values?: { title: string; deadline: string | null; customFields: Record<string, unknown> };
   } = {},
 ) {
   const runtime = {
@@ -119,6 +136,14 @@ function harness(
       ids.map((id) => ({ id, displayName: `Сотрудник ${id}`, avatarUrl: null })),
     ),
   };
+  const catalog = {
+    typeById: vi.fn(async () => (opts.type === undefined ? TYPE : opts.type)),
+  };
+  const runner = {
+    templateValues: vi.fn(
+      async () => opts.values ?? { title: 'Проверить смету', deadline: null, customFields: {} },
+    ),
+  };
   const service = new StepInputs(
     conditions as never,
     workflows as never,
@@ -129,8 +154,21 @@ function harness(
     creator as never,
     tasks as never,
     profiles as never,
+    catalog as never,
+    runner as never,
   );
-  return { service, workflows, templates, picks, targets, creator, tasks, profiles };
+  return {
+    service,
+    workflows,
+    templates,
+    picks,
+    targets,
+    creator,
+    tasks,
+    profiles,
+    catalog,
+    runner,
+  };
 }
 
 const decorate = (
@@ -170,6 +208,8 @@ describe('StepInputs — галочки «уже выдано» (#436)', () => {
         defaultAssignee: null,
         folder: false,
         projectId: 'project-1',
+        pickPeople: false,
+        form: null,
       },
     ]);
   });

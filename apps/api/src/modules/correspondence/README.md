@@ -204,6 +204,55 @@ resume). Секреты — только `.env` владельца/песочн�
   что у задач (ADR-0041 п.9). Отказ — 422 `PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT`.
   Тип письма не меняется, поэтому проверка нужна только при привязке проекта.
 
+## Резолюция и поручения (#463)
+
+- **Реквизиты резолюции** — колонки письма `executor_id` (исполнитель
+  письма — кому руководитель поручил расписать поручения), `resolver_id`
+  (расписавший — закрывает только он) и `resolution` (текст резолюции);
+  срок один — `response_deadline`. Пишет только
+  `letters/letter-resolution.writer.ts` (`apply`): люди — действующие
+  сотрудники (иначе 422 `VALIDATION_FAILED` с `details.userIds`), адресат
+  очищенным не бывает, проект после первого поручения — только чтение (422
+  с `details.field = 'project'`), до этого — та же проверка привязки, что у
+  регистрации и PATCH (#665). События — одно `letter_updated` на скалярные
+  реквизиты (`resolution`, `executorId`, `resolverId`, `addresseeId`,
+  `responseDeadline`, `projectId`) и одно `letter_participants_changed` на
+  смену состава наблюдателей/получателей; без изменений — ни записи, ни
+  событий.
+- **Роли письма** (`workflow/letter-role-people.ts`) — один словарь для
+  `subject()` адаптера, людей шагов и держателей: `registrar`, `addressee`,
+  `executor`, `resolver`, `participant`, `observer`, `reader` и `author`
+  (только у исходящих). Строки `letter_participants` — по строке на роль:
+  `participant | observer | reader | task` (последняя — производная, см.
+  «Круг поручений»).
+- **Окно перехода с разделом «Поля»**: `applyForm` адаптера пишет
+  `resolution/executorId/deadline/projectId/observerIds/readerIds/addresseeId`
+  писателем реквизитов и `customFields` штатным писателем значений письма;
+  задачные поля (`description`, `assigneeId`, `plannedMinutes`) — 422
+  `WORKFLOW_TRANSITION_FORM_INVALID` с `unexpected`. Порядок — сначала
+  раздел «Регистрация», затем «Поля» (дифф считается по свежей строке).
+- **Шаг «Изменить поля»** (`letter-step-target.ts`): срок (`deadline`) и
+  системные поля шага (`resolution/executor/resolver/addressee`) — тем же
+  писателем; приоритет — отказ 422 (у письма его нет).
+- **Факты гейтов**: `deadline` — срок письма, `filledFields` — заполненность
+  полей категории (`resolution`, `executor`, `project`, `readers`,
+  `addressee`) для проверок окна и правил.
+- **DTO карточки**: `executor`, `resolver` (ссылки, как адресат),
+  `resolution`, `observers`/`readers` (ссылки по строкам ролей),
+  `projectLocked` — из письма уже созданы поручения. `awaiting` и `press`
+  заполняет проекция держателей (#463), пока — пусто/null.
+- **`GET /letters/:id/assignments`** (`letterAssignmentsSchema`): поручения
+  письма — задачи из `record_origins` через порт `TASK_ORIGIN_READER` с
+  видимостью смотрящего (чужие конфиденциальные не показываются);
+  `closed` — сколько с итогом, `spentMinutes` — сумма часов с подзадачами по
+  видимым. Невидимое письмо — 404 без оракула.
+- **Круг поручений** (`events/letter-assignment-members.handler.ts`):
+  `task.created/assigned/participants_changed/deleted` → источник задачи —
+  письмо → роль `task` пересобирается `participantsOfCreated` (постановщик,
+  ответственный, соисполнители, наблюдатели) в транзакции; состав
+  изменился — `letter_participants_changed`. Идемпотентно, таблиц задач
+  обработчик не читает (I3).
+
 ## Запреты
 
 - Не импортировать модули `workflows`, `chat`, `files`, `crm`, `dictionaries`

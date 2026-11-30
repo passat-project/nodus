@@ -37,6 +37,16 @@ export interface TransitionExecution {
 export const WORKFLOW_ENGINE = Symbol('WORKFLOW_ENGINE');
 
 export interface WorkflowEnginePort {
+  /** Блокировка записи на транзакцию (#463): правило берёт её ДО проверки
+   *  условий — два одновременных события одной записи сериализуются, и
+   *  второе видит уже новый статус, а не падает на переходе. */
+  lock(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<void>;
+
+  /** От кого ждут кнопку (#463, ADR-0026 п.2): люди ролей кнопок-переходов
+   *  «действие» текущего статуса и ожидающие отметки сбора; право держателя
+   *  не даёт. Вход проекции «требует моего действия». */
+  awaiting(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<string[]>;
+
   /** Кнопки маршрута, доступные актору (условия «кто» пройдены; гейты —
    *  с причинами блокировки). */
   available(

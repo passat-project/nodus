@@ -256,6 +256,17 @@ export interface WorkflowEntityAdapter {
   ): Promise<void>;
 
   /** Сколько сущностей в каждой из стадий (диалог публикации, мета списка). */
+  /** Люди ролей записи (#463): обратная сторона `subject().roles` —
+   *  держатели «требует моего действия» и источник сбора `role`. */
+  peopleOfRoles?(
+    tx: TransactionClient,
+    entityId: string,
+    roles: readonly string[],
+  ): Promise<string[]>;
+
+  /** Ожидающие отметки открытого сбора (по очереди — только чья очередь). */
+  pressWaiting?(tx: TransactionClient, entityId: string): Promise<string[]>;
+
   countByStages(
     stageIds: readonly string[],
     tx?: TransactionClient,

@@ -70,7 +70,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     private readonly txRunner: TransactionRunner,
     private readonly conditions: ConditionEvaluator,
     private readonly steps: StepRunner,
-    @Inject(WORKFLOW_ENGINE) private readonly engine: Pick<WorkflowEnginePort, 'execute'>,
+    @Inject(WORKFLOW_ENGINE) private readonly engine: Pick<WorkflowEnginePort, 'execute' | 'lock'>,
     private readonly events: EventBus,
     private readonly logger: PinoLogger,
   ) {
@@ -158,6 +158,11 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     try {
       const outcome = await this.txRunner.run(
         async (tx): Promise<WorkflowRuleRunStatus | 'duplicate'> => {
+          // Запись — под замком ДО условий (#463): два одновременных события
+          // одной записи («оба последних поручения закрылись») идут по
+          // очереди — второе видит новый статус и пропускается условием, а не
+          // падает на переходе, засчитывая сбой автоотключения.
+          if (recordKind !== 'node') await this.engine.lock(tx, recordId, recordKind);
           if (await this.repo.findRun(ruleId, recordId, eventId, tx)) return 'duplicate';
           const runtime = await this.conditions.runtime(tx, host, actor);
           for (const [index, condition] of enabled.conditions.entries()) {
@@ -180,6 +185,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
             owner: { kind: 'rule', id: enabled.id, name: enabled.name },
             depth: 0,
             chain,
+            ...(data.eventRecord ? { eventRecord: data.eventRecord } : {}),
             transition: async (innerTx, record, choice, opts) => {
               await this.engine.execute(innerTx, record.id, record.kind, actor, choice, {
                 ...(opts.form ? { form: opts.form } : {}),

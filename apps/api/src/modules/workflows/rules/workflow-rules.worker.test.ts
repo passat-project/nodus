@@ -90,7 +90,7 @@ function makeWorker(
     txRunner as never,
     conditions as never,
     steps as never,
-    { execute: vi.fn() } as never,
+    { execute: vi.fn(), lock: vi.fn(async () => undefined) } as never,
     events as never,
     logger as never,
   );

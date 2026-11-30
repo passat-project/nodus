@@ -1,4 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- движок перехода и действия: порядок нажатия (окно → гейты → номера → статус → журнал → шаги #634) читается одним файлом */
+import { awaitingOf } from './awaiting-roles.js';
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable } from '@nestjs/common';
@@ -74,6 +75,15 @@ export class WorkflowEngine implements WorkflowEnginePort {
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     private readonly steps: StepRunner,
   ) {}
+
+  lock(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<void> {
+    return this.adapters.get(category).lock(tx, entityId);
+  }
+
+  /** От кого ждут кнопку (#463, ADR-0026): `awaitingOf`. */
+  awaiting(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<string[]> {
+    return awaitingOf(tx, this.adapters.get(category), this.workflows, entityId);
+  }
 
   async available(
     tx: TransactionClient,
