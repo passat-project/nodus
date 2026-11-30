@@ -245,6 +245,8 @@ pub fn run() {
             timer_widget::set_timer_widget_state,
             timer_widget::timer_widget_set_size,
             timer_widget::timer_widget_start_drag,
+            timer_widget::timer_widget_drag_to,
+            timer_widget::timer_widget_drag_end,
             timer_widget::timer_widget_action,
         ])
         .run(tauri::generate_context!())

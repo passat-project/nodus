@@ -65,6 +65,8 @@ export function TimerPlate() {
   /** Текущая применённая ширина окна — старт анимации. */
   const widthNow = useRef(0);
   const animFrame = useRef(0);
+  /** rAF-троттлинг рельсового drag — один IPC на кадр. */
+  const dragFrame = useRef(0);
   const readySent = useRef(false);
 
   // Прозрачное окно + запрет скролла (как у попапов): впритык-геометрия на
@@ -238,17 +240,33 @@ export function TimerPlate() {
 
   function onBodyPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const drag = dragTrack.current;
-    if (!drag || drag.pointerId !== event.pointerId || drag.dragging) return;
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
-    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
-    drag.dragging = true;
-    suppressClick.current = true;
-    void invoke('timer_widget_start_drag').catch(() => undefined);
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.dragging) {
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.dragging = true;
+      suppressClick.current = true;
+      // Захват указателя: движение продолжает приходить даже когда курсор
+      // уехал за пределы узкого окна пилюли — рельса не обрывается.
+      (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+    }
+    // Рельса периметра: курсор уходит в Rust каждый кадр (screenX/Y —
+    // логические экранные координаты), окно едет за пальцем мгновенно.
+    if (dragFrame.current) return;
+    const sx = event.screenX;
+    const sy = event.screenY;
+    dragFrame.current = requestAnimationFrame(() => {
+      dragFrame.current = 0;
+      void invoke('timer_widget_drag_to', { x: sx, y: sy }).catch(() => undefined);
+    });
   }
 
   function endBodyPointer(event: React.PointerEvent<HTMLDivElement>) {
-    if (dragTrack.current?.pointerId === event.pointerId) dragTrack.current = null;
+    const drag = dragTrack.current;
+    if (drag?.pointerId !== event.pointerId) return;
+    if (drag.dragging) void invoke('timer_widget_drag_end').catch(() => undefined);
+    dragTrack.current = null;
   }
 
   /** Capture-фаза: если был настоящий хват, клик (в т.ч. по кнопке под
@@ -293,7 +311,7 @@ export function TimerPlate() {
   // Скругления по касаниям рамок монитора (концепт): угол у рамки прямой,
   // скруглён только внутренний; вне рамок — капсула.
   const touch = data.dock?.touch;
-  const round = '999px';
+  const round = '10px';
   const radius = touch
     ? `${touch.top || touch.left ? '0' : round} ${touch.top || touch.right ? '0' : round} ${
         touch.bottom || touch.right ? '0' : round
@@ -314,10 +332,7 @@ export function TimerPlate() {
       onPointerCancel={endBodyPointer}
       onClick={onBodyClick}
     >
-      <div
-        ref={contentRef}
-        className={`flex h-[50px] w-max items-center gap-2 px-3 ${mirror ? 'flex-row-reverse' : ''}`}
-      >
+      <div ref={contentRef} className="flex h-[50px] w-max items-center gap-2 px-3">
         <StatusDot paused={paused} />
         {expanded ? (
           // Имя задачи кликабельно — карточка задачи в портале; длинное

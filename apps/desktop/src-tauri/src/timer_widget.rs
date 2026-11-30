@@ -197,9 +197,10 @@ pub(crate) fn frame_touches(x: i32, y: i32, w: i32, h: i32, area: WorkArea) -> (
     )
 }
 
-/// Зеркало порядка элементов: правое ребро и правая половина верхнего —
-/// раскрытие идёт влево, к центру экрана: имя у рамки, кнопки к центру,
-/// стрелка смотрит в сторону расширения/сужения (вердикт владельца #1049).
+/// Направление расширения пилюли (для стрелки, НЕ для flip раскладки —
+/// раскладка не зеркалится нигде, вердикт владельца 30.11: стрелка не должна
+/// прыгать с конца на конец). True — раскрытие идёт влево (правое ребро и
+/// правая половина верхнего): рост ширины там уводит левый край к центру.
 fn mirrored(dock: Dock) -> bool {
     dock.edge == Edge::Right || (dock.edge == Edge::Top && dock.ratio > 0.5)
 }
@@ -818,6 +819,68 @@ fn update_settings_types_valid(payload: &serde_json::Value) -> bool {
     ["expanded", "showSeconds"]
         .iter()
         .all(|key| payload.get(key).is_none_or(|value| value.is_boolean()))
+}
+
+
+/// Рельсовое перетаскивание (вердикт владельца 30.11): точка курсора в
+/// логических экранных px проецируется на периметр — пилюля мгновенно едет
+/// за пальцем вдоль ребра, в том числе огибая углы. Вызывается серией из
+/// pointermove мини-UI; магнит углов и выбор ребра — тот же snap_to_edge.
+#[tauri::command]
+pub fn timer_widget_drag_to(
+    app: AppHandle,
+    window: WebviewWindow,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    if !is_widget(window.label()) {
+        return Err("invalid_window".into());
+    }
+    if !x.is_finite() || !y.is_finite() {
+        return Err("invalid_payload".into());
+    }
+    let Some((area, scale)) = work_area_for(&app) else {
+        return Ok(());
+    };
+    let (width, height, prev) = {
+        let st = state();
+        (st.width, st.height, (st.dock.edge, mirrored(st.dock)))
+    };
+    let w = (width.clamp(MIN_W, MAX_W) * scale).round() as i32;
+    let h = (height.clamp(MIN_H, MAX_H) * scale).round() as i32;
+    let cx = (x * scale).round() as i32;
+    let cy = (y * scale).round() as i32;
+    let dock = snap_to_edge(cx, cy, area, w, h);
+    let changed_edge = {
+        let mut st = state();
+        st.dock = dock;
+        st.placed = None;
+        (dock.edge, mirrored(dock)) != prev
+    };
+    reposition(&app);
+    // Зеркало/скругления зависят от ребра — пушим мини-UI только на смену
+    // (кадры движения вдоль одного ребра eval не спамят).
+    if changed_edge {
+        push_state_to_window(&app);
+    }
+    Ok(())
+}
+
+/// Завершение рельсового хвата: док запоминается локально один раз, а не
+/// каждый кадр движения.
+#[tauri::command]
+pub fn timer_widget_drag_end(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if !is_widget(window.label()) {
+        return Err("invalid_window".into());
+    }
+    let dock = state().dock;
+    save_dock(&app, dock);
+    log::info!(
+        "timer-widget: рельсовый хват завершён на {:?} ratio={:.3}",
+        dock.edge,
+        dock.ratio
+    );
+    Ok(())
 }
 
 /// Действие пользователя из мини-UI (pause/resume/stop/open-task/
