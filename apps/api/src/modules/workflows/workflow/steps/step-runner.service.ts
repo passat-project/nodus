@@ -79,6 +79,9 @@ export interface StepRunContext {
   /** Глубина цепочки правил (#448): сколько правил подряд привело к
    *  изменению. У шагов кнопки её нет — у кнопок свой каскад (`depth`). */
   chain?: number;
+  /** «Запись события» правила (#463): задача, созданная из хозяина, у
+   *  событий «созданная задача получила итог / вернулась в работу». */
+  eventRecord?: { kind: 'task'; id: string };
   /** Окно дозаполнения шагов создания задач (#436) — только у нажатой кнопки. */
   inputs?: Readonly<Record<string, CreateTasksInput>>;
   transition: StepTransitionFn;
@@ -394,6 +397,10 @@ export class StepRunner {
           authorId: ctx.actor.id,
           text,
           via,
+          // Итог «записи события» (#463): блок «Задача «…»: итог» в чате.
+          ...(step.attach === 'event_result' && ctx.eventRecord
+            ? { eventRecord: ctx.eventRecord }
+            : {}),
         },
         { actorId: ctx.actor.id, aggregateType: hostKind, aggregateId: ctx.host.id },
       );
