@@ -282,7 +282,7 @@ function CardAction({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-current/70 transition-colors hover:bg-current/10 hover:text-current disabled:cursor-default disabled:opacity-50"
+      className="-ml-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-xs text-current/70 transition-colors hover:bg-current/10 hover:text-current disabled:cursor-default disabled:opacity-50"
     >
       <Icon className="size-3.5" strokeWidth={2} aria-hidden />
       {children}
