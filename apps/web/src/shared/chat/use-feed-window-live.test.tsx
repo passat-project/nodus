@@ -1,16 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 
-import {
-  blocksOf,
-  FeedLayout,
-  GAP,
-  ids,
-  mountFeed,
-  probe,
-  resetFeed,
-  ROW_H,
-} from './feed-window.fixture.js';
+import { FeedLayout, GAP, ROW_H } from './feed-layout.js';
+import { blocksOf, ids, mountFeed, probe, resetFeed } from './feed-window.fixture.js';
 import type { FeedBlock } from './use-feed-window.js';
 
 /**

@@ -2,16 +2,8 @@
 import { act } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  blocksOf,
-  FeedLayout,
-  GAP,
-  IntersectionObserverStub,
-  m,
-  mountFeed,
-  resetFeed,
-  ROW_H,
-} from './feed-window.fixture.js';
+import { FeedLayout, GAP, IntersectionObserverStub, ROW_H } from './feed-layout.js';
+import { blocksOf, m, mountFeed, resetFeed } from './feed-window.fixture.js';
 import { MAX_AUTO_PAGES } from './use-history-loader.js';
 
 /** Шаг блока (ряд + зазор). */

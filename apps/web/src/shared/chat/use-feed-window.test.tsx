@@ -3,17 +3,8 @@ import { act } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FeedBlock } from './use-feed-window.js';
-import {
-  block,
-  blocksOf,
-  FeedLayout,
-  GAP,
-  ids,
-  mountFeed,
-  probe,
-  resetFeed,
-  ROW_H,
-} from './feed-window.fixture.js';
+import { FeedLayout, GAP, ROW_H } from './feed-layout.js';
+import { block, blocksOf, ids, mountFeed, probe, resetFeed } from './feed-window.fixture.js';
 
 /** Шаг блока (ряд + зазор) и шапка колонки над первым блоком. */
 const STEP = ROW_H + GAP;

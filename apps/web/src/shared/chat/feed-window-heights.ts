@@ -66,6 +66,30 @@ export function noteAverageHeight(height: number): void {
   averageHeight = height;
 }
 
+/** Запас окна за краями экрана (px): больше зоны предзапроса истории
+ *  (HISTORY_TRIGGER_PX = 600) — когда сентинел входит в зону, окно уже
+ *  доходит до верха списка, и догруженная страница встаёт в DOM сразу. */
+export const FEED_OVERSCAN_MIN_PX = 900;
+/** Потолок стартового хвоста и хвоста у низа (блоков) — страховка от
+ *  вырожденных блоков нулевой высоты. */
+const TAIL_BLOCKS = 150;
+/** Минимум блоков стартового хвоста. */
+const MIN_TAIL_BLOCKS = 8;
+/** Экран до первого замера вьюпорта (px) — реф вьюпорта пуст в первом рендере. */
+const VIEWPORT_GUESS_PX = 900;
+
+/** Стартовый хвост (блоков): по оценке высоты — закрыть экран с запасом.
+ *  Константный хвост в 150 блоков (~450 сообщений) держал главный поток 1,4 с
+ *  на каждом переключении бесед (трасса, Chromium 156). */
+export function tailCountFor(scope: string, viewportHeight: number | undefined): number {
+  const screen = viewportHeight || VIEWPORT_GUESS_PX;
+  const count =
+    Math.ceil(
+      (screen + FEED_OVERSCAN_MIN_PX) / Math.max(MIN_ESTIMATE_PX, averageBlockHeight(scope)),
+    ) + 2;
+  return Math.min(TAIL_BLOCKS, Math.max(MIN_TAIL_BLOCKS, count));
+}
+
 /** Сброс памяти высот (стенд: тесты не зависят от порядка). */
 export function resetHeightMemory(): void {
   memories.clear();

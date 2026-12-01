@@ -17,6 +17,7 @@ import {
   EMPTY_RANGE,
   type FeedWindowRange,
   remapRange,
+  sameKeys,
   sameRange,
   spacerPair,
   tailRange,
@@ -27,6 +28,7 @@ import {
 import {
   anchorShift,
   captureAnchor,
+  columnGapOf,
   measureBlocks,
   measureHeader,
   rowIn,
@@ -36,11 +38,13 @@ import {
 } from './feed-window-geometry.js';
 import {
   averageBlockHeight,
-  MIN_ESTIMATE_PX,
+  FEED_OVERSCAN_MIN_PX,
   peekHeightMemory,
   predictOffsets,
+  tailCountFor,
 } from './feed-window-heights.js';
 import { createFeedNavigation, type PendingReveal } from './feed-window-navigation.js';
+import { useFeedResizeObserver } from './use-feed-window-observer.js';
 import type { FeedBlock, FeedList, FeedWindowApi } from './feed-window-types.js';
 
 export type { FeedBlock, FeedWindowApi } from './feed-window-types.js';
@@ -83,44 +87,16 @@ export type { FeedBlock, FeedWindowApi } from './feed-window-types.js';
  *   таблица высот, а окно каждый кадр следует за экраном — перелёт остаётся
  *   видимым движением на любое расстояние, без телепорта.
  *
- * Строение: чистая математика — feed-window-core.ts, память высот —
- * feed-window-heights.ts, шаги прохода геометрии — feed-window-geometry.ts,
- * окно по цели — feed-window-navigation.ts, отрисовка распорок —
- * feed-window-blocks.tsx; этот файл — обвязка React: состояние, ссылки,
- * эффекты и порядок прохода. Немного больше 300 строк (I5): перенос списка в
- * рендере, проход геометрии и слежение за экраном делят одни ссылки и один
- * порядок эффектов — разносить их по хукам значило бы спрятать порядок коммита.
+ * Строение: чистая математика — feed-window-core.ts, память высот и размеры
+ * окна — feed-window-heights.ts, шаги прохода геометрии —
+ * feed-window-geometry.ts, окно по цели — feed-window-navigation.ts,
+ * отрисовка распорок — feed-window-blocks.tsx, наблюдение роста строк —
+ * use-feed-window-observer.ts; этот файл — обвязка React: состояние, ссылки,
+ * эффекты и порядок прохода.
  *
  * Распорка высотой 0 стоит с отрицательным отступом: она не добавляет лишний
  * зазор колонки — геометрия окна и полной ленты совпадают до пикселя.
  */
-
-/** Запас окна за краями экрана (px): больше зоны предзапроса истории
- *  (HISTORY_TRIGGER_PX = 600) — когда сентинел входит в зону, окно уже
- *  доходит до верха списка, и догруженная страница встаёт в DOM сразу. */
-export const FEED_OVERSCAN_MIN_PX = 900;
-/** Потолок стартового хвоста и хвоста у низа (блоков) — страховка от
- *  вырожденных блоков нулевой высоты. */
-const TAIL_BLOCKS = 150;
-/** Минимум блоков стартового хвоста. */
-const MIN_TAIL_BLOCKS = 8;
-/** Экран до первого замера вьюпорта (px) — реф вьюпорта пуст в первом рендере. */
-const VIEWPORT_GUESS_PX = 900;
-
-/** Стартовый хвост: блоков столько, чтобы по оценке высоты закрыть экран с
- *  запасом. Константный хвост в 150 блоков (~450 сообщений) держал главный
- *  поток 1,4 с на каждом переключении бесед (трасса, Chromium 156). */
-function tailCountFor(estimate: number, viewportHeight: number): number {
-  const count =
-    Math.ceil((viewportHeight + FEED_OVERSCAN_MIN_PX) / Math.max(MIN_ESTIMATE_PX, estimate)) + 2;
-  return Math.min(TAIL_BLOCKS, Math.max(MIN_TAIL_BLOCKS, count));
-}
-
-function sameKeys(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
 
 export function useFeedWindow({
   scope,
@@ -155,11 +131,7 @@ export function useFeedWindow({
   const latest = useRef<FeedList>({ blocks, keys, keyIndex, blockOfMessage, range: EMPTY_RANGE });
   /** Стартовый хвост на сейчас (блоков). */
   const tailCount = useCallback(
-    (): number =>
-      tailCountFor(
-        averageBlockHeight(scope),
-        viewportRef.current?.clientHeight || VIEWPORT_GUESS_PX,
-      ),
+    (): number => tailCountFor(scope, viewportRef.current?.clientHeight),
     [scope, viewportRef],
   );
 
@@ -206,29 +178,11 @@ export function useFeedWindow({
 
   const blockEls = useRef(new Map<string, HTMLElement>());
   const refCallbacks = useRef(new Map<string, RefCallback<HTMLDivElement>>());
-  const observed = useRef(new Map<string, HTMLElement>());
-  const resizeObserver = useRef<ResizeObserver | null>(null);
   const topSpacerRef = useRef<HTMLDivElement | null>(null);
   const bottomSpacerRef = useRef<HTMLDivElement | null>(null);
   /** Таблица прошлой геометрии — «до изменения»: сдвиг считается против неё. */
   const snapshot = useRef<FeedSnapshot | null>(null);
   const pendingReveal = useRef<PendingReveal | null>(null);
-
-  /** Зазор колонки — из живой раскладки родителя блоков. Нет раскладки
-   *  (стенд) — прежний замер либо проп. */
-  const columnGap = useCallback((): number => {
-    for (const el of blockEls.current.values()) {
-      const parent = el.parentElement;
-      const css = parent ? getComputedStyle(parent).rowGap : '';
-      const value = css === 'normal' ? 0 : Number.parseFloat(css);
-      if (Number.isFinite(value)) {
-        gapRef.current = value;
-        return value;
-      }
-      break;
-    }
-    return gapRef.current;
-  }, []);
 
   const overscan = useCallback((): number => {
     const viewport = viewportRef.current;
@@ -275,7 +229,10 @@ export function useFeedWindow({
       snapshot.current = null;
       return;
     }
-    const gap = columnGap();
+    // Зазор колонки — из живой раскладки (стенд без раскладки — прежний замер
+    // либо проп); запоминается: на нём же предсказываются распорки в рендере.
+    const gap = columnGapOf(blockEls.current, gapRef.current);
+    gapRef.current = gap;
     // 1. Таблица высот (feed-window-geometry.ts): измерить отрисованные →
     //    память; остальное — память либо оценка, живущая до измерения.
     const measured = measureBlocks(scope, current, blockEls.current, estimate.current, gap);
@@ -308,7 +265,7 @@ export function useFeedWindow({
     trackFollow();
     // 4. Новый якорь — по живой геометрии.
     snapshot.current = { offsets, header, anchor: capture(offsets, header) };
-  }, [capture, columnGap, scope, trackFollow, viewportRef]);
+  }, [capture, scope, trackFollow, viewportRef]);
 
   /** Окно по цели: прыжок, место чтения, дотяжка перелёта (feed-window-navigation.ts). */
   const navigation = useMemo(
@@ -400,39 +357,13 @@ export function useFeedWindow({
   });
 
   // Рост строк (картинки, превью, шрифт, ширина колонки) — после раскладки, до
-  // отрисовки кадра; окно при необходимости переставляется в том же кадре.
-  useLayoutEffect(() => {
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      sync();
-      moveWindow();
-    });
-    resizeObserver.current = observer;
-    return () => {
-      observer.disconnect();
-      resizeObserver.current = null;
-    };
+  // отрисовки кадра: полный проход геометрии, окно при необходимости
+  // переставляется в том же кадре.
+  const onResize = useCallback((): void => {
+    sync();
+    moveWindow();
   }, [moveWindow, sync]);
-  useLayoutEffect(() => {
-    const observer = resizeObserver.current;
-    if (!observer) return;
-    const mounted = new Set<string>();
-    for (let i = range.start; i < range.end; i++) {
-      const key = keys[i] ?? '';
-      const el = blockEls.current.get(key);
-      if (!el) continue;
-      mounted.add(key);
-      if (!observed.current.has(key)) {
-        observer.observe(el);
-        observed.current.set(key, el);
-      }
-    }
-    for (const [key, el] of observed.current) {
-      if (mounted.has(key)) continue;
-      observer.unobserve(el);
-      observed.current.delete(key);
-    }
-  });
+  useFeedResizeObserver({ keys, range, blockEls, onResize });
 
   // Прокрутка: якорь — под живым краем экрана (первый видимый ряд мог
   // смениться); экран подошёл к краю окна — окно переставляется СИНХРОННО в

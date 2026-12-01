@@ -1,0 +1,124 @@
+import { useMemo, useRef } from 'react';
+import type { ChatMessage } from '@nodus/contracts';
+import { MessageScrollerItem } from '@nodus/ui/components/message-scroller';
+
+import type { useThreadStates } from './chat-queries.js';
+import type { ChatAlign } from './chat-prefs.js';
+import { DayChip } from './day-chip.js';
+import { FeedPostRow } from './feed-post-row.js';
+import { formatDayLabel, startsNewDay } from './message-groups.js';
+import type { MessageRun } from './message-groups.js';
+import { MessageRunView } from './message-run.js';
+import type { FeedBlock } from './use-feed-window.js';
+import type { useFeedSelection } from './use-feed-selection.js';
+
+/**
+ * Блоки окна ленты канала (#1134): серия постов одного автора с её дата-чипом —
+ * один блок `use-feed-window` (ключ — первый пост серии). Содержимое блока —
+ * то же, что лента рендерила напрямую.
+ *
+ * Колбэки и селект — через реф: блоки стабильны между рендерами, строки не
+ * перемонтируются, а замыкания не стареют.
+ */
+export function useChannelBlocks({
+  runs,
+  align,
+  repliesByRoot,
+  threadStates,
+  selection,
+  conversationId,
+  scope,
+  openThreadId,
+  onOpenThread,
+  onCloseThread,
+}: {
+  runs: readonly MessageRun[];
+  align: ChatAlign;
+  /** Ответы треда по корню: полоса обсуждения — у каждого поста со своими. */
+  repliesByRoot: ReadonlyMap<string, ChatMessage[]>;
+  threadStates: ReturnType<typeof useThreadStates>['data'];
+  selection: ReturnType<typeof useFeedSelection>;
+  conversationId: string;
+  scope: string;
+  openThreadId: string | null;
+  onOpenThread: (rootId: string) => void;
+  onCloseThread: () => void;
+}): FeedBlock[] {
+  const live = useRef({ onOpenThread, onCloseThread, selection });
+  live.current = { onOpenThread, onCloseThread, selection };
+  const selectionActive = selection.selectionActive;
+  const selectedSet = selection.selectedSet;
+
+  return useMemo(
+    () =>
+      runs.map((run, runIndex) => {
+        const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
+        // «По обе стороны» (#151): своя серия прижимается вправо,
+        // аватар зеркалится справа (MessageRunView), карточки — у
+        // правого края; ширина карточки (max-w-2xl) сохраняется.
+        const atEnd = run.mine && align === 'both';
+        return {
+          key: run.first.id,
+          day: formatDayLabel(run.first.createdAt),
+          messageIds: run.items.map((message) => message.id),
+          node: (
+            <>
+              {/* дата-чип при смене дня — сепаратор разрыва серии. */}
+              {startsNewDay(prevRun?.last, run.first) ? (
+                <MessageScrollerItem>
+                  <DayChip label={formatDayLabel(run.first.createdAt)} />
+                </MessageScrollerItem>
+              ) : null}
+              {/* Посты — СЕРИЯМИ одного автора/дня (вердикт владельца
+                  30.09, #164: как в чатах — один аватар на серию,
+                  липкий; имя — у первого ЧУЖОГО поста серии: свои БЕЗ
+                  имени, как в чатах (репорт владельца 01.10 #180);
+                  ритм серии — «постовый» 6px, #175). Полоса обсуждения —
+                  у КАЖДОГО поста со СВОИМИ данными (ответы/счётчик —
+                  per-message, а не по первому посту серии: баг-вердикт
+                  30.09 — ответ на второй пост серии показывал счётчик
+                  первого). */}
+              <MessageRunView
+                run={run}
+                showName={false}
+                spacing="feed"
+                renderItem={(message, attrs) => (
+                  <FeedPostRow
+                    message={message}
+                    mine={run.mine}
+                    atEnd={atEnd}
+                    showName={message.id === run.first.id && !run.mine}
+                    replies={repliesByRoot.get(message.id) ?? []}
+                    threadUnread={Boolean(threadStates?.get(message.id)?.unreadCount)}
+                    selectionActive={selectionActive}
+                    selected={selectedSet.has(message.clientMessageId)}
+                    onToggle={(shift) =>
+                      live.current.selection.toggle(message.clientMessageId, shift)
+                    }
+                    conversationId={conversationId}
+                    scope={scope}
+                    onOpenThread={(rootId) => live.current.onOpenThread(rootId)}
+                    onCloseThread={() => live.current.onCloseThread()}
+                    openThreadId={openThreadId}
+                    getSelectedMessages={() => live.current.selection.getSelectedMessages()}
+                    style={attrs.style}
+                  />
+                )}
+              />
+            </>
+          ),
+        };
+      }),
+    [
+      align,
+      conversationId,
+      openThreadId,
+      repliesByRoot,
+      runs,
+      scope,
+      selectedSet,
+      selectionActive,
+      threadStates,
+    ],
+  );
+}

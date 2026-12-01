@@ -61,6 +61,20 @@ export function rowIn(root: ParentNode, messageId: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
 }
 
+/** Зазор колонки — из живой раскладки родителя первого отрисованного блока
+ *  (масштаб интерфейса меняет rem: число из пропов промахивалось на 3 px с
+ *  блока). Нет раскладки (стенд) — прежний замер либо проп. */
+export function columnGapOf(blockEls: BlockEls, fallback: number): number {
+  for (const el of blockEls.values()) {
+    const parent = el.parentElement;
+    const css = parent ? getComputedStyle(parent).rowGap : '';
+    const value = css === 'normal' ? 0 : Number.parseFloat(css);
+    if (Number.isFinite(value)) return value;
+    break;
+  }
+  return fallback;
+}
+
 /**
  * 1. Таблица высот: измерить отрисованные блоки → память измерений; остальное —
  * память либо оценка, назначенная один раз и живущая до измерения. Средняя

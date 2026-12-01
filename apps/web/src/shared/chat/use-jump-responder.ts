@@ -37,7 +37,7 @@ export function useJumpResponder(match: {
   threadRootId: string | null;
   itemCount: number;
   /** Прокручиваемый контейнер ленты: viewport MessageScroller либо div ленты
-   *  канала (thread-feed). Якоря data-message-id ставит MessageRow. */
+   *  канала (channel-feed). Якоря data-message-id ставит MessageRow. */
   containerRef: RefObject<HTMLElement | null>;
   /** Механика окна ленты: цель в кэше, но вне окна DOM. */
   feedWindow?: FeedWindowApi | null;

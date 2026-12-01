@@ -168,6 +168,13 @@ export function sameRange(a: FeedWindowRange, b: FeedWindowRange): boolean {
   return a.start === b.start && a.end === b.end;
 }
 
+/** Те же ключи в том же порядке — список блоков не изменился. */
+export function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /** Потолок окна в блоках — страховка от вырожденных блоков нулевой высоты. */
 export const MAX_WINDOW_BLOCKS = 400;
 
