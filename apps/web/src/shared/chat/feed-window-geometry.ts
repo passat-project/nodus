@@ -271,7 +271,11 @@ export function nextWindowRange(
   const top = viewport.scrollTop - header;
   const slack = windowSlack(offsets, range, visibleRange(offsets, gap, top, viewport.clientHeight));
   const reserve = overscanPx / 2;
-  if (slack.top >= reserve && slack.bottom >= reserve) return null;
+  // У краёв списка дальше монтировать нечего — отсутствие запаса за краем
+  // не должно отключать гистерезис и вызывать лишний `flushSync` на каждый шаг.
+  const topOk = range.start === 0 || slack.top >= reserve;
+  const bottomOk = range.end >= blockCount || slack.bottom >= reserve;
+  if (topOk && bottomOk) return null;
   const next = clampWindow(windowAround(offsets, gap, top, viewport.clientHeight, overscanPx));
   return sameRange(next, range) ? null : next;
 }

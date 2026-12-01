@@ -185,12 +185,18 @@ export function clearFrames(): void {
 
 export class ResizeObserverStub {
   static readonly instances = new Set<ResizeObserverStub>();
+  readonly targets = new Set<Element>();
   constructor(readonly callback: () => void) {
     ResizeObserverStub.instances.add(this);
   }
-  observe(): void {}
-  unobserve(): void {}
+  observe(target: Element): void {
+    this.targets.add(target);
+  }
+  unobserve(target: Element): void {
+    this.targets.delete(target);
+  }
   disconnect(): void {
+    this.targets.clear();
     ResizeObserverStub.instances.delete(this);
   }
 }

@@ -29,10 +29,14 @@ export function useFeedResizeObserver({
   callback.current = onResize;
   useLayoutEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
+    const observedMap = observed.current;
     const observer = new ResizeObserver(() => callback.current());
     resizeObserver.current = observer;
     return () => {
       observer.disconnect();
+      // В StrictMode эффект монтируется повторно с новым ResizeObserver —
+      // без очистки карты следующий проход счёл бы стартовые блоки подписанными.
+      observedMap.clear();
       resizeObserver.current = null;
     };
   }, []);
@@ -45,7 +49,11 @@ export function useFeedResizeObserver({
       const el = blockEls.current.get(key);
       if (!el) continue;
       mounted.add(key);
-      if (!observed.current.has(key)) {
+      // При смене `series.key` React может перемонтировать DOM-узел под тем же
+      // `block.key` — сверяем ссылку на сам элемент, а не только наличие ключа.
+      const prev = observed.current.get(key);
+      if (prev !== el) {
+        if (prev) observer.unobserve(prev);
         observer.observe(el);
         observed.current.set(key, el);
       }

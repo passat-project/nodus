@@ -9,6 +9,8 @@ import { useAuthStore } from '../auth-store.js';
 import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { useFeedPositionStore } from './feed-position-store.js';
+import { resetHeightMemory } from './feed-window-heights.js';
+import { useJumpStore } from './jump-store.js';
 import { ThreadFeed } from './thread-feed.js';
 
 vi.mock('../api-client.js', async (importOriginal) => ({
@@ -148,6 +150,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   useFeedPositionStore.setState({ byUser: {} });
+  useJumpStore.setState({ target: null });
 });
 
 const feed = (): HTMLElement =>
@@ -269,5 +272,39 @@ describe('ThreadFeed — лента канала на окне, открытие
     expect(document.querySelector('[data-message-id="b-120"]')).not.toBeNull();
     expect(document.querySelector('[data-message-id="b-5"]')).toBeNull();
     expect(feed().scrollTop).toBe(92);
+  });
+
+  it('активный jumpTarget канала побеждает запомненное место чтения', async () => {
+    resetHeightMemory();
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.getAttribute('data-message-id') === PLACE.messageId) return rect(240, 40);
+      if (this.getAttribute('data-slot') === 'message-scroller-viewport') return rect(100, 600);
+      if (this.hasAttribute('data-feed-block')) return rect(0, 40);
+      return rect(0, 0);
+    });
+    useFeedPositionStore.setState({ byUser: { [ME]: { [SCOPE]: { ...PLACE, at: Date.now() } } } });
+    useJumpStore.getState().request(CONV, 'm180', null);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatKeys.messages(CONV), page);
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <ThreadFeed
+            conversationId={CONV}
+            onOpenThread={() => undefined}
+            onCloseThread={() => undefined}
+            openThreadId={null}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => {
+      expect(document.querySelector('[data-message-id="m180"]')).not.toBeNull();
+    });
+    // Сохранённое место `m5` подавлено — канал не открылся на начале ленты (`scrollTop = 92`).
+    expect(document.querySelector('[data-message-id="m5"]')).toBeNull();
+    expect(feed().scrollTop).not.toBe(92);
   });
 });

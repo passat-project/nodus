@@ -54,13 +54,31 @@ function prependPages(
     const fresh = incoming.filter((m) => !known.has(m.id));
     progressed = fresh.length > 0;
     const oldestLoaded = incoming[0]?.seq;
+    const prevOldest = old.oldestLoadedSeq ?? old.items[0]?.seq;
     const marker =
       oldestLoaded !== undefined
         ? Math.min(old.oldestLoadedSeq ?? Number.POSITIVE_INFINITY, oldestLoaded)
         : old.oldestLoadedSeq;
+    // Курсор движется строго к началу истории: при параллельном завершении
+    // медленного `ensureOlderPage` после глубокого `ensureHistoryUntil` уже
+    // достигнутый `null` или более старый курсор не откатываются назад.
+    const olderArrived =
+      oldestLoaded !== undefined && (prevOldest === undefined || oldestLoaded < prevOldest);
+    const resolvedCursor =
+      old.nextCursor === null
+        ? null
+        : nextCursor === null || olderArrived || incoming.length === 0
+          ? nextCursor
+          : old.nextCursor;
+    const mergedItems =
+      fresh.length === 0
+        ? old.items
+        : olderArrived || prevOldest === undefined
+          ? [...fresh, ...old.items]
+          : [...fresh, ...old.items].sort((a, b) => a.seq - b.seq);
     return {
-      items: [...fresh, ...old.items],
-      nextCursor,
+      items: mergedItems,
+      nextCursor: resolvedCursor,
       ...(marker !== undefined && Number.isFinite(marker) ? { oldestLoadedSeq: marker } : {}),
     };
   });

@@ -56,15 +56,25 @@ export function fastJumpToEnd(
   feedWindow?: FeedWindowApi | null,
   behavior: ScrollBehavior = 'smooth',
 ): void {
-  const maxDistance = fastJumpDistance(container);
   const liveMax = (): number => Math.max(0, container.scrollHeight - container.clientHeight);
-  const startEnd = (): void => {
-    if (behavior === 'auto') {
-      releaseScrollOwner(container);
-      container.scrollTop = liveMax();
-      feedWindow?.afterScroll();
+  if (behavior === 'auto') {
+    releaseScrollOwner(container);
+    if (feedWindow && !feedWindow.isTailMounted()) {
+      // Хвост вне окна: монтируем его со штатным запасом; `onReady` бежит в
+      // `useLayoutEffect` хозяина окна (который сам делает `sync(true)` и
+      // `settle()` после `onReady`), поэтому `afterScroll()` здесь НЕ зовём.
+      feedWindow.revealTail(() => {
+        container.scrollTop = liveMax();
+      });
       return;
     }
+    container.scrollTop = liveMax();
+    feedWindow?.afterScroll();
+    return;
+  }
+
+  const maxDistance = fastJumpDistance(container);
+  const startSmooth = (): void => {
     const goal = liveMax();
     if (goal - container.scrollTop > maxDistance) {
       container.scrollTop = Math.max(0, goal - maxDistance);
@@ -75,18 +85,14 @@ export function fastJumpToEnd(
   };
 
   if (feedWindow) {
-    const approxMax = Math.max(0, container.scrollHeight - container.clientHeight);
-    if (
-      behavior === 'auto' ||
-      !feedWindow.isTailMounted() ||
-      approxMax - container.scrollTop > maxDistance
-    ) {
+    const approxMax = liveMax();
+    if (!feedWindow.isTailMounted() || approxMax - container.scrollTop > maxDistance) {
       releaseScrollOwner(container);
-      feedWindow.revealTail(startEnd, maxDistance + FAST_JUMP_OVERSCAN_BUFFER_PX);
+      feedWindow.revealTail(startSmooth, maxDistance + FAST_JUMP_OVERSCAN_BUFFER_PX);
       return;
     }
   }
-  startEnd();
+  startSmooth();
 }
 
 /** Плавный скролл в конец ленты (стрелка без плашки: всё прочитано или

@@ -199,4 +199,63 @@ describe('ensureHistoryUntil — тихий пакетный бэкфилл до
     expect(data?.items.map((x) => x.id)).toEqual(['m100', 'm200']);
     expect(data?.nextCursor).toBeNull();
   });
+
+  it('гонка: опоздавший ensureOlderPage после ensureHistoryUntil не откатывает nextCursor', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
+      items: [m('m300', 300)],
+      nextCursor: 'cur-299',
+    });
+    let resolveSlowOlder!: (v: Paginated<ChatMessage>) => void;
+    vi.mocked(api)
+      .mockReturnValueOnce(
+        new Promise((res) => {
+          resolveSlowOlder = res;
+        }),
+      )
+      .mockResolvedValueOnce({ items: [m('m200', 200)], nextCursor: 'cur-199' })
+      .mockResolvedValueOnce({ items: [m('m100', 100)], nextCursor: null });
+
+    const slowOlder = ensureOlderPage(client, CONV);
+    // Глубокий бэкфилл прошёл до самого начала истории (`nextCursor: null`).
+    await expect(ensureHistoryUntil(client, CONV, null, 'm100', 10)).resolves.toBe(true);
+    expect(client.getQueryData<HistoryPage>(chatKeys.messages(CONV))?.nextCursor).toBeNull();
+
+    // Опоздавший ответ верхней страницы с более свежим курсором и пересечением.
+    resolveSlowOlder({ items: [m('m200', 200), m('m250', 250)], nextCursor: 'cur-199' });
+    await expect(slowOlder).resolves.toBe(true);
+
+    const data = client.getQueryData<HistoryPage>(chatKeys.messages(CONV));
+    expect(data?.nextCursor).toBeNull();
+    expect(data?.items.map((x) => x.id)).toEqual(['m100', 'm200', 'm250', 'm300']);
+  });
+
+  it('гонка с ненулевым курсором: опоздавший более свежий nextCursor не откатывает более старый', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
+      items: [m('m300', 300)],
+      nextCursor: 'cur-299',
+    });
+    let resolveSlowOlder!: (v: Paginated<ChatMessage>) => void;
+    vi.mocked(api)
+      .mockReturnValueOnce(
+        new Promise((res) => {
+          resolveSlowOlder = res;
+        }),
+      )
+      .mockResolvedValueOnce({ items: [m('m200', 200)], nextCursor: 'cur-199' })
+      .mockResolvedValueOnce({ items: [m('m100', 100)], nextCursor: 'cur-99' });
+
+    const slowOlder = ensureOlderPage(client, CONV);
+    await expect(ensureHistoryUntil(client, CONV, null, 'm100', 10)).resolves.toBe(true);
+    expect(client.getQueryData<HistoryPage>(chatKeys.messages(CONV))?.nextCursor).toBe('cur-99');
+
+    resolveSlowOlder({ items: [m('m200', 200), m('m250', 250)], nextCursor: 'cur-199' });
+    await expect(slowOlder).resolves.toBe(true);
+
+    const data = client.getQueryData<HistoryPage>(chatKeys.messages(CONV));
+    expect(data?.nextCursor).toBe('cur-99');
+    expect(data?.oldestLoadedSeq).toBe(100);
+    expect(data?.items.map((x) => x.id)).toEqual(['m100', 'm200', 'm250', 'm300']);
+  });
 });

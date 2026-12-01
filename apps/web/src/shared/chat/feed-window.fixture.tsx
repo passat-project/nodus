@@ -95,17 +95,19 @@ interface StandProps {
   layout: FeedLayout;
   viewportRef: { current: HTMLDivElement };
   loader?: LoaderOptions;
+  pinBottom?: boolean;
 }
 
 /** Пустой список сообщений стенда без догрузки — стабильная ссылка. */
 const NO_ITEMS: ChatMessage[] = [];
 
-function FeedStand({ blocks, layout, viewportRef, loader }: StandProps) {
+function FeedStand({ blocks, layout, viewportRef, loader, pinBottom }: StandProps) {
   const feedWindow = useFeedWindow({
     scope: layout.scope,
     blocks,
     gap: layout.declaredGap,
     viewportRef,
+    pinBottom,
   });
   probe.window = feedWindow.api;
   // Хук догрузки — всегда (правило хуков): без loader-опции он выключен и
@@ -151,6 +153,7 @@ export function mountFeed(
   initial: FeedBlock[],
   loader?: LoaderOptions,
   keepHeights = false,
+  pinBottom = false,
 ) {
   // Память высот — модульная: без сброса стартовый хвост зависел бы от порядка тестов.
   if (!keepHeights) resetHeightMemory();
@@ -180,11 +183,21 @@ export function mountFeed(
   const viewportRef = { current: viewport };
   const draw = (blocks: FeedBlock[], next?: LoaderOptions): void => {
     rerender(
-      withClient(createElement(FeedStand, { blocks, layout, viewportRef, loader: next ?? loader })),
+      withClient(
+        createElement(FeedStand, {
+          blocks,
+          layout,
+          viewportRef,
+          loader: next ?? loader,
+          pinBottom,
+        }),
+      ),
     );
   };
   const { rerender } = render(
-    withClient(createElement(FeedStand, { blocks: initial, layout, viewportRef, loader })),
+    withClient(
+      createElement(FeedStand, { blocks: initial, layout, viewportRef, loader, pinBottom }),
+    ),
     { container },
   );
   return {

@@ -5,6 +5,8 @@ import { ChannelFeed, channelFeedScope, isFeedRoot } from './channel-feed.js';
 import { FeedSkeleton } from './conversation-open.js';
 import { useFeedPositionGate } from './feed-position.js';
 import { feedPositionFor } from './feed-position-store.js';
+import { useJumpStore } from './jump-store.js';
+import { decideOpenAnchor } from './open-anchor.js';
 
 interface ThreadFeedProps {
   conversationId: string;
@@ -48,7 +50,16 @@ function ChannelFeedGate({
 }: ThreadFeedProps) {
   const userId = useAuthStore((s) => s.user?.id);
   const scope = channelFeedScope(conversationId);
-  const [saved] = useState(() => feedPositionFor(userId, scope));
+  // Приоритет открытия (#1135): активный явный прыжок в этот канал
+  // (поиск/уведомление/закреп/?message=) побеждает запомненное место чтения —
+  // иначе гейт дотягивал бы старое место вместо цели прыжка.
+  const [saved] = useState(
+    () =>
+      decideOpenAnchor(conversationId, null, {
+        jumpTarget: useJumpStore.getState().target,
+        position: feedPositionFor(userId, scope),
+      }).position,
+  );
   const position = useFeedPositionGate({
     conversationId,
     scope,
