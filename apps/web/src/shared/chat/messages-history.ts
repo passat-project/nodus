@@ -39,6 +39,10 @@ export function hasOlderMessages(
   return (data?.nextCursor ?? null) !== null;
 }
 
+/** Порядок сообщений в плоском кэше: оптимистичные в полёте (`seq === 0`)
+ *  всегда остаются в хвосте после всех подтверждённых (`seq > 0`). */
+const seqOrder = (m: ChatMessage): number => (m.seq === 0 ? Number.POSITIVE_INFINITY : m.seq);
+
 /** Преппендить собранные страницы (от самой старой к самой новой) в плоский
  *  кэш одним обновлением, сохранив все свежепришедшие по WS сообщения. */
 function prependPages(
@@ -53,8 +57,8 @@ function prependPages(
     const known = new Set(old.items.map((m) => m.id));
     const fresh = incoming.filter((m) => !known.has(m.id));
     progressed = fresh.length > 0;
-    const oldestLoaded = incoming[0]?.seq;
-    const prevOldest = old.oldestLoadedSeq ?? old.items[0]?.seq;
+    const oldestLoaded = incoming.find((m) => m.seq > 0)?.seq;
+    const prevOldest = old.oldestLoadedSeq ?? old.items.find((m) => m.seq > 0)?.seq;
     const marker =
       oldestLoaded !== undefined
         ? Math.min(old.oldestLoadedSeq ?? Number.POSITIVE_INFINITY, oldestLoaded)
@@ -75,7 +79,7 @@ function prependPages(
         ? old.items
         : olderArrived || prevOldest === undefined
           ? [...fresh, ...old.items]
-          : [...fresh, ...old.items].sort((a, b) => a.seq - b.seq);
+          : [...fresh, ...old.items].sort((a, b) => seqOrder(a) - seqOrder(b));
     return {
       items: mergedItems,
       nextCursor: resolvedCursor,

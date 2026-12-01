@@ -233,7 +233,7 @@ describe('ensureHistoryUntil — тихий пакетный бэкфилл до
   it('гонка с ненулевым курсором: опоздавший более свежий nextCursor не откатывает более старый', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
-      items: [m('m300', 300)],
+      items: [m('m300', 300), m('pending-opt', 0)],
       nextCursor: 'cur-299',
     });
     let resolveSlowOlder!: (v: Paginated<ChatMessage>) => void;
@@ -256,6 +256,7 @@ describe('ensureHistoryUntil — тихий пакетный бэкфилл до
     const data = client.getQueryData<HistoryPage>(chatKeys.messages(CONV));
     expect(data?.nextCursor).toBe('cur-99');
     expect(data?.oldestLoadedSeq).toBe(100);
-    expect(data?.items.map((x) => x.id)).toEqual(['m100', 'm200', 'm250', 'm300']);
+    // Оптимистичное сообщение (`seq === 0`) обязано остаться в самом хвосте, не уехать в индекс 0.
+    expect(data?.items.map((x) => x.id)).toEqual(['m100', 'm200', 'm250', 'm300', 'pending-opt']);
   });
 });
