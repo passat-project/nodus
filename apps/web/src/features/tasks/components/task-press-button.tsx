@@ -39,7 +39,6 @@ function PressStatusContent({
         variant="ghost"
         className="h-auto w-full flex-row items-center justify-between gap-2 px-2.5 py-2 whitespace-normal"
         aria-label={ui.tasks.press.analyticsTitle}
-        title={ui.tasks.press.analyticsTitle}
         onClick={onOpenStatuses}
       >
         <span className="flex shrink-0 items-center self-stretch">
@@ -118,7 +117,6 @@ export function TaskPressStatus({
         <button
           type="button"
           aria-label={`${ui.tasks.press.analyticsTitle}: ${pressed} / ${total}`}
-          title={ui.tasks.press.analyticsTitle}
           className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onMouseEnter={() => {
             setByHover(true);
@@ -220,7 +218,6 @@ export function TaskPressButton({
           <button
             type="button"
             aria-label={`${ui.tasks.press.analyticsTitle}: ${pressed} / ${total}`}
-            title={ui.tasks.press.analyticsTitle}
             className="flex shrink-0 items-center justify-center self-stretch rounded-l-md pr-1 pl-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onMouseEnter={() => {
               setByHover(true);
