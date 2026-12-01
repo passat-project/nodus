@@ -126,6 +126,21 @@ describe('useFeedPositionGate — место после перезапуска (
     expect(feedPositionFor(USER, SCOPE)).toBeNull();
   });
 
+  it('запрос сообщений упал — null: беседа открывается как обычно, место в хранилище цело', () => {
+    useFeedPositionStore.getState().save(USER, SCOPE, { messageId: 'm50', seq: 50, offset: -12 });
+    // 403 или постоянный 5xx (#1051): ждать нечего — скелетон не держим.
+    vi.mocked(useConversationMessages).mockReturnValue({
+      data: undefined,
+      isError: true,
+    } as never);
+    const { result } = gate(position);
+    expect(result.current).toBeNull();
+    // Отказ сети не доказывает, что место недостижимо: при следующем
+    // открытии попробуем снова — место НЕ стирается.
+    expect(feedPositionFor(USER, SCOPE)).toMatchObject({ messageId: 'm50', seq: 50 });
+    expect(ensureOlderPage).not.toHaveBeenCalled();
+  });
+
   it('места нет — null сразу, кэш сообщений не читается', () => {
     cache([msg(1)], null);
     const { result } = gate(null);

@@ -193,9 +193,9 @@ export function FeedPositionAnchor({
  * скелет, пока $hook возвращает undefined.
  *
  * undefined — ждём (первая страница/бэкфилл); null — места нет либо оно
- * недостижимо (история кончилась, потолок бэкфилла): место снимается, лента
- * открывается как обычно — без места; значение — цель готова (само сообщение
- * либо ближайший ряд не новее места).
+ * недостижимо (история кончилась, потолок бэкфилла, ошибка запроса): место
+ * снимается, лента открывается как обычно — без места; значение — цель готова
+ * (само сообщение либо ближайший ряд не новее места).
  */
 const BACKFILL_PAGE_LIMIT = 60;
 const BACKFILL_TIME_LIMIT_MS = 6_000;
@@ -221,7 +221,7 @@ export function useFeedPositionGate({
   const isRowRef = useRef(isRow);
   isRowRef.current = isRow;
   // Наблюдатель кэша нужен только ради места: без него хук не активен.
-  const { data } = useConversationMessages(position ? conversationId : '');
+  const { data, isError } = useConversationMessages(position ? conversationId : '');
   const attempts = useRef(0);
   const startedAt = useRef(0);
   const [gaveUp, setGaveUp] = useState(false);
@@ -229,6 +229,12 @@ export function useFeedPositionGate({
 
   let ready: FeedPosition | null | undefined;
   if (!position) {
+    ready = null;
+  } else if (isError) {
+    // Запрос сообщений не отвечает (403, постоянный 5xx): ждать нечего —
+    // лента открывается как обычно, тело само покажет состояние ошибки
+    // (#1051). Место НЕ стираем: сетевой отказ не доказывает, что место
+    // недостижимо — при следующем открытии попробуем снова.
     ready = null;
   } else if (data !== undefined) {
     const target = resolveFeedPosition(position, data.items, isRowRef.current);
