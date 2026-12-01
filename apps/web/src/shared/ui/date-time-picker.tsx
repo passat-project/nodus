@@ -1,6 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- пикер даты и времени: календарь, годовой блок и время одним примитивом (#1100) */
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import {
@@ -194,9 +194,14 @@ export function DateTimePicker({
     setView((v) => ({ ...v, year: v.year + delta }));
   }
 
+  // Не перезаписываем собственный `aria-label` кастомного триггера,
+  // но если его нет — прокидываем обязательный `ariaLabel` пикера.
+  const childHasAriaLabel =
+    isValidElement<{ 'aria-label'?: string }>(children) && Boolean(children.props['aria-label']);
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild aria-label={children ? undefined : ariaLabel}>
+      <PopoverTrigger asChild aria-label={children && !childHasAriaLabel ? ariaLabel : undefined}>
         {children ?? (
           <button
             type="button"

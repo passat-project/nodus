@@ -133,4 +133,41 @@ describe('история изменений отсутствий (#1097)', () =>
     fireEvent.click(screen.getByRole('radio', { name: 'Все' }));
     expect(screen.getByText('Записей: 1')).toBeTruthy();
   });
+
+  it('видимость фильтра сотрудника зависит от scope (сотрудник / руководитель / кадры, #1171)', () => {
+    const twoUsers = [
+      { id: 'u1', displayName: 'Воронич Алина Петровна', avatarUrl: null, status: 'active' },
+      { id: 'u2', displayName: 'Ночная Анна Сергеевна', avatarUrl: null, status: 'active' },
+    ] as unknown as UserListItem[];
+    // Обычный сотрудник без подчинённых: фильтр «Сотрудник» скрыт.
+    renderDialog({
+      users: twoUsers,
+      scope: { actorId: 'u1', all: false, subordinateIds: new Set() },
+    });
+    expect(screen.queryByRole('combobox', { name: 'Сотрудник' })).toBeNull();
+    expect(screen.queryByText('Все сотрудники')).toBeNull();
+    cleanup();
+
+    // Руководитель с подчинённым: выпадающий список только из себя и подчинённых.
+    renderDialog({
+      users: twoUsers,
+      scope: { actorId: 'u1', all: false, subordinateIds: new Set(['u2']) },
+    });
+    const managerSelect = screen.getByRole('combobox', { name: 'Сотрудник' });
+    expect(managerSelect).toBeTruthy();
+    fireEvent.click(managerSelect);
+    fireEvent.click(screen.getByRole('option', { name: 'Ночная Анна' }));
+    expect(managerSelect.textContent).toContain('Ночная Анна');
+    cleanup();
+
+    // Повторное открытие актуализирует даты (в т.ч. «по сегодня»).
+    const { rerender } = renderDialog({ open: false, users: twoUsers });
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <AbsencesHistoryDialog open users={twoUsers} today="2026-12-15" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'Начало' }).textContent).toBe('01.12.2026');
+    expect(screen.getByRole('button', { name: 'Окончание' }).textContent).toBe('15.12.2026');
+  });
 });

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DAY_SLOTS,
   applyTimeDrag,
+  buildDragCommit,
   hourOf,
   minutesToTime,
   slotToTime,
@@ -39,5 +40,56 @@ describe('timeline-hours: рабочее окно 08:00–20:00 и жесты п
     const allDay = { startTime: null, endTime: null };
     expect(applyTimeDrag(allDay, 'start', 4)).toEqual({ startTime: '10:00', endTime: '20:00' });
     expect(applyTimeDrag(allDay, 'end', -6)).toEqual({ startTime: '08:00', endTime: '17:00' });
+  });
+
+  it('buildDragCommit: часовая правка, защита от фиктивного сдвига цельного дня и сброс времени при растяжении', () => {
+    const partial = {
+      startDate: '2026-12-10',
+      endDate: '2026-12-10',
+      startTime: '11:00',
+      endTime: '15:00',
+    };
+    expect(buildDragCommit(partial, 'move', 4, 'slot')).toEqual({
+      next: {
+        startDate: '2026-12-10',
+        endDate: '2026-12-10',
+        startTime: '13:00',
+        endTime: '17:00',
+      },
+      patch: { startTime: '13:00', endTime: '17:00' },
+    });
+    // Нет сдвига — диалог не открываем.
+    expect(buildDragCommit(partial, 'move', 0, 'slot')).toBeNull();
+    // Многодневную запись нельзя двигать по часам.
+    expect(
+      buildDragCommit(
+        { ...partial, endDate: '2026-12-12', startTime: null, endTime: null },
+        'move',
+        2,
+        'slot',
+      ),
+    ).toBeNull();
+    // Цельнодневная запись при сдвиге целиком остаётся 08:00–20:00 — фиктивного диалога нет.
+    const allDay = {
+      startDate: '2026-12-10',
+      endDate: '2026-12-10',
+      startTime: null,
+      endTime: null,
+    };
+    expect(buildDragCommit(allDay, 'move', 2, 'slot')).toBeNull();
+    expect(buildDragCommit(allDay, 'start', -2, 'slot')).toBeNull();
+    // Сужение цельнодневной записи с края даёт реальное время.
+    expect(buildDragCommit(allDay, 'start', 4, 'slot')?.patch).toEqual({
+      startTime: '10:00',
+      endTime: '20:00',
+    });
+    // Растяжение однодневной со временем на 2+ дня в дневном масштабе сбрасывает время.
+    expect(buildDragCommit(partial, 'end', 2, 'day')?.patch).toEqual({
+      endDate: '2026-12-12',
+      startTime: null,
+      endTime: null,
+    });
+    // Нулевой сдвиг по дням — null.
+    expect(buildDragCommit(partial, 'move', 0, 'day')).toBeNull();
   });
 });

@@ -17,8 +17,8 @@ import {
   parseAbsenceView,
   type AbsenceViewState,
 } from '../lib/absence-view-state.js';
-import { applyDrag, type DragEdge } from '../lib/drag-math.js';
-import { applyTimeDrag } from '../lib/timeline-hours.js';
+import type { DragEdge } from '../lib/drag-math.js';
+import { buildDragCommit } from '../lib/timeline-hours.js';
 import { buildTimeline, periodLabel, shiftPeriod } from '../lib/timeline-scale.js';
 import { useAbsenceBoard } from '../lib/use-absence-board.js';
 import { useTimelineGestures, type GesturePeriod } from '../lib/use-timeline-gestures.js';
@@ -76,38 +76,13 @@ export function AbsencesPage() {
     (absenceId: string, edge: DragEdge, delta: number, unit: 'day' | 'slot' = 'day') => {
       const absence = absenceById.get(absenceId);
       if (!absence || !absence.canEdit || isOptimisticAbsenceId(absenceId)) return null;
-      if (unit === 'slot') {
-        if (absence.endDate !== absence.startDate) return null;
-        const time = applyTimeDrag(absence, edge, delta);
-        if (time.startTime === absence.startTime && time.endTime === absence.endTime) return null;
-        const next: GesturePeriod = {
-          startDate: absence.startDate,
-          endDate: absence.endDate,
-          startTime: time.startTime,
-          endTime: time.endTime,
-        };
-        const patch: UpdateAbsenceBody = {
-          startTime: time.startTime,
-          endTime: time.endTime,
-        };
-        setPending({ absence, next, patch });
-        return next;
-      }
-      const next = applyDrag(absence, edge, delta);
-      const hasTime = Boolean(absence.startTime || absence.endTime);
-      const becameMultiOrOpen = next.endDate === null || next.startDate !== next.endDate;
-      const patch: UpdateAbsenceBody = {
-        ...(next.startDate !== absence.startDate ? { startDate: next.startDate } : {}),
-        ...(next.endDate !== absence.endDate ? { endDate: next.endDate } : {}),
-        // Растяжение однодневного частичного отсутствия в многодневное сбрасывает время.
-        ...(hasTime && becameMultiOrOpen ? { startTime: null, endTime: null } : {}),
-      };
-      if (Object.keys(patch).length === 0) return null;
+      const committed = buildDragCommit(absence, edge, delta, unit);
+      if (!committed) return null;
       // Молча не пишем: сначала «было → станет» и подтверждение. Полоса при
       // этом остаётся на новом месте (предпросмотр), чтобы видно было, что
       // именно подтверждается.
-      setPending({ absence, next, patch });
-      return next;
+      setPending({ absence, ...committed });
+      return committed.next;
     },
     [absenceById],
   );
@@ -145,13 +120,15 @@ export function AbsencesPage() {
     holdPreview: () => pendingRef.current,
   });
   const { settle, consumeClick, startBarDrag, startCreate } = gestures;
-  // Записи окна обновились — снимаем предпросмотр, только если подтверждение не открыто.
+  // Записи окна обновились (оптимистичный кэш или ответ сервера) — снимаем
+  // предпросмотр, только если окно подтверждения не открыто. Не включаем `pending`
+  // в зависимости, чтобы закрытие диалога не снимало `committing` раньше `onMutate`.
   useEffect(() => {
-    if (pending === null) {
+    if (!pendingRef.current) {
       settle();
       setCommitting(null);
     }
-  }, [board.absences, pending, settle]);
+  }, [board.absences, settle]);
 
   const handlers = useMemo<TimelineRowHandlers>(
     () => ({
@@ -272,11 +249,13 @@ export function AbsencesPage() {
           next={pending.next}
           today={today}
           onCancel={() => {
+            pendingRef.current = false;
             setPending(null);
             settle();
           }}
           onConfirm={() => {
             const current = pending;
+            pendingRef.current = false;
             setCommitting({
               userId: current.absence.userId,
               absenceId: current.absence.id,

@@ -73,4 +73,56 @@ describe('DateTimePicker: выбор года (#923)', () => {
     expect(screen.getByRole('button', { name: 'Следующий месяц' })).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Время: минуты' }).textContent).toBe('13');
   });
+
+  it('смена часа или минуты сразу вызывает onChange без повторного клика по дате', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 0)}
+        onChange={onChange}
+        ariaLabel="Время начала"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Время начала' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Время: часы' }));
+    fireEvent.click(screen.getByRole('option', { name: '15' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const updatedHour = onChange.mock.calls[0]?.[0] as Date;
+    expect(updatedHour.getHours()).toBe(15);
+    expect(updatedHour.getMinutes()).toBe(0);
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Время: минуты' }));
+    fireEvent.click(screen.getByRole('option', { name: '30' }));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    const updatedMin = onChange.mock.calls[1]?.[0] as Date;
+    expect(updatedMin.getHours()).toBe(15);
+    expect(updatedMin.getMinutes()).toBe(30);
+  });
+
+  it('кастомный триггер сохраняет собственный aria-label, а без него получает ariaLabel пикера', () => {
+    render(
+      <>
+        <DateTimePicker
+          value={new Date(2026, 11, 10)}
+          onChange={() => vi.fn()}
+          ariaLabel="Период с"
+          withTime={false}
+        >
+          <button type="button">10.12.2026</button>
+        </DateTimePicker>
+        <DateTimePicker
+          value={new Date(2026, 11, 10)}
+          onChange={() => vi.fn()}
+          ariaLabel="Общий лейбл"
+          withTime={false}
+        >
+          <button type="button" aria-label="Свой лейбл">
+            10.12.2026
+          </button>
+        </DateTimePicker>
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Период с' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Свой лейбл' })).toBeTruthy();
+  });
 });

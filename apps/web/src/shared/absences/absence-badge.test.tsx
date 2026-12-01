@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 import {
   AbsenceBadge,
@@ -8,6 +9,9 @@ import {
   AbsenceStatusLine,
   AbsenceStatusOr,
 } from './absence-badge.js';
+
+const renderWithTooltip = (uiNode: React.ReactElement) =>
+  render(<TooltipProvider>{uiNode}</TooltipProvider>);
 
 const store = vi.hoisted(() => ({ status: null as unknown, today: '2026-12-10' }));
 vi.mock('./absence-status-store.js', () => ({
@@ -31,7 +35,7 @@ const status = (patch: Record<string, unknown> = {}) => ({
 describe('значок отсутствия (#1097)', () => {
   it('действующее отсутствие — значок с причиной и сроком в подсказке', () => {
     store.status = status();
-    render(<AbsenceBadge userId="u1" />);
+    renderWithTooltip(<AbsenceBadge userId="u1" />);
     const badge = document.querySelector('[data-absence]') as HTMLElement;
     expect(badge).toBeTruthy();
     expect(badge.getAttribute('title') ?? badge.getAttribute('aria-label')).toMatch(/отпуск/i);
@@ -39,22 +43,22 @@ describe('значок отсутствия (#1097)', () => {
 
   it('человек на месте — значка нет', () => {
     store.status = null;
-    render(<AbsenceBadge userId="u1" />);
+    renderWithTooltip(<AbsenceBadge userId="u1" />);
     expect(document.querySelector('[data-absence]')).toBeNull();
   });
 
   it('предстоящее — только там, где его просят показать', () => {
     store.status = status({ state: 'upcoming', startDate: '2026-12-20', endDate: '2026-12-25' });
-    render(<AbsenceBadge userId="u1" />);
+    renderWithTooltip(<AbsenceBadge userId="u1" />);
     expect(document.querySelector('[data-absence]')).toBeNull();
     cleanup();
-    render(<AbsenceBadge userId="u1" upcoming />);
+    renderWithTooltip(<AbsenceBadge userId="u1" upcoming />);
     expect(document.querySelector('[data-absence]')).toBeTruthy();
   });
 
   it('секретная причина постороннему — «Другое»', () => {
     store.status = status({ type: 'other' });
-    render(<AbsenceBadge userId="u1" />);
+    renderWithTooltip(<AbsenceBadge userId="u1" />);
     expect(screen.queryByText(/Прогул/)).toBeNull();
   });
 });

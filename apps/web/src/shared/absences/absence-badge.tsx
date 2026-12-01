@@ -1,11 +1,6 @@
 import type { ReactNode } from 'react';
 import { ui, type CurrentAbsence } from '@nodus/contracts';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@nodus/ui/components/tooltip';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { withoutPatronymic } from '../lib/format.js';
@@ -37,33 +32,31 @@ function AbsenceBadgeView({
   const Icon = ABSENCE_ICONS[status.type];
   const text = absenceStatusText(status, today);
   const substitute = substituteText(status);
-  // Свой провайдер: значок живёт в любых поверхностях (порталы, окна,
-  // галерея компонентов) и не должен зависеть от провайдера оболочки.
+  // Глобальный `TooltipProvider` смонтирован в `AppShell` — лишний провайдер
+  // на каждый значок в списках и таблицах не нужен (#1171).
   return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            role="img"
-            aria-label={text}
-            data-absence={status.type}
-            className={cn(
-              'inline-flex size-3.5 shrink-0 items-center justify-center',
-              status.state === 'active' ? absenceTone(status.type).glyph : 'text-muted-foreground',
-              className,
-            )}
-          >
-            <Icon className="size-full" strokeWidth={1.75} aria-hidden />
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>
-          <span className="flex flex-col gap-0.5 text-left">
-            <span>{text}</span>
-            {substitute ? <span className="opacity-80">{substitute}</span> : null}
-          </span>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="img"
+          aria-label={text}
+          data-absence={status.type}
+          className={cn(
+            'inline-flex size-3.5 shrink-0 items-center justify-center',
+            status.state === 'active' ? absenceTone(status.type).glyph : 'text-muted-foreground',
+            className,
+          )}
+        >
+          <Icon className="size-full" strokeWidth={1.75} aria-hidden />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        <span className="flex flex-col gap-0.5 text-left">
+          <span>{text}</span>
+          {substitute ? <span className="opacity-80">{substitute}</span> : null}
+        </span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

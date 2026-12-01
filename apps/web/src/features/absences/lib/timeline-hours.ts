@@ -1,4 +1,6 @@
-import type { DragEdge } from './drag-math.js';
+import type { UpdateAbsenceBody } from '@nodus/contracts';
+
+import { applyDrag, type DragEdge } from './drag-math.js';
 
 /**
  * Рабочее окно дневного масштаба (#1097): отсутствие «с 15:00 до 17:00» надо
@@ -69,6 +71,73 @@ export function applyTimeDrag(
   const duration = Math.max(DAY_STEP_MINUTES, baseEnd - baseStart);
   const start = Math.min(maxBound - duration, Math.max(minBound, baseStart + deltaMin));
   return { startTime: minutesToTime(start), endTime: minutesToTime(start + duration) };
+}
+
+/** Итоговый период и PATCH-дельта после перетаскивания или растяжения полосы (#1171). */
+export interface DragCommitResult {
+  next: {
+    startDate: string;
+    endDate: string | null;
+    startTime?: string | null;
+    endTime?: string | null;
+  };
+  patch: UpdateAbsenceBody;
+}
+
+/**
+ * Рассчитывает итоговый период и PATCH-дельту по завершении жеста на полосе.
+ * В масштабе «День» (`unit === 'slot'`) двигает время однодневной записи; если
+ * цельнодневная запись (`startTime/endTime === null`) после зажатия осталась
+ * полным окном 08:00–20:00 — возвращает `null` без фиктивного диалога.
+ * В дневных масштабах (`unit === 'day'`) растяжение однодневной записи со
+ * временем в многодневную или открытую автоматически сбрасывает время в `null`.
+ */
+export function buildDragCommit(
+  absence: {
+    startDate: string;
+    endDate: string | null;
+    startTime: string | null;
+    endTime: string | null;
+  },
+  edge: DragEdge,
+  delta: number,
+  unit: 'day' | 'slot' = 'day',
+): DragCommitResult | null {
+  if (unit === 'slot') {
+    if (absence.endDate !== absence.startDate) return null;
+    const time = applyTimeDrag(absence, edge, delta);
+    if (time.startTime === absence.startTime && time.endTime === absence.endTime) return null;
+    // Цельнодневную полосу пытались сдвинуть целиком или расширить за края окна 08:00–20:00 —
+    // реального сужения не произошло, диалог смены не нужен.
+    if (
+      absence.startTime === null &&
+      absence.endTime === null &&
+      time.startTime === slotToTime(0) &&
+      time.endTime === slotToTime(DAY_SLOTS)
+    ) {
+      return null;
+    }
+    return {
+      next: {
+        startDate: absence.startDate,
+        endDate: absence.endDate,
+        startTime: time.startTime,
+        endTime: time.endTime,
+      },
+      patch: { startTime: time.startTime, endTime: time.endTime },
+    };
+  }
+  const next = applyDrag(absence, edge, delta);
+  const hasTime = Boolean(absence.startTime || absence.endTime);
+  const becameMultiOrOpen = next.endDate === null || next.startDate !== next.endDate;
+  const patch: UpdateAbsenceBody = {
+    ...(next.startDate !== absence.startDate ? { startDate: next.startDate } : {}),
+    ...(next.endDate !== absence.endDate ? { endDate: next.endDate } : {}),
+    // Растяжение однодневного частичного отсутствия в многодневное сбрасывает время.
+    ...(hasTime && becameMultiOrOpen ? { startTime: null, endTime: null } : {}),
+  };
+  if (Object.keys(patch).length === 0) return null;
+  return { next, patch };
 }
 
 /** Часы окна для шапки и сетки: 08, 09, … 19. */
