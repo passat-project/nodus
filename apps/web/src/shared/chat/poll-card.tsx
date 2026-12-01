@@ -140,8 +140,11 @@ function PollCardBody({
                 onClick={() => toggleOption(option.id)}
                 className={cn(
                   'flex w-full flex-col gap-1 rounded-lg py-2 pr-2.5 text-left text-sm transition-colors',
-                  canPress ? 'cursor-pointer hover:bg-current/5' : 'cursor-default',
-                  selectedNow && 'bg-current/15 ring-1 ring-current/35',
+                  canPress
+                    ? selectedNow
+                      ? 'cursor-pointer'
+                      : 'cursor-pointer hover:bg-current/5'
+                    : 'cursor-default',
                 )}
               >
                 <span className="flex min-w-0 items-baseline gap-2">
