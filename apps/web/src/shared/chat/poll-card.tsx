@@ -138,9 +138,19 @@ function PollCardBody({
                     {percent}%
                   </span>
                   <span className="min-w-0 flex-1 wrap-break-word">{option.text}</span>
-                  {selectedNow ? (
-                    <Check className="size-3.5 shrink-0 opacity-80" strokeWidth={2.5} aria-hidden />
-                  ) : null}
+                  <span
+                    className="ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-current/70"
+                    title={ui.chat.poll.votes(option.votes)}
+                  >
+                    {option.votes}
+                    {selectedNow ? (
+                      <Check
+                        className="size-3.5 shrink-0 opacity-80"
+                        strokeWidth={2.5}
+                        aria-hidden
+                      />
+                    ) : null}
+                  </span>
                 </span>
                 <span
                   className="block h-1 w-full overflow-hidden rounded-full bg-current/10"
