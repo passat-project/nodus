@@ -546,7 +546,7 @@ export const chatStrings = {
     closesAt: (date: string): string => `До ${date}`,
     anonymousNote: 'Анонимный опрос',
     multipleNote: 'Можно выбрать несколько',
-    votersCount: (voted: number, total: number): string => `Проголосовали ${voted} из ${total}`,
+    votedCount: (voted: number): string => `Проголосовали ${voted}`,
     votes: (count: number): string => `${count} ${ruPlural(count, ['голос', 'голоса', 'голосов'])}`,
     voters: 'Кто голосовал',
     votersTitle: 'Кто голосовал',

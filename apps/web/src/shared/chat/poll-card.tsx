@@ -221,11 +221,7 @@ function PollCardBody({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-current/70">
-        <span>
-          {poll.membersCount > 0
-            ? ui.chat.poll.votersCount(poll.totalVoters, poll.membersCount)
-            : ui.chat.poll.votes(poll.totalVoters)}
-        </span>
+        <span>{ui.chat.poll.votedCount(poll.totalVoters)}</span>
         {poll.anonymous ? (
           <span className="inline-flex items-center gap-1">
             <Lock className="size-3" strokeWidth={2} aria-hidden />
