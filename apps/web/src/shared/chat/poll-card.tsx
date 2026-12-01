@@ -1,6 +1,6 @@
 import type { ChatMessage, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Check, Download, Lock, Users, X } from 'lucide-react';
+import { Check, Lock, Users } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -110,6 +110,9 @@ function PollCardBody({
           messageId={message.id}
           poll={poll}
           closedNow={closedNow}
+          onClose={() => setCloseOpen(true)}
+          onExport={() => exportFile.mutate({ messageId: message.id })}
+          exportPending={exportFile.isPending}
         />
       </div>
 
@@ -237,31 +240,13 @@ function PollCardBody({
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1">
-        {poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0 ? (
+      {poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0 ? (
+        <div className="flex flex-wrap items-center gap-1">
           <CardAction onClick={openVoters} icon={Users} disabled={disabled}>
             {ui.chat.poll.voters}
           </CardAction>
-        ) : null}
-        {poll.canExport ? (
-          <CardAction
-            onClick={() => exportFile.mutate({ messageId: message.id })}
-            icon={Download}
-            disabled={disabled || exportFile.isPending}
-          >
-            {exportFile.isPending ? ui.chat.poll.exportProgress : ui.chat.poll.export}
-          </CardAction>
-        ) : null}
-        {poll.canClose && !closedNow ? (
-          <CardAction
-            onClick={() => setCloseOpen(true)}
-            icon={X}
-            disabled={disabled || close.isPending}
-          >
-            {ui.chat.poll.close}
-          </CardAction>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       <PollVotersDialog
         conversationId={message.conversationId}

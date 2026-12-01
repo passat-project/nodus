@@ -537,6 +537,7 @@ export const chatStrings = {
     changeVote: 'Изменить голос',
     voteError: 'Не удалось проголосовать',
     close: 'Завершить',
+    closePoll: 'Завершить опрос',
     closeTitle: 'Завершить опрос?',
     closeBody: 'После завершения голосовать будет нельзя.',
     closeAction: 'Завершить',

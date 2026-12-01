@@ -1,6 +1,6 @@
 import type { PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { MoreHorizontal, Pencil, Trash2, Undo2 } from 'lucide-react';
+import { Download, Flag, MoreHorizontal, Pencil, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@nodus/ui/components/button';
 import {
   DropdownMenu,
@@ -14,27 +14,34 @@ import { useDeleteDialog, usePollDialog } from './dialog-stores.js';
 import { usePollWithdraw } from './poll-mutations.js';
 
 /**
- * Три точки опроса (#1121): действия автора/админа и отмена своего голоса.
- * Кнопка «Изменить голос» убрана — изменение идёт через отмену голоса и
- * повторное голосование (для нескольких ответов); одиночный выбор по-прежнему
- * меняется нажатием варианта.
+ * Три точки опроса (#1121): всё управление карточкой — редактировать,
+ * завершить, Excel, отменить свой голос и удалить. Кнопки «Изменить голос»,
+ * «Завершить» и «Скачать Excel» в подвале карточки больше не дублируются.
  */
 export function PollCardMenu({
   conversationId,
   messageId,
   poll,
   closedNow,
+  onClose,
+  onExport,
+  exportPending,
 }: {
   conversationId: string;
   messageId: string;
   poll: PollView;
   closedNow: boolean;
+  onClose: () => void;
+  onExport: () => void;
+  exportPending: boolean;
 }) {
   const withdraw = usePollWithdraw(conversationId);
   const canEdit = poll.canEdit;
+  const canClose = poll.canClose && !closedNow;
+  const canExport = poll.canExport;
   const canDelete = poll.canClose;
   const canWithdraw = poll.myOptionIds.length > 0 && poll.canVote && !closedNow;
-  if (!canEdit && !canDelete && !canWithdraw) return null;
+  if (!canEdit && !canClose && !canExport && !canDelete && !canWithdraw) return null;
 
   return (
     <DropdownMenu>
@@ -50,13 +57,25 @@ export function PollCardMenu({
           <MoreHorizontal className="size-4" strokeWidth={2} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
+      <DropdownMenuContent align="end" className="w-56">
         {canEdit ? (
           <DropdownMenuItem
             onSelect={() => usePollDialog.getState().openEdit(conversationId, messageId, poll)}
           >
             <Pencil className="size-4" strokeWidth={1.75} />
             {ui.chat.menu.edit}
+          </DropdownMenuItem>
+        ) : null}
+        {canClose ? (
+          <DropdownMenuItem onSelect={onClose}>
+            <Flag className="size-4" strokeWidth={1.75} />
+            {ui.chat.poll.closePoll}
+          </DropdownMenuItem>
+        ) : null}
+        {canExport ? (
+          <DropdownMenuItem disabled={exportPending} onSelect={onExport}>
+            <Download className="size-4" strokeWidth={1.75} />
+            {exportPending ? ui.chat.poll.exportProgress : ui.chat.poll.export}
           </DropdownMenuItem>
         ) : null}
         {canWithdraw ? (
@@ -70,7 +89,7 @@ export function PollCardMenu({
         ) : null}
         {canDelete ? (
           <>
-            {canEdit || canWithdraw ? <DropdownMenuSeparator /> : null}
+            {canEdit || canClose || canExport || canWithdraw ? <DropdownMenuSeparator /> : null}
             <DropdownMenuItem
               variant="destructive"
               onSelect={() => useDeleteDialog.getState().ask(conversationId, [messageId], 'poll')}
