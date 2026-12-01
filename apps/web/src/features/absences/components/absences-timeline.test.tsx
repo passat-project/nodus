@@ -109,10 +109,10 @@ describe('график отсутствий (#1097)', () => {
     // Заголовок подразделения должен оставаться sticky (без перекрытия relative, #1171).
     expect(groupLabel.className).toContain('sticky');
     expect(groupLabel.className).not.toContain('relative');
-    // Монолитный хвост левой колонки тянется до низа экрана и перекрывает сетку при скролле.
-    const filler = document.querySelector('[data-timeline-column-filler] > div') as HTMLElement;
-    expect(filler).toBeTruthy();
-    expect(filler.className).toContain('sticky');
+    // Сетка календаря ограничена высотой реальных строк (без flex-1 в пустую зону).
+    const gridBody = document.querySelector('[data-timeline-grid-body]') as HTMLElement;
+    expect(gridBody).toBeTruthy();
+    expect(gridBody.className).not.toContain('flex-1');
     expect(screen.getByText('Воронич Алина')).toBeTruthy();
     const bar = document.querySelector('[data-absence-bar]');
     expect(bar?.getAttribute('title')).toContain('Трудовой отпуск');
@@ -249,8 +249,12 @@ describe('график отсутствий (#1097)', () => {
     expect(dayGhost?.textContent).toBe('15:00–17:00');
   });
 
-  it('год: шапка только с месяцами, полоса месяца', () => {
+  it('год: шапка только с месяцами, подсвечена колонка текущего месяца целиком', () => {
     renderTimeline({ timeline: buildTimeline('year', TODAY) });
     expect(screen.getByText('янв')).toBeTruthy();
+    const todayCol = document.querySelector('[data-today-line]') as HTMLElement;
+    expect(todayCol).toBeTruthy();
+    // Декабрь — 31/365 ≈ 8.49% ширины (не 0.27% одного дня).
+    expect(Number.parseFloat(todayCol.style.width)).toBeGreaterThan(7);
   });
 });

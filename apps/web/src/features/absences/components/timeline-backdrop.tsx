@@ -38,6 +38,10 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
     scale === 'month' || scale === 'week'
       ? timeline.days.filter((day) => day.index > 0).map((day) => day.index)
       : timeline.months.filter((month) => month.startIndex > 0).map((month) => month.startIndex);
+  const currentMonth =
+    scale === 'year'
+      ? (timeline.months.find((month) => month.key === today.slice(0, 7)) ?? null)
+      : null;
   return (
     <div className="pointer-events-none absolute inset-0" aria-hidden>
       {scale !== 'year'
@@ -58,7 +62,20 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
           style={{ left: `${index * dayWidth}%` }}
         />
       ))}
-      {todayVisible ? (
+      {scale === 'year' ? (
+        currentMonth ? (
+          // В масштабе «Год» подсвечиваем колонку текущего месяца целиком,
+          // а не 2-пиксельную ниточку одного дня (#1171).
+          <div
+            data-today-line
+            className="absolute inset-y-0 bg-primary/[0.05]"
+            style={{
+              left: `${currentMonth.startIndex * dayWidth}%`,
+              width: `${currentMonth.span * dayWidth}%`,
+            }}
+          />
+        ) : null
+      ) : todayVisible ? (
         <div
           data-today-line
           className="absolute inset-y-0 rounded-[2px] bg-primary/[0.07]"

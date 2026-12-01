@@ -135,9 +135,6 @@ export function AbsencesTimeline({
             isFetching && 'opacity-65',
           )}
         >
-          <div className={cn('absolute inset-y-0 right-0', TRACK_OFFSET_CLASS)}>
-            <TimelineBackdrop timeline={timeline} today={today} />
-          </div>
           {isError && groups.length > 0 ? (
             <div
               role="alert"
@@ -149,67 +146,61 @@ export function AbsencesTimeline({
               </Button>
             </div>
           ) : null}
-          {isLoading
-            ? Array.from({ length: SKELETON_ROWS }, (_, index) => (
-                <div
-                  key={index}
-                  className="relative flex items-center border-b border-border/60 pl-4"
-                  style={{ height: rowHeight(1) }}
-                >
-                  <Skeleton className="h-4 w-40" />
-                </div>
-              ))
-            : groups.map((group) => (
-                <section key={group.id} aria-label={group.name}>
-                  <div
-                    className="relative flex border-b border-border"
-                    style={{ height: GROUP_HEIGHT }}
-                  >
-                    {/* Заголовок группы — непрозрачная полоса на всю ширину:
-                        иначе сквозь него просвечивают полосы выходных. */}
-                    <div aria-hidden className="absolute inset-0 bg-card" />
-                    {/* Без `relative`: иначе tailwind-merge перезаписывает `sticky`
-                        из `STICKY_CELL_CLASS` и название отдела уезжает со скроллом (#1171). */}
+          {isLoading || groups.length > 0 ? (
+            /* Сетка дней/часов, выходные и линия «сегодня» ограничены высотой
+               реальных строк — ниже последнего сотрудника остаётся чистый фон
+               карточки, как во всех таблицах портала (#1171). */
+            <div className="relative" data-timeline-grid-body>
+              <div className={cn('absolute inset-y-0 right-0', TRACK_OFFSET_CLASS)}>
+                <TimelineBackdrop timeline={timeline} today={today} />
+              </div>
+              {isLoading
+                ? Array.from({ length: SKELETON_ROWS }, (_, index) => (
                     <div
-                      className={cn(
-                        STICKY_CELL_CLASS,
-                        'flex max-w-full items-end pr-4 pb-1 pl-4 whitespace-nowrap',
-                      )}
+                      key={index}
+                      className="relative flex items-center border-b border-border/60 pl-4"
+                      style={{ height: rowHeight(1) }}
                     >
-                      <NodeLabel label={group.name} count={group.rows.length} />
+                      <Skeleton className="h-4 w-40" />
                     </div>
-                  </div>
-                  {group.rows.map((row) => (
-                    <TimelineRowView
-                      key={row.user.id}
-                      row={row}
-                      timeline={timeline}
-                      today={today}
-                      canAdd={canAddFor(row.user.id)}
-                      vacation={vacationByUser ? (vacationByUser.get(row.user.id) ?? null) : null}
-                      gesture={gesture?.userId === row.user.id ? gesture : null}
-                      preview={preview?.userId === row.user.id ? preview : null}
-                      handlers={handlers}
-                    />
+                  ))
+                : groups.map((group) => (
+                    <section key={group.id} aria-label={group.name}>
+                      <div
+                        className="relative flex border-b border-border"
+                        style={{ height: GROUP_HEIGHT }}
+                      >
+                        {/* Заголовок группы — непрозрачная полоса на всю ширину:
+                            иначе сквозь него просвечивают полосы выходных. */}
+                        <div aria-hidden className="absolute inset-0 bg-card" />
+                        {/* Без `relative`: иначе tailwind-merge перезаписывает `sticky`
+                            из `STICKY_CELL_CLASS` и название отдела уезжает со скроллом (#1171). */}
+                        <div
+                          className={cn(
+                            STICKY_CELL_CLASS,
+                            'flex max-w-full items-end pr-4 pb-1 pl-4 whitespace-nowrap',
+                          )}
+                        >
+                          <NodeLabel label={group.name} count={group.rows.length} />
+                        </div>
+                      </div>
+                      {group.rows.map((row) => (
+                        <TimelineRowView
+                          key={row.user.id}
+                          row={row}
+                          timeline={timeline}
+                          today={today}
+                          canAdd={canAddFor(row.user.id)}
+                          vacation={
+                            vacationByUser ? (vacationByUser.get(row.user.id) ?? null) : null
+                          }
+                          gesture={gesture?.userId === row.user.id ? gesture : null}
+                          preview={preview?.userId === row.user.id ? preview : null}
+                          handlers={handlers}
+                        />
+                      ))}
+                    </section>
                   ))}
-                </section>
-              ))}
-          {!isLoading && !empty && !(isError && groups.length === 0) ? (
-            /* Монолитный «хвост» закреплённой левой колонки до низа экрана: при
-               горизонтальном скролле сетка и выходные уходят под него, а не
-               просвечивают ниже последнего сотрудника (#1171). */
-            <div
-              aria-hidden
-              data-timeline-column-filler
-              className="pointer-events-none flex min-h-0 flex-1"
-            >
-              <div
-                className={cn(
-                  EMPLOYEE_COLUMN_CLASS,
-                  STICKY_CELL_CLASS,
-                  'shrink-0 border-r border-border',
-                )}
-              />
             </div>
           ) : null}
           {empty ? (

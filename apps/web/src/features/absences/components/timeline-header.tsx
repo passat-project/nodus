@@ -40,7 +40,7 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
               className={cn(
                 'flex min-w-0 items-center justify-center border-l border-border px-1 first:border-l-0',
                 month.key === today.slice(0, 7)
-                  ? 'text-xs font-semibold text-primary'
+                  ? 'bg-primary/10 text-xs font-semibold text-primary'
                   : 'text-xs font-medium text-secondary-foreground',
               )}
             >
