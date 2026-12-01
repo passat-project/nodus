@@ -23,6 +23,7 @@ import { closeMenuThenRun } from './menu-close.js';
 import { buildMessageItems, buildSelectionItems, type MenuItem } from './message-menu-items.js';
 import { MessageReplyProvider, type MessageReplyAction } from './message-reply.js';
 import { usePinToggle } from './pin-mutations.js';
+import { quoteIntoThreadScope } from './quote-thread.js';
 import { selectionFragmentIn } from './selection-fragment.js';
 import { useSelectionStore } from './selection-store.js';
 import { useCanModerateMessages } from './use-can-moderate.js';
@@ -198,7 +199,20 @@ export function MessageMenu({
             }
             setReply(null);
           },
-          quoteFragment: () => setReply(fragment),
+          quoteFragment: () => {
+            // #1139: в канале цитата уходит в тред поста, а не в ленту (#1027).
+            if (replyMode === 'thread') {
+              const { threadRootId, scope: threadScope } = quoteIntoThreadScope(
+                message,
+                fragment ?? '',
+              );
+              onOpenThread?.(threadRootId);
+              focusComposerWhenFree(threadScope);
+              if (fragment) window.getSelection()?.removeAllRanges();
+              return;
+            }
+            setReply(fragment);
+          },
           copy: () => {
             navigator.clipboard
               // Упоминания — отображаемым текстом без разметки (#176).

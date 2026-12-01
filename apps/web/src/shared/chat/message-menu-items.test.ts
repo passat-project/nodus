@@ -42,10 +42,10 @@ const input = (replyMode: 'quote' | 'thread') => ({
   actions,
 });
 
-describe('buildMessageItems: цитата в канале (#1027)', () => {
-  it('в ленте канала пункта «Цитировать фрагмент» нет', () => {
+describe('buildMessageItems: цитата в канале (#1027/#1139)', () => {
+  it('в ленте канала пункт «Цитировать фрагмент» есть — цитата уходит в тред', () => {
     const ids = buildMessageItems(input('thread')).items.map((item) => item.id);
-    expect(ids).not.toContain('quoteFragment');
+    expect(ids).toContain('quoteFragment');
   });
 
   it('в обычном чате/треде пункт цитаты остаётся', () => {
