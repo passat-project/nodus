@@ -33,6 +33,7 @@ import { useHistoryLoader } from './use-history-loader.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { FavoriteRunMessage } from './notes-row.js';
 import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
+import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
 import { FeedWindowBlocks } from './feed-window-blocks.js';
 import { useFeedWindow } from './use-feed-window.js';
@@ -208,29 +209,32 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   // ↑-правки в витрине нет.
   const { handleSubmit } = useFeedSubmit({ conversationId, scope });
 
-  // Окно ленты (#1134): серии витрины — блоки; колбэки селекта — через реф
-  // (блоки стабильны между рендерами, строки не перемонтируются).
+  // Окно ленты (#1134): серии витрины — блоки, длинная серия — частями
+  // (message-run-parts.ts); колбэки селекта — через реф (блоки стабильны
+  // между рендерами, строки не перемонтируются).
   const live = useRef(selection);
   live.current = selection;
   const selectionActive = selection.selectionActive;
   const selectedSet = selection.selectedSet;
   const blocks = useMemo<FeedBlock[]>(
     () =>
-      runs.map((run, runIndex) => {
+      runs.flatMap((run, runIndex) => {
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
-        return {
-          key: run.first.id,
+        const newDay = startsNewDay(prevRun?.last, run.first);
+        return splitRun(run).map((part, partIndex) => ({
+          key: part.first.id,
           day: formatDayLabel(run.first.createdAt),
-          messageIds: run.items.map((message) => message.id),
+          messageIds: part.items.map((message) => message.id),
           node: (
             <>
-              {startsNewDay(prevRun?.last, run.first) ? (
+              {partIndex === 0 && newDay ? (
                 <MessageScrollerItem>
                   <DayChip label={formatDayLabel(run.first.createdAt)} />
                 </MessageScrollerItem>
               ) : null}
               <MessageRunView
-                run={run}
+                run={part}
+                part={part}
                 showName={!run.mine}
                 renderItem={(message, attrs) => (
                   <FavoriteRunMessage
@@ -266,7 +270,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
               />
             </>
           ),
-        };
+        }));
       }),
     [
       cardsById,

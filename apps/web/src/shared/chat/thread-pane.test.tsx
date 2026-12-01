@@ -85,9 +85,13 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-function renderPane(variant: 'drill' | 'side' = 'side', onClose = vi.fn()) {
+function renderPane(
+  variant: 'drill' | 'side' = 'side',
+  onClose = vi.fn(),
+  data: Paginated<ChatMessage> = page,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(chatKeys.thread(CONV, ROOT), page);
+  client.setQueryData(chatKeys.thread(CONV, ROOT), data);
   client.setQueryData(chatKeys.threadStates(CONV), { items: [], nextCursor: null });
   return render(
     <QueryClientProvider client={client}>
@@ -130,5 +134,42 @@ describe('ThreadPane — окно обсуждения (#1021, #1061)', () => {
     renderPane('drill');
     expect(screen.getByRole('button', { name: ui.chat.backToFeed })).toBeTruthy();
     expect(screen.queryByRole('button', { name: ui.common.close })).toBeNull();
+  });
+
+  it('ответы одного автора — части ограниченной высоты, а не один блок на весь тред (#1134)', () => {
+    // 100 ответов одного автора: части 32 + 32 + 36 (message-run-parts.ts).
+    const replies = Array.from({ length: 100 }, (_, i) =>
+      msg(`r${i + 1}`, i + 2, `ответ №${i + 1}`),
+    );
+    renderPane('side', vi.fn(), {
+      items: [msg(ROOT, 1, 'корневой пост канала'), ...replies],
+      nextCursor: null,
+    });
+    expect(screen.getByText('корневой пост канала')).toBeTruthy();
+
+    const blocks = [...document.querySelectorAll<HTMLElement>('[data-feed-block]')];
+    const keys = blocks.map((block) => block.getAttribute('data-feed-block') ?? '');
+    // Корень — первый блок, далее части серии ответов по порядку.
+    expect(keys[0]).toBe(`root:${ROOT}`);
+    expect(keys.slice(1)).toEqual(['r1', 'r33', 'r65'].slice(0, keys.length - 1));
+    expect(keys.length).toBeGreaterThan(2);
+    const replyBlocks = blocks.slice(1);
+    replyBlocks.forEach((block, index) => {
+      const rows = [...block.querySelectorAll('[data-message-id]')].map((row) =>
+        row.getAttribute('data-message-id'),
+      );
+      // У строки два носителя data-message-id (обёртка и MessageRow).
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.length).toBeLessThanOrEqual((32 + 8 - 1) * 2);
+      expect(rows[0]).toBe(['r1', 'r33', 'r65'][index]);
+      // Липкий аватар — у каждой части.
+      expect(block.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
+    });
+    // Имя автора — у корня и у ПЕРВОГО ответа серии, не у каждой части.
+    const names = [...document.querySelectorAll('[data-feed-block] *')].filter(
+      (el) => el.children.length === 0 && el.textContent === 'Автор Поста',
+    );
+    expect(names).toHaveLength(2);
+    expect(names[1]!.closest('[data-feed-block]')?.getAttribute('data-feed-block')).toBe('r1');
   });
 });

@@ -26,6 +26,7 @@ import { MessageMenu } from './message-menu.js';
 import { MessageRow } from './message-row.js';
 import { ThreadHeader } from './thread-header.js';
 import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
+import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
 import { selectionComposerProps, useFeedSelection } from './use-feed-selection.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
@@ -151,7 +152,8 @@ export const ThreadPane = memo(function ThreadPane({
     meId: me?.id,
   });
 
-  // Окно ленты (#1134): корень треда — первый блок, ответы — сериями. Блоки
+  // Окно ленты (#1134): корень треда — первый блок, ответы — сериями,
+  // длинная серия одного автора — частями (message-run-parts.ts). Блоки
   // стабильны между рендерами (строки не перемонтируются): колбэки селекта
   // читаются из рефа на момент вызова, в зависимостях — только данные.
   const live = useRef(selection);
@@ -215,65 +217,69 @@ export const ThreadPane = memo(function ThreadPane({
     runs.forEach((run, runIndex) => {
       const prevLast = runIndex === 0 ? root : runs[runIndex - 1]?.last;
       const { first } = run;
-      list.push({
-        key: first.id,
-        day: formatDayLabel(first.createdAt),
-        messageIds: run.items.map((message) => message.id),
-        node: (
-          <>
-            {startsNewDay(prevLast, first) ? (
-              <MessageScrollerItem>
-                <DayChip label={formatDayLabel(first.createdAt)} />
-              </MessageScrollerItem>
-            ) : null}
-            <MessageRunView
-              run={run}
-              showName={!run.mine}
-              renderItem={(message, attrs) => (
-                <MessageScrollerItem messageId={message.id} style={attrs.style}>
-                  <MessageRow
-                    messageId={message.id}
-                    selectionKey={message.clientMessageId}
-                    selectable={selectionActive && !message.deletedAt}
-                    selected={selectedSet.has(message.clientMessageId)}
-                    onToggle={(shift) => live.current.toggle(message.clientMessageId, shift)}
-                  >
-                    {message.deletedAt ? (
-                      <ChatMessageItem
-                        message={message}
-                        mine={run.mine}
-                        showName={attrs.showName}
-                        avatarSlot="none"
-                        tail={attrs.tail}
-                      />
-                    ) : (
-                      <MessageMenu
-                        message={message}
-                        mine={run.mine}
-                        conversationId={conversationId}
-                        scope={scope}
-                        messagesOfSelection={live.current.getSelectedMessages}
-                        /* #968: ответы треда — цитата соседнего
-                           сообщения тем же композером треда. */
-                        inThread
-                      >
+      const newDay = startsNewDay(prevLast, first);
+      splitRun(run).forEach((part, partIndex) =>
+        list.push({
+          key: part.first.id,
+          day: formatDayLabel(first.createdAt),
+          messageIds: part.items.map((message) => message.id),
+          node: (
+            <>
+              {partIndex === 0 && newDay ? (
+                <MessageScrollerItem>
+                  <DayChip label={formatDayLabel(first.createdAt)} />
+                </MessageScrollerItem>
+              ) : null}
+              <MessageRunView
+                run={part}
+                part={part}
+                showName={!run.mine}
+                renderItem={(message, attrs) => (
+                  <MessageScrollerItem messageId={message.id} style={attrs.style}>
+                    <MessageRow
+                      messageId={message.id}
+                      selectionKey={message.clientMessageId}
+                      selectable={selectionActive && !message.deletedAt}
+                      selected={selectedSet.has(message.clientMessageId)}
+                      onToggle={(shift) => live.current.toggle(message.clientMessageId, shift)}
+                    >
+                      {message.deletedAt ? (
                         <ChatMessageItem
                           message={message}
                           mine={run.mine}
                           showName={attrs.showName}
                           avatarSlot="none"
                           tail={attrs.tail}
-                          reactionsHidden={selectionActive}
                         />
-                      </MessageMenu>
-                    )}
-                  </MessageRow>
-                </MessageScrollerItem>
-              )}
-            />
-          </>
-        ),
-      });
+                      ) : (
+                        <MessageMenu
+                          message={message}
+                          mine={run.mine}
+                          conversationId={conversationId}
+                          scope={scope}
+                          messagesOfSelection={live.current.getSelectedMessages}
+                          /* #968: ответы треда — цитата соседнего
+                             сообщения тем же композером треда. */
+                          inThread
+                        >
+                          <ChatMessageItem
+                            message={message}
+                            mine={run.mine}
+                            showName={attrs.showName}
+                            avatarSlot="none"
+                            tail={attrs.tail}
+                            reactionsHidden={selectionActive}
+                          />
+                        </MessageMenu>
+                      )}
+                    </MessageRow>
+                  </MessageScrollerItem>
+                )}
+              />
+            </>
+          ),
+        }),
+      );
     });
     return list;
   }, [conversationId, renderRoot, root, runs, scope, selectedSet, selectionActive]);
