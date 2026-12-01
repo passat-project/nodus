@@ -5,10 +5,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatDateTimeShort } from '../lib/format.js';
-import { PersonAvatar } from '../ui/person-avatar.js';
 import { PollCardMenu } from './poll-card-menu.js';
 import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
 import { PollOptionResult } from './poll-option-result.js';
+import { PollVoterFaces } from './poll-voter-faces.js';
 import { usePollClose, usePollExport, usePollVoters, usePollVote } from './poll-mutations.js';
 
 /**
@@ -152,17 +152,8 @@ function PollCardBody({
       {showVoters ? (
         <div className="flex items-center gap-1.5 text-xs text-current/60">
           <span>{ui.chat.poll.label}</span>
-          <span className="flex -space-x-1" aria-hidden>
-            {topVoters.map((voter) => (
-              <PersonAvatar
-                key={voter.user.id}
-                name={voter.user.displayName}
-                avatarUrl={voter.user.avatarUrl}
-                decorative
-                className="size-3.5 ring-1 ring-current/20"
-                fallbackClass="text-[7px]"
-              />
-            ))}
+          <span aria-hidden>
+            <PollVoterFaces voters={topVoters} />
           </span>
         </div>
       ) : null}

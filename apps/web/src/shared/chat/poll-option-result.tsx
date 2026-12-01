@@ -3,7 +3,7 @@ import { ui } from '@nodus/contracts';
 import { Check } from 'lucide-react';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { PersonAvatar } from '../ui/person-avatar.js';
+import { PollVoterFaces } from './poll-voter-faces.js';
 
 /**
  * Строка результата опроса — раскладка Telegram (#1121): процент, текст,
@@ -63,18 +63,7 @@ export function PollOptionResult({
           {option.votes}
         </span>
         <span className="flex w-6 shrink-0 justify-end" aria-hidden>
-          <span className="flex -space-x-1">
-            {avatars.map((voter) => (
-              <PersonAvatar
-                key={voter.user.id}
-                name={voter.user.displayName}
-                avatarUrl={voter.user.avatarUrl}
-                decorative
-                className="size-3.5 ring-1 ring-current/20"
-                fallbackClass="text-[7px]"
-              />
-            ))}
-          </span>
+          <PollVoterFaces voters={avatars} />
         </span>
       </span>
       <span className="flex h-4 items-center justify-center" aria-hidden>
