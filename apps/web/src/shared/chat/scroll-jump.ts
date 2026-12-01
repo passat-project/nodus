@@ -16,6 +16,23 @@
 
 export type RevealOutcome = 'visible' | 'scrolled';
 
+export interface ScrollIntoViewOptions {
+  align: 'start' | 'center';
+  margin?: number;
+  behavior?: ScrollBehavior;
+  /**
+   * Цель перелёта, когда строки нет в DOM (окно ленты, #1134): scrollTop по
+   * таблице окна — окно следует за экраном. Без него перелёт к неотрисованной
+   * строке замирает на полпути. null — цели в ленте нет.
+   */
+  flight?: () => number | null;
+  /** Программный скролл сменён: окно ленты переставляется к экрану тем же
+   *  кадром — на быстром перелёте событие прокрутки опаздывает на кадр. */
+  afterScroll?: () => void;
+  /** Навигация дошла до цели (не прервана колесом/тачью). */
+  onDone?: () => void;
+}
+
 /** Допуск на субпиксельные расхождения getBoundingClientRect. */
 const EPSILON = 1;
 /** Длительность собственной плавной прокрутки (нативная не корректируется). */
@@ -63,7 +80,7 @@ function resolveTarget(el: HTMLElement | (() => HTMLElement | null)): HTMLElemen
 export function scrollTopFor(
   el: HTMLElement | (() => HTMLElement | null),
   container: HTMLElement,
-  options: { align: 'start' | 'center'; margin?: number },
+  options: Pick<ScrollIntoViewOptions, 'align' | 'margin'>,
 ): number {
   const node = resolveTarget(el);
   if (!node) return container.scrollTop;
@@ -89,7 +106,11 @@ export function scrollTopFor(
  * движением, без мгновенного телепорта. Системное «меньше движения» портал НЕ
  * гасит (#1035): веб ведёт себя как десктопная оболочка.
  */
-function smoothScrollTop(container: HTMLElement, target: () => number | null): void {
+function smoothScrollTop(
+  container: HTMLElement,
+  target: () => number | null,
+  hooks: { afterScroll?: () => void; onDone?: () => void } = {},
+): void {
   const startTop = container.scrollTop;
   const first = target();
   if (first === null) return;
@@ -113,12 +134,15 @@ function smoothScrollTop(container: HTMLElement, target: () => number | null): v
     const t = Math.min(1, (performance.now() - startedAt) / duration);
     const ease = 1 - (1 - t) ** 3;
     container.scrollTop = startTop + (want - startTop) * ease;
+    hooks.afterScroll?.();
     if (t < 1) {
       requestAnimationFrame(step);
       return;
     }
     container.scrollTop = target() ?? container.scrollTop; // снап по живой геометрии
+    hooks.afterScroll?.();
     stop();
+    hooks.onDone?.();
   };
   requestAnimationFrame(step);
 }
@@ -139,47 +163,73 @@ export function scrollToEndSmooth(container: HTMLElement): void {
  * не смывается обычной прокруткой (вердикт владельца раунда 4: «огромный
  * зазор под Просмотрено»). Кламп держит низ ленты прижатым к низу области.
  *
- * Settle-коррекция: строки ленты несут content-visibility:auto — размеры
- * строк ВНЕ вьюпорта оценочные (contain-intrinsic-size), поэтому первый
- * scrollTo садится по оценочной геометрии и может промахнуться; короткая
- * rAF-петля (~0.5 c) доводит scrollTop по живой геометрии цели и гаснет.
- * Пользовательский скролл (колесо/тач) прерывает коррекцию немедленно.
+ * Доводка: высота ленты живая (вложения, шрифт, окно ленты меряет блоки),
+ * поэтому первый скролл может сесть неточно; короткая rAF-петля (~0.5 c)
+ * доводит scrollTop по живой геометрии цели и гаснет. Пользовательский
+ * скролл (колесо/тач) прерывает коррекцию немедленно.
  *
  * Плавный режим (#845) — та же логика, но сразу: собственная анимация с
  * пересчётом цели КАЖДЫЙ кадр (easeOutCubic). Нативная `behavior:'smooth'`
  * целится один раз по оценочной геометрии и промахивается — к концу
  * навигации лента должна быть уже отрисована и стоять точно на цели.
+ *
+ * Окно ленты (#1134): в DOM только блоки у экрана, поэтому цель далёкого
+ * перелёта может быть не смонтирована. Пока строки нет, ведёт `flight` —
+ * scrollTop по таблице окна, — а `afterScroll` каждый кадр переставляет окно
+ * к экрану (иначе на быстром перелёте мелькает распоркой). Строка
+ * смонтировалась — живая геометрия берёт своё. Без `flight` перелёт к
+ * несмонтированной строке замирает там, где едет.
  */
 export function scrollMessageIntoView(
   el: HTMLElement | (() => HTMLElement | null),
   container: HTMLElement,
-  options: { align: 'start' | 'center'; margin?: number; behavior?: ScrollBehavior },
+  options: ScrollIntoViewOptions,
 ): void {
   // Резолвер, а не узел: во время анимации React может пересоздать строку
   // (рефеч/прочтения), захваченный DOM-узел «отсыхает» (rect → 0) и цель
   // уезжает в начало. Перезапрос каждый кадр держит цель живой (#845).
   // Цель исчезла совсем (плашку сняло прочтение) — ЗАМИРАЕМ там, где едем:
   // продолжать кривую нельзя, «нулевая» цель вернула бы ленту к startTop.
+  const live = (): number | null => {
+    const node = resolveTarget(el);
+    return node ? scrollTopFor(node, container, options) : null;
+  };
   if (options.behavior === 'smooth') {
-    smoothScrollTop(container, () => {
-      const node = resolveTarget(el);
-      return node ? scrollTopFor(node, container, options) : null;
+    const flight = options.flight;
+    smoothScrollTop(container, flight ? () => live() ?? flight() : live, {
+      afterScroll: options.afterScroll,
+      onDone: flight
+        ? () => {
+            options.onDone?.(); // дошли: вспышка у цели сразу, не после доводки
+            settleByGeometry(el, container, options);
+          }
+        : options.onDone,
     });
     return;
   }
   container.scrollTo({ top: scrollTopFor(el, container, options), behavior: 'auto' });
+  options.afterScroll?.();
+  settleByGeometry(el, container, options);
+}
 
+/** Доводка по живой геометрии: короткая rAF-петля (~0.5 с), гаснет сама;
+ *  пользовательский скролл (колесо/тач) прерывает немедленно. */
+function settleByGeometry(
+  el: HTMLElement | (() => HTMLElement | null),
+  container: HTMLElement,
+  options: ScrollIntoViewOptions,
+): void {
   let frames = 0;
   let stopped = false;
-  const stop = () => {
+  const stop = (): void => {
     stopped = true;
     container.removeEventListener('wheel', stop);
     container.removeEventListener('touchstart', stop);
   };
   container.addEventListener('wheel', stop, { passive: true });
   container.addEventListener('touchstart', stop, { passive: true });
-  const tick = () => {
-    const node = typeof el === 'function' ? el() : el;
+  const tick = (): void => {
+    const node = resolveTarget(el);
     if (stopped || frames > 30 || !node) {
       stop();
       return;
@@ -195,6 +245,7 @@ export function scrollMessageIntoView(
     if (Math.abs(delta) > 2) {
       const max = Math.max(0, container.scrollHeight - container.clientHeight);
       container.scrollTop = Math.min(Math.max(container.scrollTop + delta, 0), max);
+      options.afterScroll?.();
     }
     requestAnimationFrame(tick);
   };

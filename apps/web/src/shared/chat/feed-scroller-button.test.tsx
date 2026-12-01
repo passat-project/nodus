@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode, RefObject } from 'react';
+import type { ScrollIntoViewOptions } from './scroll-jump.js';
 
 /** Стрелка «вниз» ленты (#845): цель — DOM-якорь плашки непрочитанных,
  *  пересчитывается резолвером каждый кадр; синк плашки — ДО чтения якоря. */
@@ -86,7 +87,7 @@ describe('FeedScrollerButton', () => {
       { align: string; margin: number; behavior: string },
     ];
     expect(container).toBe(viewport);
-    expect(options).toEqual({ align: 'start', margin: 8, behavior: 'smooth' });
+    expect(options).toMatchObject({ align: 'start', margin: 8, behavior: 'smooth' });
     // Резолвер перезапрашивает якорь и ведёт к новому узлу, а не к захваченному.
     const fresh = viewport.firstElementChild as HTMLElement;
     expect(resolver()).toBe(fresh);
@@ -115,7 +116,33 @@ describe('FeedScrollerButton', () => {
       { align: string; margin: number; behavior: string },
     ];
     expect(resolver()).toBe(viewport.firstElementChild);
-    expect(options).toEqual({ align: 'start', margin: 48, behavior: 'smooth' });
+    expect(options).toMatchObject({ align: 'start', margin: 48, behavior: 'smooth' });
+  });
+
+  it('цель вне окна ленты (#1134): перелёт ведёт таблица окна, окно следует за экраном', () => {
+    // Плашки и строки в DOM нет — цель за окном ленты (виртуализация).
+    const viewport = makeViewport('');
+    const scrollTarget = vi.fn(() => 5200);
+    const afterScroll = vi.fn();
+    render(
+      <FeedScrollerButton
+        viewportRef={ref(viewport)}
+        firstUnreadId="m7"
+        feedWindow={{ reveal: () => false, scrollTarget, afterScroll }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button'));
+    expect(jump).toHaveBeenCalledTimes(1);
+    const [resolver, , options] = jump.mock.calls[0] as [
+      () => HTMLElement | null,
+      HTMLElement,
+      ScrollIntoViewOptions,
+    ];
+    expect(resolver()).toBeNull(); // живой строки нет — не замирает на полпути
+    expect(options).toMatchObject({ align: 'start', margin: 48, behavior: 'smooth' });
+    expect(scrollTarget).toHaveBeenCalledWith('m7', { align: 'start', margin: 48 });
+    expect(options.flight?.()).toBe(5200);
+    expect(options.afterScroll).toBe(afterScroll);
   });
 
   it('цели нет (всё прочитано) — плавная «в конец», не мгновенный телепорт', () => {

@@ -1,10 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ui } from '@nodus/contracts';
 import {
   MessageScroller,
   MessageScrollerContent,
-  MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
@@ -17,20 +16,19 @@ import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
 import { ChatComposer } from './chat-composer.js';
-import { ChatMessageItem } from './chat-message.js';
 import { addFiles } from './composer-files.js';
+import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
+import { useConversationBlocks } from './conversation-blocks.js';
 import { DayBubble } from './day-bubble.js';
-import { DayChip } from './day-chip.js';
 import { FeedDropzone } from './feed-dropzone.js';
 import { FeedScrollerButton } from './feed-scroller-button.js';
-import { MessageMenu } from './message-menu.js';
-import { MessageRow } from './message-row.js';
-import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
-import { MessageRunView } from './message-run.js';
-import { decideOpenAnchor } from './open-anchor.js';
+import { FeedPositionAnchor, useFeedPositionMemory } from './feed-position.js';
+import { buildMessageRuns } from './message-groups.js';
+import type { OpenAnchorDecision } from './open-anchor.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
+import { FeedWindowBlocks, useFeedWindow } from './use-feed-window.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { useLocalReadSeq } from './use-local-read-seq.js';
@@ -41,15 +39,16 @@ import { selectionComposerProps, useFeedSelection } from './use-feed-selection.j
 import { useBoxSelection } from './use-box-selection.js';
 import { reconcileServerDraft } from './draft-sync.js';
 import { JumpResponder } from './use-jump-responder.js';
-import { useJumpStore } from './jump-store.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
 // >300 строк — обоснование (I5): лента беседы — якорь открытия (раунд 4),
 // селект/рамка/прочтения/jump-резиденты в одном потоке; серия вынесена
-// в message-run.tsx, оставшееся — хост-обвязка, деление размыло бы её.
+// в message-run.tsx, блоки окна — в conversation-blocks.tsx, само окно — в
+// use-feed-window.tsx, решение об якоре и гейт места чтения — в
+// conversation-open.tsx; оставшееся — хост-обвязка, деление размыло бы её.
 
 /**
- * Обычная беседа (групповой/личный чат, чаты задачи и письма): лента на
+ * Обычная беседа (групповой/личный чат, чаты задачи и писем): лента на
  * MessageScroller + композер. Серии одного автора (message-groups), дата-чипы,
  * контекстное меню по правому клику (MessageMenu). Обвязка линии A (#87):
  * сверху — полоса селекта (активен) или лента закрепов (пин-бар); drop-зона
@@ -58,9 +57,10 @@ import { useConversationHost } from './use-conversation-host.js';
  *
  * Раунд 3: тело КЕИТСЯ по conversationId (свежий MessageScroller на каждую
  * беседу — до этого переключение сохраняло позицию прокрутки прошлой) и
- * открывается НА ПЕРВОМ НЕПРОЧИТАННОМ (UnreadAnchor + разделитель «Непрочитанные
- * сообщения», модель Telegram); авто-догон включается только когда
- * пользователь сам у низа (модальный autoScroll примитива).
+ * открывается НА ЯКОРЕ открытия (conversation-open.tsx: прыжок > запомненное
+ * место чтения > первое непрочитанное, модель Telegram); авто-догон
+ * включается только после якоря и только когда пользователь сам у низа
+ * (модальный autoScroll примитива).
  *
  * Раунд 4: решение об якоре — АСИНХРОННО-НАДЁЖНОЕ. Раньше unreadCount читался
  * на маунте из списка бесед, а при холодном deep-link список ещё не загружен
@@ -68,6 +68,10 @@ import { useConversationHost } from './use-conversation-host.js';
  * авто-догон «прочитывал» весь хвост. Теперь тело ленты гейтится готовностью
  * списка (обычно мгновенно из кэша; холодный вход — первый запрос, максимум
  * 1.5 c таймаута), и решение принимает decideOpenAnchor уже по данным.
+ *
+ * Лента — окно (#1134): в DOM только серии у экрана с запасом, геометрию
+ * держит use-feed-window (одна компенсация, браузерное якорение выключено,
+ * #1133). Переключение бесед не зависит от того, сколько истории просмотрено.
  */
 export function ConversationPane({
   conversationId,
@@ -109,7 +113,7 @@ export function ConversationPane({
  *  обычное открытие без якоря (деградация раунда 3), лента не висит. */
 const LIST_GATE_TIMEOUT_MS = 1500;
 
-/** Лента беседы: гейт готовности списка → тело (кеится по conversationId). */
+/** Лента беседы: гейт готовности списка → якорь открытия (с гейтом места) → тело. */
 function ConversationBody({
   conversationId,
   showAuthor,
@@ -141,30 +145,30 @@ function ConversationBody({
     return () => window.clearTimeout(t);
   }, [gatePending]);
 
-  if (gatePending) {
-    return <FeedSkeleton />;
-  }
+  if (gatePending) return <FeedSkeleton />;
+
   return (
-    <ConversationFeed
+    <ConversationOpen
       conversationId={conversationId}
       conversation={conversation}
-      showAuthor={showAuthor}
-      composerPlaceholder={composerPlaceholder}
-      emptyLabel={emptyLabel}
-      composerClassName={composerClassName}
+      feed={(open) => (
+        <ConversationFeed
+          open={open}
+          conversationId={conversationId}
+          conversation={conversation}
+          showAuthor={showAuthor}
+          composerPlaceholder={composerPlaceholder}
+          emptyLabel={emptyLabel}
+          composerClassName={composerClassName}
+        />
+      )}
     />
   );
 }
 
-function FeedSkeleton() {
-  // Р.12: гейт списка — ПУСТАЯ зона чата без полос (три серые полосы
-  // читались артефактом «ховеров» на холодном входе после перезагрузки).
-  return <div className="flex min-h-0 flex-1" aria-hidden />;
-}
-
-/** Тело ленты: монтируется ТОЛЬКО по готовому списку бесед — решение об
- *  якоре (decideOpenAnchor) принимается один раз на маунте по данным. */
+/** Тело ленты: монтируется ТОЛЬКО по готовому списку бесед с решённым якорем. */
 function ConversationFeed({
+  open,
   conversationId,
   conversation,
   showAuthor,
@@ -172,6 +176,8 @@ function ConversationFeed({
   emptyLabel,
   composerClassName,
 }: {
+  /** Решение об якоре открытия — один раз на маунте (conversation-open.tsx). */
+  open: OpenAnchorDecision;
   conversationId: string;
   conversation: ConversationListItem | null;
   showAuthor: boolean;
@@ -204,36 +210,10 @@ function ConversationFeed({
   // Viewport ленты — цель прыжка (scroll-jump): «видно/не видно» и скролл
   // ВНУТРИ контейнера без отрыва низа (вердикт 25.09).
   const viewportRef = useRef<HTMLDivElement>(null);
-  // Догрузка истории при прокрутке вверх (#307, модель Telegram): sentinel
-  // у верха ленты, позиция просмотра сохраняется компенсацией скролла.
-  const { topSentinel } = useHistoryLoader({
-    conversationId,
-    viewportRef,
-    hasMore: (data?.nextCursor ?? null) !== null,
-    items,
-    enabled: !isLoading && items.length > 0,
-  });
-  // Рамочное выделение (#132 р.6 — модель Telegram webk: старт «на строке»
-  // или откуда угодно в режиме селекта; текст → выход за поверхность →
-  // весь пузырь; якорь строк — viewport ленты).
-  const box = useBoxSelection({
-    scope,
-    viewportRef,
-    selectableIds: selection.orderedIds,
-    selectionActive: selection.selectionActive,
-  });
-
-  // Якорь открытия (раунд 4): jump-запрос побеждает непрочитанных, иначе
-  // unreadCount > 0 → якорь на первом непрочитанном; решение — на маунте.
-  const [open] = useState(() =>
-    decideOpenAnchor(conversationId, conversation, {
-      jumpTarget: useJumpStore.getState().target,
-    }),
-  );
-  // Пока якорь не встал — авто-догон выключен (иначе примитив дёрнул бы
-  // ленту в конец на первых данных). Снимается двойным rAF после якоря —
-  // после MutationObserver-прохода примитива; дальше модальный autoScroll:
-  // догон включается только фактом «пользователь у низа».
+  // Якорь открытия: пока не встал — авто-догон выключен (иначе примитив
+  // дёрнул бы ленту в конец на первых данных). Снимается двойным rAF после
+  // якоря — после MutationObserver-прохода примитива; дальше модальный
+  // autoScroll: догон включается только фактом «пользователь у низа».
   const [anchoring, setAnchoring] = useState(open.anchoring);
   const releaseAnchor = useCallback(() => {
     requestAnimationFrame(() => requestAnimationFrame(() => setAnchoring(false)));
@@ -254,10 +234,6 @@ function ConversationFeed({
     viewportRef,
     enabled: !anchoring,
   });
-  // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
-  // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
-  // «видел до» двигает локальный знак для границы непрочитанных (#845).
-  useFeedViewportRead(conversationId, viewportRef, items, { onSeen: markSeen });
   // Догон входящих (#132): только после якоря и только «у низа» (Telegram).
   useIncomingFollow({
     scope,
@@ -300,6 +276,58 @@ function ConversationFeed({
     meId: me?.id,
   });
 
+  // Догрузка истории при прокрутке вверх (#307): sentinel у верха ленты;
+  // место читателя при преппенде держит окно ленты (#1133).
+  const { topSentinel } = useHistoryLoader({
+    conversationId,
+    viewportRef,
+    hasMore: (data?.nextCursor ?? null) !== null,
+    items,
+    enabled: !isLoading && items.length > 0,
+  });
+
+  // Рамочное выделение (#132 р.6 — модель Telegram webk: старт «на строке»
+  // или откуда угодно в режиме селекта; текст → выход за поверхность →
+  // весь пузырь; якорь строк — viewport ленты).
+  const box = useBoxSelection({
+    scope,
+    viewportRef,
+    selectableIds: selection.orderedIds,
+    selectionActive: selection.selectionActive,
+  });
+
+  // Окно ленты (#1134): серии — блоки (conversation-blocks.tsx).
+  const blocks = useConversationBlocks({
+    runs,
+    showAuthor,
+    firstUnreadId,
+    selection,
+    conversationId,
+    scope,
+  });
+  const feedWindow = useFeedWindow({
+    scope: feedPositionScope(conversationId),
+    blocks,
+    viewportRef,
+  });
+  const windowApi = feedWindow.api;
+  // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
+  // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
+  // «видел до» двигает локальный знак для границы непрочитанных (#845).
+  // Окно переставилось — строки новые, наблюдение начинается заново.
+  useFeedViewportRead(conversationId, viewportRef, items, {
+    onSeen: markSeen,
+    observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
+  });
+  // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
+  useFeedPositionMemory({
+    userId: me?.id,
+    scope: feedPositionScope(conversationId),
+    viewportRef,
+    items,
+    enabled: !anchoring,
+  });
+
   // Доступ отозван, а событие «исключили меня» потеряно при разрыве канала:
   // перезапрос получает 403/404, библиотека держит прежнюю ленту — она не
   // показывается, вместе с композером (#1051).
@@ -319,30 +347,53 @@ function ConversationFeed({
         className="relative flex min-h-0 flex-1 flex-col"
         onFiles={(files) => addFiles(scope, files)}
       >
-        <MessageScrollerProvider autoScroll={!anchoring}>
+        {/* С запомненным местом (#1135) штатный прыжок примитива в низ
+            выключан: примитив применяет его в своём layout-эффекте ПОСЛЕ
+            якоря места и перетирал бы восстановление открытием вниз. */}
+        <MessageScrollerProvider
+          autoScroll={!anchoring}
+          defaultScrollPosition={open.position ? undefined : 'end'}
+        >
           {/* Якорь — по знаку, снятому на маунте (та же точка, что у плашки).
               Цель передаётся по РЕШЕНИЮ открытия (open.anchoring), а не по
               живому anchoring: страховочный сброс autoScroll по таймауту не
               должен отбирать у якоря цель — он доскроллит, когда данные готовы
-              (#880). Сам якорь одноразовый (settled) и ждёт !isFetching. */}
-          <UnreadAnchor
-            items={items}
-            isLoading={isLoading}
-            isFetching={isFetching}
-            anchorSeq={open.anchoring && open.jump === null ? openReadSeq : null}
-            jump={open.anchoring ? open.jump : null}
-            viewportRef={viewportRef}
-            onAnchored={releaseAnchor}
-          />
+              (#880). Сам якорь одноразовый (settled) и ждёт !isFetching.
+              С запомненным местом (#1135) ленту ведёт ОДИН якорь — места:
+              непрочитанные не якорят, их считает стрелка. */}
+          {open.position ? (
+            <FeedPositionAnchor
+              position={open.position}
+              items={items}
+              isLoading={isLoading}
+              viewportRef={viewportRef}
+              feedWindow={windowApi}
+              onRestored={releaseAnchor}
+            />
+          ) : (
+            <UnreadAnchor
+              items={items}
+              isLoading={isLoading}
+              isFetching={isFetching}
+              anchorSeq={open.anchoring ? openReadSeq : null}
+              jump={open.anchoring ? open.jump : null}
+              viewportRef={viewportRef}
+              feedWindow={windowApi}
+              onAnchored={releaseAnchor}
+            />
+          )}
           <ScrollEndResponder scope={scope} />
           <JumpResponder
             conversationId={conversationId}
             threadRootId={null}
             itemCount={items.length}
             containerRef={viewportRef}
+            feedWindow={windowApi}
           />
+          {/* Браузерное якорение выключено: геометрию держит окно ленты —
+              ровно одна компенсация (#1133). */}
           <MessageScroller className="min-h-0 flex-1">
-            <MessageScrollerViewport ref={viewportRef}>
+            <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
               <MessageScrollerContent
                 className={cn(
                   'feed-reveal px-4 pt-4 pb-0',
@@ -365,76 +416,7 @@ function ConversationFeed({
                     {/* Sentinel истории — первый элемент ленты (#307): у верха
                         грузит старые страницы, «Начало истории» на исчерпании. */}
                     {topSentinel}
-                    {runs.map((run, runIndex) => {
-                      const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
-                      const { first } = run;
-                      return (
-                        <Fragment key={first.id}>
-                          {startsNewDay(prevRun?.last, first) ? (
-                            <MessageScrollerItem>
-                              <DayChip label={formatDayLabel(first.createdAt)} />
-                            </MessageScrollerItem>
-                          ) : null}
-                          <MessageRunView
-                            run={run}
-                            showName={showAuthor && !run.mine}
-                            dividerBeforeId={firstUnreadId}
-                            divider={
-                              /* Разделитель непрочитанных — строго НАД первым
-                                  непрочитанным сообщением, даже ВНУТРИ серии
-                                  (спека раунда 4: якорь по REST-филлу одного
-                                  автора оставлял чип над всей серией, за
-                                  сгибом); my-[5px] держит ритм 12px (gap-3). */
-                              <MessageScrollerItem>
-                                <div className="my-[5px]">
-                                  <DayChip label={ui.chat.unreadDivider} kind="marker" />
-                                </div>
-                              </MessageScrollerItem>
-                            }
-                            renderItem={(message, attrs) => (
-                              <MessageScrollerItem messageId={message.id} style={attrs.style}>
-                                <MessageRow
-                                  messageId={message.id}
-                                  selectionKey={message.clientMessageId}
-                                  selectable={selection.selectionActive && !message.deletedAt}
-                                  selected={selection.selectedSet.has(message.clientMessageId)}
-                                  onToggle={(shift) =>
-                                    selection.toggle(message.clientMessageId, shift)
-                                  }
-                                >
-                                  {message.deletedAt ? (
-                                    <ChatMessageItem
-                                      message={message}
-                                      mine={run.mine}
-                                      showName={attrs.showName}
-                                      avatarSlot="none"
-                                      tail={attrs.tail}
-                                    />
-                                  ) : (
-                                    <MessageMenu
-                                      message={message}
-                                      mine={run.mine}
-                                      conversationId={conversationId}
-                                      scope={scope}
-                                      messagesOfSelection={selection.getSelectedMessages}
-                                    >
-                                      <ChatMessageItem
-                                        message={message}
-                                        mine={run.mine}
-                                        showName={attrs.showName}
-                                        avatarSlot="none"
-                                        tail={attrs.tail}
-                                        reactionsHidden={selection.selectionActive}
-                                      />
-                                    </MessageMenu>
-                                  )}
-                                </MessageRow>
-                              </MessageScrollerItem>
-                            )}
-                          />
-                        </Fragment>
-                      );
-                    })}
+                    <FeedWindowBlocks window={feedWindow} blocks={blocks} />
                     {/* Метка просмотров — ВСЕГДА последний элемент ленты
                         (модель Битрикс24); текст фильтруется от автора
                         нижнего сообщения (views-line). Зазор сверху 9px =
@@ -455,8 +437,10 @@ function ConversationFeed({
                 непрочитанных — #132. */}
             <FeedScrollerButton
               onBeforeNavigate={handleBeforeNavigate}
+              firstUnreadId={firstUnreadId}
               viewportRef={viewportRef}
               unreadCount={conversation?.unreadCount ?? 0}
+              feedWindow={windowApi}
             />
           </MessageScroller>
         </MessageScrollerProvider>

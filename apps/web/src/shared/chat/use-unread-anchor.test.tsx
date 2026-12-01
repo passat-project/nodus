@@ -5,6 +5,8 @@ import type { ChatMessage } from '@nodus/contracts';
 
 import { UnreadAnchor } from './use-unread-anchor.js';
 import { scrollMessageIntoView } from './scroll-jump.js';
+import { useFlashStore, useJumpStore } from './jump-store.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 vi.mock('./scroll-jump.js', () => ({ scrollMessageIntoView: vi.fn() }));
 
@@ -48,6 +50,19 @@ function viewportWith(ids: string[]): { current: HTMLElement } {
   return { current: el };
 }
 
+/** Механика окна ленты: окно монтируется к цели, строка приходит колбэку. */
+function windowWith(rows: Record<string, HTMLElement>): FeedWindowApi & {
+  reveal: ReturnType<typeof vi.fn>;
+} {
+  const reveal = vi.fn((messageId: string, onReady: (row: HTMLElement) => void) => {
+    const row = rows[messageId];
+    if (!row) return false;
+    queueMicrotask(() => onReady(row));
+    return true;
+  });
+  return { reveal, scrollTarget: () => null, afterScroll: () => undefined };
+}
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
@@ -58,6 +73,7 @@ describe('UnreadAnchor: фиксация по готовым данным (#880)
     const onAnchored = vi.fn();
     const items = [msg('m1', 1), msg('m2', 2)];
     const viewportRef = viewportWith(['m1', 'm2']);
+    const feedWindow = windowWith({});
     const { rerender } = render(
       <UnreadAnchor
         items={items}
@@ -66,6 +82,7 @@ describe('UnreadAnchor: фиксация по готовым данным (#880)
         anchorSeq={2}
         jump={null}
         viewportRef={viewportRef}
+        feedWindow={feedWindow}
         onAnchored={onAnchored}
       />,
     );
@@ -83,6 +100,7 @@ describe('UnreadAnchor: фиксация по готовым данным (#880)
         anchorSeq={2}
         jump={null}
         viewportRef={viewportWith(['m1', 'm2', 'm3'])}
+        feedWindow={windowWith({})}
         onAnchored={onAnchored}
       />,
     );
@@ -102,10 +120,91 @@ describe('UnreadAnchor: фиксация по готовым данным (#880)
         anchorSeq={null}
         jump={null}
         viewportRef={viewportWith(['m1'])}
+        feedWindow={windowWith({})}
         onAnchored={onAnchored}
       />,
     );
     expect(onAnchored).toHaveBeenCalledTimes(1);
+    expect(scrollMessageIntoView).not.toHaveBeenCalled();
+  });
+});
+
+describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
+  it('первое непрочитанное вне окна — окно монтируется к цели, скролл по смонтированной строке', async () => {
+    const onAnchored = vi.fn();
+    const row = document.createElement('div');
+    row.setAttribute('data-message-id', 'm2');
+    const viewportRef = viewportWith(['m3', 'm4']);
+    const feedWindow = windowWith({ m2: row });
+
+    render(
+      <UnreadAnchor
+        items={[msg('m1', 1), msg('m2', 2), msg('m3', 3), msg('m4', 4)]}
+        isLoading={false}
+        isFetching={false}
+        anchorSeq={1}
+        jump={null}
+        viewportRef={viewportRef}
+        feedWindow={feedWindow}
+        onAnchored={onAnchored}
+      />,
+    );
+
+    expect(feedWindow.reveal).toHaveBeenCalledTimes(1);
+    expect(feedWindow.reveal.mock.calls[0]![0]).toBe('m2');
+    await Promise.resolve();
+    expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
+    const [target, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
+    expect(target).toBe(row);
+    expect(container).toBe(viewportRef.current);
+    expect(options).toEqual({ align: 'start', margin: 48 });
+    expect(onAnchored).toHaveBeenCalledTimes(1);
+  });
+
+  it('jump-цель вне окна — окно к цели, запрос израсходован и строка вспыхнула', async () => {
+    const consume = vi.spyOn(useJumpStore.getState(), 'consume');
+    const flash = vi.spyOn(useFlashStore.getState(), 'flash');
+    const row = document.createElement('div');
+    row.setAttribute('data-message-id', 'm2');
+    const feedWindow = windowWith({ m2: row });
+
+    render(
+      <UnreadAnchor
+        items={[msg('m1', 1), msg('m2', 2), msg('m3', 3)]}
+        isLoading={false}
+        isFetching={false}
+        anchorSeq={null}
+        jump={{ messageId: 'm2', nonce: 7 }}
+        viewportRef={viewportWith(['m3'])}
+        feedWindow={feedWindow}
+        onAnchored={vi.fn()}
+      />,
+    );
+
+    expect(feedWindow.reveal.mock.calls[0]![0]).toBe('m2');
+    await Promise.resolve();
+    expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(scrollMessageIntoView).mock.calls[0]![2]).toEqual({ align: 'center' });
+    expect(consume).toHaveBeenCalledWith(7);
+    expect(flash).toHaveBeenCalledWith('m2');
+  });
+
+  it('строки цели нет ни в DOM, ни в окне ленты — окно молчит, лента остаётся на низу', () => {
+    const feedWindow = windowWith({});
+    render(
+      <UnreadAnchor
+        items={[msg('m1', 1), msg('m2', 2), msg('m3', 3)]}
+        isLoading={false}
+        isFetching={false}
+        anchorSeq={1}
+        jump={null}
+        viewportRef={viewportWith(['m3'])}
+        feedWindow={feedWindow}
+        onAnchored={vi.fn()}
+      />,
+    );
+    expect(feedWindow.reveal).toHaveBeenCalledTimes(1);
+    expect(feedWindow.reveal.mock.calls[0]![0]).toBe('m2');
     expect(scrollMessageIntoView).not.toHaveBeenCalled();
   });
 });

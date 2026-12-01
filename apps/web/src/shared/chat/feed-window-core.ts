@@ -1,0 +1,202 @@
+/**
+ * Оконная виртуализация ленты — чистая математика окна (#1134).
+ *
+ * Лента — список БЛОКОВ (серия сообщений с её дата-чипом), разложенных в
+ * колонке с межблочным зазором `gap`. В DOM живут только блоки окна
+ * `[start, end)`; скрытые блоки заменяет распорка точной высоты. Структура
+ * колонки при этом та же, что без окна:
+ *
+ *   [сентинел] gap [распорка сверху] gap [блок start] gap … gap [блок end-1]
+ *   gap [распорка снизу] gap [метка просмотров]
+ *
+ * Распорка занимает место скрытых блоков ВМЕСТЕ с зазорами между ними; зазоры
+ * по её краям остаются зазорами колонки. Поэтому позиции отрисованных блоков
+ * равны их позициям в полной ленте — окно не меняет геометрию видимого.
+ *
+ * `offsets[i]` — верх блока `i` от начала списка (сумма высот и зазоров
+ * предыдущих), `offsets[n]` — низ последнего блока плюс зазор. Вся механика
+ * держит одно правило: СДВИГ видимого = разность смещений блока-якоря в
+ * старой и новой таблице высот (см. use-feed-window.tsx).
+ */
+
+export interface FeedWindowRange {
+  /** Индекс первого отрисованного блока. */
+  start: number;
+  /** Индекс за последним отрисованным блоком (эксклюзивно). */
+  end: number;
+}
+
+export const EMPTY_RANGE: FeedWindowRange = { start: 0, end: 0 };
+
+/** Число таблицы сумм; вне таблицы — 0 (поиски ходят только по допустимым индексам). */
+function at(table: ArrayLike<number>, i: number): number {
+  return table[i] ?? 0;
+}
+
+/** Суммы высот: `offsets[i]` — верх блока `i`, длина `n + 1`. */
+export function buildOffsets(heights: ArrayLike<number>, gap: number): Float64Array {
+  const offsets = new Float64Array(heights.length + 1);
+  let sum = 0;
+  for (let i = 0; i < heights.length; i++) {
+    offsets[i] = sum;
+    sum += Math.max(0, at(heights, i)) + gap;
+  }
+  offsets[heights.length] = sum;
+  return offsets;
+}
+
+/** Высота блока `i` по суммам. */
+export function blockHeight(offsets: ArrayLike<number>, gap: number, i: number): number {
+  return at(offsets, i + 1) - at(offsets, i) - gap;
+}
+
+/** Первый индекс в `[0, n)`, у которого низ блока ниже `y` (строго); `n` — нет такого. */
+function firstBottomBelow(offsets: ArrayLike<number>, gap: number, y: number): number {
+  const n = offsets.length - 1;
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (at(offsets, mid + 1) - gap > y) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** Первый индекс в `[0, n]`, у которого верх блока не ниже `y`; `n` — нет такого. */
+function firstTopAtLeast(offsets: ArrayLike<number>, y: number): number {
+  const n = offsets.length - 1;
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (at(offsets, mid) >= y) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+/** Распорка СВЕРХУ: место скрытых блоков `[0, start)` с зазорами между ними. */
+export function topSpacerHeight(offsets: ArrayLike<number>, start: number, gap: number): number {
+  return start <= 0 ? 0 : at(offsets, start) - gap;
+}
+
+/** Распорка СНИЗУ: место скрытых блоков `[end, n)` с зазорами между ними. */
+export function bottomSpacerHeight(offsets: ArrayLike<number>, end: number, gap: number): number {
+  const n = offsets.length - 1;
+  return end >= n ? 0 : at(offsets, n) - at(offsets, end) - gap;
+}
+
+/**
+ * Блоки, пересекающие экран `[scrollTop, scrollTop + viewportHeight)`: первый,
+ * чей низ ниже верхнего края, и все до последнего, чей верх выше нижнего края.
+ * Пустой список — `{ 0, 0 }`; экран за пределами списка — `{ n, n }`.
+ */
+export function visibleRange(
+  offsets: ArrayLike<number>,
+  gap: number,
+  scrollTop: number,
+  viewportHeight: number,
+): FeedWindowRange {
+  const n = offsets.length - 1;
+  if (n <= 0) return EMPTY_RANGE;
+  const start = firstBottomBelow(offsets, gap, scrollTop);
+  if (start >= n) return { start: n, end: n };
+  const end = firstTopAtLeast(offsets, scrollTop + Math.max(0, viewportHeight));
+  return { start, end: Math.max(start + 1, end) };
+}
+
+/** Окно, покрывающее экран с запасом `overscan` px сверху и снизу. */
+export function windowAround(
+  offsets: ArrayLike<number>,
+  gap: number,
+  scrollTop: number,
+  viewportHeight: number,
+  overscan: number,
+): FeedWindowRange {
+  const n = offsets.length - 1;
+  if (n <= 0) return EMPTY_RANGE;
+  const start = firstBottomBelow(offsets, gap, scrollTop - overscan);
+  const end = Math.min(
+    n,
+    Math.max(
+      start + 1,
+      firstTopAtLeast(offsets, scrollTop + Math.max(0, viewportHeight) + overscan),
+    ),
+  );
+  return { start, end };
+}
+
+/** Окно вокруг блока `index` с запасом `overscan` px (прыжок, восстановление места). */
+export function windowAroundBlock(
+  offsets: ArrayLike<number>,
+  gap: number,
+  index: number,
+  overscan: number,
+): FeedWindowRange {
+  const n = offsets.length - 1;
+  if (n <= 0) return EMPTY_RANGE;
+  const safe = Math.min(Math.max(0, index), n - 1);
+  const start = firstBottomBelow(offsets, gap, at(offsets, safe) - overscan);
+  const end = Math.min(
+    n,
+    Math.max(start + 1, firstTopAtLeast(offsets, at(offsets, safe + 1) - gap + overscan)),
+  );
+  return { start, end };
+}
+
+/**
+ * Последние `count` блоков — стартовое окно до первых измерений (лента
+ * открывается снизу).
+ */
+export function tailRange(count: number, total: number): FeedWindowRange {
+  const n = Math.max(0, total);
+  return { start: Math.max(0, n - Math.max(0, count)), end: n };
+}
+
+/**
+ * Перенести окно на новый список блоков, удерживая ТЕ ЖЕ блоки. Новые блоки
+ * СВЕРХУ (догрузка истории) остаются за окном — их добавляет запас на
+ * следующем проходе. Окно доходило до КОНЦА списка (читатель у низа) — новые
+ * блоки хвоста входят сразу: иначе входящее сообщение кадр живёт в распорке;
+ * такое окно только растёт, поэтому подрезается сверху до `tailCount`
+ * блоков. Граница пропала в новом списке (серия пересобралась и поглотила
+ * соседнюю) — её место подсказывает `blockOfMessage`: блок НОВОГО списка, где
+ * теперь лежит сообщение-ключ прежней границы. Пустой прежний список — хвост
+ * нового из `tailCount` блоков (лента открывается снизу).
+ */
+export function remapRange(
+  previous: FeedWindowRange,
+  previousKeys: readonly string[],
+  keys: readonly string[],
+  blockOfMessage: (messageId: string) => string | undefined,
+  tailCount: number,
+): FeedWindowRange {
+  if (previousKeys.length === 0 || previous.end <= previous.start) {
+    return tailRange(tailCount, keys.length);
+  }
+  const index = new Map(keys.map((key, i) => [key, i]));
+  const firstKey = previousKeys[previous.start] ?? '';
+  const lastKey = previousKeys[previous.end - 1] ?? '';
+  const start = index.get(firstKey) ?? index.get(blockOfMessage(firstKey) ?? '');
+  const last = index.get(lastKey) ?? index.get(blockOfMessage(lastKey) ?? '');
+  if (start === undefined || last === undefined || last < start) {
+    return tailRange(previous.end - previous.start, keys.length);
+  }
+  if (previous.end >= previousKeys.length) {
+    return { start: Math.max(start, keys.length - tailCount), end: keys.length };
+  }
+  return { start, end: last + 1 };
+}
+
+/** Запас окна за краями экрана (px) — для гистерезиса перестановки. */
+export function windowSlack(
+  offsets: ArrayLike<number>,
+  range: FeedWindowRange,
+  visible: FeedWindowRange,
+): { top: number; bottom: number } {
+  const n = offsets.length - 1;
+  const top = at(offsets, Math.min(visible.start, n)) - at(offsets, range.start);
+  const bottom = at(offsets, range.end) - at(offsets, Math.min(visible.end, n));
+  return { top, bottom };
+}

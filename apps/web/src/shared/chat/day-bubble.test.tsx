@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useRef } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DayBubble, labelAboveTop, type DayChipGeometry } from './day-bubble.js';
@@ -21,7 +21,10 @@ const rect = (top: number, bottom: number): DOMRect =>
     toJSON: () => ({}),
   }) as DOMRect;
 
-function Harness({ chips }: { chips: DayChipGeometry[] }) {
+/** Блоки окна ленты с меткой дня — маркер на верху блока (use-feed-window). */
+type Marker = { label: string; top: number };
+
+function Harness({ chips, markers = [] }: { chips: DayChipGeometry[]; markers?: Marker[] }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   return (
     <div>
@@ -32,6 +35,15 @@ function Harness({ chips }: { chips: DayChipGeometry[] }) {
           if (el) el.getBoundingClientRect = () => rect(0, 600);
         }}
       >
+        {markers.map((marker) => (
+          <div
+            key={`block-${marker.label}-${marker.top}`}
+            data-feed-day={marker.label}
+            ref={(el) => {
+              if (el) el.getBoundingClientRect = () => rect(marker.top, marker.top + 300);
+            }}
+          />
+        ))}
         {chips.map((chip) => (
           <div
             key={chip.label}
@@ -127,6 +139,25 @@ describe('DayBubble', () => {
 
     expect(await screen.findByText('6 сентября')).toBeTruthy();
     expect(screen.queryByText('5 сентября')).toBeNull();
+  });
+});
+
+describe('DayBubble — окно ленты (#1134)', () => {
+  it('чип дня за окном: блок с меткой дня выше кромки держит дату', async () => {
+    // Чипа «Сегодня» в DOM нет — блоки дня ушли за окно; виден их продолжатель.
+    render(<Harness chips={[]} markers={[{ label: 'Сегодня', top: -120 }]} />);
+    expect(await screen.findByText('Сегодня')).toBeTruthy();
+  });
+
+  it('первый блок дня у кромки с видимым чипом — плашки нет; чип ушёл — дата блока', async () => {
+    render(
+      <Harness
+        chips={[{ label: 'Вчера', top: 10, bottom: 34 }]}
+        markers={[{ label: 'Вчера', top: 10 }]}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.queryByText('Вчера')).toBeNull();
   });
 });
 

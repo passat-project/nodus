@@ -11,6 +11,11 @@ import { useEffect, useState, type RefObject } from 'react';
  * контента (догрузка истории/вложения/стрим): дата-чипы живут ВНУТРИ серий и
  * групп, поэтому примитив visibility их не видит; маркер `[data-day-chip]`
  * ставит сам `DayChip`. Чистая `labelAboveTop` — unit-тест без DOM.
+ *
+ * Окно ленты (#1134): в DOM только блоки у экрана — внутри длинного дня чип
+ * уходит за окно, и дата пропадала. Блоки окна несут метку своего дня
+ * (`[data-feed-day]`, use-feed-window) — маркер нулевой высоты на верху
+ * блока: блок выше кромки держит дату, пока его чип не в DOM.
  */
 
 export interface DayChipGeometry {
@@ -52,12 +57,15 @@ export function useDayLabelAboveTop(viewportRef: RefObject<HTMLElement | null>):
     const measure = (): void => {
       frame = 0;
       const chips: DayChipGeometry[] = [];
-      for (const el of viewport.querySelectorAll<HTMLElement>('[data-day-chip]')) {
+      // Порядок документа: маркер блока и его чип (чип — первый ребёнок блока)
+      // на одном верху, чип читается последним — его видимость решает.
+      const markers = viewport.querySelectorAll<HTMLElement>('[data-day-chip], [data-feed-day]');
+      for (const el of markers) {
         const rect = el.getBoundingClientRect();
         chips.push({
-          label: el.dataset.dayLabel ?? '',
+          label: el.dataset.dayLabel ?? el.dataset.feedDay ?? '',
           top: rect.top,
-          bottom: rect.bottom,
+          bottom: el.hasAttribute('data-day-chip') ? rect.bottom : rect.top,
         });
       }
       setLabel(labelAboveTop(chips, viewport.getBoundingClientRect().top));

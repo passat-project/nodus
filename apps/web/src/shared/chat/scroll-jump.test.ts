@@ -49,6 +49,14 @@ function makeContainer(opts: {
 
 const CONTAINER_RECT = rect(0, 600); // область ленты 600px
 
+/** Живая геометрия строки: экранное положение зависит от scrollTop контейнера. */
+function liveStub(el: HTMLElement, container: HTMLElement, contentTop: number, height: number) {
+  vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
+    const top = contentTop - container.scrollTop;
+    return rect(top, top + height) as unknown as DOMRect;
+  });
+}
+
 describe('smoothDurationFor — длительность без «вечности»', () => {
   it('близкий прыжок — базовые 320 мс', () => {
     expect(smoothDurationFor(1200)).toBe(320);
@@ -153,6 +161,102 @@ describe('scroll-jump — видно/не видно и кламп низа', ()
 
 /** Собственная плавная анимация (#845): цель пересчитывается каждый кадр,
  *  узел — по резолверу (React может пересоздать строку во время прокрутки). */
+describe('scrollMessageIntoView — перелёт через окно ленты (#1134)', () => {
+  /** Кадры и часы — вручную. */
+  function clock() {
+    let now = 0;
+    let frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    const perf = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const flush = (ms: number) => {
+      now += ms;
+      const batch = frames;
+      frames = [];
+      for (const cb of batch) cb(now);
+    };
+    return {
+      flush,
+      restore: () => {
+        raf.mockRestore();
+        perf.mockRestore();
+      },
+    };
+  }
+  const farFeed = (scrollTop = 0): HTMLElement =>
+    makeContainer({ rect: CONTAINER_RECT, scrollTop, scrollHeight: 30000, clientHeight: 600 });
+
+  it('строки нет в DOM: ведёт таблица окна, окно следует каждый кадр, у цели — onDone', () => {
+    const container = farFeed();
+    let node: HTMLElement | null = null; // цель вне окна ленты
+    const flight = vi.fn(() => 1452);
+    const afterScroll = vi.fn();
+    const onDone = vi.fn();
+    const h = clock();
+    scrollMessageIntoView(() => node, container, {
+      align: 'start',
+      margin: 48,
+      behavior: 'smooth',
+      flight,
+      afterScroll,
+      onDone,
+    });
+    h.flush(50);
+    // Перелёт стартовал (не замер на полпути и не телепорт), окно ведомо.
+    expect(container.scrollTop).toBeGreaterThan(0);
+    expect(container.scrollTop).toBeLessThan(1452);
+    expect(afterScroll).toHaveBeenCalled();
+    expect(flight).toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+
+    // Окно смонтировало строку у цели — живая геометрия берёт своё.
+    node = makeElement();
+    liveStub(node, container, 1500, 80);
+    for (let i = 0; i < 20; i += 1) h.flush(50);
+    expect(container.scrollTop).toBe(1452);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    h.restore();
+  });
+
+  it('строки нет и в ленте (flight → null) — полёт не стартует', () => {
+    const container = farFeed(300);
+    const onDone = vi.fn();
+    const h = clock();
+    scrollMessageIntoView(() => null, container, {
+      align: 'center',
+      behavior: 'smooth',
+      flight: () => null,
+      onDone,
+    });
+    h.flush(50);
+    expect(container.scrollTop).toBe(300);
+    expect(onDone).not.toHaveBeenCalled();
+    h.restore();
+  });
+
+  it('перелёт прерван колесом — замер там, где едет, onDone молчит', () => {
+    const container = farFeed();
+    const onDone = vi.fn();
+    const h = clock();
+    scrollMessageIntoView(() => null, container, {
+      align: 'start',
+      behavior: 'smooth',
+      flight: () => 8000,
+      onDone,
+    });
+    h.flush(50);
+    const midway = container.scrollTop;
+    container.dispatchEvent(new Event('wheel'));
+    for (let i = 0; i < 20; i += 1) h.flush(50);
+    expect(midway).toBeGreaterThan(0);
+    expect(container.scrollTop).toBe(midway);
+    expect(onDone).not.toHaveBeenCalled();
+    h.restore();
+  });
+});
+
 describe('scrollMessageIntoView — плавный режим', () => {
   function harness(container: HTMLElement, contentTop: number, height = 80) {
     let now = 0;
@@ -177,13 +281,6 @@ describe('scrollMessageIntoView — плавный режим', () => {
     };
     // Геометрия цели «в контенте»: экранная позиция зависит от scrollTop.
     return { flush, finish, restore, contentTop, container, height };
-  }
-
-  function liveStub(el: HTMLElement, container: HTMLElement, contentTop: number, height: number) {
-    vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
-      const top = contentTop - container.scrollTop;
-      return rect(top, top + height) as unknown as DOMRect;
-    });
   }
 
   it('доезжает до цели за ~320мс и снапится по живой геометрии', () => {

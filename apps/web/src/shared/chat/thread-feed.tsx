@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, Fragment } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import {
   MessageScroller,
@@ -10,11 +10,13 @@ import {
 import { MessageGroup } from '@nodus/ui/components/message';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
+import type { ChatMessage } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages } from './chat-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { useChatPrefs } from './chat-prefs.js';
+import { FeedSkeleton } from './conversation-open.js';
 import { ConversationViewsLine } from './views-line.js';
 import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -27,6 +29,11 @@ import { FeedPostRow } from './feed-post-row.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
+import { FeedWindowBlocks, useFeedWindow } from './use-feed-window.js';
+import type { FeedBlock } from './use-feed-window.js';
+import { FeedPositionAnchor, useFeedPositionGate, useFeedPositionMemory } from './feed-position.js';
+import type { FeedPosition } from './feed-position-store.js';
+import { feedPositionFor } from './feed-position-store.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { useJumpResponder } from './use-jump-responder.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
@@ -36,6 +43,13 @@ import { useConversations, useThreadStates } from './chat-queries.js';
 import { canPostFeed } from './conversations.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
+
+/** Строка ленты канала — корневой пост (ответы треда в ленте не рисуются). */
+const isFeedRoot = (message: ChatMessage): boolean =>
+  message.threadRootId === null && message.replyToId === null;
+
+/** Предел якорной фазы (страховка зависшего восстановления места): как у беседы. */
+const ANCHOR_TIMEOUT_MS = 1500;
 
 /**
  * Лента канала (вердикт владельца 2026-09-10): каждое сообщение канала —
@@ -53,10 +67,18 @@ import { useConversationHost } from './use-conversation-host.js';
  * ScrollEndResponder + useIncomingFollow + FeedScrollerButton): стрелка
  * «вниз» с чипом непрочитанных, автодогон чужих постов «у низа», pre-paint
  * компенсация роста (чип реакции не двигает ленту) — единая логика чатов и
- * каналов. Самописный stick-эффект удалён: он мерил «у низа» ПОСЛЕ роста DOM
- * (пост выше 80px — nearBottom уже false, догон не срабатывал). Канал всегда
- * открывается ВНИЗ (вердикт раунда 4) — якорной фазы нет, авто-режим примитива
+ * каналов. Канал открывается ВНИЗ (вердикт раунда 4) — авто-режим примитива
  * включён с маунта, композер догоняет свои посты тем же scroll-end-store.
+ * Исключение — запомненное место чтения (#1135, как в Telegram): канал
+ * открывается на нём, до низа — стрелкой.
+ *
+ * Лента — окно (#1134, use-feed-window): в DOM только серии у экрана,
+ * геометрию держит одна компенсация (браузерное якорение выключено, #1133).
+ *
+ * >300 строк — обоснование (I5): лента канала — гейт места чтения, окно с
+ * блоками постов и хост-обвязка (пост-тред, композер, селект) в одном потоке;
+ * блоки постов нельзя вынести, не забрав с собой карту ответов и состояния
+ * тредов — общее с телом ленты.
  */
 export const ThreadFeed = memo(function ThreadFeed({
   conversationId,
@@ -74,6 +96,49 @@ export const ThreadFeed = memo(function ThreadFeed({
   /** Доменный гейт публикации поверх матрицы беседы: канал проекта —
    *  объявление, пишут только руководство и `project.channel.post` (Р8 #52);
    *  треды при этом открыты всем участникам. */
+  canPost?: boolean;
+}) {
+  const userId = useAuthStore((s) => s.user?.id);
+  const scope = `feed:${conversationId}`;
+  const [saved] = useState(() => feedPositionFor(userId, scope));
+  // Гейт места после перезапуска (#1135): цель старее кэша — история
+  // дотягивается страницами до монтажа ленты.
+  const position = useFeedPositionGate({
+    conversationId,
+    scope,
+    userId,
+    position: saved,
+    isRow: isFeedRoot,
+  });
+  return position === undefined ? (
+    <FeedSkeleton />
+  ) : (
+    <ChannelFeed
+      key={conversationId}
+      conversationId={conversationId}
+      position={position}
+      onOpenThread={onOpenThread}
+      onCloseThread={onCloseThread}
+      openThreadId={openThreadId}
+      canPost={canPost}
+    />
+  );
+});
+
+function ChannelFeed({
+  conversationId,
+  position,
+  onOpenThread,
+  onCloseThread,
+  openThreadId,
+  canPost,
+}: {
+  conversationId: string;
+  /** Запомненное место чтения; null — открыть вниз. */
+  position: FeedPosition | null;
+  onOpenThread: (rootId: string) => void;
+  onCloseThread: () => void;
+  openThreadId: string | null;
   canPost?: boolean;
 }) {
   const scope = `feed:${conversationId}`;
@@ -100,18 +165,26 @@ export const ThreadFeed = memo(function ThreadFeed({
 
   const rawItems = data?.items;
   const items = useMemo(() => rawItems ?? [], [rawItems]);
-  const roots = useMemo(
-    () => items.filter((m) => m.threadRootId === null && m.replyToId === null),
-    [items],
-  );
+  const roots = useMemo(() => items.filter(isFeedRoot), [items]);
+  // Якорная фаза — только у запомненного места: пока оно не встало,
+  // авто-догон и примитив молчат (иначе ленту утащит в конец).
+  const [anchoring, setAnchoring] = useState(position !== null);
+  const releaseAnchor = useCallback(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => setAnchoring(false)));
+  }, []);
+  useEffect(() => {
+    if (!anchoring) return;
+    const t = window.setTimeout(() => setAnchoring(false), ANCHOR_TIMEOUT_MS);
+    return () => window.clearTimeout(t);
+  }, [anchoring]);
   // Догон чужих постов + pre-paint компенсация роста (#175): общий механизм
-  // с лентой беседы; канал открывается вниз без якорной фазы — включён всегда.
+  // с лентой беседы; включён после якоря.
   useIncomingFollow({
     scope,
     items: roots,
     meId: me?.id,
     viewportRef,
-    enabled: true,
+    enabled: !anchoring,
   });
   const repliesByRoot = useMemo(() => {
     const map = new Map<string, typeof items>();
@@ -134,14 +207,8 @@ export const ThreadFeed = memo(function ThreadFeed({
     selectableIds: selection.orderedIds,
     selectionActive: selection.selectionActive,
   });
-  useJumpResponder({
-    conversationId,
-    threadRootId: null,
-    itemCount: roots.length,
-    containerRef: viewportRef,
-  });
-  // Догрузка истории постов при прокрутке вверх (#307): sentinel у верха,
-  // компенсация скролла общая с лентой беседы.
+  // Догрузка истории постов при прокрутке вверх (#307): sentinel у верха;
+  // место читателя при преппенде держит окно ленты (#1133).
   const { topSentinel } = useHistoryLoader({
     conversationId,
     viewportRef,
@@ -149,9 +216,110 @@ export const ThreadFeed = memo(function ThreadFeed({
     items,
     enabled: !isLoading && roots.length > 0,
   });
+
+  // Окно ленты (#1134): серия постов с её дата-чипом — блок. Колбэки и
+  // селект — через реф: блоки стабильны между рендерами, строки не
+  // перемонтируются.
+  const live = useRef({ onOpenThread, onCloseThread, selection });
+  live.current = { onOpenThread, onCloseThread, selection };
+  const selectionActive = selection.selectionActive;
+  const selectedSet = selection.selectedSet;
+  const blocks = useMemo<FeedBlock[]>(
+    () =>
+      buildMessageRuns(roots, me?.id).map((run, runIndex, runs) => {
+        const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
+        // «По обе стороны» (#151): своя серия прижимается вправо,
+        // аватар зеркалится справа (MessageRunView), карточки — у
+        // правого края; ширина карточки (max-w-2xl) сохраняется.
+        const atEnd = run.mine && align === 'both';
+        return {
+          key: run.first.id,
+          day: formatDayLabel(run.first.createdAt),
+          messageIds: run.items.map((message) => message.id),
+          node: (
+            <>
+              {/* дата-чип при смене дня — сепаратор разрыва серии. */}
+              {startsNewDay(prevRun?.last, run.first) ? (
+                <MessageScrollerItem>
+                  <DayChip label={formatDayLabel(run.first.createdAt)} />
+                </MessageScrollerItem>
+              ) : null}
+              {/* Посты — СЕРИЯМИ одного автора/дня (вердикт владельца
+                  30.09, #164: как в чатах — один аватар на серию,
+                  липкий; имя — у первого ЧУЖОГО поста серии: свои БЕЗ
+                  имени, как в чатах (репорт владельца 01.10 #180);
+                  ритм серии — «постовый» 6px, #175). Полоса обсуждения —
+                  у КАЖДОГО поста со СВОИМИ данными (ответы/счётчик —
+                  per-message, а не по первому посту серии: баг-вердикт
+                  30.09 — ответ на второй пост серии показывал счётчик
+                  первого). */}
+              <MessageRunView
+                run={run}
+                showName={false}
+                spacing="feed"
+                renderItem={(message, attrs) => (
+                  <FeedPostRow
+                    message={message}
+                    mine={run.mine}
+                    atEnd={atEnd}
+                    showName={message.id === run.first.id && !run.mine}
+                    replies={repliesByRoot.get(message.id) ?? []}
+                    threadUnread={Boolean(threadStates?.get(message.id)?.unreadCount)}
+                    selectionActive={selectionActive}
+                    selected={selectedSet.has(message.clientMessageId)}
+                    onToggle={(shift) =>
+                      live.current.selection.toggle(message.clientMessageId, shift)
+                    }
+                    conversationId={conversationId}
+                    scope={scope}
+                    onOpenThread={(rootId) => live.current.onOpenThread(rootId)}
+                    onCloseThread={() => live.current.onCloseThread()}
+                    openThreadId={openThreadId}
+                    getSelectedMessages={() => live.current.selection.getSelectedMessages()}
+                    style={attrs.style}
+                  />
+                )}
+              />
+            </>
+          ),
+        };
+      }),
+    [
+      align,
+      conversationId,
+      me?.id,
+      openThreadId,
+      repliesByRoot,
+      roots,
+      scope,
+      selectedSet,
+      selectionActive,
+      threadStates,
+    ],
+  );
+  const feedWindow = useFeedWindow({ scope, blocks, viewportRef });
+  const windowApi = feedWindow.api;
+  useJumpResponder({
+    conversationId,
+    threadRootId: null,
+    itemCount: roots.length,
+    containerRef: viewportRef,
+    feedWindow: windowApi,
+  });
   // Квитанции просмотров (#102 р.2): IO по строкам постов, root=viewport
-  // примитива (механика — use-viewport-read.ts).
-  useFeedViewportRead(conversationId, viewportRef, roots);
+  // примитива (механика — use-viewport-read.ts); окно переставилось — строки
+  // новые, наблюдение начинается заново.
+  useFeedViewportRead(conversationId, viewportRef, roots, {
+    observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
+  });
+  // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
+  useFeedPositionMemory({
+    userId: me?.id,
+    scope,
+    viewportRef,
+    items: roots,
+    enabled: !anchoring,
+  });
   // Первый непрочитанный пост — цель стрелки «вниз» (как в чатах, #175):
   // по живому watermark из списка бесед.
   const myLastReadSeq = conversation?.myLastReadSeq ?? null;
@@ -178,10 +346,28 @@ export const ThreadFeed = memo(function ThreadFeed({
         className="relative flex min-h-0 flex-1 flex-col"
         onFiles={(files) => addFiles(scope, files)}
       >
-        <MessageScrollerProvider autoScroll>
+        {/* С запомненным местом (#1135) штатный прыжок примитива в низ
+            выключан: он срабатывает в layout-эффекте примитива ПОСЛЕ якоря
+            места и перетирал бы его открытием вниз. */}
+        <MessageScrollerProvider
+          autoScroll={!anchoring}
+          defaultScrollPosition={position ? undefined : 'end'}
+        >
+          {position ? (
+            <FeedPositionAnchor
+              position={position}
+              items={roots}
+              isLoading={isLoading}
+              viewportRef={viewportRef}
+              feedWindow={windowApi}
+              onRestored={releaseAnchor}
+            />
+          ) : null}
           <ScrollEndResponder scope={scope} />
+          {/* Браузерное якорение выключено: геометрию держит окно ленты —
+              ровно одна компенсация (#1133). */}
           <MessageScroller className="min-h-0 flex-1">
-            <MessageScrollerViewport ref={viewportRef}>
+            <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
               {/* Р.12: скелетоны-полоски убраны (три широкие полосы на первое
                   открытие после перезагрузки читались артефактом); лента
                   загрузки — пустая, контент проявляется feed-reveal. */}
@@ -206,59 +392,7 @@ export const ThreadFeed = memo(function ThreadFeed({
                         контентом не бывает): якорение низа — канон
                         MessageScrollerContent (h-max min-h-full justify-end),
                         pill «Просмотрено» всегда у нижней кромки статично. */}
-                    {/* Посты — СЕРИЯМИ одного автора/дня (вердикт владельца
-                        30.09, #164: как в чатах — один аватар на серию,
-                        липкий; имя — у первого ЧУЖОГО поста серии: свои БЕЗ
-                        имени, как в чатах (репорт владельца 01.10 #180);
-                        ритм серии — «постовый» 6px, #175). Полоса обсуждения
-                        — у КАЖДОГО поста со СВОИМИ данными (ответы/счётчик —
-                        per-message, а не по первому посту серии: баг-вердикт
-                        30.09 — ответ на второй пост серии показывал счётчик
-                        первого); дата-чип при смене дня — сепаратор разрыва
-                        серии. */}
-                    {buildMessageRuns(roots, me?.id).map((run, runIndex, runs) => {
-                      const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
-                      // «По обе стороны» (#151): своя серия прижимается вправо,
-                      // аватар зеркалится справа (MessageRunView), карточки — у
-                      // правого края; ширина карточки (max-w-2xl) сохраняется.
-                      const atEnd = run.mine && align === 'both';
-                      return (
-                        <Fragment key={run.first.id}>
-                          {startsNewDay(prevRun?.last, run.first) ? (
-                            <MessageScrollerItem>
-                              <DayChip label={formatDayLabel(run.first.createdAt)} />
-                            </MessageScrollerItem>
-                          ) : null}
-                          <MessageRunView
-                            run={run}
-                            showName={false}
-                            spacing="feed"
-                            renderItem={(message, attrs) => (
-                              <FeedPostRow
-                                message={message}
-                                mine={run.mine}
-                                atEnd={atEnd}
-                                showName={message.id === run.first.id && !run.mine}
-                                replies={repliesByRoot.get(message.id) ?? []}
-                                threadUnread={Boolean(threadStates?.get(message.id)?.unreadCount)}
-                                selectionActive={selection.selectionActive}
-                                selected={selection.selectedSet.has(message.clientMessageId)}
-                                onToggle={(shift) =>
-                                  selection.toggle(message.clientMessageId, shift)
-                                }
-                                conversationId={conversationId}
-                                scope={scope}
-                                onOpenThread={onOpenThread}
-                                onCloseThread={onCloseThread}
-                                openThreadId={openThreadId}
-                                getSelectedMessages={selection.getSelectedMessages}
-                                style={attrs.style}
-                              />
-                            )}
-                          />
-                        </Fragment>
-                      );
-                    })}
+                    <FeedWindowBlocks window={feedWindow} blocks={blocks} />
                     {/* Метка просмотров — ВСЕГДА последний элемент ленты постов
                         (модель Битрикс24); текст фильтруется от автора нижнего
                         поста (views-line); зазор сверху = 1.5× нижнего (#132 р.2). */}
@@ -281,6 +415,7 @@ export const ThreadFeed = memo(function ThreadFeed({
               firstUnreadId={firstUnreadId}
               viewportRef={viewportRef}
               unreadCount={conversation?.unreadCount ?? 0}
+              feedWindow={windowApi}
             />
           </MessageScroller>
         </MessageScrollerProvider>
@@ -302,4 +437,4 @@ export const ThreadFeed = memo(function ThreadFeed({
       />
     </div>
   );
-});
+}

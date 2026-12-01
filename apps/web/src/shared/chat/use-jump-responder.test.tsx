@@ -9,10 +9,11 @@ import { chatKeys } from './chat-keys.js';
 import type { HistoryPage } from './feed-merge.js';
 import { useFlashStore, useJumpStore } from './jump-store.js';
 import { JumpResponder } from './use-jump-responder.js';
-import { revealMessage } from './scroll-jump.js';
+import { revealMessage, scrollMessageIntoView } from './scroll-jump.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 vi.mock('../api-client.js', () => ({ api: vi.fn() }));
-vi.mock('./scroll-jump.js', () => ({ revealMessage: vi.fn() }));
+vi.mock('./scroll-jump.js', () => ({ revealMessage: vi.fn(), scrollMessageIntoView: vi.fn() }));
 
 /**
  * Бэкфилл прыжка (#307): цель старее загруженного окна — резидент догружает
@@ -47,7 +48,12 @@ const m = (id: string, seq: number) => ({
   createdAt: '2026-10-07T10:00:00Z',
 });
 
-function mount(client: QueryClient, viewport: HTMLElement, itemCount: number) {
+function mount(
+  client: QueryClient,
+  viewport: HTMLElement,
+  itemCount: number,
+  feedWindow?: FeedWindowApi,
+) {
   render(
     createElement(
       QueryClientProvider,
@@ -57,6 +63,7 @@ function mount(client: QueryClient, viewport: HTMLElement, itemCount: number) {
         threadRootId: null,
         itemCount,
         containerRef: { current: viewport },
+        feedWindow,
       }) as ReactNode,
     ),
   );
@@ -66,6 +73,7 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
   beforeEach(() => {
     vi.mocked(api).mockReset();
     vi.mocked(revealMessage).mockReset();
+    vi.mocked(scrollMessageIntoView).mockReset();
     useJumpStore.setState({ target: null });
     useFlashStore.setState({ messageId: null });
   });
@@ -106,6 +114,62 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     expect(useFlashStore.getState().messageId).toBe('old-target');
     expect(useJumpStore.getState().target).toBeNull();
     expect(vi.mocked(api).mock.calls[0]?.[0]).toContain('cursor=cur-99');
+  });
+
+  it('цель в ленте, но вне окна DOM (#1134): плавный перелёт по таблице окна, без бэкфилла', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
+      items: [m('far-target', 40), m('new', 100)],
+      nextCursor: 'cur-39', // граница есть: без окна пошёл бы бэкфилл
+    });
+    const viewport = document.createElement('div');
+    document.body.append(viewport); // строки цели в DOM нет — вне окна
+    const feedWindow: FeedWindowApi = {
+      reveal: vi.fn(() => false),
+      scrollTarget: vi.fn(() => 5200),
+      afterScroll: vi.fn(),
+    };
+    mount(client, viewport, 2, feedWindow);
+    act(() => {
+      useJumpStore.getState().request(CONV, 'far-target', null);
+    });
+
+    await vi.waitFor(() => expect(scrollMessageIntoView).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api)).not.toHaveBeenCalled(); // историю не качаем
+    expect(useJumpStore.getState().target).toBeNull(); // запрос израсходован
+    const resolver = vi.mocked(scrollMessageIntoView).mock.calls[0]![0] as () => HTMLElement | null;
+    const [, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
+    expect(container).toBe(viewport);
+    expect(resolver()).toBeNull(); // живой строки нет — ведёт flight
+    expect(options).toMatchObject({ align: 'center', behavior: 'smooth' });
+    expect(options.flight?.()).toBe(5200);
+    expect(options.afterScroll).toBe(feedWindow.afterScroll);
+    expect(useFlashStore.getState().messageId).toBeNull(); // вспышка — у цели
+    options.onDone?.();
+    expect(useFlashStore.getState().messageId).toBe('far-target');
+  });
+
+  it('цели нет в ленте (окно молчит) — её ищет бэкфилл истории', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
+      items: [m('new', 100)],
+      nextCursor: 'cur-99',
+    });
+    vi.mocked(api).mockResolvedValue({ items: [], nextCursor: null });
+    const viewport = document.createElement('div');
+    document.body.append(viewport);
+    mount(client, viewport, 1, {
+      reveal: () => false,
+      scrollTarget: () => null,
+      afterScroll: () => undefined,
+    });
+    act(() => {
+      useJumpStore.getState().request(CONV, 'missing', null);
+    });
+
+    await vi.waitFor(() => expect(useJumpStore.getState().target).toBeNull());
+    expect(scrollMessageIntoView).not.toHaveBeenCalled();
+    expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
   });
 
   it('исчерпание истории без цели — тост «не найдено» и consume', async () => {

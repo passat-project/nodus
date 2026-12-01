@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 
 import { JUMP_TTL_MS, useFlashStore, useJumpStore } from './jump-store.js';
 import { ensureOlderPage, hasOlderMessages } from './messages-history.js';
-import { revealMessage } from './scroll-jump.js';
+import { revealMessage, scrollMessageIntoView } from './scroll-jump.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
  * Исполнитель прыжка к сообщению (A2/A3/A7, #87; скролл-политика — вердикт
@@ -20,6 +21,11 @@ import { revealMessage } from './scroll-jump.js';
  * #307: цель старее загруженного окна — НЕ тост, а бэкфилл: страница за
  * страницей догружаем историю (ensureOlderPage), эффект перезапускается на
  * выросшем кэше; лимит попыток режет глубокий промах, исчерпание — тост.
+ *
+ * #1134: лента виртуализована — строки цели может не быть в DOM (вне окна
+ * ленты). Тогда перелёт ведёт таблица окна (scrollTarget): окно следует за
+ * экраном каждый кадр, у цели строка смонтирована — доводка по живой
+ * геометрии и вспышка. Перелёт остаётся плавным на любое расстояние.
  */
 const BACKFILL_PAGE_LIMIT = 30;
 
@@ -33,10 +39,12 @@ export function useJumpResponder(match: {
   /** Прокручиваемый контейнер ленты: viewport MessageScroller либо div ленты
    *  канала (thread-feed). Якоря data-message-id ставит MessageRow. */
   containerRef: RefObject<HTMLElement | null>;
+  /** Механика окна ленты: цель в кэше, но вне окна DOM. */
+  feedWindow?: FeedWindowApi | null;
 }): void {
   const queryClient = useQueryClient();
   const target = useJumpStore((s) => s.target);
-  const { conversationId, threadRootId, itemCount, containerRef } = match;
+  const { conversationId, threadRootId, itemCount, containerRef, feedWindow } = match;
 
   useEffect(() => {
     if (!target) return;
@@ -59,6 +67,28 @@ export function useJumpResponder(match: {
       useFlashStore.getState().flash(target.messageId);
       return;
     }
+    // Строки цели нет в DOM, но она в ленте — вне окна: плавный перелёт по
+    // таблице окна (окно следует за экраном), вспышка у цели. Цели в ленте
+    // нет — полёт не стартует, её ищет бэкфилл ниже.
+    if (container && feedWindow) {
+      const messageId = target.messageId;
+      if (feedWindow.scrollTarget(messageId, { align: 'center' }) !== null) {
+        consume();
+        scrollMessageIntoView(
+          () =>
+            container.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`),
+          container,
+          {
+            align: 'center',
+            behavior: 'smooth',
+            flight: () => feedWindow.scrollTarget(messageId, { align: 'center' }),
+            afterScroll: feedWindow.afterScroll,
+            onDone: () => useFlashStore.getState().flash(messageId),
+          },
+        );
+        return;
+      }
+    }
     // Цель вне окна — бэкфилл истории (#307): по странице за перезапуск
     // эффекта; страница не дала роста (граница кончилась) — тост сразу.
     if (hasOlderMessages(queryClient, conversationId, threadRootId)) {
@@ -76,7 +106,7 @@ export function useJumpResponder(match: {
     }
     consume();
     toast(ui.chat.jumpNotFound);
-  }, [target, conversationId, threadRootId, itemCount, containerRef, queryClient]);
+  }, [containerRef, conversationId, feedWindow, itemCount, queryClient, target, threadRootId]);
 }
 
 /** Null-компонент для монтажа хука внутри MessageScrollerProvider лент. */
@@ -85,6 +115,7 @@ export function JumpResponder(props: {
   threadRootId: string | null;
   itemCount: number;
   containerRef: RefObject<HTMLElement | null>;
+  feedWindow?: FeedWindowApi | null;
 }): null {
   useJumpResponder(props);
   return null;

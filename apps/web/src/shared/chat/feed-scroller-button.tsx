@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
 
 import { isMessageFullyVisible, scrollMessageIntoView, scrollToEndSmooth } from './scroll-jump.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
  * Стрелка «вниз» ленты беседы (раунд 4, вердикты владельца): пока первое
@@ -35,6 +36,7 @@ export function FeedScrollerButton({
   viewportRef,
   unreadCount = 0,
   onBeforeNavigate,
+  feedWindow = null,
 }: {
   /** Таргет стрелки без плашки (ленты каналов/тредов): id первого
    *  непрочитанного корня. В беседе цель берётся из DOM-якоря плашки. */
@@ -46,6 +48,9 @@ export function FeedScrollerButton({
    *  начинающаяся анимация прокрутки (#845). Цель скролла берётся из DOM-якоря
    *  самой плашки (`data-divider-for`), поэтому рассинхрона быть не может. */
   onBeforeNavigate?: () => void;
+  /** Механика окна ленты (#1134): цель вне окна DOM — перелёт ведёт таблица
+   *  окна, окно следует за экраном. */
+  feedWindow?: FeedWindowApi | null;
 }) {
   const content = (
     <>
@@ -67,43 +72,52 @@ export function FeedScrollerButton({
     <MessageScrollerButton
       onClick={(event) => {
         onBeforeNavigate?.();
-        const viewport = viewportRef.current;
-        // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
-        // оказывается у верхней кромки, без рассинхрона с id сообщения.
-        if (!viewport) return;
-        const anchor = viewport.querySelector<HTMLElement>('[data-divider-for]');
-        // Беседа: цель — клетка плашки (по построению у верхней кромки).
-        // Канал/тред: плашки нет, цель — первый непрочитанный корень.
-        const target =
-          anchor ??
-          (firstUnreadId
-            ? viewport.querySelector<HTMLElement>(
-                `[data-message-id="${CSS.escape(firstUnreadId)}"]`,
-              )
-            : null);
-        // Границы нет или она уже видна — «в конец». ВСЕГДА своей плавной
-        // анимацией: штатный скролл примитива мгновенный, и повторное
-        // нажатие (плашка снята прочтением) телепортировало ленту (#845).
-        if (!target || isMessageFullyVisible(target, viewport)) {
-          event.preventDefault();
-          scrollToEndSmooth(viewport);
-          return;
-        }
         event.preventDefault();
-        scrollMessageIntoView(
-          () =>
-            viewport.querySelector<HTMLElement>(
-              anchor
-                ? '[data-divider-for]'
-                : `[data-message-id="${CSS.escape(firstUnreadId ?? '')}"]`,
-            ),
-          viewport,
-          {
-            align: 'start',
-            margin: anchor ? 8 : 48,
-            behavior: 'smooth',
-          },
-        );
+        const viewport = viewportRef.current;
+        if (!viewport) return;
+        navigate();
+        function navigate(): void {
+          if (!viewport) return;
+          // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
+          // оказывается у верхней кромки, без рассинхрона с id сообщения.
+          const anchor = viewport.querySelector<HTMLElement>('[data-divider-for]');
+          // Беседа: цель — клетка плашки (по построению у верхней кромки).
+          // Канал/тред: плашки нет, цель — первый непрочитанный корень.
+          const rowOf = (): HTMLElement | null =>
+            firstUnreadId
+              ? viewport.querySelector<HTMLElement>(
+                  `[data-message-id="${CSS.escape(firstUnreadId)}"]`,
+                )
+              : null;
+          const target = anchor ?? rowOf();
+          // Цель вне окна ленты (#1134): перелёт ведёт таблица окна — окно
+          // следует за экраном, у цели живая геометрия берёт своё.
+          const flight = (): number | null =>
+            firstUnreadId && feedWindow
+              ? feedWindow.scrollTarget(firstUnreadId, { align: 'start', margin: 48 })
+              : null;
+          // Границы нет или она уже видна — «в конец». ВСЕГДА своей плавной
+          // анимацией: штатный скролл примитива мгновенный, и повторное
+          // нажатие (плашка снята прочтением) телепортировало ленту (#845).
+          if (!target || isMessageFullyVisible(target, viewport)) {
+            // Границы нет в DOM, но она в ленте (вне окна) — летим к ней.
+            if (target || flight() === null) {
+              scrollToEndSmooth(viewport);
+              return;
+            }
+          }
+          scrollMessageIntoView(
+            () => (anchor ? viewport.querySelector('[data-divider-for]') : rowOf()),
+            viewport,
+            {
+              align: 'start',
+              margin: anchor ? 8 : 48,
+              behavior: 'smooth',
+              flight,
+              afterScroll: feedWindow?.afterScroll,
+            },
+          );
+        }
       }}
     >
       {content}
