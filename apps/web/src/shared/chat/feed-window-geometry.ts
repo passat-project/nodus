@@ -3,6 +3,7 @@ import {
   heightMemory,
   MIN_ESTIMATE_PX,
   noteAverageHeight,
+  pruneHeightMemory,
   stickyHeights,
 } from './feed-window-heights.js';
 
@@ -88,6 +89,7 @@ export function measureBlocks(
   gap: number,
 ): { offsets: Float64Array; estimate: number } {
   const memory = heightMemory(scope);
+  pruneHeightMemory(scope, keys);
   let measured = 0;
   let sum = 0;
   for (let i = range.start; i < range.end; i++) {

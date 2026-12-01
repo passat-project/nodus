@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FeedBlock } from './use-feed-window.js';
 import { FeedLayout, GAP, ROW_H } from './feed-layout.js';
+import { heightMemory } from './feed-window-heights.js';
 import { block, blocksOf, ids, mountFeed, probe, resetFeed } from './feed-window.fixture.js';
 
 /** Шаг блока (ряд + зазор) и шапка колонки над первым блоком. */
@@ -282,6 +283,27 @@ describe('useFeedWindow — пересборка серий', () => {
     expect(layout.screenTop('[data-message-id="b2"]')).toBe(5);
     // Окно держит свои блоки: слияние не тянет за собой хвост списка.
     expect(domBlocks()).toEqual(['b0', 'B1', ...tail.slice(0, 27)]);
+  });
+
+  it('ключи блоков сместились (слияние серий, сдвиг частей догрузкой): память высот не копит устаревшие ключи', () => {
+    const layout = new FeedLayout();
+    const before = ids(0, 30);
+    const feed = mountFeed(layout, blocksOf(...before));
+    const memory = heightMemory(layout.scope);
+    expect(memory.measured.size).toBeGreaterThan(0);
+    expect(memory.estimated.size).toBeGreaterThan(0);
+
+    // Догрузка внутрь серии: те же блоки ленты под новыми ключами.
+    const after = before.map((id) => `p1-${id}`);
+    feed.renderBlocks(blocksOf(...after));
+    const live = new Set(after);
+    const stale = [...memory.measured.keys(), ...memory.estimated.keys()].filter(
+      (key) => !live.has(key),
+    );
+    expect(stale).toEqual([]);
+    // Новый список живёт той же памятью: измерения идут дальше.
+    expect(memory.measured.size).toBeGreaterThan(0);
+    expect([...memory.measured.keys()].every((key) => live.has(key))).toBe(true);
   });
 });
 

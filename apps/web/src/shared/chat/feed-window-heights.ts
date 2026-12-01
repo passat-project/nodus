@@ -19,6 +19,8 @@ const HEIGHT_MEMORY_SCOPES = 32;
 export interface HeightMemory {
   measured: Map<string, number>;
   estimated: Map<string, number>;
+  /** Ключи, под которые память вычищена в последний раз (`pruneHeightMemory`). */
+  prunedFor: readonly string[] | null;
 }
 
 const memories = new Map<string, HeightMemory>();
@@ -30,7 +32,7 @@ let averageHeight = INITIAL_ESTIMATE_PX;
 export function heightMemory(scope: string): HeightMemory {
   let memory = memories.get(scope);
   if (memory) memories.delete(scope);
-  memory ??= { measured: new Map(), estimated: new Map() };
+  memory ??= { measured: new Map(), estimated: new Map(), prunedFor: null };
   memories.set(scope, memory);
   while (memories.size > HEIGHT_MEMORY_SCOPES) {
     const oldest = memories.keys().next().value;
@@ -38,6 +40,23 @@ export function heightMemory(scope: string): HeightMemory {
     memories.delete(oldest);
   }
   return memory;
+}
+
+/**
+ * Вычистить из памяти высоты блоков, которых больше нет в ленте. Ключ блока
+ * меняется, когда серия сливается с догруженной либо сдвигаются части длинной
+ * серии (message-run-parts.ts): старые ключи копились бы без предела — по
+ * мегабайту на каждые несколько тысяч просмотренных постов канала-монолога.
+ * Тот же список (по ссылке) — ничего не делает: проход геометрии частый.
+ * Возврат в ленту измерений не теряет: список тот же, вычищать нечего.
+ */
+export function pruneHeightMemory(scope: string, keys: readonly string[]): void {
+  const memory = memories.get(scope);
+  if (!memory || memory.prunedFor === keys) return;
+  memory.prunedFor = keys;
+  const live = new Set(keys);
+  for (const key of memory.measured.keys()) if (!live.has(key)) memory.measured.delete(key);
+  for (const key of memory.estimated.keys()) if (!live.has(key)) memory.estimated.delete(key);
 }
 
 /** Память ленты без изменения давности — из рендера (предсказание распорок). */
