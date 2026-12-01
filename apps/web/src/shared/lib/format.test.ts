@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   firstNameOf,
@@ -9,6 +9,7 @@ import {
   formatVideoDuration,
   shortPersonName,
   withoutPatronymic,
+  zonedFormatterFactory,
 } from './format.js';
 
 /** Форматирование имён (#132): приветствие ПО ИМЕНИ из «Фамилия Имя
@@ -122,5 +123,23 @@ describe('formatTime — время в мете строки ленты (#1134: 
   it('битая дата — строка «Invalid Date», без исключения (форматтер с ней бросает RangeError)', () => {
     expect(formatTime('')).toBe('Invalid Date');
     expect(formatTime('не дата')).toBe('Invalid Date');
+  });
+});
+
+describe('zonedFormatterFactory — форматтер переживает смену часового пояса', () => {
+  it('тот же пояс — тот же экземпляр; пояс сменился — форматтер пересоздан', () => {
+    // Intl запоминает пояс на момент создания (ECMA-402), а вкладка живёт
+    // днями: переезд или переход на летнее время не должен оставлять метки
+    // на старом поясе. Пояс читается замером смещения — подменяем его.
+    const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset');
+    offset.mockReturnValue(-180);
+    const get = zonedFormatterFactory('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const first = get();
+    expect(get()).toBe(first);
+    offset.mockReturnValue(-240);
+    const second = get();
+    expect(second).not.toBe(first);
+    expect(get()).toBe(second);
+    offset.mockRestore();
   });
 });

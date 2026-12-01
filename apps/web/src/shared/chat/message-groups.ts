@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import { zonedFormatterFactory } from '../lib/format.js';
 import { localDayDiff, localDayNumber } from '../lib/local-day.js';
 
 /**
@@ -59,8 +60,9 @@ export function startsNewDay(prev: ChatMessage | undefined, cur: ChatMessage): b
 }
 
 /** Форматтер «день месяц» — один на модуль: метка считается на каждый блок
- *  ленты (их в длинной истории сотни), а конструировать форматтер дорого. */
-const dayMonthFormat = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
+ *  ленты (их в длинной истории сотни), а конструировать форматтер дорого.
+ *  Пересоздаётся при смене часового пояса (zonedFormatterFactory). */
+const dayMonthFormat = zonedFormatterFactory('ru-RU', { day: 'numeric', month: 'long' });
 
 /** Метка дата-чипа: «Сегодня» / «Вчера» / «5 сентября» (Intl ru-RU); для
  *  прошлых лет — с годом («4 октября 2025», витрина вложений живёт месяцами).
@@ -70,6 +72,6 @@ export function formatDayLabel(iso: string, now: Date = new Date()): string {
   const diffDays = localDayDiff(iso, now);
   if (diffDays === 0) return ui.chat.today;
   if (diffDays === 1) return ui.chat.yesterday;
-  const label = dayMonthFormat.format(day);
+  const label = dayMonthFormat().format(day);
   return day.getFullYear() === now.getFullYear() ? label : `${label} ${day.getFullYear()}`;
 }

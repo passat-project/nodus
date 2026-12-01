@@ -56,18 +56,43 @@ export function formatDateWithYear(iso: string): string {
   return `${dayAndMonth} ${date.getFullYear()}`;
 }
 
-/** Опции времени и форматтер — один на модуль: `toLocaleTimeString` строит
- *  свой на каждый вызов (~0,3 мс), а лента зовёт `formatTime` на каждую
- *  строку (#1134: возвращение в беседу — сотни вызовов за один рендер). */
+/**
+ * Форматтер по требованию — с памятью, но не дольше часового пояса.
+ * `toLocaleTimeString` строит свой `Intl.DateTimeFormat` на каждый вызов
+ * (~0,3 мс), а лента зовёт «время» на каждую строку (#1134: возвращение в
+ * беседу — сотни вызовов за один рендер), поэтому форматтер один на модуль.
+ * Но `Intl` запоминает часовой пояс на момент создания (ECMA-402: без опции
+ * `timeZone` берётся пояс по умолчанию), а вкладка живёт днями — при смене
+ * пояса (переезд, переход на летнее/зимнее время) форматтер пересоздаётся,
+ * иначе метки одной сессии показывали бы разное время. Замер смещения —
+ * 0,09 мкс против 31 мкс построения форматтера (Chromium 156).
+ */
+export function zonedFormatterFactory(
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): () => Intl.DateTimeFormat {
+  let format = new Intl.DateTimeFormat(locale, options);
+  let offset = new Date().getTimezoneOffset();
+  return () => {
+    const current = new Date().getTimezoneOffset();
+    if (current !== offset) {
+      offset = current;
+      format = new Intl.DateTimeFormat(locale, options);
+    }
+    return format;
+  };
+}
+
+/** Опции времени и форматтер — один на модуль. */
 const TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
-const timeFormat = new Intl.DateTimeFormat('ru-RU', TIME_OPTIONS);
+const timeFormat = zonedFormatterFactory('ru-RU', TIME_OPTIONS);
 
 export function formatTime(iso: string): string {
   const date = new Date(iso);
   // Битая дата: форматтер бросит RangeError — а раньше выходила строка.
   return Number.isNaN(date.getTime())
     ? date.toLocaleTimeString('ru-RU', TIME_OPTIONS)
-    : timeFormat.format(date);
+    : timeFormat().format(date);
 }
 
 /** Компактная дата/время для тесных карточек (превью ссылки): «12.11, 14:00». */
