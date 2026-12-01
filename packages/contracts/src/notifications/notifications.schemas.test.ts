@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { notificationSnapshotSchema } from './notification-events.js';
 import { notificationSettingsSchema } from './notifications.schemas.js';
 
 /** DND-время (#843): «99:99» — не время суток, только 00:00…23:59. */
@@ -22,5 +23,30 @@ describe('notificationSettingsSchema: время «не беспокоить»',
     ]) {
       expect(settings(start!, end!), `${start}–${end}`).toMatchObject({ success: false });
     }
+  });
+});
+
+describe('notificationSnapshotSchema: тихая доставка (#1142)', () => {
+  const base = {
+    notificationId: '11111111-1111-4111-8111-111111111111',
+    userId: '22222222-2222-4222-8222-222222222222',
+    priority: 'high',
+    kind: 'chat.direct_message',
+    sourceId: '33333333-3333-4333-8333-333333333333',
+    conversationId: null,
+    conversationTitle: null,
+    messageId: null,
+    threadRootId: null,
+    preview: 'текст',
+    actorName: 'Автор',
+  };
+
+  it('silent необязателен — старые продюсеры совместимы', () => {
+    expect(notificationSnapshotSchema.safeParse(base).success).toBe(true);
+  });
+
+  it('silent=true — валидный тихий снимок', () => {
+    const parsed = notificationSnapshotSchema.safeParse({ ...base, silent: true });
+    expect(parsed.success && parsed.data.silent).toBe(true);
   });
 });

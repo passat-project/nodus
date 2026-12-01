@@ -76,6 +76,8 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(inserts, tx);
       for (const row of created) {
+        // #1142: DND — живой тост/попап не уходит, журнал и бейдж обновляются.
+        const silent = !(await this.service.shouldDeliver(row.user_id, row.priority));
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
@@ -92,6 +94,7 @@ export class MessageSentHandler implements DomainEventHandler<MessageSentPayload
               threadRootId: row.thread_root_id,
               preview: row.preview,
               actorName: payload.message?.author?.displayName ?? null,
+              silent,
             },
             attempt: 0,
             seq: Number(row.seq),
