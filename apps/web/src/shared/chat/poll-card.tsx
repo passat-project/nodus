@@ -101,14 +101,9 @@ function PollCardBody({
       role="group"
       aria-label={poll.question}
     >
-      <div className="flex items-start gap-2">
-        <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-current/10">
-          <Check className="size-3.5" strokeWidth={2.25} aria-hidden />
-        </span>
-        <span className="min-w-0 flex-1 text-sm leading-snug font-semibold wrap-break-word">
-          {poll.question}
-        </span>
-      </div>
+      <span className="min-w-0 text-sm leading-snug font-semibold wrap-break-word">
+        {poll.question}
+      </span>
 
       <div
         className="flex flex-col gap-1"
@@ -120,6 +115,46 @@ function PollCardBody({
             poll.totalVoters > 0 ? Math.round((option.votes / poll.totalVoters) * 100) : 0;
           const selectedNow = poll.multiple ? selected.includes(option.id) : option.mine;
           const canPress = !disabled && canVoteNow && !vote.isPending;
+
+          // Результаты — как в Telegram: процент слева, вариант рядом,
+          // снизу тонкая полоска; круг выбора остаётся только до голосования.
+          if (showResults) {
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role={poll.multiple ? 'checkbox' : 'radio'}
+                aria-checked={selectedNow}
+                disabled={!canPress}
+                onClick={() => toggleOption(option.id)}
+                className={cn(
+                  'flex w-full flex-col gap-1 rounded-lg px-2.5 py-2 text-left text-sm transition-colors',
+                  canPress ? 'cursor-pointer hover:bg-current/5' : 'cursor-default',
+                  selectedNow && 'bg-current/5',
+                )}
+              >
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="w-11 shrink-0 text-sm font-semibold tabular-nums">
+                    {percent}%
+                  </span>
+                  <span className="min-w-0 flex-1 wrap-break-word">{option.text}</span>
+                  {selectedNow ? (
+                    <Check className="size-3.5 shrink-0 opacity-80" strokeWidth={2.5} aria-hidden />
+                  ) : null}
+                </span>
+                <span
+                  className="block h-1 w-full overflow-hidden rounded-full bg-current/10"
+                  aria-hidden
+                >
+                  <span
+                    className="block h-full rounded-full bg-current/40 transition-[width] duration-300"
+                    style={{ width: `${percent}%` }}
+                  />
+                </span>
+              </button>
+            );
+          }
+
           return (
             <button
               key={option.id}
@@ -129,22 +164,15 @@ function PollCardBody({
               disabled={!canPress}
               onClick={() => toggleOption(option.id)}
               className={cn(
-                'relative flex min-h-9 w-full items-center gap-2 overflow-hidden rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors',
+                'flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors',
                 canPress ? 'cursor-pointer hover:bg-current/10' : 'cursor-default',
                 selectedNow && 'bg-current/10 ring-1 ring-current/30',
                 !selectedNow && 'bg-current/5',
               )}
             >
-              {showResults ? (
-                <span
-                  className="absolute inset-y-0 left-0 bg-current/10 transition-[width] duration-300"
-                  style={{ width: `${percent}%` }}
-                  aria-hidden
-                />
-              ) : null}
               <span
                 className={cn(
-                  'relative flex size-4 shrink-0 items-center justify-center border border-current/40',
+                  'flex size-4 shrink-0 items-center justify-center border border-current/40',
                   poll.multiple ? 'rounded-[4px]' : 'rounded-full',
                   selectedNow && 'border-current bg-current/20',
                 )}
@@ -152,12 +180,7 @@ function PollCardBody({
               >
                 {selectedNow ? <Check className="size-3" strokeWidth={3} /> : null}
               </span>
-              <span className="relative min-w-0 flex-1 wrap-break-word">{option.text}</span>
-              {showResults ? (
-                <span className="relative shrink-0 text-xs tabular-nums text-current/70">
-                  {option.votes} · {percent}%
-                </span>
-              ) : null}
+              <span className="min-w-0 flex-1 wrap-break-word">{option.text}</span>
             </button>
           );
         })}
