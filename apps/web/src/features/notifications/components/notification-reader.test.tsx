@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { Notification, NotificationPage } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
+import { registerModalLayer } from '../../../shared/attention/modal-layers.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
 import { NotificationReader } from './notification-reader.js';
 
@@ -91,5 +92,57 @@ describe('NotificationReader: авто-прочтение при открыти�
     expect(screen.getByRole('button', { name: 'Перейти к источнику' })).toBeTruthy();
     // Карточка не закрылась сама: превью текста на экране.
     expect(screen.getByText('Упоминание в беседе')).toBeTruthy();
+  });
+});
+
+describe('NotificationReader: Esc не закрывает два слоя (#1161)', () => {
+  const item: Notification = {
+    id: '55555555-5555-4555-8555-555555555555',
+    seq: 7,
+    priority: 'high',
+    kind: 'chat.mention',
+    sourceType: 'message',
+    sourceId: '22222222-2222-4222-8222-222222222222',
+    actor: { id: 'u1', displayName: 'Анна', avatarUrl: null },
+    preview: 'Слои Esc',
+    urgentText: null,
+    conversationId: '33333333-3333-4333-8333-333333333333',
+    conversationTitle: 'Проект А',
+    messageId: '44444444-4444-4444-8444-444444444444',
+    threadRootId: null,
+    createdAt: new Date().toISOString(),
+    readAt: new Date().toISOString(),
+    ackAt: null,
+  };
+
+  function mountReader(): void {
+    const page = (): NotificationPage => ({ items: [item], nextCursor: null, lastSeq: item.seq });
+    vi.mocked(api).mockImplementation(async () => page());
+    useNotificationDetailStore.getState().open(item.id);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    render(<NotificationReader />, { wrapper });
+  }
+
+  it('Esc закрывает ридер, когда верхних слоёв нет', async () => {
+    mountReader();
+    await screen.findByText('Слои Esc');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(useNotificationDetailStore.getState().notificationId).toBeNull();
+  });
+
+  it('открытый модальный слой забирает Esc — ридер остаётся', async () => {
+    mountReader();
+    await screen.findByText('Слои Esc');
+    const release = registerModalLayer(document.createElement('div'));
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(useNotificationDetailStore.getState().notificationId).toBe(item.id);
+    release();
   });
 });
