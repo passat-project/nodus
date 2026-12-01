@@ -50,6 +50,7 @@ import { TopBar } from './top-bar.js';
 import { useCardStack, useOpenCard, useOpenCards, useReplaceTopCard } from './use-card-stack.js';
 import { useLinkInterception } from './use-link-interception.js';
 import { startSearchSession } from '../../features/search/model/search-session.js';
+import { startNotificationsSession } from '../../features/notifications/model/notifications-session.js';
 import { startChatDraftsSession } from '../../shared/chat/chat-drafts-session.js';
 import { startPreferencesSync } from '../../shared/preferences/ui-prefs-sync.js';
 import { startViewsSession } from '../../shared/views/views-session.js';
@@ -119,6 +120,9 @@ export function AppShell() {
     // Строка и фильтры поиска — на пользователя (#952, AUD-005): вышедший
     // сотрудник не оставляет свой запрос следующему в этой вкладке.
     startSearchSession();
+    // Личные будила уведомлений (тосты, сводная, карточка) — на пользователя
+    // (AUD-005): следующий вошедший не видит превью чужих сообщений.
+    startNotificationsSession();
     // Чанки остальных разделов и движок PDF — в свободное время (#1051):
     // следующий клик по разделу не ждёт загрузки.
     void startModuleWarmup();
