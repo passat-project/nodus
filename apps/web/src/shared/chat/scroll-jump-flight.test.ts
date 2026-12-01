@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { scrollMessageIntoView } from './scroll-jump.js';
 import {
   CONTAINER_RECT,
+  frameClock,
   liveStub,
   makeContainer,
   makeElement,
@@ -11,29 +12,6 @@ import {
 } from './scroll-jump.fixture.js';
 
 describe('scrollMessageIntoView — перелёт через окно ленты (#1134)', () => {
-  /** Кадры и часы — вручную. */
-  function clock() {
-    let now = 0;
-    let frames: FrameRequestCallback[] = [];
-    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      frames.push(cb);
-      return frames.length;
-    });
-    const perf = vi.spyOn(performance, 'now').mockImplementation(() => now);
-    const flush = (ms: number) => {
-      now += ms;
-      const batch = frames;
-      frames = [];
-      for (const cb of batch) cb(now);
-    };
-    return {
-      flush,
-      restore: () => {
-        raf.mockRestore();
-        perf.mockRestore();
-      },
-    };
-  }
   const farFeed = (scrollTop = 0): HTMLElement =>
     makeContainer({ rect: CONTAINER_RECT, scrollTop, scrollHeight: 30000, clientHeight: 600 });
 
@@ -43,7 +21,7 @@ describe('scrollMessageIntoView — перелёт через окно лент�
     const flight = vi.fn(() => 1452);
     const afterScroll = vi.fn();
     const onDone = vi.fn();
-    const h = clock();
+    const h = frameClock();
     scrollMessageIntoView(() => node, container, {
       align: 'start',
       margin: 48,
@@ -72,7 +50,7 @@ describe('scrollMessageIntoView — перелёт через окно лент�
   it('строки нет и в ленте (flight → null) — полёт не стартует', () => {
     const container = farFeed(300);
     const onDone = vi.fn();
-    const h = clock();
+    const h = frameClock();
     scrollMessageIntoView(() => null, container, {
       align: 'center',
       behavior: 'smooth',
@@ -88,7 +66,7 @@ describe('scrollMessageIntoView — перелёт через окно лент�
   it('перелёт прерван колесом — замер там, где едет, onDone молчит', () => {
     const container = farFeed();
     const onDone = vi.fn();
-    const h = clock();
+    const h = frameClock();
     scrollMessageIntoView(() => null, container, {
       align: 'start',
       behavior: 'smooth',
@@ -115,7 +93,7 @@ describe('scrollMessageIntoView — перелёт через окно лент�
       liveStub(node, container, 3100 + 48, 80);
     });
     const onDone = vi.fn();
-    const h = clock();
+    const h = frameClock();
     scrollMessageIntoView(() => node, container, {
       align: 'start',
       margin: 48,
@@ -138,7 +116,7 @@ describe('scrollMessageIntoView — перелёт через окно лент�
     const container = farFeed();
     const mount = vi.fn();
     const onDone = vi.fn();
-    const h = clock();
+    const h = frameClock();
     scrollMessageIntoView(() => null, container, {
       align: 'start',
       behavior: 'smooth',
@@ -157,7 +135,7 @@ describe('scrollMessageIntoView — перелёт через окно лент�
     const container = farFeed();
     let node: HTMLElement | null = null;
     const afterScroll = vi.fn();
-    const h = clock();
+    const h = frameClock();
     container.scrollTo = vi.fn();
     scrollMessageIntoView(() => node, container, { align: 'start', afterScroll });
     h.flush(16);
@@ -174,7 +152,7 @@ describe('scrollMessageIntoView — перелёт через окно лент�
   it('строки цели нет и не будет — доводка гаснет, а не живёт вечно', () => {
     const container = farFeed();
     const afterScroll = vi.fn();
-    const h = clock();
+    const h = frameClock();
     container.scrollTo = vi.fn();
     scrollMessageIntoView(() => null, container, { align: 'start', afterScroll });
     expect(afterScroll).toHaveBeenCalledTimes(1); // сам автоскролл

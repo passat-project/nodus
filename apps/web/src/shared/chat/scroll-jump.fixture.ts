@@ -39,6 +39,33 @@ export function makeContainer(opts: {
 
 export const CONTAINER_RECT = rect(0, 600); // область ленты 600px
 
+/** Кадры и часы — вручную: `flush(ms)` переводит время и исполняет все
+ *  кадры, запрошенные с прошлого вызова. */
+export function frameClock() {
+  let now = 0;
+  let frames: FrameRequestCallback[] = [];
+  const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    frames.push(cb);
+    return frames.length;
+  });
+  const perf = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const flush = (ms: number): void => {
+    now += ms;
+    const batch = frames;
+    frames = [];
+    for (const cb of batch) cb(now);
+  };
+  return {
+    flush,
+    /** Сколько кадров запрошено всего за тест. */
+    requested: (): number => vi.mocked(requestAnimationFrame).mock.calls.length,
+    restore: (): void => {
+      raf.mockRestore();
+      perf.mockRestore();
+    },
+  };
+}
+
 /** Живая геометрия строки: экранное положение зависит от scrollTop контейнера. */
 export function liveStub(
   el: HTMLElement,
