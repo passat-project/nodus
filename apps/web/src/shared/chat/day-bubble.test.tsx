@@ -135,9 +135,13 @@ describe('resolveDayBubble', () => {
     });
   });
 
-  it('чип на линии прилипания или ниже — плашки нет, не дублируем', () => {
+  it('чип ниже линии прилипания — плашки нет; на линии top-2 (scrollTop=0) — уже ведётся плашкой без подмены', () => {
     expect(resolveDayBubble([chip('5 сентября', 16, 40)], 0).label).toBeNull();
-    expect(resolveDayBubble([chip('5 сентября', 8, 32)], 0).label).toBeNull();
+    expect(resolveDayBubble([chip('5 сентября', 8, 32)], 0)).toEqual({
+      label: '5 сентября',
+      hiddenChipIndex: 0,
+      pushOffsetY: 0,
+    });
   });
 
   it('чип пересёк линию прилипания (top < stickyTop) — плашка перехватывает и скрывает инлайн-чип', () => {
@@ -197,8 +201,8 @@ describe('resolveDayBubble', () => {
     });
   });
 
-  it('alwaysShowTop при наличии инлайн-чипа на scrollTop = 0 перехватывает его без дубля', () => {
-    const state = resolveDayBubble([chip('Сегодня', 8, 32)], 0, { alwaysShowTop: true });
+  it('alwaysShowTop при наличии инлайн-чипа чуть ниже top-2 перехватывает его без дубля', () => {
+    const state = resolveDayBubble([chip('Сегодня', 14, 38)], 0, { alwaysShowTop: true });
     expect(state).toEqual({
       label: 'Сегодня',
       hiddenChipIndex: 0,
