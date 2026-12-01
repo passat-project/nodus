@@ -71,11 +71,19 @@ function PollCardBody({
 
   const voted = poll.myOptionIds.length > 0;
   const showResults = poll.resultsVisible || closedNow;
+  // Один выбор без переголосования — необратимый: клик по варианту только
+  // выбирает, голос записывает кнопка «Голосовать» (случайный тап не решает).
+  const confirmVote = !poll.multiple && !poll.revote;
+  const localPick = poll.multiple || confirmVote;
 
   function toggleOption(optionId: string): void {
     if (disabled || !canVoteNow || vote.isPending) return;
-    if (!poll.multiple) {
+    if (!poll.multiple && !confirmVote) {
       vote.mutate({ messageId: message.id, optionIds: [optionId] });
+      return;
+    }
+    if (!poll.multiple) {
+      setSelected([optionId]);
       return;
     }
     setSelected((current) =>
@@ -83,7 +91,7 @@ function PollCardBody({
     );
   }
 
-  function submitMultiple(): void {
+  function submitVote(): void {
     if (selected.length === 0 || disabled || !canVoteNow) return;
     vote.mutate({ messageId: message.id, optionIds: selected });
   }
@@ -124,7 +132,7 @@ function PollCardBody({
         {poll.options.map((option) => {
           const percent =
             poll.totalVoters > 0 ? Math.round((option.votes / poll.totalVoters) * 100) : 0;
-          const selectedNow = poll.multiple ? selected.includes(option.id) : option.mine;
+          const selectedNow = localPick ? selected.includes(option.id) : option.mine;
           const canPress = !disabled && canVoteNow && !vote.isPending && !(poll.multiple && voted);
 
           // Результаты — как в Telegram: процент слева, вариант рядом,
@@ -203,8 +211,6 @@ function PollCardBody({
               className={cn(
                 'flex min-h-9 w-full items-center gap-2 rounded-lg py-1.5 pr-2.5 text-left text-sm transition-colors',
                 canPress ? 'cursor-pointer hover:bg-current/10' : 'cursor-default',
-                selectedNow && 'bg-current/10 ring-1 ring-current/30',
-                !selectedNow && 'bg-current/5',
               )}
             >
               <span
@@ -217,16 +223,20 @@ function PollCardBody({
               >
                 {selectedNow ? <Check className="size-3" strokeWidth={3} /> : null}
               </span>
-              <span className="min-w-0 flex-1 wrap-break-word">{option.text}</span>
+              <span
+                className={cn('min-w-0 flex-1 wrap-break-word', selectedNow && 'font-semibold')}
+              >
+                {option.text}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {poll.multiple && canVoteNow && !voted ? (
+      {localPick && canVoteNow && !voted ? (
         <button
           type="button"
-          onClick={submitMultiple}
+          onClick={submitVote}
           disabled={selected.length === 0 || disabled || vote.isPending}
           className="h-8 self-start rounded-lg bg-current/10 px-3 text-sm font-medium transition-colors hover:bg-current/15 disabled:cursor-default disabled:opacity-50"
         >
