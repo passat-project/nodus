@@ -7,6 +7,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
+import { NotificationsService } from '../notifications.service.js';
 import { taskNotices } from '../task-notifications.js';
 
 /**
@@ -22,6 +23,7 @@ class TaskNotificationWriter {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async write(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -52,6 +54,8 @@ class TaskNotificationWriter {
         tx,
       );
       for (const row of created) {
+        // #1142: DND — журнал пишется, живой тост не уходит.
+        const silent = !(await this.notifications.shouldDeliver(row.user_id, row.priority));
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
@@ -69,6 +73,7 @@ class TaskNotificationWriter {
               threadRootId: null,
               preview: row.preview,
               actorName: null,
+              silent,
             },
             attempt: 0,
             seq: Number(row.seq),

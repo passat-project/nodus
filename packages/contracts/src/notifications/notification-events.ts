@@ -37,6 +37,9 @@ export const notificationSnapshotSchema = z.object({
   preview: z.string().nullable(),
   /** Имя актора для тоста (null — системное/повтор без имени). */
   actorName: z.string().nullable(),
+  /** #1142: тихая доставка — окно «Не беспокоить». Клиент обновляет журнал
+   *  и бейдж, но не показывает тост/попап; сервер остаётся источником тишины. */
+  silent: z.boolean().optional(),
 });
 export type NotificationSnapshot = z.infer<typeof notificationSnapshotSchema>;
 
