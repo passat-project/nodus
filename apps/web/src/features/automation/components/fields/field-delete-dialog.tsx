@@ -78,6 +78,9 @@ export function FieldDeleteDialog({
     }
     if (values.project > 0) parts.push(`${values.project} ${plural(values.project, e.project)}`);
     if (values.node > 0) parts.push(`${values.node} ${plural(values.node, e.node)}`);
+    if (values.employee > 0) {
+      parts.push(`${values.employee} ${plural(values.employee, e.employee)}`);
+    }
     return parts;
   });
   const formsLines = usage.flatMap((query) =>
@@ -93,6 +96,7 @@ export function FieldDeleteDialog({
     const bindings = query.data?.bindings;
     if (!bindings) return [];
     return [
+      ...(bindings.employeeCard ? [ui.customFields.bind.employeeCard] : []),
       ...bindings.processTypes.map((t) => t.name),
       ...bindings.projectTypes.map((t) => t.name),
       ...bindings.nodeKinds.map((k) => k.name),

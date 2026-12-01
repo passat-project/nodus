@@ -6,7 +6,7 @@ import type {
   CustomFieldValue,
   CustomFieldValues,
 } from '@nodus/contracts';
-import { ErrorCode, isDashOnlyMarker } from '@nodus/contracts';
+import { ErrorCode, isDashOnlyMarker, isEmployeeOnlyCard } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -18,6 +18,7 @@ import { CustomFieldValueValidator, type CustomFieldIssue } from '../values/valu
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type {
   CustomFieldRegistry,
+  PlaceTarget,
   PrepareCreateArgs,
   PrepareUpdateArgs,
   RegistryFieldChange,
@@ -52,8 +53,24 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     opts: RegistryQuery = {},
     tx?: TransactionClient,
   ): Promise<CustomFieldDefinition[]> {
-    const all = await this.mapper.toDtos(await this.repository.list(tx), tx);
-    return opts.target === undefined ? all : all.filter(boundTo(opts.target));
+    const all = await this.allDefinitions(tx);
+    // Публичный реестр без места — только атрибуты записей и глобальные:
+    // employee-only не должен попадать в маршруты, формы, формулы и реестры
+    // «всего портала» (Р16 #814). Атрибут с галочкой «Карточка сотрудника» И
+    // местом-записью — обычный: формы/формулы задач его видят. Значения
+    // валидируются приватным `allDefinitions` — иначе PATCH получал бы
+    // `unknown` (C24).
+    if (opts.target === undefined)
+      return all.filter((definition) => !isEmployeeOnlyCard(definition));
+    if (opts.target.kind === 'employee') {
+      return all.filter((definition) => definition.bindings.employeeCard);
+    }
+    return all.filter(boundTo(opts.target));
+  }
+
+  /** Весь реестр для внутренней валидации значений и ссылок (#814, Р16). */
+  private allDefinitions(tx?: TransactionClient): Promise<CustomFieldDefinition[]> {
+    return this.repository.list(tx).then((rows) => this.mapper.toDtos(rows, tx));
   }
 
   lockRegistry(tx: TransactionClient): Promise<void> {
@@ -63,10 +80,10 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
   async prepareCreate(args: PrepareCreateArgs, tx?: TransactionClient): Promise<CustomFieldValues> {
     // Весь реестр — чтобы отличить «нет такого атрибута» от «есть, но не
     // привязан к месту» (Р8/Р3): второе — отдельная причина.
-    const all = await this.definitions({}, tx);
+    const all = await this.allDefinitions(tx);
     // Глобальная переменная не принимает значений у записей — даже если
     // скопинг не задан (target-less вызов не должен открывать эту дверь).
-    const definitions = boundList(all, args).filter((definition) => !definition.isCompany);
+    const definitions = valueDefinitions(all, args).filter((definition) => !definition.isCompany);
     const unbound = unboundIssues(all, definitions, args.input);
     if (unbound.length > 0) throw invalidValues(unbound);
     if (definitions.length === 0) {
@@ -75,13 +92,15 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     }
 
     // Формула места подавляет статическое умолчание (#632, Р6): иначе
-    // значение «заморозит» формулу с рождения записи.
+    // значение «заморозит» формулу с рождения записи. У атрибута сотрудника
+    // (#814) формул привязок нет — слот-цели не существует.
+    const targetId = args.target && args.target.kind !== 'employee' ? args.target.id : null;
     const formulaBound = new Set(
-      definitions
-        .filter((definition) =>
-          args.target ? definition.bindingFormulas?.[args.target.id] !== undefined : false,
-        )
-        .map((definition) => definition.id),
+      targetId === null
+        ? []
+        : definitions
+            .filter((definition) => definition.bindingFormulas?.[targetId] !== undefined)
+            .map((definition) => definition.id),
     );
     // Формульная ячейка руками не пишется (решение владельца по #660):
     // введённое в окне создания значение атрибута с формулой места не
@@ -130,8 +149,8 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       if (canonical(args.current[fieldId]) !== canonical(value)) changed[fieldId] = value;
     }
 
-    const all = await this.definitions({}, tx);
-    const definitions = boundList(all, args).filter((definition) => !definition.isCompany);
+    const all = await this.allDefinitions(tx);
+    const definitions = valueDefinitions(all, args).filter((definition) => !definition.isCompany);
     // Номер счётчика руками не пишется (#630): PATCH значения — 422
     // NUMBER_CELL_IMMUTABLE, даже очистка (номер не переиспользуется).
     const counters = definitions.filter(
@@ -187,16 +206,21 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     tx?: TransactionClient,
   ): Promise<CustomFieldRef[]> {
     if (valuesList.every((values) => Object.keys(values).length === 0)) return [];
-    const definitions = await this.definitions({}, tx);
+    const definitions = await this.allDefinitions(tx);
     return this.hydrator.hydrateMany(definitions, valuesList, actor, tx);
   }
 
   async syncPlaceBindings(
-    target: RegistryTarget,
+    target: PlaceTarget,
     fieldIds: readonly string[],
     removedFieldIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void> {
+    // Инвариант держится на одном слое (#814): «Карточка сотрудника» — не
+    // цель формы, строк field_bindings у неё нет; слот формы ей не ставится.
+    if ((target as { kind: string }).kind === 'employee') {
+      throw new Error('employee card has no place bindings');
+    }
     if (target.kind === 'process_type') {
       throw new Error('process_type has no form slots');
     }
@@ -214,18 +238,23 @@ function boundTo(target: RegistryTarget): (definition: CustomFieldDefinition) =>
         return definition.bindings.projectTypeIds.includes(target.id);
       case 'node_kind':
         return definition.bindings.nodeKindIds.includes(target.id);
+      case 'employee':
+        return definition.bindings.employeeCard;
     }
   };
 }
 
-/** Атрибуты выбранного места; без `target` — весь реестр (фильтры, окна). */
-function boundList(
+/** Значения выбранного места; без места — записи без employee-only
+ *  (#814, C24): target-less вызов не должен открывать атрибуты, живущие
+ *  только в карточке сотрудника. */
+function valueDefinitions(
   definitions: readonly CustomFieldDefinition[],
   scoping: RegistryScoping,
 ): CustomFieldDefinition[] {
-  return scoping.target === undefined
-    ? [...definitions]
-    : definitions.filter(boundTo(scoping.target));
+  if (scoping.target === undefined) {
+    return definitions.filter((definition) => !isEmployeeOnlyCard(definition));
+  }
+  return definitions.filter(boundTo(scoping.target));
 }
 
 /** Дефис-маркер «пусто» → null (очистка ключа), иначе значение как есть. */

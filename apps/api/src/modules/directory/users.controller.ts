@@ -88,15 +88,15 @@ export class UsersController {
 
   @Patch('me')
   @Audit({ action: 'directory.user.update_profile', entity: 'user' })
-  @ApiOperation({ summary: 'Саморедактирование своего профиля (контактный блок)' })
+  @ApiOperation({ summary: 'Саморедактирование своего профиля (контакты и свои атрибуты)' })
   @ApiOkResponse({ standardSchema: userCardSchema })
-  @ApiErrors(400, 401)
+  @ApiErrors(400, 401, 404, 422)
   updateMyProfile(
     @GetUser() user: AuthUser,
     @Body({ schema: updateMyProfileSchema, pipes: [new ZodValidationPipe(updateMyProfileSchema)] })
     dto: UpdateMyProfileDto,
   ): Promise<UserCard> {
-    return this.usersService.updateMyProfile(user.id, dto);
+    return this.usersService.updateMyProfile(user.id, dto, user);
   }
 
   @Post('me/avatar')
@@ -146,8 +146,8 @@ export class UsersController {
   })
   @ApiOkResponse({ standardSchema: userCardSchema })
   @ApiErrors(401, 403, 404)
-  getCard(@Param('id', ParseUUIDPipe) id: string): Promise<UserCard> {
-    return this.usersService.getUserCard(id);
+  getCard(@Param('id', ParseUUIDPipe) id: string, @GetUser() actor: AuthUser): Promise<UserCard> {
+    return this.usersService.getUserCard(id, actor);
   }
 
   @Post()

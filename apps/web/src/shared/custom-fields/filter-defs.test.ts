@@ -25,7 +25,7 @@ function definition(
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-10-25T00:00:00.000Z',
     updatedAt: '2026-10-25T00:00:00.000Z',

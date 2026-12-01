@@ -33,7 +33,12 @@ function definition(
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [KIND_ID] },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [KIND_ID],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',

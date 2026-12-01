@@ -16,6 +16,7 @@ import { localDateStr, parseIsoDate } from '../../../shared/ui/date-time-grid.js
 import { TimePicker } from '../../../shared/ui/time-picker.js';
 import { usePositions } from '../api/directory-api.js';
 import type { ProfileDraft } from '../lib/profile-draft.js';
+import { EmployeeProfileCustomFields } from './employee-profile-custom-fields.js';
 import {
   ProfileField as Field,
   ProfileReadonlyValue as ReadonlyValue,
@@ -50,6 +51,7 @@ export function ProfileDialogSections({
   draft,
   users,
   canManage,
+  canEditCustomFields,
   lastNameRef,
   autoSelectGuard,
   onChange,
@@ -58,6 +60,9 @@ export function ProfileDialogSections({
   draft: ProfileDraft;
   users: UserListItem[];
   canManage: boolean;
+  /** Секция «Кастомные атрибуты»: своя карточка (isSelf) или админ — правка,
+   *  иначе только чтение (#814, решение 27.11). */
+  canEditCustomFields: boolean;
   /** Фокус окна — в «Фамилию» без выделения (паттерн окна подразделения). */
   lastNameRef?: React.RefObject<HTMLInputElement | null>;
   autoSelectGuard?: React.MutableRefObject<boolean>;
@@ -282,6 +287,13 @@ export function ProfileDialogSections({
           </Field>
         </div>
       </Section>
+
+      <EmployeeProfileCustomFields
+        fields={draft.customFields}
+        refs={draft.customFieldRefs}
+        editable={canEditCustomFields}
+        onChange={onChange}
+      />
     </div>
   );
 }

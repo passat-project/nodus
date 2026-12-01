@@ -30,6 +30,7 @@ const card = (overrides: Partial<UserCard> = {}): UserCard => ({
   workdayStart: null,
   avatarUrl: null,
   roles: [],
+  customFields: {},
   createdAt: '2026-09-24T09:00:00Z',
   updatedAt: '2026-09-24T09:00:00Z',
   ...overrides,
@@ -95,5 +96,52 @@ describe('buildProfilePatches (#923)', () => {
     });
     expect(selfPatch).not.toHaveProperty('managerId');
     expect(adminPatch).not.toHaveProperty('managerId');
+  });
+});
+
+describe('кастомные атрибуты профиля (#814)', () => {
+  it('неизменённые значения (деньги/массив) не уходят даже новой копией', () => {
+    const current = card({
+      customFields: {
+        'cf-money': { amount: 12.5, currencyId: 'cur-1' },
+        'cf-list': ['a', 'b'],
+      },
+    });
+    const draft = draftOf(current);
+    const { adminPatch } = buildProfilePatches(current, draft, { self: false, manage: true });
+    expect(adminPatch).toEqual({});
+  });
+
+  it('изменённое значение и очистка идут частичным патчем (null — удалить)', () => {
+    const current = card({ customFields: { 'cf-1': 'Старое', 'cf-2': 'Очистить' } });
+    const draft = { ...draftOf(current), customFields: { 'cf-1': 'Новое' } };
+    const { adminPatch } = buildProfilePatches(current, draft, { self: false, manage: true });
+    expect(adminPatch).toEqual({ customFields: { 'cf-1': 'Новое', 'cf-2': null } });
+  });
+
+  it('сотрудник правит СВОИ атрибуты через /me, admin-патч пуст', () => {
+    const current = card({ customFields: { 'cf-1': 'Старое' } });
+    const draft = { ...draftOf(current), customFields: { 'cf-1': 'Новое' } };
+    const { adminPatch, selfPatch } = buildProfilePatches(current, draft, {
+      self: true,
+      manage: false,
+    });
+    expect(selfPatch).toEqual({ customFields: { 'cf-1': 'Новое' } });
+    expect(adminPatch).toEqual({});
+  });
+
+  it('админ своей карточки: атрибуты — в self-патч, не в admin', () => {
+    const current = card({ customFields: { 'cf-1': 'Старое' } });
+    const draft = {
+      ...draftOf(current),
+      customFields: { 'cf-1': 'Новое' },
+      workRate: '0.5',
+    };
+    const { selfPatch, adminPatch } = buildProfilePatches(current, draft, {
+      self: true,
+      manage: true,
+    });
+    expect(selfPatch).toEqual({ customFields: { 'cf-1': 'Новое' } });
+    expect(adminPatch).toEqual({ workRate: 0.5 });
   });
 });

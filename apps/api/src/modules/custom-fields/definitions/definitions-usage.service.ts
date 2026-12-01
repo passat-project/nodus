@@ -101,6 +101,9 @@ export class DefinitionsUsageService {
         counterparty: counterpartyCount,
         project: projectCount,
         node: nodeCount,
+        // Атрибуты сотрудников (#814): считает владелец users через порт —
+        // DefinitionsQueryService заполняет счётчик (здесь таблицы нет, I3).
+        employee: 0,
       },
       forms: [...processForms, ...projectForms],
       workflows,
@@ -108,6 +111,7 @@ export class DefinitionsUsageService {
         processTypes: nameById(processTypes, bindings.processTypeIds),
         projectTypes: nameById(projectTypes, bindings.projectTypeIds),
         nodeKinds: nameById(nodeKinds, bindings.nodeKindIds),
+        employeeCard: bindings.employeeCard,
       },
       companyValue: definition.companyValue !== null,
       formulas: { ownCells, typeDefaults, windowSlots },

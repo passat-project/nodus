@@ -25,7 +25,7 @@ const definition = (
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-11-06T00:00:00.000Z',
     updatedAt: '2026-11-06T00:00:00.000Z',
@@ -75,17 +75,32 @@ describe('CustomFieldRegistry: реестр места (#631, Р3)', () => {
       definition({
         id: 'f-proc',
         type: 'text',
-        bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-1'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
       }),
       definition({
         id: 'f-proj',
         type: 'text',
-        bindings: { processTypeIds: [], projectTypeIds: ['pt-1'], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: ['pt-1'],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
       }),
       definition({
         id: 'f-kind',
         type: 'text',
-        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: ['nk-1'] },
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: ['nk-1'],
+          employeeCard: false,
+        },
       }),
       definition({ id: 'f-free', type: 'text' }),
     ];
@@ -110,13 +125,23 @@ describe('CustomFieldRegistry: реестр места (#631, Р3)', () => {
       definition({
         id: 'f-in-form',
         type: 'text',
-        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: ['nk-1'] },
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: ['nk-1'],
+          employeeCard: false,
+        },
         defaultValue: { kind: 'static', value: 'своё' },
       }),
       definition({
         id: 'f-not-in-form',
         type: 'text',
-        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: ['nk-2'] },
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: ['nk-2'],
+          employeeCard: false,
+        },
         defaultValue: { kind: 'static', value: 'чужое' },
       }),
     ];
@@ -140,12 +165,22 @@ describe('CustomFieldRegistry: реестр места (#631, Р3)', () => {
       definition({
         id: 'f-in-form',
         type: 'text',
-        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: ['nk-1'] },
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: ['nk-1'],
+          employeeCard: false,
+        },
       }),
       definition({
         id: 'f-other',
         type: 'text',
-        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: ['nk-2'] },
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: ['nk-2'],
+          employeeCard: false,
+        },
       }),
     ]);
     await expect(

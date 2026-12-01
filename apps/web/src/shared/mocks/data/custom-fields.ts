@@ -200,6 +200,23 @@ export const demoCustomFieldDefinitions: CustomFieldDefinition[] = [
   ...formulaDemoFields,
   // Счётчики (#630, модель v3) — на своём месте в sequence номеров.
   ...counterDemoFields(),
+  // Атрибуты сотрудников (#814): «Карточка сотрудника» — место использования
+  // в bindings; значения — в карточках demoUserCards (юридическая
+  // должность/подразделение по трудовой).
+  definition(
+    fieldIds.employeeLegalPosition,
+    'text',
+    'Юридическая должность',
+    { employeeCard: true },
+    { hint: 'Должность по трудовой книжке' },
+  ),
+  definition(
+    fieldIds.employeeLegalDepartment,
+    'text',
+    'Юридическое подразделение',
+    { employeeCard: true },
+    { hint: 'Подразделение по трудовой книжке' },
+  ),
 ];
 
 // Глобальный порядок реестра (sortOrder): по порядку массива.
@@ -222,6 +239,7 @@ export function demoFieldsOfModule(
   return demoCustomFieldDefinitions
     .filter((entry) => {
       if (module === 'company') return entry.isCompany;
+      if (module === 'employee') return entry.bindings.employeeCard;
       const { processTypeIds, projectTypeIds, nodeKindIds } = entry.bindings;
       switch (module) {
         case 'task':

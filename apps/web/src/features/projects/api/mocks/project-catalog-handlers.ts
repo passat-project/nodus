@@ -2,6 +2,7 @@ import { http, HttpResponse } from 'msw';
 import {
   DEFAULT_PROJECT_TYPE_FORM,
   ErrorCode,
+  isEmployeeOnlyCard,
   Permission,
   projectGroupCreateBodySchema,
   projectGroupUpdateBodySchema,
@@ -30,15 +31,20 @@ const invalid = () =>
 
 /** Слоты формы типа — существующие определения, не глобальные переменные
  *  (зеркало `assertProjectTypeForm`). */
-function projectTypeFormIssues(form: {
+export function projectTypeFormIssues(form: {
   fields: readonly unknown[];
 }): { fieldId: string; reason: 'unknown_field' | 'not_bindable' }[] {
   const byId = new Map(demoCustomFieldDefinitions.map((definition) => [definition.id, definition]));
   const issues: { fieldId: string; reason: 'unknown_field' | 'not_bindable' }[] = [];
   for (const slot of formSlots(form)) {
     const definition = byId.get(slot.fieldId);
-    if (!definition) issues.push({ fieldId: slot.fieldId, reason: 'unknown_field' });
-    else if (definition.isCompany) issues.push({ fieldId: slot.fieldId, reason: 'not_bindable' });
+    // Публичный реестр сервера employee-only не отдаёт — в форме это
+    // unknown_field (#814, C26), как и несуществующий атрибут.
+    if (!definition || isEmployeeOnlyCard(definition)) {
+      issues.push({ fieldId: slot.fieldId, reason: 'unknown_field' });
+    } else if (definition.isCompany) {
+      issues.push({ fieldId: slot.fieldId, reason: 'not_bindable' });
+    }
   }
   return issues;
 }

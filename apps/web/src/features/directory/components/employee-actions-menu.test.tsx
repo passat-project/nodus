@@ -62,6 +62,7 @@ const card = (overrides: Partial<UserCard> = {}): UserCard => ({
   workdayStart: null,
   avatarUrl: null,
   roles: [EMPLOYEE_ROLE],
+  customFields: {},
   createdAt: '2026-09-24T09:00:00Z',
   updatedAt: '2026-09-24T09:00:00Z',
   ...overrides,
@@ -150,7 +151,9 @@ describe('EmployeeActionsMenu (#923)', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: ui.employees.grantAdmin }));
     fireEvent.click(screen.getByRole('button', { name: ui.employees.grantAdmin }));
     expect(hooks.update.mutate).toHaveBeenCalledWith({
-      roleIds: [EMPLOYEE_ROLE.id, ADMIN_ROLE.id],
+      body: {
+        roleIds: [EMPLOYEE_ROLE.id, ADMIN_ROLE.id],
+      },
     });
   });
 
@@ -159,7 +162,7 @@ describe('EmployeeActionsMenu (#923)', () => {
     openMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: ui.employees.revokeAdmin }));
     fireEvent.click(screen.getByRole('button', { name: ui.employees.revokeAdmin }));
-    expect(hooks.update.mutate).toHaveBeenCalledWith({ roleIds: [EMPLOYEE_ROLE.id] });
+    expect(hooks.update.mutate).toHaveBeenCalledWith({ body: { roleIds: [EMPLOYEE_ROLE.id] } });
   });
 
   it('у уволенного нет управления администратором', () => {

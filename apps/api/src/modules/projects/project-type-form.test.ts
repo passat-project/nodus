@@ -27,7 +27,7 @@ function definition(id: string, isCompany = false): CustomFieldDefinition {
     reportIndexed: false,
     isCompany,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',

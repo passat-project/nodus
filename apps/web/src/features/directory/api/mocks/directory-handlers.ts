@@ -21,8 +21,13 @@ import {
 } from '../../../../shared/mocks/data/users.js';
 import { demoPositions } from '../../../../shared/mocks/data/positions.js';
 import { demoRoles } from '../../../../shared/mocks/data/roles.js';
+import { demoRefsForValues } from '../../../../shared/mocks/data/custom-fields-refs.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { departmentHandlers } from './department-handlers.js';
+import {
+  applyEmployeeFieldsPatch,
+  invalidCustomFieldResponse,
+} from './directory-mock-custom-fields.js';
 import { invitationHandlers } from './invitation-handlers.js';
 
 /**
@@ -184,8 +189,9 @@ export const directoryHandlers = [
     },
   }),
   http.get('/api/v1/directory/presence', () => HttpResponse.json(demoPresence)),
-  /** Саморедактирование профиля (#923): только self-поля по строгому
-   *  allowlist; демо-стор мутируется на время сессии (как подразделения). */
+  /** Саморедактирование профиля (#923/#814): строгий allowlist профиля +
+   *  СВОИ значения атрибутов (типы/ссылки — как сервер, 422), демо-стор
+   *  мутируется на время сессии (как подразделения). */
   http.patch('/api/v1/directory/users/me', async ({ request }) => {
     const parsed = updateMyProfileSchema.safeParse(await request.json());
     if (!parsed.success)
@@ -197,12 +203,23 @@ export const directoryHandlers = [
     const card = demoUserCards.find((u) => u.id === actor.id);
     if (!card)
       return HttpResponse.json({ code: 'NOT_FOUND', message: 'User not found' }, { status: 404 });
-    Object.assign(card, parsed.data);
+    const { customFields, ...fields } = parsed.data;
+    // Проверяем ДО мутации: отказ не оставляет частичных правок.
+    let nextCustomFields = card.customFields;
+    if (customFields) {
+      const { next, issues } = applyEmployeeFieldsPatch(card.customFields, customFields);
+      if (issues.length > 0) return invalidCustomFieldResponse(issues);
+      nextCustomFields = next;
+    }
+    Object.assign(card, fields, { customFields: nextCustomFields });
     card.displayName = [card.lastName, card.firstName].filter(Boolean).join(' ');
     userState = userState.map((user) =>
       user.id === actor.id ? { ...user, displayName: card.displayName } : user,
     );
-    return HttpResponse.json(card);
+    return HttpResponse.json({
+      ...card,
+      customFieldRefs: demoRefsForValues(card.customFields),
+    });
   }),
   /** Правка карточки администратором (#923): поля + роли одной ручкой. */
   http.patch('/api/v1/directory/users/:id', async ({ params, request }) => {
@@ -216,9 +233,19 @@ export const directoryHandlers = [
     const card = demoUserCards.find((u) => u.id === id);
     if (!card)
       return HttpResponse.json({ code: 'NOT_FOUND', message: 'User not found' }, { status: 404 });
-    const { roleIds, ...fields } = parsed.data;
+    const { roleIds, customFields, ...fields } = parsed.data;
+    // Кастомные атрибуты сотрудника (#814): только определения с местом
+    // `bindings.employeeCard`, грамматика типа и живые ссылки — как сервер
+    // (CUSTOM_FIELD_VALUE_INVALID). Проверяем ДО мутации: отказ не оставляет
+    // частичных правок.
+    let nextCustomFields = card.customFields;
+    if (customFields) {
+      const { next, issues } = applyEmployeeFieldsPatch(card.customFields, customFields);
+      if (issues.length > 0) return invalidCustomFieldResponse(issues);
+      nextCustomFields = next;
+    }
     const previousDepartmentId = card.departmentId;
-    Object.assign(card, fields);
+    Object.assign(card, fields, { customFields: nextCustomFields });
     card.displayName = [card.lastName, card.firstName].filter(Boolean).join(' ');
     // #946/#1032: перевод в другое подразделение снимает руководящие роли
     // старого узла — как users-transfer.ts (глава/зам живут в своём отделе).
@@ -245,7 +272,10 @@ export const directoryHandlers = [
         .filter((role) => roleIds.includes(role.id))
         .map((role) => ({ id: role.id, code: role.code, name: role.name }));
     }
-    return HttpResponse.json(card);
+    return HttpResponse.json({
+      ...card,
+      customFieldRefs: demoRefsForValues(card.customFields),
+    });
   }),
   /** Увольнение (#923): себя — отказ, как на сервере. */
   http.post('/api/v1/directory/users/:id/deactivate', ({ params }) => {
@@ -270,7 +300,10 @@ export const directoryHandlers = [
     const card = demoUserCards.find((u) => u.id === params.id);
     if (!card)
       return HttpResponse.json({ code: 'NOT_FOUND', message: 'User not found' }, { status: 404 });
-    return HttpResponse.json(card);
+    return HttpResponse.json({
+      ...card,
+      customFieldRefs: demoRefsForValues(card.customFields),
+    });
   }),
   /** Возврат деактивированного сотрудника в работу (AUD-016): зеркало
    *  деактивации. Тела нет — ответ по контракту `UserCard`; повтор на уже

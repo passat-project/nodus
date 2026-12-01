@@ -50,7 +50,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
         body: {
           type: 'number',
           name: s.unique('Атрибут формулы'),
-          bindings: { processTypeIds: [], projectTypeIds: [s.typeId], nodeKindIds: [s.kindId] },
+          bindings: {
+            processTypeIds: [],
+            projectTypeIds: [s.typeId],
+            nodeKindIds: [s.kindId],
+            employeeCard: false,
+          },
         },
         key: `it-fr-field-${s.unique('k')}`,
       });

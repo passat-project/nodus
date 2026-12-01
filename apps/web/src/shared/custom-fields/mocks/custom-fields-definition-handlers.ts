@@ -1,5 +1,5 @@
 import { http, HttpResponse } from 'msw';
-import type { CustomFieldUsage, UpdateCustomFieldBody } from '@nodus/contracts';
+import type { UpdateCustomFieldBody } from '@nodus/contracts';
 import {
   checkDefinitionShape,
   customFieldCompanyValueBodySchema,
@@ -13,10 +13,10 @@ import {
 import { counterUpdateResponse } from './numbering-responses.js';
 
 import { demoCustomFieldDefinitions, demoFieldById } from '../../mocks/data/custom-fields.js';
+import { demoUserCards } from '../../mocks/data/users.js';
+import { employeeCardIssue } from './custom-fields-employee-mock.js';
 import { demoNodeKinds } from '../../mocks/data/project-nodes.js';
 import { demoProjectTypes } from '../../mocks/data/projects.js';
-import { mockTypes } from '../../mocks/data/process-types-store.js';
-import { workflowsUsingField } from '../../mocks/data/workflows-store.js';
 import {
   applyBindingsChange,
   removeCreationFormSlot,
@@ -31,7 +31,6 @@ import {
   entitiesWithValue,
   error,
   forbidden,
-  formsUsingField,
   nameTaken,
   settingsIssue,
   validateBindingTargets,
@@ -165,6 +164,14 @@ export const definitionHandlers = [
       return error(ErrorCode.VALIDATION_FAILED, 'Invalid body', 400, parsed.error.issues);
     }
     const body: UpdateCustomFieldBody = parsed.data;
+    // «Карточка сотрудника» (#814): постановка галочки проверяется по новому
+    // набору bindings — счётчику недоступна, с глобальной переменной нельзя.
+    const employeeIssue = employeeCardIssue({
+      type: body.type ?? definition.type,
+      isCompany: definition.isCompany,
+      employeeCard: body.bindings?.employeeCard ?? definition.bindings.employeeCard,
+    });
+    if (employeeIssue) return employeeIssue;
     if (body.type && !isCompatibleTypeChange(definition.type, body.type)) {
       return error(
         ErrorCode.CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE,
@@ -250,43 +257,6 @@ export const definitionHandlers = [
     return HttpResponse.json(dto(definition));
   }),
 
-  // Агрегат последствий удаления (Р8): окно показывает, что сотрётся.
-  http.get('/api/v1/custom-fields/definitions/:id/usage', ({ params }) => {
-    if (!canManageFields()) return forbidden();
-    const definition = demoFieldById(String(params.id));
-    if (!definition) return error(ErrorCode.NOT_FOUND, 'Field not found', 404);
-    const values = entitiesWithValue(definition.id);
-    const usage: CustomFieldUsage = {
-      values: {
-        task: values.task.length,
-        letter: values.letter.length,
-        // Значения контрагентов мок-мир не заводит (пути записи — Н2 CRM),
-        // но контракт usage требует честный счётчик (#646).
-        counterparty: 0,
-        project: values.project.length,
-        node: values.node.length,
-      },
-      forms: formsUsingField(definition.id),
-      workflows: workflowsUsingField(definition.id),
-      bindings: {
-        processTypes: definition.bindings.processTypeIds
-          .map((id) => mockTypes.find((type) => type.id === id))
-          .filter((type): type is NonNullable<typeof type> => type !== undefined)
-          .map((type) => ({ id: type.id, name: type.name })),
-        projectTypes: definition.bindings.projectTypeIds
-          .map((id) => demoProjectTypes.find((type) => type.id === id))
-          .filter((type): type is NonNullable<typeof type> => type !== undefined)
-          .map((type) => ({ id: type.id, name: type.name })),
-        nodeKinds: definition.bindings.nodeKindIds
-          .map((id) => demoNodeKinds.find((kind) => kind.id === id))
-          .filter((kind): kind is NonNullable<typeof kind> => kind !== undefined)
-          .map((kind) => ({ id: kind.id, name: kind.name })),
-      },
-      companyValue: definition.isCompany && definition.companyValue !== null,
-    };
-    return HttpResponse.json(usage);
-  }),
-
   // Удаление всегда разрешено (Р8): значения всех носителей стираются,
   // формы видов теряют слот, маршруты продолжают работать (толерантность).
   http.delete('/api/v1/custom-fields/definitions/:id', ({ params }) => {
@@ -313,6 +283,14 @@ export const definitionHandlers = [
       const next = { ...node.customFields };
       delete next[definition.id];
       node.customFields = next;
+    }
+    // Карточки сотрудников (#814): значение удалённого атрибута не остаётся
+    // осиротевшим ключом (сервер чистит тем же событием, пачками).
+    for (const card of demoUserCards) {
+      if (card.customFields[definition.id] === undefined) continue;
+      const next = { ...card.customFields };
+      delete next[definition.id];
+      card.customFields = next;
     }
     for (const kind of demoNodeKinds) {
       kind.form = {

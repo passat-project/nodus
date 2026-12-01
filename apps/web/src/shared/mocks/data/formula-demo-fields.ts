@@ -37,6 +37,7 @@ function demoField(
       processTypeIds: bindings.processTypeIds ?? [],
       projectTypeIds: [],
       nodeKindIds: bindings.nodeKindIds ?? [],
+      employeeCard: false,
     },
     sortOrder: 0,
     createdAt: STAMP,

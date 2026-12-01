@@ -34,6 +34,7 @@ const fixtures = vi.hoisted(() => ({
         processTypeIds: ['20000000-0000-4000-8000-000000000901'],
         projectTypeIds: [],
         nodeKindIds: [],
+        employeeCard: false,
       },
       sortOrder: 0,
       createdAt: '2026-01-01T00:00:00.000Z',

@@ -31,7 +31,7 @@ function definition(partial: Partial<CustomFieldDefinition>): CustomFieldDefinit
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-10-25T00:00:00.000Z',
     updatedAt: '2026-10-25T00:00:00.000Z',
@@ -159,7 +159,7 @@ describe('черновик окна атрибута (#431, ревизия UI)',
       name: ' Площадь ',
       hint: '  м² ',
       settings: { precision: 2 },
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [] },
+      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     };
     const body = createBody(draft, {});
     expect(createCustomFieldBodySchema.safeParse(body).success).toBe(true);
@@ -167,7 +167,7 @@ describe('черновик окна атрибута (#431, ревизия UI)',
       name: 'Площадь',
       hint: 'м²',
       settings: { precision: 2 },
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [] },
+      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     });
   });
 
@@ -177,7 +177,7 @@ describe('черновик окна атрибута (#431, ревизия UI)',
       name: 'Срок мобализации, дней',
       isCompany: true,
       companyValue: 14,
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [] },
+      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     };
     const body = createBody(draft, {});
     expect(createCustomFieldBodySchema.safeParse(body).success).toBe(true);
@@ -203,12 +203,12 @@ describe('черновик окна атрибута (#431, ревизия UI)',
     const next = {
       ...draft,
       modifier: true,
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [] },
+      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     };
     const body = patchBody(saved, next, listDefault(next, 'multienum', new Map()));
     expect(body).toEqual({
       type: 'multienum',
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [] },
+      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
       defaultValue: { kind: 'static', value: [ITEM_B] },
     });
     expect(updateCustomFieldBodySchema.safeParse(body).success).toBe(true);
@@ -227,5 +227,54 @@ describe('черновик окна атрибута (#431, ревизия UI)',
     // id вариантов уже серверные — умолчание вычисляется без маппинга.
     const defaultValue = listDefault(renamed, 'enum', new Map());
     expect(patchBody(saved, renamed, defaultValue)).toEqual({ name: 'Новое название' });
+  });
+});
+
+describe('«Карточка сотрудника» (#814): тело создания и правки', () => {
+  const employeeDraft = {
+    ...withFamily(emptyDraft, 'text'),
+    name: 'Юридическая должность',
+    bindings: { ...emptyDraft.bindings, employeeCard: true },
+  };
+
+  it('создание: employeeCard в bindings, умолчание и отчёты уходят как есть', () => {
+    const body = createBody(employeeDraft, {
+      defaultValue: { kind: 'static', value: 'Юрист' } as never,
+    });
+    expect(body.bindings).toEqual(expect.objectContaining({ employeeCard: true }));
+    expect(body.defaultValue).toEqual({ kind: 'static', value: 'Юрист' });
+    expect(body.reportIndexed).toBe(false);
+    expect(createCustomFieldBodySchema.safeParse(body).success).toBe(true);
+  });
+
+  it('правка: снятие галочки уходит в bindings, механики записей отправляются', () => {
+    const saved = definition({
+      name: 'Юридическая должность',
+      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: true },
+    });
+    const draft = {
+      ...employeeDraft,
+      name: 'Юр. должность',
+      bindings: {
+        processTypeIds: [ID],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        employeeCard: false,
+      },
+      defaultMode: 'static' as const,
+      defaultValue: { kind: 'static' as const, value: 'Юрист' },
+      reportIndexed: true,
+    };
+    const body = patchBody(saved, draft, { kind: 'static', value: 'Юрист' });
+    expect(body).toEqual(
+      expect.objectContaining({
+        name: 'Юр. должность',
+        bindings: expect.objectContaining({ employeeCard: false, processTypeIds: [ID] }),
+        defaultValue: { kind: 'static', value: 'Юрист' },
+        reportIndexed: true,
+      }),
+    );
+    expect(body).not.toHaveProperty('isEmployee');
+    expect(updateCustomFieldBodySchema.safeParse(body).success).toBe(true);
   });
 });

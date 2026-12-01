@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { CustomFieldDefinition } from '@nodus/contracts';
-import { EMPTY_CUSTOM_FIELD_BINDINGS, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -20,7 +20,7 @@ import { familyModifier, modifierOf } from '../../lib/field-type-families.js';
 import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
 import { CounterPanel } from './counter-panel.js';
 import { FieldDefaultValue } from './field-default-value.js';
-import { KindOption } from './field-kind-option.js';
+import { FieldKindOptions } from './field-kind-picker.js';
 import { FieldOptionsEditor } from './field-options-editor.js';
 import { FieldSettings, SettingRow } from './field-settings.js';
 import { FieldUsagePicker } from './field-usage-picker.js';
@@ -91,6 +91,10 @@ export function FieldDialogForm({
   const hasSettings =
     family !== null &&
     (familyModifier(family) !== null || family === 'number' || family === 'money');
+  // «Карточка сотрудника» (#814) — место использования, а не вид: умолчание,
+  // отчёты и формулы относятся к местам-записям и видны всегда. Карточка их
+  // не исполняет (значение вводится вручную), но скрывать секции по галочке
+  // нельзя: окно меняло бы высоту и прыгало под курсором (решение 01.12).
   // Вид использования фиксируется при создании: PATCH не меняет isCompany,
   // а переключение записи в глобальную молча сняло бы привязки и не сохранило
   // значение (#646). Для нового атрибута выбор доступен.
@@ -139,39 +143,13 @@ export function FieldDialogForm({
       </Section>
 
       <Section label={ui.customFields.dialog.kind}>
-        <div
-          className="flex flex-col gap-1.5"
-          role="radiogroup"
-          aria-label={ui.customFields.dialog.kind}
-        >
-          <KindOption
-            title={ui.customFields.dialog.kindRecord}
-            hint={ui.customFields.dialog.kindRecordHint}
-            on={!draft.isCompany}
-            disabled={disabled || kindLocked}
-            onSelect={() => onChange({ isCompany: false })}
-          />
-          <KindOption
-            title={ui.customFields.dialog.kindCompany}
-            hint={
-              family === 'counter'
-                ? ui.customFields.dialog.counter.kindCompanyUnavailable
-                : ui.customFields.dialog.kindCompanyHint
-            }
-            on={draft.isCompany}
-            disabled={disabled || kindLocked || family === 'counter'}
-            onSelect={() =>
-              onChange({
-                isCompany: true,
-                bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
-                defaultMode: 'none',
-                defaultValue: null,
-                defaultRefs: [],
-                defaultOptionIds: [],
-              })
-            }
-          />
-        </div>
+        <FieldKindOptions
+          draft={draft}
+          family={family}
+          disabled={disabled}
+          kindLocked={kindLocked}
+          onChange={onChange}
+        />
         {draft.isCompany
           ? preview &&
             (definition === null && isListFamily(draft.family) ? (
@@ -228,7 +206,12 @@ export function FieldDialogForm({
       ) : null}
 
       {family ? (
-        <div className={cn('grid gap-5', hasSettings && !draft.isCompany && 'grid-cols-2')}>
+        <div
+          className={cn(
+            'grid gap-5',
+            hasSettings && !draft.isCompany && family !== 'counter' && 'grid-cols-2',
+          )}
+        >
           {hasSettings ? (
             <Section label={ui.customFields.dialog.settings}>
               <FieldSettings
@@ -242,19 +225,21 @@ export function FieldDialogForm({
               />
             </Section>
           ) : null}
-          <Section label={ui.customFields.dialog.visibility}>
-            <SettingRow
-              label={ui.customFields.dialog.reportIndexed}
-              hint={ui.customFields.dialog.reportIndexedHint}
-            >
-              <Switch
-                checked={draft.reportIndexed}
-                disabled={disabled}
-                aria-label={ui.customFields.dialog.reportIndexed}
-                onCheckedChange={(reportIndexed) => onChange({ reportIndexed })}
-              />
-            </SettingRow>
-          </Section>
+          {!draft.isCompany && family !== 'counter' ? (
+            <Section label={ui.customFields.dialog.visibility}>
+              <SettingRow
+                label={ui.customFields.dialog.reportIndexed}
+                hint={ui.customFields.dialog.reportIndexedHint}
+              >
+                <Switch
+                  checked={draft.reportIndexed}
+                  disabled={disabled}
+                  aria-label={ui.customFields.dialog.reportIndexed}
+                  onCheckedChange={(reportIndexed) => onChange({ reportIndexed })}
+                />
+              </SettingRow>
+            </Section>
+          ) : null}
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">{ui.customFields.dialog.pickType}</p>

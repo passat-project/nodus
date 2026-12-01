@@ -1,15 +1,14 @@
 import { z } from 'zod';
 
 import { formulaNodeSchema } from './formula.js';
+import { checkDefinitionShape } from './custom-field-shape.js';
+
+export { checkDefinitionShape, type CustomFieldShapeIssue } from './custom-field-shape.js';
 import { numberSeriesRuleSchema } from '../workflows/number-series.schemas.js';
 import { NUMBER_TEMPLATE_LIMITS } from '../workflows/number-series.schemas.js';
 import { numberIssuerSchema } from '../workflows/number-series-api.schemas.js';
 
-import {
-  customFieldValueSchema,
-  customFieldValueSchemaOf,
-  CUSTOM_FIELD_LIMITS,
-} from './custom-field-values.js';
+import { customFieldValueSchema, CUSTOM_FIELD_LIMITS } from './custom-field-values.js';
 import { customFieldRefSchema } from './custom-field-refs.js';
 
 /**
@@ -21,8 +20,17 @@ import { customFieldRefSchema } from './custom-field-refs.js';
  */
 
 /** Модуль-фильтр реестра: где атрибут используется. `company` — глобальные
- *  переменные; «Реестры» добавит #636, до него не показываются (В6). */
-export const customFieldModuleSchema = z.enum(['task', 'letter', 'project', 'node', 'company']);
+ *  переменные; `employee` — атрибуты карточек сотрудников (#814): действуют
+ *  на всех сотрудников, привязок не имеют; «Реестры» добавит #636, до него
+ *  не показываются (В6). */
+export const customFieldModuleSchema = z.enum([
+  'task',
+  'letter',
+  'project',
+  'node',
+  'company',
+  'employee',
+]);
 export type CustomFieldModule = z.infer<typeof customFieldModuleSchema>;
 
 /** Тип поля (Р1). UI показывает семейства — модификаторы типа («Многострочный»,
@@ -101,6 +109,11 @@ export const customFieldBindingsSchema = z
     projectTypeIds: z.array(z.uuid()).max(200),
     /** Виды папок (форма вида, окно создания папки). */
     nodeKindIds: z.array(z.uuid()).max(200),
+    /** Карточка сотрудника (#814) — место использования без цели: атрибут
+     *  появляется у всех сотрудников, значение у каждого своё и вводится
+     *  вручную. Один атрибут может стоять и здесь, и в местах-записях:
+     *  значения независимы. */
+    employeeCard: z.boolean().default(false),
   })
   .strict();
 export type CustomFieldBindings = z.infer<typeof customFieldBindingsSchema>;
@@ -109,7 +122,26 @@ export const EMPTY_CUSTOM_FIELD_BINDINGS: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  employeeCard: false,
 };
+
+/** «Карточка сотрудника» — единственное место использования (#814): значения
+ *  живут только в профиле, в формах и формулах записей такого атрибута нет.
+ *  Атрибут с галочкой И местом-записью — обычный: в записях он работает. */
+export function isEmployeeOnlyCard(definition: {
+  bindings: Pick<
+    CustomFieldBindings,
+    'employeeCard' | 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds'
+  >;
+}): boolean {
+  const { employeeCard, processTypeIds, projectTypeIds, nodeKindIds } = definition.bindings;
+  return (
+    employeeCard &&
+    processTypeIds.length === 0 &&
+    projectTypeIds.length === 0 &&
+    nodeKindIds.length === 0
+  );
+}
 
 /** Нумерация counter-атрибута (#630, модель v3): сводка правила серии 1:1 с
  *  определением — правило ОДНО на атрибут. В DTO определения —
@@ -211,6 +243,8 @@ export const customFieldUsageSchema = z.object({
     project: z.number().int().min(0),
     node: z.number().int().min(0),
     counterparty: z.number().int().min(0),
+    /** Карточки сотрудников (#814): значения в `users.custom_fields`. */
+    employee: z.number().int().min(0),
   }),
   /** Формы, где атрибут стоит слотом: формы создания типов процессов
    *  (`task`/`letter`), формы типов проектов и формы видов папок.
@@ -228,11 +262,14 @@ export const customFieldUsageSchema = z.object({
   ),
   /** Опубликованные маршруты с `cf.<id>` в окне, гейте или условии решающего. */
   workflows: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
-  /** Места привязки (типы задач/писем, типы проектов, виды папок). */
+  /** Места привязки (типы задач/писем, типы проектов, виды папок) и
+   *  «Карточка сотрудника» (#814) — место без цели. */
   bindings: z.object({
     processTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     projectTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     nodeKinds: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
+    /** Карточка сотрудника отмечена в «Где используется». */
+    employeeCard: z.boolean(),
   }),
   /** Заполнено ли глобальное значение (для isCompany). */
   companyValue: z.boolean(),
@@ -248,99 +285,6 @@ export const customFieldUsageSchema = z.object({
     .optional(),
 });
 export type CustomFieldUsage = z.infer<typeof customFieldUsageSchema>;
-
-/** Проблема формы определения: код + поле (тексты — i18n веба/сервера). */
-export interface CustomFieldShapeIssue {
-  code:
-    | 'settings_not_allowed'
-    | 'precision_not_allowed'
-    | 'currency_required'
-    | 'dictionary_required'
-    | 'default_not_allowed'
-    | 'default_invalid';
-  path: 'settings' | 'defaultValue';
-  message: string;
-}
-
-/**
- * Форма определения: какие настройки допустимы типу и годится ли умолчание.
- * Одна функция для superRefine тел API и подсказок формы веба (правило
- * «общая грамматика» — как `checkWorkflowDocument`).
- */
-export function checkDefinitionShape(
-  type: CustomFieldType,
-  settings: CustomFieldSettings,
-  defaultValue: CustomFieldDefault | null,
-): CustomFieldShapeIssue[] {
-  const issues: CustomFieldShapeIssue[] = [];
-  const has = {
-    precision: settings.precision !== undefined,
-    currency: settings.currencyId !== undefined && settings.currencyId !== null,
-    dictionary: settings.dictionaryId !== undefined,
-  };
-
-  if (has.precision && type !== 'number') {
-    issues.push({
-      code: 'precision_not_allowed',
-      path: 'settings',
-      message: 'precision is only allowed for number fields',
-    });
-  }
-  if (has.currency && type !== 'money') {
-    issues.push({
-      code: 'settings_not_allowed',
-      path: 'settings',
-      message: 'currency is only allowed for money fields',
-    });
-  }
-  if (has.dictionary && type !== 'enum' && type !== 'multienum') {
-    issues.push({
-      code: 'settings_not_allowed',
-      path: 'settings',
-      message: 'dictionary is only allowed for list fields',
-    });
-  }
-  if (type === 'money' && !has.currency) {
-    issues.push({
-      code: 'currency_required',
-      path: 'settings',
-      message: 'money field requires currency',
-    });
-  }
-  if ((type === 'enum' || type === 'multienum') && !has.dictionary) {
-    issues.push({
-      code: 'dictionary_required',
-      path: 'settings',
-      message: 'list field requires dictionary',
-    });
-  }
-
-  if (type === 'counter' && defaultValue !== null) {
-    issues.push({
-      code: 'default_not_allowed',
-      path: 'defaultValue',
-      message: 'counter field value is assigned by the workflow engine',
-    });
-  }
-  if (defaultValue?.kind === 'author_department' && type !== 'department') {
-    issues.push({
-      code: 'default_not_allowed',
-      path: 'defaultValue',
-      message: 'author department default is only allowed for department fields',
-    });
-  }
-  if (defaultValue?.kind === 'static') {
-    const parsed = customFieldValueSchemaOf({ type, settings }).safeParse(defaultValue.value);
-    if (!parsed.success) {
-      issues.push({
-        code: 'default_invalid',
-        path: 'defaultValue',
-        message: 'default value does not match field type',
-      });
-    }
-  }
-  return issues;
-}
 
 function refineShape(
   body: {
@@ -371,7 +315,9 @@ export const createCustomFieldBodySchema = z
     /** Привязки сразу (диалог одношаговый): живые цели своих видов
      *  (проверяет сервер — 422 CUSTOM_FIELD_BINDING_INVALID). Глобальной
      *  переменной привязки запрещены — доменная 422 на сервере (не 400
-     *  схемы: это семантика, а не форма запроса). */
+     *  схемы: это семантика, а не форма запроса). «Карточка сотрудника»
+     *  (#814) — место использования без цели: счётчик в ней недоступен
+     *  (422 на сервере), остальные механики относятся к местам-записям. */
     bindings: customFieldBindingsSchema.optional(),
     bindingFormulas: z.record(z.uuid(), formulaNodeSchema).optional(),
     /** Правило нумерации counter-атрибута (#630): только при

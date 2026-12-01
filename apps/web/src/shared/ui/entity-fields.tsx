@@ -55,7 +55,10 @@ export function useFieldVisibility(storageKey: string) {
  *  на узкой зоне значение переносится под метку (min-w, вердикт владельца).
  *  Подсказка поля (#431) — title метки и aria-describedby значения (id
  *  скрытого текста даёт вызывающий). `wide` — строка на всю ширину сетки
- *  (многострочный текст, как описание задачи): метка у первой строки. */
+ *  (многострочный текст, как описание задачи): метка у первой строки.
+ *  `stackedBelow` — employee-профиль (#814): явная лестница «метка слева →
+ *  метка над значением» на container-пороге 22rem, строка не переносится
+ *  `flex-wrap` между ступенями. */
 export function FieldRow({
   icon,
   label,
@@ -64,6 +67,7 @@ export function FieldRow({
   hintId,
   wide = false,
   stacked = false,
+  stackedBelow = false,
   required = false,
   requiredText,
   children,
@@ -78,6 +82,8 @@ export function FieldRow({
   /** Узкая зона (правая панель 320px): метка над значением, а не в колонке
    *  w-44 — иначе метка стоит одна в пустой строке. */
   stacked?: boolean;
+  /** Container-порог employee-профиля: < 22rem — явный stacked-режим. */
+  stackedBelow?: boolean;
   required?: boolean;
   /** Подпись обязательности словами («обязательно») вместо звёздочки —
    *  форма папки (#556): состояние поля читается, а не угадывается. */
@@ -88,7 +94,9 @@ export function FieldRow({
     <div
       className={cn(
         '-mx-2 flex rounded-md px-2 py-2 transition-colors hover:bg-accent/40',
-        stacked ? 'flex-col items-stretch gap-1' : 'flex-wrap items-center gap-3',
+        stacked ? 'flex-col items-stretch gap-1' : 'items-center gap-3',
+        !stacked && (stackedBelow ? 'flex-nowrap' : 'flex-wrap'),
+        stackedBelow && '@max-[22rem]:flex-col @max-[22rem]:items-stretch @max-[22rem]:gap-1',
         wide && 'items-start @min-[55rem]:col-span-2',
       )}
     >
@@ -99,6 +107,7 @@ export function FieldRow({
           // вместо горизонтальной прокрутки всей колонки (#948).
           'flex min-w-0 shrink items-center gap-2 text-xs font-medium text-muted-foreground',
           stacked ? 'w-full' : 'w-44',
+          stackedBelow && '@max-[22rem]:w-full',
           wide && 'min-h-7',
         )}
         title={hint ?? undefined}
@@ -130,7 +139,10 @@ export function FieldRow({
           // а не распирает колонку и не включает горизонтальную прокрутку
           // (#948). На нормальной ширине минимум 10rem держит перенос
           // значения под метку.
-          stacked ? 'w-full' : 'min-w-[10rem] flex-1 @max-[21rem]:min-w-0',
+          stacked ? 'w-full' : 'min-w-[10rem] flex-1',
+          // Employee-профиль (#814): своя ступень — ниже 22rem stacked, поэтому
+          // правило 21rem не срабатывает раньше явного порога.
+          stackedBelow ? '@max-[22rem]:w-full @max-[22rem]:min-w-0' : '@max-[21rem]:min-w-0',
           wide && 'items-start',
         )}
         aria-describedby={hint && hintId ? hintId : undefined}
@@ -153,6 +165,7 @@ export function EntityFields({
   defs,
   storageKey,
   className,
+  stackBelow,
 }: {
   defs: EntityFieldDef[];
   storageKey: string;
@@ -160,6 +173,10 @@ export function EntityFields({
    *  порог 1↔2 по ширине ЗОНЫ, а не колонки полей, #923). Зазор по умолчанию
    *  (`mt-5`) не меняется: карточки задач/писем живут на нём. */
   className?: string;
+  /** Employee-профиль (#814): явная ступень «метка над значением» ниже
+   *  22rem контейнера — вместо случайного `flex-wrap` между колонками.
+   *  Общие карточки задач/писем/проектов проп не передают. */
+  stackBelow?: '22rem';
 }) {
   const { hiddenKeys, toggle } = useFieldVisibility(storageKey);
   const visible = defs.filter((d) => !hiddenKeys.includes(d.key));
@@ -178,6 +195,7 @@ export function EntityFields({
           label={def.label}
           labelAddon={def.labelAddon}
           required={def.required}
+          stackedBelow={stackBelow === '22rem'}
         >
           {def.render()}
         </FieldRow>

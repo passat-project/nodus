@@ -123,7 +123,12 @@ describe('counter-rule (#630): чистые функции окна', () => {
 describe('counter-draft (#630): совместимость привязок', () => {
   const draft = (overrides: Record<string, unknown> = {}) =>
     ({
-      bindings: { processTypeIds: ['type'], projectTypeIds: [], nodeKindIds: [] },
+      bindings: {
+        processTypeIds: ['type'],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        employeeCard: false,
+      },
       numbering: rule({ containers: [{ kind: 'folder', nodeKindId: 'kind-1' }] }),
       numberingOnCreate: ['type'],
       ...overrides,
@@ -135,7 +140,14 @@ describe('counter-draft (#630): совместимость привязок', ()
     expect(unreachableBindings(draft(), hostOf)).toEqual([]);
     expect(
       unreachableBindings(
-        draft({ bindings: { processTypeIds: ['letter'], projectTypeIds: [], nodeKindIds: [] } }),
+        draft({
+          bindings: {
+            processTypeIds: ['letter'],
+            projectTypeIds: [],
+            nodeKindIds: [],
+            employeeCard: false,
+          },
+        }),
         hostOf,
       ),
     ).toEqual(['letter']);
@@ -145,14 +157,26 @@ describe('counter-draft (#630): совместимость привязок', ()
   it('проблемы триггера: папка без onCreate, письмо с полем', () => {
     expect(
       triggerProblems(
-        draft({ bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: ['node'] } }),
+        draft({
+          bindings: {
+            processTypeIds: [],
+            projectTypeIds: [],
+            nodeKindIds: ['node'],
+            employeeCard: false,
+          },
+        }),
         hostOf,
       ),
     ).toEqual(['node']);
     expect(
       triggerProblems(
         draft({
-          bindings: { processTypeIds: ['letter'], projectTypeIds: [], nodeKindIds: [] },
+          bindings: {
+            processTypeIds: ['letter'],
+            projectTypeIds: [],
+            nodeKindIds: [],
+            employeeCard: false,
+          },
           numberingOnCreate: ['letter'],
           numbering: rule({
             containers: [{ kind: 'project' }],

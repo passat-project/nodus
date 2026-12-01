@@ -183,6 +183,7 @@ function withBindingList(
       processTypeIds: kind === 'process-type' ? list : bindings.processTypeIds,
       projectTypeIds: kind === 'project-type' ? list : bindings.projectTypeIds,
       nodeKindIds: kind === 'node-kind' ? list : bindings.nodeKindIds,
+      employeeCard: bindings.employeeCard,
     },
   };
 }

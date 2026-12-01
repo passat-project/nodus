@@ -1,6 +1,7 @@
 import { Permission } from '@nodus/contracts';
 import type { AuthUser, PresenceEntry, UserCard, UserListItem, UserRef } from '@nodus/contracts';
 
+import { employeeCustomFieldsOf } from './employee-custom-field-values.js';
 import { departmentIds } from './org-ids.js';
 import { demoPositions } from './positions.js';
 
@@ -237,9 +238,6 @@ function splitName(displayName: string): {
   return { firstName, lastName, middleName: null };
 }
 
-/** Полные карточки демо-сотрудников (GET /directory/users/:id → UserCard):
- *  профиль из demoProfiles, орг-имена резолвятся списком на клиенте
- *  (departmentId/positionId — с бэкендом M2, в концепте null). */
 export const demoUserCards: UserCard[] = demoUserListItems.map((item) => {
   const n = Number(item.id.slice(-12));
   const profile = demoProfiles[n];
@@ -258,6 +256,7 @@ export const demoUserCards: UserCard[] = demoUserListItems.map((item) => {
     ...profile,
     avatarUrl: item.avatarUrl,
     roles: [],
+    customFields: employeeCustomFieldsOf(n),
     createdAt: `${profile.hiredAt}T09:00:00.000Z`,
     updatedAt: `${profile.hiredAt}T09:00:00.000Z`,
   };

@@ -7,7 +7,7 @@ import type {
   FormulaNode,
   NodeKind,
 } from '@nodus/contracts';
-import { FORMULA_AGGREGATES } from '@nodus/contracts';
+import { FORMULA_AGGREGATES, isEmployeeOnlyCard } from '@nodus/contracts';
 
 /** Черновик диалога агрегата (#632): выборка, функция, атрибут, условие.
  *  Отделено от разметки — диалог остаётся представлением. */
@@ -128,10 +128,15 @@ export function useAggregateDraft({
   const needsField = spec?.field === 'required';
   const needsFilter = spec?.filter === 'required';
   const folderDefinitions = definitions.filter(
-    (definition) => !definition.isCompany && definition.bindings.nodeKindIds.length > 0,
+    (definition) =>
+      !definition.isCompany &&
+      !isEmployeeOnlyCard(definition) &&
+      definition.bindings.nodeKindIds.length > 0,
   );
   const fieldDefinitions =
-    from === 'folder_chain' ? folderDefinitions : definitions.filter((d) => !d.isCompany);
+    from === 'folder_chain'
+      ? folderDefinitions
+      : definitions.filter((d) => !d.isCompany && !isEmployeeOnlyCard(d));
   /** Папка по умолчанию: первый вид, даже если список пришёл после открытия. */
   const effectiveKindId = folderKindId || (kinds[0]?.id ?? '');
   const canApply =

@@ -14,17 +14,20 @@ import {
   takeEmployeeCardTab,
 } from '../../../shared/chat/employee-card-nav.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { chatCeiling, chatColumnPx } from '../../../shared/ui/branch-panel.js';
+import {
+  chatCeiling,
+  chatColumnPx,
+  EMPLOYEE_PROFILE_MIN_W,
+} from '../../../shared/ui/branch-panel.js';
 import {
   CHAT_PANEL_W,
   ChatSidePanel,
-  MIN_FEED_WITH_PANEL,
   useChatSidePanel,
 } from '../../../shared/chat/chat-side-panel.js';
 import { ConversationPane } from '../../../shared/chat/conversation-pane.js';
 import { useCloseCard } from '../../../app/shell/use-card-stack.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
-import { MIN_CHAT_W, useChatWidth } from '../../../shared/ui/use-chat-width.js';
+import { MIN_CHAT_WITH_PANEL, useChatWidth } from '../../../shared/ui/use-chat-width.js';
 import { useEmployeePresence, useUserCard, useUsersList } from '../api/directory-api.js';
 import { profileSubordinates } from '../lib/profile-subordinates.js';
 import { useCanManageDirectory } from '../lib/use-can-manage-directory.js';
@@ -105,21 +108,23 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   const panelVisible = panel.open && tab === 'chat';
   const chatRef = useRef<HTMLDivElement>(null);
   // КАНОН «чат — буфер сужений» (issue #63): панель беседы сужает ПРАВУЮ зону
-  // до её минимума (лента 360 при панели, иначе drag-пол MIN_CHAT_W); профиль
-  // слева не двигается, пока хватает места, дальше сужение выталкивает его
-  // (без пола — жёсткий пол обрезал чат за краем карточки). Окно ассистента —
-  // оверлей поверх рамы, геометрию карточек не двигает.
+  // до её минимума (лента 360 при панели, иначе drag-пол MIN_CHAT_W у обычных
+  // карточек); профиль слева не двигается, пока хватает места. Исключение #814
+  // (решение 27.11): у профиля сотрудника ЖЁСТКИЙ пол 18rem, а пол чата в этой
+  // карточке мягкий (MIN_CHAT_WITH_PANEL) — на узком окне чат уступает первым,
+  // ниже пары «18rem + минимальная лента» ряд получает горизонтальный скролл.
+  // Одна формула пола у drag и рендера (useChatWidth получает тот же пол).
+  // Окно ассистента — оверлей поверх рамы, геометрию карточек не двигает.
   const shrink = panelVisible ? CHAT_PANEL_W : 0;
-  const chatFloor = panelVisible ? MIN_FEED_WITH_PANEL : MIN_CHAT_W;
-  // Порядок уступок #750: при узкой карточке правая зона отдаёт ширину
-  // ПРОФИЛЮ (минимум данных 320 — как у колонки данных задачи/письма), но не
-  // ниже своего пола; на широкой — работает память перегородки. Меряем РЯД
-  // карточки (сетка + панель беседы), а не живую ширину сетки: сетка растёт
-  // и сжимается вместе с анимацией панели, и потолок от неё перецеливал бы
-  // transition ширины чата каждый кадр — профиль раздувался и возвращался
-  // (приёмка 11.11.2026). Ширина ряда — layout-размер (clientWidth), не rect:
-  // FLIP-раскрытие карточки масштабирует transform, rect отдал бы ширину
-  // источника (канон JS-геометрии карточек).
+  // Порядок уступок #750/#814: при узкой карточке правая зона отдаёт ширину
+  // ПРОФИЛЮ до его пола 18rem (`EMPLOYEE_PROFILE_MIN_W`), при этом пол чата
+  // мягкий и чат уступает первым; на широкой — работает память перегородки.
+  // Меряем РЯД карточки (сетка + панель беседы), а не живую ширину сетки:
+  // сетка растёт и сжимается вместе с анимацией панели, и потолок от неё
+  // перецеливал бы transition ширины чата каждый кадр — профиль раздувался и
+  // возвращался (приёмка 11.11.2026). Ширина ряда — layout-размер
+  // (clientWidth), не rect: FLIP-раскрытие карточки масштабирует transform,
+  // rect отдал бы ширину источника (канон JS-геометрии карточек).
   const rowRef = useRef<HTMLDivElement>(null);
   const [rowW, setRowW] = useState(0);
   // Меряем ряд, когда карточка уже отрисована (скелетон ряд не рендерит).
@@ -135,12 +140,22 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   }, [ready]);
   // Панель беседы — СТОЯЩЕЕ сужение ряда: потолок знает о её ширине сразу,
   // а не догоняет растущую сетку во время анимации.
-  const ceiling = chatCeiling(rowW, panelVisible ? CHAT_PANEL_W : 0);
-  const { chatW, onDividerDown, dragging } = useChatWidth(chatRef, shrink, chatFloor, ceiling);
+  // Пол левой зоны — 18rem (#814): перегородка не сужает профиль ниже, а на
+  // узком окне первым уступает ЧАТ (его пол становится мягким) — до
+  // минимальной ленты; горизонтальный скролл — только когда не влезает и это.
+  const ceiling = chatCeiling(rowW, panelVisible ? CHAT_PANEL_W : 0, EMPLOYEE_PROFILE_MIN_W);
+  const { chatW, onDividerDown, dragging } = useChatWidth(
+    chatRef,
+    shrink,
+    MIN_CHAT_WITH_PANEL,
+    ceiling,
+  );
   // Ширина правой зоны — целые px (#969): при дробном --ui-scale/DPR полупиксельная
   // ширина давала слою дробное смещение и «мягкие» края текста; сумма колонок
   // ряда от этого не зависит (профиль — `1fr`, чат — `auto`).
-  const columnW = chatColumnPx(chatW, shrink, chatFloor, ceiling);
+  // `MIN_CHAT_WITH_PANEL` — жёсткий минимум ЛЕНТЫ: ниже него чат не ужимается
+  // даже в пользу профиля (крайний случай — горизонтальный скролл ряда).
+  const columnW = chatColumnPx(chatW, shrink, MIN_CHAT_WITH_PANEL, ceiling);
 
   const items = useMemo(() => usersData?.items ?? [], [usersData]);
   const listItem = items.find((u) => u.id === userId);
@@ -201,11 +216,13 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   return (
     // Панель беседы — ПОЛНОВЫСОТНЫЙ сиблинг всей карточки: её шапка h-10 на
     // линии полосы вкладок правой зоны. Ряд карточки — база потолка ширины
-    // чата (см. chatCeiling): панель входит в его ширину.
-    <div ref={rowRef} className="flex h-full min-w-0">
+    // чата (см. chatCeiling): панель входит в его ширину. `overflow-x-auto` —
+    // крайний случай #814 (левая зона 18rem + минимальная лента не влезают):
+    // карточка скроллится по горизонтали, а не режет профиль.
+    <div ref={rowRef} className="flex h-full min-w-0 overflow-x-auto">
       <div
         className="grid min-h-0 min-w-0 flex-1"
-        style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}
+        style={{ gridTemplateColumns: `minmax(${EMPLOYEE_PROFILE_MIN_W}px,1fr) auto` }}
       >
         {/* ЛЕВАЯ ЗОНА — профиль сотрудника, всегда на экране и со своим
             скроллом (регион для скринридеров); граница — структурная.
@@ -217,6 +234,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
           role="region"
           aria-label={ui.employees.tabProfile}
           className="relative flex min-h-0 flex-col border-r border-border @container/zone"
+          style={{ minWidth: EMPLOYEE_PROFILE_MIN_W }}
         >
           <div className="content-fade min-h-0 flex-1 overflow-hidden">
             <EmployeeProfileTab

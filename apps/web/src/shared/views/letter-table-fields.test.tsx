@@ -32,7 +32,12 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [LETTER_TYPE], projectTypeIds: [], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: [LETTER_TYPE],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     processCategories: ['letter'],
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',

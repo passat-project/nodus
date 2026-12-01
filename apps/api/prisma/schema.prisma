@@ -151,6 +151,12 @@ model User {
   /// Начало рабочего дня, «HH:mm».
   workdayStart   String?   @map("workday_start")
 
+  /// Кастомные атрибуты сотрудника (#814): значения по id определения
+  /// (`field_definitions.employee_card`), ключи только employee-атрибутов.
+  /// JSONB — как у задач/писем/проектов: карточка читает один документ,
+  /// фильтров и сортировок по атрибутам нет (GIN не нужен).
+  customFields   Json      @default("{}") @map("custom_fields")
+
   /// Приглашение по ссылке (#101): когда создано; история не перезаписывается.
   invitedAt   DateTime? @map("invited_at") @db.Timestamptz()
   /// Первая активация (пароль задан). NULL — строку никогда не активировали:
@@ -2029,6 +2035,11 @@ model FieldDefinition {
   /// Глобальная переменная (Р7 #631): значений у записей не принимает,
   /// привязок не имеет; значение — строка company_values.
   isCompany     Boolean @default(false) @map("is_company")
+  /// Место использования «Карточка сотрудника» (#814): атрибут появляется у
+  /// всех сотрудников, значение у каждого своё (users.custom_fields) и
+  /// вводится вручную. Привязок к целям может не быть; XOR с isCompany
+  /// (CHECK миграции). Меняется PATCH-ом вместе с набором bindings.
+  employeeCard  Boolean @default(false) @map("employee_card")
   sortOrder     Int     @default(0) @map("sort_order")
   /// Автор определения — plain UUID без FK (пользователь живёт в auth, I3).
   createdById   String? @map("created_by_id") @db.Uuid

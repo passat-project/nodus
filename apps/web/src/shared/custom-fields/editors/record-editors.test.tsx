@@ -43,7 +43,7 @@ const definition = {
   companyRefs: [],
   reportIndexed: false,
   isCompany: false,
-  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
   sortOrder: 0,
   createdAt: '2026-10-01T00:00:00.000Z',
   updatedAt: '2026-10-01T00:00:00.000Z',

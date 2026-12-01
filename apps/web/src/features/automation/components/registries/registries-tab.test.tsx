@@ -21,7 +21,7 @@ const fixtures = vi.hoisted(() => ({
       reportIndexed: false,
       isCompany: false,
       companyValue: null,
-      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
       sortOrder: index,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',

@@ -205,3 +205,12 @@ describe('FormulaBindingService.write: одна привязка (#632, Р6)', (
     );
   });
 });
+
+describe('FormulaBindingService: «Карточка сотрудника» (#814)', () => {
+  it('формула места employeeCard + тип задачи разрешена — карточка не мешает', async () => {
+    const d = stubs();
+    await expect(
+      d.service.applyWithinTx({} as never, { id: DEF, isCompany: false, type: 'number' }, {}, 'u'),
+    ).resolves.toBeUndefined();
+  });
+});

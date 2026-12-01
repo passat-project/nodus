@@ -179,7 +179,12 @@ function nodeDefinition(id: string, name: string): CustomFieldDefinition {
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: KINDS.map((k) => k.id) },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: KINDS.map((k) => k.id),
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',

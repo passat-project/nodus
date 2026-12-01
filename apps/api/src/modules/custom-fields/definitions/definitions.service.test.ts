@@ -89,7 +89,12 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
       {
         type: 'text',
         name: 'Новое',
-        bindings: { processTypeIds: ['t-1'], projectTypeIds: ['pt-1'], nodeKindIds: ['nk-1'] },
+        bindings: {
+          processTypeIds: ['t-1'],
+          projectTypeIds: ['pt-1'],
+          nodeKindIds: ['nk-1'],
+          employeeCard: false,
+        },
       } as never,
       'actor-1',
     );
@@ -110,7 +115,12 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
           type: 'text',
           name: 'Ставка НДС',
           isCompany: true,
-          bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] },
+          bindings: {
+            processTypeIds: ['t-1'],
+            projectTypeIds: [],
+            nodeKindIds: [],
+            employeeCard: false,
+          },
         } as never,
         'actor-1',
       ),
@@ -125,7 +135,11 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
     missing.catalog.typeRefs.mockResolvedValue([]);
     await expect(
       missing.service.create(
-        { type: 'text', name: 'Нет типа', bindings: { processTypeIds: ['t-x'] } } as never,
+        {
+          type: 'text',
+          name: 'Нет типа',
+          bindings: { processTypeIds: ['t-x'], employeeCard: false },
+        } as never,
         'actor-1',
       ),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
@@ -136,7 +150,11 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
       .mockResolvedValueOnce([]); // живых нет — тип архивный
     await expect(
       archived.service.create(
-        { type: 'text', name: 'Архив', bindings: { processTypeIds: ['t-1'] } } as never,
+        {
+          type: 'text',
+          name: 'Архив',
+          bindings: { processTypeIds: ['t-1'], employeeCard: false },
+        } as never,
         'actor-1',
       ),
     ).rejects.toMatchObject({ code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID });
@@ -147,7 +165,11 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
     missing.targets.projectTypes.mockResolvedValue([]);
     await expect(
       missing.service.create(
-        { type: 'text', name: 'Проект', bindings: { projectTypeIds: ['pt-x'] } } as never,
+        {
+          type: 'text',
+          name: 'Проект',
+          bindings: { projectTypeIds: ['pt-x'], employeeCard: false },
+        } as never,
         'actor-1',
       ),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
@@ -156,7 +178,11 @@ describe('DefinitionsService.create (#631, Р1/Р3)', () => {
     noKind.targets.nodeKinds.mockResolvedValue([]);
     await expect(
       noKind.service.create(
-        { type: 'text', name: 'Папка', bindings: { nodeKindIds: ['nk-x'] } } as never,
+        {
+          type: 'text',
+          name: 'Папка',
+          bindings: { nodeKindIds: ['nk-x'], employeeCard: false },
+        } as never,
         'actor-1',
       ),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });

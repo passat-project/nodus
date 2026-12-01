@@ -1,16 +1,22 @@
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
+import { EMPLOYEE_PROFILE_MIN_W } from '../../../shared/ui/branch-panel.js';
+
 /** Скелетон карточки сотрудника зеркалит анатомию #750: слева — постоянная
  *  зона профиля (фото + поля), справа — полоса вкладок и колонка чата
- *  (ширина — живая, из useChatWidth: полоса не прыгает при подмене). */
+ *  (ширина — живая, из useChatWidth: полоса не прыгает при подмене).
+ *  Пол левой зоны — 18rem контента (#814), как у живой карточки. */
 export function EmployeeCardSkeleton({ chatW }: { chatW: number }) {
   return (
-    <div className="flex h-full min-w-0">
+    <div className="flex h-full min-w-0 overflow-x-auto">
       <div
         className="grid min-h-0 min-w-0 flex-1"
-        style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}
+        style={{ gridTemplateColumns: `minmax(${EMPLOYEE_PROFILE_MIN_W}px,1fr) auto` }}
       >
-        <div className="flex min-h-0 flex-col border-r border-border">
+        <div
+          className="flex min-h-0 flex-col border-r border-border"
+          style={{ minWidth: EMPLOYEE_PROFILE_MIN_W }}
+        >
           <div className="flex min-h-0 flex-1 items-start gap-8 p-6">
             <Skeleton className="size-44 shrink-0 rounded-full" />
             <div className="min-w-0 flex-1 space-y-4">

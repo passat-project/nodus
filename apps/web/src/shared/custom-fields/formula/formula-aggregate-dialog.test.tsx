@@ -31,7 +31,7 @@ function definition(id: string, number: number, name: string): CustomFieldDefini
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: number,
     createdAt: STAMP,
     updatedAt: STAMP,

@@ -23,6 +23,7 @@ function def(
     processTypeIds?: string[];
     projectTypeIds?: string[];
     nodeKindIds?: string[];
+    employeeCard?: boolean;
   } = {},
 ): CustomFieldDefinition {
   seq += 1;
@@ -43,6 +44,7 @@ function def(
       processTypeIds: extra.processTypeIds ?? [],
       projectTypeIds: extra.projectTypeIds ?? [],
       nodeKindIds: extra.nodeKindIds ?? [],
+      employeeCard: extra.employeeCard ?? false,
     },
     sortOrder: seq,
     createdAt: STAMP,
@@ -309,5 +311,26 @@ describe('formulaSourceGroups: типовое умолчание без выбо
     expect(
       section.children!.some((child) => child.leaf && leafOf(child).system?.entity === 'node'),
     ).toBe(true);
+  });
+});
+
+describe('formulaSourceGroups: employee-only не источник формул, комбинированный — да (#814)', () => {
+  it('employee-only атрибут не попадает ни в одну группу палитры', () => {
+    const employee = def('a0000000-0000-4000-8000-00000000000e', 'Юридическая должность', {
+      employeeCard: true,
+    });
+    const groups = taskGroups({ allDefinitions: [...ALL, employee] });
+    // id определения присутствует в листе источника (leaf.definition.id) —
+    // проверяем весь ответ палитры, включая вложенные группы.
+    expect(JSON.stringify(groups)).not.toContain(employee.id);
+  });
+
+  it('карточка сотрудника + тип задачи — атрибут доступен формулам записи', () => {
+    const combined = def('a0000000-0000-4000-8000-00000000000f', 'Договор и карточка', {
+      employeeCard: true,
+      processTypeIds: ['t-1'],
+    });
+    const groups = taskGroups({ allDefinitions: [...ALL, combined] });
+    expect(JSON.stringify(groups)).toContain(combined.id);
   });
 });

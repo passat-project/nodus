@@ -35,7 +35,7 @@ const definition = {
   isCompany: false,
   companyValue: null,
   companyRefs: [],
-  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
   sortOrder: 0,
   createdAt: '2026-11-06T00:00:00.000Z',
   updatedAt: '2026-11-06T00:00:00.000Z',

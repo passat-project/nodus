@@ -47,6 +47,7 @@ const card = (overrides: Partial<UserCard> = {}): UserCard => ({
   workdayStart: null,
   avatarUrl: 'https://files.nodus.local/avatar/me.png',
   roles: [],
+  customFields: {},
   createdAt: '2026-09-24T09:00:00Z',
   updatedAt: '2026-09-24T09:00:00Z',
   ...overrides,

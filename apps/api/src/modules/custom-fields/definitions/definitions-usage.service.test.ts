@@ -20,6 +20,7 @@ const row = (overrides: Partial<FieldDefinitionRow> = {}): FieldDefinitionRow =>
   defaultValue: null,
   reportIndexed: false,
   isCompany: false,
+  employeeCard: false,
   sortOrder: 0,
   createdAt: new Date('2026-11-06T00:00:00.000Z'),
   updatedAt: new Date('2026-11-06T00:00:00.000Z'),
@@ -90,7 +91,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
   it('агрегат: значения по видам, формы, маршруты, имена привязок, глобальное значение', async () => {
     const { service } = makeService();
     expect(await service.usage(row())).toEqual({
-      values: { task: 3, letter: 7, counterparty: 2, project: 5, node: 5 },
+      values: { task: 3, letter: 7, counterparty: 2, project: 5, node: 5, employee: 0 },
       forms: [
         { kind: 'task', name: 'Стандартный', draft: true },
         { kind: 'project_type', name: 'Тендер', draft: false },
@@ -100,6 +101,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
         processTypes: [{ id: 't-1', name: 'Заявка' }],
         projectTypes: [{ id: 'pt-1', name: 'Тендер' }],
         nodeKinds: [{ id: 'nk-1', name: 'Комплект' }],
+        employeeCard: false,
       },
       companyValue: true,
       formulas: { ownCells: 4, typeDefaults: 1, windowSlots: 2 },
@@ -138,6 +140,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
       processTypes: [],
       projectTypes: [],
       nodeKinds: [],
+      employeeCard: false,
     });
   });
 });

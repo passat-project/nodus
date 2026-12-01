@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type {
   CustomFieldFormulas,
   CustomFieldModule,
@@ -10,6 +10,7 @@ import type {
 import { customFieldKey, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { TaskLockBadge } from '../forms/field-lock-ui.js';
 import { FieldRow } from '../ui/entity-fields.js';
@@ -47,10 +48,15 @@ export function CustomFieldsBlock({
   hostContext,
   formulas,
   locks,
+  title,
+  className,
+  heading,
+  stackBelow,
 }: {
   module: Exclude<CustomFieldModule, 'company'>;
   /** Тип процесса / тип проекта / вид папки: показываются только его
-   *  атрибуты (Р3, «Где используется»). */
+   *  атрибуты (Р3, «Где используется»); у модуля «Сотрудники» (#814)
+   *  привязок нет — показываются все атрибуты сотрудников. */
   targetId?: string;
   values: CustomFieldValues;
   refs: readonly CustomFieldRef[];
@@ -63,8 +69,24 @@ export function CustomFieldsBlock({
   formulas?: CustomFieldFormulas;
   /** Замки полей задачи (#496): значок у метки и режим только для чтения. */
   locks?: readonly TaskFieldLock[];
+  /** Заголовок группы по умолчанию: у записей — канонический «Атрибуты».
+   *  Если передан `heading`, он заменяет и заголовок, и счётчик. */
+  title?: string;
+  /** Раскладка блока в карточке-потребителе (отступ от предыдущей группы,
+   *  контейнер колонок): у профиля сотрудника своя ступень отступа. */
+  className?: string;
+  /** Чужой заголовок группы (карточка сотрудника, #814): её секции ведёт
+   *  `ProfileSectionHeading` — в одной карточке не должно быть двух языков
+   *  заголовков. Без пропа — канонический `NodeLabel` (записи, #431).
+   *  `count` не задан в состояниях загрузки/ошибки, когда определений нет. */
+  heading?: (count?: number) => ReactNode;
+  /** Employee-профиль (#814): та же лестница строк, что у системных полей
+   *  карточки (`FieldRow` stacked ниже 22rem контейнера). Записи (задачи/
+   *  письма/проекты) проп не передают — их раскладка не меняется. */
+  stackBelow?: '22rem';
 }) {
   const query = useCustomFieldDefinitions(module);
+  const label = title ?? ui.customFields.block.title;
   // Стабильный массив определений (A6-10): он уходит в `useFormulaEditor`
   // как `ownDefinitions` — зависимость `useMemo` дерева источников редактора.
   // Новая ссылка на каждый рендер блока пересобирала дерево целиком.
@@ -75,8 +97,8 @@ export function CustomFieldsBlock({
 
   if (query.isLoading) {
     return (
-      <section className="mt-7 flex flex-col gap-2">
-        <NodeLabel label={ui.customFields.block.title} />
+      <section className={cn('mt-7 flex flex-col gap-2', className)}>
+        {heading ? heading() : <NodeLabel label={label} />}
         <Skeleton className="h-8 w-full max-w-md" />
         <Skeleton className="h-8 w-full max-w-sm" />
       </section>
@@ -85,16 +107,19 @@ export function CustomFieldsBlock({
 
   if (query.isError) {
     return (
-      <section className="mt-7 flex items-center gap-2 text-xs text-muted-foreground">
-        <span>{ui.customFields.block.loadError}</span>
-        <span aria-hidden>·</span>
-        <button
-          type="button"
-          onClick={() => void query.refetch()}
-          className="rounded px-1 font-medium text-foreground underline-offset-2 hover:underline"
-        >
-          {ui.customFields.block.retry}
-        </button>
+      <section className={cn('mt-7 flex flex-col gap-2', className)}>
+        {heading ? heading() : null}
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span>{ui.customFields.block.loadError}</span>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            onClick={() => void query.refetch()}
+            className="rounded px-1 font-medium text-foreground underline-offset-2 hover:underline"
+          >
+            {ui.customFields.block.retry}
+          </button>
+        </span>
       </section>
     );
   }
@@ -102,8 +127,12 @@ export function CustomFieldsBlock({
   if (definitions.length === 0) return null;
 
   return (
-    <section className="mt-7">
-      <NodeLabel label={ui.customFields.block.title} count={definitions.length} />
+    <section className={cn('mt-7', className)} data-slot="custom-fields-block">
+      {heading ? (
+        heading(definitions.length)
+      ) : (
+        <NodeLabel label={label} count={definitions.length} />
+      )}
       <div className="mt-1 grid grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2">
         {definitions.map((definition) => {
           const hintId = `cf-hint-${definition.id}`;
@@ -118,6 +147,7 @@ export function CustomFieldsBlock({
               hint={definition.hint}
               hintId={hintId}
               wide={definition.type === 'long_text'}
+              stackedBelow={stackBelow === '22rem'}
             >
               {host && definition.type !== 'counter' ? (
                 <FormulaCell

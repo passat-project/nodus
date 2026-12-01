@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldRef } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
 import { emptyDraft, mergeDraftRefs, type FieldDraft } from '../../lib/field-draft.js';
 import { FieldDialogForm } from './field-dialog-form.js';
@@ -19,6 +20,20 @@ vi.mock('../../../../shared/custom-fields/value-editor.js', () => ({
     captured.props.push(props);
     return null;
   },
+}));
+
+// Панель счётчика в этом файле не проверяется, а ей нужен QueryClient.
+vi.mock('./counter-panel.js', () => ({ CounterPanel: () => null }));
+
+// Пикер «Где используется» тянет справочники: в тесте формы достаточно пустых.
+vi.mock('../../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
+}));
+vi.mock('../../../../shared/api/projects-list.js', () => ({
+  useProjectTypes: () => ({ data: [] }),
+}));
+vi.mock('../../api/automation-api.js', () => ({
+  useProcessTypes: () => ({ data: [] }),
 }));
 
 const OLD: CustomFieldRef = {
@@ -85,6 +100,87 @@ describe('окно атрибута: ссылки значения глобал�
       companyValue: PICKED.id,
       companyRefs: [OLD, PICKED],
     });
+  });
+});
+
+describe('место использования «Карточка сотрудника» (#814)', () => {
+  const employeeDraft: FieldDraft = {
+    ...emptyDraft,
+    family: 'text',
+    name: 'Юридическая должность',
+    bindings: { ...emptyDraft.bindings, employeeCard: true },
+  };
+
+  function renderWith(draft: FieldDraft) {
+    const onChange = vi.fn();
+    render(
+      <FieldDialogForm
+        draft={draft}
+        definition={null}
+        shared={false}
+        disabled={false}
+        optionsReadOnly={false}
+        errors={{}}
+        issues={[]}
+        currencyFallback={null}
+        removedOptions={0}
+        suggestion={null}
+        onOpenSuggestion={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+    return onChange;
+  }
+
+  it('только карточка сотрудника: «Где используется» и механики записей видны (окно не прыгает)', () => {
+    renderWith(employeeDraft);
+    // Третьей радиокнопки больше нет — остались два вида.
+    expect(screen.queryByRole('radio', { name: /Атрибут сотрудника/ })).toBeNull();
+    expect(screen.getByRole('radio', { name: /Атрибут записей/ })).not.toBeNull();
+    expect(screen.getByRole('radio', { name: /Глобальная переменная/ })).not.toBeNull();
+    expect(screen.getByText(ui.customFields.bind.field)).not.toBeNull();
+    expect(screen.getByText(ui.customFields.bind.employeeCard)).not.toBeNull();
+    // Секции мест-записей не скрываются по галочке: иначе окно меняет высоту
+    // и прыгает под курсором (решение 01.12). Карточка их просто не исполняет.
+    expect(screen.getByText(ui.customFields.dialog.reportIndexed)).not.toBeNull();
+    expect(screen.getByText(ui.customFields.dialog.defaultValue)).not.toBeNull();
+  });
+
+  it('карточка + тип задачи: механики записей видны и работают для задачи', () => {
+    renderWith({
+      ...employeeDraft,
+      bindings: {
+        ...employeeDraft.bindings,
+        processTypeIds: ['30000000-0000-4000-8000-000000000001'],
+      },
+    });
+    expect(screen.getByText(ui.customFields.dialog.reportIndexed)).not.toBeNull();
+    expect(screen.getByText(ui.customFields.dialog.defaultValue)).not.toBeNull();
+  });
+
+  it('«Глобальная переменная» очищает bindings вместе с карточкой', () => {
+    const onChange = renderWith(employeeDraft);
+    fireEvent.click(screen.getByRole('radio', { name: /Глобальная переменная/ }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isCompany: true,
+        bindings: expect.objectContaining({ employeeCard: false }),
+      }),
+    );
+  });
+
+  it('галочка «Карточка сотрудника» снимается кликом — bindings уходят в onChange', () => {
+    const onChange = renderWith(employeeDraft);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Карточка сотрудника/ }));
+    expect(onChange).toHaveBeenCalledWith({
+      bindings: expect.objectContaining({ employeeCard: false }),
+    });
+  });
+
+  it('«Атрибут записей» возвращает обычный вид', () => {
+    const onChange = renderWith({ ...employeeDraft, isCompany: true });
+    fireEvent.click(screen.getByRole('radio', { name: /Атрибут записей/ }));
+    expect(onChange).toHaveBeenCalledWith({ isCompany: false });
   });
 });
 
