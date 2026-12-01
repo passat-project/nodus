@@ -13,6 +13,24 @@ import { companyTimeZone } from '../../../core/time/company-time.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
 import { buildPollView } from './poll-dto.js';
+import {
+  TONE,
+  autoFilterFeature,
+  columnLetter,
+  formatDateTime,
+  headerCell,
+  labelCell,
+  markCell,
+  numberCell,
+  optionCountCell,
+  optionShareCell,
+  optionTextCell,
+  questionCell,
+  rowFill,
+  textCell,
+  titleCell,
+  valueCell,
+} from './poll-export-format.js';
 import { PollsRepository } from './polls.repository.js';
 import type { PollSnapshot } from './poll.types.js';
 
@@ -73,6 +91,7 @@ export class PollExportService {
         sheet: S.exportSheetSummary,
         data: summaryData(snapshot, view, members.length, voters.length, byId, userId),
         columns: [{ width: 46 }, { width: 18 }, { width: 12 }],
+        showGridLines: false,
       },
     ];
     if (!snapshot.row.anonymous) {
@@ -90,17 +109,21 @@ export class PollExportService {
             { width: 18 },
           ],
           stickyRowsCount: 1,
+          showGridLines: false,
         },
         {
           sheet: S.exportSheetNonVoters,
           data: nonVotersData(nonVoterProfiles),
           columns: [{ width: 5 }, { width: 30 }, { width: 24 }, { width: 24 }],
           stickyRowsCount: 1,
+          showGridLines: false,
         },
       );
     }
 
     const buffer = await writeExcelFile(sheets, {
+      fontFamily: 'Segoe UI',
+      fontSize: 11,
       features: [
         autoFilterFeature([
           `A11:C${11 + view.options.length}`,
@@ -144,36 +167,43 @@ function summaryData(
 
   const rows: SheetData = [
     [titleCell(S.exportTitle), null, null],
-    [{ ...textCell(view.question), fontWeight: 'bold', columnSpan: 3 }, null, null],
+    [questionCell(view.question), null, null],
     [],
-    [labelCell(S.exportChat), textCell(conversationLabel(snapshot)), null],
-    [labelCell(S.exportAuthor), textCell(author?.displayName ?? '—'), null],
-    [labelCell(S.exportCreated), textCell(formatDateTime(snapshot.row.createdAt)), null],
-    [labelCell(S.exportStatus), textCell(status), null],
-    [labelCell(S.exportType), textCell(`${typeLabel} · ${modeLabel}`), null],
-    [labelCell(S.exportVoted), textCell(`${votersCount} из ${membersCount}`), null],
+    [labelCell(S.exportChat), valueCell(conversationLabel(snapshot)), null],
+    [labelCell(S.exportAuthor), valueCell(author?.displayName ?? '—'), null],
+    [labelCell(S.exportCreated), valueCell(formatDateTime(snapshot.row.createdAt)), null],
+    [labelCell(S.exportStatus), valueCell(status), null],
+    [labelCell(S.exportType), valueCell(`${typeLabel} · ${modeLabel}`), null],
+    [labelCell(S.exportVoted), valueCell(`${votersCount} из ${membersCount}`, true), null],
     [],
     [headerCell(S.exportOption), headerCell(S.exportVotes), headerCell(S.exportShare)],
-    ...view.options.map((option): Cell[] => [
-      textCell(option.text),
-      numberCell(option.votes),
-      {
-        value: view.totalVoters > 0 ? option.votes / view.totalVoters : 0,
-        type: Number,
-        format: '0.0%',
-        align: 'right',
-      },
+    ...view.options.map((option, index): Cell[] => [
+      optionTextCell(option.text, index),
+      optionCountCell(option.votes, index),
+      optionShareCell(view.totalVoters > 0 ? option.votes / view.totalVoters : 0, index),
     ]),
     [],
   ];
 
-  if (view.multiple) rows.push([textCell(S.exportMultipleNote), null, null]);
-  if (view.anonymous) rows.push([textCell(S.exportAnonymousNote), null, null]);
+  if (view.multiple) {
+    rows.push([
+      textCell(S.exportMultipleNote, undefined, { color: TONE.muted, italic: true }),
+      null,
+      null,
+    ]);
+  }
+  if (view.anonymous) {
+    rows.push([
+      textCell(S.exportAnonymousNote, undefined, { color: TONE.muted, italic: true }),
+      null,
+      null,
+    ]);
+  }
   if (view.multiple || view.anonymous) rows.push([]);
 
   rows.push(
-    [labelCell(S.exportExportedBy), textCell(exporter?.displayName ?? '—'), null],
-    [labelCell(S.exportExportedAt), textCell(formatDateTime(new Date())), null],
+    [labelCell(S.exportExportedBy), valueCell(exporter?.displayName ?? '—'), null],
+    [labelCell(S.exportExportedAt), valueCell(formatDateTime(new Date())), null],
   );
   return rows;
 }
@@ -207,17 +237,20 @@ function votesData(
       .map((id) => optionById.get(id)?.text ?? '')
       .filter(Boolean)
       .join(', ');
+    const fill = rowFill(index);
     rows.push([
-      numberCell(index + 1),
-      textCell(profile?.displayName ?? '—'),
-      textCell(profile?.departmentName ?? ''),
-      textCell(profile?.positionName ?? ''),
-      ...view.options.map((option) => numberCell(voter.optionIds.includes(option.id) ? 1 : 0)),
-      textCell(chosen),
-      textCell(formatDateTime(voter.votedAt)),
+      numberCell(index + 1, fill),
+      textCell(profile?.displayName ?? '—', fill),
+      textCell(profile?.departmentName ?? '', fill, { color: TONE.muted }),
+      textCell(profile?.positionName ?? '', fill, { color: TONE.muted }),
+      ...view.options.map((option) => markCell(voter.optionIds.includes(option.id), fill)),
+      textCell(chosen, fill),
+      textCell(formatDateTime(voter.votedAt), fill, { color: TONE.muted }),
     ]);
   });
-  if (sorted.length === 0) rows.push([textCell(S.noVotes)]);
+  if (sorted.length === 0) {
+    rows.push([textCell(S.noVotes, undefined, { color: TONE.muted })]);
+  }
   return rows;
 }
 
@@ -232,14 +265,17 @@ function nonVotersData(profiles: UserExportProfile[]): SheetData {
   ];
   const sorted = [...profiles].sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'));
   sorted.forEach((profile, index) => {
+    const fill = rowFill(index);
     rows.push([
-      numberCell(index + 1),
-      textCell(profile.displayName),
-      textCell(profile.departmentName ?? ''),
-      textCell(profile.positionName ?? ''),
+      numberCell(index + 1, fill),
+      textCell(profile.displayName, fill),
+      textCell(profile.departmentName ?? '', fill, { color: TONE.muted }),
+      textCell(profile.positionName ?? '', fill, { color: TONE.muted }),
     ]);
   });
-  if (sorted.length === 0) rows.push([textCell(S.exportAllVoted)]);
+  if (sorted.length === 0) {
+    rows.push([textCell(S.exportAllVoted, undefined, { color: TONE.muted })]);
+  }
   return rows;
 }
 
@@ -257,75 +293,4 @@ function conversationLabel(snapshot: PollSnapshot): string {
     default:
       return S.exportGroup;
   }
-}
-
-function autoFilterFeature(ranges: Array<string | null>) {
-  return {
-    files: {
-      transform: {
-        'xl/worksheets/sheet{id}.xml': {
-          transform: (
-            content: string,
-            _options: unknown,
-            { sheetIndex }: { sheetIndex: number },
-          ) => {
-            const range = ranges[sheetIndex];
-            if (!range) return content;
-            // autoFilter — после sheetData и до mergeCells (порядок OOXML).
-            return content.replace('</sheetData>', `</sheetData><autoFilter ref="${range}"/>`);
-          },
-        },
-      },
-    },
-  };
-}
-
-/** Номер колонки 1-based → буква Excel (1 → A, 27 → AA). */
-function columnLetter(index: number): string {
-  let value = index;
-  let letters = '';
-  while (value > 0) {
-    const remainder = (value - 1) % 26;
-    letters = String.fromCharCode(65 + remainder) + letters;
-    value = Math.floor((value - 1) / 26);
-  }
-  return letters;
-}
-
-function formatDateTime(at: Date): string {
-  return new Intl.DateTimeFormat('ru-RU', {
-    timeZone: companyTimeZone(),
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(at);
-}
-
-function titleCell(value: string): Cell {
-  return { value, fontWeight: 'bold', fontSize: 16 };
-}
-
-function labelCell(value: string): Cell {
-  return { value, fontWeight: 'bold', textColor: '#4B5563' };
-}
-
-function headerCell(value: string): Cell {
-  return {
-    value,
-    fontWeight: 'bold',
-    backgroundColor: '#F1F3F5',
-    borderStyle: 'thin',
-    borderColor: '#D0D7DE',
-    wrap: true,
-  };
-}
-
-function textCell(value: string): Cell {
-  return { value, wrap: true };
-}
-
-function numberCell(value: number): Cell {
-  return { value, type: Number, align: 'right' };
 }

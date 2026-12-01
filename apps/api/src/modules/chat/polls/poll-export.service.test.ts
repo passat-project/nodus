@@ -173,6 +173,18 @@ describe('PollExportService (#1121)', () => {
     expect(summary.indexOf('<autoFilter')).toBeLessThan(summary.indexOf('<mergeCells'));
   });
 
+  it('оформление в тонах портала: индиго шапки, зелёная плашка вопроса', async () => {
+    const { instance } = service({});
+    await instance.build(AUTHOR, CONVERSATION_ID, MESSAGE_ID);
+    const sheets = writer.sheets as Array<{ data: unknown[][] }>;
+    const title = sheets[0]?.data[0]?.[0] as { textColor?: string };
+    const question = sheets[0]?.data[1]?.[0] as { backgroundColor?: string };
+    const header = sheets[0]?.data[10]?.[0] as { backgroundColor?: string };
+    expect(title.textColor).toBe('#4B57C8');
+    expect(question.backgroundColor).toBe('#EFFDDE');
+    expect(header.backgroundColor).toBe('#4B57C8');
+  });
+
   it('чужой участник не выгружает, админ — выгружает', async () => {
     const memberService = service({ viewerId: USER_A, role: 'member' });
     await expect(
