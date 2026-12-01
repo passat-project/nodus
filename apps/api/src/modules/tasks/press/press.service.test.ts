@@ -249,9 +249,7 @@ describe('PressService (#434)', () => {
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
       'e1',
-      expect.objectContaining({
-        result: expect.objectContaining({ text: 'Итог из карточки' }),
-      }),
+      expect.objectContaining({ result: expect.objectContaining({ text: 'Итог из карточки' }) }),
     );
   });
 
