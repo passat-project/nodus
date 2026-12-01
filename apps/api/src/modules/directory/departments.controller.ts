@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -65,7 +76,7 @@ export class DepartmentsController {
   })
   @ApiOkResponse({ standardSchema: departmentNodeSchema })
   @ApiErrors(401, 403, 404)
-  getById(@Param('id') id: string): Promise<DepartmentNode> {
+  getById(@Param('id', ParseUUIDPipe) id: string): Promise<DepartmentNode> {
     return this.departmentsService.getById(id);
   }
 
@@ -99,7 +110,7 @@ export class DepartmentsController {
   @ApiOkResponse({ standardSchema: departmentNodeSchema })
   @ApiErrors(400, 401, 403, 404, 409)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body({
       schema: updateDepartmentSchema,
       pipes: [new ZodValidationPipe(updateDepartmentSchema)],
@@ -123,7 +134,7 @@ export class DepartmentsController {
   @ApiNoContentResponse({ description: 'Подразделение удалено' })
   @ApiErrors(401, 403, 404, 409)
   @ApiIdempotencyKey()
-  delete(@Param('id') id: string, @GetUser() actor: AuthUser): Promise<void> {
+  delete(@Param('id', ParseUUIDPipe) id: string, @GetUser() actor: AuthUser): Promise<void> {
     return this.departmentsService.delete(id, actor);
   }
 }
