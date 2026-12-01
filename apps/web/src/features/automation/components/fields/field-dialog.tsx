@@ -247,8 +247,10 @@ export function FieldDialog({
       <DialogContent
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
-        // Габарит — по содержимому: у списка с вариантами окно растёт до 92vh.
-        className="flex max-h-[92vh] min-h-[min(34rem,88vh)] max-w-[56rem] flex-col gap-5 overflow-hidden p-5 sm:max-w-[56rem]"
+        // Фиксированная высота (не по содержимому): раскрытие «Где
+        // используется», скрытие секций и смена типа не меняют габарит —
+        // окно не прыгает, прокручивается только внутренняя форма (#814).
+        className="flex h-[min(46rem,92vh)] max-w-[56rem] flex-col gap-5 overflow-hidden p-5 sm:max-w-[56rem]"
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{definition ? `${title} · ${definition.name}` : title}</DialogTitle>

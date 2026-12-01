@@ -132,7 +132,7 @@ describe('место использования «Карточка сотруд�
     return onChange;
   }
 
-  it('только карточка сотрудника: «Где используется» есть, механики записей скрыты', () => {
+  it('только карточка сотрудника: «Где используется» и механики записей видны (окно не прыгает)', () => {
     renderWith(employeeDraft);
     // Третьей радиокнопки больше нет — остались два вида.
     expect(screen.queryByRole('radio', { name: /Атрибут сотрудника/ })).toBeNull();
@@ -140,11 +140,13 @@ describe('место использования «Карточка сотруд�
     expect(screen.getByRole('radio', { name: /Глобальная переменная/ })).not.toBeNull();
     expect(screen.getByText(ui.customFields.bind.field)).not.toBeNull();
     expect(screen.getByText(ui.customFields.bind.employeeCard)).not.toBeNull();
-    expect(screen.queryByText(ui.customFields.dialog.reportIndexed)).toBeNull();
-    expect(screen.queryByText(ui.customFields.dialog.defaultValue)).toBeNull();
+    // Секции мест-записей не скрываются по галочке: иначе окно меняет высоту
+    // и прыгает под курсором (решение 01.12). Карточка их просто не исполняет.
+    expect(screen.getByText(ui.customFields.dialog.reportIndexed)).not.toBeNull();
+    expect(screen.getByText(ui.customFields.dialog.defaultValue)).not.toBeNull();
   });
 
-  it('карточка + тип задачи: механики записей видны, работают для задачи', () => {
+  it('карточка + тип задачи: механики записей видны и работают для задачи', () => {
     renderWith({
       ...employeeDraft,
       bindings: {

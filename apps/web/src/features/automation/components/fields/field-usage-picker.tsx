@@ -202,20 +202,13 @@ export function FieldUsagePicker({
           title={employeeCardBlocked ? ui.customFields.bind.employeeCounter : undefined}
           onClick={() => onChange({ ...bindings, employeeCard: !bindings.employeeCard })}
           className={cn(
-            'flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left',
+            'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left',
             (disabled || employeeCardBlocked) && 'cursor-not-allowed opacity-60',
           )}
         >
-          <span className="pt-0.5">
-            <Mark state={bindings.employeeCard ? 'on' : 'off'} />
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-sm text-secondary-foreground">
-              {ui.customFields.bind.employeeCard}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {ui.customFields.bind.employeeCardHint}
-            </span>
+          <Mark state={bindings.employeeCard ? 'on' : 'off'} />
+          <span className="min-w-0 flex-1 truncate text-sm text-secondary-foreground">
+            {ui.customFields.bind.employeeCard}
           </span>
         </button>
       </div>
