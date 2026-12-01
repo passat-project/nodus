@@ -130,7 +130,7 @@ export const ThreadPane = memo(function ThreadPane({
   // Догрузка истории ответов при прокрутке вверх (#307): тот же sentinel,
   // кэш треда — тот же плоский (chatKeys.thread); место читателя при
   // преппенде держит окно ленты (#1133).
-  const { topSentinel } = useHistoryLoader({
+  const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     threadRootId,
     viewportRef,
@@ -237,7 +237,7 @@ export const ThreadPane = memo(function ThreadPane({
                   )}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
-              <DayBubble viewportRef={viewportRef} />
+              <DayBubble viewportRef={viewportRef} loading={loadingOlder} />
               <FeedScrollerButton viewportRef={viewportRef} feedWindow={windowApi} />
             </MessageScroller>
           </MessageScrollerProvider>

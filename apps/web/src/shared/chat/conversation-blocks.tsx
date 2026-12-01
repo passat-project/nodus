@@ -62,10 +62,12 @@ export function useConversationBlocks({
         const out: FeedBlock[] = [];
         // Дата-чип живёт отдельным блоком НАД серией: sticky-аватар серии не
         // заезжает на чип, а плавающая дата (day-bubble) не дублирует видимый чип.
+        // Первый чип ленты идёт без `pt-3`, чтобы на `scrollTop = 0` встать
+        // точно на линию `top-2` плавающей даты (как в Telegram, без скачка).
         if (newDay) {
           out.push({
             key: `day:${first.id}`,
-            spacingBefore: 'series',
+            spacingBefore: runIndex === 0 ? undefined : 'series',
             node: (
               <MessageScrollerItem>
                 <DayChip label={dayLabel} />

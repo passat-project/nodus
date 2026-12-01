@@ -69,11 +69,12 @@ export function useChannelBlocks({
           renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
         };
         const out: FeedBlock[] = [];
-        // Дата-чип при смене дня — отдельным блоком НАД серией.
+        // Дата-чип при смене дня — отдельным блоком НАД серией; первый чип
+        // ленты без `pt-3`, чтобы совпадать по высоте с `top-2` плавающей даты.
         if (newDay) {
           out.push({
             key: `day:${run.first.id}`,
-            spacingBefore: 'series',
+            spacingBefore: runIndex === 0 ? undefined : 'series',
             node: (
               <MessageScrollerItem>
                 <DayChip label={dayLabel} />

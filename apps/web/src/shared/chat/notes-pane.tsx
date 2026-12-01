@@ -135,7 +135,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
       .then(() => true)
       .catch(() => false);
   }, [favoritesHasNext, fetchFavoritesPage]);
-  const { topSentinel } = useHistoryLoader({
+  const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     viewportRef,
     hasMore: (messagesQuery.data?.nextCursor ?? null) !== null || favoritesQuery.hasNextPage,
@@ -236,7 +236,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
         if (newDay) {
           out.push({
             key: `day:${run.first.id}`,
-            spacingBefore: 'series',
+            spacingBefore: runIndex === 0 ? undefined : 'series',
             node: (
               <MessageScrollerItem>
                 <DayChip label={dayLabel} />
@@ -338,7 +338,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
             <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
               <MessageScrollerContent
                 className={cn(
-                  'feed-reveal flex flex-col gap-3 px-4 pt-4 pb-3',
+                  'feed-reveal flex flex-col gap-3 px-4 pt-2 pb-3',
                   (selection.selectionActive || box.active) && 'select-none',
                 )}
               >
@@ -359,7 +359,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <DayBubble viewportRef={viewportRef} />
+            <DayBubble viewportRef={viewportRef} loading={loadingOlder} />
           </MessageScroller>
         </MessageScrollerProvider>
       </FeedDropzone>

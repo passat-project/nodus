@@ -1,4 +1,3 @@
-import { Loader2 } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -10,7 +9,6 @@ import {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 
 import { ensureOlderPage } from './messages-history.js';
 
@@ -216,24 +214,18 @@ export function useHistoryLoader({
     return () => observer.disconnect();
   }, [enabled, hasMore, loadOlder, viewportRef]);
 
+  // Невидимый сентинел нулевого визуального вклада (модель Telegram):
+  // в потоке нет ни «Загружаем историю», ни «Начало истории», поэтому первый
+  // чип даты не сдвигается вниз и за плавающей датой нет артефактов. Индикатор
+  // долгой догрузки (`loadingOlder`) рисуется минималистичным спиннером слева
+  // от самой плавающей даты (`DayBubble`).
   const topSentinel = (
     <div
       ref={sentinelRef}
       data-feed-sentinel=""
-      className="flex h-5 shrink-0 items-center justify-center"
-      aria-hidden={!loadingOlder && hasMore}
-    >
-      {loadingOlder ? (
-        <>
-          <Loader2 className="text-muted-foreground size-3.5 animate-spin" aria-hidden />
-          <span className="text-muted-foreground ml-1.5 text-[11px] leading-4">
-            {ui.chat.historyLoading}
-          </span>
-        </>
-      ) : !hasMore ? (
-        <span className="text-muted-foreground text-[11px] leading-4">{ui.chat.historyStart}</span>
-      ) : null}
-    </div>
+      className="pointer-events-none -mb-px h-px shrink-0"
+      aria-hidden="true"
+    />
   );
 
   return { loadingOlder, topSentinel, loadOlder };

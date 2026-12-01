@@ -160,9 +160,9 @@ export function ChannelFeed({
     selectableIds: selection.orderedIds,
     selectionActive: selection.selectionActive,
   });
-  // Догрузка истории постов при прокрутке вверх (#307): sentinel у верха;
-  // место читателя при преппенде держит окно ленты (#1133).
-  const { topSentinel } = useHistoryLoader({
+  // Догрузка истории постов при прокрутке вверх (#307): невидимый sentinel
+  // у верха; место читателя при преппенде держит окно ленты (#1133).
+  const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     viewportRef,
     hasMore: (data?.nextCursor ?? null) !== null,
@@ -260,7 +260,7 @@ export function ChannelFeed({
                   загрузки — пустая, контент проявляется feed-reveal. */}
               <MessageScrollerContent
                 className={cn(
-                  'feed-reveal px-4 pt-4 pb-0',
+                  'feed-reveal px-4 pt-2 pb-0',
                   (selection.selectionActive || box.active) && 'select-none',
                 )}
               >
@@ -294,7 +294,7 @@ export function ChannelFeed({
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <DayBubble viewportRef={viewportRef} />
+            <DayBubble viewportRef={viewportRef} loading={loadingOlder} />
             {/* Стрелка «вниз» (#175): та же, что в чатах, — с непрочитанными
                 плавный прыжок к первому непрочитанному посту, без — в конец;
                 чип-счётчик непрочитанных живёт на кнопке. */}
