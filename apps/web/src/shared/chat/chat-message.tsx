@@ -266,7 +266,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <Bubble
           variant={variant}
           data-urgent={message.urgent || undefined}
-          className={message.urgent ? 'mb-2' : undefined}
+          className={cn(message.urgent && 'mb-2', message.poll && 'max-w-[min(100%,40rem)]')}
         >
           {/* Контурный слой (#155 р.10-11) — ПОД контентом: единая заливка
               силуэта (CSS-фон пузыря прозрачен); рамка селекта (толстая,
