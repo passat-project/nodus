@@ -108,6 +108,25 @@ export class MessageAccessProvider implements ChatMessageAccess {
     return rows[0]?.count ?? 0;
   }
 
+  async countTaskAttachments(
+    taskId: string,
+    attachmentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<number> {
+    if (attachmentIds.length === 0) return 0;
+    const rows = await this.client(tx).$queryRaw<{ count: number }[]>(Prisma.sql`
+      SELECT count(*)::int AS count
+      FROM message_attachments ma
+      JOIN messages m ON m.id = ma.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.type = 'task' AND c.task_id = ${taskId}::uuid
+        AND ma.id = ANY(${[...attachmentIds]}::uuid[])
+        AND ma.kind IN ('image', 'video', 'file')
+        AND m.deleted_at IS NULL AND NOT m.obliterated
+    `);
+    return rows[0]?.count ?? 0;
+  }
+
   private toSnapshot(row: {
     id: string;
     conversation_id: string;

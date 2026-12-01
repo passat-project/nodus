@@ -140,7 +140,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
         activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
         resultFileCount:
           resultAttachmentIds.length > 0
-            ? resultAttachmentIds.length
+            ? await this.messages.countTaskAttachments(taskId, resultAttachmentIds, tx)
             : await this.messages.countAttachments(resultMessageIds, tx),
       },
     };
