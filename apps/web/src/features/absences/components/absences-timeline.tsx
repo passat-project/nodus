@@ -129,7 +129,12 @@ export function AbsencesTimeline({
           </div>
         </div>
 
-        <div className={cn('relative flex-1 transition-opacity', isFetching && 'opacity-65')}>
+        <div
+          className={cn(
+            'relative flex flex-1 flex-col transition-opacity',
+            isFetching && 'opacity-65',
+          )}
+        >
           <div className={cn('absolute inset-y-0 right-0', TRACK_OFFSET_CLASS)}>
             <TimelineBackdrop timeline={timeline} today={today} />
           </div>
@@ -189,6 +194,24 @@ export function AbsencesTimeline({
                   ))}
                 </section>
               ))}
+          {!isLoading && !empty && !(isError && groups.length === 0) ? (
+            /* Монолитный «хвост» закреплённой левой колонки до низа экрана: при
+               горизонтальном скролле сетка и выходные уходят под него, а не
+               просвечивают ниже последнего сотрудника (#1171). */
+            <div
+              aria-hidden
+              data-timeline-column-filler
+              className="pointer-events-none flex min-h-0 flex-1"
+            >
+              <div
+                className={cn(
+                  EMPLOYEE_COLUMN_CLASS,
+                  STICKY_CELL_CLASS,
+                  'shrink-0 border-r border-border',
+                )}
+              />
+            </div>
+          ) : null}
           {empty ? (
             <Empty className="relative py-16">
               <EmptyTitle>{ui.absences.empty}</EmptyTitle>

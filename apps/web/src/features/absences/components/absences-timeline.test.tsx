@@ -109,6 +109,10 @@ describe('график отсутствий (#1097)', () => {
     // Заголовок подразделения должен оставаться sticky (без перекрытия relative, #1171).
     expect(groupLabel.className).toContain('sticky');
     expect(groupLabel.className).not.toContain('relative');
+    // Монолитный хвост левой колонки тянется до низа экрана и перекрывает сетку при скролле.
+    const filler = document.querySelector('[data-timeline-column-filler] > div') as HTMLElement;
+    expect(filler).toBeTruthy();
+    expect(filler.className).toContain('sticky');
     expect(screen.getByText('Воронич Алина')).toBeTruthy();
     const bar = document.querySelector('[data-absence-bar]');
     expect(bar?.getAttribute('title')).toContain('Трудовой отпуск');
