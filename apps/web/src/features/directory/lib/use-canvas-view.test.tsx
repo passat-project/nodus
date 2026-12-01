@@ -70,7 +70,7 @@ describe('useCanvasView (#768)', () => {
     expect(canvas.dataset.x).toBe('50');
   });
 
-  it('портал (меню «⋯» карточки) не начинает панораму и не забирает клик', () => {
+  it('портал (меню «⋯» панели) не начинает панораму и не забирает клик', () => {
     render(<ProbeWithPortal />);
     const canvas = screen.getByTestId('portal-canvas');
     const item = screen.getByTestId('portal-item');

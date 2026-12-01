@@ -234,11 +234,13 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
     expect(state.divisions?.myDepartmentId).toBe('main');
   });
 
-  it('«⋯» карточки открывает правку отдела', async () => {
+  it('действия отдела — только из шапки панели: правка открывает диалог (#1118)', async () => {
     state.view = 'structure';
     render(<EmployeesPage />);
     await waitFor(() => expect(state.divisions).toBeTruthy());
-    (state.divisions?.onEdit as (node: unknown) => void)({ id: 'bim', name: 'BIM-отдел' });
+    // Карточка структуры действий не несёт — обработчиков меню у неё нет.
+    expect(state.divisions?.onEdit).toBeUndefined();
+    (state.dept?.onEdit as (node: unknown) => void)({ id: 'bim', name: 'BIM-отдел' });
     await waitFor(() => expect(screen.getByTestId('department-dialog')).toBeTruthy());
   });
 
