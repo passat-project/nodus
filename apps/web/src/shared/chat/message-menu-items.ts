@@ -128,7 +128,8 @@ export interface MessageMenuInput {
   mine: boolean;
   /** Несвёрнутое выделение текста внутри сообщения («Цитировать фрагмент»). */
   fragment: string | null;
-  /** Канал (replyMode='thread'): ответ поста живёт в треде, цитата не нужна. */
+  /** Канал (replyMode='thread'): ответ поста живёт в треде; цитата тоже
+   *  уходит в тред (не в ленту, #1027/#1139). */
   replyMode?: 'quote' | 'thread';
   isFavorite: boolean;
   canModerate: boolean;
@@ -159,7 +160,7 @@ export function buildMessageItems(input: MessageMenuInput): {
       run: actions.reply,
     },
   ];
-  if (fragment && input.replyMode !== 'thread') {
+  if (fragment) {
     items.push({
       id: 'quoteFragment',
       icon: Quote,

@@ -26,10 +26,13 @@ export function useNotificationSink(): void {
   useEffect(() => {
     registerNotificationSink({
       dispatched: (snapshot, attempt) => {
-        if (isDesktopShell()) {
-          notifyDesktopJournal(snapshot, attempt, queryClient);
-        } else {
-          push(snapshot, attempt);
+        // #1142: серверная тишина DND — журнал/бейдж обновляем, тост/попап нет.
+        if (!snapshot.silent) {
+          if (isDesktopShell()) {
+            notifyDesktopJournal(snapshot, attempt, queryClient);
+          } else {
+            push(snapshot, attempt);
+          }
         }
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary() });
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });

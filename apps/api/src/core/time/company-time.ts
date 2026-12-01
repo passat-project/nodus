@@ -49,6 +49,20 @@ export function companyDate(at: Date, timeZone: string = companyTimeZone()): str
   return `${String(year).padStart(4, '0')}-${month}-${day}`;
 }
 
+/** Минуты суток в поясе компании (0–1439) — окно тишины «Не беспокоить». */
+export function companyMinutes(at: Date, timeZone: string = companyTimeZone()): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(at);
+  const pick = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  // Intl в редких локалях отдаёт «24» за полночь — канонизируем в 0.
+  return (pick('hour') % 24) * 60 + pick('minute');
+}
+
 /** Дата и время по поясу компании человеком: «5 декабря, 17:00» — строки
  *  уведомлений о сроке (тот же вид, что чип срока в карточке): вечерние сроки
  *  не съезжают на день, а смена времени в пределах дня видна. */

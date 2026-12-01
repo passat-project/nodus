@@ -327,7 +327,6 @@ describe('MessageMenu: поверхность стикера (#288)', () => {
     fireEvent.contextMenu(screen.getByText('глиф'), { button: 2, clientX: 10, clientY: 10 });
     await screen.findByRole('menuitem', { name: ui.chat.menu.copy });
   });
-
   it('ПКМ мимо поверхностей сообщение не открывает (как раньше)', () => {
     render(
       <QueryClientProvider client={queryClient}>

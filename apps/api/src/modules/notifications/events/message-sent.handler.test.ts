@@ -50,6 +50,7 @@ describe('MessageSentHandler', () => {
     conversationState: vi.fn(),
     threadWatcherIds: vi.fn(),
     buildInsertsFromMessageEvent: vi.fn(),
+    shouldDeliver: vi.fn().mockResolvedValue(true),
   };
   const txRunner = { run: vi.fn((cb: (tx: string) => unknown) => cb(TX)) };
   const eventBus = { emit: vi.fn() };
@@ -114,6 +115,20 @@ describe('MessageSentHandler', () => {
     repo.createFromEvent.mockResolvedValue([]);
     await handler.handle(makeEvent());
     expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('#1142: DND получателя — строка журнала есть, dispatch тихий (silent)', async () => {
+    service.shouldDeliver.mockResolvedValue(false);
+    await handler.handle(makeEvent());
+    expect(repo.createFromEvent).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
+      expect.objectContaining({
+        snapshot: expect.objectContaining({ userId: ALICE, silent: true }),
+      }),
+      expect.objectContaining({ aggregateType: 'notification' }),
+    );
   });
 
   it('G4: флаг notifications выключен — тишина (чат жив)', async () => {

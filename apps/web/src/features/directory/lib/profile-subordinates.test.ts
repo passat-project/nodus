@@ -51,6 +51,18 @@ describe('profileSubordinates (#923)', () => {
     expect(deputyIds.size).toBe(0);
   });
 
+  it('уволенный прямой подчинённый не показывается (#1164)', () => {
+    const fired = user({ id: 'fired', managerId: CHIEF, status: 'deactivated' });
+    const active = user({ id: 'active', managerId: CHIEF });
+    const { list } = profileSubordinates({
+      userId: CHIEF,
+      users: [fired, active],
+      departments: [],
+    });
+
+    expect(list.map((item) => item.id)).toEqual(['active']);
+  });
+
   it('зам подразделения, где сотрудник глава — в списке с меткой', () => {
     const deputy = user({ id: 'deputy' });
     const { list, deputyIds } = profileSubordinates({

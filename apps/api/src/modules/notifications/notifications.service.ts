@@ -29,6 +29,7 @@ import {
   type MessageSentInsertEvent,
 } from './notification-builders.js';
 import { NotificationsRepository, type NotificationInsert } from './notifications.repository.js';
+import { isDndActive } from './dnd.js';
 
 const CURSOR_PATTERN = /^[0-9]+$/;
 
@@ -39,6 +40,10 @@ const DEFAULT_SETTINGS: NotificationSettings = {
   dndEnd: '08:00',
 };
 
+/** Кэш настроек для гейта доставки: одно чтение на пачку уведомлений. */
+const SETTINGS_TTL_MS = 30_000;
+const SETTINGS_CACHE_MAX = 1_000;
+
 /**
  * Бизнес-логика журнала уведомлений (ADR-0016): лента/сводка, ознакомление,
  * «ознакомились N из M», настройки, гашение по источнику. Создание строк —
@@ -46,6 +51,12 @@ const DEFAULT_SETTINGS: NotificationSettings = {
  */
 @Injectable()
 export class NotificationsService {
+  /** Кэш настроек получателя: TTL 30 с, инвалидация при PATCH настроек. */
+  private readonly settingsCache = new Map<
+    string,
+    { until: number; settings: NotificationSettings }
+  >();
+
   constructor(
     private readonly repo: NotificationsRepository,
     private readonly txRunner: TransactionRunner,
@@ -106,7 +117,34 @@ export class NotificationsService {
     userId: string,
     patch: Partial<NotificationSettings>,
   ): Promise<NotificationSettings> {
-    return this.repo.upsertSettings(userId, patch);
+    const settings = await this.repo.upsertSettings(userId, patch);
+    // Гейт доставки должен увидеть новое окно сразу, не ждать TTL.
+    this.settingsCache.delete(userId);
+    return settings;
+  }
+
+  /**
+   * Гейт серверной доставки (#1142): в окне «Не беспокоить» тост/попап
+   * не уходит — строка журнала уже создана и остаётся (пользователь увидит
+   * её в колокольчике). Срочное (`urgent`) пробивает DND — канон F6.
+   * Настройки кэшируются на 30 с, PATCH инвалидирует; окно считается по
+   * поясу компании, а не по UTC сервера.
+   */
+  async shouldDeliver(userId: string, priority: string, at: Date = new Date()): Promise<boolean> {
+    if (priority === 'urgent') return true;
+    const settings = await this.settingsForDelivery(userId);
+    return !isDndActive(settings, at);
+  }
+
+  private async settingsForDelivery(userId: string): Promise<NotificationSettings> {
+    const now = Date.now();
+    const cached = this.settingsCache.get(userId);
+    if (cached && cached.until > now) return cached.settings;
+
+    const settings = (await this.repo.readSettings(userId)) ?? DEFAULT_SETTINGS;
+    if (this.settingsCache.size >= SETTINGS_CACHE_MAX) this.settingsCache.clear();
+    this.settingsCache.set(userId, { until: now + SETTINGS_TTL_MS, settings });
+    return settings;
   }
 
   /** Гашение по источнику (обработчик chat.message_read): журнал + будило.

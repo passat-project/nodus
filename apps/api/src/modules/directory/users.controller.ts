@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -145,7 +146,7 @@ export class UsersController {
   })
   @ApiOkResponse({ standardSchema: userCardSchema })
   @ApiErrors(401, 403, 404)
-  getCard(@Param('id') id: string): Promise<UserCard> {
+  getCard(@Param('id', ParseUUIDPipe) id: string): Promise<UserCard> {
     return this.usersService.getUserCard(id);
   }
 
@@ -176,7 +177,7 @@ export class UsersController {
   @ApiOkResponse({ standardSchema: userCardSchema })
   @ApiErrors(400, 401, 403, 404, 409)
   update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body({ schema: updateUserSchema, pipes: [new ZodValidationPipe(updateUserSchema)] })
     dto: UpdateUserDto,
     @GetUser() actor: AuthUser,
@@ -197,7 +198,10 @@ export class UsersController {
   @ApiOkResponse({ standardSchema: userCardSchema })
   @ApiErrors(401, 403, 404, 409)
   @ApiIdempotencyKey()
-  deactivate(@Param('id') id: string, @GetUser() actor: AuthUser): Promise<UserCard> {
+  deactivate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @GetUser() actor: AuthUser,
+  ): Promise<UserCard> {
     return this.usersService.deactivateUser(id, actor);
   }
 
@@ -214,7 +218,7 @@ export class UsersController {
   @ApiOkResponse({ standardSchema: userCardSchema })
   @ApiErrors(401, 403, 404, 409)
   @ApiIdempotencyKey()
-  activate(@Param('id') id: string, @GetUser() actor: AuthUser): Promise<UserCard> {
+  activate(@Param('id', ParseUUIDPipe) id: string, @GetUser() actor: AuthUser): Promise<UserCard> {
     return this.usersService.activateUser(id, actor);
   }
 

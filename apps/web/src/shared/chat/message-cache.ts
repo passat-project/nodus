@@ -58,9 +58,15 @@ export function upsertMessage(qc: QueryClient, conversationId: string, message: 
     },
   );
   if (!found) {
-    qc.setQueryData<Paginated<ChatMessage>>(chatKeys.messages(conversationId), (old) =>
-      old ? { ...old, items: [...old.items, message] } : { items: [message], nextCursor: null },
-    );
+    qc.setQueryData<Paginated<ChatMessage>>(chatKeys.messages(conversationId), (old) => {
+      if (!old) return { items: [message], nextCursor: null };
+      // #1160: надгробие/поздняя строка встаёт по seq, а не в конец ленты;
+      // темпы (seq=0) остаются хвостом после всех подтверждённых.
+      const at = old.items.findIndex((m) => m.seq === 0 || m.seq > message.seq);
+      const items = [...old.items];
+      items.splice(at === -1 ? items.length : at, 0, message);
+      return { ...old, items };
+    });
   }
 }
 
