@@ -185,8 +185,8 @@ describe('опрос: голос без переголосования (#1121)',
     const openVotes = screen.getByRole('button', { name: 'Посмотреть голоса (2)' });
     expect(openVotes.className).toContain('w-full');
     expect(screen.queryByText('Проголосовали 2')).toBeNull();
-    expect(await screen.findByTitle('Борис Ночной')).toBeTruthy();
-    expect(screen.getByTitle('Вера Ночная')).toBeTruthy();
+    expect((await screen.findAllByTitle('Борис Ночной')).length).toBeGreaterThan(0);
+    expect(screen.getAllByTitle('Вера Ночная').length).toBeGreaterThan(0);
   });
 
   it('анонимный опрос: кнопки голосующих и аватаров нет, число остаётся', () => {

@@ -8,6 +8,7 @@ import { formatDateTimeShort } from '../lib/format.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { PollCardMenu } from './poll-card-menu.js';
 import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
+import { PollOptionResult } from './poll-option-result.js';
 import { usePollClose, usePollExport, usePollVoters, usePollVote } from './poll-mutations.js';
 
 /**
@@ -81,12 +82,13 @@ function PollCardBody({
     for (const voter of voters.data?.items ?? []) {
       for (const optionId of voter.optionIds) {
         const list = map.get(optionId) ?? [];
-        if (list.length < 3) list.push(voter);
+        if (list.length < 2) list.push(voter);
         map.set(optionId, list);
       }
     }
     return map;
   }, [voters.data]);
+  const topVoters = voters.data?.items.slice(0, 3) ?? [];
   // Один выбор без переголосования — необратимый: клик по варианту только
   // выбирает, голос записывает кнопка «Голосовать» (случайный тап не решает).
   const confirmVote = !poll.multiple && !poll.revote;
@@ -140,6 +142,25 @@ function PollCardBody({
         />
       </div>
 
+      {showVoters ? (
+        <div className="flex items-center gap-1.5 text-xs text-current/60">
+          <span>{ui.chat.poll.label}</span>
+          <span className="flex -space-x-1" aria-hidden>
+            {topVoters.map((voter) => (
+              <PersonAvatar
+                key={voter.user.id}
+                name={voter.user.displayName}
+                avatarUrl={voter.user.avatarUrl}
+                decorative
+                className="size-3.5 ring-1 ring-current/20"
+                fallbackClass="text-[7px]"
+              />
+            ))}
+          </span>
+          <span className="tabular-nums">{poll.totalVoters}</span>
+        </div>
+      ) : null}
+
       <div
         className="flex flex-col gap-0.5"
         role={poll.multiple ? 'group' : 'radiogroup'}
@@ -151,83 +172,18 @@ function PollCardBody({
           const selectedNow = localPick ? selected.includes(option.id) : option.mine;
           const canPress = !disabled && canVoteNow && !vote.isPending && !(poll.multiple && voted);
 
-          // Результаты — как в Telegram: процент и вариант сверху; снизу
-          // галочка своего выбора, шкала, аватары голосующих и число.
           if (showResults) {
-            const avatars = votersByOption.get(option.id) ?? [];
             return (
-              <button
+              <PollOptionResult
                 key={option.id}
-                type="button"
-                role={poll.multiple ? 'checkbox' : 'radio'}
-                aria-checked={selectedNow}
-                disabled={!canPress}
-                onClick={() => toggleOption(option.id)}
-                className={cn(
-                  'flex w-full flex-col gap-0.5 rounded-lg py-1 pr-2.5 text-left text-sm transition-colors',
-                  canPress
-                    ? selectedNow
-                      ? 'cursor-pointer'
-                      : 'cursor-pointer hover:bg-current/5'
-                    : 'cursor-default',
-                )}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    className={cn(
-                      'w-11 shrink-0 text-sm tabular-nums',
-                      selectedNow ? 'font-semibold' : 'text-current/70',
-                    )}
-                  >
-                    {percent}%
-                  </span>
-                  <span
-                    className={cn('min-w-0 flex-1 wrap-break-word', selectedNow && 'font-semibold')}
-                  >
-                    {option.text}
-                  </span>
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
-                    {selectedNow ? <Check className="size-3.5" strokeWidth={2.5} /> : null}
-                  </span>
-                  <span
-                    className="block h-1 flex-1 overflow-hidden rounded-full bg-current/10"
-                    aria-hidden
-                  >
-                    <span
-                      className={cn(
-                        'block h-full rounded-full transition-[width] duration-300',
-                        selectedNow ? 'bg-current/60' : 'bg-current/40',
-                      )}
-                      style={{ width: `${percent}%` }}
-                    />
-                  </span>
-                  <span className="flex w-12 shrink-0 justify-end" aria-hidden>
-                    <span className="flex items-center gap-0.5">
-                      {avatars.map((voter) => (
-                        <PersonAvatar
-                          key={voter.user.id}
-                          name={voter.user.displayName}
-                          avatarUrl={voter.user.avatarUrl}
-                          decorative
-                          className="size-3.5 ring-1 ring-current/20"
-                          fallbackClass="text-[7px]"
-                        />
-                      ))}
-                    </span>
-                  </span>
-                  <span
-                    className={cn(
-                      'w-8 shrink-0 text-right text-xs tabular-nums',
-                      selectedNow ? 'text-current' : 'text-current/70',
-                    )}
-                    title={ui.chat.poll.votes(option.votes)}
-                  >
-                    {option.votes}
-                  </span>
-                </span>
-              </button>
+                option={option}
+                percent={percent}
+                selectedNow={selectedNow}
+                canPress={canPress}
+                multiple={poll.multiple}
+                avatars={votersByOption.get(option.id) ?? []}
+                onSelect={() => toggleOption(option.id)}
+              />
             );
           }
 
