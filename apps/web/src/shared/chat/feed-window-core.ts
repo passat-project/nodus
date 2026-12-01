@@ -175,6 +175,16 @@ export function sameKeys(a: readonly string[], b: readonly string[]): boolean {
   return true;
 }
 
+/** Убрать из карты по ключам блоков записи, чьих ключей нет в живом списке:
+ *  ключ блока меняется при слиянии серий и сдвиге частей догрузкой (канал-
+ *  монолог, «Избранное»), и без чистки карта копила бы запись на каждый
+ *  уникальный ключ за всю жизнь хоста — тот же класс, что память высот
+ *  (`pruneHeightMemory`; minor валидатора 2.1). Удаление из карты не ломает
+ *  уже привязанные ссылки: колбэк смонтированного блока живёт до его рефа. */
+export function pruneToKeys<T>(map: Map<string, T>, live: { has(key: string): boolean }): void {
+  for (const key of map.keys()) if (!live.has(key)) map.delete(key);
+}
+
 /** Потолок окна в блоках — страховка от вырожденных блоков нулевой высоты. */
 export const MAX_WINDOW_BLOCKS = 400;
 

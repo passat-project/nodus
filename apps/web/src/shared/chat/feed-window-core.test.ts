@@ -5,6 +5,7 @@ import {
   buildOffsets,
   bottomSpacerHeight,
   EMPTY_RANGE,
+  pruneToKeys,
   remapRange,
   tailRange,
   topSpacerHeight,
@@ -175,5 +176,27 @@ describe('remapRange — окно на новом списке блоков', ()
     expect(
       remapRange(EMPTY_RANGE, [], ['a', 'b', 'c'], none, { tailCount: 2, followTail: true }),
     ).toEqual({ start: 1, end: 3 });
+  });
+});
+
+describe('pruneToKeys — карты по ключам блоков живут по списку (minor валидатора 2.1)', () => {
+  it('записи, чьих ключей нет в живом списке, удаляются; живые остаются', () => {
+    const map = new Map([
+      ['a', 1],
+      ['b', 2],
+      ['c', 3],
+    ]);
+    pruneToKeys(map, new Set(['a', 'c']));
+    expect([...map.keys()]).toEqual(['a', 'c']);
+  });
+
+  it('живой список — Map ключей (keyIndex окна) тоже подходит', () => {
+    const map = new Map([
+      ['a', () => 1],
+      ['b', () => 2],
+    ]);
+    pruneToKeys(map, new Map([['a', 0]]));
+    expect([...map.keys()]).toEqual(['a']);
+    expect(map.size).toBe(1);
   });
 });
