@@ -28,7 +28,8 @@ import type { OpenAnchorDecision } from './open-anchor.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
-import { FeedWindowBlocks, useFeedWindow } from './use-feed-window.js';
+import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { useFeedWindow } from './use-feed-window.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { useLocalReadSeq } from './use-local-read-seq.js';
@@ -347,13 +348,13 @@ function ConversationFeed({
         className="relative flex min-h-0 flex-1 flex-col"
         onFiles={(files) => addFiles(scope, files)}
       >
-        {/* С запомненным местом (#1135) штатный прыжок примитива в низ
-            выключан: примитив применяет его в своём layout-эффекте ПОСЛЕ
-            якоря места и перетирал бы восстановление открытием вниз. */}
-        <MessageScrollerProvider
-          autoScroll={!anchoring}
-          defaultScrollPosition={open.position ? undefined : 'end'}
-        >
+        {/* Штатный прыжок примитива «в конец» при первых данных не выключается
+            (у примитива нет «без дефолта»: undefined — это 'end'). С запомненным
+            местом (#1135) его применяют эффекты самого примитива — после
+            эффектов всех его детей; восстановление места исполняет проход
+            геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
+            коммитом до отрисовки, и ставит прокрутку относительно живой строки. */}
+        <MessageScrollerProvider autoScroll={!anchoring}>
           {/* Якорь — по знаку, снятому на маунте (та же точка, что у плашки).
               Цель передаётся по РЕШЕНИЮ открытия (open.anchoring), а не по
               живому anchoring: страховочный сброс autoScroll по таймауту не

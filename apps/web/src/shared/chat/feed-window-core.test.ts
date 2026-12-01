@@ -112,54 +112,68 @@ describe('remapRange — окно на новом списке блоков', ()
   /** Серии «b» и «c» слились в блок «B». */
   const merged = (key: string): string | undefined =>
     key === 'b' || key === 'c' ? 'B' : undefined;
+  const reading = { tailCount: 150, followTail: false };
+  const atBottom = { tailCount: 150, followTail: true };
 
   it('догрузка сверху: окно держит те же блоки, новые остаются за окном', () => {
-    expect(remapRange({ start: 2, end: 4 }, KEYS, ['x', 'y', ...KEYS], none, 150)).toEqual({
+    expect(remapRange({ start: 2, end: 4 }, KEYS, ['x', 'y', ...KEYS], none, reading)).toEqual({
       start: 4,
       end: 6,
     });
   });
 
   it('окно в середине списка: входящие снизу остаются за окном', () => {
-    expect(remapRange({ start: 1, end: 3 }, KEYS, [...KEYS, 'e', 'f'], none, 150)).toEqual({
+    expect(remapRange({ start: 1, end: 3 }, KEYS, [...KEYS, 'e', 'f'], none, reading)).toEqual({
       start: 1,
       end: 3,
     });
   });
 
-  it('окно доходило до конца (читатель у низа): входящие входят сразу, хвост подрезан', () => {
-    expect(remapRange({ start: 2, end: 4 }, KEYS, [...KEYS, 'e', 'f'], none, 150)).toEqual({
+  it('читатель у низа: входящие входят сразу, хвост подрезан', () => {
+    expect(remapRange({ start: 2, end: 4 }, KEYS, [...KEYS, 'e', 'f'], none, atBottom)).toEqual({
       start: 2,
       end: 6,
     });
-    expect(remapRange({ start: 2, end: 4 }, KEYS, [...KEYS, 'e', 'f'], none, 3)).toEqual({
-      start: 3,
-      end: 6,
-    });
+    expect(
+      remapRange({ start: 2, end: 4 }, KEYS, [...KEYS, 'e', 'f'], none, {
+        tailCount: 3,
+        followTail: true,
+      }),
+    ).toEqual({ start: 3, end: 6 });
+  });
+
+  it('окно доходило до конца, но читатель У НАЧАЛА короткой ленты: догрузка держит его блоки', () => {
+    // Сверка по границе окна принимала такую ленту за «читатель у низа» и
+    // переставляла окно к концу — прочь от читателя, на каждой догрузке.
+    expect(
+      remapRange({ start: 0, end: 2 }, ['a', 'b'], ['x', 'y', 'a', 'b'], none, reading),
+    ).toEqual({ start: 2, end: 4 });
   });
 
   it('граница пропала (серии слились) — её место подсказывает блок сообщения-ключа', () => {
-    expect(remapRange({ start: 1, end: 3 }, KEYS, ['a', 'B', 'd'], merged, 150)).toEqual({
+    expect(remapRange({ start: 1, end: 3 }, KEYS, ['a', 'B', 'd'], merged, reading)).toEqual({
       start: 1,
       end: 2,
     });
   });
 
   it('пропавшая без следа граница — хвост того же размера', () => {
-    expect(remapRange({ start: 1, end: 3 }, KEYS, ['a', 'B', 'd'], none, 150)).toEqual({
+    expect(remapRange({ start: 1, end: 3 }, KEYS, ['a', 'B', 'd'], none, reading)).toEqual({
       start: 1,
       end: 3,
     });
   });
 
-  it('окно во всём коротком списке — выросший хвост входит целиком', () => {
-    expect(remapRange({ start: 0, end: 2 }, ['a', 'b'], ['a', 'b', 'c'], none, 150)).toEqual({
+  it('окно во всём коротком списке, читатель у низа — выросший хвост входит целиком', () => {
+    expect(remapRange({ start: 0, end: 2 }, ['a', 'b'], ['a', 'b', 'c'], none, atBottom)).toEqual({
       start: 0,
       end: 3,
     });
   });
 
   it('пустой прошлый список (первые данные) — хвост нового из tailCount блоков', () => {
-    expect(remapRange(EMPTY_RANGE, [], ['a', 'b', 'c'], none, 2)).toEqual({ start: 1, end: 3 });
+    expect(
+      remapRange(EMPTY_RANGE, [], ['a', 'b', 'c'], none, { tailCount: 2, followTail: true }),
+    ).toEqual({ start: 1, end: 3 });
   });
 });

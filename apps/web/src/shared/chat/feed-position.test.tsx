@@ -24,9 +24,14 @@ const USER = 'u1';
 const SCOPE = 'conversation:c1';
 const place = { messageId: 'm5', seq: 5, offset: -12 };
 
-/** Механика окна ленты для тестов якоря места: reveal — вручную. */
-const stubWindow = (reveal: FeedWindowApi['reveal']): FeedWindowApi => ({
-  reveal,
+/** Механика окна ленты для тестов якоря места: восстановление — вручную.
+ *  Якорь места зовет `restore` (исполнение — проходом геометрии хозяина). */
+const stubWindow = (restore: FeedWindowApi['restore']): FeedWindowApi => ({
+  restore,
+  mountAround: () => false,
+  reveal: () => {
+    throw new Error('якорь места зовёт restore, а не reveal');
+  },
   scrollTarget: () => null,
   afterScroll: () => undefined,
 });
@@ -243,7 +248,7 @@ describe('FeedPositionAnchor — открыть ленту на запомнен
     const state = { scrollTop: 3000, scrollHeight: 5000 };
     const rowEl = row('m5', 40);
     const viewport = viewportWith([rowEl], state);
-    const reveal = vi.fn((_id: string, onReady: (el: HTMLElement) => void) => {
+    const restore = vi.fn((_id: string, onReady: (el: HTMLElement) => void) => {
       onReady(rowEl);
       return true;
     });
@@ -252,13 +257,13 @@ describe('FeedPositionAnchor — открыть ленту на запомнен
       position,
       isLoading: false,
       viewportRef: { current: viewport },
-      feedWindow: stubWindow(reveal),
+      feedWindow: stubWindow(restore),
       onRestored,
     };
     const { rerender } = render(<FeedPositionAnchor {...props} items={[msg(5)]} />);
     rerender(<FeedPositionAnchor {...props} items={[msg(5), msg(6)]} />);
-    expect(reveal).toHaveBeenCalledTimes(1);
-    expect(reveal.mock.calls[0]![0]).toBe('m5');
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(restore.mock.calls[0]![0]).toBe('m5');
     // Строка на экране в 40, край вьюпорта в 100, место −12: строка встаёт
     // на 12 px выше края.
     expect(state.scrollTop).toBe(3000 + 40 - 100 + 12);
@@ -266,7 +271,7 @@ describe('FeedPositionAnchor — открыть ленту на запомнен
     expect(onRestored).toHaveBeenCalledWith(true);
   });
 
-  it('цели в ленте нет — открыть вниз (штатный прыжок примитива выключен)', () => {
+  it('цели в ленте нет — прокрутку якорь не трогает: вниз ленту ставит прыжок примитива', () => {
     const state = { scrollTop: 3000, scrollHeight: 5000 };
     const viewport = viewportWith([], state);
     const onRestored = vi.fn();
@@ -281,7 +286,7 @@ describe('FeedPositionAnchor — открыть ленту на запомнен
       />,
     );
     expect(onRestored).toHaveBeenCalledWith(false);
-    expect(state.scrollTop).toBe(5000);
+    expect(state.scrollTop).toBe(3000);
   });
 
   it('лента грузится — якорь ждёт готовых данных', () => {

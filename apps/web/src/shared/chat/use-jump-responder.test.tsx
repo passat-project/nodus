@@ -126,6 +126,8 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     document.body.append(viewport); // строки цели в DOM нет — вне окна
     const feedWindow: FeedWindowApi = {
       reveal: vi.fn(() => false),
+      restore: vi.fn(() => false),
+      mountAround: vi.fn(() => false),
       scrollTarget: vi.fn(() => 5200),
       afterScroll: vi.fn(),
     };
@@ -160,6 +162,8 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     document.body.append(viewport);
     mount(client, viewport, 1, {
       reveal: () => false,
+      restore: () => false,
+      mountAround: () => false,
       scrollTarget: () => null,
       afterScroll: () => undefined,
     });

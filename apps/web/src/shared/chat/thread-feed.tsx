@@ -29,7 +29,8 @@ import { FeedPostRow } from './feed-post-row.js';
 import { PinBar } from './pin-bar.js';
 import { ScrollEndResponder } from './scroll-end-responder.js';
 import { useHistoryLoader } from './use-history-loader.js';
-import { FeedWindowBlocks, useFeedWindow } from './use-feed-window.js';
+import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { useFeedWindow } from './use-feed-window.js';
 import type { FeedBlock } from './use-feed-window.js';
 import { FeedPositionAnchor, useFeedPositionGate, useFeedPositionMemory } from './feed-position.js';
 import type { FeedPosition } from './feed-position-store.js';
@@ -346,13 +347,13 @@ function ChannelFeed({
         className="relative flex min-h-0 flex-1 flex-col"
         onFiles={(files) => addFiles(scope, files)}
       >
-        {/* С запомненным местом (#1135) штатный прыжок примитива в низ
-            выключан: он срабатывает в layout-эффекте примитива ПОСЛЕ якоря
-            места и перетирал бы его открытием вниз. */}
-        <MessageScrollerProvider
-          autoScroll={!anchoring}
-          defaultScrollPosition={position ? undefined : 'end'}
-        >
+        {/* Штатный прыжок примитива «в конец» при первых данных не выключается
+            (у примитива нет «без дефолта»: undefined — это 'end'). С запомненным
+            местом (#1135) его применяют эффекты самого примитива — после
+            эффектов всех его детей; восстановление места исполняет проход
+            геометрии хозяина окна (`FeedWindowApi.restore`) — ещё позже, тем же
+            коммитом до отрисовки (как в conversation-pane). */}
+        <MessageScrollerProvider autoScroll={!anchoring}>
           {position ? (
             <FeedPositionAnchor
               position={position}

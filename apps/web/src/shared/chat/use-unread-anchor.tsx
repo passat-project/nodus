@@ -69,11 +69,13 @@ export function UnreadAnchor({
     settled.current = true;
     const viewport = viewportRef.current;
     const scrollTo = (messageId: string, align: 'start' | 'center', margin?: number) => {
-      const el = viewport?.querySelector<HTMLElement>(
-        `[data-message-id="${CSS.escape(messageId)}"]`,
-      );
-      if (el && viewport) {
-        scrollMessageIntoView(el, viewport, { align, margin });
+      // Резолвер, не узел: за время доводки (~0.5 с) окно ленты может
+      // пересоздать строку — захваченный узел «отсыхает» (scroll-jump.ts).
+      const rowOf = (): HTMLElement | null =>
+        viewport?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`) ??
+        null;
+      if (viewport && rowOf()) {
+        scrollMessageIntoView(rowOf, viewport, { align, margin });
         return true;
       }
       // Строки нет в DOM — вне окна ленты: окно монтируется к цели, скролл —

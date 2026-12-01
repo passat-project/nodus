@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
+import { createElement, useLayoutEffect, type ReactNode } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 
-import { FeedWindowBlocks, useFeedWindow, type FeedBlock } from './use-feed-window.js';
+import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { resetHeightMemory } from './feed-window-heights.js';
+import { useFeedWindow, type FeedBlock } from './use-feed-window.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 import { useHistoryLoader } from './use-history-loader.js';
 
@@ -15,6 +17,14 @@ import { useHistoryLoader } from './use-history-loader.js';
  * режется по высоте прокрутки — тоже как в браузере (порядок «распорки →
  * сдвиг» проверяется честно).
  *
+ * Зазор колонки лежит в раскладке (`row-gap` на колонке) — окно меряет его
+ * само; `declaredGap` — что хост передал пропом до замера (по умолчанию то же).
+ *
+ * `LayoutReader` — чужой читатель геометрии: в ленте догон входящих меряет
+ * высоту своим layout-эффектом РАНЬШЕ окна; браузер считает раскладку сразу
+ * после коммита, и если убранные блоки ещё не заменены распоркой — прокрутка
+ * режется по провалившейся высоте (5 548 → 1 188 за кадр, Chromium 156).
+ *
  * Блок — `rows` рядов по ROW_H с зазором колонки; `extraOf` — дополнительная
  * высота блока (дата-чип, картинка). Кадры (rAF) и ResizeObserver — ручные.
  */
@@ -23,6 +33,8 @@ export const ROW_H = 40;
 export const SENTINEL_H = 20;
 export const VIEWS_H = 24;
 export const GAP = 12;
+/** Верх вьюпорта на странице (px) — над лентой шапка приложения. */
+export const VIEWPORT_TOP = 150;
 export const CONV = '11111111-1111-4111-8111-111111111111';
 
 type Box = { top: number; height: number };
@@ -30,6 +42,11 @@ type Box = { top: number; height: number };
 export class FeedLayout {
   /** Дополнительная высота блока над его рядами (дата-чип, картинка). */
   readonly extraOf = new Map<string, number>();
+  /** Зазор, переданный хостом пропом (до замера колонки). */
+  readonly declaredGap: number;
+  /** Верх вьюпорта на странице (px): в приложении над лентой шапка, и rect
+   *  элементов приходит в координатах СТРАНИЦЫ — как в браузере. */
+  readonly viewportTop: number;
   scrollTop = 0;
   viewportHeight = 600;
   /** Высота контента по последней раскладке. */
@@ -42,7 +59,12 @@ export class FeedLayout {
   constructor(
     readonly gap = GAP,
     readonly scope = `stand-${FeedLayout.count++}`,
-  ) {}
+    declaredGap = gap,
+    viewportTop = VIEWPORT_TOP,
+  ) {
+    this.declaredGap = declaredGap;
+    this.viewportTop = viewportTop;
+  }
 
   attach = (root: Element | null): void => {
     this.root = root;
@@ -54,6 +76,13 @@ export class FeedLayout {
 
   owns(element: Element): boolean {
     return element === this.viewport || (this.root !== null && this.root.contains(element));
+  }
+
+  /** Браузер посчитал раскладку: прокрутка режется по высоте прокрутки. */
+  layout(): void {
+    this.measure();
+    const max = Math.max(0, this.contentHeight - this.viewportHeight);
+    this.scrollTop = Math.min(Math.max(0, this.scrollTop), max);
   }
 
   private heightOf(element: HTMLElement): number {
@@ -83,31 +112,39 @@ export class FeedLayout {
   }
 
   rectOf(element: Element): DOMRect {
-    if (element === this.viewport) return rect(0, this.viewportHeight);
+    if (element === this.viewport) return rect(this.viewportTop, this.viewportHeight);
     const boxes = this.measure();
     const box = boxes.get(element as HTMLElement);
-    if (box) return rect(box.top - this.scrollTop, box.height);
+    if (box) return rect(box.top - this.scrollTop + this.viewportTop, box.height);
     // Ряд внутри блока: ряды одна под другой с зазором колонки.
     const block = element.closest('[data-feed-block]');
     const blockBox = block ? boxes.get(block as HTMLElement) : undefined;
     const rows = block ? [...block.querySelectorAll('[data-message-id]')] : [];
     const index = rows.indexOf(element);
     if (blockBox && index >= 0) {
-      return rect(blockBox.top + index * (ROW_H + this.gap) - this.scrollTop, ROW_H);
+      return rect(
+        blockBox.top + index * (ROW_H + this.gap) - this.scrollTop + this.viewportTop,
+        ROW_H,
+      );
     }
-    return rect(-this.scrollTop, 0);
+    return rect(-this.scrollTop + this.viewportTop, 0);
+  }
+
+  /** Экранное (от верхнего края вьюпорта) положение элемента; null — нет в DOM. */
+  screenTopOf(element: Element | null): number | null {
+    return element ? this.rectOf(element).top - this.viewportTop : null;
   }
 
   /** Экранное положение элемента по селектору; null — нет в DOM. */
   screenTop(selector: string): number | null {
     const element = this.root?.querySelector(selector);
-    return element ? this.rectOf(element).top : null;
+    return this.screenTopOf(element ?? null);
   }
 
   /** Первый видимый ряд (низ ниже верхнего края экрана). */
   firstVisibleRow(): string | null {
     for (const row of this.root?.querySelectorAll('[data-message-id]') ?? []) {
-      if (this.rectOf(row).bottom > 0) return row.getAttribute('data-message-id');
+      if (this.rectOf(row).bottom > this.viewportTop) return row.getAttribute('data-message-id');
     }
     return null;
   }
@@ -267,11 +304,18 @@ interface StandProps {
 /** Пустой список сообщений стенда без догрузки — стабильная ссылка. */
 const NO_ITEMS: ChatMessage[] = [];
 
+/** Чужой читатель геометрии: раскладка считается сразу после коммита, раньше
+ *  эффектов хозяина ленты (эффекты детей идут первыми). */
+function LayoutReader({ layout }: { layout: FeedLayout }) {
+  useLayoutEffect(() => layout.layout());
+  return null;
+}
+
 function FeedStand({ blocks, layout, viewportRef, loader }: StandProps) {
   const feedWindow = useFeedWindow({
     scope: layout.scope,
     blocks,
-    gap: layout.gap,
+    gap: layout.declaredGap,
     viewportRef,
   });
   probe.window = feedWindow.api;
@@ -288,9 +332,10 @@ function FeedStand({ blocks, layout, viewportRef, loader }: StandProps) {
   probe.loadOlder = loader ? history.loadOlder : null;
   return createElement(
     'div',
-    { ref: layout.attach },
+    { ref: layout.attach, style: { rowGap: `${layout.gap}px` } },
+    createElement(LayoutReader, { layout }),
     history.topSentinel,
-    createElement(FeedWindowBlocks, { window: feedWindow, blocks, gap: layout.gap }),
+    createElement(FeedWindowBlocks, { window: feedWindow, blocks }),
     createElement('div', { 'data-views': '' }),
   );
 }
@@ -303,8 +348,16 @@ function withClient(node: ReactNode): ReactNode {
   );
 }
 
-/** Стенд: вьюпорт в документе, внутри — сентинел, окно ленты, метка просмотров. */
-export function mountFeed(layout: FeedLayout, initial: FeedBlock[], loader?: LoaderOptions) {
+/** Стенд: вьюпорт в документе, внутри — сентинел, окно ленты, метка просмотров.
+ *  `keepHeights` — не стирать память высот (повторное открытие той же ленты). */
+export function mountFeed(
+  layout: FeedLayout,
+  initial: FeedBlock[],
+  loader?: LoaderOptions,
+  keepHeights = false,
+) {
+  // Память высот — модульная: без сброса стартовый хвост зависел бы от порядка тестов.
+  if (!keepHeights) resetHeightMemory();
   layouts.add(layout);
   const viewport = document.createElement('div'); // HTMLDivElement
   layout.setViewport(viewport);

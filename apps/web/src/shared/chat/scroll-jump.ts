@@ -26,6 +26,13 @@ export interface ScrollIntoViewOptions {
    * строке замирает на полпути. null — цели в ленте нет.
    */
   flight?: () => number | null;
+  /**
+   * Дотянуть окно ленты до блока цели, не трогая прокрутку (`FeedWindowApi.
+   * mountAround`). Вызывается, когда этап перелёта по таблице кончился, а
+   * строки цели в DOM всё нет: таблица оценочная, в пути окно измеряло блоки,
+   * и цель «уплыла». Смонтированная строка ведёт остаток перелёта.
+   */
+  mount?: () => void;
   /** Программный скролл сменён: окно ленты переставляется к экрану тем же
    *  кадром — на быстром перелёте событие прокрутки опаздывает на кадр. */
   afterScroll?: () => void;
@@ -70,9 +77,12 @@ export function revealMessage(el: HTMLElement, container: HTMLElement): RevealOu
   return 'scrolled';
 }
 
-/** Узел цели по резолверу (null — цель исчезла из ленты). */
+/** Узел цели по резолверу (null — цель исчезла из ленты). Узел вне документа
+ *  (React пересоздал строку, окно ленты её размонтировало) — тоже null: его
+ *  rect нулевой, а доводка по нулевому rect тянула бы ленту к началу. */
 function resolveTarget(el: HTMLElement | (() => HTMLElement | null)): HTMLElement | null {
-  return typeof el === 'function' ? el() : el;
+  const node = typeof el === 'function' ? el() : el;
+  return node?.isConnected ? node : null;
 }
 
 /** Целевой scrollTop для выравнивания цели с клампом [0, maxScroll]
@@ -106,16 +116,35 @@ export function scrollTopFor(
  * движением, без мгновенного телепорта. Системное «меньше движения» портал НЕ
  * гасит (#1035): веб ведёт себя как десктопная оболочка.
  */
+/** Потолок дополнительных этапов перелёта: каждый дотягивает окно ленты до
+ *  блока цели и проходит остаток. Хватает с избытком: после первого строка
+ *  цели смонтирована, и ведёт уже живая геометрия. */
+const MAX_APPROACH_STAGES = 3;
+/** Доводка живёт столько кадров (~0,5 с). */
+const SETTLE_FRAMES = 30;
+/** Доводка ждёт строку цели столько кадров: окно ленты монтирует её на кадр
+ *  позже перелёта, а гаснувшая доводка уже ничего не исправит. */
+const SETTLE_MISSING_FRAMES = 8;
+
+interface SmoothHooks {
+  afterScroll?: () => void;
+  onDone?: () => void;
+  /** Перелёт к цели вне окна ленты: `live` — строка цели смонтирована,
+   *  `mount` — окно дотягивается до её блока. */
+  approach?: { live: () => boolean; mount: () => void };
+}
+
 function smoothScrollTop(
   container: HTMLElement,
   target: () => number | null,
-  hooks: { afterScroll?: () => void; onDone?: () => void } = {},
+  hooks: SmoothHooks = {},
 ): void {
-  const startTop = container.scrollTop;
+  let startTop = container.scrollTop;
   const first = target();
   if (first === null) return;
-  const duration = smoothDurationFor(first - startTop);
-  const startedAt = performance.now();
+  let duration = smoothDurationFor(first - startTop);
+  let startedAt = performance.now();
+  let stages = 0;
   let stopped = false;
   const stop = (): void => {
     stopped = true;
@@ -136,6 +165,20 @@ function smoothScrollTop(
     container.scrollTop = startTop + (want - startTop) * ease;
     hooks.afterScroll?.();
     if (t < 1) {
+      requestAnimationFrame(step);
+      return;
+    }
+    // Этап кончился, а строка цели так и не смонтирована: таблица окна
+    // оценочная — в пути окно измеряло блоки, и цель «уплыла» дальше. Окно
+    // дотягивается до блока цели, остаток проходится новым этапом — уже по
+    // живой геометрии строки.
+    const approach = hooks.approach;
+    if (approach && !approach.live() && stages < MAX_APPROACH_STAGES) {
+      stages += 1;
+      approach.mount();
+      startTop = container.scrollTop;
+      startedAt = performance.now();
+      duration = smoothDurationFor((target() ?? startTop) - startTop);
       requestAnimationFrame(step);
       return;
     }
@@ -178,7 +221,9 @@ export function scrollToEndSmooth(container: HTMLElement): void {
  * scrollTop по таблице окна, — а `afterScroll` каждый кадр переставляет окно
  * к экрану (иначе на быстром перелёте мелькает распоркой). Строка
  * смонтировалась — живая геометрия берёт своё. Без `flight` перелёт к
- * несмонтированной строке замирает там, где едет.
+ * несмонтированной строке замирает там, где едет. Этап по таблице кончился,
+ * а строки нет — окно дотягивается до блока цели (`mount`), и остаток
+ * проходится новым этапом по живой строке.
  */
 export function scrollMessageIntoView(
   el: HTMLElement | (() => HTMLElement | null),
@@ -198,6 +243,9 @@ export function scrollMessageIntoView(
     const flight = options.flight;
     smoothScrollTop(container, flight ? () => live() ?? flight() : live, {
       afterScroll: options.afterScroll,
+      approach: flight
+        ? { live: () => live() !== null, mount: options.mount ?? (() => undefined) }
+        : undefined,
       onDone: flight
         ? () => {
             options.onDone?.(); // дошли: вспышка у цели сразу, не после доводки
@@ -212,14 +260,17 @@ export function scrollMessageIntoView(
   settleByGeometry(el, container, options);
 }
 
-/** Доводка по живой геометрии: короткая rAF-петля (~0.5 с), гаснет сама;
- *  пользовательский скролл (колесо/тач) прерывает немедленно. */
+/** Доводка по живой геометрии: короткая rAF-петля (~0,5 с), гаснет сама;
+ *  пользовательский скролл (колесо/тач) прерывает немедленно. Строки цели
+ *  нет в DOM — ждёт её несколько кадров (окно ленты монтирует строку на кадр
+ *  позже), затем гаснет. */
 function settleByGeometry(
   el: HTMLElement | (() => HTMLElement | null),
   container: HTMLElement,
   options: ScrollIntoViewOptions,
 ): void {
   let frames = 0;
+  let missing = 0;
   let stopped = false;
   const stop = (): void => {
     stopped = true;
@@ -230,11 +281,17 @@ function settleByGeometry(
   container.addEventListener('touchstart', stop, { passive: true });
   const tick = (): void => {
     const node = resolveTarget(el);
-    if (stopped || frames > 30 || !node) {
+    if (stopped || frames > SETTLE_FRAMES || missing > SETTLE_MISSING_FRAMES) {
       stop();
       return;
     }
     frames += 1;
+    if (!node) {
+      missing += 1;
+      requestAnimationFrame(tick);
+      return;
+    }
+    missing = 0;
     const c = container.getBoundingClientRect();
     const r = node.getBoundingClientRect();
     const want =

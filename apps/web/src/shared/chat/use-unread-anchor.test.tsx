@@ -60,7 +60,13 @@ function windowWith(rows: Record<string, HTMLElement>): FeedWindowApi & {
     queueMicrotask(() => onReady(row));
     return true;
   });
-  return { reveal, scrollTarget: () => null, afterScroll: () => undefined };
+  return {
+    reveal,
+    restore: () => false,
+    mountAround: () => false,
+    scrollTarget: () => null,
+    afterScroll: () => undefined,
+  };
 }
 
 afterEach(() => {
@@ -92,6 +98,7 @@ describe('UnreadAnchor: фиксация по готовым данным (#880)
 
     // Рефеч завершился, новое непрочитанное в окне — якорь скроллит к нему.
     const fresh = [...items, msg('m3', 3)];
+    const live = viewportWith(['m1', 'm2', 'm3']);
     rerender(
       <UnreadAnchor
         items={fresh}
@@ -99,15 +106,20 @@ describe('UnreadAnchor: фиксация по готовым данным (#880)
         isFetching={false}
         anchorSeq={2}
         jump={null}
-        viewportRef={viewportWith(['m1', 'm2', 'm3'])}
+        viewportRef={live}
         feedWindow={windowWith({})}
         onAnchored={onAnchored}
       />,
     );
     expect(onAnchored).toHaveBeenCalledTimes(1);
     expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
-    const target = vi.mocked(scrollMessageIntoView).mock.calls[0]![0] as HTMLElement;
-    expect(target.getAttribute('data-message-id')).toBe('m3');
+    // Цель — РЕЗОЛВЕР, не узел: за время доводки окно ленты может пересоздать
+    // строку; захваченный узел «отсыхает» (rect → 0), и доводка тянула ленту
+    // к началу истории по 198 px за кадр (трасса на Chromium 156).
+    const resolve = vi.mocked(scrollMessageIntoView).mock.calls[0]![0] as () => HTMLElement | null;
+    expect(resolve()?.getAttribute('data-message-id')).toBe('m3');
+    live.current.querySelector('[data-message-id="m3"]')?.remove();
+    expect(resolve()).toBeNull();
   });
 
   it('без непрочитанных снимает блокировку сразу по готовым данным', () => {

@@ -255,6 +255,87 @@ describe('scrollMessageIntoView — перелёт через окно лент�
     expect(onDone).not.toHaveBeenCalled();
     h.restore();
   });
+
+  it('этап по таблице кончился, строки цели всё нет: окно дотягивается до её блока, остаток — новый этап', () => {
+    // Таблица окна оценочная: в пути окно измеряло блоки, и цель «уплыла» на
+    // 700 px дальше. Без дотяжки перелёт останавливался за краем экрана.
+    const container = farFeed();
+    let node: HTMLElement | null = null;
+    const mount = vi.fn(() => {
+      node = makeElement();
+      liveStub(node, container, 3100 + 48, 80);
+    });
+    const onDone = vi.fn();
+    const h = clock();
+    scrollMessageIntoView(() => node, container, {
+      align: 'start',
+      margin: 48,
+      behavior: 'smooth',
+      flight: () => 2400,
+      mount,
+      onDone,
+    });
+    for (let i = 0; i < 7; i += 1) h.flush(50); // этап по таблице (320 мс)
+    expect(container.scrollTop).toBe(2400);
+    expect(mount).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+    for (let i = 0; i < 7; i += 1) h.flush(50); // остаток — по живой строке
+    expect(container.scrollTop).toBe(3100);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    h.restore();
+  });
+
+  it('строки цели нет и после дотяжки — перелёт не крутится вечно', () => {
+    const container = farFeed();
+    const mount = vi.fn();
+    const onDone = vi.fn();
+    const h = clock();
+    scrollMessageIntoView(() => null, container, {
+      align: 'start',
+      behavior: 'smooth',
+      flight: () => 2400,
+      mount,
+      onDone,
+    });
+    for (let i = 0; i < 30; i += 1) h.flush(50);
+    expect(container.scrollTop).toBe(2400);
+    expect(mount.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    h.restore();
+  });
+
+  it('доводка ждёт строку цели несколько кадров (окно монтирует её на кадр позже) и правит по ней', () => {
+    const container = farFeed();
+    let node: HTMLElement | null = null;
+    const afterScroll = vi.fn();
+    const h = clock();
+    container.scrollTo = vi.fn();
+    scrollMessageIntoView(() => node, container, { align: 'start', afterScroll });
+    h.flush(16);
+    h.flush(16);
+    h.flush(16); // строки нет три кадра — доводка не гаснет
+    node = makeElement();
+    vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(rect(30, 110) as unknown as DOMRect);
+    h.flush(16);
+    expect(container.scrollTop).toBe(30);
+    expect(afterScroll).toHaveBeenCalled();
+    h.restore();
+  });
+
+  it('строки цели нет и не будет — доводка гаснет, а не живёт вечно', () => {
+    const container = farFeed();
+    const afterScroll = vi.fn();
+    const h = clock();
+    container.scrollTo = vi.fn();
+    scrollMessageIntoView(() => null, container, { align: 'start', afterScroll });
+    expect(afterScroll).toHaveBeenCalledTimes(1); // сам автоскролл
+    const scheduled = vi.mocked(requestAnimationFrame).mock.calls.length;
+    for (let i = 0; i < 12; i += 1) h.flush(16);
+    // Доводка ничего неправленного не писала и кадров больше не просит.
+    expect(afterScroll).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(requestAnimationFrame).mock.calls.length).toBeLessThan(scheduled + 10);
+    h.restore();
+  });
 });
 
 describe('scrollMessageIntoView — плавный режим', () => {

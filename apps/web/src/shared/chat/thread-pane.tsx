@@ -38,7 +38,8 @@ import { JumpResponder } from './use-jump-responder.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
 import { useThreadHost } from './use-thread-host.js';
-import { FeedWindowBlocks, useFeedWindow } from './use-feed-window.js';
+import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { useFeedWindow } from './use-feed-window.js';
 import type { FeedBlock } from './use-feed-window.js';
 /**
  * Тред канала (вердикт владельца): «провалиться внутрь — обычный чат».

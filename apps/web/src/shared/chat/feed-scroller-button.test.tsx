@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode, RefObject } from 'react';
 import type { ScrollIntoViewOptions } from './scroll-jump.js';
@@ -128,7 +130,13 @@ describe('FeedScrollerButton', () => {
       <FeedScrollerButton
         viewportRef={ref(viewport)}
         firstUnreadId="m7"
-        feedWindow={{ reveal: () => false, scrollTarget, afterScroll }}
+        feedWindow={{
+          reveal: () => false,
+          restore: () => false,
+          mountAround: () => false,
+          scrollTarget,
+          afterScroll,
+        }}
       />,
     );
     fireEvent.click(screen.getByRole('button'));
@@ -143,6 +151,50 @@ describe('FeedScrollerButton', () => {
     expect(scrollTarget).toHaveBeenCalledWith('m7', { align: 'start', margin: 48 });
     expect(options.flight?.()).toBe(5200);
     expect(options.afterScroll).toBe(afterScroll);
+  });
+
+  it('далёкая цель: после синка плашки летит к ЖИВОЙ границе, а не к устаревшему id', () => {
+    // Читатель далеко у начала — клетка плашки вне окна ленты, и запасная цель
+    // строка firstUnreadId. Синк плашки (onBeforeNavigate) переставляет границу
+    // — часть непрочитанных прочитана при открытии — и перерисовывает хост ДО
+    // навигации (в хосте — flushSync): замыкание клика держало устаревший id.
+    const viewport = makeViewport('');
+    const scrollTarget = vi.fn(() => 5200);
+    const mountAround = vi.fn(() => true);
+    const feedWindow = {
+      reveal: () => false,
+      restore: () => false,
+      mountAround,
+      scrollTarget,
+      afterScroll: () => undefined,
+    };
+    let liveId = 'm4';
+    function Host() {
+      const [id, setId] = useState(liveId);
+      liveId = id;
+      return (
+        <FeedScrollerButton
+          viewportRef={ref(viewport)}
+          firstUnreadId={id}
+          unreadCount={3}
+          onBeforeNavigate={() => {
+            flushSync(() => setId('m9')); // как в хосте: syncToLive под flushSync
+          }}
+          feedWindow={feedWindow}
+        />
+      );
+    }
+    render(<Host />);
+    expect(liveId).toBe('m4');
+    fireEvent.click(screen.getByRole('button'));
+    expect(liveId).toBe('m9');
+    expect(jump).toHaveBeenCalledTimes(1);
+    const [, , options] = jump.mock.calls[0] as [unknown, unknown, ScrollIntoViewOptions];
+    expect(scrollTarget).toHaveBeenCalledWith('m9', { align: 'start', margin: 48 });
+    expect(scrollTarget).not.toHaveBeenCalledWith('m4', expect.anything());
+    expect(options.flight?.()).toBe(5200);
+    options.mount?.();
+    expect(mountAround).toHaveBeenCalledWith('m9');
   });
 
   it('цели нет (всё прочитано) — плавная «в конец», не мгновенный телепорт', () => {

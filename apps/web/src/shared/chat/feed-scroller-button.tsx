@@ -1,5 +1,5 @@
 import { ArrowDownIcon } from 'lucide-react';
-import type { RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
 import { ui } from '@nodus/contracts';
 import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
 
@@ -68,6 +68,12 @@ export function FeedScrollerButton({
       ) : null}
     </>
   );
+  /** Живая граница непрочитанных — по рефу: `onBeforeNavigate` (синк плашки)
+   *  перерисовывает хост ДО навигации, и замыкание клика держит устаревший id
+   *  — уже прочитанное сообщение. С окном ленты клетка плашки может быть
+   *  вне DOM, и запасная цель — именно эта строка. */
+  const liveUnreadId = useRef(firstUnreadId);
+  liveUnreadId.current = firstUnreadId;
   return (
     <MessageScrollerButton
       onClick={(event) => {
@@ -78,23 +84,21 @@ export function FeedScrollerButton({
         navigate();
         function navigate(): void {
           if (!viewport) return;
+          const unreadId = liveUnreadId.current;
           // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
           // оказывается у верхней кромки, без рассинхрона с id сообщения.
           const anchor = viewport.querySelector<HTMLElement>('[data-divider-for]');
-          // Беседа: цель — клетка плашки (по построению у верхней кромки).
           // Канал/тред: плашки нет, цель — первый непрочитанный корень.
           const rowOf = (): HTMLElement | null =>
-            firstUnreadId
-              ? viewport.querySelector<HTMLElement>(
-                  `[data-message-id="${CSS.escape(firstUnreadId)}"]`,
-                )
+            unreadId
+              ? viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unreadId)}"]`)
               : null;
           const target = anchor ?? rowOf();
           // Цель вне окна ленты (#1134): перелёт ведёт таблица окна — окно
           // следует за экраном, у цели живая геометрия берёт своё.
           const flight = (): number | null =>
-            firstUnreadId && feedWindow
-              ? feedWindow.scrollTarget(firstUnreadId, { align: 'start', margin: 48 })
+            unreadId && feedWindow
+              ? feedWindow.scrollTarget(unreadId, { align: 'start', margin: 48 })
               : null;
           // Границы нет или она уже видна — «в конец». ВСЕГДА своей плавной
           // анимацией: штатный скролл примитива мгновенный, и повторное
@@ -114,6 +118,7 @@ export function FeedScrollerButton({
               margin: anchor ? 8 : 48,
               behavior: 'smooth',
               flight,
+              mount: unreadId && feedWindow ? () => feedWindow.mountAround(unreadId) : undefined,
               afterScroll: feedWindow?.afterScroll,
             },
           );

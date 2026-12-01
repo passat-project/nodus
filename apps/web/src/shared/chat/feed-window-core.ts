@@ -87,6 +87,15 @@ export function bottomSpacerHeight(offsets: ArrayLike<number>, end: number, gap:
   return end >= n ? 0 : at(offsets, n) - at(offsets, end) - gap;
 }
 
+/** Распорки диапазона по таблице высот: `[верхняя, нижняя]`. */
+export function spacerPair(
+  offsets: ArrayLike<number>,
+  range: FeedWindowRange,
+  gap: number,
+): [number, number] {
+  return [topSpacerHeight(offsets, range.start, gap), bottomSpacerHeight(offsets, range.end, gap)];
+}
+
 /**
  * Блоки, пересекающие экран `[scrollTop, scrollTop + viewportHeight)`: первый,
  * чей низ ниже верхнего края, и все до последнего, чей верх выше нижнего края.
@@ -154,24 +163,43 @@ export function tailRange(count: number, total: number): FeedWindowRange {
   return { start: Math.max(0, n - Math.max(0, count)), end: n };
 }
 
+/** Одно и то же окно. */
+export function sameRange(a: FeedWindowRange, b: FeedWindowRange): boolean {
+  return a.start === b.start && a.end === b.end;
+}
+
+/** Потолок окна в блоках — страховка от вырожденных блоков нулевой высоты. */
+export const MAX_WINDOW_BLOCKS = 400;
+
+/** Окно не длиннее потолка (лишнее отрезается снизу). */
+export function clampWindow(range: FeedWindowRange): FeedWindowRange {
+  return range.end - range.start <= MAX_WINDOW_BLOCKS
+    ? range
+    : { start: range.start, end: range.start + MAX_WINDOW_BLOCKS };
+}
+
 /**
  * Перенести окно на новый список блоков, удерживая ТЕ ЖЕ блоки. Новые блоки
  * СВЕРХУ (догрузка истории) остаются за окном — их добавляет запас на
- * следующем проходе. Окно доходило до КОНЦА списка (читатель у низа) — новые
- * блоки хвоста входят сразу: иначе входящее сообщение кадр живёт в распорке;
- * такое окно только растёт, поэтому подрезается сверху до `tailCount`
- * блоков. Граница пропала в новом списке (серия пересобралась и поглотила
- * соседнюю) — её место подсказывает `blockOfMessage`: блок НОВОГО списка, где
- * теперь лежит сообщение-ключ прежней границы. Пустой прежний список — хвост
- * нового из `tailCount` блоков (лента открывается снизу).
+ * следующем проходе. Читатель у низа (`followTail`) — новые блоки хвоста
+ * входят сразу: иначе входящее сообщение кадр живёт в распорке; такое окно
+ * только растёт, поэтому подрезается сверху до `tailCount` блоков. У низа
+ * решает ЭКРАН, а не граница окна: у короткой ленты окно всегда доходит до
+ * конца списка, даже когда читатель стоит у его начала, — сверка по границе
+ * переставляла окно прочь от читателя на каждой догрузке. Граница пропала в
+ * новом списке (серия пересобралась и поглотила соседнюю) — её место
+ * подсказывает `blockOfMessage`: блок НОВОГО списка, где теперь лежит
+ * сообщение-ключ прежней границы. Пустой прежний список — хвост нового из
+ * `tailCount` блоков (лента открывается снизу).
  */
 export function remapRange(
   previous: FeedWindowRange,
   previousKeys: readonly string[],
   keys: readonly string[],
   blockOfMessage: (messageId: string) => string | undefined,
-  tailCount: number,
+  options: { tailCount: number; followTail: boolean },
 ): FeedWindowRange {
+  const { tailCount } = options;
   if (previousKeys.length === 0 || previous.end <= previous.start) {
     return tailRange(tailCount, keys.length);
   }
@@ -183,7 +211,7 @@ export function remapRange(
   if (start === undefined || last === undefined || last < start) {
     return tailRange(previous.end - previous.start, keys.length);
   }
-  if (previous.end >= previousKeys.length) {
+  if (options.followTail) {
     return { start: Math.max(start, keys.length - tailCount), end: keys.length };
   }
   return { start, end: last + 1 };

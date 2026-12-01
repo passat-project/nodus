@@ -82,6 +82,7 @@ export function useJumpResponder(match: {
             align: 'center',
             behavior: 'smooth',
             flight: () => feedWindow.scrollTarget(messageId, { align: 'center' }),
+            mount: () => feedWindow.mountAround(messageId),
             afterScroll: feedWindow.afterScroll,
             onDone: () => useFlashStore.getState().flash(messageId),
           },

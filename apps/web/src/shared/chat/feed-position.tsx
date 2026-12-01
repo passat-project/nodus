@@ -141,7 +141,14 @@ export function useFeedPositionMemory({
 /**
  * Открыть ленту на запомненном месте: окно монтируется вокруг цели, прокрутка
  * ставится по живой геометрии строки — до отрисовки. `onRestored` зовётся один
- * раз по готовым данным (false — цели в ленте нет, хост открывает как обычно).
+ * раз по готовым данным (false — цели в ленте нет, лента остаётся внизу).
+ *
+ * Восстановление исполняет проход геометрии хозяина окна
+ * (`FeedWindowApi.restore`) — после layout-эффекта провайдера прокрутки,
+ * который при первых данных применяет штатный прыжок «в конец» (у примитива
+ * нет «без дефолта»). В layout-эффекте самого якоря ставить прокрутку нельзя:
+ * дети в дереве раньше провайдера, и прыжок затирал бы восстановление.
+ * Поэтому и ссылка на вьюпорт читается в момент исполнения, а не вызова.
  */
 export function FeedPositionAnchor({
   position,
@@ -162,19 +169,18 @@ export function FeedPositionAnchor({
   useLayoutEffect(() => {
     if (done.current || isLoading || items.length === 0) return;
     done.current = true;
-    const viewport = viewportRef.current;
     const target = items.find((message) => message.id === position.messageId);
     const restored = Boolean(
-      viewport &&
       target &&
-      feedWindow.reveal(target.id, (row) => {
+      feedWindow.restore(target.id, (row) => {
+        const viewport = viewportRef.current;
+        if (!viewport) return;
         viewport.scrollTop +=
           row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - position.offset;
       }),
     );
-    // Цель не встала (сообщение исчезло между решением и монтажом) — открыть
-    // вниз: штатный прыжок примитива выключен, низ ставит сам якорь места.
-    if (!restored && viewport) viewport.scrollTop = viewport.scrollHeight;
+    // Цель не встала (сообщение исчезло между решением и монтажом) — лента
+    // открывается вниз; вниз её уже поставил штатный прыжок примитива.
     onRestored(restored);
   }, [feedWindow, isLoading, items, onRestored, position, viewportRef]);
   return null;
