@@ -1,7 +1,7 @@
 import type { ChatMessage, PollView } from '@nodus/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { predictPollVote } from './poll-mutations.js';
+import { predictPollVote, predictPollWithdraw } from './poll-mutations.js';
 
 const POLL_ID = '11111111-1111-4111-8111-111111111111';
 const OPTION_A = '22222222-2222-4222-8222-222222222222';
@@ -106,5 +106,25 @@ describe('predictPollVote (#1121)', () => {
     const noRevote = poll({ revote: false, myOptionIds: [OPTION_A], totalVoters: 1 });
     const next = predictPollVote(message(noRevote), [OPTION_B]);
     expect(next.poll?.canVote).toBe(false);
+  });
+
+  it('отмена голоса: убирает выбор, счётчики и распределение', () => {
+    const voted = poll({
+      totalVoters: 1,
+      totalVotes: 1,
+      myOptionIds: [OPTION_A],
+      resultsVisible: true,
+      options: [
+        { id: OPTION_A, text: 'Минск', votes: 1, mine: true },
+        { id: OPTION_B, text: 'Гомель', votes: 0, mine: false },
+      ],
+    });
+    const next = predictPollWithdraw(message(voted));
+    expect(next.poll?.myOptionIds).toEqual([]);
+    expect(next.poll?.totalVoters).toBe(0);
+    expect(next.poll?.totalVotes).toBe(0);
+    expect(next.poll?.options.every((option) => option.votes === 0)).toBe(true);
+    expect(next.poll?.resultsVisible).toBe(false);
+    expect(next.poll?.canVote).toBe(true);
   });
 });

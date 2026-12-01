@@ -149,6 +149,44 @@ describe('PollsService.vote (#1121)', () => {
   });
 });
 
+describe('PollsService.withdrawVote (#1121)', () => {
+  it('отмена голоса: удаляет выборы и эмитит событие', async () => {
+    const { instance, polls, eventBus } = setup({ existingVotes: [OPTION_A] });
+    await instance.withdrawVote(VIEWER, CONVERSATION_ID, MESSAGE_ID);
+    expect(polls.replaceVotes).toHaveBeenCalledWith(POLL_ID, VIEWER, [], expect.anything());
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'chat.poll_vote',
+      expect.objectContaining({ pollId: POLL_ID }),
+      expect.anything(),
+    );
+  });
+
+  it('нет голоса: идемпотентный no-op без события', async () => {
+    const { instance, polls, eventBus } = setup();
+    await instance.withdrawVote(VIEWER, CONVERSATION_ID, MESSAGE_ID);
+    expect(polls.replaceVotes).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('переголосование запрещено: CHAT_POLL_REVOTE_DISABLED', async () => {
+    const { instance } = setup({
+      poll: pollRow({ revote: false }),
+      existingVotes: [OPTION_A],
+    });
+    await expect(instance.withdrawVote(VIEWER, CONVERSATION_ID, MESSAGE_ID)).rejects.toMatchObject({
+      code: ErrorCode.CHAT_POLL_REVOTE_DISABLED,
+    });
+  });
+
+  it('закрытый опрос: CHAT_POLL_CLOSED', async () => {
+    const { instance } = setup({ poll: pollRow({ closedAt: new Date() }) });
+    await expect(instance.withdrawVote(VIEWER, CONVERSATION_ID, MESSAGE_ID)).rejects.toMatchObject({
+      code: ErrorCode.CHAT_POLL_CLOSED,
+    });
+  });
+});
+
 describe('PollsService.close (#1121)', () => {
   it('чужой участник закрыть не может', async () => {
     const { instance, polls } = setup({ role: 'member' });

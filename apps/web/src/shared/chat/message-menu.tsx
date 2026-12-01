@@ -267,7 +267,10 @@ export function MessageMenu({
             focusComposerWhenFree(scope);
           },
           select: () => useSelectionStore.getState().enter(scope, message.clientMessageId),
-          delete: () => useDeleteDialog.getState().ask(conversationId, [message.id]),
+          delete: () =>
+            useDeleteDialog
+              .getState()
+              .ask(conversationId, [message.id], message.kind === 'poll' ? 'poll' : 'message'),
         },
       });
 

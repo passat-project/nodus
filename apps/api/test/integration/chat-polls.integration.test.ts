@@ -117,6 +117,16 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: опросы (integration)', (
       where: { type: 'chat.poll_vote', aggregateId: conv },
     });
     expect(event).not.toBeNull();
+
+    const withdrawn = await fx.api(
+      bob,
+      'DELETE',
+      `/chat/conversations/${conv}/messages/${message.id}/poll/vote`,
+    );
+    expect(withdrawn.status).toBe(200);
+    const withdrawnDto = messageSchema.parse(await withdrawn.json());
+    expect(withdrawnDto.poll?.myOptionIds).toEqual([]);
+    expect(withdrawnDto.poll?.totalVoters).toBe(0);
   });
 
   it('переголосование и закрытие: настройки соблюдаются, права проверяются', async () => {

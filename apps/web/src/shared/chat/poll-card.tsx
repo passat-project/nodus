@@ -1,11 +1,11 @@
 import type { ChatMessage, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Check, Download, Lock, Pencil, Users, X } from 'lucide-react';
+import { Check, Download, Lock, Users, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatDateTimeShort } from '../lib/format.js';
-import { usePollDialog } from './dialog-stores.js';
+import { PollCardMenu } from './poll-card-menu.js';
 import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
 import { usePollClose, usePollExport, usePollVote } from './poll-mutations.js';
 
@@ -101,9 +101,17 @@ function PollCardBody({
       role="group"
       aria-label={poll.question}
     >
-      <span className="min-w-0 text-sm leading-snug font-semibold wrap-break-word">
-        {poll.question}
-      </span>
+      <div className="flex items-start justify-between gap-1">
+        <span className="min-w-0 text-sm leading-snug font-semibold wrap-break-word">
+          {poll.question}
+        </span>
+        <PollCardMenu
+          conversationId={message.conversationId}
+          messageId={message.id}
+          poll={poll}
+          closedNow={closedNow}
+        />
+      </div>
 
       <div
         className="flex flex-col gap-1"
@@ -114,7 +122,7 @@ function PollCardBody({
           const percent =
             poll.totalVoters > 0 ? Math.round((option.votes / poll.totalVoters) * 100) : 0;
           const selectedNow = poll.multiple ? selected.includes(option.id) : option.mine;
-          const canPress = !disabled && canVoteNow && !vote.isPending;
+          const canPress = !disabled && canVoteNow && !vote.isPending && !(poll.multiple && voted);
 
           // Результаты — как в Telegram: процент слева, вариант рядом,
           // снизу тонкая полоска; круг выбора остаётся только до голосования.
@@ -198,14 +206,14 @@ function PollCardBody({
         })}
       </div>
 
-      {poll.multiple && canVoteNow ? (
+      {poll.multiple && canVoteNow && !voted ? (
         <button
           type="button"
           onClick={submitMultiple}
           disabled={selected.length === 0 || disabled || vote.isPending}
           className="h-8 self-start rounded-lg bg-current/10 px-3 text-sm font-medium transition-colors hover:bg-current/15 disabled:cursor-default disabled:opacity-50"
         >
-          {voted ? ui.chat.poll.changeVote : ui.chat.poll.vote}
+          {ui.chat.poll.vote}
         </button>
       ) : null}
 
@@ -242,17 +250,6 @@ function PollCardBody({
             disabled={disabled || exportFile.isPending}
           >
             {exportFile.isPending ? ui.chat.poll.exportProgress : ui.chat.poll.export}
-          </CardAction>
-        ) : null}
-        {poll.canEdit && !closedNow ? (
-          <CardAction
-            onClick={() =>
-              usePollDialog.getState().openEdit(message.conversationId, message.id, poll)
-            }
-            icon={Pencil}
-            disabled={disabled}
-          >
-            {ui.chat.menu.edit}
           </CardAction>
         ) : null}
         {poll.canClose && !closedNow ? (

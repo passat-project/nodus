@@ -102,6 +102,41 @@ export class PollsService {
     });
   }
 
+  /** Отмена своего голоса: удалить все выборы зрителя (переголосование
+   *  разрешено настройкой). Повтор без голоса — идемпотентный no-op. */
+  async withdrawVote(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+  ): Promise<PollMutationResult> {
+    return this.txRunner.run(async (tx) => {
+      if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
+        throw DomainException.notFound('Conversation not found');
+      }
+      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
+      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      const poll = await this.polls.lockForMessage(messageId, tx);
+      if (!poll) throw DomainException.notFound('Poll not found');
+      assertOpen(poll);
+      const existing = await this.polls.votesOfUser(poll.id, userId, tx);
+      if (existing.length === 0) return this.fresh(messageId, conversationId, tx);
+      if (!poll.revote) {
+        throw new DomainException(
+          ErrorCode.CHAT_POLL_REVOTE_DISABLED,
+          'Revoting is disabled for this poll',
+        );
+      }
+      await this.polls.replaceVotes(poll.id, userId, [], tx);
+      await this.eventBus.emit(
+        tx,
+        CHAT_EVENTS.POLL_VOTE,
+        { conversationId, messageId, pollId: poll.id },
+        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+      );
+      return this.fresh(messageId, conversationId, tx);
+    });
+  }
+
   /** Досрочное закрытие: автор или админ/владелец беседы (в личной — автор). */
   async close(
     userId: string,

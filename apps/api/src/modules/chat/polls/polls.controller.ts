@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -57,6 +57,22 @@ export class PollsController {
     dto: PollVoteBody,
   ): Promise<ChatMessage> {
     const result = await this.polls.vote(user.id, conversationId, messageId, dto);
+    return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
+  }
+
+  @Delete('messages/:messageId/poll/vote')
+  @HttpCode(200)
+  @Audit({ action: 'chat.poll_vote_withdraw', entity: 'message' })
+  @ApiOperation({ summary: 'Отменить свой голос в опросе' })
+  @ApiOkResponse({ standardSchema: messageSchema })
+  @ApiErrors(401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  async withdrawVote(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+  ): Promise<ChatMessage> {
+    const result = await this.polls.withdrawVote(user.id, conversationId, messageId);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 

@@ -72,17 +72,26 @@ export const useAttachSendDialog = create<AttachSendDialogState>((set) => ({
 export interface DeleteRequest {
   conversationId: string;
   messageIds: string[];
+  /** Опрос (#1121): окно подтверждения говорит «Удалить опрос?». */
+  kind?: 'message' | 'poll';
 }
 
 interface DeleteDialogState {
   request: DeleteRequest | null;
-  ask: (conversationId: string, messageIds: string[]) => void;
+  ask: (conversationId: string, messageIds: string[], kind?: 'message' | 'poll') => void;
   close: () => void;
 }
 
 export const useDeleteDialog = create<DeleteDialogState>((set) => ({
   request: null,
-  ask: (conversationId, messageIds) => set({ request: { conversationId, messageIds } }),
+  ask: (conversationId, messageIds, kind) =>
+    set({
+      request: {
+        conversationId,
+        messageIds,
+        ...(kind === 'poll' ? { kind: 'poll' as const } : {}),
+      },
+    }),
   close: () => set({ request: null }),
 }));
 

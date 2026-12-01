@@ -75,8 +75,65 @@ export function usePollVote(conversationId: string) {
   });
 }
 
-/** Досрочное закрытие: оптимистично «завершён», сервер — истина. */
-export function usePollClose(conversationId: string) {
+/** Прогноз отмены своего голоса (#1121): убрать выборы зрителя из счётчиков,
+ *  распределение снова скрыть (автор/админ/закрытый — оставить). */
+export function predictPollWithdraw(message: ChatMessage): ChatMessage {
+  const poll = message.poll;
+  if (!poll) return message;
+  const mine = new Set(poll.myOptionIds);
+  const options = poll.options.map((option) => ({
+    ...option,
+    votes: mine.has(option.id) ? Math.max(0, option.votes - 1) : option.votes,
+    mine: false,
+  }));
+  const totalVoters = Math.max(0, poll.totalVoters - (mine.size > 0 ? 1 : 0));
+  const totalVotes = options.reduce((sum, option) => sum + option.votes, 0);
+  const resultsVisible = poll.closed || poll.canClose || poll.canExport;
+  return {
+    ...message,
+    poll: {
+      ...poll,
+      options,
+      myOptionIds: [],
+      totalVoters,
+      totalVotes,
+      resultsVisible,
+      canVote: true,
+    },
+  };
+}
+
+/** Отмена своего голоса: оптимистично, откат по ошибке. */
+export function usePollWithdraw(conversationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { messageId: string }) =>
+      api<ChatMessage>(
+        `/chat/conversations/${conversationId}/messages/${vars.messageId}/poll/vote`,
+        { method: 'DELETE' },
+      ),
+    onMutate: async (vars) => {
+      await qc.cancelQueries({ queryKey: chatKeys.messages(conversationId) });
+      const snapshot = snapshotMessages(qc, conversationId);
+      mapMessage(qc, conversationId, vars.messageId, (message) => predictPollWithdraw(message));
+      return { snapshot };
+    },
+    onError: (_error, _vars, context) => {
+      if (context) restoreSnapshot(qc, context.snapshot);
+      toast.error(ui.chat.poll.withdrawError);
+    },
+    onSuccess: (server, vars) => {
+      mapMessage(qc, conversationId, vars.messageId, () => server);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+    },
+  });
+}
+
+/** Досрочное закрытие: оптимистично «завершён», сервер — истина. */ export function usePollClose(
+  conversationId: string,
+) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (vars: { messageId: string }) =>
