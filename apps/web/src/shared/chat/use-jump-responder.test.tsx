@@ -128,7 +128,7 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
       reveal: vi.fn(() => false),
       restore: vi.fn(() => false),
       mountAround: vi.fn(() => false),
-      scrollTarget: vi.fn(() => 5200),
+      scrollTarget: vi.fn(() => 1000),
       afterScroll: vi.fn(),
     };
     mount(client, viewport, 2, feedWindow);
@@ -144,11 +144,45 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     expect(container).toBe(viewport);
     expect(resolver()).toBeNull(); // живой строки нет — ведёт flight
     expect(options).toMatchObject({ align: 'center', behavior: 'smooth' });
-    expect(options.flight?.()).toBe(5200);
+    expect(options.flight?.()).toBe(1000);
     expect(options.afterScroll).toBe(feedWindow.afterScroll);
     expect(useFlashStore.getState().messageId).toBeNull(); // вспышка — у цели
     options.onDone?.();
     expect(useFlashStore.getState().messageId).toBe('far-target');
+  });
+
+  it('дальняя цель вне окна: сначала монтируется, затем точная мгновенная посадка без лага перелёта', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
+      items: [m('far-target', 40), m('new', 100)],
+      nextCursor: 'cur-39',
+    });
+    const viewport = document.createElement('div');
+    document.body.append(viewport);
+    const row = document.createElement('div');
+    const feedWindow: FeedWindowApi = {
+      reveal: vi.fn((_id, onReady) => {
+        onReady(row);
+        return true;
+      }),
+      restore: vi.fn(() => false),
+      mountAround: vi.fn(() => false),
+      scrollTarget: vi.fn(() => 5200),
+      afterScroll: vi.fn(),
+    };
+    mount(client, viewport, 2, feedWindow);
+    act(() => {
+      useJumpStore.getState().request(CONV, 'far-target', null);
+    });
+
+    await vi.waitFor(() => expect(scrollMessageIntoView).toHaveBeenCalledTimes(1));
+    expect(feedWindow.reveal).toHaveBeenCalledWith('far-target', expect.any(Function));
+    const [, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
+    expect(container).toBe(viewport);
+    expect(options).toMatchObject({ align: 'center', behavior: 'auto' });
+    expect(options.flight).toBeUndefined(); // нет длинной анимации через окно
+    expect(options.afterScroll).toBe(feedWindow.afterScroll);
+    expect(vi.mocked(api)).not.toHaveBeenCalled();
   });
 
   it('цели нет в ленте (окно молчит) — её ищет бэкфилл истории', async () => {

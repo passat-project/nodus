@@ -72,8 +72,30 @@ export function useJumpResponder(match: {
     // нет — полёт не стартует, её ищет бэкфилл ниже.
     if (container && feedWindow) {
       const messageId = target.messageId;
-      if (feedWindow.scrollTarget(messageId, { align: 'center' }) !== null) {
+      const targetTop = feedWindow.scrollTarget(messageId, { align: 'center' });
+      if (targetTop !== null) {
         consume();
+        const longDistance =
+          Math.abs(targetTop - container.scrollTop) > Math.max(1200, container.clientHeight * 1.5);
+        if (longDistance) {
+          // Дальний прыжок по виртуальной ленте не анимируем через тысячи
+          // пикселей: перестановка окна и захват якоря на каждом кадре давали
+          // layout thrash и ощущение лага (вердикт владельца 01.12). Сначала
+          // монтируем цель, затем садимся мгновенно и точно; короткие прыжки
+          // остаются плавными.
+          if (
+            feedWindow.reveal(messageId, (row) => {
+              scrollMessageIntoView(row, container, {
+                align: 'center',
+                behavior: 'auto',
+                afterScroll: feedWindow.afterScroll,
+                onDone: () => useFlashStore.getState().flash(messageId),
+              });
+            })
+          ) {
+            return;
+          }
+        }
         scrollMessageIntoView(
           () =>
             container.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`),

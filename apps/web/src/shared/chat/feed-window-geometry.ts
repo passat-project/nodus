@@ -96,7 +96,12 @@ export function measureBlocks(
     const key = keys[i] ?? '';
     const el = blockEls.get(key);
     if (!el) continue;
-    const height = el.getBoundingClientRect().height;
+    // Высота блока в таблице окна — его ВНЕШНЯЯ высота в потоке. У части
+    // разрезанной серии отрицательный margin-top сжимает межблочный зазор до
+    // ритма строк; если считать только border-box, таблица завысит блок на
+    // величину компенсации, и лента «поплывёт» при входе части в окно.
+    const marginTop = Number.parseFloat(getComputedStyle(el).marginTop) || 0;
+    const height = el.getBoundingClientRect().height + marginTop;
     memory.measured.set(key, height);
     memory.estimated.delete(key);
     measured += 1;

@@ -46,6 +46,7 @@ import {
 } from './feed-window-heights.js';
 import { createFeedNavigation, type PendingReveal } from './feed-window-navigation.js';
 import { useFeedResizeObserver } from './use-feed-window-observer.js';
+import { useRunAvatarConductor } from './use-run-avatar-conductor.js';
 import type { FeedBlock, FeedList, FeedWindowApi } from './feed-window-types.js';
 
 export type { FeedBlock, FeedWindowApi } from './feed-window-types.js';
@@ -374,6 +375,7 @@ export function useFeedWindow({
     moveWindow();
   }, [moveWindow, sync]);
   useFeedResizeObserver({ keys, range, blockEls, onResize });
+  useRunAvatarConductor(viewportRef, `${range.start}:${range.end}:${keys.length}`);
 
   // Прокрутка: якорь — под живым краем экрана (первый видимый ряд мог
   // смениться); экран подошёл к краю окна — окно переставляется СИНХРОННО в

@@ -225,6 +225,9 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
           key: part.first.id,
           day: formatDayLabel(run.first.createdAt),
           messageIds: part.items.map((message) => message.id),
+          seriesKey: run.first.id,
+          seriesPart: partIndex,
+          spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
           node: (
             <>
               {partIndex === 0 && newDay ? (

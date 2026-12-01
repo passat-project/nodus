@@ -65,6 +65,9 @@ export function useChannelBlocks({
           key: part.first.id,
           day: formatDayLabel(run.first.createdAt),
           messageIds: part.items.map((message) => message.id),
+          seriesKey: run.first.id,
+          seriesPart: partIndex,
+          spacingBefore: partIndex === 0 ? 'series' : 'feed-run',
           node: (
             <>
               {/* дата-чип при смене дня — сепаратор разрыва серии (в первой её части). */}
