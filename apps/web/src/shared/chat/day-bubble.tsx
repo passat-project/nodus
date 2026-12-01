@@ -184,16 +184,21 @@ function useDayBubbleController(
   const bubbleElRef = useRef<HTMLDivElement | null>(null);
   const hiddenChipRef = useRef<HTMLElement | null>(null);
   const pushOffsetRef = useRef(0);
+  /** Ширина правой полосы прокрутки вьюпорта (`scrollbar-gutter: stable`):
+   *  без вычета `DayBubble` центрировался по полной ширине контейнера, а
+   *  инлайн `DayChip` — по `clientWidth`, из-за чего чип смещался на `S/2`. */
+  const gutterRightRef = useRef(0);
   const alwaysShowTopRef = useRef(alwaysShowTop);
   alwaysShowTopRef.current = alwaysShowTop;
   const measureRef = useRef<() => void>(() => undefined);
 
-  /** Привязать DOM-узел плашки и сразу применить актуальный сдвиг выталкивания. */
+  /** Привязать DOM-узел плашки и сразу применить актуальный сдвиг и правый вычет скроллбара. */
   const bubbleRef = useCallback((el: HTMLDivElement | null) => {
     bubbleElRef.current = el;
     if (el) {
       el.style.transform =
         pushOffsetRef.current < 0 ? `translateY(${pushOffsetRef.current}px)` : '';
+      el.style.right = gutterRightRef.current > 0 ? `${gutterRightRef.current}px` : '';
     }
   }, []);
 
@@ -233,9 +238,12 @@ function useDayBubbleController(
 
       setHiddenChip(state.hiddenChipIndex !== -1 ? (nodes[state.hiddenChipIndex] ?? null) : null);
       pushOffsetRef.current = state.pushOffsetY;
+      const gutterRight = Math.max(0, viewport.offsetWidth - viewport.clientWidth);
+      gutterRightRef.current = gutterRight;
       if (bubbleElRef.current) {
         bubbleElRef.current.style.transform =
           state.pushOffsetY < 0 ? `translateY(${state.pushOffsetY}px)` : '';
+        bubbleElRef.current.style.right = gutterRight > 0 ? `${gutterRight}px` : '';
       }
       setLabel(state.label);
     };

@@ -256,6 +256,21 @@ describe('DayBubble', () => {
     expect(bubble?.style.transform).toBe('');
   });
 
+  it('учитывает ширину скроллбара вьюпорта — центр плашки совпадает с инлайн-чипом', async () => {
+    const { container } = render(
+      <Harness chips={[{ label: '5 сентября', top: -320, bottom: -296 }]} />,
+    );
+    const viewport = screen.getByTestId('viewport');
+    Object.defineProperty(viewport, 'offsetWidth', { configurable: true, value: 608 });
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 600 });
+    fireEvent.scroll(viewport);
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 10));
+    });
+    const bubble = container.querySelector<HTMLElement>('[data-slot="day-bubble"]');
+    expect(bubble?.style.right).toBe('8px');
+  });
+
   it('loading: сразу показывает спиннер слева от даты и держит минимум 300 мс после конца', async () => {
     vi.useFakeTimers();
     const { container, rerender } = render(
