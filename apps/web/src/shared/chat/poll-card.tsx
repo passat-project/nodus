@@ -139,7 +139,7 @@ function PollCardBody({
                 disabled={!canPress}
                 onClick={() => toggleOption(option.id)}
                 className={cn(
-                  'flex w-full flex-col gap-1 rounded-lg px-2.5 py-2 text-left text-sm transition-colors',
+                  'flex w-full flex-col gap-1 rounded-lg py-2 pr-2.5 text-left text-sm transition-colors',
                   canPress ? 'cursor-pointer hover:bg-current/5' : 'cursor-default',
                   selectedNow && 'bg-current/5',
                 )}
@@ -187,7 +187,7 @@ function PollCardBody({
               disabled={!canPress}
               onClick={() => toggleOption(option.id)}
               className={cn(
-                'flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors',
+                'flex min-h-9 w-full items-center gap-2 rounded-lg py-1.5 pr-2.5 text-left text-sm transition-colors',
                 canPress ? 'cursor-pointer hover:bg-current/10' : 'cursor-default',
                 selectedNow && 'bg-current/10 ring-1 ring-current/30',
                 !selectedNow && 'bg-current/5',
