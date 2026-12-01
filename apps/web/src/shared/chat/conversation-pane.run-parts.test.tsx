@@ -164,10 +164,10 @@ describe('ConversationPane — монолог одного автора на ч�
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(blocks().map(keyOf)).toEqual(PART_HEADS);
+      expect(blocks().map(keyOf)).toEqual(['day:m1', ...PART_HEADS]);
     });
 
-    const [head, tail] = blocks();
+    const [, head, tail] = blocks();
     expect(rowsOf(head!)).toEqual(range(1, 32));
     expect(rowsOf(tail!)).toEqual(range(33, 60));
 
@@ -177,13 +177,13 @@ describe('ConversationPane — монолог одного автора на ч�
     );
     expect(names).toHaveLength(1);
     expect(names[0]!.closest('[data-message-id]')?.getAttribute('data-message-id')).toBe('m1');
-    // Дата-чип — один, в первой части.
+    // Дата-чип — один, отдельным блоком над серией.
     const chips = document.querySelectorAll('[data-feed-block] [data-day-chip]');
     expect(chips).toHaveLength(1);
-    expect(chips[0]!.closest('[data-feed-block]')?.getAttribute('data-feed-block')).toBe('m1');
-    // Липкий аватар — у каждой части.
-    for (const block of blocks()) {
-      expect(block.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
-    }
+    expect(chips[0]!.closest('[data-feed-block]')?.getAttribute('data-feed-block')).toBe('day:m1');
+    // Липкий аватар — ОДИН на всю объединённую группу частей серии.
+    const group = document.querySelector('[data-feed-series="m1"]');
+    expect(group).not.toBeNull();
+    expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
   });
 });

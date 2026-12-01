@@ -90,7 +90,7 @@ const blocks = (): HTMLElement[] => [
 const keyOf = (block: HTMLElement): string => block.getAttribute('data-feed-block') ?? '';
 
 describe('NotesPane — свои записи одной серией на частях окна (#1134)', () => {
-  it('100 своих записей — блоки 32 + 32 + 36, у каждого свой аватар; не один блок на все записи', async () => {
+  it('100 своих записей — блоки 32 + 32 + 36 с одним общим аватаром на серию', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { container } = render(
       <QueryClientProvider client={client}>
@@ -98,20 +98,23 @@ describe('NotesPane — свои записи одной серией на ча�
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(blocks().length).toBeGreaterThan(1);
+      expect(blocks().length).toBeGreaterThan(2);
     });
 
     const mounted = blocks();
-    expect(mounted.map(keyOf)).toEqual(['m1', 'm33', 'm65']);
-    mounted.forEach((block, index) => {
+    expect(mounted.map(keyOf)).toEqual(['day:m1', 'm1', 'm33', 'm65']);
+    const parts = mounted.slice(1);
+    parts.forEach((block, index) => {
       const from = [1, 33, 65][index]!;
       const to = [32, 64, 100][index]!;
       const rows = [
         ...block.querySelectorAll('[data-slot="message-scroller-item"][data-message-id]'),
       ].map((row) => Number(row.getAttribute('data-message-id')!.slice(1)));
       expect(rows).toEqual(Array.from({ length: to - from + 1 }, (_, i) => from + i));
-      expect(block.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
     });
+    const group = container.querySelector('[data-feed-series="m1"]');
+    expect(group).not.toBeNull();
+    expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
     expect(container.querySelector('[data-slot="message-scroller"]')).not.toBeNull();
   });
 });

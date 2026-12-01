@@ -18,21 +18,37 @@
 /** Клавиши, которыми браузер прокручивает ленту с клавиатуры. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
-/** Идущая анимация контейнера (нет записи — прокрутку никто не ведёт). */
+/** Идущая анимация/доводка контейнера (нет записи — прокрутку никто не ведёт). */
 const owners = new WeakMap<HTMLElement, () => void>();
+/** Активный 60-fps перелёт (без пассивной доводки `settleByGeometry`). */
+const animating = new WeakSet<HTMLElement>();
+
+/** Программный 60-fps перелёт сейчас активно движет `scrollTop` контейнера:
+ *  окно ленты и память места не дёргают перестановку DOM и запись места на
+ *  каждом кадре перелёта (после посадки на фазе доводки окно уже свободно). */
+export function isScrollAnimating(container: HTMLElement): boolean {
+  return animating.has(container);
+}
 
 /** Остановить идущий перелёт/доводку контейнера — зовёт новый прыжок. */
 export function releaseScrollOwner(container: HTMLElement): void {
   const stop = owners.get(container);
   owners.delete(container);
+  animating.delete(container);
   stop?.();
 }
 
 /**
  * Объявить `stop` (идемпотентный) хозяином прокрутки контейнера и подписаться
- * на знаки читателя; возвращает снятие подписок.
+ * на знаки читателя; возвращает снятие подписок. Флаг `isAnimating` отмечает
+ * фазу активного перелёта (`smoothScrollTop`), на время которой окно ленты не
+ * переставляет блоки DOM.
  */
-export function bindScrollOwner(container: HTMLElement, stop: () => void): () => void {
+export function bindScrollOwner(
+  container: HTMLElement,
+  stop: () => void,
+  isAnimating = false,
+): () => void {
   const onKey = (event: KeyboardEvent): void => {
     if (SCROLL_KEYS.has(event.key)) stop();
   };
@@ -41,8 +57,13 @@ export function bindScrollOwner(container: HTMLElement, stop: () => void): () =>
   container.addEventListener('pointerdown', stop, { passive: true });
   container.addEventListener('keydown', onKey);
   owners.set(container, stop);
+  if (isAnimating) animating.add(container);
+  else animating.delete(container);
   return () => {
-    if (owners.get(container) === stop) owners.delete(container);
+    if (owners.get(container) === stop) {
+      owners.delete(container);
+      animating.delete(container);
+    }
     container.removeEventListener('wheel', stop);
     container.removeEventListener('touchstart', stop);
     container.removeEventListener('pointerdown', stop);

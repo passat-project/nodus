@@ -1,12 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { MessageGroup } from '@nodus/ui/components/message';
 import { cn } from '@nodus/ui/lib/utils';
 import {
   MessageScroller,
-  MessageScrollerButton,
   MessageScrollerContent,
-  MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
@@ -17,17 +15,13 @@ import { focusComposerWhenFree } from './composer-focus.js';
 import { useThreadTyping } from './use-thread-typing.js';
 import { useWatchThread } from './conversation-actions.js';
 import { ChatComposer } from './chat-composer.js';
-import { ChatMessageItem } from './chat-message.js';
+import { useChatPrefs } from './chat-prefs.js';
 import { addFiles } from './composer-files.js';
 import { DayBubble } from './day-bubble.js';
-import { DayChip } from './day-chip.js';
 import { FeedDropzone } from './feed-dropzone.js';
-import { MessageMenu } from './message-menu.js';
-import { MessageRow } from './message-row.js';
+import { FeedScrollerButton } from './feed-scroller-button.js';
 import { ThreadHeader } from './thread-header.js';
-import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
-import { splitRun } from './message-run-parts.js';
-import { MessageRunView } from './message-run.js';
+import { buildMessageRuns } from './message-groups.js';
 import { selectionComposerProps, useFeedSelection } from './use-feed-selection.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
@@ -40,8 +34,8 @@ import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
 import { useThreadHost } from './use-thread-host.js';
 import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { buildThreadBlocks } from './thread-blocks.js';
 import { useFeedWindow } from './use-feed-window.js';
-import type { FeedBlock } from './use-feed-window.js';
 /**
  * Тред канала (вердикт владельца): «провалиться внутрь — обычный чат».
  * Шапка — моно-метка «Обсуждение»; корневой пост отделён штриховой линией и
@@ -95,6 +89,7 @@ export const ThreadPane = memo(function ThreadPane({
   const { data, isLoading } = useThreadMessages(conversationId, threadRootId);
   // Guardrail молнии (#177): размер беседы треда = размеру беседы.
   const me = useAuthStore((s) => s.user);
+  const align = useChatPrefs((s) => s.align);
   // Наблюдение и точка «есть новые» (раунд 3): состояния трэдов текущего
   // пользователя — кнопка «Следить» и индикатор чужой печати в шапке окна.
   const { data: threadStates } = useThreadStates(conversationId);
@@ -130,6 +125,7 @@ export const ThreadPane = memo(function ThreadPane({
     meId: me?.id,
     viewportRef,
     enabled: true,
+    compensateGrowth: false,
   });
   // Догрузка истории ответов при прокрутке вверх (#307): тот же sentinel,
   // кэш треда — тот же плоский (chatKeys.thread); место читателя при
@@ -161,132 +157,22 @@ export const ThreadPane = memo(function ThreadPane({
   const selectionActive = selection.selectionActive;
   const selectedSet = selection.selectedSet;
 
-  /** Корень треда — ВНЕ серий: полный набор (имя чужое, аватар и хвостик —
-   *  свой слот, avatarSlot="avatar"); серия канона здесь не работает. */
-  const renderRoot = useCallback(
-    (message: (typeof items)[number]) => (
-      <MessageRow
-        messageId={message.id}
-        selectionKey={message.clientMessageId}
-        selectable={selectionActive && !message.deletedAt}
-        selected={selectedSet.has(message.clientMessageId)}
-        onToggle={(shift) => live.current.toggle(message.clientMessageId, shift)}
-      >
-        {message.deletedAt ? (
-          <ChatMessageItem message={message} mine={rootMine} showName={!rootMine} />
-        ) : (
-          <MessageMenu
-            message={message}
-            mine={rootMine}
-            conversationId={conversationId}
-            scope={scope}
-            messagesOfSelection={() => live.current.getSelectedMessages()}
-            /* #968: окно обсуждения — язычок «Ответить» нужен и у корня
-               треда: цитата поста в ответе — ответ конкретному человеку,
-               а не второй вход в обсуждение (тот — в ленте канала). */
-            inThread
-          >
-            <ChatMessageItem
-              message={message}
-              mine={rootMine}
-              showName={!rootMine}
-              reactionsHidden={selectionActive}
-            />
-          </MessageMenu>
-        )}
-      </MessageRow>
-    ),
-    [conversationId, rootMine, scope, selectedSet, selectionActive],
+  const blocks = useMemo(
+    () =>
+      buildThreadBlocks({
+        root,
+        rootMine,
+        runs,
+        align,
+        conversationId,
+        scope,
+        selectionActive,
+        selectedSet,
+        live,
+      }),
+    [align, conversationId, root, rootMine, runs, scope, selectedSet, selectionActive],
   );
-
-  const blocks = useMemo<FeedBlock[]>(() => {
-    const list: FeedBlock[] = [];
-    if (root) {
-      list.push({
-        key: `root:${root.id}`,
-        day: formatDayLabel(root.createdAt),
-        messageIds: [root.id],
-        node: (
-          <MessageScrollerItem messageId={root.id}>
-            {renderRoot(root)}
-            <span aria-hidden className="mt-3 block border-b border-dashed border-border" />
-          </MessageScrollerItem>
-        ),
-      });
-    }
-    runs.forEach((run, runIndex) => {
-      const prevLast = runIndex === 0 ? root : runs[runIndex - 1]?.last;
-      const { first } = run;
-      const newDay = startsNewDay(prevLast, first);
-      splitRun(run).forEach((part, partIndex) =>
-        list.push({
-          key: part.first.id,
-          day: formatDayLabel(first.createdAt),
-          messageIds: part.items.map((message) => message.id),
-          seriesKey: run.first.id,
-          seriesPart: partIndex,
-          spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
-          node: (
-            <>
-              {partIndex === 0 && newDay ? (
-                <MessageScrollerItem>
-                  <DayChip label={formatDayLabel(first.createdAt)} />
-                </MessageScrollerItem>
-              ) : null}
-              <MessageRunView
-                run={part}
-                part={part}
-                showName={!run.mine}
-                renderItem={(message, attrs) => (
-                  <MessageScrollerItem messageId={message.id} style={attrs.style}>
-                    <MessageRow
-                      messageId={message.id}
-                      selectionKey={message.clientMessageId}
-                      selectable={selectionActive && !message.deletedAt}
-                      selected={selectedSet.has(message.clientMessageId)}
-                      onToggle={(shift) => live.current.toggle(message.clientMessageId, shift)}
-                    >
-                      {message.deletedAt ? (
-                        <ChatMessageItem
-                          message={message}
-                          mine={run.mine}
-                          showName={attrs.showName}
-                          avatarSlot="none"
-                          tail={attrs.tail}
-                        />
-                      ) : (
-                        <MessageMenu
-                          message={message}
-                          mine={run.mine}
-                          conversationId={conversationId}
-                          scope={scope}
-                          messagesOfSelection={live.current.getSelectedMessages}
-                          /* #968: ответы треда — цитата соседнего
-                             сообщения тем же композером треда. */
-                          inThread
-                        >
-                          <ChatMessageItem
-                            message={message}
-                            mine={run.mine}
-                            showName={attrs.showName}
-                            avatarSlot="none"
-                            tail={attrs.tail}
-                            reactionsHidden={selectionActive}
-                          />
-                        </MessageMenu>
-                      )}
-                    </MessageRow>
-                  </MessageScrollerItem>
-                )}
-              />
-            </>
-          ),
-        }),
-      );
-    });
-    return list;
-  }, [conversationId, renderRoot, root, runs, scope, selectedSet, selectionActive]);
-  const feedWindow = useFeedWindow({ scope, blocks, viewportRef });
+  const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
   // Квитанции просмотров (#102 р.2): watermark беседы («увидел где угодно»)
   // И трэда (threadRootId — гасит точку «есть новые», раунд 3); окно
@@ -317,7 +203,7 @@ export const ThreadPane = memo(function ThreadPane({
           onFiles={(files) => addFiles(scope, files)}
         >
           <MessageScrollerProvider autoScroll>
-            <ScrollEndResponder scope={scope} />
+            <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
             <JumpResponder
               conversationId={conversationId}
               threadRootId={threadRootId}
@@ -336,7 +222,7 @@ export const ThreadPane = memo(function ThreadPane({
                   {/* Р.12: скелетоны-полоски убраны (артефакт первого
                       открытия, см. conversation-pane); пусто → feed-reveal. */}
                   {isLoading ? null : (
-                    <MessageGroup className="gap-3">
+                    <MessageGroup className="gap-0">
                       {/* Sentinel истории — первый элемент окна трэда (#307). */}
                       {topSentinel}
                       {/* Окно ленты (#1134): корень и серии ответов у экрана;
@@ -345,14 +231,14 @@ export const ThreadPane = memo(function ThreadPane({
                       <ConversationViewsLine
                         conversationId={conversationId}
                         messages={items}
-                        className="-mt-[3px]"
+                        className="mt-[calc(0.75rem-3px)]"
                       />
                     </MessageGroup>
                   )}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
               <DayBubble viewportRef={viewportRef} />
-              <MessageScrollerButton />
+              <FeedScrollerButton viewportRef={viewportRef} feedWindow={windowApi} />
             </MessageScroller>
           </MessageScrollerProvider>
         </FeedDropzone>

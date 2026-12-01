@@ -1,4 +1,12 @@
-import { buildOffsets, visibleRange, type FeedWindowRange } from './feed-window-core.js';
+import {
+  buildOffsets,
+  clampWindow,
+  sameRange,
+  visibleRange,
+  windowAround,
+  windowSlack,
+  type FeedWindowRange,
+} from './feed-window-core.js';
 import {
   heightMemory,
   MIN_ESTIMATE_PX,
@@ -62,24 +70,27 @@ export function rowIn(root: ParentNode, messageId: string): HTMLElement | null {
   return root.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
 }
 
-/** Зазор колонки — из живой раскладки родителя первого отрисованного блока
- *  (масштаб интерфейса меняет rem: число из пропов промахивалось на 3 px с
- *  блока). Нет раскладки (стенд) — прежний замер либо проп. */
-export function columnGapOf(blockEls: BlockEls, fallback: number): number {
-  for (const el of blockEls.values()) {
-    const parent = el.parentElement;
-    const css = parent ? getComputedStyle(parent).rowGap : '';
-    const value = css === 'normal' ? 0 : Number.parseFloat(css);
-    if (Number.isFinite(value)) return value;
-    break;
-  }
-  return fallback;
+/** Зазор колонки — из живой раскладки родителя верхней распорки (хосты на
+ *  `gap-0` отдают 0; для лент с `gap > 0` масштаб интерфейса меняет rem, и
+ *  таблица меряет живой `rowGap`). Нет раскладки (стенд) — прежний замер либо проп. */
+export function columnGapOf(
+  topSpacer: HTMLElement | null,
+  blockEls: BlockEls,
+  fallback: number,
+): number {
+  const parent = topSpacer?.parentElement ?? blockEls.values().next().value?.parentElement ?? null;
+  if (!parent) return fallback;
+  const css = getComputedStyle(parent).rowGap;
+  const value = css === 'normal' ? 0 : Number.parseFloat(css);
+  return Number.isFinite(value) ? value : fallback;
 }
 
 /**
  * 1. Таблица высот: измерить отрисованные блоки → память измерений; остальное —
  * память либо оценка, назначенная один раз и живущая до измерения. Средняя
- * оценка — по тому, что мерилось в этом проходе.
+ * оценка — по тому, что мерилось в этом проходе. Отступы живут ВНУТРИ блока
+ * (`padding-top`), отрицательных margin нет — `getBoundingClientRect().height`
+ * всегда равен точной высоте блока в потоке.
  */
 export function measureBlocks(
   scope: string,
@@ -96,12 +107,7 @@ export function measureBlocks(
     const key = keys[i] ?? '';
     const el = blockEls.get(key);
     if (!el) continue;
-    // Высота блока в таблице окна — его ВНЕШНЯЯ высота в потоке. У части
-    // разрезанной серии отрицательный margin-top сжимает межблочный зазор до
-    // ритма строк; если считать только border-box, таблица завысит блок на
-    // величину компенсации, и лента «поплывёт» при входе части в окно.
-    const marginTop = Number.parseFloat(getComputedStyle(el).marginTop) || 0;
-    const height = el.getBoundingClientRect().height + marginTop;
+    const height = el.getBoundingClientRect().height;
     memory.measured.set(key, height);
     memory.estimated.delete(key);
     measured += 1;
@@ -116,20 +122,28 @@ export function measureBlocks(
 }
 
 /**
- * Шапка колонки над первым блоком — по живой геометрии (распорки на месте):
- * верх списка блоков в координатах прокрутки. Rect — в координатах СТРАНИЦЫ:
- * вычитаем верх самого вьюпорта (в приложении над лентой шапка; без вычета
- * шапка колонки вырастала на неё, и окно с целями перелётов уезжали вверх на
- * эту высоту). Отрисованных блоков нет — прежнее значение.
+ * Шапка колонки над первым блоком в координатах прокрутки: измеряется по
+ * верхней распорке ДО записи новых высот распорок (исключает второй forced
+ * layout в проходе геометрии). Верх распорки не двигается от изменения её
+ * собственной высоты: при `gap = 0` или ненулевой распорке он равен шапке,
+ * при нулевой распорке и `gap > 0` сдвинут вверх ровно на `gap`.
  */
 export function measureHeader(
   { keys, range }: Pick<WindowBlocks, 'keys' | 'range'>,
   blockEls: BlockEls,
+  topSpacer: HTMLElement | null,
   viewport: HTMLElement,
   offsets: ArrayLike<number>,
+  gap: number,
   previous: number,
 ): number {
   const edge = viewport.getBoundingClientRect().top;
+  if (topSpacer) {
+    const spacerTop = topSpacer.getBoundingClientRect().top;
+    const spacerHeight = Number.parseFloat(topSpacer.style.height) || 0;
+    const offsetForZeroGap = spacerHeight > 0 ? 0 : gap;
+    return spacerTop - edge + viewport.scrollTop + offsetForZeroGap;
+  }
   for (let i = range.start; i < range.end; i++) {
     const el = blockEls.get(keys[i] ?? '');
     if (!el) continue;
@@ -180,10 +194,17 @@ export function captureAnchor(
       }
     }
   }
-  // Строк окна на экране нет: якорь — блок у края экрана по таблице. Первый
-  // ряд этого блока отрисован (шапка колонки над ним) — якорь-ряд.
+  // Строк окна на экране нет: якорь — блок у края экрана по таблице.
+  // Декоративные блоки без сообщений (например, отдельный блок `DayChip`)
+  // пропускаем к ближайшему блоку с `messageIds`: ключ `DayChip` исчезает при
+  // догрузке старых сообщений того же дня, а id первого сообщения стабилен.
   const top = viewport.scrollTop - header;
-  const start = visibleRange(offsets, gap, top, 1).start;
+  const rawStart = visibleRange(offsets, gap, top, 1).start;
+  let start = rawStart;
+  while (start < blocks.length && !blocks[start]?.messageIds?.length) {
+    start += 1;
+  }
+  if (start >= blocks.length) start = rawStart;
   const key = keys[start];
   if (key === undefined) return null;
   const messageId = blocks[start]?.messageIds?.[0] ?? null;
@@ -230,4 +251,42 @@ export function anchorShift(
     el && anchor.messageId && (anchor.byRow || !sameBlock) ? rowIn(el, anchor.messageId) : null;
   if (el && row) inner = row.getBoundingClientRect().top - el.getBoundingClientRect().top;
   return (offsets[index] ?? 0) + inner - anchor.blockOffset - anchor.inner;
+}
+
+/**
+ * Проверить, подошёл ли экран к краю текущего окна ближе половины `overscan`:
+ * если да — вернуть новый диапазон окна вокруг экрана, иначе `null`.
+ */
+export function nextWindowRange(
+  viewport: HTMLElement | null,
+  blockCount: number,
+  range: FeedWindowRange,
+  snapshot: FeedSnapshot | null,
+  gap: number,
+  overscanPx: number,
+): FeedWindowRange | null {
+  if (!viewport || blockCount === 0) return null;
+  if (!snapshot || snapshot.offsets.length !== blockCount + 1) return null;
+  const { offsets, header } = snapshot;
+  const top = viewport.scrollTop - header;
+  const slack = windowSlack(offsets, range, visibleRange(offsets, gap, top, viewport.clientHeight));
+  const reserve = overscanPx / 2;
+  if (slack.top >= reserve && slack.bottom >= reserve) return null;
+  const next = clampWindow(windowAround(offsets, gap, top, viewport.clientHeight, overscanPx));
+  return sameRange(next, range) ? null : next;
+}
+
+/**
+ * Применить сдвиг прокрутки в write-батче геометрии: при смещении якоря
+ * (`|shift| > SHIFT_EPSILON_PX`) сдвигает `scrollTop` на `shift`; иначе при
+ * активном `pinBottom` держит дно ленты при росте последнего пузыря (реакции,
+ * правка). Преппенд сверху в ветку `pinBottom` не попадает — там `shift > 0`.
+ */
+export function applyScrollShift(viewport: HTMLElement, shift: number, pinBottom: boolean): void {
+  if (Math.abs(shift) > SHIFT_EPSILON_PX) {
+    viewport.scrollTop += shift;
+  } else if (pinBottom) {
+    const max = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+    if (max - viewport.scrollTop > 0.5) viewport.scrollTop = max;
+  }
 }

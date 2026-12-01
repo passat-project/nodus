@@ -179,12 +179,14 @@ describe('ThreadFeed — канал-монолог: длинная серия о
 
     const mounted = blocks();
     const heads = HEADS;
-    // Ключ блока — первое сообщение части; смонтированы первые части серии по порядку.
-    expect(mounted.map(keyOf)).toEqual(heads.slice(0, mounted.length));
-    expect(mounted.length).toBeGreaterThan(1);
+    // Первый блок — дата-чип дня, далее части серии по порядку.
+    expect(keyOf(mounted[0]!)).toBe('day:m1');
+    const parts = mounted.slice(1);
+    expect(parts.map(keyOf)).toEqual(heads.slice(0, parts.length));
+    expect(parts.length).toBeGreaterThan(1);
 
-    // Каждый блок — своя часть: сообщения подряд, от своего ключа до следующей части.
-    mounted.forEach((block, index) => {
+    // Каждый блок-часть: сообщения подряд, от своего ключа до следующей части.
+    parts.forEach((block, index) => {
       const from = Number(keyOf(block).slice(1));
       const to = index + 1 < heads.length ? Number(heads[index + 1]!.slice(1)) - 1 : TOTAL;
       expect(rowsOf(block)).toEqual(range(from, to));
@@ -193,7 +195,7 @@ describe('ThreadFeed — канал-монолог: длинная серия о
     });
   });
 
-  it('канон серии цел: имя и дата-чип — один раз у начала серии, липкий аватар — у каждой части', async () => {
+  it('канон серии цел: имя и дата-чип — один раз у начала, липкий аватар — ОДИН на всю группу частей', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(chatKeys.messages(CONV), page);
     render(
@@ -209,7 +211,7 @@ describe('ThreadFeed — канал-монолог: длинная серия о
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(blocks().length).toBeGreaterThan(1);
+      expect(blocks().length).toBeGreaterThan(2);
     });
 
     // Имя автора — только у первого поста серии, не у первой строки каждой части.
@@ -219,17 +221,18 @@ describe('ThreadFeed — канал-монолог: длинная серия о
     expect(names).toHaveLength(1);
     const nameRow = names[0]!.closest('[data-message-id]');
     expect(nameRow?.getAttribute('data-message-id')).toBe('m1');
-    // Дата-чип — в первой части серии, один на все смонтированные части.
+    // Дата-чип — один, отдельным блоком над серией.
     expect(document.querySelectorAll('[data-feed-block] [data-day-chip]')).toHaveLength(1);
     expect(
       document
         .querySelector('[data-feed-block] [data-day-chip]')
         ?.closest('[data-feed-block]')
         ?.getAttribute('data-feed-block'),
-    ).toBe('m1');
-    // Аватар — у каждой части (свой липкий контейнер).
-    for (const block of blocks()) {
-      expect(block.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
-    }
+    ).toBe('day:m1');
+    // Все видимые части серии объединены в единый subgrid-контейнер с ОДНИМ
+    // нативным sticky-аватаром (без швов, дублей и JS-дирижёра).
+    const group = document.querySelector('[data-feed-series="m1"]');
+    expect(group).not.toBeNull();
+    expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
   });
 });

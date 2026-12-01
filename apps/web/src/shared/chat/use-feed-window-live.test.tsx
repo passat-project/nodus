@@ -129,4 +129,29 @@ describe('useFeedWindow — регрессии живой проверки (Chro
     feed.scrollTo(HEADER + 40 * STEP);
     expect(layout.screenTop('[data-message-id="b0"]')).toBe(0);
   });
+
+  it('читатель у начала под декоративным DayChip без messageIds: догрузка в тот же день держит первую строку', () => {
+    // Отдельный блок DayChip стоит перед первой серией и не несёт messageIds.
+    // При догрузке старых сообщений того же дня ключ `day:b0` исчезает —
+    // якорь обязан держаться за первое реальное сообщение `b0`, а не за чип.
+    const layout = new FeedLayout();
+    const dayBefore: FeedBlock = {
+      key: 'day:b0',
+      day: 'Сегодня',
+      node: <div data-day-chip="Сегодня" />,
+    };
+    const feed = mountFeed(layout, [dayBefore, ...blocksOf(...ids(0, 30))]);
+    feed.scrollTo(0);
+    const beforeTop = layout.screenTop('[data-message-id="b0"]');
+
+    const page = ids(0, 30).map((id) => `p${id.slice(1)}`);
+    const dayAfter: FeedBlock = {
+      key: 'day:p0',
+      day: 'Сегодня',
+      node: <div data-day-chip="Сегодня" />,
+    };
+    feed.renderBlocks([dayAfter, ...blocksOf(...page), ...blocksOf(...ids(0, 30))]);
+    expect(layout.scrollTop).toBeGreaterThan(25 * STEP);
+    expect(layout.screenTop('[data-message-id="b0"]')).toBe(beforeTop);
+  });
 });

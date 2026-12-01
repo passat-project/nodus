@@ -99,7 +99,7 @@ describe('перелёт и доводка уступают читателю и 
       behavior: 'smooth',
       flight: () => 8000,
     });
-    h.flush(50);
+    h.flush(16);
     scrollMessageIntoView(() => null, container, {
       align: 'start',
       behavior: 'smooth',

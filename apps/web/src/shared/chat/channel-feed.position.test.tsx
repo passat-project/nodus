@@ -203,9 +203,10 @@ describe('ThreadFeed — лента канала на окне, открытие
     const keys = blockKeys();
     expect(keys.length).toBeGreaterThan(1);
     expect(keys.length).toBeLessThan(page.items.length);
-    // Место — у начала списка: запас окна (900 px) накрывает и первые посты.
-    expect(keys[0]).toBe('m1');
-    expect(keys.indexOf('m5')).toBe(4);
+    // Место — у начала списка: первым стоит блок дата-чипа, далее посты.
+    expect(keys[0]).toBe('day:m1');
+    expect(keys[1]).toBe('m1');
+    expect(keys.indexOf('m5')).toBe(5);
   });
 
   it('места нет: лента канала рендерит хвост, а не начало', async () => {

@@ -55,6 +55,7 @@ export function MessageRunView({
   renderItem,
   renderAvatar,
   align: alignProp,
+  omitAvatar = false,
 }: {
   run: MessageRun;
   /** `run` — часть серии (message-run-parts.ts): имя и хвостик — только у
@@ -80,6 +81,10 @@ export function MessageRunView({
   /** Замена аватара серии для не-человеческих авторов (ИИ-ассистент): хост
    *  рисует свой глиф вместо карточки сотрудника; дефолт — MessageAuthorAvatar. */
   renderAvatar?: (run: MessageRun) => ReactNode;
+  /** Режим внутри группы окна ленты (FeedWindowBlocks): сетка наследует
+   *  колонки родителя через `subgrid`, а единственный липкий аватар рисует
+   *  общий контейнер серии на все её видимые части. */
+  omitAvatar?: boolean;
 }) {
   // Разделитель считается строкой только когда он ДЕЙСТВИТЕЛЬНО внутри этой
   // серии (firstUnreadId — глобальный по ленте): лишняя строка сдвинула бы
@@ -99,23 +104,26 @@ export function MessageRunView({
     <div
       data-slot="message-run"
       className={cn(
-        'grid min-w-0 gap-x-2',
+        omitAvatar ? 'col-span-full grid min-w-0 grid-cols-subgrid' : 'grid min-w-0 gap-x-2',
         spacing === 'feed' ? 'gap-y-1.5' : 'gap-y-0.5',
-        atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]',
+        !omitAvatar &&
+          (atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]'),
       )}
     >
-      <div
-        data-slot="message-run-avatar"
-        className="sticky bottom-2 self-end"
-        style={{ gridColumn: atEnd ? 2 : 1, gridRow: `1 / ${rowCount + 1}` }}
-      >
-        {/* Аватар серии (#728): у чужой — кнопка карточки сотрудника. */}
-        {renderAvatar ? (
-          renderAvatar(run)
-        ) : (
-          <MessageAuthorAvatar author={run.last.author} mine={run.mine} />
-        )}
-      </div>
+      {omitAvatar ? null : (
+        <div
+          data-slot="message-run-avatar"
+          className="sticky bottom-2 self-end"
+          style={{ gridColumn: atEnd ? 2 : 1, gridRow: `1 / ${rowCount + 1}` }}
+        >
+          {/* Аватар серии (#728): у чужой — кнопка карточки сотрудника. */}
+          {renderAvatar ? (
+            renderAvatar(run)
+          ) : (
+            <MessageAuthorAvatar author={run.last.author} mine={run.mine} />
+          )}
+        </div>
+      )}
       {run.items.map((message) => {
         const dividerHere = message.id === dividerBeforeId;
         const cells: ReactNode[] = [];
@@ -125,6 +133,7 @@ export function MessageRunView({
             <div
               key={`unread-divider-${message.id}`}
               data-divider-for={message.id}
+              className="relative z-[2]"
               style={{ gridColumn: '1 / -1', gridRow: row }}
             >
               {divider}

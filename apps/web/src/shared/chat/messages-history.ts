@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { ChatMessage, Paginated } from '@nodus/contracts';
+import { PAGINATION_MAX_LIMIT, type ChatMessage, type Paginated } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
@@ -10,10 +10,12 @@ import type { HistoryPage } from './feed-merge.js';
  * nextCursor текущей страницы — серверная граница «самое старое загруженное»)
  * преппендится в ТОТ ЖЕ плоский кэш, форма не меняется. Бэк полностью готов
  * (beforeSeq, ASC, трэды — корень только на первой странице). Первое окно —
- * limit=100 (chat-queries.ts), дальше — страничками по 50 (модель Telegram).
+ * limit=100 (chat-queries.ts), дальше при прокрутке вверх — по 50, при
+ * пакетном бэкфилле для прыжка по реплею (`ensureHistoryUntil`) — по 100
+ * с единственным обновлением кэша (лента не дёргается на промежуточных шагах).
  */
 
-/** Размер страницы догрузки. */
+/** Размер страницы обычной догрузки при прокрутке вверх. */
 const OLDER_PAGE_LIMIT = 50;
 
 /** Полёты в работе (дедуп по ключу): sentinel и jump-backfill не соревнуются. */
@@ -37,18 +39,45 @@ export function hasOlderMessages(
   return (data?.nextCursor ?? null) !== null;
 }
 
+/** Преппендить собранные страницы (от самой старой к самой новой) в плоский
+ *  кэш одним обновлением, сохранив все свежепришедшие по WS сообщения. */
+function prependPages(
+  queryClient: QueryClient,
+  key: readonly unknown[],
+  incoming: readonly ChatMessage[],
+  nextCursor: string | null,
+): boolean {
+  let progressed = false;
+  queryClient.setQueryData<HistoryPage>(key, (old) => {
+    if (!old) return { items: [...incoming], nextCursor };
+    const known = new Set(old.items.map((m) => m.id));
+    const fresh = incoming.filter((m) => !known.has(m.id));
+    progressed = fresh.length > 0;
+    const oldestLoaded = incoming[0]?.seq;
+    const marker =
+      oldestLoaded !== undefined
+        ? Math.min(old.oldestLoadedSeq ?? Number.POSITIVE_INFINITY, oldestLoaded)
+        : old.oldestLoadedSeq;
+    return {
+      items: [...fresh, ...old.items],
+      nextCursor,
+      ...(marker !== undefined && Number.isFinite(marker) ? { oldestLoadedSeq: marker } : {}),
+    };
+  });
+  return progressed;
+}
+
 /**
  * Загрузить следующую страницу истории и преппендить её в кэш. Повторные
  * вызовы по одному ключу — один общий полёт. true — страница ДАЛА прогресс
- * (в кэше появились новые записи; резидент прыжка #307 по false завершает
- * бэкфилл тостом, не подвешивая запрос). false — грузить нечего (границы
- * нет / кэш не готов / сеть отказала / страница пуста — повторит следующий
- * триггер; курсор при этом обновляется — исчерпание фиксируется в кэше).
+ * (в кэше появились новые записи). false — грузить нечего (границы нет / кэш
+ * не готов / сеть отказала / страница пуста).
  */
 export function ensureOlderPage(
   queryClient: QueryClient,
   conversationId: string,
   threadRootId: string | null = null,
+  limit = OLDER_PAGE_LIMIT,
 ): Promise<boolean> {
   const key = historyKey(conversationId, threadRootId);
   const existing = inflight.get(key.join('\u0000'));
@@ -57,7 +86,7 @@ export function ensureOlderPage(
     const current = queryClient.getQueryData<Paginated<ChatMessage>>(key);
     if (!current || !current.nextCursor) return false;
     const params = new URLSearchParams({
-      limit: String(OLDER_PAGE_LIMIT),
+      limit: String(Math.min(limit, PAGINATION_MAX_LIMIT)),
       cursor: current.nextCursor,
     });
     if (threadRootId) params.set('threadRootId', threadRootId);
@@ -69,29 +98,78 @@ export function ensureOlderPage(
     } catch {
       return false;
     }
-    let progressed = false;
-    queryClient.setQueryData<HistoryPage>(key, (old) => {
-      if (!old) return page;
-      // Граница могла уехать параллельным вызовом: преппендим только новое,
-      // дедуп по id — повтор безопасен. Маркер истории — самое старое из
-      // загруженного (первое сообщение свежеполученной страницы).
-      const known = new Set(old.items.map((m) => m.id));
-      const fresh = page.items.filter((m) => !known.has(m.id));
-      progressed = fresh.length > 0;
-      const oldestLoaded = page.items[0]?.seq;
-      const marker =
-        oldestLoaded !== undefined
-          ? Math.min(old.oldestLoadedSeq ?? Number.POSITIVE_INFINITY, oldestLoaded)
-          : old.oldestLoadedSeq;
-      return {
-        items: [...fresh, ...old.items],
-        nextCursor: page.nextCursor,
-        ...(marker !== undefined && Number.isFinite(marker) ? { oldestLoadedSeq: marker } : {}),
-      };
-    });
-    return progressed;
+    return prependPages(queryClient, key, page.items, page.nextCursor);
   })();
   inflight.set(key.join('\u0000'), run);
   void run.finally(() => inflight.delete(key.join('\u0000')));
+  return run;
+}
+
+/**
+ * Тихий пакетный бэкфилл до целевого сообщения (прыжок по цитате/закрепу/поиску):
+ * загружает страницы по `PAGINATION_MAX_LIMIT` (100) в память БЕЗ промежуточных
+ * обновлений кэша и перерисовок ленты, затем вливает всё ОДНИМ `setQueryData`.
+ * Пока идёт загрузка, экран стоит неподвижно; после вливания сразу стартует
+ * единый плавный Telegram-перелёт. true — цель оказалась в кэше; false —
+ * история исчерпана, предел страниц достигнут или сеть отказала.
+ */
+export function ensureHistoryUntil(
+  queryClient: QueryClient,
+  conversationId: string,
+  threadRootId: string | null,
+  targetMessageId: string,
+  maxPages = 20,
+): Promise<boolean> {
+  const key = historyKey(conversationId, threadRootId);
+  const lockKey = `until:${key.join('\u0000')}:${targetMessageId}`;
+  const existing = inflight.get(lockKey);
+  if (existing) return existing;
+  const run = (async (): Promise<boolean> => {
+    const current = queryClient.getQueryData<Paginated<ChatMessage>>(key);
+    if (!current) return false;
+    if (current.items.some((m) => m.id === targetMessageId)) return true;
+    let cursor = current.nextCursor;
+    const collectedPages: ChatMessage[][] = [];
+    let found = false;
+    let lastCursor = cursor;
+    for (let step = 0; step < maxPages && cursor !== null; step += 1) {
+      const params = new URLSearchParams({
+        limit: String(PAGINATION_MAX_LIMIT),
+        cursor,
+      });
+      if (threadRootId) params.set('threadRootId', threadRootId);
+      let page: Paginated<ChatMessage>;
+      try {
+        page = await api<Paginated<ChatMessage>>(
+          `/chat/conversations/${conversationId}/messages?${params.toString()}`,
+        );
+      } catch {
+        break;
+      }
+      lastCursor = page.nextCursor;
+      if (page.items.length === 0) break;
+      collectedPages.push(page.items);
+      if (page.items.some((m) => m.id === targetMessageId)) {
+        found = true;
+        break;
+      }
+      if (page.nextCursor === cursor) break;
+      cursor = page.nextCursor;
+    }
+    if (collectedPages.length > 0) {
+      // Страницы собирались от более новых к более старым — разворачиваем,
+      // чтобы итоговый массив шёл строго по возрастанию seq (ASC).
+      const merged: ChatMessage[] = [];
+      for (let i = collectedPages.length - 1; i >= 0; i -= 1) {
+        merged.push(...collectedPages[i]!);
+      }
+      prependPages(queryClient, key, merged, lastCursor);
+    } else if (lastCursor !== current.nextCursor) {
+      prependPages(queryClient, key, [], lastCursor);
+    }
+    return found;
+  })();
+  inflight.set(lockKey, run);
+  void run.finally(() => inflight.delete(lockKey));
   return run;
 }

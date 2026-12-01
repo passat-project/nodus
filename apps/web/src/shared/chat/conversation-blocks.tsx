@@ -3,7 +3,9 @@ import { ui } from '@nodus/contracts';
 import { MessageScrollerItem } from '@nodus/ui/components/message-scroller';
 
 import { ChatMessageItem } from './chat-message.js';
+import { useChatPrefs } from './chat-prefs.js';
 import { DayChip } from './day-chip.js';
+import { MessageAuthorAvatar } from './message-avatar.js';
 import { formatDayLabel, startsNewDay } from './message-groups.js';
 import type { MessageRun } from './message-groups.js';
 import { MessageMenu } from './message-menu.js';
@@ -14,12 +16,10 @@ import type { FeedBlock } from './use-feed-window.js';
 import type { useFeedSelection } from './use-feed-selection.js';
 
 /**
- * Блоки окна ленты беседы (#1134): серия сообщений одного автора с её
- * дата-чипом и разделителем непрочитанных — блоки `use-feed-window` (ключ —
- * первое сообщение серии либо её части). Длинная серия рвётся на части
- * (message-run-parts.ts): иначе лента, где пишет один автор, — один блок на
- * всю историю. Содержимое блока — то же, что лента рендерила напрямую:
- * обёртка блока лишь повторяет зазор колонки.
+ * Блоки окна ленты беседы (#1134): дата-чип (отдельным блоком) и части серий
+ * одного автора — блоки `use-feed-window` (ключ — первое сообщение части).
+ * Подряд идущие части одной серии объединяются в `FeedWindowBlocks` в общий
+ * CSS Grid (`subgrid`) с единым нативным липким аватаром — без швов и без JS.
  *
  * Селект — в зависимостях (строки перерисовываются с выделением); колбэки
  * селекта читаются из рефа на момент вызова — замыкание не стареет, пока
@@ -40,6 +40,7 @@ export function useConversationBlocks({
   conversationId: string;
   scope: string;
 }): FeedBlock[] {
+  const align = useChatPrefs((s) => s.align);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const selectedSet = selection.selectedSet;
@@ -50,24 +51,41 @@ export function useConversationBlocks({
       runs.flatMap((run, runIndex) => {
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
         const { first } = run;
+        const dayLabel = formatDayLabel(first.createdAt);
         const newDay = startsNewDay(prevRun?.last, first);
-        return splitRun(run).map((part, partIndex) => ({
-          key: part.first.id,
-          day: formatDayLabel(first.createdAt),
-          messageIds: part.items.map((message) => message.id),
-          seriesKey: run.first.id,
-          seriesPart: partIndex,
-          spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
-          node: (
-            <>
-              {partIndex === 0 && newDay ? (
-                <MessageScrollerItem>
-                  <DayChip label={formatDayLabel(first.createdAt)} />
-                </MessageScrollerItem>
-              ) : null}
+        const atEnd = run.mine && align === 'both';
+        const series = {
+          key: first.id,
+          atEnd,
+          renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
+        };
+        const out: FeedBlock[] = [];
+        // Дата-чип живёт отдельным блоком НАД серией: sticky-аватар серии не
+        // заезжает на чип, а плавающая дата (day-bubble) не дублирует видимый чип.
+        if (newDay) {
+          out.push({
+            key: `day:${first.id}`,
+            spacingBefore: 'series',
+            node: (
+              <MessageScrollerItem>
+                <DayChip label={dayLabel} />
+              </MessageScrollerItem>
+            ),
+          });
+        }
+        for (const [partIndex, part] of splitRun(run).entries()) {
+          out.push({
+            key: part.first.id,
+            day: dayLabel,
+            messageIds: part.items.map((message) => message.id),
+            spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
+            series,
+            node: (
               <MessageRunView
                 run={part}
                 part={part}
+                align={align}
+                omitAvatar
                 showName={showAuthor && !run.mine}
                 dividerBeforeId={firstUnreadId}
                 divider={
@@ -123,10 +141,11 @@ export function useConversationBlocks({
                   </MessageScrollerItem>
                 )}
               />
-            </>
-          ),
-        }));
+            ),
+          });
+        }
+        return out;
       }),
-    [conversationId, firstUnreadId, runs, scope, selectedSet, selectionActive, showAuthor],
+    [align, conversationId, firstUnreadId, runs, scope, selectedSet, selectionActive, showAuthor],
   );
 }

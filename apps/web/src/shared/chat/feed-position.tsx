@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ChatMessage } from '@nodus/contracts';
+import { PAGINATION_MAX_LIMIT, type ChatMessage } from '@nodus/contracts';
 
 import { useConversationMessages } from './chat-queries.js';
 
@@ -16,6 +16,7 @@ import type { FeedPosition } from './feed-position-store.js';
 import { useFeedPositionStore } from './feed-position-store.js';
 import { isAtBottom } from './use-incoming-follow.js';
 import { ensureOlderPage } from './messages-history.js';
+import { isScrollAnimating } from './scroll-owner.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
@@ -125,6 +126,8 @@ export function useFeedPositionMemory({
     if (!viewport) return;
     let timer = 0;
     const schedule = (): void => {
+      // Во время программного перелёта не перезаписываем место промежуточным кадром.
+      if (isScrollAnimating(viewport)) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(save, 200);
     };
@@ -268,7 +271,8 @@ export function useFeedPositionGate({
     }
     attempts.current += 1;
     // Отказ сети прогресса не даёт: тик перезапускает попытку (счётчик растёт — потолок держит).
-    void ensureOlderPage(queryClient, conversationId).then((loaded) => {
+    // Качаем по максимуму контракта (100): восстановление глубокого места вдвое быстрее.
+    void ensureOlderPage(queryClient, conversationId, null, PAGINATION_MAX_LIMIT).then((loaded) => {
       if (!loaded) setRetryTick((tick) => tick + 1);
     });
   }, [conversationId, data, gaveUp, isError, position, queryClient, retryTick, scope, userId]);

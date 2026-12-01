@@ -1,13 +1,25 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { useMessageScroller } from '@nodus/ui/components/message-scroller';
 
+import { fastJumpToEnd } from './scroll-jump.js';
 import { useScrollEndStore } from './scroll-end-store.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 /** ВНУТРИ MessageScrollerProvider: по запросу композера (своя отправка,
  *  пересылка в эту ленту) докручивает ленту до конца — новое сообщение видно
  *  с любой позиции скролла (вердикт 24.09, модель Telegram). Поведение — из
- *  запроса: одиночная отправка плавная, серия — мгновенная (раунд 3). */
-export function ScrollEndResponder({ scope }: { scope: string }) {
+ *  запроса: одиночная отправка плавная, серия — мгновенная (раунд 3).
+ *  В лентах с окном (`feedWindow`) перелёт из глубины истории идёт через
+ *  `fastJumpToEnd`: хвост монтируется один раз и доезжает плавно без рывков. */
+export function ScrollEndResponder({
+  scope,
+  viewportRef,
+  feedWindow,
+}: {
+  scope: string;
+  viewportRef?: RefObject<HTMLElement | null>;
+  feedWindow?: FeedWindowApi | null;
+}) {
   const { scrollToEnd } = useMessageScroller();
   const request = useScrollEndStore((s) => s.requests[scope]);
   const first = useRef(true);
@@ -18,9 +30,14 @@ export function ScrollEndResponder({ scope }: { scope: string }) {
     }
     if (!request) return undefined;
     const raf = requestAnimationFrame(() => {
-      scrollToEnd({ behavior: request.behavior });
+      const viewport = viewportRef?.current;
+      if (viewport && feedWindow) {
+        fastJumpToEnd(viewport, feedWindow, request.behavior);
+      } else {
+        scrollToEnd({ behavior: request.behavior });
+      }
     });
     return () => cancelAnimationFrame(raf);
-  }, [request, scrollToEnd]);
+  }, [feedWindow, request, scrollToEnd, viewportRef]);
   return null;
 }

@@ -1,12 +1,25 @@
 /**
- * Прыжок к сообщению в ленте — публичная точка для хозяев ленты (стрелка
- * «вниз», цитата, закреп, якорь непрочитанных). Решение «видно/не видно»,
- * кламп низа и геометрия цели — `scroll-target.ts`; анимация перелёта и
- * доводка — `scroll-motion.ts`; хозяин прокрутки и уступка читателю —
- * `scroll-owner.ts`.
+ * Прыжок к сообщению и в конец ленты — публичная точка для хозяев ленты
+ * (стрелка «вниз», цитата, закреп, поиск, якорь непрочитанных, своя отправка).
+ *
+ * Модель Telegram (`fastJumpToMessage` / `fastJumpToEnd`):
+ * - цель уже видна целиком → ноль скролла, только вспышка (`skipIfVisible`);
+ * - цель близко (`<= maxDistance`) → один плавный 60-fps перелёт (240–420 мс);
+ * - цель далеко (`> maxDistance` или вне окна DOM) → ОДИН раз синхронно
+ *   монтируем окно вокруг цели (или хвоста) с запасом `maxDistance + 500 px`,
+ *   ставим пред-прыжок за `maxDistance` со стороны подлёта, и одним непрерывным
+ *   бархатным движением (`easeOutCubic`, 0 пересборок DOM в полёте!) доезжаем
+ *   точно до живой строки цели. Никаких «трёх этапов» и никакой телепортации.
  */
 
-import { settleByGeometry, smoothScrollTop } from './scroll-motion.js';
+import { rowIn } from './feed-window-geometry.js';
+import type { FeedWindowApi } from './feed-window-types.js';
+import {
+  FAST_JUMP_OVERSCAN_BUFFER_PX,
+  fastJumpDistance,
+  settleByGeometry,
+  smoothScrollTop,
+} from './scroll-motion.js';
 import { releaseScrollOwner } from './scroll-owner.js';
 import {
   isMessageFullyVisible,
@@ -16,7 +29,7 @@ import {
   type ScrollIntoViewOptions,
 } from './scroll-target.js';
 
-export { smoothDurationFor } from './scroll-motion.js';
+export { fastJumpDistance, smoothDurationFor } from './scroll-motion.js';
 export { isMessageFullyVisible, scrollTopFor } from './scroll-target.js';
 export type { RevealOutcome, ScrollIntoViewOptions } from './scroll-target.js';
 
@@ -31,52 +44,181 @@ export function revealMessage(el: HTMLElement, container: HTMLElement): RevealOu
   return 'scrolled';
 }
 
+/**
+ * Плавный или мгновенный перелёт в самый конец ленты (стрелка «вниз» без
+ * непрочитанных, своя отправка из глубины истории). На дальних дистанциях
+ * монтирует хвост ОДИН раз через `revealTail` (без `flushSync`, безопасно из
+ * эффектов и кликов), ставит пред-прыжок на `maxDistance` и едет в чистых
+ * 60 fps без пересборки окна на кадрах.
+ */
+export function fastJumpToEnd(
+  container: HTMLElement,
+  feedWindow?: FeedWindowApi | null,
+  behavior: ScrollBehavior = 'smooth',
+): void {
+  const maxDistance = fastJumpDistance(container);
+  const liveMax = (): number => Math.max(0, container.scrollHeight - container.clientHeight);
+  const startEnd = (): void => {
+    if (behavior === 'auto') {
+      releaseScrollOwner(container);
+      container.scrollTop = liveMax();
+      feedWindow?.afterScroll();
+      return;
+    }
+    const goal = liveMax();
+    if (goal - container.scrollTop > maxDistance) {
+      container.scrollTop = Math.max(0, goal - maxDistance);
+    }
+    smoothScrollTop(container, liveMax, {
+      afterScroll: feedWindow?.afterScroll,
+    });
+  };
+
+  if (feedWindow) {
+    const approxMax = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (
+      behavior === 'auto' ||
+      !feedWindow.isTailMounted() ||
+      approxMax - container.scrollTop > maxDistance
+    ) {
+      releaseScrollOwner(container);
+      feedWindow.revealTail(startEnd, maxDistance + FAST_JUMP_OVERSCAN_BUFFER_PX);
+      return;
+    }
+  }
+  startEnd();
+}
+
 /** Плавный скролл в конец ленты (стрелка без плашки: всё прочитано или
- *  лента без границы). Та же анимация, что у переезда плашки, — иначе
- *  повторное нажатие стрелки телепортировало ленту (#845, фидбек владельца). */
-export function scrollToEndSmooth(container: HTMLElement): void {
-  smoothScrollTop(container, () => Math.max(0, container.scrollHeight - container.clientHeight));
+ *  лента без границы). */
+export function scrollToEndSmooth(container: HTMLElement, feedWindow?: FeedWindowApi | null): void {
+  fastJumpToEnd(container, feedWindow, 'smooth');
+}
+
+export interface FastJumpOptions {
+  align: 'start' | 'center';
+  /** Отступ от верхнего края при `align: 'start'` — число либо вычисление по
+   *  найденному DOM-узлу (плашка `[data-divider-for]` — 8 px, строка — 48 px). */
+  margin?: number | ((row: HTMLElement) => number);
+  /** Не крутить, если цель уже полностью видна в контейнере (вердикт 25.09). */
+  skipIfVisible?: boolean;
+  /** Переопределение поиска целевого DOM-узла (например, клетка плашки
+   *  `[data-divider-for]` вместо самой строки первого непрочитанного). */
+  findRow?: () => HTMLElement | null;
+  /** Перелёт успешно дошёл до цели (или цель уже была видна). */
+  onDone?: () => void;
+}
+
+function resolveMargin(
+  margin: FastJumpOptions['margin'],
+  row: HTMLElement | null,
+): number | undefined {
+  if (typeof margin === 'function') return row ? margin(row) : undefined;
+  return margin;
 }
 
 /**
- * Программный скролл к сообщению ВНУТРИ контейнера с клампом [0, maxScroll]
- * (раунд 4). Канон для ВСЕХ якорных скроллов чата (якорь непрочитанных,
- * jump-цель открытия, стрелка «вниз»): примитивный scrollToMessage при
- * align:start/center ДОРАЩИВАЕТ спейсер ПОД контентом, когда цель в последнем
- * экране, — между последним пузырём и композером вырастает пустота, которая
- * не смывается обычной прокруткой (вердикт владельца раунд 4: «огромный
- * зазор под Просмотрено»). Кламп держит низ ленты прижатым к низу области.
- *
- * Доводка: высота ленты живая (вложения, шрифт, окно ленты меряет блоки),
- * поэтому первый скролл может сесть неточно; короткая rAF-петля (~0.5 c)
- * доводит scrollTop по живой геометрии цели и гаснет. Читатель, взявший
- * прокрутку (колесо, тач, нажатие в ленте, клавиши прокрутки), прерывает
- * перелёт и коррекцию немедленно (`scroll-owner.ts`).
- *
- * Плавный режим (#845) — та же логика, но сразу: собственная анимация с
- * пересчётом цели КАЖДЫЙ кадр (easeOutCubic). Нативная `behavior:'smooth'`
- * целится один раз по оценочной геометрии и промахивается — к концу
- * навигации лента должна быть уже отрисована и стоять точно на цели.
- *
- * Окно ленты (#1134): в DOM только блоки у экрана, поэтому цель далёкого
- * перелёта может быть не смонтирована. Пока строки нет, ведёт `flight` —
- * scrollTop по таблице окна, — а `afterScroll` каждый кадр переставляет окно
- * к экрану (иначе на быстром перелёте мелькает распоркой). Строка
- * смонтировалась — живая геометрия берёт своё. Без `flight` перелёт к
- * несмонтированной строке замирает там, где едет. Этап по таблице кончился,
- * а строки нет — окно дотягивается до блока цели (`mount`), и остаток
- * проходится новым этапом по живой строке.
+ * Плавный Telegram-прыжок к сообщению на любое расстояние (хоть через 100 000 px):
+ * 1. Если цель в DOM и уже видна (`skipIfVisible`) — 0 скролла, только `onDone`.
+ * 2. Если цель далеко (`> maxDistance`) или вне окна DOM — один раз без
+ *    `flushSync` (через `feedWindow.reveal(..., overscanPx)`) монтирует окно
+ *    вокруг цели с запасом на всю трассу подлёта (`maxDistance + экран + 500 px`),
+ *    в `useLayoutEffect` хозяина до отрисовки ставит пред-прыжок на `maxDistance`
+ *    со стороны подлёта и одним 60-fps движением (0 пересборок DOM!) доезжает
+ *    точно до живой строки цели.
+ * Возвращает `false`, если сообщения нет ни в DOM, ни в ленте (нужен бэкфилл).
+ */
+export function fastJumpToMessage(
+  container: HTMLElement,
+  messageId: string,
+  feedWindow: FeedWindowApi | null | undefined,
+  options: FastJumpOptions,
+): boolean {
+  const rowOf = (): HTMLElement | null => options.findRow?.() ?? rowIn(container, messageId);
+  const goalFor = (node: HTMLElement): number =>
+    scrollTopFor(node, container, {
+      align: options.align,
+      margin: resolveMargin(options.margin, node),
+    });
+  const existing = rowOf();
+  if (existing && options.skipIfVisible && isMessageFullyVisible(existing, container)) {
+    options.onDone?.();
+    return true;
+  }
+
+  const startSmooth = (): void => {
+    smoothScrollTop(
+      container,
+      () => {
+        const node = rowOf();
+        return node ? goalFor(node) : null;
+      },
+      {
+        afterScroll: feedWindow?.afterScroll,
+        onDone: () => {
+          options.onDone?.();
+          const settledNode = rowOf();
+          settleByGeometry(rowOf, container, {
+            align: options.align,
+            margin: resolveMargin(options.margin, settledNode),
+            afterScroll: feedWindow?.afterScroll,
+          });
+        },
+      },
+    );
+  };
+
+  const maxDistance = fastJumpDistance(container);
+  const prevTop = container.scrollTop;
+
+  if (feedWindow) {
+    const approx = existing
+      ? goalFor(existing)
+      : feedWindow.scrollTarget(messageId, {
+          align: options.align,
+          margin: typeof options.margin === 'number' ? options.margin : 48,
+        });
+    if (approx === null) return false;
+
+    const far = !existing || Math.abs(approx - prevTop) > maxDistance;
+    if (far) {
+      // Запоминаем сторону, с которой летим (вверх к старому: -1, вниз к новому: +1).
+      const dir = approx < prevTop ? -1 : 1;
+      // Запас включает высоту экрана: в точке пред-прыжка край экрана уходит
+      // дальше от цели на ~clientHeight, и вся трасса обязана быть в реальном DOM.
+      const pad = maxDistance + (container.clientHeight || 0) + FAST_JUMP_OVERSCAN_BUFFER_PX;
+      releaseScrollOwner(container);
+      return feedWindow.reveal(
+        messageId,
+        (mountedRow) => {
+          const node = rowOf() ?? mountedRow;
+          const liveGoal = goalFor(node);
+          if (Math.abs(liveGoal - container.scrollTop) > maxDistance) {
+            const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+            container.scrollTop = Math.min(Math.max(liveGoal - dir * maxDistance, 0), maxScroll);
+          }
+          startSmooth();
+        },
+        pad,
+      );
+    }
+  }
+
+  if (!existing) return false;
+  startSmooth();
+  return true;
+}
+
+/**
+ * Программный скролл к уже смонтированному сообщению ВНУТРИ контейнера с
+ * клампом [0, maxScroll] (раунд 4). Используется для локальных скроллов,
+ * когда цель в DOM (открытие на непрочитанном, видимая близость, тесты).
  */
 export function scrollMessageIntoView(
   el: HTMLElement | (() => HTMLElement | null),
   container: HTMLElement,
   options: ScrollIntoViewOptions,
 ): void {
-  // Резолвер, а не узел: во время анимации React может пересоздать строку
-  // (рефеч/прочтения), захваченный DOM-узел «отсыхает» (rect → 0) и цель
-  // уезжает в начало. Перезапрос каждый кадр держит цель живой (#845).
-  // Цель исчезла совсем (плашку сняло прочтение) — ЗАМИРАЕМ там, где едем:
-  // продолжать кривую нельзя, «нулевая» цель вернула бы ленту к startTop.
   const live = (): number | null => {
     const node = resolveTarget(el);
     return node ? scrollTopFor(node, container, options) : null;
@@ -85,20 +227,16 @@ export function scrollMessageIntoView(
     const flight = options.flight;
     smoothScrollTop(container, flight ? () => live() ?? flight() : live, {
       afterScroll: options.afterScroll,
-      approach: flight
-        ? { live: () => live() !== null, mount: options.mount ?? (() => undefined) }
-        : undefined,
-      onDone: flight
-        ? () => {
-            options.onDone?.(); // дошли: вспышка у цели сразу, не после доводки
-            settleByGeometry(el, container, options);
-          }
-        : options.onDone,
+      onDone: () => {
+        options.onDone?.();
+        settleByGeometry(el, container, options);
+      },
     });
     return;
   }
   releaseScrollOwner(container);
   container.scrollTo({ top: scrollTopFor(el, container, options), behavior: 'auto' });
   options.afterScroll?.();
+  options.onDone?.();
   settleByGeometry(el, container, options);
 }

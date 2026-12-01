@@ -4,21 +4,22 @@ import { useState } from 'react';
 import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode, RefObject } from 'react';
-import type { ScrollIntoViewOptions } from './scroll-jump.js';
 
 /** Стрелка «вниз» ленты (#845): цель — DOM-якорь плашки непрочитанных,
  *  пересчитывается резолвером каждый кадр; синк плашки — ДО чтения якоря. */
 
-const { isVisible, jump, endSmooth } = vi.hoisted(() => ({
+const { isVisible, jump, fastEnd, fastMsg } = vi.hoisted(() => ({
   isVisible: vi.fn(),
   jump: vi.fn(),
-  endSmooth: vi.fn(),
+  fastEnd: vi.fn(),
+  fastMsg: vi.fn(),
 }));
 
 vi.mock('./scroll-jump.js', () => ({
   isMessageFullyVisible: isVisible,
   scrollMessageIntoView: jump,
-  scrollToEndSmooth: endSmooth,
+  fastJumpToEnd: fastEnd,
+  fastJumpToMessage: fastMsg,
 }));
 
 vi.mock('@nodus/ui/components/message-scroller', () => ({
@@ -56,7 +57,9 @@ beforeEach(() => {
   isVisible.mockReset();
   isVisible.mockReturnValue(false);
   jump.mockReset();
-  endSmooth.mockReset();
+  fastEnd.mockReset();
+  fastMsg.mockReset();
+  fastMsg.mockReturnValue(true);
   prevented = 0;
 });
 
@@ -103,7 +106,7 @@ describe('FeedScrollerButton', () => {
     render(<FeedScrollerButton viewportRef={ref(viewport)} unreadCount={1} />);
     fireEvent.click(screen.getByRole('button'));
     expect(jump).not.toHaveBeenCalled();
-    expect(endSmooth).toHaveBeenCalledWith(viewport);
+    expect(fastEnd).toHaveBeenCalledWith(viewport, null, 'smooth');
     expect(prevented).toBe(1);
   });
 
@@ -121,51 +124,51 @@ describe('FeedScrollerButton', () => {
     expect(options).toMatchObject({ align: 'start', margin: 48, behavior: 'smooth' });
   });
 
-  it('цель вне окна ленты (#1134): перелёт ведёт таблица окна, окно следует за экраном', () => {
+  it('цель вне окна ленты (#1134): единый Telegram-перелёт через fastJumpToMessage', () => {
     // Плашки и строки в DOM нет — цель за окном ленты (виртуализация).
     const viewport = makeViewport('');
-    const scrollTarget = vi.fn(() => 5200);
-    const afterScroll = vi.fn();
+    const feedWindow = {
+      reveal: () => false,
+      revealTail: () => true,
+      restore: () => false,
+      mountAround: () => true,
+      isTailMounted: () => true,
+      scrollTarget: vi.fn(() => 5200),
+      afterScroll: vi.fn(),
+    };
     render(
-      <FeedScrollerButton
-        viewportRef={ref(viewport)}
-        firstUnreadId="m7"
-        feedWindow={{
-          reveal: () => false,
-          restore: () => false,
-          mountAround: () => false,
-          scrollTarget,
-          afterScroll,
-        }}
-      />,
+      <FeedScrollerButton viewportRef={ref(viewport)} firstUnreadId="m7" feedWindow={feedWindow} />,
     );
     fireEvent.click(screen.getByRole('button'));
-    expect(jump).toHaveBeenCalledTimes(1);
-    const [resolver, , options] = jump.mock.calls[0] as [
-      () => HTMLElement | null,
+    expect(fastMsg).toHaveBeenCalledTimes(1);
+    const [container, messageId, win, opts] = fastMsg.mock.calls[0] as [
       HTMLElement,
-      ScrollIntoViewOptions,
+      string,
+      typeof feedWindow,
+      { align: string; margin: (node: HTMLElement) => number; findRow: () => HTMLElement | null },
     ];
-    expect(resolver()).toBeNull(); // живой строки нет — не замирает на полпути
-    expect(options).toMatchObject({ align: 'start', margin: 48, behavior: 'smooth' });
-    expect(scrollTarget).toHaveBeenCalledWith('m7', { align: 'start', margin: 48 });
-    expect(options.flight?.()).toBe(5200);
-    expect(options.afterScroll).toBe(afterScroll);
+    expect(container).toBe(viewport);
+    expect(messageId).toBe('m7');
+    expect(win).toBe(feedWindow);
+    expect(opts.align).toBe('start');
+    // Отступ зависит от найденного DOM-узла после монтажа окна: плашка — 14, строка — 48.
+    const divider = document.createElement('div');
+    divider.setAttribute('data-divider-for', 'm7');
+    const row = document.createElement('div');
+    row.setAttribute('data-message-id', 'm7');
+    expect(opts.margin(divider)).toBe(14);
+    expect(opts.margin(row)).toBe(48);
   });
 
   it('далёкая цель: после синка плашки летит к ЖИВОЙ границе, а не к устаревшему id', () => {
-    // Читатель далеко у начала — клетка плашки вне окна ленты, и запасная цель
-    // строка firstUnreadId. Синк плашки (onBeforeNavigate) переставляет границу
-    // — часть непрочитанных прочитана при открытии — и перерисовывает хост ДО
-    // навигации (в хосте — flushSync): замыкание клика держало устаревший id.
     const viewport = makeViewport('');
-    const scrollTarget = vi.fn(() => 5200);
-    const mountAround = vi.fn(() => true);
     const feedWindow = {
       reveal: () => false,
+      revealTail: () => true,
       restore: () => false,
-      mountAround,
-      scrollTarget,
+      mountAround: vi.fn(() => true),
+      isTailMounted: () => true,
+      scrollTarget: vi.fn(() => 5200),
       afterScroll: () => undefined,
     };
     let liveId = 'm4';
@@ -188,21 +191,16 @@ describe('FeedScrollerButton', () => {
     expect(liveId).toBe('m4');
     fireEvent.click(screen.getByRole('button'));
     expect(liveId).toBe('m9');
-    expect(jump).toHaveBeenCalledTimes(1);
-    const [, , options] = jump.mock.calls[0] as [unknown, unknown, ScrollIntoViewOptions];
-    expect(scrollTarget).toHaveBeenCalledWith('m9', { align: 'start', margin: 48 });
-    expect(scrollTarget).not.toHaveBeenCalledWith('m4', expect.anything());
-    expect(options.flight?.()).toBe(5200);
-    options.mount?.();
-    expect(mountAround).toHaveBeenCalledWith('m9');
+    expect(fastMsg).toHaveBeenCalledTimes(1);
+    expect(fastMsg.mock.calls[0]![1]).toBe('m9');
   });
 
-  it('цели нет (всё прочитано) — плавная «в конец», не мгновенный телепорт', () => {
+  it('цели нет (всё прочитано) — плавная «в конец» через fastJumpToEnd', () => {
     const viewport = makeViewport('');
     render(<FeedScrollerButton viewportRef={ref(viewport)} />);
     fireEvent.click(screen.getByRole('button'));
     expect(jump).not.toHaveBeenCalled();
-    expect(endSmooth).toHaveBeenCalledWith(viewport);
+    expect(fastEnd).toHaveBeenCalledWith(viewport, null, 'smooth');
     expect(prevented).toBe(1);
   });
 

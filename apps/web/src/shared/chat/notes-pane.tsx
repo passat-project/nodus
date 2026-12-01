@@ -15,11 +15,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
 import { ChatComposer } from './chat-composer.js';
+import { useChatPrefs } from './chat-prefs.js';
 import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
 import type { ComposerSelection } from './selection-island.js';
 import { DayBubble } from './day-bubble.js';
 import { DayChip } from './day-chip.js';
+import { MessageAuthorAvatar } from './message-avatar.js';
 import { toFavoriteMessage } from './favorite-message.js';
 import { ensureOlderPage } from './messages-history.js';
 import { useFavorites } from './favorites-api.js';
@@ -68,6 +70,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   const listQuery = useConversations();
   const conversation = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
   const meId = useAuthStore((s) => s.user?.id ?? null);
+  const align = useChatPrefs((s) => s.align);
 
   // Реконсилейшн серверного черновика — синхронно до рендера композера (#132).
   useState(() => {
@@ -170,6 +173,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
     meId: meId ?? undefined,
     viewportRef,
     enabled: true,
+    compensateGrowth: false,
   });
 
   // Островок селекта витрины (#215): корзина доступна ВСЕГДА (маршрутизация
@@ -220,24 +224,39 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
     () =>
       runs.flatMap((run, runIndex) => {
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
+        const dayLabel = formatDayLabel(run.first.createdAt);
         const newDay = startsNewDay(prevRun?.last, run.first);
-        return splitRun(run).map((part, partIndex) => ({
-          key: part.first.id,
-          day: formatDayLabel(run.first.createdAt),
-          messageIds: part.items.map((message) => message.id),
-          seriesKey: run.first.id,
-          seriesPart: partIndex,
-          spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
-          node: (
-            <>
-              {partIndex === 0 && newDay ? (
-                <MessageScrollerItem>
-                  <DayChip label={formatDayLabel(run.first.createdAt)} />
-                </MessageScrollerItem>
-              ) : null}
+        const atEnd = run.mine && align === 'both';
+        const series = {
+          key: run.first.id,
+          atEnd,
+          renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
+        };
+        const out: FeedBlock[] = [];
+        if (newDay) {
+          out.push({
+            key: `day:${run.first.id}`,
+            spacingBefore: 'series',
+            node: (
+              <MessageScrollerItem>
+                <DayChip label={dayLabel} />
+              </MessageScrollerItem>
+            ),
+          });
+        }
+        for (const [partIndex, part] of splitRun(run).entries()) {
+          out.push({
+            key: part.first.id,
+            day: dayLabel,
+            messageIds: part.items.map((message) => message.id),
+            spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
+            series,
+            node: (
               <MessageRunView
                 run={part}
                 part={part}
+                align={align}
+                omitAvatar
                 showName={!run.mine}
                 renderItem={(message, attrs) => (
                   <FavoriteRunMessage
@@ -271,11 +290,13 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                   />
                 )}
               />
-            </>
-          ),
-        }));
+            ),
+          });
+        }
+        return out;
       }),
     [
+      align,
       cardsById,
       conversationId,
       feedCardIds,
@@ -286,7 +307,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
       selectionActive,
     ],
   );
-  const feedWindow = useFeedWindow({ scope, blocks, viewportRef });
+  const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
 
   return (
@@ -304,7 +325,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
           {/* Своя отправка дотягивает ленту до конца с любой позиции (#215):
             композер витрины пишет scroll-end-запрос по тому же scope —
             резидент, как у ленты беседы (conversation-pane). */}
-          <ScrollEndResponder scope={scope} />
+          <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
           <JumpResponder
             conversationId={conversationId}
             threadRootId={null}
@@ -328,7 +349,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                     </Empty>
                   </div>
                 ) : (
-                  <MessageGroup className="gap-3">
+                  <MessageGroup className="gap-0">
                     {/* Sentinel истории — первый элемент витрины (#307). */}
                     {topSentinel}
                     {/* Окно ленты (#1134): серии у экрана, геометрию держит одна

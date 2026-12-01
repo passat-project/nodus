@@ -129,14 +129,15 @@ export function ChannelFeed({
     const t = window.setTimeout(() => setAnchoring(false), ANCHOR_TIMEOUT_MS);
     return () => window.clearTimeout(t);
   }, [anchoring]);
-  // Догон чужих постов + pre-paint компенсация роста (#175): общий механизм
-  // с лентой беседы; включён после якоря.
+  // Догон чужих постов (#175): общий механизм с лентой беседы; включён после
+  // якоря. Удержание низа при росте постов ведёт окно ленты (`pinBottom`).
   useIncomingFollow({
     scope,
     items: roots,
     meId: me?.id,
     viewportRef,
     enabled: !anchoring,
+    compensateGrowth: false,
   });
   const repliesByRoot = useMemo(() => {
     const map = new Map<string, typeof items>();
@@ -183,7 +184,7 @@ export function ChannelFeed({
     onOpenThread,
     onCloseThread,
   });
-  const feedWindow = useFeedWindow({ scope, blocks, viewportRef });
+  const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: !anchoring });
   const windowApi = feedWindow.api;
   useJumpResponder({
     conversationId,
@@ -249,7 +250,7 @@ export function ChannelFeed({
               onRestored={releaseAnchor}
             />
           ) : null}
-          <ScrollEndResponder scope={scope} />
+          <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
           {/* Браузерное якорение выключено: геометрию держит окно ленты —
               ровно одна компенсация (#1133). */}
           <MessageScroller className="min-h-0 flex-1">
@@ -270,7 +271,7 @@ export function ChannelFeed({
                     </Empty>
                   </div>
                 ) : (
-                  <MessageGroup className="gap-3">
+                  <MessageGroup className="gap-0">
                     {/* Sentinel истории — первый элемент ленты (#307). */}
                     {topSentinel}
                     {/* Р.7: лента ЯКОРИТСЯ НИЗОМ (модель Telegram: переписка
@@ -287,7 +288,7 @@ export function ChannelFeed({
                     <ConversationViewsLine
                       conversationId={conversationId}
                       messages={roots}
-                      className="-mt-[3px]"
+                      className="mt-[calc(0.75rem-3px)]"
                     />
                   </MessageGroup>
                 )}

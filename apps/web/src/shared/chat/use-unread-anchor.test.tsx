@@ -50,9 +50,10 @@ function viewportWith(ids: string[]): { current: HTMLElement } {
   return { current: el };
 }
 
-/** Механика окна ленты: окно монтируется к цели, строка приходит колбэку. */
+/** Механика окна ленты: окно монтируется к цели через restore/reveal. */
 function windowWith(rows: Record<string, HTMLElement>): FeedWindowApi & {
   reveal: ReturnType<typeof vi.fn>;
+  restore: ReturnType<typeof vi.fn>;
 } {
   const reveal = vi.fn((messageId: string, onReady: (row: HTMLElement) => void) => {
     const row = rows[messageId];
@@ -60,10 +61,18 @@ function windowWith(rows: Record<string, HTMLElement>): FeedWindowApi & {
     queueMicrotask(() => onReady(row));
     return true;
   });
+  const restore = vi.fn((messageId: string, onReady: (row: HTMLElement) => void) => {
+    const row = rows[messageId];
+    if (!row) return false;
+    queueMicrotask(() => onReady(row));
+    return true;
+  });
   return {
     reveal,
-    restore: () => false,
+    revealTail: () => false,
+    restore,
     mountAround: () => false,
+    isTailMounted: () => true,
     scrollTarget: () => null,
     afterScroll: () => undefined,
   };
@@ -142,7 +151,7 @@ describe('UnreadAnchor: фиксация по готовым данным (#880)
 });
 
 describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
-  it('первое непрочитанное вне окна — окно монтируется к цели, скролл по смонтированной строке', async () => {
+  it('первое непрочитанное вне окна — окно монтируется к цели через reveal, скролл по резолверу', async () => {
     const onAnchored = vi.fn();
     const row = document.createElement('div');
     row.setAttribute('data-message-id', 'm2');
@@ -164,16 +173,18 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
 
     expect(feedWindow.reveal).toHaveBeenCalledTimes(1);
     expect(feedWindow.reveal.mock.calls[0]![0]).toBe('m2');
+    viewportRef.current.appendChild(row);
     await Promise.resolve();
     expect(scrollMessageIntoView).toHaveBeenCalledTimes(1);
     const [target, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
-    expect(target).toBe(row);
+    expect(typeof target).toBe('function');
+    expect((target as () => HTMLElement | null)()).toBe(row);
     expect(container).toBe(viewportRef.current);
     expect(options).toEqual({ align: 'start', margin: 48 });
     expect(onAnchored).toHaveBeenCalledTimes(1);
   });
 
-  it('jump-цель вне окна — окно к цели, запрос израсходован и строка вспыхнула', async () => {
+  it('jump-цель вне окна — окно к цели через reveal, запрос израсходован и строка вспыхнула', async () => {
     const consume = vi.spyOn(useJumpStore.getState(), 'consume');
     const flash = vi.spyOn(useFlashStore.getState(), 'flash');
     const row = document.createElement('div');
@@ -216,7 +227,6 @@ describe('UnreadAnchor: цель вне окна ленты (#1134)', () => {
       />,
     );
     expect(feedWindow.reveal).toHaveBeenCalledTimes(1);
-    expect(feedWindow.reveal.mock.calls[0]![0]).toBe('m2');
     expect(scrollMessageIntoView).not.toHaveBeenCalled();
   });
 });

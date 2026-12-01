@@ -62,35 +62,42 @@ export function UnreadAnchor({
 }): null {
   const settled = useRef(false);
 
+  // Строго `useEffect`, не `useLayoutEffect`: при холодном входе `MessageScroller`
+  // монтируется со скелетоном, и его `MutationObserver` применяет дефолтный
+  // прыжок «в конец» микрозадачей ПОСЛЕ `useLayoutEffect`, но ДО `useEffect`
+  // (docs/gotchas/chat-feed.md). `useEffect` гарантированно срабатывает позже
+  // и побеждает прыжок в конец.
   useEffect(() => {
     // Ждём готовые данные: устаревший кэш (isLoading=false, isFetching=true)
     // не содержит нового сообщения — фиксация на нём теряла якорь (#880).
     if (settled.current || isLoading || isFetching) return;
     settled.current = true;
     const viewport = viewportRef.current;
-    const scrollTo = (messageId: string, align: 'start' | 'center', margin?: number) => {
+    const scrollTo = (messageId: string, align: 'start' | 'center', margin?: number): boolean => {
       // Резолвер, не узел: за время доводки (~0.5 с) окно ленты может
       // пересоздать строку — захваченный узел «отсыхает» (scroll-jump.ts).
       const rowOf = (): HTMLElement | null =>
-        viewport?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`) ??
-        null;
+        viewportRef.current?.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(messageId)}"]`,
+        ) ?? null;
       if (viewport && rowOf()) {
         scrollMessageIntoView(rowOf, viewport, { align, margin });
         return true;
       }
       // Строки нет в DOM — вне окна ленты: окно монтируется к цели, скролл —
-      // после монтажа (до отрисовки).
+      // после монтажа (до отрисовки) и также через резолвер `rowOf`.
       return Boolean(
         viewport &&
-        feedWindow.reveal(messageId, (row) =>
-          scrollMessageIntoView(row, viewport, { align, margin }),
-        ),
+        feedWindow.reveal(messageId, () => {
+          const current = viewportRef.current;
+          if (current) scrollMessageIntoView(rowOf, current, { align, margin });
+        }),
       );
     };
     if (jump !== null) {
       // Цель в окне — запрос исполнен здесь (исполнитель прыжка молчит),
       // вспышка как у обычного прыжка. Цели нет — оставляем исполнителю:
-      // он покажет тост «недоступно».
+      // он догрузит историю или покажет тост «недоступно».
       if (scrollTo(jump.messageId, 'center')) {
         useJumpStore.getState().consume(jump.nonce);
         useFlashStore.getState().flash(jump.messageId);

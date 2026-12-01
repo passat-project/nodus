@@ -11,9 +11,9 @@ import {
 
 import { flushSync } from 'react-dom';
 
+import { isWindowAttentive } from '../attention/attention-store.js';
 import { applySpacer, type FeedWindowView, type WindowState } from './feed-window-blocks.js';
 import {
-  clampWindow,
   EMPTY_RANGE,
   type FeedWindowRange,
   pruneToKeys,
@@ -22,18 +22,16 @@ import {
   sameRange,
   spacerPair,
   tailRange,
-  visibleRange,
-  windowAround,
-  windowSlack,
 } from './feed-window-core.js';
 import {
   anchorShift,
+  applyScrollShift,
   captureAnchor,
   columnGapOf,
   measureBlocks,
   measureHeader,
+  nextWindowRange,
   rowIn,
-  SHIFT_EPSILON_PX,
   type FeedAnchor,
   type FeedSnapshot,
 } from './feed-window-geometry.js';
@@ -45,11 +43,15 @@ import {
   tailCountFor,
 } from './feed-window-heights.js';
 import { createFeedNavigation, type PendingReveal } from './feed-window-navigation.js';
+import { isScrollAnimating } from './scroll-owner.js';
 import { useFeedResizeObserver } from './use-feed-window-observer.js';
-import { useRunAvatarConductor } from './use-run-avatar-conductor.js';
 import type { FeedBlock, FeedList, FeedWindowApi } from './feed-window-types.js';
 
-export type { FeedBlock, FeedWindowApi } from './feed-window-types.js';
+export type { FeedBlock, FeedSeriesMeta, FeedWindowApi } from './feed-window-types.js';
+
+/** Порог «прижат к самому низу» для атомарного удержания низа при росте
+ *  нижних пузырей (реакции, правка) — совпадает с порогом примитива 8 px. */
+const PIN_BOTTOM_EPSILON_PX = 8;
 
 /**
  * Окно ленты (#1134, #1133): в DOM живут только блоки у экрана с запасом,
@@ -103,17 +105,23 @@ export type { FeedBlock, FeedWindowApi } from './feed-window-types.js';
 export function useFeedWindow({
   scope,
   blocks,
-  gap = 12,
+  gap = 0,
   viewportRef,
+  pinBottom = false,
 }: {
   /** Ключ памяти высот (беседа/тред) — измерения переживают переключение. */
   scope: string;
   blocks: readonly FeedBlock[];
-  /** Зазор между блоками колонки (px) — только до первого замера живой
-   *  раскладки: масштаб интерфейса меняет rem (`gap-3` — это 12…15 px),
-   *  поэтому таблица меряет зазор колонки сама (`columnGap`). */
+  /** Зазор между блоками колонки (px): у хостов с внутренним `padding-top`
+   *  блоков равен 0 (без отрицательных margin на распорках); у стендов с
+   *  `row-gap` — стартовое значение до первого замера `columnGapOf`. */
   gap?: number;
   viewportRef: RefObject<HTMLElement | null>;
+  /** Удерживать низ ленты при росте последнего пузыря (реакции/правка),
+   *  пока читатель прижат к низу и вкладка активна. Включать после якорной
+   *  фазы: заменяет отдельный компенсатор `useIncomingFollow`, исключая
+   *  двойной сдвиг при догрузке истории сверху. */
+  pinBottom?: boolean;
 }): FeedWindowView & { api: FeedWindowApi } {
   const keys = useMemo(() => blocks.map((block) => block.key), [blocks]);
   const keyIndex = useMemo(() => new Map(keys.map((key, i) => [key, i])), [keys]);
@@ -128,8 +136,12 @@ export function useFeedWindow({
   const initialEstimate = useMemo(() => averageBlockHeight(scope), [scope]);
   const estimate = useRef(initialEstimate);
   const gapRef = useRef(gap);
-  /** Экран у конца списка (читатель у низа) — по последнему проходу геометрии. */
+  /** Экран у конца списка (читатель у низа) — для переноса окна на новый список. */
   const followTail = useRef(true);
+  /** Читатель прижат к самому низу (≤ 8 px) — для удержания низа при росте пузырей. */
+  const pinnedAtBottom = useRef(true);
+  const pinBottomRef = useRef(pinBottom);
+  pinBottomRef.current = pinBottom;
   const latest = useRef<FeedList>({ blocks, keys, keyIndex, blockOfMessage, range: EMPTY_RANGE });
   /** Стартовый хвост на сейчас (блоков). */
   const tailCount = useCallback(
@@ -153,30 +165,33 @@ export function useFeedWindow({
   // окно целиком (все блоки размонтировались кадром, таблица и якорь — в ноль).
   // Распорки нового диапазона — в ТОМ ЖЕ коммите (см. «Распорки меняются…»).
   const [list, setList] = useState<WindowState>(() => {
-    const range = tailRange(tailCount(), keys.length);
+    const initRange = tailRange(tailCount(), keys.length);
+    const gap0 = gapRef.current;
     return {
       keys,
-      range,
-      spacers: spacerPair(predict(keys), range, gapRef.current),
-      gap: gapRef.current,
+      range: initRange,
+      spacers: spacerPair(predict(keys), initRange, gap0),
+      gap: gap0,
     };
   });
   const stale = !sameKeys(list.keys, keys);
   if (stale) {
-    const range = remapRange(list.range, list.keys, keys, (id) => blockOfMessage.get(id), {
+    const nextRange = remapRange(list.range, list.keys, keys, (id) => blockOfMessage.get(id), {
       tailCount: tailCount(),
       followTail: followTail.current,
     });
-    const columnGap = gapRef.current;
+    const gap0 = gapRef.current;
     setList({
       keys,
-      range,
-      spacers: spacerPair(predict(keys), range, columnGap),
-      gap: columnGap,
+      range: nextRange,
+      spacers: spacerPair(predict(keys), nextRange, gap0),
+      gap: gap0,
     });
   }
   const range = stale ? EMPTY_RANGE : list.range;
-  latest.current = { blocks, keys, keyIndex, blockOfMessage, range };
+  // Обновляем снимок только на актуальном проходе (не на отбрасываемом stale),
+  // чтобы layout-эффекты детей (`FeedPositionAnchor`) видели свежие блоки/окно.
+  if (!stale) latest.current = { blocks, keys, keyIndex, blockOfMessage, range };
 
   const blockEls = useRef(new Map<string, HTMLElement>());
   const refCallbacks = useRef(new Map<string, RefCallback<HTMLDivElement>>());
@@ -185,6 +200,8 @@ export function useFeedWindow({
   /** Таблица прошлой геометрии — «до изменения»: сдвиг считается против неё. */
   const snapshot = useRef<FeedSnapshot | null>(null);
   const pendingReveal = useRef<PendingReveal | null>(null);
+  /** Последний коммит, прошедший `sync()`: пропускаем холостые ререндеры. */
+  const syncedRef = useRef<{ blocks: readonly FeedBlock[]; range: FeedWindowRange } | null>(null);
 
   const overscan = useCallback((): number => {
     const viewport = viewportRef.current;
@@ -202,14 +219,14 @@ export function useFeedWindow({
     [viewportRef],
   );
 
-  /** Читатель у низа (экран в половине запаса от конца списка) — так решается
-   *  перенос окна на новый список: у короткой ленты окно доходит до конца
-   *  всегда, и сверка по границе уводила окно от читателя у начала. */
+  /** Читатель у низа (экран в половине запаса от конца списка — для переноса
+   *  окна; в пределах 8 px от дна — для удержания низа при росте пузырей). */
   const trackFollow = useCallback((): void => {
     const viewport = viewportRef.current;
     if (!viewport) return;
-    followTail.current =
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= overscan() / 2;
+    const distanceToBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    followTail.current = distanceToBottom <= overscan() / 2;
+    pinnedAtBottom.current = distanceToBottom <= PIN_BOTTOM_EPSILON_PX;
   }, [overscan, viewportRef]);
 
   /** Переснять якорь по живой прокрутке: прыжок или прокрутка увели экран от
@@ -221,53 +238,66 @@ export function useFeedWindow({
     snapshot.current = { ...current, anchor: capture(current.offsets, current.header) };
   }, [capture, trackFollow]);
 
-  /** Один проход геометрии: измерить → распорки → удержать якорь → новый якорь. */
-  const sync = useCallback((): void => {
-    const viewport = viewportRef.current;
-    const current = latest.current;
-    const { blocks, range } = current;
-    if (!viewport) return;
-    if (blocks.length === 0 || range.start >= range.end) {
-      snapshot.current = null;
-      return;
-    }
-    // Зазор колонки — из живой раскладки (стенд без раскладки — прежний замер
-    // либо проп); запоминается: на нём же предсказываются распорки в рендере.
-    const gap = columnGapOf(blockEls.current, gapRef.current);
-    gapRef.current = gap;
-    // 1. Таблица высот (feed-window-geometry.ts): измерить отрисованные →
-    //    память; остальное — память либо оценка, живущая до измерения.
-    const measured = measureBlocks(scope, current, blockEls.current, estimate.current, gap);
-    estimate.current = measured.estimate;
-    const offsets = measured.offsets;
+  /** Один проход геометрии (один read-батч → один write-батч, без двойного
+   *  forced layout): измерить блоки, шапку и сдвиг якоря → обновить распорки →
+   *  удержать якорь (либо низ при росте последнего пузыря) → переснять якорь.
+   *  `skipShift` — когда сразу после прохода сработает `pendingReveal`: старый
+   *  якорь уже неактуален, лишнюю запись в `scrollTop` не делаем. */
+  const sync = useCallback(
+    (skipShift = false): void => {
+      const viewport = viewportRef.current;
+      const current = latest.current;
+      const { blocks: curBlocks, range: curRange } = current;
+      if (!viewport) return;
+      if (curBlocks.length === 0 || curRange.start >= curRange.end) {
+        snapshot.current = null;
+        return;
+      }
+      const wasPinnedAtBottom = pinnedAtBottom.current;
+      // === READ-БАТЧ (до любых мутаций DOM) ===
+      const gap = columnGapOf(topSpacerRef.current, blockEls.current, gapRef.current);
+      gapRef.current = gap;
+      const measured = measureBlocks(scope, current, blockEls.current, estimate.current, gap);
+      estimate.current = measured.estimate;
+      const offsets = measured.offsets;
 
-    // 2. Распорки — точная высота скрытых блоков (в коммите они встали
-    //    предсказанными по прошлой таблице — здесь только уточнение). ДО
-    //    сдвига якоря: браузер режет scrollTop по ТЕКУЩЕЙ высоте прокрутки.
-    const [top, bottom] = spacerPair(offsets, range, gap);
-    applySpacer(topSpacerRef.current, top, gap);
-    applySpacer(bottomSpacerRef.current, bottom, gap);
+      const previous = snapshot.current;
+      const header = measureHeader(
+        current,
+        blockEls.current,
+        topSpacerRef.current,
+        viewport,
+        offsets,
+        gap,
+        previous?.header ?? 0,
+      );
+      const shift =
+        !skipShift && previous?.anchor
+          ? anchorShift(previous.anchor, current, blockEls.current, offsets)
+          : 0;
+      const [top, bottom] = spacerPair(offsets, curRange, gap);
 
-    const previous = snapshot.current;
-    const header = measureHeader(
-      current,
-      blockEls.current,
-      viewport,
-      offsets,
-      previous?.header ?? 0,
-    );
+      // === WRITE-БАТЧ ===
+      // Распорки — ДО сдвига якоря: браузер режет scrollTop по текущей высоте.
+      applySpacer(topSpacerRef.current, top, gap);
+      applySpacer(bottomSpacerRef.current, bottom, gap);
 
-    // 3. Удержать якорь — сдвиг против прошлой таблицы (якорь всегда несёт
-    //    сообщение-ключ; его виды и правила замера — feed-window-geometry.ts).
-    if (previous?.anchor) {
-      const shift = anchorShift(previous.anchor, current, blockEls.current, offsets);
-      if (Math.abs(shift) > SHIFT_EPSILON_PX) viewport.scrollTop += shift;
-    }
+      if (!skipShift) {
+        applyScrollShift(
+          viewport,
+          shift,
+          pinBottomRef.current &&
+            wasPinnedAtBottom &&
+            !isScrollAnimating(viewport) &&
+            isWindowAttentive(),
+        );
+      }
 
-    trackFollow();
-    // 4. Новый якорь — по живой геометрии.
-    snapshot.current = { offsets, header, anchor: capture(offsets, header) };
-  }, [capture, scope, trackFollow, viewportRef]);
+      trackFollow();
+      snapshot.current = { offsets, header, anchor: capture(offsets, header) };
+    },
+    [capture, scope, trackFollow, viewportRef],
+  );
 
   /** Окно по цели: прыжок, место чтения, дотяжка перелёта (feed-window-navigation.ts). */
   const navigation = useMemo(
@@ -287,37 +317,21 @@ export function useFeedWindow({
     [blockEls, gapRef, latest, overscan, pendingReveal, predict, settle, snapshot, viewportRef],
   );
 
-  /** Экран у края окна ближе половины запаса — окно пошире; null — окно держит. */
-  const nextWindow = useCallback((): FeedWindowRange | null => {
-    const viewport = viewportRef.current;
-    const { blocks, range } = latest.current;
-    const current = snapshot.current;
-    if (!viewport || blocks.length === 0) return null;
-    if (!current || current.offsets.length !== blocks.length + 1) return null;
-    const { offsets, header } = current;
-    // Верхний край экрана в координатах таблицы блоков.
-    const top = viewport.scrollTop - header;
-    const slack = windowSlack(
-      offsets,
-      range,
-      visibleRange(offsets, gapRef.current, top, viewport.clientHeight),
-    );
-    const reserve = overscan() / 2;
-    if (slack.top >= reserve && slack.bottom >= reserve) return null;
-    const next = clampWindow(
-      windowAround(offsets, gapRef.current, top, viewport.clientHeight, overscan()),
-    );
-    return sameRange(next, range) ? null : next;
-  }, [overscan, viewportRef]);
-
   /** Экран ушёл от окна — переставить окно к экрану синхронно, до отрисовки.
    *  Распорки — тем же коммитом: высота прокрутки не проваливается. */
   const moveWindow = useCallback((): void => {
-    const next = nextWindow();
+    const { blocks: curBlocks, range: curRange } = latest.current;
+    const next = nextWindowRange(
+      viewportRef.current,
+      curBlocks.length,
+      curRange,
+      snapshot.current,
+      gapRef.current,
+      overscan(),
+    );
     if (!next) return;
-    const { commitWindow } = navigation;
-    flushSync(() => commitWindow(next));
-  }, [navigation, nextWindow]);
+    flushSync(() => navigation.commitWindow(next));
+  }, [navigation, overscan, viewportRef]);
 
   /** Якорь — под живым краем экрана, окно — вокруг экрана (программный скролл). */
   const afterScroll = useCallback((): void => {
@@ -326,8 +340,8 @@ export function useFeedWindow({
   }, [moveWindow, settle]);
 
   const api = useMemo(() => {
-    const { reveal, restore, mountAround, scrollTarget } = navigation;
-    return { reveal, restore, mountAround, scrollTarget, afterScroll };
+    const { reveal, revealTail, restore, mountAround, isTailMounted, scrollTarget } = navigation;
+    return { reveal, revealTail, restore, mountAround, isTailMounted, scrollTarget, afterScroll };
   }, [afterScroll, navigation]);
 
   const blockRef = useCallback((key: string): RefCallback<HTMLDivElement> => {
@@ -344,23 +358,28 @@ export function useFeedWindow({
 
   // Карта ref-колбэков живёт по списку — как память высот: ключи блоков
   // меняются при сдвиге частей догрузкой (канал-монолог, «Избранное»), и без
-  // чистки карта копила бы запись на каждый уникальный ключ за жизнь хоста
-  // (minor валидатора 2.1). Удаление из карты не ломает уже привязанные
-  // ссылки: колбэк смонтированного блока живёт до его рефа.
+  // чистки карта копила бы запись на каждый уникальный ключ за жизнь хоста.
   useEffect(() => {
     pruneToKeys(refCallbacks.current, keyIndex);
   }, [keyIndex]);
 
-  // После КАЖДОГО коммита, до отрисовки: таблица прошлого прохода — «до
-  // изменения», считаем сдвиг против неё. Здесь же — исполнение прыжка и
-  // восстановления места: позже layout-эффектов всех детей хозяина.
+  // После коммита, до отрисовки: считаем геометрию только если изменились
+  // блоки, окно или ждёт отложенное восстановление/показ (`pendingReveal`) —
+  // холостые ререндеры хоста (ховер, печать, счётчики соседних бесед) не
+  // дёргают forced layout. Рост строк внутри блока ловит ResizeObserver ниже.
   useLayoutEffect(() => {
-    sync();
+    const prev = syncedRef.current;
+    const unchanged = prev !== null && prev.blocks === blocks && sameRange(prev.range, range);
+    if (unchanged && !pendingReveal.current) return;
+    syncedRef.current = { blocks, range };
     const pending = pendingReveal.current;
     const viewport = viewportRef.current;
-    if (!pending || !viewport) return;
-    const row = rowIn(viewport, pending.messageId);
-    if (row) {
+    const row =
+      pending && viewport && pending.messageId !== null ? rowIn(viewport, pending.messageId) : null;
+    const ready =
+      pending !== null && viewport !== null && (pending.messageId === null || row !== null);
+    sync(ready);
+    if (ready) {
       pendingReveal.current = null;
       pending.onReady(row);
       settle();
@@ -369,26 +388,34 @@ export function useFeedWindow({
 
   // Рост строк (картинки, превью, шрифт, ширина колонки) — после раскладки, до
   // отрисовки кадра: полный проход геометрии, окно при необходимости
-  // переставляется в том же кадре.
+  // переставляется в том же кадре. Во время активной анимации перелёта
+  // (`isScrollAnimating`) только обновляем таблицу высот и распорки без сдвига
+  // `scrollTop` и без пересборки окна — анимация сама ведёт прокрутку.
   const onResize = useCallback((): void => {
-    sync();
-    moveWindow();
-  }, [moveWindow, sync]);
+    const viewport = viewportRef.current;
+    const owned = Boolean(viewport && isScrollAnimating(viewport));
+    sync(owned);
+    if (!owned) moveWindow();
+  }, [moveWindow, sync, viewportRef]);
   useFeedResizeObserver({ keys, range, blockEls, onResize });
-  useRunAvatarConductor(viewportRef, `${range.start}:${range.end}:${keys.length}`);
 
   // Прокрутка: якорь — под живым краем экрана (первый видимый ряд мог
   // смениться); экран подошёл к краю окна — окно переставляется СИНХРОННО в
-  // том же кадре, до отрисовки (иначе мелькает распорка).
+  // том же кадре, до отрисовки (иначе мелькает распорка). Пока прокрутку ведёт
+  // наша короткая плавная анимация (Telegram-перелёт по уже смонтированному
+  // окну — `isScrollAnimating`), окно НЕ дёргаем: перелёт идёт в чистых 60 fps,
+  // а по завершении (или перехвате читателем) вызывается `afterScroll`.
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     let frame = 0;
     const onScroll = (): void => {
+      if (isScrollAnimating(viewport)) return;
       settle();
       if (frame !== 0) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
+        if (isScrollAnimating(viewport)) return;
         afterScroll();
       });
     };

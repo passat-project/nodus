@@ -1,56 +1,73 @@
 /**
- * Анимация программной прокрутки ленты: перелёт к цели и доводка по живой
- * геометрии. Хозяин прокрутки и уступка читателю — `scroll-owner.ts`; цель и
- * её геометрия — `scroll-target.ts`; публичная точка — `scroll-jump.ts`.
+ * Анимация программной прокрутки ленты: один непрерывный плавный перелёт
+ * (модель Telegram `fastSmoothScroll`) и короткая доводка по живой геометрии.
+ * Хозяин прокрутки и уступка читателю — `scroll-owner.ts`; цель и её геометрия —
+ * `scroll-target.ts`; публичная точка — `scroll-jump.ts`.
  */
 
 import { bindScrollOwner, releaseScrollOwner } from './scroll-owner.js';
 import { resolveTarget, type ScrollIntoViewOptions } from './scroll-target.js';
 
-/** Длительность собственной плавной прокрутки (нативная не корректируется). */
-const SMOOTH_SCROLL_MS = 320;
-/** Дольше этого анимация не длится даже на гигантской истории: пользователь
- *  не ждёт; скорость растёт, но перелёт остаётся видимым движением. */
-const MAX_SMOOTH_SCROLL_MS = 640;
-/** Комфортная скорость длинного перелёта: мс = расстояние / 10 px за мс. */
-const SMOOTH_PX_PER_MS = 10;
-/** Потолок дополнительных этапов перелёта: каждый дотягивает окно ленты до
- *  блока цели и проходит остаток. Хватает с избытком: после первого строка
- *  цели смонтирована, и ведёт уже живая геометрия. */
-const MAX_APPROACH_STAGES = 3;
+/** Минимальная и максимальная длительность плавного перелёта (мс):
+ *  короткий прыжок — 240 мс (бодро), полный перелёт на ~1.25 экрана — до
+ *  420 мс с бархатным замедлением (`easeOutCubic`), как в Telegram. */
+const MIN_SMOOTH_SCROLL_MS = 240;
+const MAX_SMOOTH_SCROLL_MS = 420;
+const SMOOTH_MS_PER_PX = 0.16;
+
+/** Границы дистанции видимого доезда при дальнем перелёте (модель Telegram
+ *  `maxDistance`): ~1.25 высоты экрана, но в пределах [600, 1200] px —
+ *  достаточно для чёткого плавного движения в нужную сторону и полностью
+ *  помещается в заранее смонтированное окно без единой пересборки DOM в полёте. */
+const FAST_JUMP_MIN_PX = 600;
+const FAST_JUMP_MAX_PX = 1200;
+const FAST_JUMP_VIEWPORT_FACTOR = 1.25;
+
+/** Запас окна сверх дистанции видимого доезда (px), чтобы при старте
+ *  пред-прыжка за экраном уже лежали реальные блоки, а не распорка. */
+export const FAST_JUMP_OVERSCAN_BUFFER_PX = 500;
+
 /** Доводка живёт столько кадров (~0,5 с). */
 const SETTLE_FRAMES = 30;
-/** Доводка ждёт строку цели столько кадров: окно ленты монтирует её на кадр
- *  позже перелёта, а гаснувшая доводка уже ничего не исправит. */
+/** Доводка ждёт строку цели столько кадров. */
 const SETTLE_MISSING_FRAMES = 8;
 
-/** Длительность: база 320 мс на близких прыжках, на длинных — растёт, но
- *  упирается в потолок 640 мс (гигантский чат не «едет вечность»). */
+/** Дистанция видимого плавного доезда (px) для контейнера ленты. */
+export function fastJumpDistance(container: HTMLElement): number {
+  return Math.min(
+    FAST_JUMP_MAX_PX,
+    Math.max(FAST_JUMP_MIN_PX, Math.round(container.clientHeight * FAST_JUMP_VIEWPORT_FACTOR)),
+  );
+}
+
+/** Длительность плавного перелёта (мс): 240 мс на коротких дистанциях,
+ *  до 420 мс на полном перелёте — одно движение без затягивания. */
 export function smoothDurationFor(distance: number): number {
   return Math.min(
     MAX_SMOOTH_SCROLL_MS,
-    Math.max(SMOOTH_SCROLL_MS, Math.abs(distance) / SMOOTH_PX_PER_MS),
+    Math.max(
+      MIN_SMOOTH_SCROLL_MS,
+      Math.round(MIN_SMOOTH_SCROLL_MS + Math.abs(distance) * SMOOTH_MS_PER_PX),
+    ),
   );
 }
 
 interface SmoothHooks {
-  afterScroll?: () => void;
+  /** Вызывается по завершении анимации (и после `stop`, если нужно синхронизировать окно). */
   onDone?: () => void;
-  /** Перелёт к цели вне окна ленты: `live` — строка цели смонтирована,
-   *  `mount` — окно дотягивается до её блока. */
-  approach?: { live: () => boolean; mount: () => void };
+  /** Вызывается ПОСЛЕ завершения или прерывания — синхронизация окна ленты. */
+  afterScroll?: () => void;
 }
 
 /**
- * Собственная плавная анимация scrollTop (#845): цель — функция, считается
- * КАЖДЫЙ кадр (easeOutCubic, 320–640 мс по расстоянию), null — цель исчезла,
- * замираем. Одна механика и для плашки, и для конца ленты: нативная
- * `behavior:'smooth'` целится один раз по оценочной геометрии и промахивается.
- *
- * Длительность зависит от расстояния, но с потолком (320 → 640 мс): близкий
- * прыжок — привычные 0,3 с, гигантская история — быстрее, но всё же видимым
- * движением, без мгновенного телепорта. Системное «меньше движения» портал НЕ
- * гасит (#1035): веб ведёт себя как десктопная оболочка.
+ * Собственная плавная анимация `scrollTop` (#845, модель Telegram):
+ * цель — функция, пересчитывается каждый кадр по живой геометрии (`easeOutCubic`,
+ * 240–420 мс). Пока анимация идёт (`scroll-owner.ts` держит контейнер), окно
+ * ленты НЕ переставляется (`isScrollAnimating`) — 0 перемонтирований DOM, чистые
+ * 60 fps. По окончании анимации снимается блокировка хозяина, вызывается
+ * `afterScroll` (один раз!) и `onDone`. При перехвате читателем (колесо, тач,
+ * бегунок, клавиши) анимация немедленно останавливается, `onDone` не зовётся.
+ * Системное «меньше движения» портал НЕ гасит (#1035).
  */
 export function smoothScrollTop(
   container: HTMLElement,
@@ -58,12 +75,11 @@ export function smoothScrollTop(
   hooks: SmoothHooks = {},
 ): void {
   releaseScrollOwner(container); // новый перелёт — прежний и его доводка останавливаются
-  let startTop = container.scrollTop;
+  const startTop = container.scrollTop;
   const first = target();
   if (first === null) return;
-  let duration = smoothDurationFor(first - startTop);
-  let startedAt = performance.now();
-  let stages = 0;
+  const duration = smoothDurationFor(first - startTop);
+  const startedAt = performance.now();
   let stopped = false;
   let unbind = (): void => undefined;
   const stop = (): void => {
@@ -71,39 +87,27 @@ export function smoothScrollTop(
     stopped = true;
     unbind();
   };
-  unbind = bindScrollOwner(container, stop);
+  unbind = bindScrollOwner(container, stop, true);
   const step = (): void => {
     if (stopped) return;
     const want = target();
     if (want === null) {
       stop();
+      hooks.afterScroll?.();
       return;
     }
     const t = Math.min(1, (performance.now() - startedAt) / duration);
+    // easeOutCubic: энергичный вход (ощущение прилёта издалека) и равномерное,
+    // бархатное замедление к точной посадке — как в Telegram.
     const ease = 1 - (1 - t) ** 3;
     container.scrollTop = startTop + (want - startTop) * ease;
-    hooks.afterScroll?.();
     if (t < 1) {
       requestAnimationFrame(step);
       return;
     }
-    // Этап кончился, а строка цели так и не смонтирована: таблица окна
-    // оценочная — в пути окно измеряло блоки, и цель «уплыла» дальше. Окно
-    // дотягивается до блока цели, остаток проходится новым этапом — уже по
-    // живой геометрии строки.
-    const approach = hooks.approach;
-    if (approach && !approach.live() && stages < MAX_APPROACH_STAGES) {
-      stages += 1;
-      approach.mount();
-      startTop = container.scrollTop;
-      startedAt = performance.now();
-      duration = smoothDurationFor((target() ?? startTop) - startTop);
-      requestAnimationFrame(step);
-      return;
-    }
-    container.scrollTop = target() ?? container.scrollTop; // снап по живой геометрии
-    hooks.afterScroll?.();
+    container.scrollTop = target() ?? container.scrollTop; // точный снап по живой геометрии
     stop();
+    hooks.afterScroll?.();
     hooks.onDone?.();
   };
   requestAnimationFrame(step);
@@ -111,9 +115,8 @@ export function smoothScrollTop(
 
 /** Доводка по живой геометрии: короткая rAF-петля (~0,5 с), гаснет сама;
  *  читатель, взявший прокрутку, прерывает её немедленно (`scroll-owner.ts`).
- *  Строки цели нет в DOM — ждёт её несколько кадров (окно ленты монтирует
- *  строку на кадр позже), затем гаснет. У конца ленты доводке нечего править:
- *  цель сидит ниже места посадки, а дальше конца прокрутки нет. */
+ *  Поправляет прокрутку, только если после посадки рядом с целью догрузилась
+ *  картинка или превью (сдвиг > 2 px). У конца ленты доводка гаснет сразу. */
 export function settleByGeometry(
   el: HTMLElement | (() => HTMLElement | null),
   container: HTMLElement,

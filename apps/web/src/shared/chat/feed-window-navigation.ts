@@ -5,6 +5,7 @@ import {
   clampWindow,
   sameRange,
   spacerPair,
+  windowAround,
   windowAroundBlock,
   type FeedWindowRange,
 } from './feed-window-core.js';
@@ -21,11 +22,12 @@ import type { FeedList, FeedWindowApi } from './feed-window-types.js';
  * поэтому объект навигации строится один раз.
  */
 
-/** Исполнение, отложенное до монтажа строки цели: проход геометрии хозяина
- *  (layout-эффект хука) зовёт `onReady` строкой. */
+/** Исполнение, отложенное до монтажа цели (строки или хвоста ленты): проход
+ *  геометрии хозяина (layout-эффект хука) зовёт `onReady` до отрисовки кадра. */
 export interface PendingReveal {
-  messageId: string;
-  onReady: (row: HTMLElement) => void;
+  /** id сообщения цели либо `null`, когда ждём монтаж хвостового окна. */
+  messageId: string | null;
+  onReady: (row: HTMLElement | null) => void;
 }
 
 export interface FeedNavigationAccess {
@@ -50,7 +52,7 @@ export interface FeedNavigationAccess {
 /** Окно по цели; `commitWindow` — обвязке хука: экран ушёл от окна. */
 export type FeedNavigation = Pick<
   FeedWindowApi,
-  'reveal' | 'restore' | 'mountAround' | 'scrollTarget'
+  'reveal' | 'revealTail' | 'restore' | 'mountAround' | 'isTailMounted' | 'scrollTarget'
 > & {
   /** Переставить окно к диапазону: распорки — по последней таблице высот, тем
    *  же изменением (вызывается обвязкой под `flushSync`). */
@@ -83,10 +85,10 @@ export function createFeedNavigation(access: FeedNavigationAccess): FeedNavigati
   /** Последняя таблица высот; её ещё нет — предсказание по памяти измерений. */
   const table = (): Float64Array => snapshot.current?.offsets ?? predict(latest.current.keys);
 
-  /** Окно вокруг блока, если нынешнее его не держит; null — менять нечего. */
-  const windowAt = (index: number): FeedWindowRange | null => {
+  /** Окно вокруг блока с запасом `pad`, если нынешнее его не покрывает; null — менять нечего. */
+  const windowAt = (index: number, pad = overscan()): FeedWindowRange | null => {
     const { range } = latest.current;
-    const next = clampWindow(windowAroundBlock(table(), gapRef.current, index, overscan()));
+    const next = clampWindow(windowAroundBlock(table(), gapRef.current, index, pad));
     return sameRange(next, range) ? null : next;
   };
 
@@ -96,20 +98,70 @@ export function createFeedNavigation(access: FeedNavigationAccess): FeedNavigati
     const gap = gapRef.current;
     setList({ keys, range: next, spacers: spacerPair(table(), next, gap), gap });
   };
-  const reveal: FeedWindowApi['reveal'] = (messageId, onReady) => {
+  const reveal: FeedWindowApi['reveal'] = (messageId, onReady, overscanPx) => {
     const viewport = viewportRef.current;
     const place = locate(messageId);
     if (!viewport || !place) return false;
     const row = rowIn(viewport, messageId);
-    if (row) {
+    if (overscanPx === undefined) {
+      if (row) {
+        onReady(row);
+        settle();
+        return true;
+      }
+      const next = windowAt(place.index);
+      if (!next) return false; // блок отрисован, строки в нём нет
+      pendingReveal.current = {
+        messageId,
+        onReady: (el) => {
+          if (el) onReady(el);
+        },
+      };
+      commitWindow(next);
+      return true;
+    }
+    const { range } = latest.current;
+    const pad = Math.max(overscan(), overscanPx);
+    const required = clampWindow(windowAroundBlock(table(), gapRef.current, place.index, pad));
+    // Текущее окно уже покрывает всю трассу подлёта вокруг цели.
+    if (required.start >= range.start && required.end <= range.end) {
+      if (!row) return false;
       onReady(row);
       settle();
       return true;
     }
-    const next = windowAt(place.index);
-    if (!next) return false; // блок отрисован, строки в нём нет
-    pendingReveal.current = { messageId, onReady };
-    commitWindow(next);
+    pendingReveal.current = {
+      messageId,
+      onReady: (el) => {
+        if (el) onReady(el);
+      },
+    };
+    commitWindow(required);
+    return true;
+  };
+
+  /** Подготовить хвостовое окно ленты без `flushSync`: когда окно уже
+   *  покрывает хвост с запасом `overscanPx` — зовёт `onReady` сразу, иначе
+   *  коммитит расширенный хвост и вызывает `onReady` в `useLayoutEffect`. */
+  const revealTail: FeedWindowApi['revealTail'] = (onReady, overscanPx) => {
+    const { blocks, range } = latest.current;
+    if (blocks.length === 0) return false;
+    const viewport = viewportRef.current;
+    const screen = viewport?.clientHeight || 900;
+    const pad = overscanPx === undefined ? overscan() : Math.max(overscan(), overscanPx);
+    const offsets = table();
+    const gap = gapRef.current;
+    const total = Math.max(0, (offsets[blocks.length] ?? 0) - gap);
+    const required = clampWindow(
+      windowAround(offsets, gap, Math.max(0, total - screen), screen, pad),
+    );
+    if (required.start >= range.start && required.end <= range.end) {
+      onReady();
+      settle();
+      return true;
+    }
+    pendingReveal.current = { messageId: null, onReady: () => onReady() };
+    commitWindow(required);
     return true;
   };
 
@@ -128,18 +180,29 @@ export function createFeedNavigation(access: FeedNavigationAccess): FeedNavigati
       const next = windowAt(place.index);
       if (next) commitWindow(next);
     }
-    pendingReveal.current = { messageId, onReady };
+    pendingReveal.current = {
+      messageId,
+      onReady: (el) => {
+        if (el) onReady(el);
+      },
+    };
     return true;
   };
 
-  const mountAround: FeedWindowApi['mountAround'] = (messageId) => {
+  const mountAround: FeedWindowApi['mountAround'] = (messageId, overscanPx) => {
     const place = locate(messageId);
     if (!place) return false;
-    if (place.inWindow) return true; // блок уже отрисован и измерен
-    const next = windowAt(place.index);
+    if (overscanPx === undefined && place.inWindow) return true;
+    const pad = overscanPx === undefined ? overscan() : Math.max(overscan(), overscanPx);
+    const next = windowAt(place.index, pad);
     if (!next) return true;
     flushSync(() => commitWindow(next));
     return true;
+  };
+
+  const isTailMounted: FeedWindowApi['isTailMounted'] = () => {
+    const { blocks, range } = latest.current;
+    return blocks.length === 0 || range.end >= blocks.length;
   };
 
   const scrollTarget: FeedWindowApi['scrollTarget'] = (messageId, options) => {
@@ -170,5 +233,5 @@ export function createFeedNavigation(access: FeedNavigationAccess): FeedNavigati
     return Math.min(Math.max(desired, 0), max);
   };
 
-  return { reveal, restore, mountAround, scrollTarget, commitWindow };
+  return { reveal, revealTail, restore, mountAround, isTailMounted, scrollTarget, commitWindow };
 }

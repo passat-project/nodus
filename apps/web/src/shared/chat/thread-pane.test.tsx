@@ -162,9 +162,11 @@ describe('ThreadPane — окно обсуждения (#1021, #1061)', () => {
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.length).toBeLessThanOrEqual((32 + 8 - 1) * 2);
       expect(rows[0]).toBe(['r1', 'r33', 'r65'][index]);
-      // Липкий аватар — у каждой части.
-      expect(block.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
     });
+    // Все части серии ответов разделяют ОДИН нативный sticky-аватар.
+    const group = document.querySelector('[data-feed-series="r1"]');
+    expect(group).not.toBeNull();
+    expect(group?.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
     // Имя автора — у корня и у ПЕРВОГО ответа серии, не у каждой части.
     const names = [...document.querySelectorAll('[data-feed-block] *')].filter(
       (el) => el.children.length === 0 && el.textContent === 'Автор Поста',

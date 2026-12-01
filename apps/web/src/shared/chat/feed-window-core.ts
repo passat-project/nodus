@@ -221,10 +221,21 @@ export function remapRange(
     return tailRange(tailCount, keys.length);
   }
   const index = new Map(keys.map((key, i) => [key, i]));
-  const firstKey = previousKeys[previous.start] ?? '';
-  const lastKey = previousKeys[previous.end - 1] ?? '';
-  const start = index.get(firstKey) ?? index.get(blockOfMessage(firstKey) ?? '');
-  const last = index.get(lastKey) ?? index.get(blockOfMessage(lastKey) ?? '');
+  const findKey = (key: string): number | undefined =>
+    index.get(key) ?? index.get(blockOfMessage(key) ?? '');
+  // Сканируем от границ внутрь: если крайний блок (например, отдельный
+  // DayChip при догрузке того же дня или удалённое сообщение) исчез из нового
+  // списка, окно держится за ближайший выживший блок, а не сбрасывается в хвост.
+  let start: number | undefined;
+  for (let i = previous.start; i < previous.end; i++) {
+    start = findKey(previousKeys[i] ?? '');
+    if (start !== undefined) break;
+  }
+  let last: number | undefined;
+  for (let i = previous.end - 1; i >= previous.start; i--) {
+    last = findKey(previousKeys[i] ?? '');
+    if (last !== undefined) break;
+  }
   if (start === undefined || last === undefined || last < start) {
     return tailRange(previous.end - previous.start, keys.length);
   }

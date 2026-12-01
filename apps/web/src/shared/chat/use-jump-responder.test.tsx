@@ -9,11 +9,14 @@ import { chatKeys } from './chat-keys.js';
 import type { HistoryPage } from './feed-merge.js';
 import { useFlashStore, useJumpStore } from './jump-store.js';
 import { JumpResponder } from './use-jump-responder.js';
-import { revealMessage, scrollMessageIntoView } from './scroll-jump.js';
+import { fastJumpToMessage, revealMessage } from './scroll-jump.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 vi.mock('../api-client.js', () => ({ api: vi.fn() }));
-vi.mock('./scroll-jump.js', () => ({ revealMessage: vi.fn(), scrollMessageIntoView: vi.fn() }));
+vi.mock('./scroll-jump.js', () => ({
+  revealMessage: vi.fn(),
+  fastJumpToMessage: vi.fn(),
+}));
 
 /**
  * Бэкфилл прыжка (#307): цель старее загруженного окна — резидент догружает
@@ -73,7 +76,7 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
   beforeEach(() => {
     vi.mocked(api).mockReset();
     vi.mocked(revealMessage).mockReset();
-    vi.mocked(scrollMessageIntoView).mockReset();
+    vi.mocked(fastJumpToMessage).mockReset();
     useJumpStore.setState({ target: null });
     useFlashStore.setState({ messageId: null });
   });
@@ -116,42 +119,7 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     expect(vi.mocked(api).mock.calls[0]?.[0]).toContain('cursor=cur-99');
   });
 
-  it('цель в ленте, но вне окна DOM (#1134): плавный перелёт по таблице окна, без бэкфилла', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
-      items: [m('far-target', 40), m('new', 100)],
-      nextCursor: 'cur-39', // граница есть: без окна пошёл бы бэкфилл
-    });
-    const viewport = document.createElement('div');
-    document.body.append(viewport); // строки цели в DOM нет — вне окна
-    const feedWindow: FeedWindowApi = {
-      reveal: vi.fn(() => false),
-      restore: vi.fn(() => false),
-      mountAround: vi.fn(() => false),
-      scrollTarget: vi.fn(() => 1000),
-      afterScroll: vi.fn(),
-    };
-    mount(client, viewport, 2, feedWindow);
-    act(() => {
-      useJumpStore.getState().request(CONV, 'far-target', null);
-    });
-
-    await vi.waitFor(() => expect(scrollMessageIntoView).toHaveBeenCalledTimes(1));
-    expect(vi.mocked(api)).not.toHaveBeenCalled(); // историю не качаем
-    expect(useJumpStore.getState().target).toBeNull(); // запрос израсходован
-    const resolver = vi.mocked(scrollMessageIntoView).mock.calls[0]![0] as () => HTMLElement | null;
-    const [, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
-    expect(container).toBe(viewport);
-    expect(resolver()).toBeNull(); // живой строки нет — ведёт flight
-    expect(options).toMatchObject({ align: 'center', behavior: 'smooth' });
-    expect(options.flight?.()).toBe(1000);
-    expect(options.afterScroll).toBe(feedWindow.afterScroll);
-    expect(useFlashStore.getState().messageId).toBeNull(); // вспышка — у цели
-    options.onDone?.();
-    expect(useFlashStore.getState().messageId).toBe('far-target');
-  });
-
-  it('дальняя цель вне окна: сначала монтируется, затем точная мгновенная посадка без лага перелёта', async () => {
+  it('цель в ленте (в окне или вне окна DOM, #1134): единый Telegram-перелёт fastJumpToMessage + вспышка, без бэкфилла', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
       items: [m('far-target', 40), m('new', 100)],
@@ -159,55 +127,72 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     });
     const viewport = document.createElement('div');
     document.body.append(viewport);
-    const row = document.createElement('div');
     const feedWindow: FeedWindowApi = {
-      reveal: vi.fn((_id, onReady) => {
-        onReady(row);
-        return true;
-      }),
+      reveal: vi.fn(() => false),
+      revealTail: vi.fn(() => true),
       restore: vi.fn(() => false),
-      mountAround: vi.fn(() => false),
+      mountAround: vi.fn(() => true),
+      isTailMounted: vi.fn(() => true),
       scrollTarget: vi.fn(() => 5200),
       afterScroll: vi.fn(),
     };
+    vi.mocked(fastJumpToMessage).mockReturnValue(true);
     mount(client, viewport, 2, feedWindow);
     act(() => {
       useJumpStore.getState().request(CONV, 'far-target', null);
     });
 
-    await vi.waitFor(() => expect(scrollMessageIntoView).toHaveBeenCalledTimes(1));
-    expect(feedWindow.reveal).toHaveBeenCalledWith('far-target', expect.any(Function));
-    const [, container, options] = vi.mocked(scrollMessageIntoView).mock.calls[0]!;
-    expect(container).toBe(viewport);
-    expect(options).toMatchObject({ align: 'center', behavior: 'auto' });
-    expect(options.flight).toBeUndefined(); // нет длинной анимации через окно
-    expect(options.afterScroll).toBe(feedWindow.afterScroll);
+    await vi.waitFor(() => expect(fastJumpToMessage).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api)).not.toHaveBeenCalled();
+    expect(useJumpStore.getState().target).toBeNull();
+    const [container, messageId, win, options] = vi.mocked(fastJumpToMessage).mock.calls[0]!;
+    expect(container).toBe(viewport);
+    expect(messageId).toBe('far-target');
+    expect(win).toBe(feedWindow);
+    expect(options).toMatchObject({ align: 'center', skipIfVisible: true });
+    expect(useFlashStore.getState().messageId).toBeNull(); // вспышка — по посадке
+    options.onDone?.();
+    expect(useFlashStore.getState().messageId).toBe('far-target');
   });
 
-  it('цели нет в ленте (окно молчит) — её ищет бэкфилл истории', async () => {
+  it('цели нет в ленте (fastJumpToMessage → false) — её ищет тихий пакетный бэкфилл по 100 сообщений', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
-      items: [m('new', 100)],
-      nextCursor: 'cur-99',
+      items: [m('new', 300)],
+      nextCursor: 'cur-299',
     });
-    vi.mocked(api).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api)
+      .mockResolvedValueOnce({ items: [m('mid', 200)], nextCursor: 'cur-199' })
+      .mockResolvedValueOnce({ items: [m('old-target', 100)], nextCursor: null });
+    vi.mocked(fastJumpToMessage).mockReturnValueOnce(false).mockReturnValueOnce(true);
+
     const viewport = document.createElement('div');
     document.body.append(viewport);
-    mount(client, viewport, 1, {
+    const feedWindow: FeedWindowApi = {
       reveal: () => false,
+      revealTail: () => false,
       restore: () => false,
       mountAround: () => false,
+      isTailMounted: () => true,
       scrollTarget: () => null,
       afterScroll: () => undefined,
-    });
+    };
+    mount(client, viewport, 1, feedWindow);
     act(() => {
-      useJumpStore.getState().request(CONV, 'missing', null);
+      useJumpStore.getState().request(CONV, 'old-target', null);
     });
 
-    await vi.waitFor(() => expect(useJumpStore.getState().target).toBeNull());
-    expect(scrollMessageIntoView).not.toHaveBeenCalled();
-    expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(
+        client.getQueryData<HistoryPage>(chatKeys.messages(CONV))?.items.map((x) => x.id),
+      ).toEqual(['old-target', 'mid', 'new']),
+    );
+    expect(vi.mocked(api)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api).mock.calls[0]?.[0]).toContain('limit=100');
+    // Эффект перезапускается на выросшем itemCount и стартует плавный перелёт.
+    mount(client, viewport, 3, feedWindow);
+    await vi.waitFor(() => expect(fastJumpToMessage).toHaveBeenCalledTimes(2));
+    expect(useJumpStore.getState().target).toBeNull();
   });
 
   it('исчерпание истории без цели — тост «не найдено» и consume', async () => {
@@ -227,7 +212,6 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
     });
 
     await vi.waitFor(() => expect(useJumpStore.getState().target).toBeNull());
-    // ensureOlderPage вернул false (пустая страница) — тост без повторов.
     expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
   });
 });

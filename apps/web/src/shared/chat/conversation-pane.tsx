@@ -236,12 +236,15 @@ function ConversationFeed({
     enabled: !anchoring,
   });
   // Догон входящих (#132): только после якоря и только «у низа» (Telegram).
+  // Удержание низа при росте пузырей ведёт окно ленты (`pinBottom`), чтобы
+  // не суммировать компенсацию с преппендом истории.
   useIncomingFollow({
     scope,
     items,
     meId: me?.id,
     viewportRef,
     enabled: !anchoring,
+    compensateGrowth: false,
   });
 
   // Плашка непрочитанных (#845): в ПОКОЕ статична — прочтение, входящие и
@@ -310,6 +313,7 @@ function ConversationFeed({
     scope: feedPositionScope(conversationId),
     blocks,
     viewportRef,
+    pinBottom: !anchoring,
   });
   const windowApi = feedWindow.api;
   // Квитанции просмотров (#102 р.2): seq самой новой видимой строки ленты —
@@ -383,7 +387,7 @@ function ConversationFeed({
               onAnchored={releaseAnchor}
             />
           )}
-          <ScrollEndResponder scope={scope} />
+          <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
           <JumpResponder
             conversationId={conversationId}
             threadRootId={null}
@@ -413,7 +417,7 @@ function ConversationFeed({
                     </Empty>
                   </div>
                 ) : (
-                  <MessageGroup className="gap-3">
+                  <MessageGroup className="gap-0">
                     {/* Sentinel истории — первый элемент ленты (#307): у верха
                         грузит старые страницы, «Начало истории» на исчерпании. */}
                     {topSentinel}
@@ -425,7 +429,7 @@ function ConversationFeed({
                     <ConversationViewsLine
                       conversationId={conversationId}
                       messages={items}
-                      className="-mt-[3px]"
+                      className="mt-[calc(0.75rem-3px)]"
                     />
                   </MessageGroup>
                 )}

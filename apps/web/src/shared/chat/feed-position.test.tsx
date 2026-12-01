@@ -23,7 +23,9 @@ const place = { messageId: 'm5', seq: 5, offset: -12 };
  *  Якорь места зовет `restore` (исполнение — проходом геометрии хозяина). */
 const stubWindow = (restore: FeedWindowApi['restore']): FeedWindowApi => ({
   restore,
+  revealTail: () => false,
   mountAround: () => false,
+  isTailMounted: () => true,
   reveal: () => {
     throw new Error('якорь места зовёт restore, а не reveal');
   },

@@ -19,17 +19,18 @@ import {
 } from './scroll-jump.fixture.js';
 
 describe('smoothDurationFor — длительность без «вечности»', () => {
-  it('близкий прыжок — базовые 320 мс', () => {
-    expect(smoothDurationFor(1200)).toBe(320);
-    expect(smoothDurationFor(-800)).toBe(320);
+  it('близкий прыжок — от 240 мс', () => {
+    expect(smoothDurationFor(0)).toBe(240);
+    expect(smoothDurationFor(200)).toBe(272);
+    expect(smoothDurationFor(-200)).toBe(272);
   });
 
-  it('длинный — быстрее (≈10 px/мс), но это ещё анимация', () => {
-    expect(smoothDurationFor(4000)).toBe(400);
+  it('перелёт на экран — плавный рост в пределах 240–420 мс', () => {
+    expect(smoothDurationFor(800)).toBe(368);
   });
 
-  it('гигантский чат — потолок 640 мс, пользователь не ждёт', () => {
-    expect(smoothDurationFor(50_000)).toBe(640);
+  it('гигантский чат — потолок 420 мс, пользователь не ждёт', () => {
+    expect(smoothDurationFor(50_000)).toBe(420);
   });
 });
 
@@ -254,7 +255,7 @@ describe('scrollMessageIntoView — плавный режим', () => {
     h.restore();
   });
 
-  it('длинный прыжок АНИМИРУЕТСЯ (не телепорт), но не дольше 640 мс', () => {
+  it('длинный прыжок АНИМИРУЕТСЯ (не телепорт), но не дольше 420 мс', () => {
     const container = makeContainer({
       rect: CONTAINER_RECT,
       scrollTop: 0,
@@ -269,9 +270,9 @@ describe('scrollMessageIntoView — плавный режим', () => {
     // Первый кадр — часть пути: перелёт видимый, а не мгновенный.
     expect(container.scrollTop).toBeGreaterThan(0);
     expect(container.scrollTop).toBeLessThan(11952);
-    h.finish(); // 500 мс: потолок 640 ещё не достигнут
+    h.flush(200); // 250 мс: потолок 420 ещё не достигнут
     expect(container.scrollTop).toBeLessThan(11952);
-    h.flush(200); // 700 мс — кривая закрылась, снап на цели
+    h.flush(200); // 450 мс — кривая закрылась, снап на цели
     expect(container.scrollTop).toBe(11952);
     h.restore();
   });

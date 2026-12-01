@@ -6,6 +6,7 @@ import type { useThreadStates } from './chat-queries.js';
 import type { ChatAlign } from './chat-prefs.js';
 import { DayChip } from './day-chip.js';
 import { FeedPostRow } from './feed-post-row.js';
+import { MessageAuthorAvatar } from './message-avatar.js';
 import { formatDayLabel, startsNewDay } from './message-groups.js';
 import type { MessageRun } from './message-groups.js';
 import { splitRun } from './message-run-parts.js';
@@ -60,34 +61,48 @@ export function useChannelBlocks({
         // аватар зеркалится справа (MessageRunView), карточки — у
         // правого края; ширина карточки (max-w-2xl) сохраняется.
         const atEnd = run.mine && align === 'both';
+        const dayLabel = formatDayLabel(run.first.createdAt);
         const newDay = startsNewDay(prevRun?.last, run.first);
-        return splitRun(run).map((part, partIndex) => ({
-          key: part.first.id,
-          day: formatDayLabel(run.first.createdAt),
-          messageIds: part.items.map((message) => message.id),
-          seriesKey: run.first.id,
-          seriesPart: partIndex,
-          spacingBefore: partIndex === 0 ? 'series' : 'feed-run',
-          node: (
-            <>
-              {/* дата-чип при смене дня — сепаратор разрыва серии (в первой её части). */}
-              {partIndex === 0 && newDay ? (
-                <MessageScrollerItem>
-                  <DayChip label={formatDayLabel(run.first.createdAt)} />
-                </MessageScrollerItem>
-              ) : null}
-              {/* Посты — СЕРИЯМИ одного автора/дня (вердикт владельца
-                  30.09, #164: как в чатах — один аватар на серию,
-                  липкий; имя — у первого ЧУЖОГО поста серии: свои БЕЗ
-                  имени, как в чатах (репорт владельца 01.10 #180);
-                  ритм серии — «постовый» 6px, #175). Полоса обсуждения —
-                  у КАЖДОГО поста со СВОИМИ данными (ответы/счётчик —
-                  per-message, а не по первому посту серии: баг-вердикт
-                  30.09 — ответ на второй пост серии показывал счётчик
-                  первого). */}
+        const series = {
+          key: run.first.id,
+          atEnd,
+          renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
+        };
+        const out: FeedBlock[] = [];
+        // Дата-чип при смене дня — отдельным блоком НАД серией.
+        if (newDay) {
+          out.push({
+            key: `day:${run.first.id}`,
+            spacingBefore: 'series',
+            node: (
+              <MessageScrollerItem>
+                <DayChip label={dayLabel} />
+              </MessageScrollerItem>
+            ),
+          });
+        }
+        for (const [partIndex, part] of splitRun(run).entries()) {
+          out.push({
+            key: part.first.id,
+            day: dayLabel,
+            messageIds: part.items.map((message) => message.id),
+            spacingBefore: partIndex === 0 ? 'series' : 'feed-run',
+            series,
+            node: (
+              /* Посты — СЕРИЯМИ одного автора/дня (вердикт владельца
+                 30.09, #164: как в чатах — один аватар на серию,
+                 липкий; имя — у первого ЧУЖОГО поста серии: свои БЕЗ
+                 имени, как в чатах (репорт владельца 01.10 #180);
+                 ритм серии — «постовый» 6px, #175). Полоса обсуждения —
+                 у КАЖДОГО поста со СВОИМИ данными (ответы/счётчик —
+                 per-message, а не по первому посту серии: баг-вердикт
+                 30.09 — ответ на второй пост серии показывал счётчик
+                 первого). */
               <MessageRunView
                 run={part}
                 part={part}
+                align={align}
+                omitAvatar
                 showName={false}
                 spacing="feed"
                 renderItem={(message, attrs) => (
@@ -113,9 +128,10 @@ export function useChannelBlocks({
                   />
                 )}
               />
-            </>
-          ),
-        }));
+            ),
+          });
+        }
+        return out;
       }),
     [
       align,

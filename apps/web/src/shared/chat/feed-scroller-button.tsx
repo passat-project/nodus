@@ -3,7 +3,12 @@ import { useRef, type RefObject } from 'react';
 import { ui } from '@nodus/contracts';
 import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
 
-import { isMessageFullyVisible, scrollMessageIntoView, scrollToEndSmooth } from './scroll-jump.js';
+import {
+  fastJumpToEnd,
+  fastJumpToMessage,
+  isMessageFullyVisible,
+  scrollMessageIntoView,
+} from './scroll-jump.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
@@ -87,41 +92,46 @@ export function FeedScrollerButton({
           const unreadId = liveUnreadId.current;
           // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
           // оказывается у верхней кромки, без рассинхрона с id сообщения.
-          const anchor = viewport.querySelector<HTMLElement>('[data-divider-for]');
-          // Канал/тред: плашки нет, цель — первый непрочитанный корень.
+          const dividerOf = (): HTMLElement | null =>
+            viewport.querySelector<HTMLElement>('[data-divider-for]');
           const rowOf = (): HTMLElement | null =>
             unreadId
               ? viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unreadId)}"]`)
               : null;
+          const anchor = dividerOf();
           const target = anchor ?? rowOf();
-          // Цель вне окна ленты (#1134): перелёт ведёт таблица окна — окно
-          // следует за экраном, у цели живая геометрия берёт своё.
-          const flight = (): number | null =>
-            unreadId && feedWindow
-              ? feedWindow.scrollTarget(unreadId, { align: 'start', margin: 48 })
-              : null;
-          // Границы нет или она уже видна — «в конец». ВСЕГДА своей плавной
-          // анимацией: штатный скролл примитива мгновенный, и повторное
-          // нажатие (плашка снята прочтением) телепортировало ленту (#845).
-          if (!target || isMessageFullyVisible(target, viewport)) {
-            // Границы нет в DOM, но она в ленте (вне окна) — летим к ней.
-            if (target || flight() === null) {
-              scrollToEndSmooth(viewport);
-              return;
-            }
+
+          // Граница уже полностью видна — едем в самый низ (единым плавным
+          // Telegram-перелётом, без трёхэтапных рывков).
+          if (target && isMessageFullyVisible(target, viewport)) {
+            fastJumpToEnd(viewport, feedWindow, 'smooth');
+            return;
           }
-          scrollMessageIntoView(
-            () => (anchor ? viewport.querySelector('[data-divider-for]') : rowOf()),
-            viewport,
-            {
+
+          // Цель есть в ленте (в DOM либо за окном): единый плавный 60-fps
+          // Telegram-перелёт — если далеко, один раз монтирует окно у цели
+          // и плавно доезжает последние ~1.25 экрана без пересборок DOM.
+          if (unreadId && feedWindow) {
+            const jumped = fastJumpToMessage(viewport, unreadId, feedWindow, {
+              align: 'start',
+              margin: (node) => (node.hasAttribute('data-divider-for') ? 14 : 48),
+              findRow: () => dividerOf() ?? rowOf(),
+            });
+            if (jumped) return;
+          }
+
+          // Без окна ленты (либо граница вне кэша): в DOM есть цель — едем к
+          // ней; иначе — плавно в конец ленты.
+          if (target) {
+            scrollMessageIntoView(() => (anchor ? dividerOf() : rowOf()), viewport, {
               align: 'start',
               margin: anchor ? 8 : 48,
               behavior: 'smooth',
-              flight,
-              mount: unreadId && feedWindow ? () => feedWindow.mountAround(unreadId) : undefined,
               afterScroll: feedWindow?.afterScroll,
-            },
-          );
+            });
+            return;
+          }
+          fastJumpToEnd(viewport, feedWindow, 'smooth');
         }
       }}
     >

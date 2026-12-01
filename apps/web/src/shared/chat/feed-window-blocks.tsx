@@ -1,7 +1,8 @@
-import type { CSSProperties, RefCallback, RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefCallback, RefObject } from 'react';
+import { cn } from '@nodus/ui/lib/utils';
 
 import type { FeedWindowRange } from './feed-window-core.js';
-import type { FeedBlock } from './feed-window-types.js';
+import type { FeedBlock, FeedSeriesMeta } from './feed-window-types.js';
 
 /**
  * Состояние окна: список, диапазон и распорки этого диапазона — одно целое
@@ -14,7 +15,7 @@ export interface WindowState {
    *  таблице высот. Проход геометрии уточняет их в DOM, состояние не трогает. */
   spacers: [number, number];
   /** Зазор колонки (px), которым построены распорки, — для их отступа при
-   *  нулевой высоте. */
+   *  нулевой высоте (у хостов на `gap-0` равен 0, отрицательных отступов нет). */
   gap: number;
 }
 
@@ -30,8 +31,10 @@ export interface FeedWindowView {
   bottomSpacerRef: RefObject<HTMLDivElement | null>;
 }
 
-/** Стиль распорки: нулевая стоит с отрицательным отступом (не добавляет зазор). */
+/** Стиль распорки: при `gap = 0` только высота без отрицательных отступов;
+ *  при `gap > 0` нулевая распорка гасит зазор колонки отрицательным `marginTop`. */
 function spacerStyle(height: number, gap: number): CSSProperties {
+  if (gap === 0) return { height: `${height}px` };
   return { height: `${height}px`, marginTop: height > 0 ? 0 : -gap };
 }
 
@@ -40,27 +43,57 @@ function spacerStyle(height: number, gap: number): CSSProperties {
 export function applySpacer(el: HTMLElement | null, height: number, gap: number): void {
   if (!el) return;
   el.style.height = `${height}px`;
-  el.style.marginTop = height > 0 ? '0px' : `${-gap}px`;
+  el.style.marginTop = gap === 0 || height > 0 ? '0px' : `${-gap}px`;
 }
 
 /**
- * Отрицательный отступ части разрезанной серии: внешний зазор колонки между
- * блоками (gap-3 = .75rem) сжимается до ритма строк внутри серии. Отступ
- * измеряется вместе с блоком (feed-window-geometry.ts), поэтому виртуальная
- * таблица остаётся точной, а визуально части читаются одной непрерывной серией.
+ * Верхний внутренний отступ блока при `gap-0` колонки: живёт ВНУТРИ border-box
+ * блока и потому измеряется `getBoundingClientRect().height` без отрицательных
+ * margin — таблица высот совпадает с DOM до субпикселя при любом масштабе.
  */
-const RUN_JOIN_MARGIN = {
-  'chat-run': 'calc(-0.75rem + 0.125rem)',
-  'feed-run': 'calc(-0.75rem + 0.375rem)',
+const SPACING_CLASS = {
+  series: 'pt-3',
+  'chat-run': 'pt-0.5',
+  'feed-run': 'pt-1.5',
 } as const;
+
+type BlockSliceItem =
+  | { kind: 'single'; block: FeedBlock }
+  | { kind: 'series'; series: FeedSeriesMeta; parts: FeedBlock[] };
+
+/**
+ * Группировка видимого среза блоков: подряд идущие части одной серии
+ * объединяются в общий CSS Grid-контейнер с `subgrid` и ОДНИМ нативным
+ * `position: sticky` аватаром. Обычные блоки (дата-чипы, корень треда,
+ * тестовые блоки без `series`) остаются одиночными.
+ */
+function groupVisibleBlocks(slice: readonly FeedBlock[]): BlockSliceItem[] {
+  const items: BlockSliceItem[] = [];
+  for (const block of slice) {
+    if (!block.series) {
+      items.push({ kind: 'single', block });
+      continue;
+    }
+    const last = items[items.length - 1];
+    if (last && last.kind === 'series' && last.series.key === block.series.key) {
+      last.parts.push(block);
+    } else {
+      items.push({ kind: 'series', series: block.series, parts: [block] });
+    }
+  }
+  return items;
+}
 
 /**
  * Распорки и блоки окна — вставляется в колонку ленты между сентинелом и
- * меткой просмотров. Обёртка блока НАСЛЕДУЕТ зазор колонки (`row-gap:
- * inherit`): дата-чип и серия внутри блока разнесены тем же зазором, что и
- * блоки между собой. Распорки рендерятся из состояния окна — тем же коммитом,
+ * меткой просмотров. Распорки рендерятся из состояния окна тем же коммитом,
  * что и блоки: убранные блоки сразу заменяются распоркой, высота прокрутки не
  * проваливается (иначе Chromium обрезает `scrollTop`).
+ *
+ * Серии одного автора, разрезанные на части (message-run-parts.ts), собираются
+ * здесь обратно в один CSS Grid-контейнер с `subgrid`: между частями ритм
+ * строк (`pt-0.5`/`pt-1.5`), а липкий аватар ОДИН на всю видимую часть серии
+ * (чистый CSS без JS-дирижёра, без швов и миганий).
  */
 export function FeedWindowBlocks({
   window,
@@ -68,7 +101,8 @@ export function FeedWindowBlocks({
 }: {
   window: FeedWindowView;
   blocks: readonly FeedBlock[];
-}) {
+}): ReactNode {
+  const grouped = groupVisibleBlocks(blocks.slice(window.range.start, window.range.end));
   return (
     <>
       <div
@@ -77,24 +111,69 @@ export function FeedWindowBlocks({
         aria-hidden
         style={spacerStyle(window.spacers[0], window.gap)}
       />
-      {blocks.slice(window.range.start, window.range.end).map((block, offset) => {
-        const index = window.range.start + offset;
-        const spacing = index === 0 ? 'series' : (block.spacingBefore ?? 'series');
-        const joinMargin =
-          spacing === 'chat-run' || spacing === 'feed-run' ? RUN_JOIN_MARGIN[spacing] : undefined;
+      {grouped.map((entry) => {
+        if (entry.kind === 'single') {
+          const { block } = entry;
+          const padClass = block.spacingBefore ? SPACING_CLASS[block.spacingBefore] : undefined;
+          return (
+            <div
+              key={block.key}
+              data-feed-block={block.key}
+              data-feed-day={block.day}
+              ref={window.blockRef(block.key)}
+              className={cn('flex min-w-0 flex-col [row-gap:inherit]', padClass)}
+            >
+              {block.node}
+            </div>
+          );
+        }
+        const { series, parts } = entry;
+        // Если первая видимая часть серии открывает её с межсерийным отступом
+        // `pt-3`, ограничиваем верхний ход sticky-аватара тем же отступом (`mt-3`),
+        // чтобы аватар не выезжал выше первого пузыря серии.
+        const firstSpacing = parts[0]?.spacingBefore;
+        const avatarTopOffset = firstSpacing === 'series' ? 'mt-3' : undefined;
         return (
           <div
-            key={block.key}
-            data-feed-block={block.key}
-            data-feed-day={block.day}
-            data-feed-series={block.seriesKey}
-            data-feed-part={block.seriesPart}
-            data-feed-spacing={spacing}
-            ref={window.blockRef(block.key)}
-            className="flex min-w-0 flex-col [row-gap:inherit]"
-            style={joinMargin ? { marginTop: joinMargin } : undefined}
+            key={`series:${series.key}`}
+            data-slot="message-run-group"
+            data-feed-series={series.key}
+            className={cn(
+              'grid min-w-0 gap-x-2',
+              series.atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]',
+            )}
           >
-            {block.node}
+            {parts.map((block, partIndex) => {
+              const padClass = block.spacingBefore ? SPACING_CLASS[block.spacingBefore] : undefined;
+              return (
+                <div
+                  key={block.key}
+                  data-feed-block={block.key}
+                  data-feed-day={block.day}
+                  data-feed-part={partIndex}
+                  data-feed-spacing={block.spacingBefore}
+                  ref={window.blockRef(block.key)}
+                  className={cn('col-span-full grid min-w-0 grid-cols-subgrid', padClass)}
+                  style={{ gridRow: partIndex + 1 }}
+                >
+                  {block.node}
+                </div>
+              );
+            })}
+            {/* Аватар стоит ПОСЛЕ частей в DOM, поэтому в stacking order он
+                поверх пустой колонки `subgrid` — клик по аватару всегда открывает
+                карточку сотрудника. `sticky bottom-2 self-end` работает нативно на
+                всю высоту объединённой группы частей без JS. */}
+            <div
+              data-slot="message-run-avatar"
+              className={cn('sticky bottom-2 z-[1] self-end', avatarTopOffset)}
+              style={{
+                gridColumn: series.atEnd ? 2 : 1,
+                gridRow: `1 / ${parts.length + 1}`,
+              }}
+            >
+              {series.renderAvatar()}
+            </div>
           </div>
         );
       })}
