@@ -17,6 +17,7 @@ import { MessageReactions } from './message-reactions.js';
 import { MessageReplyButton } from './message-reply.js';
 import { MessageMeta } from './message-meta.js';
 import { PollCard } from './poll-card.js';
+import { hasPollVotersLink, PollMetaLink } from './poll-card-dialogs.js';
 import { MessageText } from './message-text.js';
 import { linkCardVisible, MessageLinkPreview } from './link-preview-card.js';
 import { ReactionPicker } from './reaction-picker.js';
@@ -205,6 +206,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const media = layout.mode === 'single' || layout.mode === 'gallery';
   const finSide = tail ? (atEnd ? 'right' : 'left') : null;
   const hasReactionsRow = reactionsRow !== undefined || message.reactions.length > 0;
+  // Ссылка «Посмотреть голоса» — в нижней строке пузыря, рядом со временем
+  // (канон Telegram, #1121): только открытый опрос с видимыми результатами.
+  const pollMetaLink = hasPollVotersLink(message.poll);
   if (media) {
     return (
       <Message align={atEnd ? 'end' : 'start'} className="group/msg">
@@ -289,7 +293,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               // Важное (#177, ревизия 05.10): pb-14px — резерв под чип на
               // кромке; min-w-28 — чип задаёт ширину ОДНО-СИМВОЛЬНОГО
               // пузыря (не вылезает влево за бордер, вердикт владельца).
-              message.urgent ? 'pb-[14px] min-w-28' : 'pb-[8px]',
+              message.urgent ? 'pb-[14px] min-w-28' : pollMetaLink ? 'pb-[26px]' : 'pb-[8px]',
               tail && (atEnd ? 'rounded-br-none' : 'rounded-bl-none'),
             )}
             style={contentWidth ? { width: contentWidth, maxWidth: '100%' } : undefined}
@@ -332,7 +336,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             ) : null}
             {/* Опрос (#1121): карточка внутри пузыря; текст вопроса живёт в
                 ней, а не отдельной строкой. */}
-            {message.poll ? <PollCard message={message} disabled={reactionsHidden} /> : null}
+            {message.poll ? (
+              <PollCard message={message} disabled={reactionsHidden} votersLink="none" />
+            ) : null}
             {/* Текст + мета: MetaGhost (призрак в потоке — ширина карточки
                 всегда вмещает метку); при entity/OG-карточках призрак и
                 булавка не рисуются — мета строкой ПОД карточками (#238). */}
@@ -358,6 +364,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               text={message.poll ? '' : message.text}
               preview={message.poll ? null : message.linkPreview}
             />
+            {pollMetaLink ? <PollMetaLink message={message} disabled={reactionsHidden} /> : null}
             {hasReactionsRow ? (
               <span className="flex items-end gap-2">
                 {reactionsRow ?? <MessageReactions message={message} onFilled={mine} />}

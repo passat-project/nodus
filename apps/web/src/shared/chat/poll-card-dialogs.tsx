@@ -1,5 +1,7 @@
-import type { PollOptionView } from '@nodus/contracts';
+import type { ChatMessage, PollOptionView, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Users } from 'lucide-react';
+import { useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -11,6 +13,71 @@ import {
 
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { usePollVoters } from './poll-mutations.js';
+
+/** Видна ли ссылка на голоса: только открытый опрос с видимыми результатами. */
+export function hasPollVotersLink(poll: PollView | null | undefined): boolean {
+  return Boolean(poll && poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0);
+}
+
+/** Ссылка «Посмотреть голоса (N)» в нижней строке пузыря чата (#1121):
+ *  слева, на одной линии со временем. */
+export function PollMetaLink({ message, disabled }: { message: ChatMessage; disabled?: boolean }) {
+  const poll = message.poll;
+  if (!poll) return null;
+  return (
+    <span className="absolute bottom-[6px] left-2.5">
+      <PollVotersLink
+        conversationId={message.conversationId}
+        messageId={message.id}
+        question={poll.question}
+        options={poll.options}
+        count={poll.totalVoters}
+        disabled={disabled}
+      />
+    </span>
+  );
+}
+
+/** Ссылка «Посмотреть голоса (N)» в нижней строке пузыря (#1121):
+ *  открывает список и грузит его лениво — только по клику. */
+export function PollVotersLink({
+  conversationId,
+  messageId,
+  question,
+  options,
+  count,
+  disabled,
+}: {
+  conversationId: string;
+  messageId: string;
+  question: string;
+  options: PollOptionView[];
+  count: number;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        disabled={disabled}
+        className="inline-flex h-4 items-center gap-1 text-xs text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
+      >
+        <Users className="size-3.5" strokeWidth={2} aria-hidden />
+        {ui.chat.poll.viewVotes(count)}
+      </button>
+      <PollVotersDialog
+        conversationId={conversationId}
+        messageId={messageId}
+        question={question}
+        options={options}
+        open={open}
+        onOpenChange={setOpen}
+      />
+    </>
+  );
+}
 
 /** Список «кто голосовал» (#1121): только открытый опрос; запрос ленивый —
  *  уходит при первом открытии окна. */

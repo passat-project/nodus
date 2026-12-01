@@ -21,24 +21,30 @@ import { usePollClose, usePollExport, usePollVoters, usePollVote } from './poll-
 export function PollCard({
   message,
   disabled = false,
+  votersLink = 'inline',
 }: {
   message: ChatMessage;
   /** Режим выделения: интерактивы гаснут, клик уходит строке. */
   disabled?: boolean;
+  /** Где ссылка «Посмотреть голоса»: в карточке (посты) или в нижней
+   *  строке пузыря чата (chat-message рисует её сам). */
+  votersLink?: 'inline' | 'none';
 }) {
   const poll = message.poll;
   if (!poll) return null;
-  return <PollCardBody message={message} poll={poll} disabled={disabled} />;
+  return <PollCardBody message={message} poll={poll} disabled={disabled} votersLink={votersLink} />;
 }
 
 function PollCardBody({
   message,
   poll,
   disabled,
+  votersLink,
 }: {
   message: ChatMessage;
   poll: PollView;
   disabled: boolean;
+  votersLink: 'inline' | 'none';
 }) {
   const vote = usePollVote(message.conversationId);
   const close = usePollClose(message.conversationId);
@@ -89,6 +95,7 @@ function PollCardBody({
     return map;
   }, [voters.data]);
   const topVoters = voters.data?.items.slice(0, 3) ?? [];
+  const showInlineVoters = showVoters && votersLink === 'inline';
   // Один выбор без переголосования — необратимый: клик по варианту только
   // выбирает, голос записывает кнопка «Голосовать» (случайный тап не решает).
   const confirmVote = !poll.multiple && !poll.revote;
@@ -248,7 +255,7 @@ function PollCardBody({
         </div>
       ) : null}
 
-      {showVoters ? (
+      {showInlineVoters ? (
         <button
           type="button"
           onClick={openVoters}
