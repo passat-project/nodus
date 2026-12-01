@@ -113,7 +113,7 @@ describe('график отсутствий (#1097)', () => {
 
   it('полоса по ожидающему периоду стоит на новом месте до решения', () => {
     renderTimeline({
-      preview: { absenceId: 'a1', startDate: '2026-12-09', endDate: '2026-12-14' },
+      preview: { userId: 'u1', absenceId: 'a1', startDate: '2026-12-09', endDate: '2026-12-14' },
     });
     const bar = document.querySelector('[data-absence-bar]') as HTMLElement;
     expect(bar.getAttribute('title')).toContain('9–14 декабря');
@@ -155,9 +155,20 @@ describe('график отсутствий (#1097)', () => {
     expect(retry).toHaveBeenCalled();
   });
 
-  it('пусто: сотрудников нет', () => {
-    renderTimeline({ groups: [] });
+  it('пусто: сотрудников нет и кнопка сброса фильтров', () => {
+    const onResetFilters = vi.fn();
+    renderTimeline({ groups: [], hasActiveFilters: true, onResetFilters });
     expect(screen.getByText('Сотрудники не найдены')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.absences.resetFilters }));
+    expect(onResetFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it('ошибка при keepPreviousData показывается заметным верхним баннером', () => {
+    const retry = vi.fn();
+    renderTimeline({ isError: true, onRetry: retry });
+    expect(screen.getByRole('alert').textContent).toContain(ui.absences.loadError);
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('открытый период, дорожки пересечений и счётчик отпуска', () => {
@@ -206,12 +217,28 @@ describe('график отсутствий (#1097)', () => {
     expect(document.body.textContent).toContain('7/14');
   });
 
-  it('протяжка: фантомная ячейка с датами', () => {
+  it('протяжка: фантомная ячейка с датами и с часами в дневном масштабе', () => {
     renderTimeline({
       gesture: { kind: 'create', userId: 'u1', fromIndex: 6, toIndex: 9 },
     });
     const ghost = document.querySelector('[data-absence-selection]');
     expect(ghost?.textContent).toMatch(/7–10 декабря/);
+    cleanup();
+    renderTimeline({
+      timeline: buildTimeline('day', TODAY),
+      gesture: {
+        kind: 'create',
+        userId: 'u1',
+        fromIndex: 0,
+        toIndex: 0,
+        fromSlot: 14,
+        toSlot: 17,
+        startTime: '15:00',
+        endTime: '17:00',
+      },
+    });
+    const dayGhost = document.querySelector('[data-absence-selection]');
+    expect(dayGhost?.textContent).toBe('15:00–17:00');
   });
 
   it('год: шапка только с месяцами, полоса месяца', () => {

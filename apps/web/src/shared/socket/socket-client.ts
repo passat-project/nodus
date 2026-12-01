@@ -17,6 +17,7 @@ import {
 } from '@nodus/contracts';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { absencesKeys } from '../absences/absences-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
@@ -175,6 +176,9 @@ export function connectChatSocket(queryClient: QueryClient): void {
     // или продолжить с другого устройства (события личные и пропущены) —
     // табло и чип перечитывают состояние, не ждут staleTime.
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
+    // Статусы отсутствий (#1097): догоняем пропущенные за обрыв `absence.*` события.
+    void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
+    void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
     // Реконнект = сервер жив и, возможно, уже обновлён: подписчики реестра
     // (#1038, детект версии портала) сверяют /version.json со сборкой.
     notifySocketReconnect();

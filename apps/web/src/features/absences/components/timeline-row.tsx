@@ -15,11 +15,14 @@ import {
   barTop,
   rowHeight,
 } from '../lib/timeline-geometry.js';
+import { DAY_SLOTS, applyTimeDrag } from '../lib/timeline-hours.js';
 import type { RowBar, TimelineRow } from '../lib/timeline-rows.js';
 import type { Timeline } from '../lib/timeline-scale.js';
-import type { TimelineGesture } from '../lib/use-timeline-gestures.js';
+import type { GesturePeriod, TimelineGesture } from '../lib/use-timeline-gestures.js';
 import type { VacationDays } from '../lib/vacation-days.js';
 import { AbsenceBar } from './absence-bar.js';
+
+export type RowPreview = GesturePeriod & { absenceId: string };
 
 export interface TimelineRowHandlers {
   onOpenAbsence: (absenceId: string) => void;
@@ -34,24 +37,40 @@ export interface TimelineRowHandlers {
   onCreateStart: (userId: string, event: PointerEvent<HTMLElement>) => void;
 }
 
-/** Полоса во время перетаскивания: будущие даты и их место на шкале. */
+/** Полоса во время перетаскивания: будущие даты/часы и их место на шкале. */
 function previewBar(
   item: RowBar,
   gesture: TimelineGesture | null,
   timeline: Timeline,
   today: string,
-  preview: { absenceId: string; startDate: string; endDate: string | null } | null,
+  preview: RowPreview | null,
 ): RowBar | null {
   // Ожидающее подтверждение важнее жеста: таймер предпросмотра истекает, а
   // полоса должна стоять там, куда её сдвинули, пока не решат.
   if (preview && preview.absenceId === item.absence.id) {
     const period = { startDate: preview.startDate, endDate: preview.endDate };
+    const timePatch =
+      preview.startTime !== undefined || preview.endTime !== undefined
+        ? {
+            startTime: preview.startTime ?? null,
+            endTime: preview.endTime ?? null,
+          }
+        : {};
     const bar = clipBar(period, timeline, today);
-    return bar ? { ...item, absence: { ...item.absence, ...period }, bar } : null;
+    return bar ? { ...item, absence: { ...item.absence, ...period, ...timePatch }, bar } : null;
   }
   if (gesture?.kind !== 'bar' || gesture.absenceId !== item.absence.id) return item;
-  // Отпущенная полоса держит конечные даты: данные могут уже прийти — второй
+  // Отпущенная полоса держит конечные даты/время: данные могут уже прийти — второй
   // раз сдвиг не применяется.
+  if (gesture.unit === 'slot') {
+    const time = gesture.settled
+      ? {
+          startTime: gesture.settled.startTime ?? item.absence.startTime,
+          endTime: gesture.settled.endTime ?? item.absence.endTime,
+        }
+      : applyTimeDrag(item.absence, gesture.edge, gesture.delta);
+    return { ...item, absence: { ...item.absence, ...time } };
+  }
   const period = gesture.settled ?? applyDrag(item.absence, gesture.edge, gesture.delta);
   const bar = clipBar(period, timeline, today);
   return bar ? { ...item, absence: { ...item.absence, ...period }, bar } : null;
@@ -83,7 +102,7 @@ export const TimelineRowView = memo(function TimelineRowView({
   /** Жест, относящийся к этой строке (иначе `null`). */
   gesture: TimelineGesture | null;
   /** Ожидающий подтверждения период: полоса держится здесь, пока не решат. */
-  preview: { absenceId: string; startDate: string; endDate: string | null } | null;
+  preview: RowPreview | null;
   handlers: TimelineRowHandlers;
 }) {
   const { user } = row;
@@ -122,7 +141,12 @@ export const TimelineRowView = memo(function TimelineRowView({
             title=""
             className="size-4 shrink-0"
           />
-          <span className="min-w-0 truncate text-body-sm">
+          <span
+            className={cn(
+              'min-w-0 truncate text-body-sm',
+              user.status !== 'active' && 'text-muted-foreground',
+            )}
+          >
             {withoutPatronymic(user.displayName)}
           </span>
         </button>
@@ -160,7 +184,8 @@ export const TimelineRowView = memo(function TimelineRowView({
               dragging={shown !== item}
               onOpen={handlers.onOpenAbsence}
               onDragStart={
-                canEdit
+                canEdit &&
+                (timeline.scale !== 'day' || item.absence.endDate === item.absence.startDate)
                   ? (edge, event) => handlers.onBarDragStart(user.id, id, edge, event)
                   : undefined
               }
@@ -173,21 +198,38 @@ export const TimelineRowView = memo(function TimelineRowView({
             aria-hidden
             data-absence-selection
             className="pointer-events-none absolute flex items-center justify-center overflow-hidden rounded-md border border-dashed border-ring bg-accent/70 px-1.5"
-            style={{
-              left: `${(Math.min(selection.fromIndex, selection.toIndex) / dayCount) * 100}%`,
-              width: `${((Math.abs(selection.toIndex - selection.fromIndex) + 1) / dayCount) * 100}%`,
-              top: barTop(0),
-              height: BAR_HEIGHT,
-            }}
+            style={
+              selection.fromSlot !== undefined && selection.toSlot !== undefined
+                ? {
+                    left: `${(Math.min(selection.fromSlot, selection.toSlot) / DAY_SLOTS) * 100}%`,
+                    width: `${((Math.abs(selection.toSlot - selection.fromSlot) + 1) / DAY_SLOTS) * 100}%`,
+                    top: barTop(0),
+                    height: BAR_HEIGHT,
+                  }
+                : {
+                    left: `${(Math.min(selection.fromIndex, selection.toIndex) / dayCount) * 100}%`,
+                    width: `${((Math.abs(selection.toIndex - selection.fromIndex) + 1) / dayCount) * 100}%`,
+                    top: barTop(0),
+                    height: BAR_HEIGHT,
+                  }
+            }
           >
-            {/* Даты прямо в фантомной ячейке: тянешь — они меняются, целиться
+            {/* Даты или часы прямо в фантомной ячейке: тянешь — они меняются, целиться
                 в колонку по цифрам шапки не нужно. */}
-            <span className="truncate text-label-sm font-medium text-foreground">
-              {formatAbsencePeriod(
-                shiftAbsenceDate(timeline.from, Math.min(selection.fromIndex, selection.toIndex)),
-                shiftAbsenceDate(timeline.from, Math.max(selection.fromIndex, selection.toIndex)),
-                today,
-              )}
+            <span className="truncate text-label-sm font-medium text-foreground tabular-nums">
+              {selection.startTime && selection.endTime
+                ? `${selection.startTime}–${selection.endTime}`
+                : formatAbsencePeriod(
+                    shiftAbsenceDate(
+                      timeline.from,
+                      Math.min(selection.fromIndex, selection.toIndex),
+                    ),
+                    shiftAbsenceDate(
+                      timeline.from,
+                      Math.max(selection.fromIndex, selection.toIndex),
+                    ),
+                    today,
+                  )}
             </span>
           </div>
         ) : null}

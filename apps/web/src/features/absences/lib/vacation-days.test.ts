@@ -23,6 +23,18 @@ describe('vacationDays (#1097, ст. 168 ТК РБ)', () => {
     expect(vacationDays(absences, 2027)).toEqual({ planned: 10, used: 10 });
   });
 
+  it('пересекающиеся записи отпуска не считаются дважды', () => {
+    const days = vacationDays(
+      [
+        vacation('2026-07-01', '2026-07-14', 'planned'),
+        vacation('2026-07-01', '2026-07-14', 'confirmed'),
+        vacation('2026-07-10', '2026-07-20', 'planned'),
+      ],
+      2026,
+    );
+    expect(days).toEqual({ planned: 20, used: 14 });
+  });
+
   it('больничный и командировка в счёт отпуска не идут', () => {
     const days = vacationDays(
       [

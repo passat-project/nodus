@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { CurrentAbsence } from '@nodus/contracts';
 
+import { registerSessionReset } from '../session-reset.js';
+
 /** Статусы «кого сейчас нет», разложенные по сотрудникам. */
 export interface AbsenceStatusIndex {
   /** «Сегодня» по часовому поясу компании — от него посчитаны состояния. */
@@ -31,6 +33,11 @@ export const useAbsenceStatusStore = create<AbsenceStatusState>((set) => ({
     set(index ? { today: index.today, byUser: index.byUser } : { today: null, byUser: EMPTY });
   },
 }));
+
+// Сбрасываем кэш статусов (включая приватные причины для кадров) при смене сессии.
+registerSessionReset(() => {
+  useAbsenceStatusStore.getState().apply(null);
+});
 
 /** Статус сотрудника: отсутствует сегодня либо уходит в ближайшие дни. */
 export function useAbsenceStatus(userId: string | null | undefined): CurrentAbsence | null {

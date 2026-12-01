@@ -109,7 +109,11 @@ export function mockCurrentAbsences(scope: AbsenceViewerScope): CurrentAbsences 
   const items: CurrentAbsences['items'] = [];
   for (const list of byUser.values()) {
     const active = pickPrimaryAbsence(list.filter((record) => absenceCovers(record, today)));
-    const record = active ?? list[0];
+    const nearestStart = list[0]?.startDate;
+    const upcoming = nearestStart
+      ? pickPrimaryAbsence(list.filter((record) => record.startDate === nearestStart))
+      : null;
+    const record = active ?? upcoming;
     if (!record) continue;
     items.push({
       userId: record.userId,
@@ -117,6 +121,8 @@ export function mockCurrentAbsences(scope: AbsenceViewerScope): CurrentAbsences 
       type: publicAbsenceType(record.type, canSeeAbsenceDetails(scope, record.userId)),
       startDate: record.startDate,
       endDate: record.endDate,
+      startTime: record.startTime,
+      endTime: record.endTime,
       state: active ? 'active' : 'upcoming',
       substitute: refOf(record.substituteId),
     });

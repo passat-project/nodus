@@ -2,8 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type { CurrentAbsence, CurrentAbsences } from '@nodus/contracts';
 
-import { absencesAvailable } from '../api/absences-available.js';
+import { absencesAvailableForModules } from '../api/absences-available.js';
 import { api } from '../api-client.js';
+import { useAuthStore } from '../auth-store.js';
 import { useAbsenceStatusStore, type AbsenceStatusIndex } from './absence-status-store.js';
 import { absencesKeys } from './absences-keys.js';
 
@@ -28,7 +29,10 @@ const REFETCH_MS = 15 * 60_000;
  * пуст, значки не рисуются.
  */
 export function useAbsenceStatusSync(): void {
-  const enabled = absencesAvailable();
+  // Реактивная подписка на список включённых модулей: смена пользователя/флага
+  // сразу включает или отключает синхронизацию статусов.
+  const modules = useAuthStore((state) => state.user?.modules);
+  const enabled = absencesAvailableForModules(modules);
   const { data } = useQuery({
     queryKey: absencesKeys.current(),
     queryFn: fetchCurrentAbsences,

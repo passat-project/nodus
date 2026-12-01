@@ -51,12 +51,15 @@ export type Absence = z.infer<typeof absenceSchema>;
 export const absenceListSchema = paginatedSchema(absenceSchema);
 export type AbsenceList = z.infer<typeof absenceListSchema>;
 
-/** Причина отказа по форме периода (`ABSENCE_PERIOD_INVALID.details.reason`). */
+/** Причина отказа по форме периода или времени (`ABSENCE_PERIOD_INVALID.details.reason`). */
 export const absencePeriodIssueSchema = z.enum([
   'end_before_start',
   'open_end_not_allowed',
   'too_long',
   'status_not_allowed',
+  'time_pair',
+  'time_range',
+  'time_multi_day',
 ]);
 export type AbsencePeriodIssue = z.infer<typeof absencePeriodIssueSchema>;
 
@@ -88,6 +91,7 @@ export function checkAbsencePeriod(period: {
 /**
  * Правила частичного дня: время задаётся только для ОДНОГО дня (отсутствие
  * «сегодня с 15:00 до 17:00»), обе границы вместе и конец позже начала.
+ * Для открытого периода (`endDate = null`) и многодневного — запрещено.
  * Весь день — `null` у обоих. Возвращает причину отказа или `null`.
  */
 export function checkAbsenceTime(period: {
@@ -98,7 +102,7 @@ export function checkAbsenceTime(period: {
 }): 'time_pair' | 'time_range' | 'time_multi_day' | null {
   if (!period.startTime && !period.endTime) return null;
   if (!period.startTime || !period.endTime) return 'time_pair';
-  if (period.endDate !== null && period.endDate !== period.startDate) return 'time_multi_day';
+  if (period.endDate !== period.startDate) return 'time_multi_day';
   return period.endTime > period.startTime ? null : 'time_range';
 }
 
@@ -145,6 +149,13 @@ export const createAbsenceBodySchema = z
   .superRefine((body, ctx) => {
     const issue = checkAbsencePeriod({ ...body, status: body.status ?? 'confirmed' });
     if (issue) ctx.addIssue({ code: 'custom', path: ['endDate'], message: issue });
+    const timeIssue = checkAbsenceTime({
+      startDate: body.startDate,
+      endDate: body.endDate,
+      startTime: body.startTime ?? null,
+      endTime: body.endTime ?? null,
+    });
+    if (timeIssue) ctx.addIssue({ code: 'custom', path: ['startTime'], message: timeIssue });
     if (body.vacationAdjust && body.vacationAdjust !== 'none') {
       if (body.type !== 'sick') {
         ctx.addIssue({ code: 'custom', path: ['vacationAdjust'], message: 'sick_only' });
@@ -212,6 +223,9 @@ export const currentAbsenceSchema = z.object({
   type: absenceTypeSchema,
   startDate: z.iso.date(),
   endDate: z.iso.date().nullable(),
+  /** Время частичного дня (HH:MM) — `null` у обоих, если отсутствие на весь день. */
+  startTime: timeSchema.nullable(),
+  endTime: timeSchema.nullable(),
   state: absenceStateSchema,
   substitute: userRefSchema.nullable(),
 });
@@ -224,14 +238,16 @@ export const currentAbsencesSchema = z.object({
 });
 export type CurrentAbsences = z.infer<typeof currentAbsencesSchema>;
 
-/** Что менялось в записи: снимок публичных полей «до» и «после». */
+/** Что менялось в записи: снимок публичных полей «до» и «после».
+ *  Старые снимки до добавления времени не содержали ключей `startTime`/`endTime`,
+ *  поэтому подставляем `null` через `.default(null)` (совместимо с OpenAPI JSON Schema). */
 export const absenceHistorySnapshotSchema = z.object({
   type: absenceTypeSchema,
   status: absenceStatusSchema,
   startDate: z.iso.date(),
   endDate: z.iso.date().nullable(),
-  startTime: timeSchema.nullable(),
-  endTime: timeSchema.nullable(),
+  startTime: timeSchema.nullable().default(null),
+  endTime: timeSchema.nullable().default(null),
 });
 export type AbsenceHistorySnapshot = z.infer<typeof absenceHistorySnapshotSchema>;
 
@@ -253,10 +269,17 @@ export const absenceHistoryEntrySchema = z.object({
 });
 export type AbsenceHistoryEntry = z.infer<typeof absenceHistoryEntrySchema>;
 
-export const absenceHistoryQuerySchema = z.object({
-  from: z.iso.date(),
-  to: z.iso.date(),
-  userId: z.uuid().optional(),
-  action: absenceHistoryActionSchema.optional(),
-});
+/** Запрос журнала истории: границы по порядку, окно не шире `ABSENCE_WINDOW_MAX_DAYS`. */
+export const absenceHistoryQuerySchema = z
+  .object({
+    from: z.iso.date(),
+    to: z.iso.date(),
+    userId: z.uuid().optional(),
+    action: absenceHistoryActionSchema.optional(),
+  })
+  .refine((query) => query.from <= query.to, { path: ['to'], message: 'to is before from' })
+  .refine((query) => absenceDayCount(query.from, query.to) <= ABSENCE_WINDOW_MAX_DAYS, {
+    path: ['to'],
+    message: `window is wider than ${ABSENCE_WINDOW_MAX_DAYS} days`,
+  });
 export type AbsenceHistoryQuery = z.infer<typeof absenceHistoryQuerySchema>;

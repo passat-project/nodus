@@ -21,6 +21,7 @@ import {
 import { absencesKeys } from '../../../shared/absences/absences-keys.js';
 import { api } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
+import { invalidateNow } from '../../../shared/api/task-invalidate.js';
 
 /** График за окно дат; при листании периодов держит прежние полосы до ответа. */
 export function useAbsencesWindow(from: string, to: string, options: { enabled?: boolean } = {}) {
@@ -124,9 +125,15 @@ function useAbsenceMutationTail() {
     },
     // Сверка — после ПОСЛЕДНЕЙ правки серии (полосу двигают стрелками по дню):
     // промежуточный ответ сервера вернул бы полосу на шаг назад.
+    // Точечные ключи через `invalidateNow` не трогают `scope` и гасят WS-эхо.
     onSettled: () => {
       if (queryClient.isMutating({ mutationKey: ABSENCE_MUTATION_KEY }) > 1) return;
-      return queryClient.invalidateQueries({ queryKey: absencesKeys.all });
+      return Promise.all([
+        invalidateNow(queryClient, absencesKeys.windows()),
+        invalidateNow(queryClient, absencesKeys.current()),
+        invalidateNow(queryClient, absencesKeys.employees()),
+        invalidateNow(queryClient, absencesKeys.histories()),
+      ]);
     },
   };
 }
@@ -141,12 +148,41 @@ export function useCreateAbsence() {
       await begin();
       const temp = optimisticAbsence(body);
       return {
+        tempId: temp.id,
         snapshot: patchAbsenceWindows(queryClient, (items, from, to) =>
           touches(temp, from, to) ? [...items, temp] : items,
         ),
       };
     },
-    onSuccess: (result) => {
+    onSuccess: (result, _vars, context) => {
+      // Подменяем временную запись реальной и сразу применяем сдвинутые отпуска в кэш.
+      const adjustedById = new Map(result.adjusted.map((item) => [item.id, item] as const));
+      const created: Absence = {
+        id: result.id,
+        userId: result.userId,
+        type: result.type,
+        status: result.status,
+        startDate: result.startDate,
+        endDate: result.endDate,
+        startTime: result.startTime,
+        endTime: result.endTime,
+        comment: result.comment,
+        substitute: result.substitute,
+        createdBy: result.createdBy,
+        canEdit: result.canEdit,
+        createdAt: result.createdAt,
+        updatedAt: result.updatedAt,
+      };
+      patchAbsenceWindows(queryClient, (items, from, to) => {
+        const mapped = items
+          .map((item) => {
+            if (item.id === context?.tempId) return created;
+            return adjustedById.get(item.id) ?? item;
+          })
+          .filter((item) => touches(item, from, to));
+        const hasCreated = mapped.some((item) => item.id === created.id);
+        return !hasCreated && touches(created, from, to) ? [...mapped, created] : mapped;
+      });
       // Запись легла за пределами открытого периода графика — полосы не видно,
       // без сообщения непонятно, добавилась ли она.
       const visible = queryClient
@@ -173,12 +209,14 @@ export function useUpdateAbsence() {
       await begin();
       const { substituteId, ...fields } = patch;
       return {
-        snapshot: patchAbsenceWindows(queryClient, (items) =>
-          items.map((item) =>
-            item.id === id
-              ? { ...item, ...fields, ...(substituteId === null ? { substitute: null } : {}) }
-              : item,
-          ),
+        snapshot: patchAbsenceWindows(queryClient, (items, from, to) =>
+          items
+            .map((item) =>
+              item.id === id
+                ? { ...item, ...fields, ...(substituteId === null ? { substitute: null } : {}) }
+                : item,
+            )
+            .filter((item) => touches(item, from, to)),
         ),
       };
     },
@@ -214,7 +252,7 @@ export function useAbsenceHistory(
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: [...absencesKeys.all, 'history', from, to, userId ?? 'all', action ?? 'any'] as const,
+    queryKey: [...absencesKeys.histories(), from, to, userId ?? 'all', action ?? 'any'] as const,
     queryFn: () => {
       const params = new URLSearchParams({ from, to });
       if (userId) params.set('userId', userId);

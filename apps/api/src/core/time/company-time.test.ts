@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   companyDate,
   companyDateTimeRu,
+  companyDayBounds,
   companyMinutes,
   companyTimeZone,
   companyYear,
@@ -37,6 +38,16 @@ describe('company-time (#55, F7)', () => {
     const at = new Date('2026-12-01T20:30:00.000Z');
     expect(companyMinutes(at, 'Europe/Minsk')).toBe(23 * 60 + 30);
     expect(companyMinutes(at, 'UTC')).toBe(20 * 60 + 30);
+  });
+
+  it('границы суток считаются по поясу компании — ночные правки в Минске остаются в своём дне', () => {
+    const minsk = companyDayBounds('2026-12-02', '2026-12-02', 'Europe/Minsk');
+    expect(minsk.from.toISOString()).toBe('2026-12-01T21:00:00.000Z');
+    expect(minsk.to.toISOString()).toBe('2026-12-02T20:59:59.999Z');
+
+    const utc = companyDayBounds('2026-12-02', '2026-12-05', 'UTC');
+    expect(utc.from.toISOString()).toBe('2026-12-02T00:00:00.000Z');
+    expect(utc.to.toISOString()).toBe('2026-12-05T23:59:59.999Z');
   });
 
   it('пояс по умолчанию — Europe/Minsk, env переопределяет', () => {

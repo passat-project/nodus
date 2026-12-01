@@ -159,7 +159,6 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/urgent/policy': SELF,
   'GET /dictionaries': CATALOG,
   'POST /absences': ABSENCE_OWNER,
-  'GET /absences/history': ABSENCE_OWNER,
   'PATCH /absences/:id': ABSENCE_OWNER,
   'DELETE /absences/:id': ABSENCE_OWNER,
   'GET /counterparties': COUNTERPARTIES,

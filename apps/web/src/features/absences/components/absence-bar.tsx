@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -9,10 +9,16 @@ import type { DragEdge } from '../lib/drag-math.js';
 import { BAR_HEIGHT, barTop } from '../lib/timeline-geometry.js';
 import type { TimelineScale } from '../lib/timeline-scale.js';
 import type { RowBar } from '../lib/timeline-rows.js';
-import { DAY_HOURS, hourOf } from '../lib/timeline-hours.js';
+import { DAY_HOURS, DAY_START_HOUR, hourOf } from '../lib/timeline-hours.js';
 
 const HANDLE =
-  'absolute inset-y-0 w-1.5 cursor-ew-resize opacity-0 transition-opacity group-hover/bar:opacity-100 bg-current/30';
+  'absolute inset-y-0 w-1.5 cursor-ew-resize opacity-0 transition-opacity group-hover/bar:opacity-100 group-focus-visible/bar:opacity-100 bg-current/30';
+
+/** Сырое положение времени `HH:MM` относительно начала рабочего окна 08:00 (без клампа). */
+function rawHourOf(time: string): number {
+  const [hours = '0', minutes = '0'] = time.split(':');
+  return Number(hours) + Number(minutes) / 60 - DAY_START_HOUR;
+}
 
 /**
  * Полоса отсутствия на графике (#1097): тон и значок причины, подпись
@@ -50,12 +56,24 @@ export function AbsenceBar({
   const Icon = ABSENCE_ICONS[absence.type];
   const planned = absence.status === 'planned';
   const past = absence.endDate !== null && absence.endDate < today;
-  const period = formatAbsencePeriod(absence.startDate, absence.endDate, today);
+  const period = formatAbsencePeriod(absence.startDate, absence.endDate, today, absence);
   const fullLabel = ui.absences.types[absence.type];
   const draggable = Boolean(onDragStart);
+  const partialInDay = scale === 'day' && Boolean(absence.startTime && absence.endTime);
+  const dayClippedStart =
+    partialInDay && absence.startTime ? rawHourOf(absence.startTime) < 0 : false;
+  const dayClippedEnd =
+    partialInDay && absence.endTime ? rawHourOf(absence.endTime) > DAY_HOURS : false;
+  const clippedStart = bar.clippedStart || dayClippedStart;
+  const clippedEnd = bar.clippedEnd || dayClippedEnd;
+  const dayStart = partialInDay && absence.startTime ? hourOf(absence.startTime) : 0;
+  const dayEnd = partialInDay && absence.endTime ? hourOf(absence.endTime) : DAY_HOURS;
+  const dayWidthPct = Math.max(1.5, ((dayEnd - dayStart) / DAY_HOURS) * 100);
+  const dayLeftPct = Math.min(100 - dayWidthPct, (dayStart / DAY_HOURS) * 100);
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (!onNudge || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    if (event.shiftKey && (bar.clippedEnd || bar.openEnded)) return;
     event.preventDefault();
     onNudge(event.shiftKey ? 'end' : 'move', event.key === 'ArrowLeft' ? -1 : 1);
   }
@@ -68,12 +86,15 @@ export function AbsenceBar({
       onKeyDown={onKeyDown}
       onPointerDown={draggable ? (event) => onDragStart?.('move', event) : undefined}
       aria-label={ui.absences.barLabel(employeeName, fullLabel, period)}
+      aria-keyshortcuts={
+        onNudge ? 'ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight' : undefined
+      }
       title={`${fullLabel} · ${period}`}
       style={{
-        ...(scale === 'day' && absence.startTime && absence.endTime
+        ...(partialInDay
           ? {
-              left: `${(hourOf(absence.startTime) / DAY_HOURS) * 100}%`,
-              width: `${((hourOf(absence.endTime) - hourOf(absence.startTime)) / DAY_HOURS) * 100}%`,
+              left: `${dayLeftPct}%`,
+              width: `${dayWidthPct}%`,
             }
           : {
               left: `${(bar.startIndex / dayCount) * 100}%`,
@@ -82,9 +103,11 @@ export function AbsenceBar({
         top: barTop(lane),
         height: BAR_HEIGHT,
         // Открытый период (болезнь без даты выхода) не обрывается обрезком:
-        // правый край тает — «человека всё ещё нет, конец неизвестен».
+        // правый край тает — `min(14px, 40%)` сохраняет видимость узких полос в годе.
         ...(bar.openEnded && !bar.clippedEnd
-          ? { maskImage: 'linear-gradient(to right, #000 calc(100% - 14px), transparent)' }
+          ? {
+              maskImage: 'linear-gradient(to right, #000 calc(100% - min(14px, 40%)), transparent)',
+            }
           : {}),
       }}
       className={cn(
@@ -92,14 +115,27 @@ export function AbsenceBar({
         'focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none',
         absenceTone(absence.type).chip,
         planned ? 'border-dashed bg-transparent' : 'hover:border-input',
-        bar.clippedStart ? 'rounded-l-none border-l-0' : 'rounded-l-md',
-        bar.clippedEnd || bar.openEnded ? 'rounded-r-none border-r-0' : 'rounded-r-md',
+        clippedStart ? 'rounded-l-none border-l-0' : 'rounded-l-md',
+        clippedEnd || bar.openEnded ? 'rounded-r-none border-r-0' : 'rounded-r-md',
         past && !dragging && 'opacity-60',
         draggable && (dragging ? 'cursor-grabbing' : 'cursor-grab'),
         dragging && 'z-10 border-ring',
       )}
     >
-      <span className="flex h-full min-w-0 items-center gap-1.5 px-1.5 @max-[1.75rem]:justify-center @max-[1.75rem]:px-0">
+      {clippedStart ? (
+        <ChevronLeft
+          aria-hidden
+          className="absolute top-1/2 left-0.5 size-3 -translate-y-1/2 opacity-70 @max-[1.75rem]:hidden"
+          strokeWidth={2}
+        />
+      ) : null}
+      <span
+        className={cn(
+          'flex h-full min-w-0 items-center gap-1.5 px-1.5 @max-[1.75rem]:justify-center @max-[1.75rem]:px-0',
+          clippedStart && 'pl-3.5',
+          clippedEnd && !bar.openEnded && 'pr-3.5',
+        )}
+      >
         <Icon className="size-3.5 shrink-0 @max-[1.25rem]:hidden" strokeWidth={1.75} aria-hidden />
         <span className="hidden min-w-0 truncate font-medium @min-[5.5rem]:inline">
           {ui.absences.typesShort[absence.type]}
@@ -108,12 +144,12 @@ export function AbsenceBar({
           {period}
         </span>
       </span>
-      {/* Запись продолжается за краем окна (следующий месяц, год): шеврон
-          говорит «дальше», а не «тут закончилось и обрезалось». */}
-      {bar.clippedEnd && !bar.openEnded ? (
+      {/* Запись продолжается за краем окна (следующий месяц, год, до/после рабочего окна):
+          шеврон говорит «дальше», а не «тут закончилось и обрезалось». */}
+      {clippedEnd && !bar.openEnded ? (
         <ChevronRight
           aria-hidden
-          className="absolute top-1/2 right-0.5 size-3 -translate-y-1/2 opacity-70"
+          className="absolute top-1/2 right-0.5 size-3 -translate-y-1/2 opacity-70 @max-[1.75rem]:hidden"
           strokeWidth={2}
         />
       ) : null}

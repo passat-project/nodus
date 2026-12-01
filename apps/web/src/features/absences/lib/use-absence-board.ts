@@ -8,9 +8,9 @@ import {
 } from '@nodus/contracts';
 
 import { useDepartmentsList } from '../../../shared/api/departments-list.js';
-import { useActiveUsersList } from '../../../shared/api/users-list.js';
+import { useUsersList } from '../../../shared/api/users-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { applyListFilters } from '../../../shared/views/list-filters.js';
+import { applyListFilters, type FilterState } from '../../../shared/views/list-filters.js';
 import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { useAbsenceScope, useAbsencesWindow } from '../api/absences-api.js';
 import {
@@ -36,17 +36,27 @@ const NO_ABSENCES: Absence[] = [];
  */
 export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, today: string) {
   const me = useAuthStore((state) => state.user);
-  const usersQuery = useActiveUsersList();
-  const users = usersQuery.data?.items ?? NO_USERS;
+  // Берём полный список сотрудников, чтобы в прошлых периодах не исчезали уволенные с отсутствиями.
+  const usersQuery = useUsersList();
+  const allUsers = usersQuery.data?.items ?? NO_USERS;
   const departments = useDepartmentsList();
   const windowQuery = useAbsencesWindow(timeline.from, timeline.to);
   const absences = windowQuery.data?.items ?? NO_ABSENCES;
-  // Счётчик дней отпуска считается за год, даже когда открыт квартал или
-  // месяц; в масштабе «Год» это тот же запрос, что у графика (общий кэш).
+  // Счётчик дней отпуска считается за год, даже когда открыт месяц;
+  // в масштабе «Год» это тот же запрос, что у графика (общий кэш).
   const year = periodOf('year', view.anchor);
   const yearQuery = useAbsencesWindow(year.from, year.to, { enabled: view.plan });
+  const yearAbsences = yearQuery.data?.items;
   const scopeQuery = useAbsenceScope();
   const toolbar = useListToolbar('directory.absences', ABSENCE_FILTER_PRESETS);
+
+  const visibleUsers = useMemo(() => {
+    const withAbsences = new Set(absences.map((item) => item.userId));
+    if (view.plan && yearAbsences) {
+      for (const item of yearAbsences) withAbsences.add(item.userId);
+    }
+    return allUsers.filter((user) => user.status === 'active' || withAbsences.has(user.id));
+  }, [allUsers, absences, view.plan, yearAbsences]);
 
   const scope = useMemo<AbsenceViewerScope>(
     () => ({
@@ -57,32 +67,40 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     [me?.id, scopeQuery.data],
   );
 
-  const filterDefs = useMemo(() => absenceFilterDefs(users, departments), [users, departments]);
+  const filterDefs = useMemo(
+    () => absenceFilterDefs(visibleUsers, departments),
+    [visibleUsers, departments],
+  );
+
+  // В режиме «График отпусков» фильтр другой причины (из localStorage) не должен давать пустые строки.
+  const effectiveFilters = useMemo<FilterState>(
+    () => (view.plan ? { ...toolbar.filters, absenceType: undefined } : toolbar.filters),
+    [toolbar.filters, view.plan],
+  );
 
   const groups = useMemo(() => {
+    // Сужаем записи до фильтрации строк, чтобы «Есть отсутствия» и связка причина+статус
+    // никогда не показывали сотрудников с пустыми строками.
+    const drawn = narrowAbsences(absences, effectiveFilters, view.plan);
     const matched = applyListFilters(
-      buildSubjects(users, absences),
+      buildSubjects(visibleUsers, drawn),
       filterDefs,
-      toolbar.filters,
+      effectiveFilters,
       toolbar.query,
       absenceSubjectSearchText,
     );
-    const drawn = narrowAbsences(absences, toolbar.filters, view.plan);
     return buildTimelineGroups({
-      subjects: buildSubjects(
-        matched.map((subject) => subject.user),
-        drawn,
-      ),
+      subjects: matched,
       departments,
       timeline,
       today,
       noDepartmentLabel: ui.absences.noDepartment,
     });
   }, [
-    users,
+    visibleUsers,
     absences,
     filterDefs,
-    toolbar.filters,
+    effectiveFilters,
     toolbar.query,
     view.plan,
     departments,
@@ -98,16 +116,15 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     return types;
   }, [groups]);
 
-  const yearAbsences = yearQuery.data?.items;
   const anchorYear = Number(view.anchor.slice(0, 4));
   const vacationByUser = useMemo(() => {
     if (!view.plan || !yearAbsences) return null;
     const result = new Map<string, VacationDays>();
-    for (const subject of buildSubjects(users, yearAbsences)) {
+    for (const subject of buildSubjects(visibleUsers, yearAbsences)) {
       result.set(subject.user.id, vacationDays(subject.absences, anchorYear));
     }
     return result;
-  }, [view.plan, yearAbsences, users, anchorYear]);
+  }, [view.plan, yearAbsences, visibleUsers, anchorYear]);
 
   const absenceById = useMemo(
     () => new Map(absences.map((absence) => [absence.id, absence] as const)),
@@ -115,7 +132,7 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
   );
 
   return {
-    users,
+    users: allUsers,
     departments,
     scope,
     toolbar,
@@ -127,10 +144,18 @@ export function useAbsenceBoard(view: AbsenceViewState, timeline: Timeline, toda
     /** Ссылка меняется с каждым обновлением записей окна (сигнал жестам). */
     absences,
     isLoading: usersQuery.isLoading || windowQuery.isLoading,
-    isError: usersQuery.isError || windowQuery.isError,
+    /** Период перелистывается и сейчас на экране прошлые данные (`keepPreviousData`). */
+    isFetching: windowQuery.isPlaceholderData,
+    isError:
+      usersQuery.isError ||
+      windowQuery.isError ||
+      scopeQuery.isError ||
+      (view.plan && yearQuery.isError),
     refetch: () => {
       void usersQuery.refetch();
       void windowQuery.refetch();
+      void scopeQuery.refetch();
+      if (view.plan) void yearQuery.refetch();
     },
   };
 }

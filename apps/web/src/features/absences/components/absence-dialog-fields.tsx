@@ -13,16 +13,25 @@ import { cn } from '@nodus/ui/lib/utils';
 import { localDay } from '../../../shared/absences/absence-status-store.js';
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
-import { formatDateRu } from '../../../shared/ui/date-time-grid.js';
+import { formatDateRu, parseIsoDate } from '../../../shared/ui/date-time-grid.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { PeoplePicker } from '../../../shared/ui/people-picker.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+
+/** Минимум данных о сотруднике для отображения в полях формы (подходит и `UserRef`). */
+export type PersonBadgeInfo = Pick<UserListItem, 'displayName' | 'avatarUrl'>;
 
 /** Поле-триггер окна: тот же вид, что у полей проекта и задачи. */
 export const FIELD_TRIGGER =
   'flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-left text-sm transition-colors hover:bg-accent/40 dark:bg-transparent';
 
-function PersonLine({ person, placeholder }: { person: UserListItem | null; placeholder: string }) {
+function PersonLine({
+  person,
+  placeholder,
+}: {
+  person: PersonBadgeInfo | null;
+  placeholder: string;
+}) {
   if (!person) return <span className="truncate text-muted-foreground">{placeholder}</span>;
   return (
     <>
@@ -55,7 +64,7 @@ export function EmployeeField({
   onChange,
 }: {
   value: string | null;
-  person: UserListItem | null;
+  person: PersonBadgeInfo | null;
   /** `all` — весь справочник; список — только эти люди; `null` — выбор закрыт. */
   choices: 'all' | readonly UserListItem[] | null;
   onChange: (userId: string) => void;
@@ -133,44 +142,51 @@ export function AbsenceTypeLabel({ type }: { type: AbsenceType }) {
   );
 }
 
-/** Дата периода: наш пикер «только дата»; очистки нет — дата обязательна. */
+/** Дата периода: наш пикер с опциональным временем (для одного дня); очистки нет — дата обязательна. */
 export function DateField({
   value,
   label,
   onChange,
   time,
+  defaultTime = '09:00',
   onTimeChange,
 }: {
   value: string;
   label: string;
   onChange: (date: string) => void;
-  /** Время внутри пикера (под календарём) — для частичного дня. */
+  /** Время внутри пикера (под календарём) — для частичного дня (`undefined` скрывает время). */
   time?: string;
+  /** Дефолтное время для отображения в однодневном режиме («Начало» `09:00`, «Окончание» `18:00`). */
+  defaultTime?: string;
   onTimeChange?: (time: string) => void;
 }) {
   const withTime = time !== undefined;
-  const date = new Date(`${value}T${withTime ? time || '09:00' : '00:00'}:00`);
-  const pad = (value: number) => String(value).padStart(2, '0');
+  const displayedTime = withTime ? time || defaultTime : undefined;
+  const parsed = parseIsoDate(value) ?? new Date();
+  const [hours = 0, minutes = 0] = displayedTime ? displayedTime.split(':').map(Number) : [0, 0];
+  const date = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), hours, minutes);
+  const pad = (part: number) => String(part).padStart(2, '0');
+  const displayLabel = displayedTime
+    ? `${formatDateRu(date)}, ${displayedTime}`
+    : formatDateRu(date);
   return (
     <DateTimePicker
       value={date}
       onChange={(next) => {
         if (!next) return;
-        onChange(localDay(next));
-        if (withTime) onTimeChange?.(`${pad(next.getHours())}:${pad(next.getMinutes())}`);
+        const nextDay = localDay(next);
+        const nextTime = `${pad(next.getHours())}:${pad(next.getMinutes())}`;
+        // Вызываем onChange и onTimeChange раздельно: клик по дню не перезаписывает
+        // «весь день» дефолтным временем, а правка времени не сдвигает дату.
+        if (nextDay !== value) onChange(nextDay);
+        if (withTime && nextTime !== displayedTime) onTimeChange?.(nextTime);
       }}
       ariaLabel={label}
       withTime={withTime}
     >
-      <button
-        type="button"
-        className={FIELD_TRIGGER}
-        aria-label={`${label}: ${formatDateRu(date)}`}
-      >
+      <button type="button" className={FIELD_TRIGGER} aria-label={`${label}: ${displayLabel}`}>
         <Calendar className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 truncate tabular-nums">
-          {withTime ? `${formatDateRu(date)}, ${time || '09:00'}` : formatDateRu(date)}
-        </span>
+        <span className="min-w-0 flex-1 truncate tabular-nums">{displayLabel}</span>
       </button>
     </DateTimePicker>
   );
@@ -184,7 +200,7 @@ export function SubstituteField({
   onChange,
 }: {
   value: string | null;
-  person: UserListItem | null;
+  person: PersonBadgeInfo | null;
   excludeId: string | null;
   onChange: (userId: string | null) => void;
 }) {

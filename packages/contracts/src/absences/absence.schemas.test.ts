@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import {
   ABSENCE_COMMENT_MAX,
+  absenceHistoryEntrySchema,
+  absenceHistoryQuerySchema,
+  absenceHistorySnapshotSchema,
   checkAbsencePeriod,
   createAbsenceBodySchema,
   listAbsencesQuerySchema,
@@ -90,6 +94,32 @@ describe('createAbsenceBodySchema', () => {
       true,
     );
   });
+  it('валидирует время частичного дня при создании', () => {
+    const oneDay = { ...body, endDate: body.startDate };
+    expect(
+      createAbsenceBodySchema.safeParse({ ...oneDay, startTime: '15:00', endTime: '17:00' })
+        .success,
+    ).toBe(true);
+    expect(
+      createAbsenceBodySchema.safeParse({ ...oneDay, startTime: '15:00', endTime: null }).success,
+    ).toBe(false);
+    expect(
+      createAbsenceBodySchema.safeParse({ ...oneDay, startTime: '17:00', endTime: '15:00' })
+        .success,
+    ).toBe(false);
+    expect(
+      createAbsenceBodySchema.safeParse({ ...body, startTime: '15:00', endTime: '17:00' }).success,
+    ).toBe(false);
+    expect(
+      createAbsenceBodySchema.safeParse({
+        ...body,
+        type: 'sick',
+        endDate: null,
+        startTime: '15:00',
+        endTime: '17:00',
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe('updateAbsenceBodySchema', () => {
@@ -108,5 +138,35 @@ describe('listAbsencesQuerySchema', () => {
     expect(listAbsencesQuerySchema.safeParse({ from: ok.to, to: ok.from }).success).toBe(false);
     expect(listAbsencesQuerySchema.safeParse({ ...ok, to: '2027-06-01' }).success).toBe(false);
     expect(listAbsencesQuerySchema.safeParse({ ...ok, userId: 'x' }).success).toBe(false);
+  });
+});
+
+describe('absenceHistorySnapshotSchema и absenceHistoryQuerySchema', () => {
+  it('старые снимки истории без ключей startTime/endTime приводятся к null', () => {
+    const parsed = absenceHistorySnapshotSchema.parse({
+      type: 'vacation',
+      status: 'confirmed',
+      startDate: '2026-12-10',
+      endDate: '2026-12-24',
+    });
+    expect(parsed.startTime).toBeNull();
+    expect(parsed.endTime).toBeNull();
+  });
+
+  it('схема истории сериализуется в OpenAPI JSON Schema без ошибок transform', () => {
+    expect(() => z.toJSONSchema(absenceHistoryEntrySchema)).not.toThrow();
+    expect(() => z.toJSONSchema(absenceHistoryQuerySchema)).not.toThrow();
+  });
+
+  it('запрос истории проверяет порядок границ и лимит ширины окна', () => {
+    expect(
+      absenceHistoryQuerySchema.safeParse({ from: '2026-12-01', to: '2026-12-31' }).success,
+    ).toBe(true);
+    expect(
+      absenceHistoryQuerySchema.safeParse({ from: '2026-12-31', to: '2026-12-01' }).success,
+    ).toBe(false);
+    expect(
+      absenceHistoryQuerySchema.safeParse({ from: '2025-01-01', to: '2026-12-31' }).success,
+    ).toBe(false);
   });
 });

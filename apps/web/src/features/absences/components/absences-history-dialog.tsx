@@ -1,13 +1,25 @@
-import { History } from 'lucide-react';
+import { History, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  ABSENCE_HISTORY_LIMIT,
+  ABSENCE_WINDOW_MAX_DAYS,
+  absenceDayCount,
+  shiftAbsenceDate,
   ui,
   type AbsenceHistoryAction,
   type AbsenceHistoryEntry,
+  type AbsenceViewerScope,
   type UserListItem,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { localDay } from '../../../shared/absences/absence-status-store.js';
@@ -20,7 +32,7 @@ import { useAbsenceHistory } from '../api/absences-api.js';
 import { AbsenceHistoryEntryRow } from './absence-history-entry.js';
 
 const FIELD = 'h-8 min-w-0 justify-start gap-2 px-2.5 text-sm font-normal tabular-nums';
-const LIMIT = 300;
+const ALL_VALUE = '__all__';
 
 const ACTIONS: readonly { value: 'all' | AbsenceHistoryAction; label: string }[] = [
   { value: 'all', label: ui.absences.historyActionAll },
@@ -64,11 +76,14 @@ function FilterBlock({
 export function AbsencesHistoryDialog({
   open,
   users,
+  scope,
   today,
   onClose,
 }: {
   open: boolean;
   users: readonly UserListItem[];
+  /** Область видимости зрителя: кадры выбирают всех, руководитель — своих, сотрудник — без выбора. */
+  scope?: AbsenceViewerScope;
   today: string;
   onClose: () => void;
 }) {
@@ -76,7 +91,33 @@ export function AbsencesHistoryDialog({
   const [from, setFrom] = useState(`${today.slice(0, 8)}01`);
   const [to, setTo] = useState(today);
   const [action, setAction] = useState<'all' | AbsenceHistoryAction>('all');
-  const history = useAbsenceHistory(from, to, userId, action === 'all' ? null : action, open);
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (open) {
+      // При каждом открытии актуализируем «по сегодня», если период не настроен вручную.
+      setFrom(`${today.slice(0, 8)}01`);
+      setTo(today);
+    }
+  }
+  const ownChoices = useMemo(
+    () =>
+      scope && !scope.all
+        ? users.filter((user) => user.id === scope.actorId || scope.subordinateIds.has(user.id))
+        : [],
+    [scope, users],
+  );
+  // Кадры (или тест без scope) видят всех, руководитель — список доступных, сотрудник — только себя.
+  const employeeFilterMode =
+    !scope || scope.all ? 'all' : ownChoices.length > 1 ? 'select' : 'none';
+  const periodTooWide = absenceDayCount(from, to) > ABSENCE_WINDOW_MAX_DAYS;
+  const history = useAbsenceHistory(
+    from,
+    to,
+    employeeFilterMode === 'none' ? null : userId,
+    action === 'all' ? null : action,
+    open && !periodTooWide,
+  );
   const person = userId ? (users.find((user) => user.id === userId) ?? null) : null;
   const items = useMemo(() => history.data ?? [], [history.data]);
   const groups = useMemo(() => {
@@ -102,34 +143,69 @@ export function AbsencesHistoryDialog({
             {ui.absences.historySubtitle}
           </DialogDescription>
         </div>
-        <div className="flex shrink-0 items-end gap-4 border-b border-border px-5 py-3">
-          <FilterBlock label={ui.absences.fieldEmployee} className="min-w-40 flex-1">
-            <PeoplePicker
-              selectedIds={userId ? [userId] : []}
-              ariaLabel={ui.absences.fieldEmployee}
-              onToggle={(id) => setUserId(id === userId ? null : id)}
-            >
-              <Button variant="outline" className={cn(FIELD, 'w-full')}>
-                {person ? (
-                  <PersonAvatar
-                    name={person.displayName}
-                    avatarUrl={person.avatarUrl}
-                    decorative
-                    title=""
-                    className="size-4 shrink-0"
-                  />
-                ) : null}
-                <span
-                  className={cn(
-                    'min-w-0 flex-1 truncate text-left',
-                    !person && 'text-muted-foreground',
-                  )}
+        <div className="flex shrink-0 flex-wrap items-end gap-4 border-b border-border px-5 py-3">
+          {employeeFilterMode === 'all' ? (
+            <FilterBlock label={ui.absences.fieldEmployee} className="min-w-44 flex-1">
+              <div className="relative">
+                <PeoplePicker
+                  selectedIds={userId ? [userId] : []}
+                  ariaLabel={ui.absences.fieldEmployee}
+                  onToggle={(id) => setUserId(id === userId ? null : id)}
                 >
-                  {person ? withoutPatronymic(person.displayName) : ui.absences.historyAllEmployees}
-                </span>
-              </Button>
-            </PeoplePicker>
-          </FilterBlock>
+                  <Button variant="outline" className={cn(FIELD, 'w-full', userId && 'pr-8')}>
+                    {person ? (
+                      <PersonAvatar
+                        name={person.displayName}
+                        avatarUrl={person.avatarUrl}
+                        decorative
+                        title=""
+                        className="size-4 shrink-0"
+                      />
+                    ) : null}
+                    <span
+                      className={cn(
+                        'min-w-0 flex-1 truncate text-left',
+                        !person && 'text-muted-foreground',
+                      )}
+                    >
+                      {person
+                        ? withoutPatronymic(person.displayName)
+                        : ui.absences.historyAllEmployees}
+                    </span>
+                  </Button>
+                </PeoplePicker>
+                {userId ? (
+                  <button
+                    type="button"
+                    onClick={() => setUserId(null)}
+                    aria-label={`${ui.common.remove}: ${ui.absences.fieldEmployee}`}
+                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3" strokeWidth={1.75} />
+                  </button>
+                ) : null}
+              </div>
+            </FilterBlock>
+          ) : employeeFilterMode === 'select' ? (
+            <FilterBlock label={ui.absences.fieldEmployee} className="min-w-44 flex-1">
+              <Select
+                value={userId ?? ALL_VALUE}
+                onValueChange={(value) => setUserId(value === ALL_VALUE ? null : value)}
+              >
+                <SelectTrigger className="h-8 w-full" aria-label={ui.absences.fieldEmployee}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value={ALL_VALUE}>{ui.absences.historyAllAccessible}</SelectItem>
+                  {ownChoices.map((user) => (
+                    <SelectItem key={user.id} value={user.id}>
+                      {withoutPatronymic(user.displayName)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FilterBlock>
+          ) : null}
           <FilterBlock label={ui.absences.fieldPeriod} className="shrink-0">
             <div className="flex items-center gap-1.5">
               <DateTimePicker
@@ -139,6 +215,9 @@ export function AbsencesHistoryDialog({
                   const next = localDay(date);
                   setFrom(next);
                   if (next > to) setTo(next);
+                  else if (absenceDayCount(next, to) > ABSENCE_WINDOW_MAX_DAYS) {
+                    setTo(shiftAbsenceDate(next, ABSENCE_WINDOW_MAX_DAYS - 1));
+                  }
                 }}
                 ariaLabel={ui.absences.fieldFrom}
                 withTime={false}
@@ -155,6 +234,9 @@ export function AbsencesHistoryDialog({
                   const next = localDay(date);
                   setTo(next);
                   if (next < from) setFrom(next);
+                  else if (absenceDayCount(from, next) > ABSENCE_WINDOW_MAX_DAYS) {
+                    setFrom(shiftAbsenceDate(next, -(ABSENCE_WINDOW_MAX_DAYS - 1)));
+                  }
                 }}
                 ariaLabel={ui.absences.fieldTo}
                 withTime={false}
@@ -176,7 +258,11 @@ export function AbsencesHistoryDialog({
           </FilterBlock>
         </div>
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-          {history.isError ? (
+          {periodTooWide ? (
+            <p className="px-5 py-8 text-center text-sm text-muted-foreground">
+              {ui.absences.historyPeriodTooWide}
+            </p>
+          ) : history.isError ? (
             <p className="px-5 py-8 text-center text-sm text-muted-foreground">
               {ui.absences.historyError}
             </p>
@@ -211,7 +297,7 @@ export function AbsencesHistoryDialog({
         </div>
         <div className="flex h-10 shrink-0 items-center justify-between border-t border-border px-5 text-xs text-muted-foreground">
           <span>{ui.absences.historyCount(items.length)}</span>
-          {items.length >= LIMIT ? <span>{ui.absences.historyLimit}</span> : null}
+          {items.length >= ABSENCE_HISTORY_LIMIT ? <span>{ui.absences.historyLimit}</span> : null}
         </div>
       </DialogContent>
     </Dialog>

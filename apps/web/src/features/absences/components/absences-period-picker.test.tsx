@@ -17,13 +17,14 @@ describe('пикер периода (#1097)', () => {
     expect(onPick).toHaveBeenCalledWith('2026-03-01');
   });
 
-  it('год листается внутри пикера и выбирает год', () => {
+  it('год листается сеткой по 9 лет внутри пикера и синхронизируется с anchor', () => {
     const onPick = vi.fn();
     render(<AbsencesPeriodPicker scale="year" {...props} onPick={onPick} />);
     fireEvent.click(screen.getByRole('button', { name: /Перейти к дате/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Следующий период' }));
-    fireEvent.click(screen.getByRole('button', { name: '2027' }));
-    expect(onPick).toHaveBeenCalledWith('2027-01-01');
+    expect(screen.getByRole('button', { name: '2026' }).getAttribute('aria-current')).toBe('date');
+    fireEvent.click(screen.getByRole('button', { name: 'Следующие годы' }));
+    fireEvent.click(screen.getByRole('button', { name: '2035' }));
+    expect(onPick).toHaveBeenCalledWith('2035-01-01');
   });
 
   it('день и неделя открывают календарь даты', () => {

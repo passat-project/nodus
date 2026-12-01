@@ -59,4 +59,18 @@ describe('DateTimePicker: выбор года (#923)', () => {
     expect(screen.queryByRole('button', { name: '1985' })).toBeNull();
     expect(screen.getByRole('button', { name: '15' })).not.toBeNull();
   });
+
+  it('стрелки календаря имеют понятные русские подписи, а минуты не кратные 5 не теряются', () => {
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 13)}
+        onChange={() => vi.fn()}
+        ariaLabel="Время начала"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Время начала' }));
+    expect(screen.getByRole('button', { name: 'Предыдущий месяц' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Следующий месяц' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Время: минуты' }).textContent).toBe('13');
+  });
 });

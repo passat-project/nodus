@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  ABSENCE_HISTORY_LIMIT,
   ABSENCE_UPCOMING_DAYS,
   absenceCovers,
   absenceHistorySnapshotSchema,
@@ -22,7 +23,7 @@ import {
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
-import { companyDate } from '../../core/time/company-time.js';
+import { companyDate, companyDayBounds } from '../../core/time/company-time.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { absenceRefIds, toAbsenceDto } from './absence-dto.mapper.js';
@@ -75,8 +76,12 @@ export class AbsencesQueryService {
     const picked: { record: AbsenceRecord; state: CurrentAbsence['state'] }[] = [];
     for (const list of byUser.values()) {
       const active = pickPrimaryAbsence(list.filter((record) => absenceCovers(record, today)));
-      // Выборка упорядочена по началу: первая запись — ближайшее отсутствие.
-      const record = active ?? list[0];
+      // При нескольких предстоящих записях на ближайшую дату побеждает высший приоритет причины.
+      const nearestStart = list[0]?.startDate;
+      const upcoming = nearestStart
+        ? pickPrimaryAbsence(list.filter((record) => record.startDate === nearestStart))
+        : null;
+      const record = active ?? upcoming;
       if (record) picked.push({ record, state: active ? 'active' : 'upcoming' });
     }
     const refs = await this.refsOf(
@@ -90,6 +95,8 @@ export class AbsencesQueryService {
         type: publicAbsenceType(record.type, canSeeAbsenceDetails(scope, record.userId)),
         startDate: record.startDate,
         endDate: record.endDate,
+        startTime: record.startTime,
+        endTime: record.endTime,
         state,
         substitute: record.substituteId ? (refs.get(record.substituteId) ?? null) : null,
       })),
@@ -129,13 +136,15 @@ export class AbsencesQueryService {
     if (query.userId && !canSeeAbsenceDetails(scope, query.userId)) {
       throw DomainException.forbidden('Cannot see absences of this employee');
     }
+    // Границы суток считаются по часовому поясу компании, чтобы ночные правки не уходили в прошлый день.
+    const bounds = companyDayBounds(query.from, query.to);
     const rows = await this.historyLog.list({
-      from: new Date(`${query.from}T00:00:00.000Z`),
-      to: new Date(`${query.to}T23:59:59.999Z`),
+      from: bounds.from,
+      to: bounds.to,
       userId: query.userId,
       userIds: query.userId || scope.all ? undefined : [scope.actorId, ...scope.subordinateIds],
       action: query.action,
-      limit: 300,
+      limit: ABSENCE_HISTORY_LIMIT,
     });
     const refs = await this.refsOf(
       rows.flatMap((row) => (row.actorId ? [row.actorId, row.userId] : [row.userId])),

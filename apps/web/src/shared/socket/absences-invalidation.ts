@@ -15,6 +15,11 @@ const ABSENCE_EVENTS_SET = new Set<string>(ABSENCE_BROADCAST_EVENTS);
  */
 export function pushAbsenceKeys(batcher: KeyBatcher, type: string): boolean {
   if (!ABSENCE_EVENTS_SET.has(type)) return false;
-  batcher.push(absencesKeys.all, 'list');
+  // Инвалидируем точечно данные отсутствий без `scope` (права не меняются от правок
+  // записей), синхронно с `invalidateNow` в мутациях — гасит собственное WS-эхо.
+  batcher.push(absencesKeys.windows(), 'list');
+  batcher.push(absencesKeys.current(), 'list');
+  batcher.push(absencesKeys.employees(), 'list');
+  batcher.push(absencesKeys.histories(), 'list');
   return true;
 }

@@ -6,21 +6,25 @@ import { dayIndexOf, type Timeline } from '../lib/timeline-scale.js';
  * выходные, границы месяцев и линия «сегодня». Не ячейками в каждой строке:
  * при 170 сотрудниках это десятки тысяч узлов; строки несут только полосы.
  *
- * Ячейки — по масштабу: месяц — каждый день (в него целятся протяжкой),
- * квартал — недели (день 7px, линии через день были бы шумом), год — месяцы.
- * Выходные подсвечиваются в месяце и квартале; в годе две седьмых площади
- * затемнены — это шум, а не информация.
+ * Ячейки — по масштабу: день — часы рабочего окна (11 внутренних линий),
+ * неделя и месяц — каждый день, год — месяцы. Выходные подсвечиваются в дне,
+ * неделе и месяце; в годе две седьмых площади затемнены — это шум.
  */
 export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; today: string }) {
   const { scale, dayCount } = timeline;
   const dayWidth = 100 / dayCount;
   const todayIndex = dayIndexOf(timeline, today);
   const todayVisible = todayIndex >= 0 && todayIndex < dayCount;
-  // День — часовая сетка рабочего окна, остальные масштабы — дни и месяцы.
+  // День — часовая сетка рабочего окна (11 внутренних разделителей, без линии на 100%).
   if (scale === 'day') {
+    const weekend = timeline.days[0]?.weekend ?? false;
     return (
       <div className="pointer-events-none absolute inset-0" aria-hidden>
-        {Array.from({ length: DAY_HOURS }, (_, index) => index + 1).map((hour) => (
+        {weekend ? <div className="absolute inset-0 bg-foreground/[0.03]" /> : null}
+        {todayVisible ? (
+          <div data-today-line className="absolute inset-0 bg-primary/[0.05]" />
+        ) : null}
+        {Array.from({ length: DAY_HOURS - 1 }, (_, index) => index + 1).map((hour) => (
           <div
             key={hour}
             className="absolute inset-y-0 w-px bg-border"

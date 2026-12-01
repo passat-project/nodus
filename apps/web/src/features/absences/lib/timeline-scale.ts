@@ -55,14 +55,10 @@ export function periodOf(scale: TimelineScale, anchor: string): { from: string; 
     return { from, to: shiftAbsenceDate(from, 6) };
   }
   if (scale === 'year') return { from: iso(year, 1, 1), to: iso(year, 12, 31) };
-  if (scale === 'month') {
-    return { from: iso(year, month, 1), to: iso(year, month, lastDay(year, month)) };
-  }
-  const first = Math.floor((month - 1) / 3) * 3 + 1;
-  return { from: iso(year, first, 1), to: iso(year, first + 2, lastDay(year, first + 2)) };
+  return { from: iso(year, month, 1), to: iso(year, month, lastDay(year, month)) };
 }
 
-/** Опорная дата соседнего периода: шаг — месяц, квартал или год. */
+/** Опорная дата соседнего периода: шаг — день, неделя, месяц или год. */
 export function shiftPeriod(scale: TimelineScale, anchor: string, direction: -1 | 1): string {
   if (scale === 'day') return shiftAbsenceDate(anchor, direction);
   if (scale === 'week') return shiftAbsenceDate(anchor, direction * 7);
@@ -88,7 +84,7 @@ export function monthShortName(year: number, month: number): string {
     .replace('.', '');
 }
 
-/** Подпись периода в шапке: «Декабрь 2026», «4 квартал 2026», «2026». */
+/** Подпись периода в шапке: «Декабрь 2026», «30 ноября – 6 декабря 2026», «2026». */
 export function periodLabel(scale: TimelineScale, anchor: string): string {
   const { year, month } = parts(anchor);
   if (scale === 'day') {
@@ -101,13 +97,19 @@ export function periodLabel(scale: TimelineScale, anchor: string): string {
   }
   if (scale === 'week') {
     const { from, to } = periodOf('week', anchor);
+    const fromParts = parts(from);
+    const toParts = parts(to);
+    const sameYear = fromParts.year === toParts.year;
+    const sameMonth = sameYear && fromParts.month === toParts.month;
     const format = (date: string, withMonth: boolean) =>
       new Date(`${date}T00:00:00.000Z`).toLocaleDateString('ru-RU', {
         day: 'numeric',
         ...(withMonth ? { month: 'long' } : {}),
         timeZone: 'UTC',
       });
-    return ui.absences.weekRange(format(from, false), `${format(to, true)} ${year}`);
+    const left = sameYear ? format(from, !sameMonth) : `${format(from, true)} ${fromParts.year}`;
+    const right = `${format(to, true)} ${toParts.year}`;
+    return ui.absences.weekRange(left, right);
   }
   if (scale === 'year') return String(year);
   return `${monthName(year, month)} ${year}`;
@@ -142,21 +144,6 @@ export function buildTimeline(scale: TimelineScale, anchor: string): Timeline {
       });
   }
   return { scale, from, to, dayCount, days, months };
-}
-
-/** Недели окна (с понедельника): ячейки шапки и линии сетки в квартале —
- *  одна и та же нарезка, иначе шапка делит по дням, а тело по неделям. */
-export function weekSpans(
-  timeline: Timeline,
-): { startIndex: number; span: number; label: number }[] {
-  const weeks: { startIndex: number; span: number; label: number }[] = [];
-  for (const day of timeline.days) {
-    const current = weeks[weeks.length - 1];
-    if (!current || day.weekday === 1)
-      weeks.push({ startIndex: day.index, span: 1, label: day.day });
-    else current.span += 1;
-  }
-  return weeks;
 }
 
 /** Положение даты на шкале в днях от начала (может выходить за края). */

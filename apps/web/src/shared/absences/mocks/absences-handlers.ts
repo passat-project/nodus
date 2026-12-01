@@ -6,6 +6,7 @@ import {
   canEditAbsence,
   canManageAbsencesOf,
   checkAbsencePeriod,
+  checkAbsenceTime,
   createAbsenceBodySchema,
   listAbsencesQuerySchema,
   planVacationAdjust,
@@ -164,7 +165,7 @@ export const absencesHandlers = [
     ) {
       return fail(403, ErrorCode.ABSENCE_TYPE_NOT_ALLOWED, { type: next.type });
     }
-    const issue = checkAbsencePeriod(next);
+    const issue = checkAbsencePeriod(next) ?? checkAbsenceTime(next);
     if (issue) return fail(422, ErrorCode.ABSENCE_PERIOD_INVALID, { reason: issue });
     if (next.substituteId !== record.substituteId) {
       const badSubstitute = substituteIssue(record.userId, next.substituteId);

@@ -23,7 +23,7 @@ import type { TimelineGesture } from '../lib/use-timeline-gestures.js';
 import type { VacationDays } from '../lib/vacation-days.js';
 import { TimelineBackdrop } from './timeline-backdrop.js';
 import { TimelineHeader } from './timeline-header.js';
-import { TimelineRowView, type TimelineRowHandlers } from './timeline-row.js';
+import { TimelineRowView, type RowPreview, type TimelineRowHandlers } from './timeline-row.js';
 
 /** Строки-заглушки на время первой загрузки (высота — как у строки графика). */
 const SKELETON_ROWS = 8;
@@ -49,8 +49,11 @@ export function AbsencesTimeline({
   preview,
   handlers,
   isLoading,
+  isFetching = false,
   isError,
   onRetry,
+  hasActiveFilters = false,
+  onResetFilters,
 }: {
   groups: readonly TimelineGroup[];
   timeline: Timeline;
@@ -65,11 +68,16 @@ export function AbsencesTimeline({
   /** Дни отпуска по сотрудникам — только в режиме «График отпусков». */
   vacationByUser: ReadonlyMap<string, VacationDays> | null;
   gesture: TimelineGesture | null;
-  preview: { absenceId: string; startDate: string; endDate: string | null } | null;
+  preview: (RowPreview & { userId: string }) | null;
   handlers: TimelineRowHandlers;
   isLoading: boolean;
+  /** На экране старые данные, пока подгружается новый период (`keepPreviousData`). */
+  isFetching?: boolean;
   isError: boolean;
   onRetry: () => void;
+  /** Активны фильтры или поиск — в пустом состоянии предложить сброс. */
+  hasActiveFilters?: boolean;
+  onResetFilters?: () => void;
 }) {
   const empty = !isLoading && !isError && groups.length === 0;
   return (
@@ -80,12 +88,12 @@ export function AbsencesTimeline({
       className="relative min-h-0 flex-1 overflow-auto"
     >
       <div className={cn('relative flex min-h-full flex-col', GRID_MIN_WIDTH_CLASS)}>
-        <div className="sticky top-0 z-20 flex bg-card">
+        <div className="sticky top-0 z-30 flex bg-card">
           <div
             className={cn(
               EMPLOYEE_COLUMN_CLASS,
               STICKY_CELL_CLASS,
-              'z-30 flex shrink-0 items-center gap-0.5 border-t border-r border-b border-border pr-2 pl-3',
+              'z-40 flex shrink-0 items-center gap-0.5 border-t border-r border-b border-border pr-2 pl-3',
             )}
             style={{ height: HEADER_HEIGHT }}
           >
@@ -121,10 +129,21 @@ export function AbsencesTimeline({
           </div>
         </div>
 
-        <div className="relative flex-1">
+        <div className={cn('relative flex-1 transition-opacity', isFetching && 'opacity-65')}>
           <div className={cn('absolute inset-y-0 right-0', TRACK_OFFSET_CLASS)}>
             <TimelineBackdrop timeline={timeline} today={today} />
           </div>
+          {isError && groups.length > 0 ? (
+            <div
+              role="alert"
+              className="sticky left-0 z-20 flex items-center gap-3 border-b border-danger/30 bg-danger/10 px-4 py-2 text-xs text-danger"
+            >
+              <span>{ui.absences.loadError}</span>
+              <Button size="sm" variant="ghost" onClick={onRetry} className="h-6 px-2 text-xs">
+                {ui.common.retry}
+              </Button>
+            </div>
+          ) : null}
           {isLoading
             ? Array.from({ length: SKELETON_ROWS }, (_, index) => (
                 <div
@@ -162,7 +181,7 @@ export function AbsencesTimeline({
                       canAdd={canAddFor(row.user.id)}
                       vacation={vacationByUser ? (vacationByUser.get(row.user.id) ?? null) : null}
                       gesture={gesture?.userId === row.user.id ? gesture : null}
-                      preview={preview}
+                      preview={preview?.userId === row.user.id ? preview : null}
                       handlers={handlers}
                     />
                   ))}
@@ -171,9 +190,14 @@ export function AbsencesTimeline({
           {empty ? (
             <Empty className="relative py-16">
               <EmptyTitle>{ui.absences.empty}</EmptyTitle>
+              {hasActiveFilters && onResetFilters ? (
+                <Button size="sm" variant="ghost" onClick={onResetFilters}>
+                  {ui.absences.resetFilters}
+                </Button>
+              ) : null}
             </Empty>
           ) : null}
-          {isError ? (
+          {isError && groups.length === 0 ? (
             <Empty className="relative py-16">
               <EmptyTitle>{ui.absences.loadError}</EmptyTitle>
               <Button size="sm" variant="ghost" onClick={onRetry}>

@@ -24,30 +24,16 @@ function substituteText(status: CurrentAbsence): string | null {
     : null;
 }
 
-/**
- * Значок отсутствия у имени сотрудника (#1097): пальма — отпуск, аптечка —
- * больничный, самолёт — командировка. Ставится справа от имени везде, где
- * человека выбирают или видят (выбор исполнителя, список бесед, таблицы);
- * подсказка говорит, по какое число его нет и кто замещает. Сотрудник на
- * месте — компонент ничего не рисует и места не занимает.
- *
- * По умолчанию показывает только тех, кого нет СЕГОДНЯ; `upcoming` включает
- * и тех, кто уходит в ближайшие дни (приглушённым значком).
- */
-export function AbsenceBadge({
-  userId,
-  upcoming = false,
+/** Внутренний вид значка: монтируется только при наличии статуса, поэтому
+ *  «пустые» значки сотрудников на месте не подписываются на `today`. */
+function AbsenceBadgeView({
+  status,
   className,
 }: {
-  userId: string | null | undefined;
-  upcoming?: boolean;
-  /** Размер и отступы значка (по умолчанию 14px). */
+  status: CurrentAbsence;
   className?: string;
 }): ReactNode {
-  const status = useAbsenceStatus(userId);
   const today = useAbsenceToday();
-  if (!status || (status.state === 'upcoming' && !upcoming)) return null;
-
   const Icon = ABSENCE_ICONS[status.type];
   const text = absenceStatusText(status, today);
   const substitute = substituteText(status);
@@ -82,17 +68,78 @@ export function AbsenceBadge({
 }
 
 /**
+ * Значок отсутствия у имени сотрудника (#1097): пальма — отпуск, аптечка —
+ * больничный, самолёт — командировка. Ставится справа от имени везде, где
+ * человека выбирают или видят (выбор исполнителя, список бесед, таблицы);
+ * подсказка говорит, по какое число его нет и кто замещает. Сотрудник на
+ * месте — компонент ничего не рисует и места не занимает.
+ *
+ * По умолчанию показывает только тех, кого нет СЕГОДНЯ; `upcoming` включает
+ * и тех, кто уходит в ближайшие дни (приглушённым значком).
+ */
+export function AbsenceBadge({
+  userId,
+  upcoming = false,
+  className,
+}: {
+  userId: string | null | undefined;
+  upcoming?: boolean;
+  /** Размер и отступы значка (по умолчанию 14px). */
+  className?: string;
+}): ReactNode {
+  const status = useAbsenceStatus(userId);
+  if (!status || (status.state === 'upcoming' && !upcoming)) return null;
+  return <AbsenceBadgeView status={status} className={className} />;
+}
+
+function AbsenceStatusCompactView({ status }: { status: CurrentAbsence }): ReactNode {
+  const today = useAbsenceToday();
+  return (
+    <span className="shrink-0 text-label-sm text-muted-foreground tabular-nums">
+      {absenceStatusCompactText(status, today)}
+    </span>
+  );
+}
+
+/**
  * Срок отсутствия без слов, рядом со значком причины («по 2 дек»): в строках
  * выбора видно, когда человек вернётся, не наводя на значок. Только тех, кого
  * нет сегодня — предстоящее отсутствие исполнителя не подсвечиваем.
  */
 export function AbsenceStatusCompact({ userId }: { userId: string }): ReactNode {
   const status = useAbsenceStatus(userId);
-  const today = useAbsenceToday();
   if (!status || status.state !== 'active') return null;
+  return <AbsenceStatusCompactView status={status} />;
+}
+
+function AbsenceStatusLineView({
+  status,
+  full,
+  className,
+}: {
+  status: CurrentAbsence;
+  full: boolean;
+  className?: string;
+}): ReactNode {
+  const today = useAbsenceToday();
+  const Icon = ABSENCE_ICONS[status.type];
+  const active = status.state === 'active';
+  const text = full ? absenceStatusFullText(status, today) : absenceStatusText(status, today);
+  const substitute = full ? substituteText(status) : null;
   return (
-    <span className="shrink-0 text-label-sm text-muted-foreground tabular-nums">
-      {absenceStatusCompactText(status, today)}
+    <span
+      data-absence={status.type}
+      className={cn(
+        'flex min-w-0 items-center gap-1.5',
+        active ? absenceTone(status.type).glyph : 'text-muted-foreground',
+        className,
+      )}
+    >
+      <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+      <span className="min-w-0 truncate">
+        {text}
+        {substitute ? <span className="text-muted-foreground"> · {substitute}</span> : null}
+      </span>
     </span>
   );
 }
@@ -114,29 +161,8 @@ export function AbsenceStatusLine({
   className?: string;
 }): ReactNode {
   const status = useAbsenceStatus(userId);
-  const today = useAbsenceToday();
   if (!status) return null;
-
-  const Icon = ABSENCE_ICONS[status.type];
-  const active = status.state === 'active';
-  const text = full ? absenceStatusFullText(status, today) : absenceStatusText(status, today);
-  const substitute = full ? substituteText(status) : null;
-  return (
-    <span
-      data-absence={status.type}
-      className={cn(
-        'flex min-w-0 items-center gap-1.5',
-        active ? absenceTone(status.type).glyph : 'text-muted-foreground',
-        className,
-      )}
-    >
-      <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-      <span className="min-w-0 truncate">
-        {text}
-        {substitute ? <span className="text-muted-foreground"> · {substitute}</span> : null}
-      </span>
-    </span>
-  );
+  return <AbsenceStatusLineView status={status} full={full} className={className} />;
 }
 
 /**
@@ -162,5 +188,5 @@ export function AbsenceStatusOr({
 }): ReactNode {
   const status = useAbsenceStatus(userId);
   if (!status || (activeOnly && status.state !== 'active')) return children;
-  return <AbsenceStatusLine userId={userId} full={full} className={className} />;
+  return <AbsenceStatusLineView status={status} full={full} className={className} />;
 }
