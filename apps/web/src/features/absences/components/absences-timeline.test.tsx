@@ -104,7 +104,11 @@ afterEach(() => {
 describe('график отсутствий (#1097)', () => {
   it('рисует группу, строку, полосу с причиной и легенду', () => {
     renderTimeline();
-    expect(screen.getByText('BIM-технологии')).toBeTruthy();
+    const groupLabel = screen.getByText('BIM-технологии').closest('div') as HTMLElement;
+    expect(groupLabel).toBeTruthy();
+    // Заголовок подразделения должен оставаться sticky (без перекрытия relative, #1171).
+    expect(groupLabel.className).toContain('sticky');
+    expect(groupLabel.className).not.toContain('relative');
     expect(screen.getByText('Воронич Алина')).toBeTruthy();
     const bar = document.querySelector('[data-absence-bar]');
     expect(bar?.getAttribute('title')).toContain('Трудовой отпуск');

@@ -163,10 +163,12 @@ export function AbsencesTimeline({
                     {/* Заголовок группы — непрозрачная полоса на всю ширину:
                         иначе сквозь него просвечивают полосы выходных. */}
                     <div aria-hidden className="absolute inset-0 bg-card" />
+                    {/* Без `relative`: иначе tailwind-merge перезаписывает `sticky`
+                        из `STICKY_CELL_CLASS` и название отдела уезжает со скроллом (#1171). */}
                     <div
                       className={cn(
                         STICKY_CELL_CLASS,
-                        'relative flex max-w-full items-end pb-1 pl-4 whitespace-nowrap',
+                        'flex max-w-full items-end pr-4 pb-1 pl-4 whitespace-nowrap',
                       )}
                     >
                       <NodeLabel label={group.name} count={group.rows.length} />
