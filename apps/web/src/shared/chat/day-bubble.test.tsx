@@ -5,14 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DayBubble,
-  LOADING_SPINNER_DELAY_MS,
+  MIN_SPINNER_VISIBLE_MS,
   resolveDayBubble,
   type DayBubbleMarker,
 } from './day-bubble.js';
-import { DayChip } from './day-chip.js';
+import { DAY_PILL_CLASS, DayChip } from './day-chip.js';
 
-/** Плавающая дата (#997, модель Telegram): чистая геометрия, прилипание без
- *  дубля, push-up на смене дня, MutationObserver окна и спиннер догрузки. */
+/** Плавающая дата (#997, модель Telegram): единый стиль с DayChip, прилипание
+ *  без дубля, push-up на смене дня, граница пакета без ложного чипа,
+ *  синхронный MutationObserver окна и мгновенный спиннер слева (минимум 300 мс). */
 
 const rect = (top: number, bottom: number): DOMRect =>
   ({
@@ -44,10 +45,12 @@ function Harness({
   chips,
   markers = [],
   loading = false,
+  hasMore = false,
 }: {
   chips: ChipSpec[];
   markers?: BlockMarkerSpec[];
   loading?: boolean;
+  hasMore?: boolean;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   return (
@@ -82,7 +85,7 @@ function Harness({
           ))}
         </div>
       </div>
-      <DayBubble viewportRef={viewportRef} loading={loading} />
+      <DayBubble viewportRef={viewportRef} loading={loading} hasMore={hasMore} />
     </div>
   );
 }
@@ -185,8 +188,17 @@ describe('resolveDayBubble', () => {
     });
   });
 
-  it('pinFirstChip на scrollTop = 0 перехватывает верхний видимый чип без дубля', () => {
-    const state = resolveDayBubble([chip('Сегодня', 8, 32)], 0, { pinFirstChip: true });
+  it('alwaysShowTop на границе пакета (hasMore, нет инлайн-чипа) держит дату верхнего блока', () => {
+    const state = resolveDayBubble([blockDay('Сегодня', 12)], 0, { alwaysShowTop: true });
+    expect(state).toEqual({
+      label: 'Сегодня',
+      hiddenChipIndex: -1,
+      pushOffsetY: 0,
+    });
+  });
+
+  it('alwaysShowTop при наличии инлайн-чипа на scrollTop = 0 перехватывает его без дубля', () => {
+    const state = resolveDayBubble([chip('Сегодня', 8, 32)], 0, { alwaysShowTop: true });
     expect(state).toEqual({
       label: 'Сегодня',
       hiddenChipIndex: 0,
@@ -196,9 +208,10 @@ describe('resolveDayBubble', () => {
 });
 
 describe('DayBubble', () => {
-  it('показывает дату при открытии ленты внизу', async () => {
+  it('показывает дату при открытии ленты внизу и совпадает по стилю с DayChip', async () => {
     render(<Harness chips={[{ label: '5 сентября', top: -320, bottom: -296 }]} />);
-    expect(await screen.findByText('5 сентября')).toBeTruthy();
+    const pill = await screen.findByText('5 сентября');
+    expect(pill.className).toBe(DAY_PILL_CLASS);
   });
 
   it('у начала истории обычный чип виден — плашки нет', () => {
@@ -243,32 +256,36 @@ describe('DayBubble', () => {
     expect(bubble?.style.transform).toBe('');
   });
 
-  it('loading: не мигает до задержки, после 150 мс рисует спиннер слева от даты', async () => {
+  it('loading: сразу показывает спиннер слева от даты и держит минимум 300 мс после конца', async () => {
     vi.useFakeTimers();
-    const chips: ChipSpec[] = [{ label: 'Сегодня', top: 8, bottom: 32 }];
-    const { container, rerender } = render(<Harness chips={chips} loading />);
+    const { container, rerender } = render(
+      <Harness chips={[]} markers={[{ label: 'Сегодня', top: 12 }]} hasMore loading />,
+    );
 
-    // Быстрая подгрузка (< 150 мс): ни плашки, ни спиннера.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(LOADING_SPINNER_DELAY_MS - 30);
-    });
-    expect(container.querySelector('[data-slot="day-bubble-spinner"]')).toBeNull();
-
-    // Задержка прошла: плашка перехватывает верхний чип и показывает спиннер слева.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50);
-    });
-    expect(container.querySelector('[data-slot="day-bubble-spinner"]')).not.toBeNull();
+    // Спиннер появляется сразу (без задержки) слева от даты.
+    const spinner = container.querySelector<HTMLElement>('[data-slot="day-bubble-spinner"]');
+    expect(spinner?.dataset.visible).toBe('true');
     expect(screen.getByText('Сегодня')).toBeTruthy();
-    expect(screen.getByTestId('chip-Сегодня').style.visibility).toBe('hidden');
 
-    // Загрузка завершилась: спиннер уходит, инлайн-чип снова видим.
-    rerender(<Harness chips={chips} loading={false} />);
+    // Быстрый ответ сервера за 40 мс: спиннер ещё плавно докручивается до минимума 300 мс.
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(20);
+      await vi.advanceTimersByTimeAsync(40);
     });
-    expect(container.querySelector('[data-slot="day-bubble-spinner"]')).toBeNull();
-    expect(screen.getByTestId('chip-Сегодня').style.visibility).toBe('');
+    rerender(
+      <Harness chips={[]} markers={[{ label: 'Сегодня', top: 12 }]} hasMore loading={false} />,
+    );
+    expect(
+      container.querySelector<HTMLElement>('[data-slot="day-bubble-spinner"]')?.dataset.visible,
+    ).toBe('true');
+
+    // По истечении минимума 300 мс спиннер плавно гаснет, дата остаётся.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MIN_SPINNER_VISIBLE_MS);
+    });
+    expect(
+      container.querySelector<HTMLElement>('[data-slot="day-bubble-spinner"]')?.dataset.visible,
+    ).toBe('false');
+    expect(screen.getByText('Сегодня')).toBeTruthy();
   });
 });
 
@@ -278,29 +295,31 @@ describe('DayBubble — окно ленты (#1134)', () => {
     expect(await screen.findByText('Сегодня')).toBeTruthy();
   });
 
-  it('перестановка окна (MutationObserver) обновляет дату без скролла и смены высоты', async () => {
+  it('перестановка окна (MutationObserver) обновляет дату синхронно без скролла и смены высоты', async () => {
     const { rerender } = render(<Harness chips={[]} markers={[{ label: 'Сегодня', top: -120 }]} />);
     expect(await screen.findByText('Сегодня')).toBeTruthy();
 
-    // Окно переставлено к верху истории: инлайн-чип на top=20, выше маркеров нет.
+    // Окно переставлено к началу истории: инлайн-чип на top=20, выше маркеров нет.
     rerender(<Harness chips={[{ label: 'Сегодня', top: 20, bottom: 44 }]} markers={[]} />);
     await act(async () => {
-      await new Promise((r) => window.setTimeout(r, 20));
+      await Promise.resolve();
     });
     expect(screen.queryByText('Сегодня')).toBeNull();
   });
 });
 
 describe('DayChip', () => {
-  it('дата-чип помечается для плавающей даты, служебный маркер — нет', () => {
+  it('дата-чип помечается для плавающей даты и несёт единый DAY_PILL_CLASS, маркер — нет', () => {
     const { container, rerender } = render(<DayChip label="5 сентября" />);
     const date = container.firstElementChild as HTMLElement;
     expect(date.getAttribute('data-day-chip')).toBe('');
     expect(date.getAttribute('data-day-label')).toBe('5 сентября');
+    expect(date.firstElementChild?.className).toBe(DAY_PILL_CLASS);
 
     rerender(<DayChip label="Непрочитанные сообщения" kind="marker" />);
     const marker = container.firstElementChild as HTMLElement;
     expect(marker.hasAttribute('data-day-chip')).toBe(false);
     expect(marker.hasAttribute('data-day-label')).toBe(false);
+    expect(marker.firstElementChild?.className).not.toBe(DAY_PILL_CLASS);
   });
 });

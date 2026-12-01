@@ -1,28 +1,33 @@
 import { Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { DAY_PILL_CLASS } from './day-chip.js';
 
 /**
  * Плавающая дата над лентой (#997, модель Telegram): сверху по центру (`top-2`)
- * — полупрозрачная капсула с датой видимой части переписки.
+ * — капсула с датой видимой части переписки в том же стиле (`DAY_PILL_CLASS`),
+ * что и инлайн-чипы дат (`DayChip`).
  *
- * Механика без дублей, скачков и наездов:
+ * Механика без дублей, скачков и фоновых артефактов:
  * - **Прилипание на линии `top-2`:** как только инлайн-чип (`DayChip`) доезжает
- *   до позиции плавающей плашки (`stickyTop`), `DayBubble` перехватывает его
- *   дату ровно в той же точке (размер капсулы совпадает с `DayChip`), а сам
- *   инлайн-чип скрывается (`visibility: hidden`), пока не уедет целиком за
- *   верхнюю кромку вьюпорта — ни срезанного слова у потолка, ни дублирования.
- * - **Выталкивание (push-up) при смене дня:** когда снизу к плавающей плашке
- *   подъезжает чип следующего дня, плашка плавно сдвигается вверх через
- *   `transform: translateY(...)` без React-ререндеров на каждый пиксель, не
- *   допуская перекрытия двух дат.
- * - **Окно ленты (#1134):** в DOM только блоки у экрана — внутри длинного дня
- *   чип уходит за окно, дату держат маркеры `[data-feed-day]` на блоках. За
- *   перестановками окна (когда высота `content` не меняется и `ResizeObserver`
- *   молчит) следит `MutationObserver` (`childList`, `subtree`).
- * - **Индикатор догрузки (`loading`):** на быстрых подгрузках (< 150 мс) не
- *   мигает (как в Telegram); если загрузка заметно ждёт, слева от чипа даты
- *   появляется минималистичный круглый спиннер вне потока (`right-full`), не
- *   сдвигая сам чип ни на пиксель.
+ *   до `stickyTop`, `DayBubble` перехватывает его дату в той же точке и прячет
+ *   перекрытый инлайн-чип (`visibility: hidden`), пока его низ не уйдёт выше
+ *   кромки вьюпорта.
+ * - **Нет ложного чипа на границе пакета:** пока `hasMore === true`, хосты не
+ *   рендерят инлайн `DayChip` над `runIndex === 0`, а `DayBubble` держит дату
+ *   самого верхнего блока (`alwaysShowTop`) — при подгрузке пакетов сзади
+ *   плашки ничего не мелькает.
+ * - **Выталкивание (push-up) при смене дня:** подъезжающий чип нового дня
+ *   плавно сдвигает плашку вверх через `transform: translateY(...)` без лишних
+ *   React-ререндеров на каждый пиксель.
+ * - **Окно ленты (#1134):** при перестановках окна (высота `content` не
+ *   меняется, `ResizeObserver` молчит) `MutationObserver` пересчитывает дату
+ *   синхронно в том же кадре до отрисовки — без 1-кадровых артефактов.
+ * - **Спиннер догрузки (`loading`):** появляется СРАЗУ слева от чипа даты
+ *   (`right-full mr-1.5`, вне потока — чип не сдвигается с центра) и держится
+ *   минимум 300 мс с плавным fade (`transition-opacity`), чтобы даже быстрая
+ *   подгрузка читалась спокойно, а не мигала одним кадром.
  */
 
 /** Геометрия маркера дня в координатах окна (`getBoundingClientRect`). */
@@ -55,8 +60,8 @@ const STICKY_EPSILON_PX = 0.5;
 const DEFAULT_STICKY_OFFSET_PX = 8;
 /** Фолбэк высоты капсулы даты (px) до первого живого замера `offsetHeight`. */
 const DEFAULT_BUBBLE_HEIGHT_PX = 24;
-/** Задержка показа спиннера (мс): быстрые локальные догрузки не мигают. */
-export const LOADING_SPINNER_DELAY_MS = 150;
+/** Минимальная длительность показа спиннера (мс), чтобы быстрая догрузка не мигала 1 кадром. */
+export const MIN_SPINNER_VISIBLE_MS = 300;
 
 /**
  * Чистый расчёт состояния плавающей даты по отсортированным в порядке DOM
@@ -72,9 +77,10 @@ export function resolveDayBubble(
     stickyOffsetPx?: number;
     /** Высота плашки даты (px) для расчёта дистанции выталкивания. */
     bubbleHeightPx?: number;
-    /** При долгой догрузке у самого верха (`scrollTop = 0`) перехватить верхний
-     *  видимый инлайн-чип, чтобы показать спиннер слева без скачка и дубля. */
-    pinFirstChip?: boolean;
+    /** Показывать дату самого верхнего маркера даже на `scrollTop = 0`:
+     *  используется при `hasMore === true` (граница пакета без инлайн-чипа)
+     *  и во время показа спиннера загрузки (чтобы спиннер всегда стоял слева от даты). */
+    alwaysShowTop?: boolean;
   } = {},
 ): DayBubbleState {
   const stickyOffset = options.stickyOffsetPx ?? DEFAULT_STICKY_OFFSET_PX;
@@ -104,8 +110,19 @@ export function resolveDayBubble(
   }
 
   if (active === null) {
-    if (options.pinFirstChip && nextChip !== null && nextChip.top <= pushLimit) {
-      return { label: nextChip.label, hiddenChipIndex: nextChipIndex, pushOffsetY: 0 };
+    if (options.alwaysShowTop) {
+      // На границе пакета (`hasMore`) инлайн-чипа сверху нет — берём дату
+      // самого верхнего блока; если сверху стоит инлайн-чип (при загрузке на
+      // самом верху), перехватываем его и скрываем оригинал от дубля.
+      if (nextChip !== null && nextChip.top <= pushLimit) {
+        return { label: nextChip.label, hiddenChipIndex: nextChipIndex, pushOffsetY: 0 };
+      }
+      const first = markers[0];
+      if (first && !first.isChip) {
+        const pushOffsetY =
+          nextChip !== null && nextChip.top < pushLimit ? nextChip.top - pushLimit : 0;
+        return { label: first.label, hiddenChipIndex: -1, pushOffsetY };
+      }
     }
     return { label: null, hiddenChipIndex: -1, pushOffsetY: 0 };
   }
@@ -129,31 +146,46 @@ function measureStickyOffsetPx(): number {
   return Number.isFinite(rootFont) && rootFont > 0 ? rootFont * 0.5 : DEFAULT_STICKY_OFFSET_PX;
 }
 
-/** Отложенный флаг показа спиннера: быстрая подгрузка не мигает. */
-function useDelayedLoading(loading: boolean): boolean {
-  const [visible, setVisible] = useState(false);
+/**
+ * Плавная видимость спиннера загрузки: включается СРАЗУ при `loading === true`
+ * (чтобы пользователь видел крутилку слева от даты и на быстрых локальных
+ * подгрузках) и держится минимум `MIN_SPINNER_VISIBLE_MS`, исключая
+ * 1-кадровые вспышки.
+ */
+function useLoadingSpinner(loading: boolean): boolean {
+  const [visible, setVisible] = useState(loading);
+  const shownAtRef = useRef<number>(loading ? Date.now() : 0);
+
   useEffect(() => {
-    if (!loading) {
+    if (loading) {
+      shownAtRef.current = Date.now();
+      setVisible(true);
+      return;
+    }
+    const elapsed = Date.now() - shownAtRef.current;
+    const remaining = MIN_SPINNER_VISIBLE_MS - elapsed;
+    if (remaining <= 0) {
       setVisible(false);
       return;
     }
-    const timer = window.setTimeout(() => setVisible(true), LOADING_SPINNER_DELAY_MS);
+    const timer = window.setTimeout(() => setVisible(false), remaining);
     return () => window.clearTimeout(timer);
   }, [loading]);
+
   return visible;
 }
 
-/** Наблюдение за плавающей датой и императивная синхронизация выталкивания/скрытия чипа. */
+/** Наблюдение за плавающей датой и синхронное выталкивание/скрытие перекрытого чипа. */
 function useDayBubbleController(
   viewportRef: RefObject<HTMLElement | null>,
-  pinFirstChip: boolean,
+  alwaysShowTop: boolean,
 ): { label: string | null; bubbleRef: (el: HTMLDivElement | null) => void } {
   const [label, setLabel] = useState<string | null>(null);
   const bubbleElRef = useRef<HTMLDivElement | null>(null);
   const hiddenChipRef = useRef<HTMLElement | null>(null);
   const pushOffsetRef = useRef(0);
-  const pinFirstRef = useRef(pinFirstChip);
-  pinFirstRef.current = pinFirstChip;
+  const alwaysShowTopRef = useRef(alwaysShowTop);
+  alwaysShowTopRef.current = alwaysShowTop;
   const measureRef = useRef<() => void>(() => undefined);
 
   /** Привязать DOM-узел плашки и сразу применить актуальный сдвиг выталкивания. */
@@ -196,7 +228,7 @@ function useDayBubbleController(
       const state = resolveDayBubble(markers, viewport.getBoundingClientRect().top, {
         stickyOffsetPx: measureStickyOffsetPx(),
         bubbleHeightPx: bubbleHeight,
-        pinFirstChip: pinFirstRef.current,
+        alwaysShowTop: alwaysShowTopRef.current,
       });
 
       setHiddenChip(state.hiddenChipIndex !== -1 ? (nodes[state.hiddenChipIndex] ?? null) : null);
@@ -229,9 +261,19 @@ function useDayBubbleController(
     if (content) resizeObserver?.observe(content);
 
     // Перестановка окна `useFeedWindow` меняет блоки при неизменной высоте
-    // `content` — `ResizeObserver` молчит, поэтому пересчитываем по `childList`.
+    // `content` — `ResizeObserver` молчит. Вызываем `measure` в микрозадаче
+    // MutationObserver (до отрисовки текущего кадра), чтобы за плашкой не
+    // мелькал свежевставленный чип на 1 кадр.
     const mutationObserver =
-      typeof MutationObserver === 'undefined' || !content ? null : new MutationObserver(schedule);
+      typeof MutationObserver === 'undefined' || !content
+        ? null
+        : new MutationObserver(() => {
+            if (frame !== 0) {
+              cancelAnimationFrame(frame);
+              frame = 0;
+            }
+            measure();
+          });
     mutationObserver?.observe(content!, { childList: true, subtree: true });
 
     return () => {
@@ -245,31 +287,33 @@ function useDayBubbleController(
     };
   }, [viewportRef]);
 
-  // Переход `pinFirstChip` (началась/закончилась долгая догрузка у `scrollTop = 0`)
-  // синхронно пересчитывает состояние до отрисовки — спиннер сразу встаёт слева
-  // от чипа даты без однокадрового мелькания в центре.
+  // Синхронный пересчёт до отрисовки при смене `alwaysShowTop` (началась или
+  // завершилась догрузка, либо история дошла до начала `hasMore: true → false`).
   useLayoutEffect(() => {
     measureRef.current();
-  }, [pinFirstChip]);
+  }, [alwaysShowTop]);
 
   return { label, bubbleRef };
 }
 
 /**
  * Плашка с датой над лентой: декоративная, указатель не перехватывает.
- * При `loading={true}` (после паузы 150 мс) показывает слева от даты
- * минималистичный круглый спиннер, не сдвигая саму дату с центра.
+ * При `loading={true}` сразу показывает слева от даты минималистичный круглый
+ * спиннер (минимум 300 мс с плавным fade), не сдвигая чип даты с центра.
  */
 export function DayBubble({
   viewportRef,
   loading = false,
+  hasMore = false,
 }: {
   viewportRef: RefObject<HTMLElement | null>;
   /** Идёт фоновая догрузка старой истории (`loadingOlder` из `useHistoryLoader`). */
   loading?: boolean;
+  /** В истории выше ещё есть недогруженные сообщения (`nextCursor !== null`). */
+  hasMore?: boolean;
 }) {
-  const showLoading = useDelayedLoading(loading);
-  const { label, bubbleRef } = useDayBubbleController(viewportRef, showLoading);
+  const showLoading = useLoadingSpinner(loading);
+  const { label, bubbleRef } = useDayBubbleController(viewportRef, hasMore || showLoading);
 
   if (!label && !showLoading) return null;
 
@@ -282,21 +326,22 @@ export function DayBubble({
     >
       {label ? (
         <span className="relative inline-flex items-center">
-          {showLoading ? (
-            <span
-              data-slot="day-bubble-spinner"
-              className="absolute top-1/2 right-full mr-1.5 flex -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card/90 p-1 text-muted-foreground shadow-none backdrop-blur-sm"
-            >
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-            </span>
-          ) : null}
-          <span className="rounded-full border border-border bg-card/90 px-2.5 py-0.5 font-mono text-label-sm tracking-wide text-muted-foreground uppercase shadow-none backdrop-blur-sm">
-            {label}
+          <span
+            data-slot="day-bubble-spinner"
+            data-visible={showLoading ? 'true' : 'false'}
+            className={cn(
+              'absolute top-1/2 right-full mr-1.5 flex -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card/90 p-1 text-muted-foreground shadow-none backdrop-blur-sm transition-opacity duration-150',
+              showLoading ? 'opacity-100' : 'opacity-0',
+            )}
+          >
+            <Loader2 className={cn('size-3.5', showLoading && 'animate-spin')} aria-hidden="true" />
           </span>
+          <span className={DAY_PILL_CLASS}>{label}</span>
         </span>
       ) : (
         <span
           data-slot="day-bubble-spinner"
+          data-visible="true"
           className="flex items-center justify-center rounded-full border border-border bg-card/90 p-1 text-muted-foreground shadow-none backdrop-blur-sm"
         >
           <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />

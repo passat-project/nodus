@@ -160,12 +160,13 @@ export function ChannelFeed({
     selectableIds: selection.orderedIds,
     selectionActive: selection.selectionActive,
   });
+  const hasMore = (data?.nextCursor ?? null) !== null;
   // Догрузка истории постов при прокрутке вверх (#307): невидимый sentinel
   // у верха; место читателя при преппенде держит окно ленты (#1133).
   const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     viewportRef,
-    hasMore: (data?.nextCursor ?? null) !== null,
+    hasMore,
     items,
     enabled: !isLoading && roots.length > 0,
   });
@@ -183,6 +184,7 @@ export function ChannelFeed({
     openThreadId,
     onOpenThread,
     onCloseThread,
+    hasMore,
   });
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: !anchoring });
   const windowApi = feedWindow.api;
@@ -288,13 +290,13 @@ export function ChannelFeed({
                     <ConversationViewsLine
                       conversationId={conversationId}
                       messages={roots}
-                      className="mt-[calc(0.75rem-3px)]"
+                      className="mt-1"
                     />
                   </MessageGroup>
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <DayBubble viewportRef={viewportRef} loading={loadingOlder} />
+            <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
             {/* Стрелка «вниз» (#175): та же, что в чатах, — с непрочитанными
                 плавный прыжок к первому непрочитанному посту, без — в конец;
                 чип-счётчик непрочитанных живёт на кнопке. */}

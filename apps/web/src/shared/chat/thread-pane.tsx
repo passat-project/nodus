@@ -127,14 +127,15 @@ export const ThreadPane = memo(function ThreadPane({
     enabled: true,
     compensateGrowth: false,
   });
-  // Догрузка истории ответов при прокрутке вверх (#307): тот же sentinel,
+  const hasMore = (data?.nextCursor ?? null) !== null;
+  // Догрузка истории ответов при прокрутке вверх (#307): невидимый sentinel,
   // кэш треда — тот же плоский (chatKeys.thread); место читателя при
   // преппенде держит окно ленты (#1133).
   const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     threadRootId,
     viewportRef,
-    hasMore: (data?.nextCursor ?? null) !== null,
+    hasMore,
     items,
     enabled: !isLoading && items.length > 0,
   });
@@ -169,8 +170,9 @@ export const ThreadPane = memo(function ThreadPane({
         selectionActive,
         selectedSet,
         live,
+        hasMore,
       }),
-    [align, conversationId, root, rootMine, runs, scope, selectedSet, selectionActive],
+    [align, conversationId, hasMore, root, rootMine, runs, scope, selectedSet, selectionActive],
   );
   const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
   const windowApi = feedWindow.api;
@@ -231,13 +233,13 @@ export const ThreadPane = memo(function ThreadPane({
                       <ConversationViewsLine
                         conversationId={conversationId}
                         messages={items}
-                        className="mt-[calc(0.75rem-3px)]"
+                        className="mt-1"
                       />
                     </MessageGroup>
                   )}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
-              <DayBubble viewportRef={viewportRef} loading={loadingOlder} />
+              <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
               <FeedScrollerButton viewportRef={viewportRef} feedWindow={windowApi} />
             </MessageScroller>
           </MessageScrollerProvider>

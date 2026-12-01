@@ -34,6 +34,8 @@ export interface BuildThreadBlocksParams {
   selectionActive: boolean;
   selectedSet: ReadonlySet<string>;
   live: RefObject<ThreadSelectionLive>;
+  /** Выше есть недогруженные ответы треда. */
+  hasMore?: boolean;
 }
 
 /**
@@ -51,6 +53,7 @@ export function buildThreadBlocks({
   selectionActive,
   selectedSet,
   live,
+  hasMore = false,
 }: BuildThreadBlocksParams): FeedBlock[] {
   const list: FeedBlock[] = [];
   if (root) {
@@ -100,7 +103,7 @@ export function buildThreadBlocks({
     const prevLast = runIndex === 0 ? root : runs[runIndex - 1]?.last;
     const { first } = run;
     const dayLabel = formatDayLabel(first.createdAt);
-    const newDay = startsNewDay(prevLast, first);
+    const newDay = runIndex === 0 && !root && hasMore ? false : startsNewDay(prevLast, first);
     const atEnd = run.mine && align === 'both';
     const series = {
       key: first.id,

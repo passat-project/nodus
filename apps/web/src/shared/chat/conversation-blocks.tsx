@@ -32,6 +32,7 @@ export function useConversationBlocks({
   selection,
   conversationId,
   scope,
+  hasMore = false,
 }: {
   runs: readonly MessageRun[];
   showAuthor: boolean;
@@ -39,6 +40,8 @@ export function useConversationBlocks({
   selection: ReturnType<typeof useFeedSelection>;
   conversationId: string;
   scope: string;
+  /** Выше есть недогруженные сообщения: граница пакета ≠ начало дня. */
+  hasMore?: boolean;
 }): FeedBlock[] {
   const align = useChatPrefs((s) => s.align);
   const selectionRef = useRef(selection);
@@ -52,7 +55,10 @@ export function useConversationBlocks({
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
         const { first } = run;
         const dayLabel = formatDayLabel(first.createdAt);
-        const newDay = startsNewDay(prevRun?.last, first);
+        // Пока выше есть недогруженная история (`hasMore`), верхний срез кэша
+        // не является началом дня: инлайн DayChip на нём мелькал бы за плавающей
+        // датой на каждой догрузке пакета.
+        const newDay = runIndex === 0 ? !hasMore : startsNewDay(prevRun?.last, first);
         const atEnd = run.mine && align === 'both';
         const series = {
           key: first.id,
@@ -148,6 +154,16 @@ export function useConversationBlocks({
         }
         return out;
       }),
-    [align, conversationId, firstUnreadId, runs, scope, selectedSet, selectionActive, showAuthor],
+    [
+      align,
+      conversationId,
+      firstUnreadId,
+      hasMore,
+      runs,
+      scope,
+      selectedSet,
+      selectionActive,
+      showAuthor,
+    ],
   );
 }

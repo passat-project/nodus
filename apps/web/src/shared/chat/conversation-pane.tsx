@@ -280,13 +280,14 @@ function ConversationFeed({
     meId: me?.id,
   });
 
+  const hasMore = (data?.nextCursor ?? null) !== null;
   // Догрузка истории при прокрутке вверх (#307): невидимый sentinel у верха
-  // ленты; место читателя при преппенде держит окно ленты (#1133), а долгую
-  // загрузку показывает минималистичный спиннер слева от плавающей даты.
+  // ленты; место читателя при преппенде держит окно ленты (#1133), а загрузку
+  // показывает минималистичный спиннер слева от плавающей даты.
   const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     viewportRef,
-    hasMore: (data?.nextCursor ?? null) !== null,
+    hasMore,
     items,
     enabled: !isLoading && items.length > 0,
   });
@@ -309,6 +310,7 @@ function ConversationFeed({
     selection,
     conversationId,
     scope,
+    hasMore,
   });
   const feedWindow = useFeedWindow({
     scope: feedPositionScope(conversationId),
@@ -424,21 +426,21 @@ function ConversationFeed({
                     {topSentinel}
                     <FeedWindowBlocks window={feedWindow} blocks={blocks} />
                     {/* Метка просмотров — ВСЕГДА последний элемент ленты
-                        (модель Битрикс24); текст фильтруется от автора
-                        нижнего сообщения (views-line). Зазор сверху 9px =
-                        1.5× зазора снизу 6px (pt-1.5 композера) — #132 р.2. */}
+                        (модель Битрикс24); текст фильтруется от автора нижнего
+                        сообщения (views-line). Компактный зазор mt-1 (~5px) +
+                        резерв высоты плашки держит единый низ во всех лентах. */}
                     <ConversationViewsLine
                       conversationId={conversationId}
                       messages={items}
-                      className="mt-[calc(0.75rem-3px)]"
+                      className="mt-1"
                     />
                   </MessageGroup>
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
             {/* Плавающая дата (#997): дата верхней видимой части ленты +
-                минималистичный спиннер слева при долгой догрузке истории. */}
-            <DayBubble viewportRef={viewportRef} loading={loadingOlder} />
+                минималистичный спиннер слева при догрузке истории. */}
+            <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
             {/* Стрелка «вниз»: с непрочитанными — к первому непрочитанному
                 (модель Telegram, раунд 4), без — в конец; чип-счётчик
                 непрочитанных — #132. */}

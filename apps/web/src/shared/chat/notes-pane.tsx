@@ -135,10 +135,11 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
       .then(() => true)
       .catch(() => false);
   }, [favoritesHasNext, fetchFavoritesPage]);
+  const hasMore = (messagesQuery.data?.nextCursor ?? null) !== null || favoritesQuery.hasNextPage;
   const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     viewportRef,
-    hasMore: (messagesQuery.data?.nextCursor ?? null) !== null || favoritesQuery.hasNextPage,
+    hasMore,
     items,
     enabled: items.length > 0,
     loadMore: useCallback(async () => {
@@ -225,7 +226,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
       runs.flatMap((run, runIndex) => {
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
         const dayLabel = formatDayLabel(run.first.createdAt);
-        const newDay = startsNewDay(prevRun?.last, run.first);
+        const newDay = runIndex === 0 ? !hasMore : startsNewDay(prevRun?.last, run.first);
         const atEnd = run.mine && align === 'both';
         const series = {
           key: run.first.id,
@@ -258,37 +259,33 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                 align={align}
                 omitAvatar
                 showName={!run.mine}
-                renderItem={(message, attrs) => (
-                  <FavoriteRunMessage
-                    message={message}
-                    card={(feedCardIds.has(message.id) ? cardsById.get(message.id) : null) ?? null}
-                    labelTarget={
-                      // Тэг-цель строки: ЛОКАЛЬНАЯ оптимистичная метка первична
-                      // (новейшая локальная истина мутации — иначе WS-рефетч с ещё
-                      // не применённым PATCH мигал чипом, #215), затем карточка,
-                      // затем пустышка (апсерт).
-                      optimisticLabels.has(message.id)
-                        ? {
-                            messageId: message.id,
-                            labels: optimisticLabels.get(message.id)!,
-                          }
-                        : (cardsById.get(message.id) ?? {
-                            messageId: message.id,
-                            labels: [],
-                          })
-                    }
-                    mine={run.mine}
-                    showName={attrs.showName}
-                    tail={attrs.tail}
-                    style={attrs.style}
-                    conversationId={conversationId}
-                    scope={scope}
-                    selectionActive={selectionActive}
-                    selectedSet={selectedSet}
-                    onToggle={(id, shift) => live.current.toggle(id, shift)}
-                    messagesOfSelection={() => live.current.getSelectedMessages()}
-                  />
-                )}
+                renderItem={(message, attrs) => {
+                  // Тэг-цель строки: ЛОКАЛЬНАЯ оптимистичная метка первична (#215),
+                  // затем карточка, затем пустышка (апсерт).
+                  const opt = optimisticLabels.get(message.id);
+                  const card =
+                    (feedCardIds.has(message.id) ? cardsById.get(message.id) : null) ?? null;
+                  const labelTarget = opt
+                    ? { messageId: message.id, labels: opt }
+                    : (cardsById.get(message.id) ?? { messageId: message.id, labels: [] });
+                  return (
+                    <FavoriteRunMessage
+                      message={message}
+                      card={card}
+                      labelTarget={labelTarget}
+                      mine={run.mine}
+                      showName={attrs.showName}
+                      tail={attrs.tail}
+                      style={attrs.style}
+                      conversationId={conversationId}
+                      scope={scope}
+                      selectionActive={selectionActive}
+                      selectedSet={selectedSet}
+                      onToggle={(id, shift) => live.current.toggle(id, shift)}
+                      messagesOfSelection={() => live.current.getSelectedMessages()}
+                    />
+                  );
+                }}
               />
             ),
           });
@@ -300,6 +297,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
       cardsById,
       conversationId,
       feedCardIds,
+      hasMore,
       optimisticLabels,
       runs,
       scope,
@@ -359,7 +357,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <DayBubble viewportRef={viewportRef} loading={loadingOlder} />
+            <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
           </MessageScroller>
         </MessageScrollerProvider>
       </FeedDropzone>

@@ -35,6 +35,7 @@ export function useChannelBlocks({
   openThreadId,
   onOpenThread,
   onCloseThread,
+  hasMore = false,
 }: {
   runs: readonly MessageRun[];
   align: ChatAlign;
@@ -47,6 +48,8 @@ export function useChannelBlocks({
   openThreadId: string | null;
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
+  /** Выше есть недогруженные посты: граница пакета ≠ начало дня. */
+  hasMore?: boolean;
 }): FeedBlock[] {
   const live = useRef({ onOpenThread, onCloseThread, selection });
   live.current = { onOpenThread, onCloseThread, selection };
@@ -62,7 +65,7 @@ export function useChannelBlocks({
         // правого края; ширина карточки (max-w-2xl) сохраняется.
         const atEnd = run.mine && align === 'both';
         const dayLabel = formatDayLabel(run.first.createdAt);
-        const newDay = startsNewDay(prevRun?.last, run.first);
+        const newDay = runIndex === 0 ? !hasMore : startsNewDay(prevRun?.last, run.first);
         const series = {
           key: run.first.id,
           atEnd,
@@ -137,6 +140,7 @@ export function useChannelBlocks({
     [
       align,
       conversationId,
+      hasMore,
       openThreadId,
       repliesByRoot,
       runs,
