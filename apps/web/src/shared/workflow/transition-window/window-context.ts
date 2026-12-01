@@ -3,8 +3,15 @@ import type {
   CustomFieldRef,
   CustomFieldValues,
   TaskAccess,
+  TransitionBlockReason,
   UserRef,
 } from '@nodus/contracts';
+
+/** Ошибка отправки окна (422/409 от сервера): что не заполнено и почему. */
+export interface TransitionWindowError {
+  missing?: string[];
+  reasons?: TransitionBlockReason[];
+}
 
 /** Значения полей карточки, которые окно может дозаполнить (#380).
  *  Кастомные поля (#431) — в тех же полях по id определения. */
@@ -20,7 +27,7 @@ export interface WindowFieldValues {
 /** Сдача исполнителя для блока «Что сдаёт исполнитель». */
 export interface WindowSubmission {
   author: UserRef;
-  result: { text: string; messageIds: string[] };
+  result: { text: string; messageIds: string[]; attachmentIds: string[] };
   createdAt: string;
 }
 
@@ -37,8 +44,8 @@ export interface TransitionWindowContext {
   currentStageName: string;
   fields: WindowFieldValues;
   spentMinutes: number;
-  /** Последняя ревизия итога (префилл и перенос её сообщений). */
-  lastResult: { text: string; messageIds: string[] } | null;
+  /** Последняя ревизия итога (префилл и перенос её сообщений/файлов). */
+  lastResult: { text: string; messageIds: string[]; attachmentIds: string[] } | null;
   access: Pick<TaskAccess, 'canEdit' | 'canLogTime' | 'canCheck'>;
   /** Этап «Утверждение» и есть итог — блок сдачи сверху. */
   submission: WindowSubmission | null;

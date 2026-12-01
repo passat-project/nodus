@@ -9,9 +9,8 @@ import { useConversationVault, vaultItems } from '../../chat/vault-api.js';
 
 /**
  * «Выбрать из чата задачи» (#380): встроенная панель (не вложенный диалог),
- * файлы/изображения беседы задачи мультивыбором. Выбор плитки = выбор её
- * СООБЩЕНИЯ (все вложения сообщения подсвечиваются вместе) — в итог уходят
- * messageIds, канон #252 «файлы задачи — вложения её чата».
+ * файлы/изображения беседы задачи мультивыбором. #965: выбор — по каждому
+ * вложению, а не по сообщению: в одном сообщении может быть много файлов.
  */
 export function ChatFilePicker({
   conversationId,
@@ -20,7 +19,7 @@ export function ChatFilePicker({
 }: {
   conversationId: string;
   selected: readonly string[];
-  onToggle: (messageId: string) => void;
+  onToggle: (attachmentId: string, messageId: string) => void;
 }) {
   const [tab, setTab] = useState<'document' | 'image'>('document');
   const query = useConversationVault(conversationId, tab, null, true);
@@ -51,14 +50,14 @@ export function ChatFilePicker({
           </Button>
         ))}
       </div>
-      <div className="grid h-56 grid-cols-2 content-start gap-1.5 overflow-y-auto rounded-lg border border-border p-1.5">
+      <div className="grid h-48 grid-cols-2 content-start gap-1.5 overflow-y-auto rounded-lg border border-border p-1.5">
         {items.length === 0 ? (
           <p className="col-span-2 px-2 py-4 text-center text-xs text-muted-foreground">
             {query.isLoading ? ui.common.search : ui.tasks.window.filesEmpty}
           </p>
         ) : (
           items.map((item) => {
-            const active = selectedSet.has(item.messageId);
+            const active = selectedSet.has(item.attachment.id);
             const image = item.type === 'image';
             const thumb = item.attachment.thumbnailUrl ?? item.attachment.url;
             return (
@@ -66,7 +65,7 @@ export function ChatFilePicker({
                 key={item.attachment.id}
                 type="button"
                 aria-pressed={active}
-                onClick={() => onToggle(item.messageId)}
+                onClick={() => onToggle(item.attachment.id, item.messageId)}
                 className={cn(
                   'flex min-w-0 items-center gap-2 rounded-md border p-1.5 text-left transition-colors',
                   active ? 'border-primary bg-primary/10' : 'border-transparent hover:bg-accent',

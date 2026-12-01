@@ -262,6 +262,7 @@ export const tasksWorkHandlers = [
       id: crypto.randomUUID(),
       text: parsed.data.text,
       messageIds: parsed.data.messageIds ?? [],
+      attachmentIds: parsed.data.attachmentIds ?? [],
       author: userRef(currentAuthUser.id),
       createdAt: new Date().toISOString(),
     };

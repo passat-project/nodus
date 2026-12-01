@@ -58,6 +58,14 @@ export function TransitionPressSection({
     );
   }
 
+  const setLabel = (key: 'waiting' | 'pressed' | 'withdraw', value: string) => {
+    const labels = { ...(press.labels ?? {}) };
+    const trimmed = value.trim();
+    if (trimmed) labels[key] = trimmed;
+    else delete labels[key];
+    set({ ...press, labels: Object.keys(labels).length > 0 ? labels : undefined });
+  };
+
   const setQuorum = (kind: PressQuorum['kind']) => {
     const quorum: PressQuorum =
       kind === 'count'
@@ -122,6 +130,40 @@ export function TransitionPressSection({
           onChange={(order) => set({ ...press, order: order as PressOrder })}
         />
       </PanelField>
+
+      <PanelField label={ui.automation.press.waitingLabel}>
+        <Input
+          value={press.labels?.waiting ?? ''}
+          disabled={readOnly}
+          maxLength={24}
+          placeholder={ui.tasks.press.waiting}
+          aria-label={ui.automation.press.waitingLabel}
+          onChange={(event) => setLabel('waiting', event.target.value)}
+        />
+      </PanelField>
+
+      <PanelField label={ui.automation.press.pressedLabel}>
+        <Input
+          value={press.labels?.pressed ?? ''}
+          disabled={readOnly}
+          maxLength={24}
+          placeholder={ui.tasks.press.submitted}
+          aria-label={ui.automation.press.pressedLabel}
+          onChange={(event) => setLabel('pressed', event.target.value)}
+        />
+      </PanelField>
+
+      <PanelField label={ui.automation.press.withdrawLabel}>
+        <Input
+          value={press.labels?.withdraw ?? ''}
+          disabled={readOnly}
+          maxLength={24}
+          placeholder={ui.tasks.press.withdraw}
+          aria-label={ui.automation.press.withdrawLabel}
+          onChange={(event) => setLabel('withdraw', event.target.value)}
+        />
+      </PanelField>
+      <p className="text-xs text-muted-foreground">{ui.automation.press.statusLabelsHint}</p>
 
       <p className="text-xs text-muted-foreground">{ui.automation.press.windowHint}</p>
 

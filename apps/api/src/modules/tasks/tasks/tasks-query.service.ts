@@ -245,6 +245,7 @@ export class TasksQueryService {
             id: result.id,
             text: result.text,
             messageIds: result.messageIds as string[],
+            attachmentIds: result.attachmentIds as string[],
             author: this.mapper.ref(refs, result.authorId),
             createdAt: result.createdAt.toISOString(),
           }

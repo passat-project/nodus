@@ -28,9 +28,9 @@ type PressTask = Awaited<ReturnType<TasksRepository['findWithParticipants']>>;
 
 /**
  * Источники «кто жмёт» (#434) → снимок участников раунда. Источник — тот же
- * закрытый union, что у условий маршрута; резолвим один раз на старте и
- * сохраняем в press_entries: смена оргструктуры/состава посреди сбора не
- * переписывает список (ADR-0025, снимок на старте).
+ * закрытый union, что у условий маршрута; резолвим на старте и сохраняем в
+ * press_entries. Точечные изменения состава задачи добавляют/снимают
+ * участников через PressRoundsService, не пересобирая весь снимок (#965).
  *
  * Задача и её роли читаются репозиторием задач; оргструктура и профили — core-
  * портами (I3), атрибуты — реестром. «Все сотрудники» на конфиденциальной
@@ -61,7 +61,16 @@ export class PressSourcesService {
       for (const id of ids) if (!ordered.includes(id)) ordered.push(id);
     }
     const visible = await this.visibleOnly(tx, task, ordered);
-    const filtered = config.excludeAuthor ? visible.filter((id) => id !== task.creatorId) : visible;
+    // Автор не участвует «по умолчанию», но явное добавление соисполнителем
+    // сильнее настройки: иначе постановщик, которого сознательно включили
+    // в сбор, молча исчезал (#965).
+    const creatorIsCoexecutor = task.participants.some(
+      (participant) => participant.userId === task.creatorId && participant.role === 'coexecutor',
+    );
+    const filtered =
+      config.excludeAuthor && !creatorIsCoexecutor
+        ? visible.filter((id) => id !== task.creatorId)
+        : visible;
     return filtered.map((userId, order) => ({ userId, order }));
   }
 

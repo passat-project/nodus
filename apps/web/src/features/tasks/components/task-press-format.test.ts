@@ -38,13 +38,15 @@ describe('CSV аналитики сбора (#434)', () => {
     expect(pressStateLabel(state('returned'))).toBe('Возвращено');
     expect(pressStateLabel(state('excluded'))).toBe('Снято');
     expect(pressStateLabel(state('withdrawn'))).toBe('Отозвано');
+    expect(pressStateLabel(state('pressed'), { pressed: 'Ознакомлен' })).toBe('Ознакомлен');
+    expect(pressStateLabel(state('waiting'), { waiting: 'Ожидает' })).toBe('Ожидает');
     expect(pressStateClass(state('pressed'))).toContain('success');
     expect(pressStateClass(state('returned'))).toContain('warning');
     expect(pressStateClass(state('waiting'))).toContain('accent');
     expect(pressStateClass(state('excluded'))).toContain('muted');
   });
 
-  it('CSV-файл: заголовки, строки, имя с циклом и клик по ссылке', () => {
+  it('CSV-файл: заголовки, строки, имя с циклом и клик по ссылке', async () => {
     const create = vi.fn((blob: Blob) => {
       void blob;
       return 'blob:test';
@@ -54,6 +56,7 @@ describe('CSV аналитики сбора (#434)', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => void 0);
     const round = {
       cycle: 3,
+      labels: { waiting: 'Ждём', pressed: 'Сдано', withdraw: 'Отозвать отметку' },
       entries: [
         {
           userId: 'u1',
@@ -87,6 +90,8 @@ describe('CSV аналитики сбора (#434)', () => {
     expect(revoke).toHaveBeenCalledWith('blob:test');
     const blob = create.mock.calls[0]?.[0];
     expect(blob?.type).toContain('text/csv');
+    const bytes = new Uint8Array(await blob!.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     click.mockRestore();
   });
 });

@@ -13,6 +13,12 @@ const ATTACHMENT_COUNT = Prisma.sql`(
   WHERE ma.message_id = m.id AND ma.kind IN ('image', 'video', 'file')
 )`;
 
+/** id живых вложений сообщения — выбор файлов итога по каждому файлу (#965). */
+const ATTACHMENT_IDS = Prisma.sql`ARRAY(
+  SELECT ma.id FROM message_attachments ma
+  WHERE ma.message_id = m.id AND ma.kind IN ('image', 'video', 'file')
+)`;
+
 /** Реализация read-порта доступа к сообщению (таблицы чата — только здесь). */
 @Injectable()
 export class MessageAccessProvider implements ChatMessageAccess {
@@ -30,9 +36,11 @@ export class MessageAccessProvider implements ChatMessageAccess {
         title: string | null;
         text: string;
         attachment_count: number;
+        attachment_ids: string[];
       }[]
     >(Prisma.sql`
-      SELECT m.id, m.conversation_id, c.title, m.text, ${ATTACHMENT_COUNT} AS attachment_count
+      SELECT m.id, m.conversation_id, c.title, m.text, ${ATTACHMENT_COUNT} AS attachment_count,
+        ${ATTACHMENT_IDS} AS attachment_ids
       FROM messages m
       JOIN conversations c ON c.id = m.conversation_id
       JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
@@ -70,9 +78,11 @@ export class MessageAccessProvider implements ChatMessageAccess {
         title: string | null;
         text: string;
         attachment_count: number;
+        attachment_ids: string[];
       }[]
     >(Prisma.sql`
-      SELECT m.id, m.conversation_id, c.title, m.text, ${ATTACHMENT_COUNT} AS attachment_count
+      SELECT m.id, m.conversation_id, c.title, m.text, ${ATTACHMENT_COUNT} AS attachment_count,
+        ${ATTACHMENT_IDS} AS attachment_ids
       FROM messages m
       JOIN conversations c ON c.id = m.conversation_id
       JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
@@ -98,12 +108,43 @@ export class MessageAccessProvider implements ChatMessageAccess {
     return rows[0]?.count ?? 0;
   }
 
+  async countResultAttachments(
+    taskId: string,
+    messageIds: readonly string[],
+    attachmentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<number> {
+    if (messageIds.length === 0) return 0;
+    const selected = [...attachmentIds];
+    const rows = await this.client(tx).$queryRaw<{ count: number }[]>(Prisma.sql`
+      SELECT count(*)::int AS count
+      FROM message_attachments ma
+      JOIN messages m ON m.id = ma.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.type = 'task' AND c.task_id = ${taskId}::uuid
+        AND ma.message_id = ANY(${[...messageIds]}::uuid[])
+        AND ma.kind IN ('image', 'video', 'file')
+        AND m.deleted_at IS NULL AND NOT m.obliterated
+        AND (
+          ma.id = ANY(${selected}::uuid[])
+          OR NOT EXISTS (
+            SELECT 1 FROM message_attachments chosen
+            WHERE chosen.message_id = ma.message_id
+              AND chosen.id = ANY(${selected}::uuid[])
+              AND chosen.kind IN ('image', 'video', 'file')
+          )
+        )
+    `);
+    return rows[0]?.count ?? 0;
+  }
+
   private toSnapshot(row: {
     id: string;
     conversation_id: string;
     title: string | null;
     text: string;
     attachment_count: number;
+    attachment_ids: string[];
   }): ChatMessageSnapshot {
     const text = row.text.trim();
     return {
@@ -112,6 +153,7 @@ export class MessageAccessProvider implements ChatMessageAccess {
       conversationTitle: row.title,
       excerpt: text.length > EXCERPT_MAX ? `${text.slice(0, EXCERPT_MAX - 1)}…` : text,
       attachmentCount: row.attachment_count,
+      attachmentIds: row.attachment_ids,
     };
   }
 }

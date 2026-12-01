@@ -37,6 +37,7 @@ function setup(overrides: Record<string, unknown> = {}) {
         conversationTitle: null,
         excerpt: '',
         attachmentCount: 1,
+        attachmentIds: [] as string[],
       })),
     ),
   };
@@ -51,7 +52,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     { assertMembersAllowed: vi.fn() } as never,
     { lockedFieldIds: vi.fn(async () => new Set<string>()) } as never,
     { emit: vi.fn(async () => void 0) } as never,
-    { assertCanRemove: vi.fn(), syncAdded: vi.fn() } as never,
+    { syncRemoved: vi.fn(), syncAdded: vi.fn() } as never,
   );
   return { applier, tasks, writer, time, revisions, messages, formulas };
 }
@@ -129,7 +130,7 @@ describe('TaskFormApplier — окно перехода задачи (#380)', ()
       TX,
       'bob',
       expect.objectContaining({ id: 't1' }),
-      { text: 'Сделано', messageIds: ids },
+      { text: 'Сделано', messageIds: ids, attachmentIds: [] },
       expect.any(Array),
     );
     expect(applied.result).toEqual({ resultId: 'result-1', fileCount: 2, messageCount: 2 });
@@ -141,6 +142,30 @@ describe('TaskFormApplier — окно перехода задачи (#380)', ()
     await expect(
       applier.apply(TX, 't1', actor('bob'), {
         result: { text: '', messageIds: [crypto.randomUUID()] },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+  });
+
+  it('чужое вложение — одинаковый 404 (без оракула, #965)', async () => {
+    const { applier, messages } = setup();
+    const messageId = crypto.randomUUID();
+    messages.taskMessages.mockResolvedValueOnce([
+      {
+        messageId,
+        conversationId: 'c1',
+        conversationTitle: null,
+        excerpt: '',
+        attachmentCount: 1,
+        attachmentIds: ['a1'],
+      },
+    ]);
+    await expect(
+      applier.apply(TX, 't1', actor('bob'), {
+        result: {
+          text: '',
+          messageIds: [messageId],
+          attachmentIds: [crypto.randomUUID()],
+        },
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });

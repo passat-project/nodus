@@ -29,6 +29,7 @@ const entry = (
 ): PressEntryView => ({
   userId,
   displayName: userRef(userId).displayName,
+  avatarUrl: userRef(userId).avatarUrl,
   order,
   state,
   pressedAt: state === 'pressed' ? new Date(Date.now() - order * 60_000).toISOString() : null,
@@ -37,6 +38,7 @@ const entry = (
       ? {
           text: 'Ознакомлен с материалами.',
           messageIds: [],
+          attachmentIds: [],
           fileCount: 0,
           minutes: null,
           date: new Date().toISOString().slice(0, 10),
@@ -49,6 +51,7 @@ const base = {
   cycle: 1,
   order: 'parallel' as const,
   quorum: { kind: 'all' as const },
+  labels: { waiting: 'Ждём', pressed: 'Сдано', withdraw: 'Отозвать отметку' },
   form: { enabled: false, sections: [] },
 };
 

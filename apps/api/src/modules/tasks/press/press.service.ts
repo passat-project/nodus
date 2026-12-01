@@ -3,6 +3,7 @@ import {
   ErrorCode,
   pressConfigSchema,
   pressEntryResultOf,
+  pressEntryResultSchema,
   transitionFormSchema,
   ui,
   type AuthUser,
@@ -136,15 +137,31 @@ export class PressService {
             input.time,
           )
         : null;
-    const result = pressEntryResultOf(input);
-    if (result.messageIds.length > 0) {
+    let result = pressEntryResultOf(input);
+    // Результат мог быть сохранён в карточке задачи до нажатия кнопки:
+    // пустое окно не должно затирать уже показанный результат (#965).
+    if (!result.text && result.messageIds.length === 0 && entry.result) {
+      result = pressEntryResultSchema.parse(entry.result);
+    }
+    if (result.messageIds.length > 0 || result.attachmentIds.length > 0) {
       // Чужие/удалённые/чужая беседа — одинаковый 404 (без оракула), как в
       // каноническом окне перехода: id из тела не доверяем (#434, security).
       const snaps = await this.messages.taskMessages(taskId, result.messageIds, user.id, tx);
       if (snaps.length !== result.messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
-      result.fileCount = snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
+      // Файл итога — вложение выбранного сообщения (#965).
+      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
+      if (result.attachmentIds.some((id) => !allowed.has(id))) {
+        throw DomainException.notFound('Attachment not found');
+      }
+      // Выбор по файлам — внутри сообщения; сообщение без явного выбора
+      // отдаёт все свои вложения (старые ревизии, перенос целиком).
+      const selected = new Set(result.attachmentIds);
+      result.fileCount = snaps.reduce((sum, snap) => {
+        const chosen = snap.attachmentIds.filter((id) => selected.has(id)).length;
+        return sum + (chosen > 0 ? chosen : snap.attachmentCount);
+      }, 0);
     }
     await this.repo.updateEntry(tx, entry.id, {
       state: 'pressed',

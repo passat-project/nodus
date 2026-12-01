@@ -29,7 +29,7 @@ export class TaskFactsRepository {
       tx.taskResult.findFirst({
         where: { taskId },
         orderBy: { createdAt: 'desc' },
-        select: { text: true, messageIds: true },
+        select: { text: true, messageIds: true, attachmentIds: true },
       }),
     ]);
     return {
@@ -48,8 +48,12 @@ export class TaskFactsRepository {
       hasResult: Boolean(result?.text.trim()),
       customFields: (task.customFields ?? {}) as Record<string, unknown>,
       // Файлы итога — вложения сообщений ревизии (#380); считает порт чата
-      // (задача чужих таблиц не читает — I3/I6).
+      // (задача чужих таблиц не читает — I3/I6). Выбранные файлы (#965)
+      // уточняют набор: пусто — все вложения сообщений.
       resultMessageIds: Array.isArray(result?.messageIds) ? (result.messageIds as string[]) : [],
+      resultAttachmentIds: Array.isArray(result?.attachmentIds)
+        ? (result.attachmentIds as string[])
+        : [],
     };
   }
 
