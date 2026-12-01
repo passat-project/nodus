@@ -92,6 +92,10 @@ export function AbsenceBar({
   const past = absence.endDate !== null && absence.endDate < today;
   const periodSteps = formatAbsencePeriodSteps(absence.startDate, absence.endDate, today, absence);
   const period = periodSteps.full;
+  const shortLabel = ui.absences.typesShort[absence.type];
+  // Длинные названия («Командировка», «Гособязанности») требуют больше места,
+  // чтобы не обрезаться до «Командир…» и не сталкиваться с датой (#1171).
+  const longType = shortLabel.length > 7;
   const fullLabel = ui.absences.types[absence.type];
   const draggable = Boolean(onDragStart);
   const partialInDay = scale === 'day' && Boolean(absence.startTime && absence.endTime);
@@ -180,7 +184,10 @@ export function AbsenceBar({
       ) : (
         <span
           className={cn(
-            'flex h-full min-w-0 items-center gap-1.5 px-1.5 @max-[1.75rem]:justify-center @max-[1.75rem]:px-0',
+            'flex h-full min-w-0 items-center gap-1.5 px-1.5',
+            longType
+              ? '@max-[7.2rem]:justify-center @max-[7.2rem]:px-0'
+              : '@max-[5rem]:justify-center @max-[5rem]:px-0',
             clippedStart && 'pl-3.5',
             clippedEnd && !bar.openEnded && 'pr-3.5',
           )}
@@ -190,13 +197,28 @@ export function AbsenceBar({
             strokeWidth={1.75}
             aria-hidden
           />
-          <span className="hidden min-w-0 truncate font-medium @min-[5.5rem]:inline">
-            {ui.absences.typesShort[absence.type]}
+          <span
+            className={cn(
+              'hidden shrink-0 font-medium whitespace-nowrap',
+              longType ? '@min-[7.2rem]:inline' : '@min-[5rem]:inline',
+            )}
+          >
+            {shortLabel}
           </span>
-          <span className="hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80 @min-[8.5rem]:@max-[13rem]:inline">
+          <span
+            className={cn(
+              'hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80',
+              longType ? '@min-[12rem]:@max-[17rem]:inline' : '@min-[9.5rem]:@max-[14.5rem]:inline',
+            )}
+          >
             {periodSteps.compactRange}
           </span>
-          <span className="hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80 @min-[13rem]:inline">
+          <span
+            className={cn(
+              'hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80',
+              longType ? '@min-[17rem]:inline' : '@min-[14.5rem]:inline',
+            )}
+          >
             {period}
           </span>
         </span>
