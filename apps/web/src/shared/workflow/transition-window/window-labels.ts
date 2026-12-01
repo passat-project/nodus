@@ -42,6 +42,12 @@ export function sectionTitle(section: EffectiveSection): string {
       return ui.tasks.window.messagesLabel;
     case 'comment':
       return ui.tasks.window.commentLabel;
+    case 'delivery_mail':
+      return ui.letters.outgoing.sendMailTitle;
+    case 'delivery_other':
+      return ui.letters.outgoing.sendMethodLabel;
+    case 'confirm_actor':
+      return ui.letters.outgoing.signMethodLabel;
   }
 }
 
@@ -54,6 +60,12 @@ export function missingLabel(key: string): string {
       return ui.tasks.window.messagesLabel;
     case 'registration':
       return ui.automation.window.sections.registration;
+    case 'delivery_mail':
+      return ui.letters.outgoing.sendMailTitle;
+    case 'delivery_other':
+      return ui.letters.outgoing.sendMethodLabel;
+    case 'confirm_actor':
+      return ui.letters.outgoing.signMethodLabel;
     default:
       return key;
   }

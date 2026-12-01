@@ -30,13 +30,13 @@ const validationFailed = () =>
 const notFound = () =>
   HttpResponse.json({ code: ErrorCode.NOT_FOUND, message: 'Not found' }, { status: 404 });
 
-/** Замок каталога писем (#55, Р4): типы и маршруты писем — только
- *  просмотр до #463/#464 (направления incoming/outgoing). */
+/** Замок каталога писем снят после #463/#464: оба направления открыты для правки. */
 export const letterCatalogLocked = () =>
   invalid(409, 'PROCESS_TYPE_SYSTEM_LOCKED', { reason: 'letter_catalog' });
 
 export function isLockedLetterType(type: Pick<DemoProcessType, 'category'> | undefined): boolean {
-  return type?.category === 'letter';
+  void type;
+  return false;
 }
 
 /** Копия маршрута с НОВЫМИ id стадий/переходов (коды — null). */
@@ -89,7 +89,6 @@ export const automationTypeHandlers = [
     const parsed = createProcessTypeBodySchema.safeParse(await request.json());
     if (!parsed.success) return validationFailed();
     const { name, category, direction, icon, color, description, base } = parsed.data;
-    if (category === 'letter') return letterCatalogLocked();
     if (mockTypes.some((t) => !t.archivedAt && t.name === name))
       return invalid(409, 'PROCESS_TYPE_NAME_TAKEN');
     const baseType = base.kind === 'copy' ? mockTypes.find((t) => t.id === base.typeId) : null;

@@ -3,6 +3,7 @@ import {
   Check,
   Loader2,
   MoreHorizontal,
+  Reply,
   Stamp,
   Trash2,
   UserPlus,
@@ -13,7 +14,14 @@ import {
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LetterDetail, PressRoundView, WorkflowTransition } from '@nodus/contracts';
-import { ErrorCode, errorMessages, isFinalState, ui } from '@nodus/contracts';
+import {
+  ErrorCode,
+  PRESS_WINDOW_SECTION_KINDS,
+  effectiveWindowSections,
+  errorMessages,
+  isFinalState,
+  ui,
+} from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +32,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
+import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../../shared/api-client.js';
 import { lettersKeys } from '../../../../shared/api/letters-keys.js';
 import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
@@ -34,6 +43,7 @@ import {
   type ProcessSlotItem,
 } from '../../../../shared/workflow/process-button-slot.js';
 import { groupProcessButtons } from '../../../../shared/workflow/process-buttons.js';
+import { TransitionWindow } from '../../../../shared/workflow/transition-window/transition-window.js';
 import { alreadyRegisteredNumber, registrationIssueOf } from '../../api/letters-cache.js';
 import { useExecuteLetterTransition } from '../../api/letters-mutations.js';
 import { useLetterTransitions, useReceiptMethods } from '../../api/letters-queries.js';
@@ -42,7 +52,13 @@ import { PressRing } from '../../../../shared/ui/press-ring.js';
 import { useSubmitLetterPress } from '../../api/letters-mutations.js';
 import { isAssignmentAction } from '../../lib/assignment-action.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
-import { toastLetterTransition, useLetterTransitionRunner } from '../letter-transition-runner.js';
+import {
+  letterWindowContextOf,
+  toastLetterTransition,
+  useLetterTransitionRunner,
+} from '../letter-transition-runner.js';
+import { ConfirmActorSection } from '../outgoing/confirm-actor-section.js';
+import { OutgoingLetterDialog } from '../outgoing/outgoing-letter-dialog.js';
 
 /* Кнопки бара — одной высоты h-8 (канон панели процесса задачи); важность —
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
@@ -92,7 +108,10 @@ export function LetterActionBar({
   const execute = useExecuteLetterTransition();
   const { data: methods = [] } = useReceiptMethods();
   const queryClient = useQueryClient();
+  const openCard = useOpenCard();
   const [directId, setDirectId] = useState<string | null>(null);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [pressOpen, setPressOpen] = useState<WorkflowTransition | null>(null);
   const closed = isFinalState(letter.stage.systemState);
   const { primary, visible, menu } = groupProcessButtons(transitions ?? []);
   // Действия (#633, аудит В1): обычные первыми, показ `menu` — в конце слота.
@@ -159,11 +178,16 @@ export function LetterActionBar({
     );
   }
 
-  /** Коллективная кнопка (#463, «Ознакомлен»): кольцо «n из m», своя
-   *  отметка — `press/submit`; уже отметился — кнопка гаснет с подписью. */
+  /** Коллективная кнопка (#463, «Ознакомлен»; #464, «Согласовать» / «Подписать»):
+   *  кольцо «n из m». Если у кнопки есть видимые секции для сбора (`confirm_actor`,
+   *  `comment`) — открываем окно `TransitionWindow variant="press"`; иначе сдаём сразу. */
   const renderPress = (t: WorkflowTransition, round: PressRoundView, main: boolean) => {
     const mine = round.myEntry?.state === 'pressed';
     const canPress = round.canSubmit && !mine;
+    const hasPressForm = effectiveWindowSections(t.form, { validators: t.validators }).some(
+      (s) =>
+        s.origin === 'form' && (PRESS_WINDOW_SECTION_KINDS as readonly string[]).includes(s.kind),
+    );
     return (
       <button
         key={t.id}
@@ -171,7 +195,9 @@ export function LetterActionBar({
         disabled={!canPress || submitPress.isPending}
         aria-label={`${t.name}: ${round.pressed} / ${round.total}`}
         title={`${t.name}: ${round.pressed} / ${round.total}`}
-        onClick={() => submitPress.mutate({ letterId: letter.id })}
+        onClick={() =>
+          hasPressForm ? setPressOpen(t) : submitPress.mutate({ letterId: letter.id })
+        }
         className={cn(
           btn,
           main && canPress
@@ -306,6 +332,47 @@ export function LetterActionBar({
         </DropdownMenu>
       ) : null}
       <span className="ml-auto" />
+      {letter.access.canReply ? (
+        <button
+          type="button"
+          onClick={() => setReplyOpen(true)}
+          title={ui.letters.outgoing.replyButton}
+          className={cn(btn, 'border border-border text-foreground hover:bg-accent')}
+        >
+          <Reply className="size-4 shrink-0" strokeWidth={1.75} />
+          <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>
+        </button>
+      ) : null}
+      {replyOpen ? (
+        <OutgoingLetterDialog
+          open={replyOpen}
+          onOpenChange={setReplyOpen}
+          replyTo={letter}
+          onCreated={(created) => openCard({ kind: 'letter', id: created.id })}
+        />
+      ) : null}
+      {pressOpen ? (
+        <TransitionWindow
+          open
+          mode="live"
+          variant="press"
+          transition={pressOpen}
+          context={letterWindowContextOf(letter)}
+          submitting={submitPress.isPending}
+          onCancel={() => setPressOpen(null)}
+          onSubmit={(body) =>
+            submitPress.mutate(
+              { letterId: letter.id, body: body.form ?? {} },
+              { onSuccess: () => setPressOpen(null) },
+            )
+          }
+          renderSection={(section, ctl) =>
+            section.kind === 'confirm_actor' ? (
+              <ConfirmActorSection letter={letter} ctl={ctl} pickActor={false} />
+            ) : undefined
+          }
+        />
+      ) : null}
     </div>
   );
 }

@@ -78,9 +78,9 @@ function RouteEditorInner({
   const draftSavedAt = useRouteDocStore((s) => s.draftSavedAt);
   const staleDraftAt = useRouteDocStore((s) => s.staleDraftAt);
   const pendingReload = useRouteDocStore((s) => s.pendingReload);
-  // Правка закрыта без права, пока после публикации не пришла свежая версия,
-  // и всегда — у письма: каталог типов писем системный (#55, Р4).
-  const locked = type.category === 'letter';
+  // Правка закрыта без права и пока после публикации не пришла свежая версия
+  // (замок каталога писем снят в #463/#464).
+  const locked = false;
   const canManage = useCanManageWorkflows() && !pendingReload && !locked;
   const publish = usePublishWorkflow(workflow.id);
   const queryClient = useQueryClient();

@@ -61,6 +61,7 @@ export function ProcessRowMenu({
   onArchive: () => void;
   onRestore: () => void;
 }) {
+  void isTask;
   return (
     <DropdownMenu>
       <RowMenuTrigger />
@@ -71,12 +72,10 @@ export function ProcessRowMenu({
               <Settings2 className="size-3.5" />
               {ui.automation.menuSettingsType}
             </DropdownMenuItem>
-            {isTask ? (
-              <DropdownMenuItem onSelect={onCopy}>
-                <Copy className="size-3.5" />
-                {ui.automation.menuCopyType}
-              </DropdownMenuItem>
-            ) : null}
+            <DropdownMenuItem onSelect={onCopy}>
+              <Copy className="size-3.5" />
+              {ui.automation.menuCopyType}
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
           </>
         ) : null}

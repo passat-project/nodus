@@ -157,8 +157,6 @@ export function ProcessTypeCreateDialog({
                     type="button"
                     size="sm"
                     variant={direction === side ? 'secondary' : 'ghost'}
-                    disabled={side === 'outgoing'}
-                    title={side === 'outgoing' ? ui.automation.directionOutgoingLocked : undefined}
                     onClick={() => {
                       setDirection(side);
                       setBase({ kind: 'simple' });

@@ -70,6 +70,9 @@ export function defaultWindowSection(kind: TransitionFormSectionKind): Section {
     case 'comment':
       return { kind, label: ui.automation.window.sections.comment, required: true };
     case 'registration':
+    case 'delivery_mail':
+    case 'delivery_other':
+    case 'confirm_actor':
       return { kind };
   }
 }

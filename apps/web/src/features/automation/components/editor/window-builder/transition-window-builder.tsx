@@ -79,6 +79,9 @@ const PREVIEW_DRAFT: WindowDraft = {
   carried: [],
   comment: '',
   registration: null,
+  deliveryMail: null,
+  deliveryOther: null,
+  confirmActor: null,
 };
 
 const noop = (): void => {};
@@ -91,6 +94,9 @@ const BLOCK_PREVIEW: Readonly<Record<TransitionFormSectionKind, PreviewKind>> = 
   result_messages: 'select',
   comment: 'text',
   registration: 'select',
+  delivery_mail: 'select',
+  delivery_other: 'select',
+  confirm_actor: 'select',
 };
 
 /**

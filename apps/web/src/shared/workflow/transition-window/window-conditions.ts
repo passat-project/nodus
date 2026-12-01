@@ -159,6 +159,9 @@ export function windowCanSubmit({
     if (section.kind === 'result_messages' && section.required && draft.messages.length === 0) {
       return false;
     }
+    if (section.kind === 'delivery_mail' && draft.deliveryMail === null) return false;
+    if (section.kind === 'delivery_other' && draft.deliveryOther === null) return false;
+    if (section.kind === 'confirm_actor' && draft.confirmActor === null) return false;
   }
   return true;
 }

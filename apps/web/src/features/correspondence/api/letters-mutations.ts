@@ -5,6 +5,7 @@ import type {
   ExecuteLetterTransitionResult,
   ExecuteTransitionBody,
   LetterDetail,
+  PressSubmitBody,
   UpdateLetterBody,
   WorkflowAction,
   WorkflowTransition,
@@ -116,18 +117,19 @@ export function usePressLetterAction() {
   });
 }
 
-/** Отметка коллективной кнопки письма (#463, «Ознакомлен»): своя отметка
- *  в сборе; при кворуме сервер переводит письмо. Ответ — письмо и кнопки. */
+/** Отметка коллективной кнопки письма (#463, «Ознакомлен»; #464, «Согласовать» / «Подписать»):
+ *  своя отметка в сборе (опционально с данными окна — комментарий, подтверждение подписи);
+ *  при кворуме сервер переводит письмо. Ответ — письмо и кнопки. */
 export function useSubmitLetterPress() {
   const queryClient = useQueryClient();
   const attempts = useRef(new Map<string, string>());
   return useMutation({
-    mutationFn: (vars: { letterId: string }) => {
+    mutationFn: (vars: { letterId: string; body?: PressSubmitBody }) => {
       const idempotencyKey = attempts.current.get(vars.letterId) ?? crypto.randomUUID();
       attempts.current.set(vars.letterId, idempotencyKey);
       return api<ExecuteLetterTransitionResult>(`/letters/${vars.letterId}/press/submit`, {
         method: 'POST',
-        body: {},
+        body: vars.body ?? {},
         idempotencyKey,
       });
     },

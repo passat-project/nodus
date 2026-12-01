@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import type { CustomFieldValue, LetterRegistrationInput } from '@nodus/contracts';
+import type {
+  CustomFieldValue,
+  LetterConfirmActorInput,
+  LetterDeliveryMailInput,
+  LetterDeliveryOtherInput,
+  LetterRegistrationInput,
+} from '@nodus/contracts';
 import { customFieldIdOfKey } from '@nodus/contracts';
 
 import { EMPTY_TIME_ENTRY, type TimeEntryDraft } from '../../tasks/time-entry-fields.js';
@@ -21,6 +27,12 @@ export interface WindowDraft {
   /** Раздел «Регистрация» (#55): валидный ввод хоста или null (форма не
    *  дозаполнена) — окно не знает формы письма, только её итог. */
   registration: LetterRegistrationInput | null;
+  /** Раздел «Отправка по почте» (#464). */
+  deliveryMail: LetterDeliveryMailInput | null;
+  /** Раздел «Отправка иным способом» (#464). */
+  deliveryOther: LetterDeliveryOtherInput | null;
+  /** Раздел «Подтверждение подписавшего» (#464). */
+  confirmActor: LetterConfirmActorInput | null;
 }
 
 export function emptyDraft(
@@ -67,6 +79,9 @@ export function emptyDraft(
     carried: [...(context.lastResult?.messageIds ?? [])],
     comment: '',
     registration: null,
+    deliveryMail: null,
+    deliveryOther: null,
+    confirmActor: null,
   };
 }
 
@@ -103,6 +118,9 @@ export function useWindowDraft(
           carried: [],
           comment: '',
           registration: null,
+          deliveryMail: null,
+          deliveryOther: null,
+          confirmActor: null,
         },
   );
 
@@ -115,6 +133,9 @@ export function useWindowDraft(
     setResultText: (resultText: string) => patch({ resultText }),
     setComment: (comment: string) => patch({ comment }),
     setRegistration: (registration: LetterRegistrationInput | null) => patch({ registration }),
+    setDeliveryMail: (deliveryMail: LetterDeliveryMailInput | null) => patch({ deliveryMail }),
+    setDeliveryOther: (deliveryOther: LetterDeliveryOtherInput | null) => patch({ deliveryOther }),
+    setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),
     toggleFile: (messageId: string) =>
       setDraft((prev) => ({
         ...prev,

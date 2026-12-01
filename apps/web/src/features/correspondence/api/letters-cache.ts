@@ -49,6 +49,17 @@ export function listItemOf(letter: LetterDetail): LetterListItem {
     addressee: letter.addressee,
     executor: letter.executor,
     resolver: letter.resolver,
+    author: letter.author,
+    signedBy: letter.signedBy,
+    signedAt: letter.signedAt,
+    signMethod: letter.signMethod,
+    sentAt: letter.sentAt,
+    sendMethod: letter.sendMethod,
+    replies: letter.replies,
+    assignmentsTotal: letter.assignmentsTotal,
+    assignmentsClosed: letter.assignmentsClosed,
+    spentMinutes: letter.spentMinutes,
+    closedReason: letter.closedReason,
     responseDeadline: letter.responseDeadline,
     replyTo: letter.replyTo,
     attachmentCount: letter.attachmentCount,
@@ -58,11 +69,13 @@ export function listItemOf(letter: LetterDetail): LetterListItem {
   };
 }
 
-/** Вкладка, которой принадлежит письмо (null — ни одной: закрыто без регистрации). */
+/** Вкладка, которой принадлежит письмо (null — ни одной: входящее закрыто без регистрации). */
 export function boxOfLetter(
   letter: Pick<LetterListItem, 'registeredAt' | 'direction' | 'stage'>,
 ): LetterBox | null {
-  if (letter.registeredAt !== null) return letter.direction;
+  // Исходящее всегда живёт во вкладке «Исходящие» (и черновик, и маршрутное, и зарегистрированное, #464).
+  if (letter.direction === 'outgoing') return 'outgoing';
+  if (letter.registeredAt !== null) return 'incoming';
   return letter.stage.systemState === 'backlog' ? 'new' : null;
 }
 

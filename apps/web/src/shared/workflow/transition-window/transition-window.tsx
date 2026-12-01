@@ -106,6 +106,9 @@ export function TransitionWindow({
     setResultText,
     setComment,
     setRegistration,
+    setDeliveryMail,
+    setDeliveryOther,
+    setConfirmActor,
     addFiles,
     toggleFile,
     toggleMessage,
@@ -194,6 +197,9 @@ export function TransitionWindow({
         toggleFile,
         toggleMessage,
         setRegistration,
+        setDeliveryMail,
+        setDeliveryOther,
+        setConfirmActor,
         renderSection: mode === 'live' ? renderSection : undefined,
         // Замки окна (#496, Р4): метка «Закрепится после «…»» у полей.
         lockKeys: transition.form?.enabled
