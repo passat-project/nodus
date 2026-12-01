@@ -2,7 +2,7 @@ import type { PollCreateBody } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
@@ -49,6 +49,7 @@ function PollCreateDialog({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const formId = useId();
   const edit = request.edit?.poll;
   const isDirect = cachedConversation(queryClient, request.conversationId)?.type === 'direct';
   const send = useSendChatMessage(request.conversationId);
@@ -65,6 +66,19 @@ function PollCreateDialog({
   const [closeAt, setCloseAt] = useState(toLocalInput(edit?.closesAt ?? null));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Индекс только что добавленного варианта: после рендера ставим курсор в его
+  // строку, чтобы сразу печатать (владелец, 01.12.2026).
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (focusIndex === null) return;
+    const input = document.getElementById(`${formId}-option-${focusIndex}`);
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+    setFocusIndex(null);
+  }, [focusIndex, formId]);
 
   const canAddOption = options.length < 12;
 
@@ -74,7 +88,9 @@ function PollCreateDialog({
 
   function addOption(): void {
     if (!canAddOption) return;
+    const nextIndex = options.length;
     setOptions((current) => [...current, '']);
+    setFocusIndex(nextIndex);
   }
 
   function removeOption(index: number): void {
@@ -168,6 +184,7 @@ function PollCreateDialog({
           {options.map((option, index) => (
             <div key={index} className="flex items-center gap-1.5">
               <Input
+                id={`${formId}-option-${index}`}
                 value={option}
                 onChange={(event) => updateOption(index, event.target.value)}
                 placeholder={`${ui.chat.poll.optionPlaceholder} ${index + 1}`}
