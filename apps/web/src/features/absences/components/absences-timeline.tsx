@@ -215,6 +215,7 @@ export function AbsencesTimeline({
                           vacation={
                             vacationByUser ? (vacationByUser.get(row.user.id) ?? null) : null
                           }
+                          vacationPlan={vacationByUser !== null}
                           gesture={gesture?.userId === row.user.id ? gesture : null}
                           preview={preview?.userId === row.user.id ? preview : null}
                           handlers={handlers}

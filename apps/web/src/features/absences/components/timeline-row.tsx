@@ -4,7 +4,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
-import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
+import { formatAbsencePeriodSteps } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { applyDrag, type DragEdge } from '../lib/drag-math.js';
 import { clipBar } from '../lib/timeline-bars.js';
@@ -20,7 +20,7 @@ import type { RowBar, TimelineRow } from '../lib/timeline-rows.js';
 import type { Timeline } from '../lib/timeline-scale.js';
 import type { GesturePeriod, TimelineGesture } from '../lib/use-timeline-gestures.js';
 import type { VacationDays } from '../lib/vacation-days.js';
-import { AbsenceBar } from './absence-bar.js';
+import { AbsenceBar, AdaptivePeriodLabel } from './absence-bar.js';
 
 export type RowPreview = GesturePeriod & { absenceId: string };
 
@@ -89,6 +89,7 @@ export const TimelineRowView = memo(function TimelineRowView({
   today,
   canAdd,
   vacation,
+  vacationPlan = false,
   gesture,
   preview,
   handlers,
@@ -99,6 +100,8 @@ export const TimelineRowView = memo(function TimelineRowView({
   canAdd: boolean;
   /** Счётчик дней отпуска за год — режим «График отпусков». */
   vacation: VacationDays | null;
+  /** Режим «График отпусков»: полосы показывают даты вместо иконки и слова «Отпуск». */
+  vacationPlan?: boolean;
   /** Жест, относящийся к этой строке (иначе `null`). */
   gesture: TimelineGesture | null;
   /** Ожидающий подтверждения период: полоса держится здесь, пока не решат. */
@@ -180,6 +183,7 @@ export const TimelineRowView = memo(function TimelineRowView({
               dayCount={dayCount}
               today={today}
               scale={timeline.scale}
+              vacationPlan={vacationPlan}
               employeeName={user.displayName}
               dragging={shown !== item}
               onOpen={handlers.onOpenAbsence}
@@ -197,7 +201,7 @@ export const TimelineRowView = memo(function TimelineRowView({
           <div
             aria-hidden
             data-absence-selection
-            className="pointer-events-none absolute flex items-center justify-center overflow-hidden rounded-md border border-dashed border-ring bg-accent/70 px-1.5"
+            className="@container pointer-events-none absolute flex items-center justify-center overflow-hidden rounded-md border border-dashed border-ring bg-accent/70 px-1.5 @max-[2.1rem]:px-0.5"
             style={
               selection.fromSlot !== undefined && selection.toSlot !== undefined
                 ? {
@@ -214,23 +218,26 @@ export const TimelineRowView = memo(function TimelineRowView({
                   }
             }
           >
-            {/* Даты или часы прямо в фантомной ячейке: тянешь — они меняются, целиться
-                в колонку по цифрам шапки не нужно. */}
-            <span className="truncate text-label-sm font-medium text-foreground tabular-nums">
-              {selection.startTime && selection.endTime
-                ? `${selection.startTime}–${selection.endTime}`
-                : formatAbsencePeriod(
-                    shiftAbsenceDate(
-                      timeline.from,
-                      Math.min(selection.fromIndex, selection.toIndex),
-                    ),
-                    shiftAbsenceDate(
-                      timeline.from,
-                      Math.max(selection.fromIndex, selection.toIndex),
-                    ),
-                    today,
-                  )}
-            </span>
+            {/* Даты или часы в фантомной ячейке адаптируются под ширину чипа (#1171). */}
+            {selection.startTime && selection.endTime ? (
+              <>
+                <span className="hidden truncate font-mono text-label-sm font-medium text-foreground tabular-nums @min-[1.6rem]:@max-[3.4rem]:inline">
+                  {selection.startTime}
+                </span>
+                <span className="hidden truncate font-mono text-label-sm font-medium text-foreground tabular-nums @min-[3.4rem]:inline">
+                  {`${selection.startTime}–${selection.endTime}`}
+                </span>
+              </>
+            ) : (
+              <AdaptivePeriodLabel
+                steps={formatAbsencePeriodSteps(
+                  shiftAbsenceDate(timeline.from, Math.min(selection.fromIndex, selection.toIndex)),
+                  shiftAbsenceDate(timeline.from, Math.max(selection.fromIndex, selection.toIndex)),
+                  today,
+                )}
+                className="truncate font-mono text-label-sm font-medium text-foreground tabular-nums"
+              />
+            )}
           </div>
         ) : null}
       </div>

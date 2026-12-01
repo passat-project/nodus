@@ -246,7 +246,20 @@ describe('график отсутствий (#1097)', () => {
       },
     });
     const dayGhost = document.querySelector('[data-absence-selection]');
-    expect(dayGhost?.textContent).toBe('15:00–17:00');
+    expect(dayGhost?.textContent).toContain('15:00–17:00');
+  });
+
+  it('режим «График отпусков»: полоса показывает адаптивные даты без лишнего слова «Отпуск»', () => {
+    renderTimeline({
+      timeline: buildTimeline('year', TODAY),
+      vacationByUser: new Map([['u1', { planned: 14, used: 7 }]]),
+    });
+    const bar = document.querySelector('[data-absence-bar="a1"]') as HTMLElement;
+    expect(bar.textContent).toContain('7');
+    expect(bar.textContent).toContain('07.12');
+    expect(bar.textContent).toContain('07.12–11.12');
+    expect(bar.textContent).toContain('7–11 декабря');
+    expect(bar.textContent).not.toContain('Отпуск');
   });
 
   it('год: шапка только с месяцами, подсвечена колонка текущего месяца целиком', () => {

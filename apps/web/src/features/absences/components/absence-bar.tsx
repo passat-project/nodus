@@ -3,7 +3,10 @@ import type { KeyboardEvent, PointerEvent } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
+import {
+  formatAbsencePeriodSteps,
+  type AbsencePeriodSteps,
+} from '../../../shared/absences/absence-text.js';
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
 import type { DragEdge } from '../lib/drag-math.js';
 import { BAR_HEIGHT, barTop } from '../lib/timeline-geometry.js';
@@ -21,19 +24,48 @@ function rawHourOf(time: string): number {
 }
 
 /**
+ * Адаптивная подпись периода внутри `@container`: чем шире полоса или фантом
+ * протяжки, тем подробнее формат даты (`20` → `20.04` → `20.04–03.05` →
+ * `20 апреля – 3 мая`, #1171).
+ */
+export function AdaptivePeriodLabel({
+  steps,
+  className,
+}: {
+  steps: AbsencePeriodSteps;
+  className?: string;
+}) {
+  return (
+    <>
+      <span className={cn('hidden @min-[0.8rem]:@max-[2.1rem]:inline', className)}>
+        {steps.day}
+      </span>
+      <span className={cn('hidden @min-[2.1rem]:@max-[4.2rem]:inline', className)}>
+        {steps.shortStart}
+      </span>
+      <span className={cn('hidden @min-[4.2rem]:@max-[8.5rem]:inline', className)}>
+        {steps.compactRange}
+      </span>
+      <span className={cn('hidden @min-[8.5rem]:inline', className)}>{steps.full}</span>
+    </>
+  );
+}
+
+/**
  * Полоса отсутствия на графике (#1097): тон и значок причины, подпись
  * «Отпуск · 10–24 декабря». Запланированный отпуск («по графику») — пунктирной
  * рамкой без заливки; край, уходящий за окно шкалы, — без скругления;
- * прошедшее приглушено. Подпись ужимается по ширине самой полосы (год — один
- * значок). Клик или Enter открывает окно отсутствия; у записи, которую можно
- * править, полоса тянется мышью (вся — перенос, края — срок) и двигается
- * стрелками (Shift — правый край).
+ * прошедшее приглушено. В режиме «График отпусков» причина очевидна, поэтому
+ * иконка и слово «Отпуск» уступают место адаптивным датам (`20` → `20.04` →
+ * `20.04–03.05` → полный диапазон). Клик или Enter открывает окно отсутствия;
+ * у записи, которую можно править, полоса тянется мышью и двигается стрелками.
  */
 export function AbsenceBar({
   item,
   dayCount,
   today,
   scale,
+  vacationPlan = false,
   employeeName,
   dragging = false,
   onOpen,
@@ -45,6 +77,8 @@ export function AbsenceBar({
   today: string;
   /** Дневной масштаб: полоса частичного дня встаёт по часам. */
   scale: TimelineScale;
+  /** Режим «График отпусков»: на графике только отпуска — показываем даты вместо пальмы/слова. */
+  vacationPlan?: boolean;
   employeeName: string;
   /** Полоса сейчас перетаскивается — показывает будущие даты. */
   dragging?: boolean;
@@ -56,7 +90,8 @@ export function AbsenceBar({
   const Icon = ABSENCE_ICONS[absence.type];
   const planned = absence.status === 'planned';
   const past = absence.endDate !== null && absence.endDate < today;
-  const period = formatAbsencePeriod(absence.startDate, absence.endDate, today, absence);
+  const periodSteps = formatAbsencePeriodSteps(absence.startDate, absence.endDate, today, absence);
+  const period = periodSteps.full;
   const fullLabel = ui.absences.types[absence.type];
   const draggable = Boolean(onDragStart);
   const partialInDay = scale === 'day' && Boolean(absence.startTime && absence.endTime);
@@ -129,21 +164,43 @@ export function AbsenceBar({
           strokeWidth={2}
         />
       ) : null}
-      <span
-        className={cn(
-          'flex h-full min-w-0 items-center gap-1.5 px-1.5 @max-[1.75rem]:justify-center @max-[1.75rem]:px-0',
-          clippedStart && 'pl-3.5',
-          clippedEnd && !bar.openEnded && 'pr-3.5',
-        )}
-      >
-        <Icon className="size-3.5 shrink-0 @max-[1.25rem]:hidden" strokeWidth={1.75} aria-hidden />
-        <span className="hidden min-w-0 truncate font-medium @min-[5.5rem]:inline">
-          {ui.absences.typesShort[absence.type]}
+      {vacationPlan ? (
+        <span
+          className={cn(
+            'flex h-full min-w-0 items-center justify-center px-1.5 @max-[2.1rem]:px-0.5 @min-[4.2rem]:justify-start',
+            clippedStart && 'pl-3.5',
+            clippedEnd && !bar.openEnded && 'pr-3.5',
+          )}
+        >
+          <AdaptivePeriodLabel
+            steps={periodSteps}
+            className="min-w-0 truncate font-mono text-label-sm font-medium tabular-nums"
+          />
         </span>
-        <span className="hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80 @min-[12rem]:inline">
-          {period}
+      ) : (
+        <span
+          className={cn(
+            'flex h-full min-w-0 items-center gap-1.5 px-1.5 @max-[1.75rem]:justify-center @max-[1.75rem]:px-0',
+            clippedStart && 'pl-3.5',
+            clippedEnd && !bar.openEnded && 'pr-3.5',
+          )}
+        >
+          <Icon
+            className="size-3.5 shrink-0 @max-[1.25rem]:hidden"
+            strokeWidth={1.75}
+            aria-hidden
+          />
+          <span className="hidden min-w-0 truncate font-medium @min-[5.5rem]:inline">
+            {ui.absences.typesShort[absence.type]}
+          </span>
+          <span className="hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80 @min-[8.5rem]:@max-[13rem]:inline">
+            {periodSteps.compactRange}
+          </span>
+          <span className="hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80 @min-[13rem]:inline">
+            {period}
+          </span>
         </span>
-      </span>
+      )}
       {/* Запись продолжается за краем окна (следующий месяц, год, до/после рабочего окна):
           шеврон говорит «дальше», а не «тут закончилось и обрезалось». */}
       {clippedEnd && !bar.openEnded ? (

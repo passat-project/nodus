@@ -60,6 +60,45 @@ export function formatAbsencePeriod(
   return base;
 }
 
+/** Четыре ступени компактности периода под ширину полосы или фантома протяжки (#1171):
+ *  `20` → `20.04` → `20.04–03.05` → `20 апреля – 3 мая`. */
+export interface AbsencePeriodSteps {
+  /** Число начала (без ведущего нуля): `20`. */
+  day: string;
+  /** Дата начала `ДД.ММ`: `20.04`. */
+  shortStart: string;
+  /** Компактный диапазон `ДД.ММ–ДД.ММ` (открытый — `с ДД.ММ`, 1 день со временем — `ЧЧ:ММ–ЧЧ:ММ`). */
+  compactRange: string;
+  /** Полная словесная запись: `20 апреля – 3 мая`. */
+  full: string;
+}
+
+/** Строит все 4 ступени подписи периода для адаптивного отображения по ширине контейнера. */
+export function formatAbsencePeriodSteps(
+  startDate: string,
+  endDate: string | null,
+  today: string,
+  time?: { startTime?: string | null; endTime?: string | null },
+): AbsencePeriodSteps {
+  const day = String(Number(startDate.slice(8, 10)));
+  const shortStart = `${startDate.slice(8, 10)}.${startDate.slice(5, 7)}`;
+  let compactRange: string;
+  if (endDate === null) {
+    compactRange = ui.absences.periodFrom(shortStart);
+  } else if (startDate === endDate) {
+    compactRange =
+      time?.startTime && time?.endTime ? `${time.startTime}–${time.endTime}` : shortStart;
+  } else {
+    compactRange = `${shortStart}–${endDate.slice(8, 10)}.${endDate.slice(5, 7)}`;
+  }
+  return {
+    day,
+    shortStart,
+    compactRange,
+    full: formatAbsencePeriod(startDate, endDate, today, time),
+  };
+}
+
 /** Приписать время частичного дня, если заданы обе границы для одного дня. */
 function withPartialTime(text: string, period: AbsencePeriodLike): string {
   if (period.endDate === period.startDate && period.startTime && period.endTime) {

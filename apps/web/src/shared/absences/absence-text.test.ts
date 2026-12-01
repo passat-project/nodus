@@ -6,6 +6,7 @@ import {
   absenceStatusText,
   formatAbsenceDay,
   formatAbsencePeriod,
+  formatAbsencePeriodSteps,
 } from './absence-text.js';
 
 const TODAY = '2026-12-10';
@@ -31,6 +32,32 @@ describe('formatAbsenceDay / formatAbsencePeriod (#1097)', () => {
       }),
     ).toBe('12 декабря, 15:00–17:00');
     expect(formatAbsencePeriod('2026-12-08', null, TODAY)).toBe('с 8 декабря');
+  });
+
+  it('formatAbsencePeriodSteps отдаёт 4 ступени от числа до полного диапазона (#1171)', () => {
+    expect(formatAbsencePeriodSteps('2026-04-20', '2026-05-03', TODAY)).toEqual({
+      day: '20',
+      shortStart: '20.04',
+      compactRange: '20.04–03.05',
+      full: '20 апреля – 3 мая',
+    });
+    expect(formatAbsencePeriodSteps('2026-04-05', null, TODAY)).toEqual({
+      day: '5',
+      shortStart: '05.04',
+      compactRange: 'с 05.04',
+      full: 'с 5 апреля',
+    });
+    expect(
+      formatAbsencePeriodSteps('2026-12-10', '2026-12-10', TODAY, {
+        startTime: '11:00',
+        endTime: '15:00',
+      }),
+    ).toEqual({
+      day: '10',
+      shortStart: '10.12',
+      compactRange: '11:00–15:00',
+      full: '10 декабря, 11:00–15:00',
+    });
   });
 });
 
