@@ -8,7 +8,6 @@ import type { ChatMessage, ConversationListItem, Paginated } from '@nodus/contra
 import { useAuthStore } from '../auth-store.js';
 import { api } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
-import { MAX_RUN_PART_ROWS, MIN_RUN_PART_ROWS } from './message-run-parts.js';
 import { useFeedPositionStore } from './feed-position-store.js';
 import { ThreadFeed } from './thread-feed.js';
 
@@ -64,18 +63,10 @@ const msg = (seq: number): ChatMessage => ({
   createdAt: '2026-12-01T09:00:00Z',
 });
 
-/** Первые сообщения частей серии из TOTAL постов (полные части + остаток). */
-const partHeads = (): string[] => {
-  const heads: string[] = [];
-  for (let start = 1; start <= TOTAL;) {
-    heads.push(`m${start}`);
-    start +=
-      TOTAL - start + 1 >= MAX_RUN_PART_ROWS + MIN_RUN_PART_ROWS
-        ? MAX_RUN_PART_ROWS
-        : TOTAL - start + 1;
-  }
-  return heads;
-};
+/** Первые сообщения частей серии из TOTAL=300 постов — литералами, а не той
+ *  же формулой, что в проде: иначе тест повторяет реализацию и не ловит её
+ *  изменение. Полные части по 32 (m1…m32, m33…m64, …), остаток 12 — m289…m300. */
+const HEADS = ['m1', 'm33', 'm65', 'm97', 'm129', 'm161', 'm193', 'm225', 'm257', 'm289'];
 
 const page: Paginated<ChatMessage> = {
   items: Array.from({ length: TOTAL }, (_, i) => msg(i + 1)),
@@ -187,7 +178,7 @@ describe('ThreadFeed — канал-монолог: длинная серия о
     });
 
     const mounted = blocks();
-    const heads = partHeads();
+    const heads = HEADS;
     // Ключ блока — первое сообщение части; смонтированы первые части серии по порядку.
     expect(mounted.map(keyOf)).toEqual(heads.slice(0, mounted.length));
     expect(mounted.length).toBeGreaterThan(1);
@@ -197,7 +188,8 @@ describe('ThreadFeed — канал-монолог: длинная серия о
       const from = Number(keyOf(block).slice(1));
       const to = index + 1 < heads.length ? Number(heads[index + 1]!.slice(1)) - 1 : TOTAL;
       expect(rowsOf(block)).toEqual(range(from, to));
-      expect(to - from + 1).toBeLessThanOrEqual(MAX_RUN_PART_ROWS + MIN_RUN_PART_ROWS - 1);
+      // 39 = полная часть 32 + минимальный остаток 8 − 1: блок окна ограничен.
+      expect(to - from + 1).toBeLessThanOrEqual(39);
     });
   });
 
