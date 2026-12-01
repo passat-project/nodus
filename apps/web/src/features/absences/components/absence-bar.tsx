@@ -25,8 +25,9 @@ function rawHourOf(time: string): number {
 
 /**
  * Адаптивная подпись периода внутри `@container`: чем шире полоса или фантом
- * протяжки, тем подробнее формат даты (`20` → `20.04` → `20.04–03.05` →
- * `20 апреля – 3 мая`, #1171).
+ * протяжки, тем подробнее формат даты (`6` → `06.04` → `06.04–22.04` →
+ * `6–22 апреля`, #1171). Пороги взяты с запасом под моноширинный шрифт и
+ * внутренние отступы, чтобы первые три ступени никогда не обрезались в «…».
  */
 export function AdaptivePeriodLabel({
   steps,
@@ -37,16 +38,20 @@ export function AdaptivePeriodLabel({
 }) {
   return (
     <>
-      <span className={cn('hidden @min-[0.8rem]:@max-[2.1rem]:inline', className)}>
+      <span className={cn('hidden whitespace-nowrap @min-[0.8rem]:@max-[3rem]:inline', className)}>
         {steps.day}
       </span>
-      <span className={cn('hidden @min-[2.1rem]:@max-[4.2rem]:inline', className)}>
+      <span className={cn('hidden whitespace-nowrap @min-[3rem]:@max-[5.8rem]:inline', className)}>
         {steps.shortStart}
       </span>
-      <span className={cn('hidden @min-[4.2rem]:@max-[8.5rem]:inline', className)}>
+      <span
+        className={cn('hidden whitespace-nowrap @min-[5.8rem]:@max-[11.5rem]:inline', className)}
+      >
         {steps.compactRange}
       </span>
-      <span className={cn('hidden @min-[8.5rem]:inline', className)}>{steps.full}</span>
+      <span className={cn('hidden min-w-0 truncate @min-[11.5rem]:inline', className)}>
+        {steps.full}
+      </span>
     </>
   );
 }
@@ -171,14 +176,14 @@ export function AbsenceBar({
       {vacationPlan ? (
         <span
           className={cn(
-            'flex h-full min-w-0 items-center justify-center px-1.5 @max-[2.1rem]:px-0.5 @min-[4.2rem]:justify-start',
+            'flex h-full min-w-0 items-center justify-center px-1.5 @max-[3rem]:px-0.5 @min-[5.8rem]:justify-start',
             clippedStart && 'pl-3.5',
             clippedEnd && !bar.openEnded && 'pr-3.5',
           )}
         >
           <AdaptivePeriodLabel
             steps={periodSteps}
-            className="min-w-0 truncate font-mono text-label-sm font-medium tabular-nums"
+            className="font-mono text-label-sm font-medium tabular-nums"
           />
         </span>
       ) : (

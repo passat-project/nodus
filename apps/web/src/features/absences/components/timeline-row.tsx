@@ -201,7 +201,7 @@ export const TimelineRowView = memo(function TimelineRowView({
           <div
             aria-hidden
             data-absence-selection
-            className="@container pointer-events-none absolute flex items-center justify-center overflow-hidden rounded-md border border-dashed border-ring bg-accent/70 px-1.5 @max-[2.1rem]:px-0.5"
+            className="@container pointer-events-none absolute flex items-center justify-center overflow-hidden rounded-md border border-dashed border-ring bg-accent/70 px-1.5 @max-[3rem]:px-0.5"
             style={
               selection.fromSlot !== undefined && selection.toSlot !== undefined
                 ? {
@@ -221,10 +221,10 @@ export const TimelineRowView = memo(function TimelineRowView({
             {/* Даты или часы в фантомной ячейке адаптируются под ширину чипа (#1171). */}
             {selection.startTime && selection.endTime ? (
               <>
-                <span className="hidden truncate font-mono text-label-sm font-medium text-foreground tabular-nums @min-[1.6rem]:@max-[3.4rem]:inline">
+                <span className="hidden font-mono text-label-sm font-medium whitespace-nowrap text-foreground tabular-nums @min-[3rem]:@max-[5.8rem]:inline">
                   {selection.startTime}
                 </span>
-                <span className="hidden truncate font-mono text-label-sm font-medium text-foreground tabular-nums @min-[3.4rem]:inline">
+                <span className="hidden font-mono text-label-sm font-medium whitespace-nowrap text-foreground tabular-nums @min-[5.8rem]:inline">
                   {`${selection.startTime}–${selection.endTime}`}
                 </span>
               </>
@@ -235,7 +235,7 @@ export const TimelineRowView = memo(function TimelineRowView({
                   shiftAbsenceDate(timeline.from, Math.max(selection.fromIndex, selection.toIndex)),
                   today,
                 )}
-                className="truncate font-mono text-label-sm font-medium text-foreground tabular-nums"
+                className="font-mono text-label-sm font-medium text-foreground tabular-nums"
               />
             )}
           </div>
