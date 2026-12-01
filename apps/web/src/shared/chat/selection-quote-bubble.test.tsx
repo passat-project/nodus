@@ -204,6 +204,7 @@ describe('SelectionQuoteBubble — баббл только на тексте с�
   let originalRects: unknown;
 
   beforeEach(() => {
+    resetStores();
     originalRects = proto.getClientRects;
     proto.getClientRects = () =>
       [
@@ -258,7 +259,7 @@ describe('SelectionQuoteBubble — баббл только на тексте с�
     host.remove();
   });
 
-  it('лента канала (reply-mode=thread): цитата не предлагается (#1027)', () => {
+  it('лента канала (reply-mode=thread): цитата уходит в тред поста (#1139)', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     seedMessage(client);
     const host = messageContainer();
@@ -270,7 +271,21 @@ describe('SelectionQuoteBubble — баббл только на тексте с�
     act(() => {
       document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     });
-    expect(document.querySelector('[data-quote-bubble]')).toBeNull();
+    const bubble = document.querySelector('[data-quote-bubble]') as HTMLElement;
+    expect(bubble).not.toBeNull();
+
+    act(() => {
+      bubble.click();
+    });
+    // Пост ленты — сам себе корень треда: черновик в thread:MSG, не в ленте.
+    const draft = useChatDrafts.getState().drafts[`thread:${MSG}`];
+    expect(draft?.reply?.quoteText).toBe('текст');
+    expect(draft?.reply?.inThread).toBe(MSG);
+    expect(useChatDrafts.getState().drafts[SCOPE]).toBeUndefined();
+    expect(useConversationOpenStore.getState().request).toMatchObject({
+      conversationId: CONV,
+      threadRootId: MSG,
+    });
     host.remove();
   });
 });
