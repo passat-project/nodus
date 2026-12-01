@@ -88,6 +88,7 @@ export * from './counterparties/counterparty.schemas.js';
 export * from './correspondence/letter.schemas.js';
 export * from './correspondence/letter-registration.schemas.js';
 export * from './correspondence/letter-transitions.schemas.js';
+export * from './correspondence/outgoing-constants.js';
 export * from './dictionaries/dictionary.schemas.js';
 export * from './chat/chat.schemas.js';
 export * from './chat/chat-attachment.schemas.js';

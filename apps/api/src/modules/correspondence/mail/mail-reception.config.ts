@@ -52,6 +52,16 @@ export class MailReceptionConfig {
    *  STORAGE_MAX_FILE_BYTES модуля files (200 МБ) — своё поле, чтобы не
    *  тянуть чужой конфиг через границу модулей (I3/I6). */
   readonly sourceMaxBytes: number = 200 * 1024 * 1024;
+  /** Явный режим заглушки SMTP (`MAIL_SMTP_MODE=stub`, #464): для тестов и песочницы. */
+  readonly smtpStub: boolean;
+  /** Переадресация всех исходящих в тестовый ящик вне прода (`MAIL_TEST_REDIRECT`, #464). */
+  readonly testRedirectTo: string | null;
+  /** Флаг production-окружения (в проде реальные адреса контрагентов не перехватываются). */
+  readonly isProduction: boolean;
+  /** Флаг тестового раннера (сохраняет поведение unit-тестов с моком nodemailer). */
+  readonly isTest: boolean;
+  /** Явное разрешение реального SMTP вне прода (только при отладке на свой риск). */
+  readonly allowRealInNonProd: boolean;
 
   constructor(source: NodeJS.ProcessEnv = process.env) {
     const imapHost = unquote(source.MAIL_IMAP_HOST);
@@ -82,6 +92,12 @@ export class MailReceptionConfig {
     // .env владельца использует короткое имя MAIL_FROM (контур Керio 23.10):
     // каноническое MAIL_FROM_ADDRESS главнее, короткое — совместимость.
     this.fromAddress = unquote(source.MAIL_FROM_ADDRESS) || unquote(source.MAIL_FROM) || null;
+    this.smtpStub = unquote(source.MAIL_SMTP_MODE) === 'stub';
+    this.testRedirectTo = unquote(source.MAIL_TEST_REDIRECT) || null;
+    const nodeEnv = unquote(source.NODE_ENV) ?? process.env.NODE_ENV ?? 'development';
+    this.isProduction = nodeEnv === 'production';
+    this.isTest = nodeEnv === 'test';
+    this.allowRealInNonProd = unquote(source.MAIL_SMTP_ALLOW_REAL) === 'true';
   }
 
   /** Приём вооружён: и флаг (проверяет сервис), и соединение настроено. */
@@ -89,8 +105,17 @@ export class MailReceptionConfig {
     return this.imap !== null;
   }
 
-  /** Отправка вооружена: флаг + SMTP + адрес From. */
+  /** Отправка вооружена: явный stub-режим ИЛИ (SMTP + адрес From). */
   get smtpReady(): boolean {
-    return this.smtp !== null && this.fromAddress !== null;
+    return this.smtpStub || (this.smtp !== null && this.fromAddress !== null);
+  }
+
+  /** Безопасный режим отправки вне прода (#464, Сложное место #4): реальным
+   *  контрагентам письма физически не уходят, если включён stub или окружение
+   *  не prod/test и не задан тестовый перехватчик `MAIL_TEST_REDIRECT`. */
+  get useSafeStub(): boolean {
+    if (this.smtpStub) return true;
+    if (this.isProduction || this.isTest) return false;
+    return !this.testRedirectTo && !this.allowRealInNonProd;
   }
 }

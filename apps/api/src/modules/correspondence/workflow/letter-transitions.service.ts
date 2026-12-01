@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -22,13 +22,12 @@ import {
   type WorkflowStepInputsReader,
 } from '../../workflows/ports/workflow-step-inputs.port.js';
 import { LettersQueryService } from '../letters/letters-query.service.js';
+import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 
 /**
- * Переходы письма (#55, Р1/Р3): кнопки движка и исполнение в транзакции.
- * Повторная регистрация — 409 `LETTER_ALREADY_REGISTERED` с номером: движок
- * видит «уже не из «Нового»» и отвечает «переход не разрешён», сервис
- * перечитывает письмо и объясняет причину человеку. Страховка в адаптере —
- * 409, если номер пришёл зарегистрированному (маршрут с возвратом в «Новое»).
+ * Переходы письма (#55, Р1/Р3; #464 — отправка по почте): кнопки движка и
+ * исполнение в транзакции. После коммита перехода с секцией `deliveryMail`
+ * задание ставится в очередь BullMQ `correspondence-mail-outbox`.
  */
 @Injectable()
 export class LetterTransitionsService {
@@ -38,6 +37,7 @@ export class LetterTransitionsService {
     private readonly eventBus: EventBus,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(WORKFLOW_STEP_INPUTS) private readonly stepInputs: WorkflowStepInputsReader,
+    @Optional() private readonly outgoingMail?: LetterOutgoingMailService,
   ) {}
 
   async available(user: AuthUser, letterId: string): Promise<WorkflowTransition[]> {
@@ -144,6 +144,10 @@ export class LetterTransitionsService {
       });
     } catch (error) {
       throw await this.explain(user, letterId, body, error);
+    }
+    // После коммита перехода «Отправить по почте» ставим задание в BullMQ (#464).
+    if (body.form?.deliveryMail && this.outgoingMail) {
+      await this.outgoingMail.enqueueForLetter(letterId, user.id, body.form.deliveryMail);
     }
     const [letter, transitions] = await Promise.all([
       this.query.detail(user, letterId),

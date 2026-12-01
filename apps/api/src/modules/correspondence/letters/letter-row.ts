@@ -11,6 +11,8 @@ export const letterListSelect = {
   direction: true,
   stageId: true,
   systemState: true,
+  stageOutcome: true,
+  createdBy: true,
   regNumber: true,
   regDate: true,
   registeredAt: true,
@@ -28,6 +30,17 @@ export const letterListSelect = {
   // чата; текст резолюции — реквизит карточки (в детали ниже).
   executorId: true,
   resolverId: true,
+  // Исходящее (#464): подпись, отправка и причина закрытия.
+  signedById: true,
+  signedAt: true,
+  signMethod: true,
+  sentAt: true,
+  sendMethodId: true,
+  closedReason: true,
+  // Проекции поручений и часов для колонок и итогов журналов (#465).
+  assignmentsTotal: true,
+  assignmentsClosed: true,
+  assignmentsSpentMinutes: true,
   // Конверт почты (#56): строка очереди «Новые» — отправитель и бейдж связи.
   mailFromAddress: true,
   mailFromName: true,
@@ -43,11 +56,14 @@ export const letterDetailSelect = {
   workflowId: true,
   signerId: true,
   registrarId: true,
-  createdBy: true,
   // Текст резолюции (#463) — реквизит карточки, а не комментарий перехода;
   // `resolvedAt` — подпись под ним («кто и когда расписал»).
   resolution: true,
   resolvedAt: true,
+  // Исходящее (#464): адресаты, примечание и последняя ошибка отправки.
+  sentToEmails: true,
+  sendNote: true,
+  sendError: true,
   // Полный конверт и флаги приёма (#56) — карточка письма.
   mailMessageId: true,
   mailInReplyTo: true,

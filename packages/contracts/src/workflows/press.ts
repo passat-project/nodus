@@ -93,6 +93,7 @@ export const PRESS_WINDOW_SECTION_KINDS = [
   'result_files',
   'result_messages',
   'comment',
+  'confirm_actor',
 ] as const;
 
 /** Проекция ввода окна кнопки в строку «Статусы участников». */

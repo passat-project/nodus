@@ -19,11 +19,13 @@ const letterSelect = {
   subject: true,
   theirNumber: true,
   direction: true,
+  createdBy: true,
   counterpartyId: true,
   registrarId: true,
   addresseeId: true,
   executorId: true,
   resolverId: true,
+  signedById: true,
   projectId: true,
   confidential: true,
   registeredAt: true,
@@ -105,29 +107,37 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     const body = [row.theirNumber, ...row.attachedRefs.map((ref) => ref.number), ...fileNames]
       .filter((part): part is string => Boolean(part))
       .join(' · ');
+    // Новое входящее до регистрации видит только канцелярия: authorId и
+    // participantIds пусты. Незарегистрированное исходящее видят автор,
+    // участники (согласующие/подписанты/обсуждение), подписавший и канцелярия.
+    const isUnregisteredIncoming = row.direction === 'incoming' && row.registeredAt === null;
+    const isOutgoing = row.direction === 'outgoing';
     return {
       type: 'letter',
       id: row.id,
       title: [row.regNumber, row.subject].filter(Boolean).join(' '),
       body,
-      keywords: row.direction === 'outgoing' ? 'исходящее' : 'входящее',
+      keywords: isOutgoing ? 'исходящее' : 'входящее',
       projectId: row.projectId,
       conversationId: null,
       counterpartyId: row.counterpartyId,
-      authorId: row.registrarId,
-      participantIds: [
-        ...new Set(
-          [
-            row.addresseeId,
-            row.registrarId,
-            // Круг резолюции (#463): исполнитель и расписавший видят письмо
-            // так же, как участники; участники — любых ролей, без дублей.
-            row.executorId,
-            row.resolverId,
-            ...row.participants.map((p) => p.userId),
-          ].filter((id): id is string => Boolean(id)),
-        ),
-      ],
+      authorId: isUnregisteredIncoming ? null : isOutgoing ? row.createdBy : row.registrarId,
+      participantIds: isUnregisteredIncoming
+        ? []
+        : [
+            ...new Set(
+              [
+                ...(isOutgoing ? [row.createdBy, row.signedById] : []),
+                row.addresseeId,
+                row.registrarId,
+                // Круг резолюции (#463): исполнитель и расписавший видят письмо
+                // так же, как участники; участники — любых ролей, без дублей.
+                row.executorId,
+                row.resolverId,
+                ...row.participants.map((p) => p.userId),
+              ].filter((id): id is string => Boolean(id)),
+            ),
+          ],
       confidential: row.confidential,
       registered: row.registeredAt !== null,
       aclKind: 'letter',

@@ -20,8 +20,13 @@ export class LetterVisibilityProvider implements LetterVisibilityReader {
     opts: { includeDeleted?: boolean } = {},
   ): Promise<ReadonlySet<string>> {
     const rows = await this.letters.visibilityRows(letterIds);
-    const confidentialIds = rows.filter((row) => row.confidential).map((row) => row.id);
-    const participants = await this.letters.participantsOf(confidentialIds);
+    // Участники нужны для конфиденциальных писем и незарегистрированных исходящих (#464).
+    const needParticipantsIds = rows
+      .filter(
+        (row) => row.confidential || (row.direction === 'outgoing' && row.registeredAt === null),
+      )
+      .map((row) => row.id);
+    const participants = await this.letters.participantsOf(needParticipantsIds);
     const visible = new Set<string>();
     for (const row of rows) {
       // Надгробия не считаются: число совпадает со списком (Р13, #461).

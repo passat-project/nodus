@@ -89,7 +89,10 @@ export type AsyncValidatorReason = (
  * движок прав и ролей категории не знает (ADR-0024). */
 export function passesConditions(
   rules: WorkflowTransitionRules,
-  subject: Pick<WorkflowActorSubject, 'roles' | 'bypassConditions' | 'actsWithoutConditions'> & {
+  subject: Pick<
+    WorkflowActorSubject,
+    'roles' | 'bypassConditions' | 'actsWithoutConditions' | 'inOpenPress'
+  > & {
     permissions: readonly string[];
     deciderFacts?: WorkflowDeciderFacts;
   },
@@ -111,6 +114,9 @@ export function passesConditions(
       case 'records':
       case 'formula':
         return asyncPass?.(c) ?? false;
+      // Участник открытого сбора отметок текущей стадии (#464).
+      case 'press_participant':
+        return Boolean(subject.inOpenPress);
     }
   });
 }

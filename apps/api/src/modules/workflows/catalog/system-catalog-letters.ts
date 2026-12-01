@@ -5,11 +5,9 @@ import {
   ACQUAINTED,
   ACQUAINTING,
   AWAITING_CLOSE,
-  CANCELLED,
   CLOSED_ANSWERED,
   CLOSED_NO_ANSWER,
   DISTRIBUTING,
-  DRAFT,
   INCOMING_TYPE_REF,
   IN_WORK,
   NEW,
@@ -28,6 +26,7 @@ import {
   requireRecords,
   role,
 } from './system-catalog-letters-shared.js';
+import { OUTGOING_WORKFLOW } from './system-catalog-letters-outgoing.js';
 import type {
   CatalogAction,
   CatalogProcessType,
@@ -485,26 +484,6 @@ const INCOMING_INFO_WORKFLOW: CatalogWorkflow = {
         order: 'parallel',
         excludeAuthor: false,
       },
-    },
-  ],
-};
-
-const OUTGOING_WORKFLOW: CatalogWorkflow = {
-  code: 'letter.outgoing',
-  name: 'Исходящее письмо',
-  kind: 'letter',
-  revision: LETTER_CATALOG_REVISION,
-  stages: [DRAFT, CANCELLED],
-  transitions: [
-    {
-      code: 'cancel',
-      name: 'Отменить',
-      from: null,
-      to: 'cancelled',
-      display: 'menu',
-      intent: 'service',
-      rules: { conditions: [{ kind: 'role_in', roles: ['author'] }] },
-      form: commentWindow('Причина отмены', true),
     },
   ],
 };

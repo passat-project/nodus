@@ -1,6 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   LETTER_LIMITS,
+  OUTGOING_FIELD_IDS,
   Permission,
   type AuthUser,
   type CustomFieldValues,
@@ -29,6 +30,10 @@ import {
   COUNTERPARTY_READER,
   type CounterpartyReader,
 } from '../../crm/ports/counterparty-reader.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
   TASK_ORIGIN_READER,
@@ -41,9 +46,11 @@ import {
   canViewLetter,
   letterAccessOf,
 } from '../access/letter-access.js';
+import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 import { LetterAttachedRefsRepository } from './letter-attached-refs.repository.js';
 import { LetterDtoMapper } from './letter-dto.mapper.js';
 import { LetterHoldersRepository } from './letter-holders.repository.js';
+import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LetterThreadingService } from './letter-threading.service.js';
 import type { LetterCursor, LetterDetailRow, LetterListRow } from './letter-row.js';
 import { LettersRepository, listOrderOf } from './letters.repository.js';
@@ -79,6 +86,12 @@ export class LettersQueryService {
     private readonly holders: LetterHoldersRepository,
     // Сбор отметок письма (#463): раунд карточки — порт цикла движка.
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    // Ответы «Ответ: Исх-…» (#464) — батчевое чтение связей reply_to.
+    @Optional() private readonly relations?: LetterRelationsRepository,
+    // Значение компании «Подписанты исходящих» (#464).
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
+    // Готовность почтовой отправки для карточки исходящего (#464).
+    @Optional() private readonly outgoingMail?: LetterOutgoingMailService,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
@@ -89,6 +102,8 @@ export class LettersQueryService {
       AND: [
         this.boxWhere(q),
         ...(q.counterpartyId ? [{ counterpartyId: q.counterpartyId }] : []),
+        // Незарегистрированные исходящие видят только их участники (#464).
+        ...(q.box === 'outgoing' ? [this.outgoingVisibilityWhere(user)] : []),
         // Конфиденциальные вне круга зрителя строки не дают (#461, Р4):
         // фильтр тот же, что у карточки, — по индексам адресата и участников.
         ...(q.box === 'new' ? [] : [this.confidentialityWhere(user)]),
@@ -110,17 +125,17 @@ export class LettersQueryService {
   }
 
   /** DTO страницы писем (#435: общий конвейер гидратации списка и ext-пути):
-   * счётчики файлов, личный «я открывал», бейджи «Ответ на …» (цель-конфиденциальное
-   * вне участия не показывается, #461 Р4 — плоская ссылка, тот же сток, что дерево). */
+   * счётчики файлов, личный «я открывал», бейджи «Ответ на …» и «Ответ: Исх-…». */
   async pageItems(user: AuthUser, rows: readonly LetterListRow[]): Promise<LetterListItem[]> {
     const ids = rows.map((row) => row.id);
-    const [counts, viewed, replyTos] = await Promise.all([
+    const [counts, viewed, replyTos, repliesByLetter] = await Promise.all([
       this.repo.attachmentCounts(ids),
       // Личный индикатор «я ещё не открывал» (редизайн #56).
       this.repo.viewedLetterIds(user.id, ids),
       this.visibleReplyTos(user, ids),
+      this.visibleReplies(user, ids),
     ]);
-    return this.mapper.toListItems(rows, counts, user, replyTos, viewed);
+    return this.mapper.toListItems(rows, counts, user, replyTos, viewed, { repliesByLetter });
   }
 
   /** Карточка: видимость → права → DTO (ссылки и файлы только видимому).
@@ -135,6 +150,9 @@ export class LettersQueryService {
     const participants = await this.repo.participants(id);
     const isParticipant =
       participants.some((p) => p.userId === user.id) || row.addresseeId === user.id;
+    const isDiscussionMember = participants.some(
+      (p) => p.userId === user.id && p.role === 'participant',
+    );
     const attachments = await this.repo.attachments(id);
     const attachedRefs = await this.attached.attachedRefs(id);
     const linked = await this.repo.replyTo(id);
@@ -142,8 +160,9 @@ export class LettersQueryService {
     // номер и тема цели — тот же секрет, что карточка (#461, Р4).
     const replyTo =
       linked && (await this.visibleIds(user, [linked.id])).has(linked.id) ? linked : null;
+    const replies = (await this.visibleReplies(user, [id])).get(id) ?? [];
     const suggestion =
-      linked || row.registeredAt
+      linked || row.registeredAt || row.direction === 'outgoing'
         ? null
         : await this.threading.suggestionBySubject(row.subject, today);
     const [replySuggestion, counterpartySuggestion] = await Promise.all([
@@ -172,29 +191,40 @@ export class LettersQueryService {
     // Держатели «требует моего действия» (#463, ADR-0026 п.2): проекция движка,
     // пересчитывается обработчиками событий; карточка только читает.
     const awaiting = (await this.holders.holdersOf([id])).get(id) ?? [];
-    // Раунд сбора «Кнопку жмут несколько» (#463, «Ознакомлен»): прогресс и
-    // права смотрящего считает движок; управляет сбором расписавший или
-    // канцелярия — та же пара, что у кнопок-«действий» письма.
+    // Раунд сбора «Кнопку жмут несколько» (#463, «Ознакомлен»; #464, «Согласовать»/«Подписать»):
+    // управляет расписавший, канцелярия или автор исходящего.
     const press = await this.press.viewForRecord(
       'letter',
       id,
       row.stageId,
       user.id,
-      canRegisterLetters(user) || row.resolverId === user.id,
+      canRegisterLetters(user) ||
+        row.resolverId === user.id ||
+        (row.direction === 'outgoing' && row.createdBy === user.id),
     );
+    const [mailSendConfigured, defaultSigners] =
+      row.direction === 'outgoing'
+        ? await Promise.all([
+            this.outgoingMail ? this.outgoingMail.canSend() : Promise.resolve(false),
+            this.companyDefaultSigners(),
+          ])
+        : [false, []];
     const detail = await this.mapper.toDetail(
       effectiveRow,
       attachments,
-      letterAccessOf(user, row, isParticipant),
+      letterAccessOf(user, row, isParticipant, isDiscussionMember),
       user,
       {
         replyTo,
+        replies,
         replySuggestion,
         counterpartySuggestion,
         attachedRefs,
         participants,
         awaiting,
         projectLocked,
+        mailSendConfigured,
+        defaultSigners,
       },
     );
     // Раунд сбора подмешивает сервис: маппер не ходит в порты движка.
@@ -206,12 +236,12 @@ export class LettersQueryService {
   }
 
   /** Письмо, видимое сотруднику, или 404 (невидимое = «не найдено», Р7).
-   *  У конфиденциального состав обсуждения читается ДО проверки (#461, Р4):
-   *  участник видит письмо, прочий сотрудник — 404 без оракула. */
+   *  У конфиденциального и исходящего состав участников читается ДО проверки. */
   async visibleRow(user: AuthUser, id: string): Promise<LetterDetailRow> {
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) throw DomainException.notFound('Letter not found');
-    const participants = row.confidential
+    const needMembers = row.confidential || row.direction === 'outgoing';
+    const participants = needMembers
       ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
       : undefined;
     if (!canViewLetter(user, row, participants)) {
@@ -220,8 +250,24 @@ export class LettersQueryService {
     return row;
   }
 
+  /** Видимость незарегистрированных исходящих в реестре `box=outgoing` (#464):
+   *  зарегистрированные видны всем (с учётом конфиденциальности), черновик —
+   *  только автору и участникам, активное незарегистрированное — ещё и канцелярии. */
+  private outgoingVisibilityWhere(user: AuthUser) {
+    const registrar = canRegisterLetters(user);
+    return {
+      OR: [
+        { registeredAt: { not: null } },
+        { createdBy: user.id },
+        { signedById: user.id },
+        { participants: { some: { userId: user.id } } },
+        ...(registrar ? [{ systemState: { not: 'backlog' } }] : []),
+      ],
+    };
+  }
+
   /** Фильтр реестров: конфиденциальные — только участникам и держателям
-   *  права (#461, Р4; круг резолюции #463 — исполнитель и расписавший).
+   *  права (#461, Р4; круг резолюции #463; автор/подписавший исходящего #464).
    *  У держателя фильтра нет — видит всё. */
   private confidentialityWhere(user: AuthUser) {
     if (canViewConfidential(user)) return {};
@@ -232,9 +278,46 @@ export class LettersQueryService {
         { addresseeId: user.id },
         { executorId: user.id },
         { resolverId: user.id },
+        { createdBy: user.id, direction: 'outgoing' },
+        { signedById: user.id },
         { participants: { some: { userId: user.id } } },
       ],
     };
+  }
+
+  /** Зарегистрированные не-аннулированные ответы на письма страницы (#464). */
+  private async visibleReplies(
+    user: AuthUser,
+    letterIds: readonly string[],
+  ): Promise<Map<string, LetterRef[]>> {
+    if (!this.relations || letterIds.length === 0) return new Map();
+    const raw = await this.relations.registeredRepliesOf(letterIds);
+    const allReplyIds = [...raw.values()].flat().map((ref) => ref.id);
+    if (allReplyIds.length === 0) return new Map();
+    const visible = await this.visibleIds(user, allReplyIds);
+    const result = new Map<string, LetterRef[]>();
+    for (const [parentId, list] of raw) {
+      const kept = list.filter((ref) => visible.has(ref.id));
+      if (kept.length > 0) result.set(parentId, kept);
+    }
+    return result;
+  }
+
+  /** Подписанты по умолчанию из глобального атрибута компании `Подписанты исходящих` (#464). */
+  private async companyDefaultSigners(): Promise<UserRef[]> {
+    if (!this.customFields) return [];
+    const defs = await this.customFields.definitions();
+    const raw = defs.find((d) => d.id === OUTGOING_FIELD_IDS.companySigners)?.companyValue;
+    const ids = Array.isArray(raw)
+      ? raw.filter((item): item is string => typeof item === 'string')
+      : [];
+    if (ids.length === 0) return [];
+    const active = new Set(await this.profiles.filterActiveUserIds(ids));
+    const activeIds = ids.filter((id) => active.has(id));
+    if (activeIds.length === 0) return [];
+    const refs = await this.profiles.findRefs(activeIds);
+    const byId = new Map(refs.map((ref) => [ref.id, ref]));
+    return activeIds.map((id) => byId.get(id)).filter((ref): ref is UserRef => ref !== undefined);
   }
 
   /** Бейджи «Ответ на» страницы, отфильтрованные видимостью зрителя (#461). */
@@ -250,12 +333,14 @@ export class LettersQueryService {
     return new Map([...refs].filter(([, ref]) => visible.has(ref.id)));
   }
 
-  /** Из переданных писем — видимые сотруднику (конфиденциальные — участникам
-   *  и держателям права; надгробия не видны). Один батч на ссылки. */
+  /** Из переданных писем — видимые сотруднику (конфиденциальные и исходящие —
+   *  по участникам; надгробия не видны). Один батч на ссылки. */
   async visibleIds(user: AuthUser, letterIds: readonly string[]): Promise<ReadonlySet<string>> {
     const rows = await this.repo.visibilityRows([...new Set(letterIds)]);
-    const confidentialIds = rows.filter((row) => row.confidential).map((row) => row.id);
-    const participants = await this.repo.participantsOf(confidentialIds);
+    const needMembersIds = rows
+      .filter((row) => row.confidential || row.direction === 'outgoing')
+      .map((row) => row.id);
+    const participants = await this.repo.participantsOf(needMembersIds);
     const visible = new Set<string>();
     for (const row of rows) {
       if (row.deletedAt !== null) continue;
@@ -296,15 +381,18 @@ export class LettersQueryService {
     const registered = { registeredAt: { not: null } };
     switch (q.box) {
       case 'new':
-        return { ...alive, registeredAt: null };
+        // «Новые» — только незарегистрированные ВХОДЯЩИЕ (#464: черновики
+        // исходящих живут во вкладке «Исходящие»).
+        return { ...alive, registeredAt: null, direction: 'incoming' };
       case 'incoming':
         return { ...alive, ...registered, direction: 'incoming' };
       case 'outgoing':
-        return { ...alive, ...registered, direction: 'outgoing' };
+        // «Исходящие» включают и черновики/маршрутные до регистрации (фильтр
+        // видимости `outgoingVisibilityWhere` сужает их до круга участников).
+        return { ...alive, direction: 'outgoing' };
       default:
         // Без box — только зарегистрированные обоих направлений (палитра,
-        // CRM, вкладка «Письма» контрагента): «Новые» — отдельный box и
-        // отдельное право, подмешивать их в общий поиск нельзя.
+        // CRM, вкладка «Письма» контрагента): «Новые» и черновики — отдельно.
         return { ...alive, ...registered };
     }
   }

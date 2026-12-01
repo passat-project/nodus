@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -39,6 +39,7 @@ import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LetterResolutionWriter } from '../letters/letter-resolution.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterFormApplier } from './letter-form.applier.js';
+import { LetterOutgoingFormApplier } from './letter-outgoing-form.applier.js';
 import {
   TASK_FIELDS,
   deadlineDiff,
@@ -78,6 +79,8 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     // Сбор отметок «Кнопку жмут несколько» (#463) — цикл раунда в движке
     // «Процессы», письмо даёт категорию и хост `LetterPressHost`.
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    // Исходящие секции окон переходов (#464: подпись, отправка, зеркало round).
+    @Optional() private readonly outgoingApplier?: LetterOutgoingFormApplier,
   ) {}
 
   async lock(tx: TransactionClient, letterId: string): Promise<void> {
@@ -105,8 +108,8 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
           (await this.projects.rolesIn(actor.id, [letter.projectId], tx))[letter.projectId] ?? [],
         )
       : new Set<ProjectRole>();
-    // Коллективная кнопка письма (#463, «Ознакомлен»): та, которую актор
-    // вправе нажать сейчас, и наличие открытого раунда (fallback кнопки).
+    // Коллективная кнопка письма (#463, «Ознакомлен»; #464, «Согласовать»/«Подписать»):
+    // та, которую актор вправе нажать сейчас, наличие открытого раунда и участие в нём.
     const pressTransitionIds = await this.press.submittableTransitionIds(
       tx,
       'letter',
@@ -114,6 +117,10 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       actor.id,
     );
     const pressRoundExists = await this.press.hasOpenRound(tx, 'letter', letterId);
+    const inOpenPress =
+      pressRoundExists && this.press.isParticipantInOpenRound
+        ? await this.press.isParticipantInOpenRound(tx, 'letter', letterId, actor.id)
+        : false;
     return {
       workflowId: letter.workflowId,
       typeId: letter.typeId,
@@ -127,6 +134,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       projectRoles,
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
       pressRoundExists,
+      inOpenPress,
       facts: this.factsOf(
         letter,
         participants,
@@ -252,6 +260,19 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       for (const item of written) {
         formFields[`cf.${item.fieldId}`] = { from: item.from, to: item.to };
       }
+    }
+    // Исходящие секции окна перехода (#464): подтверждение подписи,
+    // отправка по почте / иным способом и зеркалирование `approvers`/`signers`.
+    if (this.outgoingApplier) {
+      const latest = (await this.letters.findDetailById(letterId, tx)) ?? fresh;
+      await this.outgoingApplier.apply(
+        tx,
+        latest,
+        actor,
+        input,
+        formFields,
+        Object.keys(windowFields),
+      );
     }
     return { ...applied, fields: formFields };
   }

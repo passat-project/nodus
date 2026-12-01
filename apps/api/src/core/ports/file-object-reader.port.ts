@@ -19,8 +19,18 @@ export interface FileObjectRef {
   size: number;
 }
 
+/** Статус PDF-копии файла для проверки готовности перед выходом из черновика (#464). */
+export type FilePdfDerivativeStatus = 'ready' | 'pending' | 'failed' | 'none';
+
 export interface FileObjectReader {
   /** Файлы по id пачкой; отсутствующие и удалённые — пропущены.
    *  Пустой вход — без запроса к БД. */
   refs(ids: readonly string[]): Promise<FileObjectRef[]>;
+
+  /** Статус PDF-производной текущей версии файла (#464): 'none' — конвертация
+   *  не требуется (не офисный файл или конвертер выключен в окружении без записи). */
+  pdfStatus?(fileId: string): Promise<FilePdfDerivativeStatus>;
+
+  /** Повторно поставить генерацию PDF в очередь (если копия ещё не готова). */
+  ensurePdfQueued?(fileId: string): Promise<void>;
 }

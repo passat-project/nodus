@@ -2,6 +2,11 @@
 import { z } from 'zod';
 
 import { letterRegistrationInputSchema } from '../correspondence/letter-registration.schemas.js';
+import {
+  letterConfirmActorInputSchema,
+  letterDeliveryMailInputSchema,
+  letterDeliveryOtherInputSchema,
+} from '../correspondence/outgoing-constants.js';
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { formulaNodeSchema } from '../custom-fields/formula.js';
 import {
@@ -67,6 +72,9 @@ export type TransitionWindowFieldKey = z.infer<typeof transitionWindowFieldKeySc
  *  `registration` — раздел только писем (#55, O8): ввод регистрации. */
 export const TRANSITION_FORM_SECTION_ORDER = [
   'registration',
+  'delivery_mail',
+  'delivery_other',
+  'confirm_actor',
   'fields',
   'time',
   'result',
@@ -166,6 +174,27 @@ export const transitionFormSectionSchema = z.discriminatedUnion('kind', [
     .strict(),
   z
     .object({
+      kind: z.literal('delivery_mail'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('delivery_other'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('confirm_actor'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
       kind: z.literal('fields'),
       /** Поля и оформление одним списком в порядке окна (#496, Р3). */
       fields: z.array(transitionWindowElementSchema).min(1).max(FIELD_ELEMENTS_MAX),
@@ -223,6 +252,27 @@ export const transitionFormSectionDraftSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('registration'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('delivery_mail'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('delivery_other'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('confirm_actor'),
       label: sectionLabelDraft.optional(),
       hint: formHintSchema.optional(),
     })
@@ -329,6 +379,9 @@ export type StepTaskInput = z.infer<typeof stepTaskInputSchema>;
 export const transitionFormInputSchema = z
   .object({
     registration: letterRegistrationInputSchema.optional(),
+    deliveryMail: letterDeliveryMailInputSchema.optional(),
+    deliveryOther: letterDeliveryOtherInputSchema.optional(),
+    confirmActor: letterConfirmActorInputSchema.optional(),
     fields: z
       .object({
         description: z.string().trim().min(1).max(5000).optional(),

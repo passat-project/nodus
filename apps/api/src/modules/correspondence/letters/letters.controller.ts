@@ -23,6 +23,7 @@ import { z } from 'zod';
 import {
   addLetterParticipantBodySchema,
   createLetterFieldsSchema,
+  createOutgoingLetterBodySchema,
   executeActionBodySchema,
   executeLetterTransitionResultSchema,
   executeTransitionBodySchema,
@@ -43,6 +44,7 @@ import {
   type AddLetterParticipantBody,
   type AuthUser,
   type CreateLetterFields,
+  type CreateOutgoingLetterBody,
   type ExecuteActionBody,
   type ExecuteLetterTransitionResult,
   type ExecuteTransitionBody,
@@ -75,24 +77,30 @@ import { LetterAssignmentsService } from './letter-assignments.service.js';
 import { LettersMainDocumentService } from './letters-main-document.service.js';
 import { LettersManualCreateService } from './letters-manual-create.service.js';
 import { LettersMutationService } from './letters-mutation.service.js';
+import {
+  LettersAttachmentsService,
+  type OutgoingAttachmentUploadRole,
+} from './letters-attachments.service.js';
+import { LettersOutgoingService } from './letters-outgoing.service.js';
 import { LettersExtService } from './letters-ext.service.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { readLetterMultipart } from './letter-upload.js';
 import { LetterTransitionsService } from '../workflow/letter-transitions.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
+const uploadAttachmentRoleSchema = z.enum(['main', 'attachment', 'signed_scan']);
 const historyQuery = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
 /**
- * Письма (`/api/v1/letters`, #55): «Новые», «Входящие», «Исходящие»,
- * карточка, ручное создание (multipart), правка реквизитов (редизайн #56 —
- * и незарегистрированного по месту в карточке), спам, присоединение к
- * обсуждению и приглашение коллег, личный признак «просмотрено», кнопки
- * маршрута и история. Связи «ответ на»/«вложено в» и дерево «ёлочки» (#461) —
- * отдельный `LetterRelationsController` того же префикса. Модуль за флагом
+ * Письма (`/api/v1/letters`, #55; #464 — исходящие): «Новые», «Входящие»,
+ * «Исходящие», карточка, ручное создание входящего (multipart), создание
+ * исходящего и загрузка/удаление его файлов, правка реквизитов, спам,
+ * присоединение к обсуждению и приглашение коллег, личный признак «просмотрено»,
+ * кнопки маршрута и история. Связи «ответ на»/«вложено в» и дерево «ёлочки»
+ * (#461) — отдельный `LetterRelationsController`. Модуль за флагом
  * `correspondence` (I10).
  */
 @ApiTags('correspondence')
@@ -105,6 +113,8 @@ export class LettersController {
     private readonly ext: LettersExtService,
     private readonly mutations: LettersMutationService,
     private readonly manualCreate: LettersManualCreateService,
+    private readonly outgoing: LettersOutgoingService,
+    private readonly attachments: LettersAttachmentsService,
     private readonly mainDocument: LettersMainDocumentService,
     private readonly transitions: LetterTransitionsService,
     private readonly history: LetterHistoryService,
@@ -165,6 +175,23 @@ export class LettersController {
     }
   }
 
+  @Post('outgoing')
+  @Audit({ action: 'correspondence.letter_outgoing_create', entity: 'letter' })
+  @ApiOperation({ summary: 'Создать исходящее письмо (черновик или ответ на входящее, #464)' })
+  @ApiCreatedResponse({ standardSchema: letterDetailSchema })
+  @ApiErrors(400, 401, 403, 404, 422)
+  @ApiIdempotencyKey()
+  createOutgoing(
+    @GetUser() user: AuthUser,
+    @Body({
+      schema: createOutgoingLetterBodySchema,
+      pipes: [new ZodValidationPipe(createOutgoingLetterBodySchema)],
+    })
+    body: CreateOutgoingLetterBody,
+  ): Promise<LetterDetail> {
+    return this.outgoing.create(user, body);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Карточка письма' })
   @ApiOkResponse({ standardSchema: letterDetailSchema })
@@ -185,9 +212,11 @@ export class LettersController {
   }
 
   @Patch(':id')
-  @RequirePermissions(Permission.CORRESPONDENCE_REGISTER)
   @Audit({ action: 'correspondence.letter_update', entity: 'letter' })
-  @ApiOperation({ summary: 'Правка реквизитов письма (адресат — только до регистрации)' })
+  @ApiOperation({
+    summary:
+      'Правка реквизитов письма (канцелярия всегда; автор/участники — в черновике исходящего)',
+  })
   @ApiOkResponse({ standardSchema: letterDetailSchema })
   @ApiErrors(400, 401, 403, 404, 409, 422)
   @ApiIdempotencyKey()
@@ -201,6 +230,50 @@ export class LettersController {
     body: UpdateLetterBody,
   ): Promise<LetterDetail> {
     return this.mutations.update(user, id, body);
+  }
+
+  @Post(':id/attachments')
+  @HttpCode(200)
+  @Audit({ action: 'correspondence.letter_attachments_upload', entity: 'letter' })
+  @ApiOperation({
+    summary: 'Загрузить файлы письма (multipart: role=main|attachment|signed_scan и файлы, #464)',
+  })
+  @ApiOkResponse({ standardSchema: letterDetailSchema })
+  @ApiErrors(400, 401, 403, 404, 409, 413, 422)
+  @ApiIdempotencyKey()
+  async uploadAttachments(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Req() request: FastifyRequest,
+  ): Promise<LetterDetail> {
+    const body = await readLetterMultipart(request);
+    try {
+      const parsedRole = uploadAttachmentRoleSchema.safeParse(body.fields.role ?? 'attachment');
+      if (!parsedRole.success) {
+        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid attachment role', {
+          field: 'role',
+        });
+      }
+      const role: OutgoingAttachmentUploadRole = parsedRole.data;
+      return await this.attachments.upload(user, id, role, body.files);
+    } finally {
+      await body.cleanup();
+    }
+  }
+
+  @Delete(':id/attachments/:attachmentId')
+  @HttpCode(200)
+  @Audit({ action: 'correspondence.letter_attachment_delete', entity: 'letter' })
+  @ApiOperation({ summary: 'Удалить вложение черновика исходящего или скан подписи (#464)' })
+  @ApiOkResponse({ standardSchema: letterDetailSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  deleteAttachment(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Param('attachmentId', uuid) attachmentId: string,
+  ): Promise<LetterDetail> {
+    return this.attachments.remove(user, id, attachmentId);
   }
 
   @Post(':id/main-document')
@@ -258,9 +331,10 @@ export class LettersController {
 
   @Post(':id/participants')
   @HttpCode(200)
-  @RequirePermissions(Permission.CORRESPONDENCE_REGISTER)
   @Audit({ action: 'correspondence.letter_participants_add', entity: 'letter' })
-  @ApiOperation({ summary: 'Пригласить коллегу в обсуждение (идемпотентно)' })
+  @ApiOperation({
+    summary: 'Пригласить коллегу в обсуждение (канцелярия всегда; автор — в черновике исходящего)',
+  })
   @ApiOkResponse({ standardSchema: letterDetailSchema })
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()

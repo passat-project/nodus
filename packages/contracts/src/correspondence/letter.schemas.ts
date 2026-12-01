@@ -22,6 +22,11 @@ import { taskStageSchema } from '../tasks/task.schemas.js';
 import { pressRoundViewSchema } from '../workflows/press.js';
 import { letterDirectionSchema, processTypeRefSchema } from '../workflows/process-type.schemas.js';
 import { LETTER_LIMITS, letterAttachedRefInputSchema } from './letter-registration.schemas.js';
+import {
+  letterListPresetSchema,
+  letterSentEmailsSchema,
+  letterSignMethodSchema,
+} from './outgoing-constants.js';
 
 /**
  * Контракты модуля корреспонденции (#55, ADR-0027): письмо — сущность
@@ -53,6 +58,7 @@ export const letterAttachmentRoleSchema = z.enum([
   'body_pdf',
   'attachment',
   'source',
+  'signed_scan',
 ]);
 export type LetterAttachmentRole = z.infer<typeof letterAttachmentRoleSchema>;
 
@@ -226,6 +232,27 @@ export const letterListItemSchema = z.object({
   customFields: customFieldValuesSchema.optional(),
   customFieldRefs: z.array(customFieldRefSchema).optional(),
   customFieldFormulas: customFieldFormulasSchema.optional(),
+  /** Автор письма (для исходящих — кто создал черновик, #464). */
+  author: userRefSchema.nullable().optional(),
+  /** Кто и как подписал исходящее (#464). */
+  signedBy: userRefSchema.nullable().optional(),
+  signedAt: z.iso.datetime().nullable().optional(),
+  signMethod: letterSignMethodSchema.nullable().optional(),
+  /** Дата и способ отправки исходящего (#464). */
+  sentAt: z.iso.datetime().nullable().optional(),
+  sendMethod: receiptMethodRefSchema.nullable().optional(),
+  /** Зарегистрированные не-аннулированные ответы на входящее (#464, #465). */
+  replies: z.array(letterRefSchema).optional(),
+  /** «Требует моего действия» (#465): метка строки и сортировка сверху. */
+  requiresMyAction: z.boolean().optional(),
+  /** «Новое в чате» (#465): есть непрочитанные сообщения в беседе письма. */
+  hasUnreadChat: z.boolean().optional(),
+  /** Поручения письма: всего, завершено и сумма часов в минутах (#465). */
+  assignmentsTotal: z.number().int().min(0).optional(),
+  assignmentsClosed: z.number().int().min(0).optional(),
+  spentMinutes: z.number().int().min(0).optional(),
+  /** Причина закрытия без регистрации / отмены / аннулирования (#464, #465). */
+  closedReason: z.string().nullable().optional(),
 });
 export type LetterListItem = z.infer<typeof letterListItemSchema>;
 
@@ -238,6 +265,12 @@ export const letterAccessSchema = z.object({
   canJoin: z.boolean(),
   /** Участник чата письма (адресат или присоединившийся). */
   isParticipant: z.boolean(),
+  /** Можно загружать, удалять и править файлы письма (черновик исходящего, #464). */
+  canEditFiles: z.boolean().optional(),
+  /** Канцелярия может приложить скан бумажной подписи после регистрации (#464). */
+  canUploadSignedScan: z.boolean().optional(),
+  /** Можно создать ответное исходящее на это входящее (#464). */
+  canReply: z.boolean().optional(),
 });
 export type LetterAccess = z.infer<typeof letterAccessSchema>;
 
@@ -309,6 +342,16 @@ export const letterDetailSchema = letterListItemSchema.extend({
   press: pressRoundViewSchema.nullable(),
   /** Проект письма только для чтения: из письма уже созданы поручения (#463). */
   projectLocked: z.boolean(),
+  /** Кому отправлено исходящее по почте (#464). */
+  sentToEmails: letterSentEmailsSchema.nullable().optional(),
+  /** Примечание к отправке «Отправлено иначе» (#464). */
+  sendNote: z.string().nullable().optional(),
+  /** Последняя ошибка отправки по почте (показывается после отката, #464). */
+  sendError: z.string().nullable().optional(),
+  /** Готова ли отправка по почте на сервере (флаг + SMTP, #464). */
+  mailSendConfigured: z.boolean().optional(),
+  /** Значение компании «Подписанты исходящих» для предзаполнения окон (#464). */
+  defaultSigners: z.array(userRefSchema).optional(),
 });
 export type LetterDetail = z.infer<typeof letterDetailSchema>;
 
@@ -351,7 +394,24 @@ export const listLettersQuerySchema = cursorQuerySchema.extend({
   /** Рамка проекта вкладки-списка (#435): только письма этого проекта —
    *  фильтр на сервере, поверх видимости ящика. */
   projectId: z.uuid().optional(),
+  /** Фильтр по портфелю проектов (#465). */
+  portfolioId: z.uuid().optional(),
   search: z.string().trim().min(1).max(LETTER_LIMITS.search).optional(),
+  /** Встроенный серверный пресет журнала (#465). */
+  preset: letterListPresetSchema.optional(),
+  /** Серверные фильтры журнала (#465): применяются ко всей выборке до курсора. */
+  stageId: z.uuid().optional(),
+  addresseeId: z.uuid().optional(),
+  executorId: z.uuid().optional(),
+  resolverId: z.uuid().optional(),
+  authorId: z.uuid().optional(),
+  receiptMethodId: z.uuid().optional(),
+  sendMethodId: z.uuid().optional(),
+  regDateFrom: z.iso.date().optional(),
+  regDateTo: z.iso.date().optional(),
+  deadlineFrom: z.iso.date().optional(),
+  deadlineTo: z.iso.date().optional(),
+  confidential: z.coerce.boolean().optional(),
   /** Расширение списка #435 (как у задач): JSON в query-параметрах. */
   filter: jsonQueryParam(listFilterSchema).optional(),
   sort: jsonQueryParam(z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort)).optional(),

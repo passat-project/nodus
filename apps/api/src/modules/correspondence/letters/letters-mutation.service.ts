@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
+  OUTGOING_FIELD_IDS,
   sameCustomFieldValue,
   type AuthUser,
   type LetterDetail,
@@ -26,6 +27,7 @@ import { LetterAttachedRefsValidator, sameAttachedRefs } from './letter-attached
 import { LetterFieldsValidator, type RegistrationValues } from './letter-fields.validator.js';
 import { LetterFieldsWriter } from './letter-fields.writer.js';
 import { LetterFormulaService } from './letter-formula.service.js';
+import { roundParticipantIdsFromCustomFields } from './letters-outgoing.service.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 import type { LetterDetailRow } from './letter-row.js';
@@ -73,17 +75,42 @@ export class LettersMutationService {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
 
-  /** `PATCH /letters/:id` — правка реквизитов письма канцелярией по месту в
-   *  карточке (редизайн #56): незарегистрированное заполняется до регистрации,
-   *  зарегистрированное — как раньше (В3). */
+  /** `PATCH /letters/:id` — правка реквизитов письма:
+   *  - входящее: канцелярия по месту в карточке (редизайн #56);
+   *  - исходящее в черновике (#464): автор, участники обсуждения и канцелярия;
+   *  - исходящее после выхода из черновика: только канцелярия. */
   async update(user: AuthUser, id: string, body: UpdateLetterBody): Promise<LetterDetail> {
     const row = await this.query.visibleRow(user, id);
-    if (!canRegisterLetters(user)) {
+    const initialParticipants = await this.repo.participants(id);
+    const canEdit = (
+      target: LetterDetailRow,
+      members: readonly { userId: string; role: string }[],
+    ) => {
+      const isParticipant =
+        members.some((p) => p.userId === user.id) || target.addresseeId === user.id;
+      const isDiscussionMember = members.some(
+        (p) => p.userId === user.id && p.role === 'participant',
+      );
+      return letterAccessOf(user, target, isParticipant, isDiscussionMember).canEdit;
+    };
+    if (!canEdit(row, initialParticipants)) {
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
     }
     if (body.addresseeId !== undefined && row.registeredAt !== null) {
       // Адресат и номер не меняются после регистрации.
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
+    }
+    // Автору/участнику черновика без права регистрации недоступны входящие реквизиты.
+    if (
+      !canRegisterLetters(user) &&
+      (body.theirNumber !== undefined ||
+        body.theirDate !== undefined ||
+        body.receiptMethodId !== undefined ||
+        body.addresseeId !== undefined ||
+        body.responseDeadline !== undefined ||
+        body.attachedRefs !== undefined)
+    ) {
+      throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter fields are not editable');
     }
     const today = companyDate(new Date());
     await this.txRunner.run(async (tx) => {
@@ -93,6 +120,10 @@ export class LettersMutationService {
       await this.repo.lock(tx, id);
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
+      const freshParticipants = await this.repo.participants(id, tx);
+      if (!canEdit(fresh, freshParticipants)) {
+        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
+      }
       if (body.addresseeId !== undefined && fresh.registeredAt !== null) {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
       }
@@ -171,6 +202,30 @@ export class LettersMutationService {
         .map((change) => change.field.slice(3));
       if (changedFieldIds.length > 0) {
         await this.letterFormulas.recalcAfterValuesChange(tx, user.id, id, changedFieldIds);
+      }
+      // Если изменились согласующие или подписанты исходящего (#464) —
+      // зеркалим их в `letter_participants` (роль `'round'`), чтобы дать им
+      // видимость черновика и доступ в чат письма без чтения JSONB в SQL.
+      if (
+        fresh.direction === 'outgoing' &&
+        (changedFieldIds.includes(OUTGOING_FIELD_IDS.approvers) ||
+          changedFieldIds.includes(OUTGOING_FIELD_IDS.signers))
+      ) {
+        const nextCf = (data.customFields ?? fresh.customFields ?? {}) as Record<string, unknown>;
+        const diff = await this.repo.replaceParticipants(
+          tx,
+          id,
+          'round',
+          roundParticipantIdsFromCustomFields(nextCf),
+        );
+        if (diff.added.length > 0 || diff.removed.length > 0) {
+          await this.eventBus.emit(
+            tx,
+            CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
+            { letterId: id, added: diff.added, removed: diff.removed },
+            { actorId: user.id, aggregateType: 'letter', aggregateId: id },
+          );
+        }
       }
       if (attachedRows !== null) await this.attached.replace(tx, id, attachedRows);
       await this.eventBus.emit(
@@ -255,11 +310,16 @@ export class LettersMutationService {
   }
 
   /** `POST /letters/:id/participants` — пригласить коллег в обсуждение
-   *  (редизайн #56; пачка — приёмка 28.10): только канцелярия (гуард
-   *  контроллера), письмо в любом состоянии; повторные приглашения — не
-   *  ошибка, просто текущий состав. Событие состава — одно на пачку. */
+   *  (редизайн #56; #464 — в черновике исходящего приглашать может и автор,
+   *  остальным — только канцелярия); повторные приглашения — не ошибка, просто
+   *  текущий состав. Событие состава — одно на пачку. */
   async addParticipants(user: AuthUser, id: string, userIds: string[]): Promise<LetterDetail> {
-    await this.query.visibleRow(user, id);
+    const row = await this.query.visibleRow(user, id);
+    const isDraftAuthor =
+      row.direction === 'outgoing' && row.systemState === 'backlog' && row.createdBy === user.id;
+    if (!canRegisterLetters(user) && !isDraftAuthor) {
+      throw DomainException.forbidden('Letter registration permission required');
+    }
     const active = await this.profiles.filterActiveUserIds(userIds);
     if (active.length !== userIds.length) {
       throw DomainException.notFound('User not found');

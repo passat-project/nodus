@@ -342,6 +342,16 @@ export const ErrorCode = {
   /** У сотрудника уже есть отсутствие без даты окончания (409;
    *  `details.absenceId`): сначала закройте его. */
   ABSENCE_OPEN_ENDED_CONFLICT: 'ABSENCE_OPEN_ENDED_CONFLICT',
+  /** PDF-копия документа исходящего ещё не готова или конвертер отказал (422, #464). */
+  LETTER_PDF_NOT_READY: 'LETTER_PDF_NOT_READY',
+  /** Бумажная подпись: для отправки по почте нужен скан подписанного письма (422, #464). */
+  LETTER_SIGNED_SCAN_REQUIRED: 'LETTER_SIGNED_SCAN_REQUIRED',
+  /** Отправка по почте не настроена или выключена флагом (409, #464). */
+  LETTER_MAIL_NOT_CONFIGURED: 'LETTER_MAIL_NOT_CONFIGURED',
+  /** Список подписантов исходящих пуст (422, #464). */
+  LETTER_SIGNERS_NOT_CONFIGURED: 'LETTER_SIGNERS_NOT_CONFIGURED',
+  /** У исходящего не приложен основной документ (422, #464). */
+  LETTER_DOCUMENT_REQUIRED: 'LETTER_DOCUMENT_REQUIRED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

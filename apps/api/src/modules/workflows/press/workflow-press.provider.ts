@@ -69,6 +69,15 @@ export class WorkflowPressProvider implements WorkflowPress {
     return this.rounds.hasOpenRound(tx, category, recordId);
   }
 
+  isParticipantInOpenRound(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    actorId: string,
+  ): Promise<boolean> {
+    return this.rounds.isParticipantInOpenRound(tx, category, recordId, actorId);
+  }
+
   submittableTransitionIds(
     tx: TransactionClient,
     category: PressCategory,

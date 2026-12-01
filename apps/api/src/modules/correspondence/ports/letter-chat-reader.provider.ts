@@ -26,13 +26,24 @@ export class LetterChatReaderProvider implements LetterChatReader {
     const row = await this.letters.chatRoster(letterId);
     if (!row || row.deletedAt !== null) return null;
     const participants = await this.letters.participants(letterId);
+    if (row.direction === 'outgoing') {
+      // Исходящее (#464): владелец беседы — автор; члены — участники обсуждения,
+      // согласующие, подписанты (`round`) и подписавший; канцелярия не входит.
+      const members = [row.createdBy, row.signedById, ...participants.map((item) => item.userId)];
+      return {
+        ownerId: row.createdBy,
+        members: [...new Set(members)]
+          .filter((userId): userId is string => Boolean(userId))
+          .map((userId) => ({ userId, muted: false })),
+      };
+    }
     if (row.registeredAt !== null) {
-      // Зарегистрированное: владелец — адресат (без адресата беседы нет).
+      // Зарегистрированное входящее: владелец — адресат (без адресата беседы нет).
       if (!row.addresseeId) return null;
       return { ownerId: row.addresseeId, members: this.membersOf(row, participants) };
     }
-    // Незарегистрированное: обсуждение существует, только если канцелярия
-    // его начала (есть участники); создатель — первый по времени участник.
+    // Незарегистрированное входящее: обсуждение существует, только если
+    // канцелярия его начала (есть участники); создатель — первый по времени участник.
     if (participants.length === 0) return null;
     return { ownerId: participants[0]!.userId, members: this.membersOf(row, participants) };
   }
@@ -64,9 +75,11 @@ export class LetterChatReaderProvider implements LetterChatReader {
     const row = await this.letters.findDetailById(letterId);
     // Надгробие спама невидимо никому — карточка уже 404 (Р13, #461).
     if (!row || row.deletedAt !== null) return false;
-    // Конфиденциальное (#461): участник обсуждения видит чат так же, как
-    // карточку, — состав читается ДО проверки (техплан Р4).
-    const participants = row.confidential
+    // Конфиденциальное (#461) и незарегистрированное исходящее (#464):
+    // участник обсуждения/маршрута видит чат так же, как карточку.
+    const needParticipants =
+      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+    const participants = needParticipants
       ? new Set((await this.letters.participants(letterId)).map((item) => item.userId))
       : undefined;
     return canViewLetter(viewer, row, participants);

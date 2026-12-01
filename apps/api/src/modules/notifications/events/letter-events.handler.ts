@@ -1,0 +1,196 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  CORRESPONDENCE_EVENTS,
+  NOTIFICATION_EVENTS,
+  Permission,
+  type DomainEvent,
+  type NotificationKind,
+} from '@nodus/contracts';
+
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import { KIND_PRIORITY } from '../priority-resolver.js';
+import { NotificationsRepository } from '../notifications.repository.js';
+
+/**
+ * Запись уведомлений маршрута и раундов сбора писем (#463, #464):
+ * - канцелярии — когда исходящее перешло на стадию «На регистрацию»;
+ * - расписавшему входящего — когда зарегистрирован ответ (`Исх-…`);
+ * - автору исходящего — когда исходящее отправлено;
+ * - участникам коллективных кнопок (`Ознакомлен`, `Согласовать`, `Подписать`)
+ *   при старте раунда и возврате.
+ */
+@Injectable()
+export class LetterNotificationWriter {
+  constructor(
+    private readonly repo: NotificationsRepository,
+    private readonly txRunner: TransactionRunner,
+    private readonly eventBus: EventBus,
+    private readonly featureFlags: FeatureFlagService,
+    @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+  ) {}
+
+  /** Записывает уведомления указанным получателям (кроме самого актора события). */
+  async writeToUsers(
+    event: DomainEvent<Record<string, unknown>>,
+    userIds: readonly string[],
+    notice: { kind: NotificationKind; letterId: string; preview: string },
+  ): Promise<void> {
+    if (!(await this.featureFlags.isEnabled('notifications'))) return;
+    const recipients = [...new Set(userIds)].filter((id) => id && id !== event.actorId);
+    if (recipients.length === 0) return;
+
+    await this.txRunner.run(async (tx) => {
+      const created = await this.repo.createFromEvent(
+        recipients.map((userId) => ({
+          id: randomUUID(),
+          user_id: userId,
+          priority: KIND_PRIORITY[notice.kind],
+          kind: notice.kind,
+          source_type: 'letter',
+          source_id: notice.letterId,
+          source_seq: 0n,
+          actor_id: event.actorId,
+          preview: notice.preview,
+          urgent_text: null,
+          conversation_id: null,
+          conversation_title: null,
+          message_id: null,
+          thread_root_id: null,
+          event_id: event.id,
+        })),
+        tx,
+      );
+      for (const row of created) {
+        await this.eventBus.emit(
+          tx,
+          NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
+          {
+            snapshot: {
+              notificationId: row.id,
+              userId: row.user_id,
+              priority: row.priority,
+              kind: row.kind,
+              sourceId: row.source_id,
+              sourceType: 'letter',
+              conversationId: null,
+              conversationTitle: null,
+              messageId: null,
+              threadRootId: null,
+              preview: row.preview,
+              actorName: null,
+            },
+            attempt: 0,
+            seq: Number(row.seq),
+          },
+          { actorId: event.actorId, aggregateType: 'notification', aggregateId: row.id },
+        );
+      }
+    });
+  }
+
+  /** Получатели-регистраторы канцелярии (`correspondence.register`). */
+  async registrars(): Promise<string[]> {
+    const holders = await this.membership.holdersOf(Permission.CORRESPONDENCE_REGISTER);
+    return holders.map((h) => h.id);
+  }
+}
+
+/** Уведомления по событиям исходящего письма и сборов отметок (#464). */
+@Injectable()
+export class LetterLifecycleNotifyHandler {
+  static readonly eventTypes = [
+    CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED,
+    CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
+    CORRESPONDENCE_EVENTS.LETTER_SENT,
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED,
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED,
+  ] as const;
+
+  constructor(private readonly writer: LetterNotificationWriter) {}
+
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const letterId = typeof event.payload.letterId === 'string' ? event.payload.letterId : null;
+    if (!letterId) return;
+
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED) {
+      if (event.payload.toStageName === 'На регистрацию') {
+        const registrars = await this.writer.registrars();
+        await this.writer.writeToUsers(event, registrars, {
+          kind: 'step_notice',
+          letterId,
+          preview: 'Исходящее письмо поступило на регистрацию',
+        });
+      }
+      return;
+    }
+
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_REGISTERED) {
+      const resolverId =
+        typeof event.payload.replyToResolverId === 'string'
+          ? event.payload.replyToResolverId
+          : null;
+      const replyToId =
+        typeof event.payload.replyToLetterId === 'string'
+          ? event.payload.replyToLetterId
+          : letterId;
+      const regNumber = typeof event.payload.regNumber === 'string' ? event.payload.regNumber : '';
+      if (resolverId && event.payload.direction === 'outgoing') {
+        await this.writer.writeToUsers(event, [resolverId], {
+          kind: 'step_notice',
+          letterId: replyToId,
+          preview: regNumber
+            ? `Зарегистрирован ответ: ${regNumber}`
+            : 'Зарегистрирован ответ на письмо',
+        });
+      }
+      return;
+    }
+
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_SENT) {
+      const authorId = typeof event.payload.authorId === 'string' ? event.payload.authorId : null;
+      const regNumber = typeof event.payload.regNumber === 'string' ? event.payload.regNumber : '';
+      if (authorId) {
+        await this.writer.writeToUsers(event, [authorId], {
+          kind: 'step_notice',
+          letterId,
+          preview: regNumber ? `Письмо ${regNumber} отправлено` : 'Исходящее письмо отправлено',
+        });
+      }
+      return;
+    }
+
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED) {
+      const recipients = Array.isArray(event.payload.userIds)
+        ? event.payload.userIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      const transitionName =
+        typeof event.payload.transitionName === 'string'
+          ? event.payload.transitionName
+          : 'действие';
+      await this.writer.writeToUsers(event, recipients, {
+        kind: 'action.press',
+        letterId,
+        preview: `Требуется ваше действие: «${transitionName}»`,
+      });
+      return;
+    }
+
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED) {
+      const recipients = Array.isArray(event.payload.userIds)
+        ? event.payload.userIds.filter((id): id is string => typeof id === 'string')
+        : [];
+      await this.writer.writeToUsers(event, recipients, {
+        kind: 'task.press_returned',
+        letterId,
+        preview: 'Отметка по письму возвращена на доработку',
+      });
+    }
+  }
+}

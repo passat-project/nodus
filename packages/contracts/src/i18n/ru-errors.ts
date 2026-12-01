@@ -167,4 +167,13 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты отсутствия',
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]:
     'У сотрудника уже есть отсутствие без даты окончания — сначала укажите, когда оно закончилось',
+  [ErrorCode.LETTER_PDF_NOT_READY]:
+    'PDF-копия документа ещё не готова — дождитесь конвертации или проверьте документ',
+  [ErrorCode.LETTER_SIGNED_SCAN_REQUIRED]:
+    'Приложите скан подписанного письма, чтобы отправить его по почте',
+  [ErrorCode.LETTER_MAIL_NOT_CONFIGURED]:
+    'Отправка по почте не настроена — воспользуйтесь «Отправлено иначе» или включите почту',
+  [ErrorCode.LETTER_SIGNERS_NOT_CONFIGURED]:
+    'Не настроены подписанты исходящих — укажите их в окне или в настройках компании',
+  [ErrorCode.LETTER_DOCUMENT_REQUIRED]: 'Приложите основной документ письма перед отправкой',
 };

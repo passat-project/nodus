@@ -17,9 +17,10 @@ import {
   type LetterListRow,
 } from './letter-row.js';
 
-/** Ось списка: «Новые» — по поступлению, остальные — по регистрации. */
+/** Ось списка: «Новые» и «Исходящие» (где есть черновики без даты регистрации,
+ *  #464) — по `receivedAt` (всегда не null), «Входящие» и общий поиск — по `registeredAt`. */
 export function listOrderOf(box: LetterBox | undefined): 'receivedAt' | 'registeredAt' {
-  return box === 'new' ? 'receivedAt' : 'registeredAt';
+  return box === 'new' || box === 'outgoing' ? 'receivedAt' : 'registeredAt';
 }
 
 /**
@@ -261,59 +262,6 @@ export class LettersRepository {
     await tx.letter.update({ where: { id }, data });
   }
 
-  /** Письма, в которых лежит файл, — видимость для контрибьютора прав
-   *  файлов (#55, B5; #461 — конфиденциальность). Файл может быть приложен
-   *  к нескольким письмам; состав обсуждения читается только для
-   *  конфиденциальных (иначе — лишний запрос на каждый файл). */
-  async visibilityByFile(fileId: string): Promise<
-    {
-      registeredAt: Date | null;
-      /** Надгробие: файл удалённого письма закрыт для всех (Р13). */
-      deletedAt: Date | null;
-      confidential: boolean;
-      registrarId: string | null;
-      addresseeId: string | null;
-      /** Резолюция (#463): круг видимости конфиденциального письма. */
-      executorId: string | null;
-      resolverId: string | null;
-      participants: string[];
-    }[]
-  > {
-    const rows = await this.prisma.letterAttachment.findMany({
-      where: { fileId },
-      select: {
-        letter: {
-          select: {
-            id: true,
-            registeredAt: true,
-            deletedAt: true,
-            confidential: true,
-            registrarId: true,
-            addresseeId: true,
-            executorId: true,
-            resolverId: true,
-          },
-        },
-      },
-    });
-    const confidentialIds = rows
-      .filter((row) => row.letter.confidential)
-      .map((row) => row.letter.id);
-    const participants = await this.participantsOf(confidentialIds);
-    return rows.map(({ letter }) => ({
-      registeredAt: letter.registeredAt,
-      deletedAt: letter.deletedAt,
-      confidential: letter.confidential,
-      registrarId: letter.registrarId,
-      addresseeId: letter.addresseeId,
-      executorId: letter.executorId,
-      resolverId: letter.resolverId,
-      participants: participants
-        .filter((participant) => participant.letterId === letter.id)
-        .map((participant) => participant.userId),
-    }));
-  }
-
   /** Файлы письма для удаления объектов хранилища (спам, Р12). */
   fileIds(letterId: string): Promise<string[]> {
     return this.prisma.letterAttachment
@@ -334,8 +282,11 @@ export class LettersRepository {
   }
 
   /** Состав чата: адресат, исполнитель письма и расписавший (#463);
-   *  регистратор в чат не входит (В2). */
+   *  у исходящего (#464) — автор и подписавший; регистратор в чат не входит (В2). */
   async chatRoster(letterId: string): Promise<{
+    direction: string;
+    createdBy: string;
+    signedById: string | null;
     addresseeId: string | null;
     executorId: string | null;
     resolverId: string | null;
@@ -345,6 +296,9 @@ export class LettersRepository {
     return this.prisma.letter.findUnique({
       where: { id: letterId },
       select: {
+        direction: true,
+        createdBy: true,
+        signedById: true,
         addresseeId: true,
         executorId: true,
         resolverId: true,
@@ -542,12 +496,16 @@ export class LettersRepository {
   visibilityRows(letterIds: readonly string[]): Promise<
     {
       id: string;
+      direction: string;
+      systemState: string;
+      createdBy: string;
       registeredAt: Date | null;
       confidential: boolean;
       registrarId: string | null;
       addresseeId: string | null;
       executorId: string | null;
       resolverId: string | null;
+      signedById: string | null;
       deletedAt: Date | null;
     }[]
   > {
@@ -556,12 +514,16 @@ export class LettersRepository {
       where: { id: { in: [...letterIds] } },
       select: {
         id: true,
+        direction: true,
+        systemState: true,
+        createdBy: true,
         registeredAt: true,
         confidential: true,
         registrarId: true,
         addresseeId: true,
         executorId: true,
         resolverId: true,
+        signedById: true,
         deletedAt: true,
       },
     });
@@ -575,6 +537,7 @@ export class LettersRepository {
       theirNumber: string | null;
       subject: string | null;
       direction: string;
+      createdBy: string;
       systemState: string;
       confidential: boolean;
       registeredAt: Date | null;
@@ -582,6 +545,7 @@ export class LettersRepository {
       addresseeId: string | null;
       executorId: string | null;
       resolverId: string | null;
+      signedById: string | null;
       deletedAt: Date | null;
     }[]
   > {
@@ -594,6 +558,7 @@ export class LettersRepository {
         theirNumber: true,
         subject: true,
         direction: true,
+        createdBy: true,
         systemState: true,
         confidential: true,
         registeredAt: true,
@@ -601,6 +566,7 @@ export class LettersRepository {
         addresseeId: true,
         executorId: true,
         resolverId: true,
+        signedById: true,
         deletedAt: true,
       },
     });

@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
 
 import { ProcessTypesService } from './process-types.service.js';
 
@@ -52,14 +51,11 @@ describe('ProcessTypesService: «где создаётся» у писем (#665
     });
   });
 
-  it('остальные разделы по-прежнему закрыты — 409 letter_catalog', async () => {
+  it('после снятия замка #464 остальные разделы исходящего открыты и ставят customizedAt', async () => {
     const { service, repo } = setup();
-    await expect(
-      service.updateConfig(USER, 'l1', { card: { hiddenBlocks: [], roleLabels: {} } } as never),
-    ).rejects.toMatchObject({
-      code: ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED,
-      details: { reason: 'letter_catalog' },
+    await service.updateConfig(USER, 'l1', { card: { hiddenBlocks: [], roleLabels: {} } } as never);
+    expect(repo.updateConfig).toHaveBeenCalledWith(TX, 'l1', expect.anything(), {
+      markCustomized: true,
     });
-    expect(repo.updateConfig).not.toHaveBeenCalled();
   });
 });

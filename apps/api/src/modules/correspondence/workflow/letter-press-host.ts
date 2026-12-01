@@ -91,12 +91,16 @@ export class LetterPressHost implements WorkflowPressHost {
     return letter && letter.deletedAt === null ? recordOf(letter) : null;
   }
 
-  /** Управлять сбором может расписавший (он закрывает письмо) или держатель
-   *  права регистрации — та же пара, что у кнопок-«действий» письма. */
+  /** Управлять сбором может расписавший (входящее), автор (исходящее, #464)
+   *  или держатель права регистрации. */
   async canManage(tx: TransactionClient, record: PressRecord, user: AuthUser): Promise<boolean> {
     if (canRegisterLetters(user)) return true;
     const letter = await this.letters.findDetailById(record.id, tx);
-    return letter !== null && letter.resolverId === user.id;
+    if (!letter) return false;
+    return (
+      letter.resolverId === user.id ||
+      (letter.direction === 'outgoing' && letter.createdBy === user.id)
+    );
   }
 
   /** Люди источника категории; null — источник общий (движок решает сам).
@@ -144,10 +148,10 @@ export class LetterPressHost implements WorkflowPressHost {
     if (userIds.length === 0) return userIds;
     const letter = await this.letters.findDetailById(record.id, tx);
     if (!letter) return userIds;
-    // Право, которое решает видимость этого письма: до регистрации — только
-    // канцелярия, у конфиденциального — «видеть конфиденциальные». У
-    // зарегистрированного обычного письма ограничения нет: состав не режем и
-    // права не читаем (лишний запрос на каждом раунде).
+    // Право, которое решает видимость этого письма: до регистрации — канцелярия
+    // (для исходящего также видят автор и участники `participants`, #464), у
+    // конфиденциального — «видеть конфиденциальные». У зарегистрированного
+    // обычного письма ограничения нет: состав не режем и права не читаем.
     const permission =
       letter.registeredAt === null
         ? Permission.CORRESPONDENCE_REGISTER
@@ -158,16 +162,16 @@ export class LetterPressHost implements WorkflowPressHost {
     const holders = new Set(
       (await this.membership.holdersOf(permission, tx)).map((holder) => holder.id),
     );
-    // Круг обсуждения нужен только конфиденциальному: у незарегистрированного
-    // видимость решает право регистрации, участники её не расширяют.
-    const participants =
-      permission === Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL
-        ? new Set(
-            (await this.letters.participants(record.id, tx)).map(
-              (participant) => participant.userId,
-            ),
-          )
-        : undefined;
+    // Круг участников нужен для конфиденциального и для незарегистрированного
+    // исходящего (#464: согласующие/подписанты видят черновик через `round`).
+    const needParticipants =
+      permission === Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL ||
+      (letter.direction === 'outgoing' && letter.registeredAt === null);
+    const participants = needParticipants
+      ? new Set(
+          (await this.letters.participants(record.id, tx)).map((participant) => participant.userId),
+        )
+      : undefined;
     const allowed = userIds.filter((userId) =>
       canViewLetter(
         { id: userId, permissions: holders.has(userId) ? [permission] : [] },

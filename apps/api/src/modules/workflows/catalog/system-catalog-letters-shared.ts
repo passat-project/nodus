@@ -3,9 +3,10 @@ import {
   Permission,
   type ConditionQuantifier,
   type ConditionSubject,
+  type CustomFieldKey,
   type StepFieldWrite,
   type TransitionForm,
-  type TransitionWindowField,
+  type TransitionWindowFieldKey,
   type WorkflowActorRole,
   type WorkflowCondition,
   type WorkflowFieldKey,
@@ -46,10 +47,31 @@ export const role = (...roles: WorkflowActorRole[]): WorkflowCondition => ({
   roles,
 });
 
-/** Окно «Поля» (#496): реквизиты резолюции, которые вводит нажавший. */
-export const fieldsWindow = (...fields: TransitionWindowField[]): TransitionForm => ({
+/** Условие «кто жмёт» — участник открытого сбора отметок текущей стадии (#464). */
+export const pressParticipant: WorkflowCondition = { kind: 'press_participant' };
+
+/** Окно «Поля» (#496): реквизиты письма и атрибуты `cf.<uuid>`, которые вводит нажавший. */
+export const fieldsWindow = (...fields: TransitionWindowFieldKey[]): TransitionForm => ({
   enabled: true,
   sections: [{ kind: 'fields', fields }],
+});
+
+/** Окно «Отправить по почте» (#464). */
+export const deliveryMailWindow = (): TransitionForm => ({
+  enabled: true,
+  sections: [{ kind: 'delivery_mail' }],
+});
+
+/** Окно «Отправлено иначе» (#464). */
+export const deliveryOtherWindow = (): TransitionForm => ({
+  enabled: true,
+  sections: [{ kind: 'delivery_other' }],
+});
+
+/** Окно подтверждения подписи (#464). */
+export const confirmActorWindow = (): TransitionForm => ({
+  enabled: true,
+  sections: [{ kind: 'confirm_actor' }],
 });
 
 /** Гейт «Заполнены поля»: без этих реквизитов кнопка не пускает. */
@@ -85,6 +107,13 @@ export const RESOLVER_IS_ACTOR = writeFields({ field: 'resolver', value: { kind:
 export const notifyRoles = (roles: WorkflowActorRole[], text: string): CatalogStep => ({
   kind: 'notify',
   recipients: [{ kind: 'role', roles }],
+  text: { kind: 'text', text },
+});
+
+/** Шаг «Уведомить» сотрудников из атрибута «Сотрудники» записи (#464). */
+export const notifyField = (field: CustomFieldKey, text: string): CatalogStep => ({
+  kind: 'notify',
+  recipients: [{ kind: 'field', field }],
   text: { kind: 'text', text },
 });
 
@@ -151,6 +180,15 @@ export const REGISTERED_BY_MISTAKE = stage(
 );
 
 export const DRAFT = stage('draft', 'Черновик', 'neutral', 'backlog', { isInitial: true });
-export const CANCELLED = stage('cancelled', 'Отменено', 'danger', 'closed', {
+export const ON_APPROVAL = stage('on_approval', 'На согласовании', 'info', 'active');
+export const ON_SIGNATURE = stage('on_signature', 'На подписи', 'warning', 'active');
+export const ON_REGISTRATION = stage('on_registration', 'На регистрации', 'info', 'active');
+export const READY_TO_SEND = stage('ready_to_send', 'Готово к отправке', 'info', 'active');
+export const SENDING = stage('sending', 'Отправляется', 'info', 'active');
+export const SENT = stage('sent', 'Отправлено', 'success', 'closed', { outcome: 'success' });
+export const CANCELLED = stage('cancelled', 'Отменено', 'neutral', 'closed', {
+  outcome: 'cancelled',
+});
+export const ANNULLED = stage('annulled', 'Аннулировано', 'danger', 'closed', {
   outcome: 'cancelled',
 });

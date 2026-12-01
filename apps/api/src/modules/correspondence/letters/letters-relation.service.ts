@@ -16,7 +16,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import { canManageRelations, canViewLetter } from '../access/letter-access.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -61,9 +61,9 @@ export class LettersRelationService {
     letterId: string,
     body: LetterRelationCreateBody,
   ): Promise<LetterDetail> {
-    await this.query.visibleRow(user, letterId);
-    if (!canRegisterLetters(user)) {
-      throw DomainException.forbidden('Letter registration permission required');
+    const letter = await this.query.visibleRow(user, letterId);
+    if (!canManageRelations(user, letter)) {
+      throw DomainException.forbidden('Letter relation management is forbidden');
     }
     const target = await this.targetOf(user, body.relatedLetterId);
     if (target.id === letterId) relationFail('cycle');
@@ -102,12 +102,12 @@ export class LettersRelationService {
     return this.query.detail(user, letterId);
   }
 
-  /** Снятие связи: канцелярия, в том числе авто-связь (обещание #56 —
-   *  ошибочную склейку можно убрать); несуществующая связь — тоже 204. */
+  /** Снятие связи: канцелярия всегда, автор — в черновике исходящего (#464);
+   *  несуществующая связь — тоже 204. */
   async unlink(user: AuthUser, letterId: string, relationId: string): Promise<void> {
-    await this.query.visibleRow(user, letterId);
-    if (!canRegisterLetters(user)) {
-      throw DomainException.forbidden('Letter registration permission required');
+    const letter = await this.query.visibleRow(user, letterId);
+    if (!canManageRelations(user, letter)) {
+      throw DomainException.forbidden('Letter relation management is forbidden');
     }
     await this.txRunner.run(async (tx) => {
       await this.relations.lockLetters(tx, [letterId]);
@@ -128,11 +128,12 @@ export class LettersRelationService {
     });
   }
 
-  /** Видимо ли письмо актору (конфиденциальные — по участникам). */
+  /** Видимо ли письмо актору (конфиденциальные и черновики исходящих — по участникам). */
   private async visibleToActor(user: AuthUser, id: string): Promise<boolean> {
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) return false;
-    const members = row.confidential
+    const needMembers = row.confidential || row.direction === 'outgoing';
+    const members = needMembers
       ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
       : undefined;
     return canViewLetter(user, row, members);
@@ -143,7 +144,8 @@ export class LettersRelationService {
   private async targetOf(user: AuthUser, id: string) {
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) relationFail('not_found');
-    const participants = row.confidential
+    const needMembers = row.confidential || row.direction === 'outgoing';
+    const participants = needMembers
       ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
       : undefined;
     if (!canViewLetter(user, row, participants)) relationFail('not_found');

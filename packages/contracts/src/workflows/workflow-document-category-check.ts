@@ -30,12 +30,11 @@ import {
 
 type SectionKind = (typeof TRANSITION_FORM_SECTION_ORDER)[number];
 
-/** Разделы окна по категории: регистрация — только у писем; у писем есть
- *  причина/комментарий (закрыть без регистрации, отмена) и с #463 «Поля» —
- *  реквизиты резолюции (свой словарь полей категории). */
+/** Разделы окна по категории: регистрация, доставка и подтверждение — только
+ *  у писем; у писем есть причина/комментарий и с #463 «Поля». */
 export const WORKFLOW_SECTIONS_BY_CATEGORY = {
   task: ['fields', 'time', 'result', 'result_files', 'result_messages', 'comment'],
-  letter: ['registration', 'fields', 'comment'],
+  letter: ['registration', 'delivery_mail', 'delivery_other', 'confirm_actor', 'fields', 'comment'],
 } as const satisfies Record<ProcessCategory, readonly SectionKind[]>;
 
 /** Системные поля окна вне словаря категории (атрибуты `cf.*` — всегда свои). */
