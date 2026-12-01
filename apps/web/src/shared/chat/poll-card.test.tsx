@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, PollView } from '@nodus/contracts';
+import type { ChatMessage, PollView, PollVotersResult } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
@@ -73,9 +73,14 @@ function message(poll: PollView): ChatMessage {
   };
 }
 
-function renderCard(poll: PollView): ChatMessage {
+function renderCard(
+  poll: PollView,
+  voters: PollVotersResult = { items: [], total: 0 },
+): ChatMessage {
   const chat = message(poll);
-  apiMock.mockResolvedValue(chat);
+  apiMock.mockImplementation((path: string) =>
+    Promise.resolve(path.endsWith('/poll/voters') ? voters : chat),
+  );
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -147,5 +152,47 @@ describe('опрос: голос без переголосования (#1121)',
       expect.stringContaining('/poll/vote'),
       expect.objectContaining({ body: { optionIds: [OPTION_A, OPTION_B] } }),
     );
+  });
+
+  it('открытый опрос: кнопка голосующих на всю ширину и аватары вариантов', async () => {
+    renderCard(
+      pollView({
+        resultsVisible: true,
+        totalVoters: 2,
+        myOptionIds: [OPTION_A],
+        options: [
+          { id: OPTION_A, text: 'Первый', votes: 2, mine: true },
+          { id: OPTION_B, text: 'Второй', votes: 0, mine: false },
+        ],
+      }),
+      {
+        items: [
+          {
+            user: { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null },
+            optionIds: [OPTION_A],
+            votedAt: '2026-12-01T10:01:00.000Z',
+          },
+          {
+            user: { id: 'u3', displayName: 'Вера Ночная', avatarUrl: null },
+            optionIds: [OPTION_A],
+            votedAt: '2026-12-01T10:02:00.000Z',
+          },
+        ],
+        total: 2,
+      },
+    );
+
+    const openVotes = screen.getByRole('button', { name: 'Посмотреть голоса (2)' });
+    expect(openVotes.className).toContain('w-full');
+    expect(screen.queryByText('Проголосовали 2')).toBeNull();
+    expect(await screen.findByTitle('Борис Ночной')).toBeTruthy();
+    expect(screen.getByTitle('Вера Ночная')).toBeTruthy();
+  });
+
+  it('анонимный опрос: кнопки голосующих и аватаров нет, число остаётся', () => {
+    renderCard(pollView({ anonymous: true, resultsVisible: true, totalVoters: 5 }));
+
+    expect(screen.queryByRole('button', { name: /Посмотреть голоса/ })).toBeNull();
+    expect(screen.getByText('Проголосовали 5')).toBeTruthy();
   });
 });

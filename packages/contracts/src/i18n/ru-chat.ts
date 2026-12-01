@@ -549,6 +549,7 @@ export const chatStrings = {
     votedCount: (voted: number): string => `Проголосовали ${voted}`,
     votes: (count: number): string => `${count} ${ruPlural(count, ['голос', 'голоса', 'голосов'])}`,
     voters: 'Кто голосовал',
+    viewVotes: (count: number): string => `Посмотреть голоса (${count})`,
     votersTitle: 'Кто голосовал',
     votersEmpty: 'Пока никто не голосовал',
     votersError: 'Не удалось загрузить список',
