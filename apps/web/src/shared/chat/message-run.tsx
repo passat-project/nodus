@@ -4,6 +4,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useChatPrefs } from './chat-prefs.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import type { MessageRun } from './message-groups.js';
+import type { RunPart } from './message-run-parts.js';
 
 /**
  * Серия сообщений одного автора — grid «колонка аватара + пузыри» (#164,
@@ -26,10 +27,12 @@ import type { MessageRun } from './message-groups.js';
  *
  * Окно ленты (#1134, use-feed-window): механизм локален для контейнера серии
  * и потому совместим с оконной виртуализацией НА РАспорках (in-flow окно +
- * spacer'ы, стиль react-virtuoso) — серия целиком и есть блок окна, в поток
- * она передаётся без срезки: first/last — от полной серии (дистрибуция
- * имени/хвостика не собьётся). Виртуализатор с абсолютным позиционированием
- * строк (react-window) вынимает строки из grid-потока — sticky с ним невозможен.
+ * spacer'ы, стиль react-virtuoso) — серия и есть блок окна, в поток она
+ * передаётся без срезки. Длинная серия режется на части (message-run-parts.ts):
+ * каждая часть — свой блок со своим липким аватаром, а имя и хвостик — по
+ * краям СЕРИИ, не части (`part.head` / `part.tail`). Виртуализатор с
+ * абсолютным позиционированием строк (react-window) вынимает строки из
+ * grid-потока — sticky с ним невозможен.
  */
 
 /** Атрибуты строки серии, вычисленные компонентой (дистрибуция канона). */
@@ -44,6 +47,7 @@ export interface MessageRunItemAttrs {
 
 export function MessageRunView({
   run,
+  part,
   showName,
   spacing = 'chat',
   dividerBeforeId = null,
@@ -53,6 +57,9 @@ export function MessageRunView({
   align: alignProp,
 }: {
   run: MessageRun;
+  /** `run` — часть серии (message-run-parts.ts): имя и хвостик — только у
+   *  краёв серии. Серия целиком — без пропа. */
+  part?: Pick<RunPart, 'head' | 'tail'>;
   /** Показывать имя автора в первом пузыре (чужие серии в групповых). */
   showName: boolean;
   /** Форс выравнивания хостом (ИИ-ассистент: 'both' — пользователь справа,
@@ -85,6 +92,8 @@ export function MessageRunView({
   const prefAlign = useChatPrefs((s) => s.align);
   const align = alignProp ?? prefAlign;
   const atEnd = run.mine && align === 'both';
+  const opensSeries = part?.head ?? true;
+  const closesSeries = part?.tail ?? true;
   let row = 0;
   return (
     <div
@@ -126,8 +135,8 @@ export function MessageRunView({
         cells.push(
           <Fragment key={message.id}>
             {renderItem(message, {
-              showName: showName && message.id === run.first.id,
-              tail: message.id === run.last.id,
+              showName: showName && opensSeries && message.id === run.first.id,
+              tail: closesSeries && message.id === run.last.id,
               style: { gridColumn: atEnd ? 1 : 2, gridRow: row },
             })}
           </Fragment>,

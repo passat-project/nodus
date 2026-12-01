@@ -8,14 +8,17 @@ import { DayChip } from './day-chip.js';
 import { FeedPostRow } from './feed-post-row.js';
 import { formatDayLabel, startsNewDay } from './message-groups.js';
 import type { MessageRun } from './message-groups.js';
+import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
 import type { FeedBlock } from './use-feed-window.js';
 import type { useFeedSelection } from './use-feed-selection.js';
 
 /**
  * Блоки окна ленты канала (#1134): серия постов одного автора с её дата-чипом —
- * один блок `use-feed-window` (ключ — первый пост серии). Содержимое блока —
- * то же, что лента рендерила напрямую.
+ * блоки `use-feed-window` (ключ — первый пост серии либо её части). Длинная
+ * серия рвётся на части (message-run-parts.ts): иначе лента, где пишет один
+ * автор, — один блок на всю историю. Содержимое блока — то же, что лента
+ * рендерила напрямую.
  *
  * Колбэки и селект — через реф: блоки стабильны между рендерами, строки не
  * перемонтируются, а замыкания не стареют.
@@ -51,20 +54,21 @@ export function useChannelBlocks({
 
   return useMemo(
     () =>
-      runs.map((run, runIndex) => {
+      runs.flatMap((run, runIndex) => {
         const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
         // «По обе стороны» (#151): своя серия прижимается вправо,
         // аватар зеркалится справа (MessageRunView), карточки — у
         // правого края; ширина карточки (max-w-2xl) сохраняется.
         const atEnd = run.mine && align === 'both';
-        return {
-          key: run.first.id,
+        const newDay = startsNewDay(prevRun?.last, run.first);
+        return splitRun(run).map((part, partIndex) => ({
+          key: part.first.id,
           day: formatDayLabel(run.first.createdAt),
-          messageIds: run.items.map((message) => message.id),
+          messageIds: part.items.map((message) => message.id),
           node: (
             <>
-              {/* дата-чип при смене дня — сепаратор разрыва серии. */}
-              {startsNewDay(prevRun?.last, run.first) ? (
+              {/* дата-чип при смене дня — сепаратор разрыва серии (в первой её части). */}
+              {partIndex === 0 && newDay ? (
                 <MessageScrollerItem>
                   <DayChip label={formatDayLabel(run.first.createdAt)} />
                 </MessageScrollerItem>
@@ -79,7 +83,8 @@ export function useChannelBlocks({
                   30.09 — ответ на второй пост серии показывал счётчик
                   первого). */}
               <MessageRunView
-                run={run}
+                run={part}
+                part={part}
                 showName={false}
                 spacing="feed"
                 renderItem={(message, attrs) => (
@@ -87,7 +92,7 @@ export function useChannelBlocks({
                     message={message}
                     mine={run.mine}
                     atEnd={atEnd}
-                    showName={message.id === run.first.id && !run.mine}
+                    showName={part.head && message.id === part.first.id && !run.mine}
                     replies={repliesByRoot.get(message.id) ?? []}
                     threadUnread={Boolean(threadStates?.get(message.id)?.unreadCount)}
                     selectionActive={selectionActive}
@@ -107,7 +112,7 @@ export function useChannelBlocks({
               />
             </>
           ),
-        };
+        }));
       }),
     [
       align,
