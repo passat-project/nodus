@@ -293,7 +293,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               // Важное (#177, ревизия 05.10): pb-14px — резерв под чип на
               // кромке; min-w-28 — чип задаёт ширину ОДНО-СИМВОЛЬНОГО
               // пузыря (не вылезает влево за бордер, вердикт владельца).
-              message.urgent ? 'pb-[14px] min-w-28' : pollMetaLink ? 'pb-[26px]' : 'pb-[8px]',
+              message.urgent ? 'pb-[14px] min-w-28' : pollMetaLink ? 'pb-[32px]' : 'pb-[8px]',
               tail && (atEnd ? 'rounded-br-none' : 'rounded-bl-none'),
             )}
             style={contentWidth ? { width: contentWidth, maxWidth: '100%' } : undefined}
@@ -342,20 +342,25 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {/* Текст + мета: MetaGhost (призрак в потоке — ширина карточки
                 всегда вмещает метку); при entity/OG-карточках призрак и
                 булавка не рисуются — мета строкой ПОД карточками (#238). */}
-            <span
-              className={cn(
-                'block',
-                showName || message.reply || message.forwardedFrom || message.attachments.length > 0
-                  ? ''
-                  : '-mt-[3px]',
-                hasReactionsRow && 'pb-[2px]',
-              )}
-            >
-              {textSlot ?? <MessageText text={message.poll ? '' : message.text} />}
-              {hasReactionsRow || entityRow || linkRow ? null : (
-                <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
-              )}
-            </span>
+            {message.poll ? null : (
+              <span
+                className={cn(
+                  'block',
+                  showName ||
+                    message.reply ||
+                    message.forwardedFrom ||
+                    message.attachments.length > 0
+                    ? ''
+                    : '-mt-[3px]',
+                  hasReactionsRow && 'pb-[2px]',
+                )}
+              >
+                {textSlot ?? <MessageText text={message.text} />}
+                {hasReactionsRow || entityRow || linkRow ? null : (
+                  <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
+                )}
+              </span>
+            )}
             {/* Карточка-цитата первой ссылки (#212): ПОД текстом — сначала
                 сообщение, затем доп-контекст (канон Telegram/Slack: превью
                 «just below the message»); дозревает фоном (WS), скелетон
