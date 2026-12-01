@@ -56,8 +56,18 @@ export function formatDateWithYear(iso: string): string {
   return `${dayAndMonth} ${date.getFullYear()}`;
 }
 
+/** Опции времени и форматтер — один на модуль: `toLocaleTimeString` строит
+ *  свой на каждый вызов (~0,3 мс), а лента зовёт `formatTime` на каждую
+ *  строку (#1134: возвращение в беседу — сотни вызовов за один рендер). */
+const TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
+const timeFormat = new Intl.DateTimeFormat('ru-RU', TIME_OPTIONS);
+
 export function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const date = new Date(iso);
+  // Битая дата: форматтер бросит RangeError — а раньше выходила строка.
+  return Number.isNaN(date.getTime())
+    ? date.toLocaleTimeString('ru-RU', TIME_OPTIONS)
+    : timeFormat.format(date);
 }
 
 /** Компактная дата/время для тесных карточек (превью ссылки): «12.11, 14:00». */

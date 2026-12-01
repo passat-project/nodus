@@ -5,6 +5,7 @@ import {
   formatDateWithYear,
   formatDateTimeCompact,
   formatListTimestamp,
+  formatTime,
   formatVideoDuration,
   shortPersonName,
   withoutPatronymic,
@@ -106,5 +107,20 @@ describe('withoutPatronymic (#132 р.5: снапшоты старых сообщ
 
   it('лишние пробелы схлопываются', () => {
     expect(withoutPatronymic('  Иванова   Полина   Сергеевна  ')).toBe('Иванова Полина');
+  });
+});
+
+describe('formatTime — время в мете строки ленты (#1134: форматтер один на модуль)', () => {
+  it('«ЧЧ:ММ» по-русски — ровно как toLocaleTimeString с теми же опциями', () => {
+    const iso = '2026-12-01T09:05:00Z';
+    expect(formatTime(iso)).toMatch(/^\d{2}:\d{2}$/);
+    expect(formatTime(iso)).toBe(
+      new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
+    );
+  });
+
+  it('битая дата — строка «Invalid Date», без исключения (форматтер с ней бросает RangeError)', () => {
+    expect(formatTime('')).toBe('Invalid Date');
+    expect(formatTime('не дата')).toBe('Invalid Date');
   });
 });
