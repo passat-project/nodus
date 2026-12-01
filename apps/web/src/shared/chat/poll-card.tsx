@@ -142,14 +142,16 @@ function PollCardBody({
                     className="ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-current/70"
                     title={ui.chat.poll.votes(option.votes)}
                   >
-                    {option.votes}
                     {selectedNow ? (
                       <Check
                         className="size-3.5 shrink-0 opacity-80"
                         strokeWidth={2.5}
                         aria-hidden
                       />
-                    ) : null}
+                    ) : (
+                      <span className="size-3.5 shrink-0" aria-hidden />
+                    )}
+                    {option.votes}
                   </span>
                 </span>
                 <span
