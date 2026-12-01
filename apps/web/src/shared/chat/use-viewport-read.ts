@@ -156,9 +156,13 @@ export function useFeedViewportRead(
     /** Низ строки виден — сообщить водяной знак ленты для границы плашки
      *  непрочитанных (#845). Зовётся только при реальном внимании. */
     onSeen?: (maxSeq: number) => void;
+    /** Смена окна строк (use-feed-window, #1134): строки перемонтированы —
+     *  наблюдение начинается заново, иначе вошедшие в окно ряды не дают квитанций. */
+    observeKey?: string;
   },
 ): void {
   const threadRootId = options?.threadRootId ?? null;
+  const observeKey = options?.observeKey ?? '';
   const onSeenRef = useRef(options?.onSeen);
   onSeenRef.current = options?.onSeen;
   const surfaceVisible = useSurfaceVisible();
@@ -242,5 +246,5 @@ export function useFeedViewportRead(
       if (scrollFrame !== 0) cancelAnimationFrame(scrollFrame);
       observer.disconnect();
     };
-  }, [conversationId, rows, containerRef, schedulerRef, surfaceVisible, covered]);
+  }, [conversationId, rows, containerRef, observeKey, schedulerRef, surfaceVisible, covered]);
 }

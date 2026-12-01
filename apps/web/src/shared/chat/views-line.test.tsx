@@ -10,7 +10,8 @@ import { ConversationViewsLine } from './views-line.js';
 
 /** Строка просмотров над композером (#102 раунд 2): одна строка на беседу для
  *  СВОЕГО последнего сообщения; группы — «Имя и ещё N» с попапом, direct —
- *  «дата, время»; не просмотрено / нет своих — строки нет. */
+ *  «дата, время»; при непустой ленте без квитанции (не просмотрено / только
+ *  чужие / удалённое / беседа вне списка) держится невидимый резерв высоты. */
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 const conv = (type: 'group' | 'direct'): ConversationListItem =>
@@ -151,7 +152,7 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
     expect(screen.getByText(/Просмотрено: (сегодня|Сегодня), \d{2}:\d{2}/u)).toBeTruthy();
   });
 
-  it('не просмотрено / нет своих / удалённое последнее — текста нет; резерв высоты держится (#132)', () => {
+  it('не просмотрено / нет своих / удалённое последнее — текста нет; резерв высоты держится всегда (#132)', () => {
     const { rerender, container } = renderLine('group', [msg({ readBy: [] })]);
     expect(screen.queryByText('Просмотрено:')).toBeNull();
     // Квитанции ещё нет — невидимый слот той же геометрии: стена не двигается.
@@ -165,6 +166,7 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
       </QueryClientProvider>,
     );
     expect(screen.queryByText('Просмотрено:')).toBeNull();
+    expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
     rerender(
       <QueryClientProvider client={queryClient}>
         <ConversationViewsLine
@@ -174,7 +176,26 @@ describe('ConversationViewsLine (#102 раунд 2)', () => {
       </QueryClientProvider>,
     );
     expect(screen.queryByText('Просмотрено:')).toBeNull();
-    // Своих сообщений нет — резерва нет (метка невозможна).
+    // Своих сообщений нет — резерв всё равно держится: нижний зазор единый,
+    // и -bottom-2 ховер-пикера реакций не создаёт люфт прокрутки при pb-0.
+    expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
+    // Беседа вне списка — резерв тоже держится.
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ConversationViewsLine
+          conversationId="unknown-conv"
+          messages={[msg({ author: { id: 'u1', displayName: 'Анна', avatarUrl: null } })]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByText('Просмотрено:')).toBeNull();
+    expect(container.querySelector('[data-slot="views-reserved"]')).not.toBeNull();
+    // Пустая лента — резерва нет.
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ConversationViewsLine conversationId="conv-1" messages={[]} />
+      </QueryClientProvider>,
+    );
     expect(container.querySelector('[data-slot="views-reserved"]')).toBeNull();
   });
 

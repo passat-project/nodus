@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
 
 import { buildMessageRuns, type MessageRun } from './message-groups.js';
+import { splitRun, type RunPart } from './message-run-parts.js';
 import { MessageRunView, type MessageRunItemAttrs } from './message-run.js';
 import { useChatPrefs } from './chat-prefs.js';
 import { stubLoadedImage } from '../../test/stub-loaded-image.js';
@@ -51,11 +52,16 @@ afterEach(() => {
   restoreImage = null;
 });
 
-function renderRun(run: MessageRun, dividerBeforeId: string | null = null) {
+function renderRun(
+  run: MessageRun,
+  dividerBeforeId: string | null = null,
+  part?: Pick<RunPart, 'head' | 'tail'>,
+) {
   const rows: { id: string; attrs: MessageRunItemAttrs }[] = [];
   const { container } = render(
     <MessageRunView
       run={run}
+      part={part}
       showName
       dividerBeforeId={dividerBeforeId}
       divider={<div data-testid="unread-divider" />}
@@ -192,5 +198,67 @@ describe('MessageRunView — grid серии с липким аватаром (#
     expect(feed.container.querySelector('[data-slot="message-run"]')!.className).toContain(
       'gap-y-1.5',
     );
+  });
+});
+
+describe('MessageRunView — часть длинной серии (message-run-parts.ts, #1134)', () => {
+  /** Монолог одного автора: `length` сообщений — одна серия из 32-строчных частей. */
+  const monoParts = (length: number) =>
+    splitRun(
+      buildMessageRuns(
+        Array.from({ length }, (_, i) => message({ id: `m${i + 1}`, seq: i + 1 })),
+        'a',
+      )[0]!,
+    );
+
+  it('средняя часть: без имени и хвостика (они у краёв СЕРИИ), со своим липким аватаром', () => {
+    const [head, middle, tail] = monoParts(100).map((part) => part);
+    expect([head!.items.length, middle!.items.length, tail!.items.length]).toEqual([32, 32, 36]);
+
+    const mid = renderRun(middle!, null, middle!);
+    expect(mid.container.querySelectorAll('[data-slot="message-run-avatar"]')).toHaveLength(1);
+    expect(mid.rows.every((row) => !row.attrs.showName && !row.attrs.tail)).toBe(true);
+    // Строки части — с первого ряда её собственного контейнера.
+    expect(mid.rows[0]!.attrs.style).toEqual({ gridColumn: 2, gridRow: 1 });
+    expect(mid.rows.at(-1)!.attrs.style).toEqual({ gridColumn: 2, gridRow: 32 });
+  });
+
+  it('первая часть: имя у её первого пузыря, без хвостика; последняя — хвостик у последнего, без имени', () => {
+    const parts = monoParts(100); // 32 + 32 + 36
+    const head = parts[0]!;
+    const tail = parts.at(-1)!;
+    const first = renderRun(head!, null, head!);
+    expect(first.rows[0]!.attrs.showName).toBe(true);
+    expect(first.rows[0]!.attrs.tail).toBe(false);
+    expect(first.rows.slice(1).every((row) => !row.attrs.showName && !row.attrs.tail)).toBe(true);
+    cleanup();
+
+    const last = renderRun(tail!, null, tail!);
+    expect(last.rows.at(-1)!.attrs.tail).toBe(true);
+    expect(last.rows.at(-1)!.attrs.showName).toBe(false);
+    expect(last.rows.slice(0, -1).every((row) => !row.attrs.showName && !row.attrs.tail)).toBe(
+      true,
+    );
+  });
+
+  it('разделитель непрочитанных встаёт в той части, где его сообщение; в остальных — нет', () => {
+    const [head, tail] = monoParts(68); // 32 + 36
+    const inHead = renderRun(head!, 'm5', head!);
+    expect(inHead.container.querySelectorAll('[data-testid="unread-divider"]')).toHaveLength(1);
+    expect(
+      inHead.container.querySelector('[data-divider-for]')?.getAttribute('data-divider-for'),
+    ).toBe('m5');
+    cleanup();
+    const notInTail = renderRun(tail!, 'm5', tail!);
+    expect(notInTail.container.querySelectorAll('[data-testid="unread-divider"]')).toHaveLength(0);
+  });
+
+  it('без пропа части — серия целиком: имя и хвостик на местах (хосты вне окна)', () => {
+    const run = buildMessageRuns([message({ id: 'm1' }), message({ id: 'm2', seq: 2 })], 'a')[0]!;
+    const { rows } = renderRun(run);
+    expect(rows.map((row) => [row.attrs.showName, row.attrs.tail])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
   });
 });

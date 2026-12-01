@@ -88,16 +88,26 @@ export function ViewsPopup({
 }
 
 /**
- * Резерв высоты метки (#132, фидбек пилотов): пока квитанции нет, невидимый
- * слот ТОЙ ЖЕ геометрии (структура/кегль метки, текст — неразрывный пробел,
- * чтобы держать строку) — появление/исчезновение «Просмотрено» не меняет
- * высоту ленты, стена чата неподвижна. Нет своих сообщений — резерва нет
- * (метка там невозможна).
+ * Резерв высоты метки (#132, фидбек пилотов → фиксация нижнего зазора): пока
+ * квитанции нет (в том числе когда в ленте только чужие сообщения или беседа
+ * вне первой страницы списка), невидимый слот ТОЙ ЖЕ геометрии (структура и
+ * кегль метки, текст — неразрывный пробел, чтобы держать строку) удерживает
+ * постоянный нижний зазор во всех чатах/каналах/тредах. Отправка первого
+ * своего сообщения и появление/исчезновение «Просмотрено» не двигают стену
+ * ленты, а выступ ховер-кнопки реакций (-bottom-2) полностью укладывается в
+ * этот слот и не создаёт фантомный люфт прокрутки на коротких лентах при pb-0.
  */
+/** Единая базовая геометрия видимой и резервной пилюли «Просмотрено»:
+ *  компактная высота (`py-0.5 leading-4` при кегле `text-label` 13px ≈ 21px)
+ *  плюс `mt-1` (~5px) и `pt-1.5` композера (~7.5px) держат аккуратный зазор
+ *  ровно под плашку и перекрывают выступ `-bottom-2` пикера реакций без люфта. */
+const VIEWS_PILL_BASE =
+  'views-pill flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-label leading-4';
+
 function ReservedViewsSlot({ className }: { className?: string }) {
   return (
     <div data-slot="views-reserved" aria-hidden className={cn('w-fit invisible', className)}>
-      <div className="views-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-label">
+      <div className={VIEWS_PILL_BASE}>
         <ReadTicks read />
         <span>{'\u00A0'}</span>
       </div>
@@ -153,9 +163,15 @@ export function ConversationViewsLine({
   const nameRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
 
+  // В пустой ленте резерв не нужен; при наличии хотя бы одного сообщения
+  // (своего или чужого) всегда держим резерв высоты метки «Просмотрено»,
+  // чтобы нижний зазор был постоянным и -bottom-2 пикера реакций не давал люфт.
+  if (messages.length === 0) {
+    return null;
+  }
   const lastOwn = lastOwnMessage(messages, me?.id);
   if (!conversation || !lastOwn) {
-    return null;
+    return <ReservedViewsSlot className={className} />;
   }
   // #132 р.2: якорь попапа — «ещё N» (левый край попапа = левый край слова);
   // одного зрителя — его имя.
@@ -172,7 +188,12 @@ export function ConversationViewsLine({
     const humanDay = day.charAt(0).toLowerCase() + day.slice(1);
     return (
       <div className={cn('w-fit', className)}>
-        <div className="views-pill flex items-center gap-1.5 rounded-full bg-card/70 px-2.5 py-1 text-label text-muted-foreground shadow-none backdrop-blur-sm">
+        <div
+          className={cn(
+            VIEWS_PILL_BASE,
+            'bg-card/70 text-muted-foreground shadow-none backdrop-blur-sm',
+          )}
+        >
           <ReadTicks read />
           <span>
             {ui.chat.readByLabel}: {humanDay}, {formatTime(lastOwn.readAt)}
@@ -189,7 +210,12 @@ export function ConversationViewsLine({
 
   return (
     <div className={cn('w-fit', className)}>
-      <div className="views-pill flex items-center gap-1.5 rounded-full bg-card/70 px-2.5 py-1 text-label text-muted-foreground shadow-none backdrop-blur-sm">
+      <div
+        className={cn(
+          VIEWS_PILL_BASE,
+          'bg-card/70 text-muted-foreground shadow-none backdrop-blur-sm',
+        )}
+      >
         <ReadTicks read />
         <span>{ui.chat.readByLabel}:</span>
         <button

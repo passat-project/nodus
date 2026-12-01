@@ -1,4 +1,3 @@
-import { Loader2 } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -10,37 +9,31 @@ import {
 } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ChatMessage } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 
 import { ensureOlderPage } from './messages-history.js';
-import {
-  captureHistoryAnchor,
-  restoreHistoryAnchor,
-  type HistoryAnchor,
-} from './history-scroll-anchor.js';
 
 /**
  * Догрузка истории при прокрутке ВВЕРХ (#307, модель Telegram/Битрикс24):
  * sentinel у верха ленты (IntersectionObserver, root=viewport, rootMargin —
  * предзапрос ДО упора в потолок) грузит страницу старее границы кэша и
- * преппендит её в плоский кэш (messages-history.ts).
+ * преппендит её в плоский кэш (messages-history.ts). Единая механика для всех
+ * лент (беседа/посты канала/тред/витрина), включая контейнеры без
+ * MessageScroller-примитива.
  *
- * Сохранение позиции просмотра (#1125) — якорь-СТРОКА
- * (history-scroll-anchor.ts): перед страницей снимается первая видимая
- * строка, после преппенда (layout-effect на смену items, до отрисовки) лента
- * докручивается ровно на её сдвиг — на любой высоте прокрутки, включая нуль.
- * Единая механика для всех лент (беседа/посты канала/тред/витрина), включая
- * контейнеры без MessageScroller-примитива.
+ * Прокрутку хук НЕ трогает (#1133): место читателя при преппенде держит
+ * окно ленты (use-feed-window.tsx) — ровно одна компенсация на ленту.
+ * Прежняя правка хука «якорь-строка» поверх браузерного якорения Chromium
+ * давала двойной сдвиг — отброс на страницу вниз при каждой догрузке.
  *
  * Триггер — «по состоянию», а не только «по пересечению» (#1125):
  * IntersectionObserver срабатывает лишь при ПЕРЕСЕЧЕНИИ границы зоны, поэтому
  * короткая страница (сентинел остался в зоне) останавливала догрузку до отъезда
- * вниз и возврата. Теперь после КОММИТА СВОЕЙ страницы (геометрия свежая)
- * проверяется, остался ли сентинел в зоне: грузим следующую, пока не выйдет из
- * зоны или не кончится история. Проверка после коммита, а не сразу после ответа
- * сервера: страница ещё не отрисована, сентинел не сдвинулся — «в зоне»
- * устарело бы. Чужой преппенд (первая отрисовка ленты, прыжок назад) цепочку не
- * продолжает — его встречает наблюдатель.
+ * вниз и возврата. Теперь после КОММИТА СВОЕЙ страницы проверяется, остался ли
+ * сентинел в зоне: грузим следующую, пока не выйдет из зоны или не кончится
+ * история. Проверка после коммита, а не сразу после ответа сервера: страница
+ * ещё не отрисована, сентинел не сдвинулся — «в зоне» устарело бы. Чужой
+ * преппенд (первая отрисовка ленты, прыжок назад) цепочку не продолжает — его
+ * встречает наблюдатель.
  *
  * Каждый запуск — одна страница; коммит может прийти раньше конца полёта
  * (тогда полёт продолжит цепочку сам) или после (тогда продолжит layout-эффект)
@@ -75,7 +68,7 @@ export function useHistoryLoader({
   viewportRef: RefObject<HTMLDivElement | null>;
   /** Есть ли история старее кэша (nextCursor !== null; витрина — ИЛИ favs). */
   hasMore: boolean;
-  /** Текущие элементы: смена первого = точка компенсации. */
+  /** Текущие элементы: смена первого = преппенд страницы. */
   items: readonly ChatMessage[];
   /** Лента пуста/грузится — сентинел не наблюдаем. */
   enabled?: boolean;
@@ -85,9 +78,6 @@ export function useHistoryLoader({
   const queryClient = useQueryClient();
   const [loadingOlder, setLoadingOlder] = useState(false);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const anchorRef = useRef<HistoryAnchor | null>(null);
-  /** Якорь израсходован преппендом, коммит которого пришёл раньше конца полёта. */
-  const anchorUsedRef = useRef(false);
   /** Преппенд коммитился, пока страница была в полёте: продолжить после полёта. */
   const continueAfterFlightRef = useRef(false);
   /** Страница положена в кэш и ждёт коммита: её преппенд продолжит цепочку. */
@@ -154,23 +144,19 @@ export function useHistoryLoader({
   }, [scheduleRetry, sentinelInZone]);
   continueChainRef.current = continueChain;
 
-  /** Полёт одной страницы: якорь снят до запроса, расходуется преппендом. */
+  /** Полёт одной страницы. */
   const startLoad = useCallback((): Promise<boolean> => {
     if (loadingRef.current || !hasMoreRef.current) return Promise.resolve(false);
     loadingRef.current = true;
-    anchorUsedRef.current = false;
     continueAfterFlightRef.current = false;
     pendingCommitRef.current = false;
     setLoadingOlder(true);
-    const viewport = viewportRef.current;
-    anchorRef.current = viewport ? captureHistoryAnchor(viewport) : null;
     const run = async (): Promise<boolean> => {
       const arrived = await loadPage();
       loadingRef.current = false;
-      // Коммит преппенда уже прошёл — якорь израсходован; ещё нет — его
-      // дождётся layout-эффект, он же продолжит цепочку. Отказ: преппенда не будет.
-      pendingCommitRef.current = arrived && !anchorUsedRef.current;
-      if (!arrived || anchorUsedRef.current) anchorRef.current = null;
+      // Коммит преппенда уже прошёл — цепочку продолжило его окончание; ещё
+      // нет — продолжит layout-эффект. Отказ: преппенда не будет.
+      pendingCommitRef.current = arrived;
       setLoadingOlder(false);
       if (arrived) {
         failuresRef.current = 0;
@@ -183,7 +169,7 @@ export function useHistoryLoader({
       return false;
     };
     return run();
-  }, [loadPage, scheduleRetry, viewportRef]);
+  }, [loadPage, scheduleRetry]);
   startLoadRef.current = startLoad;
 
   const loadOlder = useCallback((): Promise<boolean> => {
@@ -199,9 +185,8 @@ export function useHistoryLoader({
     [],
   );
 
-  // Компенсация ТОЛЬКО преппенда (ревью #307: аппенд/патч чужого события в
-  // окне полёта не должен расходывать якорь). Здесь же — продолжение цепочки,
-  // но лишь после коммита СВОЕЙ страницы.
+  // Продолжение цепочки — после коммита СВОЕГО преппенда (геометрия свежая);
+  // чужой преппенд цепочку не продолжает.
   useLayoutEffect(() => {
     const prev = prevItemsRef.current;
     const prepended = prev !== items && items[0]?.id !== prev[0]?.id;
@@ -209,19 +194,10 @@ export function useHistoryLoader({
     if (!prepended) return;
     const ownCommit = pendingCommitRef.current || loadingRef.current;
     pendingCommitRef.current = false;
-    const anchor = anchorRef.current;
-    const viewport = viewportRef.current;
-    if (anchor && viewport && restoreHistoryAnchor(viewport, anchor)) {
-      anchorUsedRef.current = true;
-      // Полёт ещё идёт — якорь расходует его конец.
-      if (!loadingRef.current) anchorRef.current = null;
-    } else {
-      anchorRef.current = null; // строка ушла из ленты либо вьюпорта нет
-    }
-    if (!ownCommit) return; // чужой преппенд — цепочку не продолжаем
+    if (!ownCommit) return;
     if (loadingRef.current) continueAfterFlightRef.current = true;
     else continueChainRef.current();
-  }, [items, viewportRef]);
+  }, [items]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -238,23 +214,18 @@ export function useHistoryLoader({
     return () => observer.disconnect();
   }, [enabled, hasMore, loadOlder, viewportRef]);
 
+  // Невидимый сентинел нулевого визуального вклада (модель Telegram):
+  // в потоке нет ни «Загружаем историю», ни «Начало истории», поэтому первый
+  // чип даты не сдвигается вниз и за плавающей датой нет артефактов. Индикатор
+  // долгой догрузки (`loadingOlder`) рисуется минималистичным спиннером слева
+  // от самой плавающей даты (`DayBubble`).
   const topSentinel = (
     <div
       ref={sentinelRef}
-      className="flex h-5 shrink-0 items-center justify-center"
-      aria-hidden={!loadingOlder && hasMore}
-    >
-      {loadingOlder ? (
-        <>
-          <Loader2 className="text-muted-foreground size-3.5 animate-spin" aria-hidden />
-          <span className="text-muted-foreground ml-1.5 text-[11px] leading-4">
-            {ui.chat.historyLoading}
-          </span>
-        </>
-      ) : !hasMore ? (
-        <span className="text-muted-foreground text-[11px] leading-4">{ui.chat.historyStart}</span>
-      ) : null}
-    </div>
+      data-feed-sentinel=""
+      className="pointer-events-none -mb-px h-px shrink-0"
+      aria-hidden="true"
+    />
   );
 
   return { loadingOlder, topSentinel, loadOlder };

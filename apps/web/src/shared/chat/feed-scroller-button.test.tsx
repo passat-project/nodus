@@ -1,21 +1,25 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode, RefObject } from 'react';
 
 /** Стрелка «вниз» ленты (#845): цель — DOM-якорь плашки непрочитанных,
  *  пересчитывается резолвером каждый кадр; синк плашки — ДО чтения якоря. */
 
-const { isVisible, jump, endSmooth } = vi.hoisted(() => ({
+const { isVisible, jump, fastEnd, fastMsg } = vi.hoisted(() => ({
   isVisible: vi.fn(),
   jump: vi.fn(),
-  endSmooth: vi.fn(),
+  fastEnd: vi.fn(),
+  fastMsg: vi.fn(),
 }));
 
 vi.mock('./scroll-jump.js', () => ({
   isMessageFullyVisible: isVisible,
   scrollMessageIntoView: jump,
-  scrollToEndSmooth: endSmooth,
+  fastJumpToEnd: fastEnd,
+  fastJumpToMessage: fastMsg,
 }));
 
 vi.mock('@nodus/ui/components/message-scroller', () => ({
@@ -53,7 +57,9 @@ beforeEach(() => {
   isVisible.mockReset();
   isVisible.mockReturnValue(false);
   jump.mockReset();
-  endSmooth.mockReset();
+  fastEnd.mockReset();
+  fastMsg.mockReset();
+  fastMsg.mockReturnValue(true);
   prevented = 0;
 });
 
@@ -86,7 +92,7 @@ describe('FeedScrollerButton', () => {
       { align: string; margin: number; behavior: string },
     ];
     expect(container).toBe(viewport);
-    expect(options).toEqual({ align: 'start', margin: 8, behavior: 'smooth' });
+    expect(options).toMatchObject({ align: 'start', margin: 8, behavior: 'smooth' });
     // Резолвер перезапрашивает якорь и ведёт к новому узлу, а не к захваченному.
     const fresh = viewport.firstElementChild as HTMLElement;
     expect(resolver()).toBe(fresh);
@@ -100,7 +106,7 @@ describe('FeedScrollerButton', () => {
     render(<FeedScrollerButton viewportRef={ref(viewport)} unreadCount={1} />);
     fireEvent.click(screen.getByRole('button'));
     expect(jump).not.toHaveBeenCalled();
-    expect(endSmooth).toHaveBeenCalledWith(viewport);
+    expect(fastEnd).toHaveBeenCalledWith(viewport, null, 'smooth');
     expect(prevented).toBe(1);
   });
 
@@ -115,15 +121,86 @@ describe('FeedScrollerButton', () => {
       { align: string; margin: number; behavior: string },
     ];
     expect(resolver()).toBe(viewport.firstElementChild);
-    expect(options).toEqual({ align: 'start', margin: 48, behavior: 'smooth' });
+    expect(options).toMatchObject({ align: 'start', margin: 48, behavior: 'smooth' });
   });
 
-  it('цели нет (всё прочитано) — плавная «в конец», не мгновенный телепорт', () => {
+  it('цель вне окна ленты (#1134): единый Telegram-перелёт через fastJumpToMessage', () => {
+    // Плашки и строки в DOM нет — цель за окном ленты (виртуализация).
+    const viewport = makeViewport('');
+    const feedWindow = {
+      reveal: () => false,
+      revealTail: () => true,
+      restore: () => false,
+      mountAround: () => true,
+      isTailMounted: () => true,
+      scrollTarget: vi.fn(() => 5200),
+      afterScroll: vi.fn(),
+    };
+    render(
+      <FeedScrollerButton viewportRef={ref(viewport)} firstUnreadId="m7" feedWindow={feedWindow} />,
+    );
+    fireEvent.click(screen.getByRole('button'));
+    expect(fastMsg).toHaveBeenCalledTimes(1);
+    const [container, messageId, win, opts] = fastMsg.mock.calls[0] as [
+      HTMLElement,
+      string,
+      typeof feedWindow,
+      { align: string; margin: (node: HTMLElement) => number; findRow: () => HTMLElement | null },
+    ];
+    expect(container).toBe(viewport);
+    expect(messageId).toBe('m7');
+    expect(win).toBe(feedWindow);
+    expect(opts.align).toBe('start');
+    // Отступ зависит от найденного DOM-узла после монтажа окна: плашка — 14, строка — 48.
+    const divider = document.createElement('div');
+    divider.setAttribute('data-divider-for', 'm7');
+    const row = document.createElement('div');
+    row.setAttribute('data-message-id', 'm7');
+    expect(opts.margin(divider)).toBe(14);
+    expect(opts.margin(row)).toBe(48);
+  });
+
+  it('далёкая цель: после синка плашки летит к ЖИВОЙ границе, а не к устаревшему id', () => {
+    const viewport = makeViewport('');
+    const feedWindow = {
+      reveal: () => false,
+      revealTail: () => true,
+      restore: () => false,
+      mountAround: vi.fn(() => true),
+      isTailMounted: () => true,
+      scrollTarget: vi.fn(() => 5200),
+      afterScroll: () => undefined,
+    };
+    let liveId = 'm4';
+    function Host() {
+      const [id, setId] = useState(liveId);
+      liveId = id;
+      return (
+        <FeedScrollerButton
+          viewportRef={ref(viewport)}
+          firstUnreadId={id}
+          unreadCount={3}
+          onBeforeNavigate={() => {
+            flushSync(() => setId('m9')); // как в хосте: syncToLive под flushSync
+          }}
+          feedWindow={feedWindow}
+        />
+      );
+    }
+    render(<Host />);
+    expect(liveId).toBe('m4');
+    fireEvent.click(screen.getByRole('button'));
+    expect(liveId).toBe('m9');
+    expect(fastMsg).toHaveBeenCalledTimes(1);
+    expect(fastMsg.mock.calls[0]![1]).toBe('m9');
+  });
+
+  it('цели нет (всё прочитано) — плавная «в конец» через fastJumpToEnd', () => {
     const viewport = makeViewport('');
     render(<FeedScrollerButton viewportRef={ref(viewport)} />);
     fireEvent.click(screen.getByRole('button'));
     expect(jump).not.toHaveBeenCalled();
-    expect(endSmooth).toHaveBeenCalledWith(viewport);
+    expect(fastEnd).toHaveBeenCalledWith(viewport, null, 'smooth');
     expect(prevented).toBe(1);
   });
 
