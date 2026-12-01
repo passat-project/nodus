@@ -19,7 +19,11 @@ overrides:
   # и @fastify/static>glob (рантайм api, #372);
   # engine.io 6.6.9 → 6.6.10 (Socket.IO DoS, патч мажора — транзитивный из gateway).
   brace-expansion@>=4.0.0: 5.0.12
-  engine.io@>=6.6.0: 6.6.10
+  engine.io@>=6.6.0: 6.6.12
+  # cross-spawn critical GHSA-ghv9-86vm-4v8m (Windows command injection
+  # при spawn batch-файлов, 01.12.2026): транзитивно из eslint/prisma/dev-
+  # инструментария; патч 7.1.0 той же линии, блокирует CI-аудит.
+  cross-spawn@>=7.0.0 <7.1.0: 7.1.0
   # proxy-addr critical (IP spoofing через v4-mapped, 10.2026) и source-map-js
   # high (event-loop DoS, 10.2026): транзитивно из shadcn CLI (ui-инструментарий,
   # не рантайм прода) — свежие advisories блокировали CI-аудит всех веток (#212).
