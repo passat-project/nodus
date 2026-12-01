@@ -119,4 +119,12 @@ export interface CustomFieldRegistry {
     removedFieldIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void>;
+
+  /** Идемпотентная допривязка системных атрибутов каталога (#464): работает
+   *  для любого `RegistryTarget` (включая `process_type`), ничего не удаляет. */
+  ensureBindings?(
+    target: RegistryTarget,
+    fieldIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void>;
 }

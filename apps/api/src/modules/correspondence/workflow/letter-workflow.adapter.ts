@@ -4,7 +4,6 @@ import {
   ErrorCode,
   sameCustomFieldValue,
   type CustomFieldValue,
-  type CustomFieldValues,
   type ProjectRole,
   type TransitionFormInput,
   type WorkflowActorRole,
@@ -23,7 +22,6 @@ import type {
   WorkflowEntityAdapter,
   WorkflowEntityStage,
   WorkflowFormApplied,
-  WorkflowGateFacts,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
 import {
@@ -35,17 +33,16 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { LetterFieldsWriter } from '../letters/letter-fields.writer.js';
-import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LetterResolutionWriter } from '../letters/letter-resolution.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterFormApplier } from './letter-form.applier.js';
 import { LetterOutgoingFormApplier } from './letter-outgoing-form.applier.js';
 import {
   TASK_FIELDS,
-  deadlineDiff,
-  participantDiff,
+  buildLetterNumberTarget,
+  letterGateFactsOf,
+  recordResolutionDiff,
   resolutionChangeOf,
-  scalarDiff,
 } from './letter-form-fields.js';
 import { letterRolePeople, letterRolesOf } from './letter-role-people.js';
 import { LetterStageMover } from './letter-stage.mover.js';
@@ -135,7 +132,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
       pressRoundExists,
       inOpenPress,
-      facts: this.factsOf(
+      facts: letterGateFactsOf(
         letter,
         participants,
         definitions.map((d) => d.id),
@@ -219,15 +216,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
         : letter;
     if (hasChange) {
       const before = await this.letters.participants(letterId, tx);
-      const currentOf = (role: string): string[] =>
-        before.filter((participant) => participant.role === role).map((p) => p.userId);
-      participantDiff(formFields, 'observerIds', currentOf('observer'), change.observerIds);
-      participantDiff(formFields, 'readerIds', currentOf('reader'), change.readerIds);
-      scalarDiff(formFields, 'resolution', fresh.resolution, change.resolution);
-      scalarDiff(formFields, 'executorId', fresh.executorId, change.executorId);
-      scalarDiff(formFields, 'addresseeId', fresh.addresseeId, change.addresseeId);
-      scalarDiff(formFields, 'projectId', fresh.projectId, change.projectId);
-      deadlineDiff(formFields, fresh.responseDeadline, change.deadline);
+      recordResolutionDiff(formFields, fresh, before, change);
       await this.resolution.apply(tx, fresh, change, actor.id);
     }
     // Атрибуты окна — штатный писатель значений письма (#632, Р4): замок
@@ -334,61 +323,13 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     return this.letters.restateStage(stageId, systemState);
   }
 
-  /** Факты писем (#55, #463): гейты задачи нейтральны; срок письма живой,
-   *  заполненность полей категории — по строке письма и ролям участников. */
-  private factsOf(
-    letter: LetterDetailRow,
-    participants: readonly { userId: string; role: string }[],
-    activeCustomFieldIds: readonly string[],
-  ): WorkflowGateFacts {
-    return {
-      stageId: letter.stageId,
-      acceptRequired: false,
-      creatorIsAssignee: false,
-      openSubtasks: 0,
-      reviewSubtasks: 0,
-      checklistDone: 0,
-      checklistTotal: 0,
-      spentMinutes: 0,
-      description: '',
-      deadline: letter.responseDeadline,
-      assigneeId: null,
-      plannedMinutes: null,
-      hasResult: false,
-      resultFileCount: 0,
-      customFields: (letter.customFields ?? {}) as CustomFieldValues,
-      activeCustomFieldIds: new Set(activeCustomFieldIds),
-      filledFields: {
-        resolution: Boolean(letter.resolution),
-        executor: Boolean(letter.executorId),
-        project: Boolean(letter.projectId),
-        // Получатели ознакомления — строки участников роли `reader` (#463).
-        readers: participants.some((participant) => participant.role === 'reader'),
-        addressee: Boolean(letter.addresseeId),
-      },
-    };
-  }
-
   async numberTarget(tx: TransactionClient, letterId: string): Promise<NumberTarget> {
     const letter = await this.letters.findDetailById(letterId, tx);
     if (!letter) throw DomainException.notFound('Letter not found');
     const contexts = letter.projectId
       ? await this.projects.numberContext([letter.projectId], [], tx)
       : { projects: [], nodes: [] };
-    const project = contexts.projects[0];
-    return {
-      host: 'letter',
-      typeId: letter.typeId,
-      folders: [],
-      projectId: project?.id ?? null,
-      portfolioId: project?.portfolioId ?? null,
-      projectTypeId: project?.typeId ?? null,
-      parentTaskId: null,
-      sources: {
-        self: (letter.customFields ?? {}) as Record<string, unknown>,
-        project: project?.values ?? null,
-      },
-    };
+    return buildLetterNumberTarget(letter, contexts.projects[0]);
   }
 
   async applyNumbers(

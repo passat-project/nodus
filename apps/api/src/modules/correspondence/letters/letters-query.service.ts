@@ -15,7 +15,6 @@ import {
 import { z } from 'zod';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
@@ -40,16 +39,17 @@ import {
   type TaskOriginReader,
 } from '../../tasks/ports/task-origin-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
-import {
-  canRegisterLetters,
-  canViewConfidential,
-  canViewLetter,
-  letterAccessOf,
-} from '../access/letter-access.js';
+import { canRegisterLetters, canViewLetter, letterAccessOf } from '../access/letter-access.js';
 import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 import { LetterAttachedRefsRepository } from './letter-attached-refs.repository.js';
 import { LetterDtoMapper } from './letter-dto.mapper.js';
 import { LetterHoldersRepository } from './letter-holders.repository.js';
+import {
+  boxWhere,
+  buildSearchWhere,
+  confidentialityWhere,
+  outgoingVisibilityWhere,
+} from './letter-query-where.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LetterThreadingService } from './letter-threading.service.js';
 import type { LetterCursor, LetterDetailRow, LetterListRow } from './letter-row.js';
@@ -100,13 +100,12 @@ export class LettersQueryService {
     }
     const where = {
       AND: [
-        this.boxWhere(q),
+        boxWhere(q),
         ...(q.counterpartyId ? [{ counterpartyId: q.counterpartyId }] : []),
         // Незарегистрированные исходящие видят только их участники (#464).
-        ...(q.box === 'outgoing' ? [this.outgoingVisibilityWhere(user)] : []),
-        // Конфиденциальные вне круга зрителя строки не дают (#461, Р4):
-        // фильтр тот же, что у карточки, — по индексам адресата и участников.
-        ...(q.box === 'new' ? [] : [this.confidentialityWhere(user)]),
+        ...(q.box === 'outgoing' ? [outgoingVisibilityWhere(user)] : []),
+        // Конфиденциальные вне круга зрителя строки не дают (#461, Р4).
+        ...(q.box === 'new' ? [] : [confidentialityWhere(user)]),
         ...(await this.searchWhere(q.search)),
       ],
     };
@@ -250,41 +249,6 @@ export class LettersQueryService {
     return row;
   }
 
-  /** Видимость незарегистрированных исходящих в реестре `box=outgoing` (#464):
-   *  зарегистрированные видны всем (с учётом конфиденциальности), черновик —
-   *  только автору и участникам, активное незарегистрированное — ещё и канцелярии. */
-  private outgoingVisibilityWhere(user: AuthUser) {
-    const registrar = canRegisterLetters(user);
-    return {
-      OR: [
-        { registeredAt: { not: null } },
-        { createdBy: user.id },
-        { signedById: user.id },
-        { participants: { some: { userId: user.id } } },
-        ...(registrar ? [{ systemState: { not: 'backlog' } }] : []),
-      ],
-    };
-  }
-
-  /** Фильтр реестров: конфиденциальные — только участникам и держателям
-   *  права (#461, Р4; круг резолюции #463; автор/подписавший исходящего #464).
-   *  У держателя фильтра нет — видит всё. */
-  private confidentialityWhere(user: AuthUser) {
-    if (canViewConfidential(user)) return {};
-    return {
-      OR: [
-        { confidential: false },
-        { registrarId: user.id },
-        { addresseeId: user.id },
-        { executorId: user.id },
-        { resolverId: user.id },
-        { createdBy: user.id, direction: 'outgoing' },
-        { signedById: user.id },
-        { participants: { some: { userId: user.id } } },
-      ],
-    };
-  }
-
   /** Зарегистрированные не-аннулированные ответы на письма страницы (#464). */
   private async visibleReplies(
     user: AuthUser,
@@ -376,49 +340,9 @@ export class LettersQueryService {
       .slice(0, LETTER_LIMITS.resolvers);
   }
 
-  private boxWhere(q: ListLettersQuery) {
-    const alive = { deletedAt: null };
-    const registered = { registeredAt: { not: null } };
-    switch (q.box) {
-      case 'new':
-        // «Новые» — только незарегистрированные ВХОДЯЩИЕ (#464: черновики
-        // исходящих живут во вкладке «Исходящие»).
-        return { ...alive, registeredAt: null, direction: 'incoming' };
-      case 'incoming':
-        return { ...alive, ...registered, direction: 'incoming' };
-      case 'outgoing':
-        // «Исходящие» включают и черновики/маршрутные до регистрации (фильтр
-        // видимости `outgoingVisibilityWhere` сужает их до круга участников).
-        return { ...alive, direction: 'outgoing' };
-      default:
-        // Без box — только зарегистрированные обоих направлений (палитра,
-        // CRM, вкладка «Письма» контрагента): «Новые» и черновики — отдельно.
-        return { ...alive, ...registered };
-    }
-  }
-
   private async searchWhere(search: string | undefined) {
     if (!search) return [];
     const counterpartyIds = await this.counterparties.searchIds(search, SEARCH_COUNTERPARTIES);
-    // Метасимволы LIKE — литералы (#952 F1): «%» в поле поиска не должен
-    // находить весь реестр.
-    const needle = escapeLikePattern(search);
-    return [
-      {
-        OR: [
-          { subject: { contains: needle, mode: 'insensitive' as const } },
-          { regNumber: { contains: needle, mode: 'insensitive' as const } },
-          { theirNumber: { contains: needle, mode: 'insensitive' as const } },
-          // Поиск по номеру любого приложенного письма (#461, Р8): «456»
-          // находит конверт, в котором лежит лист № 456.
-          {
-            attachedRefs: {
-              some: { number: { contains: needle, mode: 'insensitive' as const } },
-            },
-          },
-          ...(counterpartyIds.length > 0 ? [{ counterpartyId: { in: counterpartyIds } }] : []),
-        ],
-      },
-    ];
+    return buildSearchWhere(search, counterpartyIds);
   }
 }

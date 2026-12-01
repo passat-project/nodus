@@ -5,7 +5,11 @@ import { parseForm } from '../workflow/transition-form.js';
 import { parseRules } from '../workflow/transition-rules.js';
 import { catalogUuid } from './catalog-ids.js';
 import { resolveCatalogRefs, type CatalogRefs } from './catalog-refs.js';
-import type { CatalogActionData, CatalogRepository } from './catalog.repository.js';
+import type {
+  CatalogActionData,
+  CatalogRepository,
+  CatalogStageData,
+} from './catalog.repository.js';
 import type { CatalogAction, CatalogRule, CatalogTemplate } from './system-catalog.js';
 
 /**
@@ -127,4 +131,19 @@ export async function seedRules(
     );
   }
   await ctx.repo.saveRules(ctx.tx, ctx.workflowId, rules);
+}
+
+/** Поля системной стадии, разошедшиеся с каталогом (null — совпадает). */
+export function stageDrift(
+  found: CatalogStageData,
+  want: CatalogStageData,
+): Partial<CatalogStageData> | null {
+  const drift: Partial<CatalogStageData> = {};
+  if (found.name !== want.name) drift.name = want.name;
+  if (found.color !== want.color) drift.color = want.color;
+  if (found.sortOrder !== want.sortOrder) drift.sortOrder = want.sortOrder;
+  if (found.systemState !== want.systemState) drift.systemState = want.systemState;
+  if (found.outcome !== want.outcome) drift.outcome = want.outcome;
+  if (found.isInitial !== want.isInitial) drift.isInitial = want.isInitial;
+  return Object.keys(drift).length > 0 ? drift : null;
 }

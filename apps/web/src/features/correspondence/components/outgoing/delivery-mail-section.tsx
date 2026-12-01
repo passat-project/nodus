@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, TriangleAlert, Upload, X } from 'lucide-react';
+import { TriangleAlert, Upload } from 'lucide-react';
 import type { LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -12,10 +12,10 @@ import { formatBytes } from '../../../../shared/lib/format.js';
 import type { WindowSectionControl } from '../../../../shared/workflow/transition-window/window-sections.js';
 import { useUploadLetterAttachments } from '../../api/letters-outgoing-mutations.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
+import { EmailChipsField } from './email-chips-field.js';
 
 const t = ui.letters.outgoing;
 const MAX_EMAIL_BYTES = 50 * 1024 * 1024;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Секция окна `delivery_mail` (#464): отправка зарегистрированного исходящего
@@ -58,8 +58,6 @@ export function DeliveryMailSection({
 
   const [to, setTo] = useState<string[]>(initialTo);
   const [cc, setCc] = useState<string[]>(letter.sentToEmails?.cc ?? []);
-  const [toDraft, setToDraft] = useState('');
-  const [ccDraft, setCcDraft] = useState('');
   const [touchedTo, setTouchedTo] = useState(false);
 
   // Как только догрузились контакты контрагента, предзаполняем «Кому», если пользователь ещё не правил.
@@ -143,18 +141,6 @@ export function DeliveryMailSection({
     to,
   ]);
 
-  const addAddress = (
-    raw: string,
-    list: string[],
-    setter: (next: string[]) => void,
-    clear: () => void,
-  ) => {
-    const email = raw.trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) return;
-    if (!list.includes(email)) setter([...list, email]);
-    clear();
-  };
-
   const toggleAttachment = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
@@ -199,137 +185,25 @@ export function DeliveryMailSection({
         </div>
       ) : null}
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">
-          {t.sendMailTo}
-          <span className="ml-0.5 text-primary">*</span>
-        </span>
-        {contactEmails.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {contactEmails.map((item) => {
-              const active = to.includes(item.email);
-              return (
-                <button
-                  key={item.email}
-                  type="button"
-                  disabled={ctl.disabled}
-                  onClick={() => {
-                    setTouchedTo(true);
-                    setTo((prev) =>
-                      prev.includes(item.email)
-                        ? prev.filter((x) => x !== item.email)
-                        : [...prev, item.email],
-                    );
-                  }}
-                  className={`rounded-md border px-2 py-0.5 text-xs transition-colors ${
-                    active
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border text-muted-foreground hover:bg-accent'
-                  }`}
-                >
-                  {item.label} ({item.email})
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-        <div className="flex flex-wrap gap-1.5">
-          {to.map((email) => (
-            <span
-              key={email}
-              className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 font-mono text-xs text-secondary-foreground"
-            >
-              {email}
-              <button
-                type="button"
-                disabled={ctl.disabled}
-                aria-label={`${t.removeAttachment}: ${email}`}
-                onClick={() => {
-                  setTouchedTo(true);
-                  setTo((prev) => prev.filter((x) => x !== email));
-                }}
-              >
-                <X className="size-3" />
-              </button>
-            </span>
-          ))}
-        </div>
-        <div className="flex gap-1.5">
-          <Input
-            value={toDraft}
-            disabled={ctl.disabled}
-            onChange={(e) => setToDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                setTouchedTo(true);
-                addAddress(toDraft, to, setTo, () => setToDraft(''));
-              }
-            }}
-            placeholder={t.sendMailAddEmail}
-            className="h-8 text-sm"
-          />
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={ctl.disabled || !EMAIL_RE.test(toDraft.trim())}
-            onClick={() => {
-              setTouchedTo(true);
-              addAddress(toDraft, to, setTo, () => setToDraft(''));
-            }}
-          >
-            <Plus className="size-3.5" />
-          </Button>
-        </div>
-      </div>
+      <EmailChipsField
+        label={t.sendMailTo}
+        required
+        emails={to}
+        disabled={ctl.disabled}
+        quickContacts={contactEmails}
+        onChange={(next) => {
+          setTouchedTo(true);
+          setTo(next);
+        }}
+      />
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">{t.sendMailCc}</span>
-        {cc.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {cc.map((email) => (
-              <span
-                key={email}
-                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground"
-              >
-                {email}
-                <button
-                  type="button"
-                  disabled={ctl.disabled}
-                  onClick={() => setCc((prev) => prev.filter((x) => x !== email))}
-                >
-                  <X className="size-3" />
-                </button>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        <div className="flex gap-1.5">
-          <Input
-            value={ccDraft}
-            disabled={ctl.disabled}
-            onChange={(e) => setCcDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addAddress(ccDraft, cc, setCc, () => setCcDraft(''));
-              }
-            }}
-            placeholder={t.sendMailAddEmail}
-            className="h-8 text-sm"
-          />
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={ctl.disabled || !EMAIL_RE.test(ccDraft.trim())}
-            onClick={() => addAddress(ccDraft, cc, setCc, () => setCcDraft(''))}
-          >
-            <Plus className="size-3.5" />
-          </Button>
-        </div>
-      </div>
+      <EmailChipsField
+        label={t.sendMailCc}
+        emails={cc}
+        disabled={ctl.disabled}
+        chipTone="muted"
+        onChange={setCc}
+      />
 
       <div className="flex flex-col gap-1">
         <span className="text-xs font-medium text-muted-foreground">

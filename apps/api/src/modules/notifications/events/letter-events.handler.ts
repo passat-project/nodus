@@ -120,7 +120,7 @@ export class LetterLifecycleNotifyHandler {
     if (!letterId) return;
 
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED) {
-      if (event.payload.toStageName === 'На регистрацию') {
+      if (event.payload.toStageName === 'На регистрации') {
         const registrars = await this.writer.registrars();
         await this.writer.writeToUsers(event, registrars, {
           kind: 'step_notice',

@@ -86,6 +86,7 @@ export * from './projects/node-kind.schemas.js';
 export * from './projects/structure.schemas.js';
 export * from './counterparties/counterparty.schemas.js';
 export * from './correspondence/letter.schemas.js';
+export * from './correspondence/letter-requests.schemas.js';
 export * from './correspondence/letter-registration.schemas.js';
 export * from './correspondence/letter-transitions.schemas.js';
 export * from './correspondence/outgoing-constants.js';

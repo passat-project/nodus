@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { FileText, Loader2, Lock, Paperclip, Reply, Upload, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Loader2, Reply } from 'lucide-react';
 import type {
   ContactRef,
   CounterpartyRef,
@@ -12,7 +12,6 @@ import {
   customFieldIdOfKey,
   effectiveCreationForm,
   isCreationValueFilled,
-  slotLabel,
   ui,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -32,19 +31,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import { Switch } from '@nodus/ui/components/switch';
 
 import { apiUpload } from '../../../../shared/api-client.js';
-import { projectsAvailable } from '../../../../shared/api/projects-available.js';
-import { CounterpartyCombobox } from '../../../../shared/counterparties/counterparty-combobox.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
-import { formatBytes } from '../../../../shared/lib/format.js';
-import { ProjectPicker } from '../../../../shared/ui/project-picker.js';
 import { useCreateOutgoingLetter } from '../../api/letters-outgoing-mutations.js';
 import { useLetterTypes } from '../../api/letters-queries.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
-import { SignerField } from '../registration/signer-field.js';
+import { OutgoingDialogFields } from './outgoing-dialog-fields.js';
 
 const t = ui.letters.outgoing;
 
@@ -104,8 +97,6 @@ export function OutgoingLetterDialog({
   const [attachments, setAttachments] = useState<File[]>([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
 
-  const mainInputRef = useRef<HTMLInputElement>(null);
-  const attInputRef = useRef<HTMLInputElement>(null);
   const createOutgoing = useCreateOutgoingLetter();
   const { data: definitions = [] } = useCustomFieldDefinitions('letter');
 
@@ -123,6 +114,21 @@ export function OutgoingLetterDialog({
         ? definitions.filter((d) => bindingsOf(d).processTypeIds.includes(activeType.id))
         : [],
     [activeType, definitions],
+  );
+  const defsById = useMemo(() => new Map(typeDefinitions.map((d) => [d.id, d])), [typeDefinitions]);
+  // Атрибуты, которые уже явно размещены в форме создания (или зафиксированы пресетом),
+  // не дублируем в нижнем блоке.
+  const formCustomFieldIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const slot of creationSlots(form)) {
+      const cfId = customFieldIdOfKey(slot.key);
+      if (cfId) ids.add(cfId);
+    }
+    return ids;
+  }, [form]);
+  const extraDefinitions = useMemo(
+    () => typeDefinitions.filter((d) => !formCustomFieldIds.has(d.id)),
+    [formCustomFieldIds, typeDefinitions],
   );
 
   const canSubmit = useMemo(() => {
@@ -253,191 +259,38 @@ export function OutgoingLetterDialog({
               />
             </div>
 
-            {visibleSlots.map((slot) => {
-              const label = slotLabel(slot, { definitions: typeDefinitions });
-              const reqMark = slot.required ? <span className="ml-0.5 text-primary">*</span> : null;
-              if (slot.key === 'counterparty') {
-                return (
-                  <div key={slot.key} className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {label}
-                      {reqMark}
-                    </span>
-                    <CounterpartyCombobox
-                      ariaLabel={label}
-                      value={counterparty}
-                      onChange={(ref) => {
-                        setCounterparty(ref);
-                        if (ref?.id !== counterparty?.id) setSigner(null);
-                      }}
-                    />
-                  </div>
-                );
-              }
-              if (slot.key === 'signer') {
-                return (
-                  <div key={slot.key} className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {label}
-                      {reqMark}
-                    </span>
-                    <SignerField
-                      counterpartyId={counterparty?.id ?? null}
-                      value={signer}
-                      onChange={setSigner}
-                    />
-                  </div>
-                );
-              }
-              if (slot.key === 'project' && projectsAvailable('letters')) {
-                return (
-                  <div key={slot.key} className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {label}
-                      {reqMark}
-                    </span>
-                    <ProjectPicker
-                      ariaLabel={label}
-                      value={projectId ?? undefined}
-                      onChange={(next) => setProjectId(next ?? null)}
-                    />
-                  </div>
-                );
-              }
-              if (slot.key === 'mainDocument') {
-                return (
-                  <div key={slot.key} className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">{label}</span>
-                    <input
-                      ref={mainInputRef}
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        setMainFile(e.target.files?.[0] ?? null);
-                        e.target.value = '';
-                      }}
-                    />
-                    {mainFile ? (
-                      <div className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-sm">
-                        <FileText className="size-4 shrink-0 text-primary" />
-                        <span className="min-w-0 flex-1 truncate">{mainFile.name}</span>
-                        <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {formatBytes(mainFile.size)}
-                        </span>
-                        <button type="button" onClick={() => setMainFile(null)}>
-                          <X className="size-3.5 text-muted-foreground hover:text-foreground" />
-                        </button>
-                      </div>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={submitting}
-                        onClick={() => mainInputRef.current?.click()}
-                        className="w-fit"
-                      >
-                        <Upload className="size-3.5" data-icon="inline-start" />
-                        {t.uploadDocument}
-                      </Button>
-                    )}
-                  </div>
-                );
-              }
-              if (slot.key === 'attachments') {
-                return (
-                  <div key={slot.key} className="flex flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">{label}</span>
-                    <input
-                      ref={attInputRef}
-                      type="file"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        const list = Array.from(e.target.files ?? []);
-                        if (list.length > 0) setAttachments((prev) => [...prev, ...list]);
-                        e.target.value = '';
-                      }}
-                    />
-                    {attachments.length > 0 ? (
-                      <div className="flex flex-col gap-1">
-                        {attachments.map((file, idx) => (
-                          <div
-                            key={`${file.name}-${idx}`}
-                            className="flex items-center gap-2 rounded-md border border-border px-2.5 py-1 text-xs"
-                          >
-                            <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className="min-w-0 flex-1 truncate">{file.name}</span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                            >
-                              <X className="size-3.5 text-muted-foreground hover:text-foreground" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={submitting}
-                      onClick={() => attInputRef.current?.click()}
-                      className="w-fit"
-                    >
-                      <Paperclip className="size-3.5" data-icon="inline-start" />
-                      {t.addAttachment}
-                    </Button>
-                  </div>
-                );
-              }
-              if (slot.key === 'confidential') {
-                const lockedConfidential = Boolean(replyTo?.confidential);
-                return (
-                  <div key={slot.key} className="flex items-center justify-between gap-3 pt-1">
-                    <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                      <Lock className="size-3.5" />
-                      {label}
-                    </span>
-                    <Switch
-                      checked={lockedConfidential ? true : confidential}
-                      disabled={submitting || lockedConfidential}
-                      onCheckedChange={setConfidential}
-                    />
-                  </div>
-                );
-              }
-              return null;
-            })}
-
-            {typeDefinitions.length > 0 ? (
-              <div className="mt-1 flex flex-col gap-2">
-                {typeDefinitions.map((definition) => (
-                  <div key={definition.id} className="flex min-w-0 flex-col gap-1">
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {definition.name}
-                    </span>
-                    <CustomFieldEditor
-                      definition={definition}
-                      value={customFields[definition.id]}
-                      refs={[]}
-                      variant="form"
-                      onCommit={(next) => {
-                        setCustomFields((prev) => {
-                          const updated = { ...prev };
-                          if (next === null) delete updated[definition.id];
-                          else updated[definition.id] = next;
-                          return updated;
-                        });
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
+            <OutgoingDialogFields
+              visibleSlots={visibleSlots}
+              typeDefinitions={typeDefinitions}
+              extraDefinitions={extraDefinitions}
+              defsById={defsById}
+              counterparty={counterparty}
+              onCounterpartyChange={(ref) => {
+                setCounterparty(ref);
+                if (ref?.id !== counterparty?.id) setSigner(null);
+              }}
+              signer={signer}
+              onSignerChange={setSigner}
+              projectId={projectId}
+              onProjectChange={setProjectId}
+              mainFile={mainFile}
+              onMainFileChange={setMainFile}
+              attachments={attachments}
+              onAttachmentsChange={setAttachments}
+              confidential={confidential}
+              lockedConfidential={Boolean(replyTo?.confidential)}
+              onConfidentialChange={setConfidential}
+              customFields={customFields}
+              onCustomFieldChange={(fieldId, next) => {
+                setCustomFields((prev) => {
+                  const updated = { ...prev };
+                  if (next === null) delete updated[fieldId];
+                  else updated[fieldId] = next;
+                  return updated;
+                });
+              }}
+              submitting={submitting}
+            />
           </div>
 
           <DialogFooter className="shrink-0">

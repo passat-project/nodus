@@ -255,6 +255,22 @@ export class DefinitionsRepository {
     });
   }
 
+  /** Идемпотентная привязка системных атрибутов к месту (в т.ч. `process_type`,
+   *  #464): добавляет недостающие строки в `field_bindings`, существующие
+   *  и ручные привязки не трогает. */
+  async ensureBindings(
+    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetId: string,
+    fieldIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (fieldIds.length === 0) return;
+    await this.db(tx).fieldBinding.createMany({
+      data: fieldIds.map((definitionId) => ({ definitionId, targetKind, targetId })),
+      skipDuplicates: true,
+    });
+  }
+
   /** Значение глобальной переменной: upsert одной строки (PK = определение);
    *  null — очистка (строка удаляется, DTO отдаёт null). */
   async putCompanyValue(

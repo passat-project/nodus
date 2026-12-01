@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { Permission, type AuthUser } from '@nodus/contracts';
+
+import {
+  boxWhere,
+  buildSearchWhere,
+  confidentialityWhere,
+  outgoingVisibilityWhere,
+} from './letter-query-where.js';
+
+const USER: AuthUser = {
+  id: 'u-1',
+  email: 'u1@nodus.by',
+  displayName: 'Сотрудник',
+  permissions: [],
+};
+const REGISTRAR: AuthUser = {
+  ...USER,
+  id: 'u-reg',
+  permissions: [Permission.CORRESPONDENCE_REGISTER],
+};
+const CONF_VIEWER: AuthUser = {
+  ...USER,
+  id: 'u-conf',
+  permissions: [Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL],
+};
+
+describe('letter-query-where (#464)', () => {
+  it('outgoingVisibilityWhere открывает канцелярии только активные (не backlog) незарегистрированные', () => {
+    const employeeWhere = outgoingVisibilityWhere(USER);
+    expect(employeeWhere.OR).not.toContainEqual({ systemState: { not: 'backlog' } });
+
+    const regWhere = outgoingVisibilityWhere(REGISTRAR);
+    expect(regWhere.OR).toContainEqual({ systemState: { not: 'backlog' } });
+  });
+
+  it('confidentialityWhere пуст для держателя права view_confidential и включает createdBy для исходящих', () => {
+    expect(confidentialityWhere(CONF_VIEWER)).toEqual({});
+    const where = confidentialityWhere(USER) as { OR: unknown[] };
+    expect(where.OR).toContainEqual({ createdBy: 'u-1', direction: 'outgoing' });
+    expect(where.OR).toContainEqual({ signedById: 'u-1' });
+  });
+
+  it('boxWhere разделяет new (только incoming), incoming, outgoing и общий реестр', () => {
+    expect(boxWhere({ box: 'new', limit: 20 })).toEqual({
+      deletedAt: null,
+      registeredAt: null,
+      direction: 'incoming',
+    });
+    expect(boxWhere({ box: 'incoming', limit: 20 })).toEqual({
+      deletedAt: null,
+      registeredAt: { not: null },
+      direction: 'incoming',
+    });
+    expect(boxWhere({ box: 'outgoing', limit: 20 })).toEqual({
+      deletedAt: null,
+      direction: 'outgoing',
+    });
+    expect(boxWhere({ limit: 20 })).toEqual({
+      deletedAt: null,
+      registeredAt: { not: null },
+    });
+  });
+
+  it('buildSearchWhere экранирует LIKE-метасимволы и добавляет контрагентов', () => {
+    const [cond] = buildSearchWhere('100%', ['cp-1']);
+    expect(cond!.OR).toContainEqual({ counterpartyId: { in: ['cp-1'] } });
+  });
+});

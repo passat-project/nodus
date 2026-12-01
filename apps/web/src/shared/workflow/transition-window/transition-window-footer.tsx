@@ -1,0 +1,127 @@
+import { Loader2 } from 'lucide-react';
+import type { TransitionBlockReason } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { DialogFooter } from '@nodus/ui/components/dialog';
+import { Textarea } from '@nodus/ui/components/textarea';
+
+import { gateReasonsText } from '../../tasks/transition-error.js';
+import { ConditionsList } from './conditions-list.js';
+import type { GateDetailsHost } from './gate-details.js';
+import type { WindowConditionLine } from './window-conditions.js';
+import { missingLabel } from './window-labels.js';
+
+/** Сообщение об ошибке отправки окна перехода (пропущенные разделы и гейты). */
+export function TransitionWindowError({
+  error,
+}: {
+  error: { missing?: readonly string[]; reasons?: readonly TransitionBlockReason[] } | null;
+}) {
+  if (!error) return null;
+  return (
+    <p className="text-xs text-danger" role="alert">
+      {ui.tasks.window.submitFailed}
+      {error.missing && error.missing.length > 0
+        ? ` (${error.missing.map(missingLabel).join(', ')})`
+        : ''}
+      {error.reasons && error.reasons.length > 0
+        ? ` — ${ui.tasks.processBlockedMissing} ${gateReasonsText(error.reasons)}`
+        : ''}
+    </p>
+  );
+}
+
+/**
+ * Нижняя панель окна перехода (`TransitionWindow`): список условий/гейтов,
+ * ввод причины обхода (если доступен) и кнопки действий.
+ */
+export function TransitionWindowFooter({
+  lines,
+  reasons,
+  gate,
+  onOpenChecklist,
+  onOpenSubtasks,
+  canOverride,
+  overrideOpen,
+  overrideReason,
+  onOverrideOpen,
+  onOverrideReasonChange,
+  onSubmitOverride,
+  onCancel,
+  onSubmit,
+  canSubmit,
+  submitting,
+  isPreview,
+  submitText,
+}: {
+  lines: readonly WindowConditionLine[];
+  reasons: readonly TransitionBlockReason[];
+  gate?: GateDetailsHost;
+  onOpenChecklist?: () => void;
+  onOpenSubtasks?: () => void;
+  canOverride: boolean;
+  overrideOpen: boolean;
+  overrideReason: string;
+  onOverrideOpen: () => void;
+  onOverrideReasonChange: (next: string) => void;
+  onSubmitOverride: () => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+  canSubmit: boolean;
+  submitting?: boolean;
+  isPreview: boolean;
+  submitText: string;
+}) {
+  return (
+    <div className="flex shrink-0 flex-col gap-3 border-t-0 pt-1">
+      <ConditionsList
+        lines={lines}
+        reasons={reasons}
+        gate={gate}
+        onOpenChecklist={onOpenChecklist}
+        onOpenSubtasks={onOpenSubtasks}
+      />
+      {canOverride && overrideOpen ? (
+        <Textarea
+          value={overrideReason}
+          onChange={(e) => onOverrideReasonChange(e.target.value)}
+          maxLength={500}
+          placeholder={ui.tasks.overrideReason}
+          aria-label={ui.tasks.overrideReason}
+          className="min-h-14 text-sm"
+        />
+      ) : null}
+      <DialogFooter>
+        <Button variant="ghost" onClick={onCancel} disabled={Boolean(submitting)}>
+          {ui.common.cancel}
+        </Button>
+        {canOverride && !overrideOpen ? (
+          <Button variant="outline" onClick={onOverrideOpen}>
+            {ui.tasks.overrideGate}
+          </Button>
+        ) : null}
+        {canOverride && overrideOpen ? (
+          <Button
+            variant="outline"
+            disabled={!overrideReason.trim() || submitting}
+            onClick={onSubmitOverride}
+          >
+            {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
+            {ui.tasks.overrideGate}
+          </Button>
+        ) : null}
+        <Button
+          disabled={!canSubmit || Boolean(submitting) || isPreview}
+          onClick={onSubmit}
+          aria-busy={submitting || undefined}
+        >
+          {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
+          {submitText}
+        </Button>
+      </DialogFooter>
+      {isPreview ? (
+        <p className="text-xs text-muted-foreground">{ui.tasks.window.previewNote}</p>
+      ) : null}
+    </div>
+  );
+}

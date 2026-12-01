@@ -15,12 +15,14 @@ import { useDeliveryMethods } from '../../api/letters-queries.js';
 
 const t = ui.letters.outgoing;
 
-/** Возвращает текущие локальные дату и время в формате `YYYY-MM-DDTHH:mm` для `<input type="datetime-local">`. */
-function nowLocalInput(): string {
+/** Возвращает сегодняшнюю локальную дату в формате `YYYY-MM-DD` для `<input type="date">`. */
+function todayLocalDate(): string {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Секция окна `delivery_other` (#464): фиксация отправки исходящего иным
@@ -30,23 +32,21 @@ function nowLocalInput(): string {
 export function DeliveryOtherSection({ ctl }: { ctl: WindowSectionControl }) {
   const { data: methods = [] } = useDeliveryMethods();
   const [sendMethodId, setSendMethodId] = useState<string>('');
-  const [sentAtLocal, setSentAtLocal] = useState<string>(nowLocalInput);
+  const [sentAtDate, setSentAtDate] = useState<string>(todayLocalDate);
   const [note, setNote] = useState('');
 
   useEffect(() => {
-    const parsedDate = sentAtLocal ? new Date(sentAtLocal) : null;
-    const valid =
-      sendMethodId.length > 0 && parsedDate !== null && !Number.isNaN(parsedDate.getTime());
+    const valid = sendMethodId.length > 0 && ISO_DATE_RE.test(sentAtDate);
     ctl.setDeliveryOther(
       valid
         ? {
             sendMethodId,
-            sentAt: parsedDate!.toISOString(),
+            sentAt: sentAtDate,
             ...(note.trim() ? { note: note.trim() } : {}),
           }
         : null,
     );
-  }, [ctl, note, sendMethodId, sentAtLocal]);
+  }, [ctl, note, sendMethodId, sentAtDate]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -75,10 +75,10 @@ export function DeliveryOtherSection({ ctl }: { ctl: WindowSectionControl }) {
           <span className="ml-0.5 text-primary">*</span>
         </span>
         <Input
-          type="datetime-local"
-          value={sentAtLocal}
+          type="date"
+          value={sentAtDate}
           disabled={ctl.disabled}
-          onChange={(e) => setSentAtLocal(e.target.value)}
+          onChange={(e) => setSentAtDate(e.target.value)}
           className="h-8 font-mono text-sm tabular-nums"
         />
       </div>

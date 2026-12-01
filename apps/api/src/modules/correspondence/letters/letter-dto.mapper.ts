@@ -4,7 +4,6 @@ import {
   isPdfDerivativeCandidate,
   ui,
   type CustomFieldRef,
-  type CustomFieldValues,
   type LetterAccess,
   type LetterAttachment,
   type LetterCounterpartySuggestion,
@@ -50,7 +49,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canManageRelations } from '../access/letter-access.js';
-import { bodyOf, mailInfoOf, peopleOfRole } from './letter-detail.parts.js';
+import { bodyOf, buildLetterListItem, mailInfoOf, peopleOfRole } from './letter-detail.parts.js';
 import { letterListAttributes } from './letter-list-attributes.js';
 import type {
   LetterAttachedRefRow,
@@ -147,74 +146,7 @@ export class LetterDtoMapper {
       hasUnreadChat?: boolean;
     },
   ): LetterListItem {
-    const stage = refs.stages.get(row.stageId);
-    return {
-      id: row.id,
-      typeId: row.typeId,
-      direction: row.direction as LetterListItem['direction'],
-      stage: {
-        id: row.stageId,
-        name: stage?.name ?? 'Статус',
-        order: stage?.sortOrder ?? 0,
-        systemState: (stage?.systemState ??
-          row.systemState) as LetterListItem['stage']['systemState'],
-        color: (stage?.color ?? 'neutral') as LetterListItem['stage']['color'],
-        outcome: (stage?.outcome ?? row.stageOutcome ?? null) as LetterListItem['stage']['outcome'],
-      },
-      regNumber: row.regNumber,
-      regDate: dateOnly(row.regDate),
-      registeredAt: row.registeredAt?.toISOString() ?? null,
-      receivedAt: row.receivedAt.toISOString(),
-      source: row.source as LetterListItem['source'],
-      mailFromName: row.mailFromName,
-      mailFromAddress: row.mailFromAddress,
-      subject: row.subject,
-      counterparty: row.counterpartyId
-        ? (refs.counterparties.get(row.counterpartyId) ?? null)
-        : null,
-      theirNumber: row.theirNumber,
-      theirDate: dateOnly(row.theirDate),
-      receiptMethod: row.receiptMethodId ? (refs.receipts.get(row.receiptMethodId) ?? null) : null,
-      // Проект письма — только видимый смотрящему; невидимый → null (#52 Р13).
-      project: row.projectId ? (refs.projects.get(row.projectId) ?? null) : null,
-      addressee: row.addresseeId ? (refs.users.get(row.addresseeId) ?? null) : null,
-      // Резолюция (#463): исполнитель письма и расписавший — ссылки, как адресат.
-      executor: row.executorId ? (refs.users.get(row.executorId) ?? null) : null,
-      resolver: row.resolverId ? (refs.users.get(row.resolverId) ?? null) : null,
-      // Исходящее (#464): автор, подпись, отправка, отметка «Ответ: Исх-…».
-      author: row.createdBy ? (refs.users.get(row.createdBy) ?? null) : null,
-      signedBy: row.signedById ? (refs.users.get(row.signedById) ?? null) : null,
-      signedAt: row.signedAt?.toISOString() ?? null,
-      signMethod: (row.signMethod ?? null) as LetterListItem['signMethod'],
-      sentAt: row.sentAt?.toISOString() ?? null,
-      sendMethod: row.sendMethodId ? (refs.deliveryMethods.get(row.sendMethodId) ?? null) : null,
-      replies: extras?.replies ?? [],
-      ...(extras?.requiresMyAction !== undefined
-        ? { requiresMyAction: extras.requiresMyAction }
-        : {}),
-      ...(extras?.hasUnreadChat !== undefined ? { hasUnreadChat: extras.hasUnreadChat } : {}),
-      assignmentsTotal: row.assignmentsTotal ?? 0,
-      assignmentsClosed: row.assignmentsClosed ?? 0,
-      spentMinutes: row.assignmentsSpentMinutes ?? 0,
-      closedReason: row.closedReason ?? null,
-      responseDeadline: dateOnly(row.responseDeadline),
-      replyTo,
-      attachmentCount,
-      viewed,
-      confidential: row.confidential,
-      // Атрибуты строки (#632, Р9): значения (формулы типа наложены на
-      // чтении), ссылки и формульное состояние — колонки без N+1.
-      ...(attributes
-        ? {
-            customFields: {
-              ...((row.customFields ?? {}) as CustomFieldValues),
-              ...(attributes.state?.values ?? {}),
-            } as LetterListItem['customFields'],
-            customFieldRefs: attributes.refs as LetterListItem['customFieldRefs'],
-            ...(attributes.state ? { customFieldFormulas: attributes.state.formulas } : {}),
-          }
-        : {}),
-    };
+    return buildLetterListItem(row, refs, attachmentCount, replyTo, viewed, attributes, extras);
   }
 
   async toListItems(

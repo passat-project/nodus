@@ -1,7 +1,12 @@
-import type { TransitionFormInput } from '@nodus/contracts';
+import type { CustomFieldValues, TransitionFormInput } from '@nodus/contracts';
 
 import { companyDate } from '../../../core/time/company-time.js';
-import type { WorkflowFormApplied } from '../../../core/ports/workflow-entity.port.js';
+import type {
+  WorkflowFormApplied,
+  WorkflowGateFacts,
+} from '../../../core/ports/workflow-entity.port.js';
+import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
+import type { LetterDetailRow } from '../letters/letter-row.js';
 import type { LetterResolutionChange } from '../letters/letter-resolution.writer.js';
 
 /**
@@ -74,4 +79,77 @@ export function deadlineDiff(
   deadline: string | null | undefined,
 ): void {
   scalarDiff(fields, 'deadline', isoOf(responseDeadline), deadlineDay(deadline));
+}
+
+/** Факты письма для проверки гейтов движка «Процессы» (#55, #463). */
+export function letterGateFactsOf(
+  letter: LetterDetailRow,
+  participants: readonly { userId: string; role: string }[],
+  activeCustomFieldIds: readonly string[],
+): WorkflowGateFacts {
+  return {
+    stageId: letter.stageId,
+    acceptRequired: false,
+    creatorIsAssignee: false,
+    openSubtasks: 0,
+    reviewSubtasks: 0,
+    checklistDone: 0,
+    checklistTotal: 0,
+    spentMinutes: 0,
+    description: '',
+    deadline: letter.responseDeadline,
+    assigneeId: null,
+    plannedMinutes: null,
+    hasResult: false,
+    resultFileCount: 0,
+    customFields: (letter.customFields ?? {}) as CustomFieldValues,
+    activeCustomFieldIds: new Set(activeCustomFieldIds),
+    filledFields: {
+      resolution: Boolean(letter.resolution),
+      executor: Boolean(letter.executorId),
+      project: Boolean(letter.projectId),
+      readers: participants.some((participant) => participant.role === 'reader'),
+      addressee: Boolean(letter.addresseeId),
+    },
+  };
+}
+
+/** Записывает в журнал перехода дифф всех изменённых полей резолюции. */
+export function recordResolutionDiff(
+  formFields: WorkflowFormApplied['fields'],
+  fresh: LetterDetailRow,
+  beforeParticipants: readonly { userId: string; role: string }[],
+  change: LetterResolutionChange,
+): void {
+  const currentOf = (role: string): string[] =>
+    beforeParticipants.filter((p) => p.role === role).map((p) => p.userId);
+  participantDiff(formFields, 'observerIds', currentOf('observer'), change.observerIds);
+  participantDiff(formFields, 'readerIds', currentOf('reader'), change.readerIds);
+  scalarDiff(formFields, 'resolution', fresh.resolution, change.resolution);
+  scalarDiff(formFields, 'executorId', fresh.executorId, change.executorId);
+  scalarDiff(formFields, 'addresseeId', fresh.addresseeId, change.addresseeId);
+  scalarDiff(formFields, 'projectId', fresh.projectId, change.projectId);
+  deadlineDiff(formFields, fresh.responseDeadline, change.deadline);
+}
+
+/** Собирает цель нумерации (`NumberTarget`) для письма и его проекта (#630). */
+export function buildLetterNumberTarget(
+  letter: LetterDetailRow,
+  project:
+    | { id: string; portfolioId: string | null; typeId: string; values: Record<string, unknown> }
+    | undefined,
+): NumberTarget {
+  return {
+    host: 'letter',
+    typeId: letter.typeId,
+    folders: [],
+    projectId: project?.id ?? null,
+    portfolioId: project?.portfolioId ?? null,
+    projectTypeId: project?.typeId ?? null,
+    parentTaskId: null,
+    sources: {
+      self: (letter.customFields ?? {}) as Record<string, unknown>,
+      project: project?.values ?? null,
+    },
+  };
 }

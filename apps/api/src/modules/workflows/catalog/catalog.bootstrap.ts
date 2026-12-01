@@ -25,7 +25,8 @@ import { parseRules, parsePress } from '../workflow/transition-rules.js';
 import { parseForm } from '../workflow/transition-form.js';
 import { catalogUuid } from './catalog-ids.js';
 import { createCatalogRefs, resolveCatalogRefs, type CatalogRefs } from './catalog-refs.js';
-import { seedActions, seedRules, seedTemplates } from './catalog-seed.js';
+import { seedActions, seedRules, seedTemplates, stageDrift } from './catalog-seed.js';
+export { stageDrift } from './catalog-seed.js';
 import { CatalogRepository, type CatalogStageData } from './catalog.repository.js';
 
 /** Стадия засеяна; `restate` — каталог сменил её группу (задачи — фоном). */
@@ -136,17 +137,16 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         typeIds.set(typeDef.code, type.id);
         // Привязка системных атрибутов исходящего письма (#464): на свежей БД
         // миграция выполнялась до появления `process_types`, поэтому страхуем
-        // привязку идемпотентным `syncPlaceBindings` в бутстрапе.
-        if (typeDef.code === 'letter-outgoing' && this.customFields) {
+        // привязку идемпотентным `ensureBindings` в бутстрапе.
+        if (typeDef.code === 'letter-outgoing' && this.customFields?.ensureBindings) {
           const allDefs = await this.customFields.definitions({}, tx);
           const wanted = [OUTGOING_FIELD_IDS.approvers, OUTGOING_FIELD_IDS.signers].filter((id) =>
             allDefs.some((d) => d.id === id),
           );
           if (wanted.length > 0) {
-            await this.customFields.syncPlaceBindings(
+            await this.customFields.ensureBindings(
               { kind: 'process_type', id: type.id },
               wanted,
-              [],
               tx,
             );
           }
@@ -367,19 +367,4 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     if (row.exists) await this.repo.updateTransition(tx, row.id, data);
     else await this.repo.createTransition(tx, workflowId, t.code, data, row.id);
   }
-}
-
-/** Поля системной стадии, разошедшиеся с каталогом (null — совпадает). */
-export function stageDrift(
-  found: CatalogStageData,
-  want: CatalogStageData,
-): Partial<CatalogStageData> | null {
-  const drift: Partial<CatalogStageData> = {};
-  if (found.name !== want.name) drift.name = want.name;
-  if (found.color !== want.color) drift.color = want.color;
-  if (found.sortOrder !== want.sortOrder) drift.sortOrder = want.sortOrder;
-  if (found.systemState !== want.systemState) drift.systemState = want.systemState;
-  if (found.outcome !== want.outcome) drift.outcome = want.outcome;
-  if (found.isInitial !== want.isInitial) drift.isInitial = want.isInitial;
-  return Object.keys(drift).length > 0 ? drift : null;
 }

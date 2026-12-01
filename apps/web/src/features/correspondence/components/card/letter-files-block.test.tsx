@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { LetterDetail } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+
+import { LetterFilesBlock } from './letter-files-block.js';
+
+const uploadMutate = vi.fn();
+const removeMutate = vi.fn();
+const setMainMutate = vi.fn();
+
+vi.mock('../../api/letters-mutations.js', () => ({
+  useSetMainDocument: () => ({ mutate: setMainMutate, isPending: false }),
+}));
+
+vi.mock('../../api/letters-outgoing-mutations.js', () => ({
+  useUploadLetterAttachments: () => ({ mutate: uploadMutate, isPending: false }),
+  useDeleteLetterAttachment: () => ({ mutate: removeMutate, isPending: false }),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+/** Минимальная карточка исходящего с файлами для проверки блока вложений. */
+function makeLetter(overrides: Partial<LetterDetail> = {}): LetterDetail {
+  return {
+    id: 'l-out',
+    direction: 'outgoing',
+    registeredAt: null,
+    body: { kind: 'document', attachmentId: 'att-main' },
+    attachments: [
+      {
+        id: 'att-main',
+        fileId: 'f-main',
+        role: 'main',
+        name: 'draft.docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        size: 2048,
+        contentId: null,
+        inline: false,
+        url: '/files/f-main',
+        pdfUrl: '/files/f-main/pdf',
+        previewKind: 'office',
+      },
+      {
+        id: 'att-extra',
+        fileId: 'f-extra',
+        role: 'attachment',
+        name: 'annex.pdf',
+        mime: 'application/pdf',
+        size: 1024,
+        contentId: null,
+        inline: false,
+        url: '/files/f-extra',
+        pdfUrl: null,
+        previewKind: 'pdf',
+      },
+    ],
+    access: {
+      canEdit: true,
+      canEditFiles: true,
+      canUploadSignedScan: false,
+      canManageParticipants: false,
+      canManageRelations: false,
+      canDeleteSpam: false,
+      canReply: false,
+    },
+    ...overrides,
+  } as unknown as LetterDetail;
+}
+
+describe('LetterFilesBlock (#464)', () => {
+  it('в черновике исходящего показывает замену документа, добавление и удаление приложений', () => {
+    const onOpen = vi.fn();
+    const { container } = render(
+      <LetterFilesBlock letter={makeLetter()} activeId={null} onOpen={onOpen} />,
+    );
+
+    expect(screen.getByText(ui.letters.outgoing.replaceDocument)).toBeTruthy();
+    expect(screen.getByText(ui.letters.outgoing.addAttachment)).toBeTruthy();
+
+    const inputs = container.querySelectorAll('input[type="file"]');
+    const file = new File(['abc'], 'new.pdf', { type: 'application/pdf' });
+    fireEvent.change(inputs[0]!, { target: { files: [file] } });
+    expect(uploadMutate).toHaveBeenCalledWith({ role: 'main', files: [file] });
+
+    fireEvent.change(inputs[1]!, { target: { files: [file] } });
+    expect(uploadMutate).toHaveBeenCalledWith({ role: 'attachment', files: [file] });
+
+    const delButtons = screen.getAllByRole('button', {
+      name: new RegExp(ui.letters.outgoing.removeAttachment),
+    });
+    fireEvent.click(delButtons[0]!);
+    expect(removeMutate).toHaveBeenCalledWith('att-main');
+  });
+
+  it('после регистрации бумажной подписи показывает канцелярии загрузку скана', () => {
+    const { container } = render(
+      <LetterFilesBlock
+        letter={makeLetter({
+          registeredAt: '2026-12-01T10:00:00.000Z',
+          access: {
+            canEdit: false,
+            canEditFiles: false,
+            canUploadSignedScan: true,
+            canManageParticipants: false,
+            canManageRelations: false,
+            canDeleteSpam: false,
+            canReply: false,
+          } as LetterDetail['access'],
+        })}
+        activeId={null}
+        onOpen={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(ui.letters.outgoing.uploadSignedScan)).toBeTruthy();
+    const scanInput = container.querySelector('input[type="file"]')!;
+    const scan = new File(['%PDF'], 'scan.pdf', { type: 'application/pdf' });
+    fireEvent.change(scanInput, { target: { files: [scan] } });
+    expect(uploadMutate).toHaveBeenCalledWith({ role: 'signed_scan', files: [scan] });
+  });
+});
