@@ -25,7 +25,7 @@ export function PollMetaLink({ message, disabled }: { message: ChatMessage; disa
   const poll = message.poll;
   if (!poll) return null;
   return (
-    <span className="absolute bottom-[6px] left-1/2 -translate-x-1/2">
+    <span className="pointer-events-none absolute inset-x-0 bottom-[6px] flex justify-center">
       <PollVotersLink
         conversationId={message.conversationId}
         messageId={message.id}
@@ -62,7 +62,7 @@ export function PollVotersLink({
         type="button"
         onClick={() => setOpen(true)}
         disabled={disabled}
-        className="inline-flex h-4 items-center gap-1 text-xs text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
+        className="pointer-events-auto inline-flex h-4 items-center gap-1 whitespace-nowrap text-xs text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
       >
         <Users className="size-3.5" strokeWidth={2} aria-hidden />
         {ui.chat.poll.viewVotes(count)}
