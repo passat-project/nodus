@@ -13,6 +13,7 @@ import { toFavoriteMessage } from './favorite-message.js';
 import { favoriteKeys } from './favorites-api.js';
 import { focusComposer } from './composer-focus.js';
 import { useJumpStore } from './jump-store.js';
+import { quoteIntoThreadScope } from './quote-thread.js';
 import { selectionFragmentIn } from './selection-fragment.js';
 
 /**
@@ -42,6 +43,8 @@ interface BubbleState {
   messageId: string;
   /** Выделение на карточке избранного — путь карточки (#306). */
   favoriteCard: boolean;
+  /** Канал (replyMode='thread'): цитата уходит в тред поста (#1139). */
+  replyMode: 'quote' | 'thread';
   /** Контейнер сообщения — источник среза цитаты на клике (#1021). */
   container: Element;
 }
@@ -79,12 +82,8 @@ export function SelectionQuoteBubble() {
         setBubble(null);
         return;
       }
-      // Лента канала (#1027): ответ поста живёт в треде, цитата в ленте
-      // создала бы невидимый пост с replyToId — баббл не показываем.
-      if (container.getAttribute('data-chat-reply-mode') === 'thread') {
-        setBubble(null);
-        return;
-      }
+      // Лента канала (#1139): цитата не создаёт пост в ленте — она уходит
+      // в тред поста (внизу, на клике). Баббл здесь показываем.
       // Позиция — СПРАВА от конца выделения, по вертикали последней строки
       // (модель Bitrix24, вердикт 24.09: bubble компактный и не нависает).
       const rects = selection.getRangeAt(0).getClientRects();
@@ -100,6 +99,7 @@ export function SelectionQuoteBubble() {
         conversationId: container.getAttribute('data-chat-conversation') ?? '',
         messageId: container.getAttribute('data-chat-message') ?? '',
         favoriteCard: container.hasAttribute('data-favorite-card'),
+        replyMode: container.getAttribute('data-chat-reply-mode') === 'thread' ? 'thread' : 'quote',
         container,
       });
     }
@@ -153,6 +153,14 @@ export function SelectionQuoteBubble() {
     );
     const message = cached?.items.find((m) => m.id === bubble.messageId);
     if (!message) return;
+    // #1139: в канале цитата живёт в треде поста — открываем окно треда и
+    // кладём черновик в его scope; пост в ленте не появляется (#1027).
+    if (bubble.replyMode === 'thread') {
+      const { threadRootId, scope } = quoteIntoThreadScope(message, fragment);
+      useConversationOpenStore.getState().open(bubble.conversationId, threadRootId);
+      window.setTimeout(() => focusComposer(scope), 0);
+      return;
+    }
     useChatDrafts.getState().setReply(bubble.scope, message, fragment);
     window.setTimeout(() => focusComposer(bubble.scope), 0);
   }

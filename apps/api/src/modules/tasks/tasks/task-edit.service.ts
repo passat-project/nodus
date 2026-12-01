@@ -30,6 +30,7 @@ import { Placements } from '../personal/placements.js';
 import { PlacementsRepository } from '../personal/placements.repository.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
+import { PressRosterService } from '../press/press-roster.service.js';
 import { PressRoundsService } from '../press/press-rounds.service.js';
 import { TaskFormulaService } from './task-formula.service.js';
 import { TasksQueryService } from './tasks-query.service.js';
@@ -76,6 +77,7 @@ export class TaskEditService {
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     private readonly press: PressRoundsService,
+    private readonly roster: PressRosterService,
   ) {}
 
   async update(user: AuthUser, id: string, body: TaskEditBody): Promise<TaskListItem> {
@@ -172,14 +174,16 @@ export class TaskEditService {
             : [assigneeAfter],
         );
       }
-      if (changingAssignee) {
-        await this.press.assertCanRemove(tx, id, [fresh.assigneeId]);
-      }
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
       }
+      if (changingAssignee) {
+        // Прежний ответственный уходит из сбора, если его больше не даёт
+        // источник кнопки; если он остался соисполнителем — останется.
+        await this.roster.syncRemoved(tx, id, [fresh.assigneeId], user);
+      }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
-        await this.press.syncAdded(tx, id, body.assigneeId);
+        await this.roster.syncAdded(tx, id, body.assigneeId);
       }
       // Смена стадии не должна обходить сбор (#434): раунд по настройке
       // текущей стадии стартует здесь, в мутации, а не при чтении карточки.

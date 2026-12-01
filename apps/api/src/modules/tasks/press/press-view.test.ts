@@ -84,6 +84,28 @@ describe('PressRoundView (#434)', () => {
     expect(pressRoundViewOf(sequential, 'u3', names).canSubmit).toBe(false);
   });
 
+  it('снятые скрыты из выдачи, подписи статусов — из настройки кнопки (#965)', () => {
+    const view = pressRoundViewOf(
+      round({
+        config: {
+          sources: [{ kind: 'coexecutors' }],
+          quorum: { kind: 'all' },
+          order: 'parallel',
+          excludeAuthor: true,
+          labels: { waiting: 'Ожидает', pressed: 'Ознакомлен', withdraw: 'Забрать' },
+        },
+      }),
+      'u1',
+      names,
+    );
+    expect(view.entries.map((entry) => entry.userId)).not.toContain('u4');
+    expect(view.labels).toEqual({
+      waiting: 'Ожидает',
+      pressed: 'Ознакомлен',
+      withdraw: 'Забрать',
+    });
+  });
+
   it('возврат: только ответственный/право правки и пока раунд открыт', () => {
     expect(pressRoundViewOf(round(), 'owner', names, true).canReturn).toBe(true);
     expect(pressRoundViewOf(round(), 'owner', names, true).canExclude).toBe(true);

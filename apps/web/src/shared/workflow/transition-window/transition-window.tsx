@@ -1,10 +1,6 @@
 import { Loader2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type {
-  ExecuteTransitionBody,
-  TransitionBlockReason,
-  WorkflowTransition,
-} from '@nodus/contracts';
+import type { ExecuteTransitionBody, WorkflowTransition } from '@nodus/contracts';
 import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -19,8 +15,9 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Textarea } from '@nodus/ui/components/textarea';
 import { useMessagesLookup } from '../../chat/message-lookup-api.js';
 import { gateReasonsText } from '../../tasks/transition-error.js';
-import { buildExecuteBody } from './build-execute-body.js';
+import { buildExecuteBody, withPressReturn } from './build-execute-body.js';
 import { ConditionsList } from './conditions-list.js';
+import { selectedDraftAttachments } from './draft-files.js';
 import { PressReturnSection } from './press-return-section.js';
 import type { GateDetailsHost } from './gate-details.js';
 import { SubmissionBlock } from './submission-block.js';
@@ -31,7 +28,7 @@ import {
   windowConditionLines,
   type WindowConditionLine,
 } from './window-conditions.js';
-import type { TransitionWindowContext } from './window-context.js';
+import type { TransitionWindowContext, TransitionWindowError } from './window-context.js';
 import {
   WindowSection,
   type RenderWindowSection,
@@ -39,10 +36,7 @@ import {
 } from './window-sections.js';
 
 /** Ошибка отправки, которую окно показывает у себя (422/409 от сервера). */
-export interface TransitionWindowError {
-  missing?: string[];
-  reasons?: TransitionBlockReason[];
-}
+export type { TransitionWindowError } from './window-context.js';
 
 /** Всё, что окну нужно от кнопки: переход и действие без смены статуса
  *  (#633) кормят его одним типом. `toStageName` — только у перехода: у
@@ -102,6 +96,7 @@ export function TransitionWindow({
     setRegistration,
     addFiles,
     toggleFile,
+    detachCarried,
     toggleMessage,
   } = useWindowDraft(effectiveContext, transition.formPrefill);
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -128,14 +123,7 @@ export function TransitionWindow({
     resultIds,
     conversationId !== null,
   );
-  const attachmentCount = (resultMessages?.items ?? []).reduce(
-    (sum, message) =>
-      sum +
-      message.attachments.filter(
-        (a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file',
-      ).length,
-    0,
-  );
+  const attachmentCount = selectedDraftAttachments(draft, resultMessages?.items ?? []).length;
 
   const lines = useMemo<WindowConditionLine[]>(
     () =>
@@ -181,6 +169,7 @@ export function TransitionWindow({
         setComment,
         addFiles,
         toggleFile,
+        detachCarried,
         toggleMessage,
         setRegistration,
         renderSection: mode === 'live' ? renderSection : undefined,
@@ -192,23 +181,29 @@ export function TransitionWindow({
       }
     : null;
 
-  const bodyWithReturn = (body: ExecuteTransitionBody): ExecuteTransitionBody =>
-    pressReturnUserIds.length > 0
-      ? { ...body, form: { ...(body.form ?? {}), pressReturnUserIds } }
-      : body;
-
   function submit() {
     if (!api || !canSubmit || submitting || mode === 'preview') return;
-    onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })));
+    onSubmit(
+      withPressReturn(
+        buildExecuteBody({ sections, context: api.context, draft }),
+        pressReturnUserIds,
+      ),
+    );
   }
 
   function submitOverride() {
     if (!api || submitting || !overrideReason.trim()) return;
     if (effectiveContext?.pressReturn && pressReturnUserIds.length === 0) return;
-    onSubmit(bodyWithReturn(buildExecuteBody({ sections, context: api.context, draft })), {
-      override: true,
-      reason: overrideReason.trim(),
-    });
+    onSubmit(
+      withPressReturn(
+        buildExecuteBody({ sections, context: api.context, draft }),
+        pressReturnUserIds,
+      ),
+      {
+        override: true,
+        reason: overrideReason.trim(),
+      },
+    );
   }
 
   return (

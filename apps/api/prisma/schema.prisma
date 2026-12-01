@@ -1657,12 +1657,14 @@ model TimeEntry {
 
 /// Ревизии результата задачи (append-only; текущий — последний).
 model TaskResult {
-  id         String   @id @default(uuid()) @db.Uuid
-  taskId     String   @map("task_id") @db.Uuid
-  text       String
-  messageIds Json     @default("[]") @map("message_ids")
-  authorId   String   @map("author_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  id              String   @id @default(uuid()) @db.Uuid
+  taskId          String   @map("task_id") @db.Uuid
+  text            String
+  messageIds      Json     @default("[]") @map("message_ids")
+  /// Выбранные вложения сообщений результата (#965): пусто — все вложения.
+  attachmentIds   Json     @default("[]") @map("attachment_ids")
+  authorId        String   @map("author_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 

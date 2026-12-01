@@ -55,14 +55,13 @@ function setup(opts: { placementStage?: string } = {}) {
     ),
   };
   const press = {
-    assertCanRemove: vi.fn(),
-    syncAdded: vi.fn(),
     ensureForStage: vi.fn(async () => ({
       transitionId: null,
       roundStarted: false,
       emptySources: false,
     })),
   };
+  const roster = { syncRemoved: vi.fn(), syncAdded: vi.fn() };
   const service = new TaskEditService(
     { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) } as never,
     { emit: vi.fn() } as never,
@@ -89,8 +88,9 @@ function setup(opts: { placementStage?: string } = {}) {
     engine as never,
     catalog as never,
     press as never,
+    roster as never,
   );
-  return { service, engine, placementsRepo, boards, catalog, formulasMock, press };
+  return { service, engine, placementsRepo, boards, catalog, formulasMock, press, roster };
 }
 
 describe('TaskEditService.movePersonal (#402)', () => {

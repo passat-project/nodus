@@ -34,12 +34,12 @@ import { TaskProjectRights } from '../access/task-project-rights.js';
 import { Placements } from '../personal/placements.js';
 import { TaskFactsRepository } from '../tasks/task-facts.repository.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
-import { taskNumberTarget, type TaskNumberContext } from '../ports/number-host.provider.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { StageMover } from './stage-mover.js';
 import { TaskFormApplier } from './task-form.applier.js';
+import { numberTaskTarget } from './task-numbering.js';
 import { PressRoundsService } from '../press/press-rounds.service.js';
 
 /** Пачка переноса/пересчёта задач публикации (своя транзакция на задачу). */
@@ -75,9 +75,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     private readonly press: PressRoundsService,
   ) {}
 
-  lock(tx: TransactionClient, taskId: string): Promise<void> {
-    return this.tasks.lock(tx, taskId);
-  }
+  lock = (tx: TransactionClient, taskId: string): Promise<void> => this.tasks.lock(tx, taskId);
 
   async subject(
     tx: TransactionClient,
@@ -91,7 +89,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       task.projectId,
     );
     const facts = await this.facts.gateFacts(taskId, tx);
-    const { resultMessageIds, ...gateFacts } = facts;
+    const { resultMessageIds, resultAttachmentIds, ...gateFacts } = facts;
     // Атрибуты, привязанные к типу задачи (#431, Р7; #646): гейт
     // «Заполнены поля» знает только доступные в карточке ключи. Неизвестный
     // или снятый с типа ключ не блокирует переход — иначе гейт на невидимом
@@ -118,7 +116,6 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       actor.id,
     );
     const pressTransitionIds = await this.press.submittableTransitionIds(tx, taskId, actor.id);
-    const pressRoundExists = await this.press.hasOpenRound(tx, taskId);
     return {
       workflowId: task.workflowId,
       typeId: task.typeId,
@@ -134,11 +131,16 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           }
         : {}),
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
-      pressRoundExists,
+      pressRoundExists: await this.press.hasOpenRound(tx, taskId),
       facts: {
         ...gateFacts,
         activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
-        resultFileCount: await this.messages.countAttachments(resultMessageIds, tx),
+        resultFileCount: await this.messages.countResultAttachments(
+          taskId,
+          resultMessageIds,
+          resultAttachmentIds,
+          tx,
+        ),
       },
     };
   }
@@ -304,47 +306,11 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     taskId: string,
     actor: WorkflowActor,
   ): Promise<NumberTarget> {
-    const task = await this.tasks.findWithParticipants(taskId, tx);
-    const [contexts, parentValues, parent] = await Promise.all([
-      this.projects.numberContext(
-        task.projectId ? [task.projectId] : [],
-        task.nodeId ? [task.nodeId] : [],
-        tx,
-      ),
-      task.parentId ? this.query.customFieldsOf([task.parentId], tx) : Promise.resolve(new Map()),
-      task.parentId ? this.tasks.findWithParticipants(task.parentId, tx) : Promise.resolve(null),
-    ]);
-    // Конфиденциальный родитель вне участия актора не раскрывается вставками
-    // номера (#630, security-ревью): источник «родительская задача» пуст.
-    const parentVisible =
-      !parent ||
-      !parent.confidential ||
-      parent.creatorId === actor.id ||
-      parent.assigneeId === actor.id ||
-      parent.participants.some((person) => person.userId === actor.id);
-    const context: TaskNumberContext = {
-      projects: new Map(contexts.projects.map((project) => [project.id, project])),
-      nodes: new Map(contexts.nodes.map((node) => [node.id, node])),
-      parents: parentVisible
-        ? new Map(
-            [...parentValues].map(([id, values]) => [
-              id,
-              values !== null && typeof values === 'object'
-                ? (values as Record<string, unknown>)
-                : {},
-            ]),
-          )
-        : new Map(),
-    };
-    return taskNumberTarget(
-      {
-        typeId: task.typeId,
-        nodeId: task.nodeId,
-        projectId: task.projectId,
-        parentId: task.parentId,
-        customFields: task.customFields,
-      },
-      context,
+    return numberTaskTarget(
+      { tasks: this.tasks, projects: this.projects, query: this.query },
+      tx,
+      taskId,
+      actor,
     );
   }
 

@@ -6,6 +6,8 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
+import { isModalLayerOpen } from '../../../shared/attention/modal-layers.js';
+import { hasOpenPopperLayer } from '../../../shared/lib/overlay-layers.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { useNotifications, useReadNotification } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
@@ -42,7 +44,11 @@ export function NotificationReader() {
   useEffect(() => {
     if (notificationId === null) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // #1161: Esc принадлежит верхнему слою (Ctrl+K, поповер, другое окно):
+      // ридер под ним не закрывается вторым «одним Escape».
+      if (hasOpenPopperLayer() || isModalLayerOpen()) return;
+      close();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

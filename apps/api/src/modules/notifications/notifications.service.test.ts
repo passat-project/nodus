@@ -122,3 +122,57 @@ describe('NotificationsService.markReadBySource (#770)', () => {
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });
+
+describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
+  const CACHE_USER = '77777777-7777-7777-7777-777777777777';
+  const repo = {
+    readSettings: vi.fn(),
+    upsertSettings: vi.fn(),
+  };
+  const txRunner = { run: vi.fn((cb: (tx: string) => unknown) => cb(TX)) };
+  const service = new NotificationsService(
+    repo as never,
+    txRunner as never,
+    { emit: vi.fn() } as never,
+    {} as never,
+    {} as never,
+  );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('срочное пробивает DND без чтения настроек', async () => {
+    await expect(service.shouldDeliver(USER, 'urgent')).resolves.toBe(true);
+    expect(repo.readSettings).not.toHaveBeenCalled();
+  });
+
+  it('включённое окно «весь день» гасит не-срочное', async () => {
+    repo.readSettings.mockResolvedValue({
+      dndEnabled: true,
+      dndStart: '00:00',
+      dndEnd: '23:59',
+    });
+    await expect(service.shouldDeliver(USER, 'high')).resolves.toBe(false);
+    await expect(service.shouldDeliver(USER, 'medium')).resolves.toBe(false);
+  });
+
+  it('настройки кэшируются, PATCH инвалидирует кэш', async () => {
+    repo.readSettings.mockResolvedValue({ dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' });
+    repo.upsertSettings.mockResolvedValue({
+      dndEnabled: true,
+      dndStart: '00:00',
+      dndEnd: '23:59',
+    });
+
+    await expect(service.shouldDeliver(CACHE_USER, 'high')).resolves.toBe(true);
+    await service.shouldDeliver(CACHE_USER, 'high');
+    expect(repo.readSettings).toHaveBeenCalledTimes(1);
+
+    await service.updateSettings(CACHE_USER, { dndEnabled: true });
+    repo.readSettings.mockResolvedValue({ dndEnabled: true, dndStart: '00:00', dndEnd: '23:59' });
+
+    await expect(service.shouldDeliver(CACHE_USER, 'high')).resolves.toBe(false);
+    expect(repo.readSettings).toHaveBeenCalledTimes(2);
+  });
+});

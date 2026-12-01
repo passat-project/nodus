@@ -11,9 +11,9 @@ import { TokenService } from '../../src/modules/auth/token.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 
 /**
- * Состав раунда сбора у живой задачи (#434, security): добавленный
- * соисполнитель получает отметку «ждём», снятие при открытом раунде
- * запрещено — иначе снятый сохраняет доступ и блокирует кворум «все».
+ * Состав раунда сбора у живой задачи (#434/#965): добавленный соисполнитель
+ * получает отметку «ждём», снятый с задачи уходит из кворума и не сохраняет
+ * доступ через участие в сборе.
  */
 describe.skipIf(!process.env.DATABASE_URL)('tasks press roster (integration)', () => {
   let fx: ChatTestFixture<'alice' | 'bob' | 'carol'>;
@@ -84,7 +84,7 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks press roster (integration)', (
     }
   });
 
-  it('добавленный соисполнитель входит в сбор, снятие при раунде — 409', async () => {
+  it('добавленный соисполнитель входит в сбор, снятый уходит из кворума', async () => {
     const created = await fx.api(alice, 'POST', '/tasks', {
       body: {
         title: `Состав сбора ${fx.runId}`,
@@ -115,24 +115,43 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks press roster (integration)', (
     );
     expect(carolView.press).toMatchObject({ total: 2, canSubmit: true });
 
-    const removed = await fx.api(alice, 'DELETE', `/tasks/${task.id}/participants/${bob.id}`, {
-      key: `press-roster-remove-${fx.runId}`,
+    // Борис пишет результат в карточке — он сразу виден в его отметке,
+    // а пустое окно сбора не затирает его (#965).
+    const cardResult = await fx.api(bob, 'POST', `/tasks/${task.id}/results`, {
+      body: { text: 'Борис из карточки', messageIds: [] },
+      key: `press-roster-result-${fx.runId}`,
     });
-    expect(removed.status).toBe(409);
+    expect(cardResult.status).toBe(201);
+    const bobView = taskDetailSchema.parse(
+      await (await fx.api(bob, 'GET', `/tasks/${task.id}`)).json(),
+    );
+    expect(bobView.press?.entries.find((entry) => entry.userId === bob.id)?.result?.text).toBe(
+      'Борис из карточки',
+    );
 
-    // Раунд не сломан: Борис сдаёт, Каролина закрывает кворум.
+    // Борис сдаёт, затем убираем ещё ждущую Каролину: в раунде остаётся
+    // только сдавший Борис, и снятие само добивает кворум (#965).
     const submitted = await fx.api(bob, 'POST', `/tasks/${task.id}/press/submit`, {
-      body: { result: { text: 'Борис', messageIds: [] } },
+      body: {},
       key: `press-roster-submit-${fx.runId}`,
     });
     expect(submitted.status).toBe(200);
-    const closed = await fx.api(fx.users.carol, 'POST', `/tasks/${task.id}/press/submit`, {
-      body: { result: { text: 'Каролина', messageIds: [] } },
-      key: `press-roster-close-${fx.runId}`,
+    expect(pressExecuteResultSchema.parse(await submitted.json()).press).toMatchObject({
+      pressed: 1,
+      total: 2,
+      completed: false,
     });
-    expect(closed.status).toBe(200);
-    expect(pressExecuteResultSchema.parse(await closed.json()).press).toMatchObject({
-      completed: true,
-    });
+
+    const removed = await fx.api(
+      alice,
+      'DELETE',
+      `/tasks/${task.id}/participants/${fx.users.carol.id}`,
+      {
+        key: `press-roster-remove-${fx.runId}`,
+      },
+    );
+    expect(removed.status).toBe(200);
+    const after = taskDetailSchema.parse(await removed.json());
+    expect(after.stage.systemState).not.toBe('active');
   });
 });

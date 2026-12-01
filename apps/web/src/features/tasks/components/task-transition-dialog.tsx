@@ -47,7 +47,13 @@ export function windowContextOf(
       customFields: task.customFields ?? {},
     },
     spentMinutes: task.spentMinutes,
-    lastResult: task.result ? { text: task.result.text, messageIds: task.result.messageIds } : null,
+    lastResult: task.result
+      ? {
+          text: task.result.text,
+          messageIds: task.result.messageIds,
+          attachmentIds: task.result.attachmentIds,
+        }
+      : null,
     access: {
       canEdit: task.access.canEdit,
       canLogTime: task.access.canLogTime,
@@ -57,7 +63,11 @@ export function windowContextOf(
       isReviewState(task.stage.systemState) && task.result
         ? {
             author: task.result.author,
-            result: { text: task.result.text, messageIds: task.result.messageIds },
+            result: {
+              text: task.result.text,
+              messageIds: task.result.messageIds,
+              attachmentIds: task.result.attachmentIds,
+            },
             createdAt: task.result.createdAt,
           }
         : null,

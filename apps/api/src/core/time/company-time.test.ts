@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   companyDate,
   companyDateTimeRu,
+  companyMinutes,
   companyTimeZone,
   companyYear,
   DEFAULT_COMPANY_TIMEZONE,
@@ -29,6 +30,13 @@ describe('company-time (#55, F7)', () => {
     expect(companyDateTimeRu(new Date('2026-12-05T14:00:00.000Z'), 'Europe/Minsk')).toBe(
       '5 декабря, 17:00',
     );
+  });
+
+  it('минуты суток — по поясу компании (окно DND, #1142)', () => {
+    // 20:30 UTC = 23:30 в Минске.
+    const at = new Date('2026-12-01T20:30:00.000Z');
+    expect(companyMinutes(at, 'Europe/Minsk')).toBe(23 * 60 + 30);
+    expect(companyMinutes(at, 'UTC')).toBe(20 * 60 + 30);
   });
 
   it('пояс по умолчанию — Europe/Minsk, env переопределяет', () => {

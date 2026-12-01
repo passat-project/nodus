@@ -36,7 +36,7 @@ function setup(removed = 1, opts: { required?: string[]; left?: number } = {}) {
   };
   const press = {
     syncAdded: vi.fn(async () => void 0),
-    assertCanRemove: vi.fn(async () => void 0),
+    syncRemoved: vi.fn(async () => void 0),
   };
   const catalog = {
     typeById: vi.fn().mockResolvedValue({
@@ -131,7 +131,12 @@ describe('ParticipantsService: обязательные участники (#432
   it('остались другие — снятие проходит', async () => {
     const { service, repo, press } = setup(1, { required: ['coexecutors'], left: 2 });
     await service.remove(user('alice'), 't1', 'dave');
-    expect(press.assertCanRemove).toHaveBeenCalledWith(TX, 't1', ['dave']);
+    expect(press.syncRemoved).toHaveBeenCalledWith(
+      TX,
+      't1',
+      ['dave'],
+      expect.objectContaining({ id: 'alice' }),
+    );
     expect(repo.remove).toHaveBeenCalled();
   });
 
@@ -192,7 +197,7 @@ describe('ParticipantsService: замок состава (#496, Р4)', () => {
         }),
       } as never,
       { assertMembersAllowed: vi.fn() } as never,
-      { syncAdded: vi.fn(), assertCanRemove: vi.fn() } as never,
+      { syncAdded: vi.fn(), syncRemoved: vi.fn() } as never,
     );
     return { service, repo, tasksRepo };
   }

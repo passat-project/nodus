@@ -19,9 +19,10 @@ export interface ResultTask {
 /**
  * Создание ревизии итога задачи (#380): единая точка для «Добавить
  * результат» и окна перехода — запись ревизии + `task.result_set` в
- * транзакции вызывающего. Вложения сообщений считаются по снимкам порта
- * чата (Σ attachmentCount), поэтому вызывающий обязан передать снимки всех
- * messageIds (проверка принадлежности беседе задачи — там же).
+ * транзакции вызывающего. Выбранные файлы (#965) считаются по списку
+ * вложений; пусто — Σ attachmentCount снимков сообщений, поэтому
+ * вызывающий обязан передать снимки всех messageIds (проверка
+ * принадлежности беседе задачи — там же).
  */
 @Injectable()
 export class ResultRevisions {
@@ -34,13 +35,14 @@ export class ResultRevisions {
     tx: TransactionClient,
     actorId: string,
     task: ResultTask,
-    data: { text: string; messageIds: string[] },
+    data: { text: string; messageIds: string[]; attachmentIds: string[] },
     snaps: readonly ChatMessageSnapshot[],
   ): Promise<{ result: Awaited<ReturnType<ResultsRepository['create']>>; fileCount: number }> {
     const result = await this.repo.create(tx, {
       taskId: task.id,
       text: data.text,
       messageIds: data.messageIds,
+      attachmentIds: data.attachmentIds,
       authorId: actorId,
     });
     await this.eventBus.emit(
@@ -49,7 +51,14 @@ export class ResultRevisions {
       { taskId: task.id, number: task.number, audience: audienceIds(task), resultId: result.id },
       { actorId, aggregateType: 'task', aggregateId: task.id },
     );
-    const fileCount = snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
+    // Файлы итога (#965): выбранные вложения уточняют набор **внутри
+    // сообщения**; если у сообщения ничего не выбрано — все его вложения
+    // (старые ревизии и перенос сообщения целиком).
+    const selected = new Set(data.attachmentIds);
+    const fileCount = snaps.reduce((sum, snap) => {
+      const chosen = snap.attachmentIds.filter((id) => selected.has(id)).length;
+      return sum + (chosen > 0 ? chosen : snap.attachmentCount);
+    }, 0);
     return { result, fileCount };
   }
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
-
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { PressService } from './press.service.js';
 
@@ -29,7 +28,6 @@ const entry = (state: string, timeEntryId: string | null = null) => ({
   createdAt: new Date(),
   updatedAt: new Date(),
 });
-
 function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'parallel' }) {
   const round = {
     id: 'r1',
@@ -80,7 +78,7 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
   };
   const messages = {
     taskMessages: vi.fn(async (_taskId: string, ids: string[]) =>
-      ids.map((id) => ({ messageId: id, attachmentCount: 0 })),
+      ids.map((id) => ({ messageId: id, attachmentCount: 0, attachmentIds: [] as string[] })),
     ),
   };
   const records = { write: vi.fn(async () => void 0) };
@@ -230,14 +228,39 @@ describe('PressService (#434)', () => {
     ).rejects.toThrow();
   });
 
-  it('сдача: вложения сообщений проверяются и считаются по факту (#434)', async () => {
+  it('пустое окно не затирает результат, сохранённый в карточке (#965)', async () => {
+    const { service, repo, round } = setup();
+    repo.findOpenRound.mockResolvedValue({
+      ...round,
+      entries: [
+        {
+          ...entry('waiting'),
+          result: {
+            text: 'Итог из карточки',
+            messageIds: [],
+            fileCount: 0,
+            minutes: null,
+            date: null,
+          } as never,
+        },
+      ],
+    });
+    await service.submit({ id: 'u1', permissions: [] } as never, 't1', {});
+    expect(repo.updateEntry).toHaveBeenCalledWith(
+      expect.anything(),
+      'e1',
+      expect.objectContaining({ result: expect.objectContaining({ text: 'Итог из карточки' }) }),
+    );
+  });
+
+  it('сдача: вложения проверяются, выбор действует внутри сообщения (#434, #965)', async () => {
     const { service, repo, messages, records } = setup();
     messages.taskMessages.mockResolvedValueOnce([
-      { messageId: 'm1', attachmentCount: 2 },
-      { messageId: 'm2', attachmentCount: 1 },
+      { messageId: 'm1', attachmentCount: 3, attachmentIds: ['a1', 'a2', 'a3'] },
+      { messageId: 'm2', attachmentCount: 2, attachmentIds: ['b1', 'b2'] },
     ]);
     await service.submit({ id: 'u1', permissions: [] } as never, 't1', {
-      result: { text: 'Итог', messageIds: ['m1', 'm2'] },
+      result: { text: 'Итог', messageIds: ['m1', 'm2'], attachmentIds: ['a2'] },
     });
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
@@ -250,6 +273,16 @@ describe('PressService (#434)', () => {
       expect.anything(),
       expect.objectContaining({ recordKind: 'press', participantId: 'u1' }),
     );
+
+    messages.taskMessages.mockResolvedValueOnce([
+      { messageId: 'm1', attachmentCount: 1, attachmentIds: ['a1'] },
+    ]);
+    await expect(
+      service.submit({ id: 'u1', permissions: [] } as never, 't1', {
+        result: { text: 'Итог', messageIds: ['m1'], attachmentIds: ['alien'] },
+      }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(repo.updateEntry).toHaveBeenCalledTimes(1);
   });
 
   it('сдача: чужое/удалённое сообщение — 404 без записи отметки', async () => {
