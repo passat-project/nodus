@@ -1,26 +1,12 @@
 import { memo, useState } from 'react';
 
 import { useAuthStore } from '../auth-store.js';
-import { ChannelFeed, isFeedRoot } from './channel-feed.js';
+import { ChannelFeed, channelFeedScope, isFeedRoot } from './channel-feed.js';
 import { FeedSkeleton } from './conversation-open.js';
 import { useFeedPositionGate } from './feed-position.js';
 import { feedPositionFor } from './feed-position-store.js';
 
-/**
- * Лента канала: гейт места чтения → тело (`ChannelFeed`, channel-feed.tsx).
- *
- * После перезапуска (#1135) запомненное место старее кэша — история
- * дотягивается страницами ДО монтажа ленты (скелетон), иначе тело ленты
- * монтировалось бы с пустым контентом, и штатный прыжок примитива «в конец»
- * пришёлсяся бы позже восстановления места.
- */
-export const ThreadFeed = memo(function ThreadFeed({
-  conversationId,
-  onOpenThread,
-  onCloseThread,
-  openThreadId,
-  canPost,
-}: {
+interface ThreadFeedProps {
   conversationId: string;
   onOpenThread: (rootId: string) => void;
   /** Тумблер полосы «Обсудить» (#1021): повторный клик закрывает окно треда. */
@@ -31,9 +17,37 @@ export const ThreadFeed = memo(function ThreadFeed({
    *  объявление, пишут только руководство и `project.channel.post` (Р8 #52);
    *  треды при этом открыты всем участникам. */
   canPost?: boolean;
-}) {
+}
+
+/**
+ * Лента канала: гейт места чтения → тело (`ChannelFeed`, channel-feed.tsx).
+ *
+ * После перезапуска (#1135) запомненное место старее кэша — история
+ * дотягивается страницами ДО монтажа ленты (скелетон), иначе тело ленты
+ * монтировалось бы с пустым контентом, и штатный прыжок примитива «в конец»
+ * пришёлся бы позже восстановления места.
+ *
+ * Гейт живёт ровно одно открытие беседы: снимок запомненного места и
+ * состояние дотягивания (потолки, отказ) снимаются на монтировании.
+ * Мессенджер меняет беседу БЕЗ ремаунта («карточка мессенджера подменяет
+ * верхнюю», chat-workspace.tsx), поэтому ключ по беседе стоит здесь, а не в
+ * хозяине: переход канал → канал без него приносил во второй канал место
+ * первого (seq у каждой ленты свои), а по исчерпании дотягивания стирал
+ * настоящее место второго.
+ */
+export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
+  return <ChannelFeedGate key={props.conversationId} {...props} />;
+});
+
+function ChannelFeedGate({
+  conversationId,
+  onOpenThread,
+  onCloseThread,
+  openThreadId,
+  canPost,
+}: ThreadFeedProps) {
   const userId = useAuthStore((s) => s.user?.id);
-  const scope = `feed:${conversationId}`;
+  const scope = channelFeedScope(conversationId);
   const [saved] = useState(() => feedPositionFor(userId, scope));
   const position = useFeedPositionGate({
     conversationId,
@@ -46,7 +60,6 @@ export const ThreadFeed = memo(function ThreadFeed({
     <FeedSkeleton />
   ) : (
     <ChannelFeed
-      key={conversationId}
       conversationId={conversationId}
       position={position}
       onOpenThread={onOpenThread}
@@ -55,4 +68,4 @@ export const ThreadFeed = memo(function ThreadFeed({
       canPost={canPost}
     />
   );
-});
+}

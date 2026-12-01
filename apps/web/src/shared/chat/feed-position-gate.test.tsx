@@ -102,7 +102,7 @@ describe('useFeedPositionGate — место после перезапуска (
     expect(ensureOlderPage).toHaveBeenCalledTimes(2);
   });
 
-  it('дотянули, а сообщение удалено — целью стал ближайший ряд не старше места', () => {
+  it('дотянули, а сообщение удалено — целью стал ближайший ряд не новее места', () => {
     cache([msg(40), msg(52)], null);
     const { result } = gate(position);
     expect(result.current).toMatchObject({ messageId: 'm40', seq: 40, offset: -12 });

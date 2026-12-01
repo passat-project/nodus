@@ -71,6 +71,12 @@ const ANCHOR_TIMEOUT_MS = 1500;
  * Блоки постов строит `channel-blocks.tsx`; гейт места после перезапуска —
  * `ThreadFeed` (thread-feed.tsx).
  */
+
+/** Scope ленты канала (выделение, черновик, память высот и места чтения).
+ *  Одним значением читает гейт места (`thread-feed.tsx`) и пишет лента:
+ *  разъедутся ключи — канал перестанет открываться на запомненном месте. */
+export const channelFeedScope = (conversationId: string): string => `feed:${conversationId}`;
+
 export function ChannelFeed({
   conversationId,
   position,
@@ -87,7 +93,7 @@ export function ChannelFeed({
   openThreadId: string | null;
   canPost?: boolean;
 }) {
-  const scope = `feed:${conversationId}`;
+  const scope = channelFeedScope(conversationId);
 
   // Открытая беседа для гейта уведомлений (#124/#300): реестр хостов —
   // анмаунт одного хоста не гасит признак, пока жив другой (лента+тред).

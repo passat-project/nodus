@@ -36,12 +36,16 @@ const ME = 'me-1';
 const SCOPE = `conversation:${CONV}`;
 /** Место: строка m5 на 48 px ниже верхнего края экрана. */
 const PLACE = { messageId: 'm5', seq: 5, offset: 48 };
+/** Вторая беседа — для смены без ремаунта; её место — строка b-20. */
+const CONV_B = '44444444-4444-4444-8444-444444444444';
+const SCOPE_B = `conversation:${CONV_B}`;
+const PLACE_B = { messageId: 'b-20', seq: 20, offset: 48 };
 
-const msg = (seq: number): ChatMessage => ({
-  id: `m${seq}`,
-  conversationId: CONV,
+const msg = (seq: number, conversationId = CONV, id = `m${seq}`): ChatMessage => ({
+  id,
+  conversationId,
   seq,
-  clientMessageId: `client-m${seq}`,
+  clientMessageId: `client-${id}`,
   author: { id: 'a-1', displayName: 'Анна Смирнова', avatarUrl: null },
   text: `текст ${seq}`,
   replyToId: null,
@@ -64,6 +68,10 @@ const msg = (seq: number): ChatMessage => ({
 
 const page: Paginated<ChatMessage> = {
   items: Array.from({ length: 60 }, (_, i) => msg(i + 1)),
+  nextCursor: null,
+};
+const pageB: Paginated<ChatMessage> = {
+  items: Array.from({ length: 60 }, (_, i) => msg(i + 1, CONV_B, `b-${i + 1}`)),
   nextCursor: null,
 };
 
@@ -90,6 +98,7 @@ const conversation = {
   muted: false,
   snoozed: false,
 } as unknown as ConversationListItem;
+const conversationB = { ...conversation, id: CONV_B, title: 'Проба места Б' };
 
 const rect = (top: number, height: number): DOMRect =>
   ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top }) as DOMRect;
@@ -99,7 +108,8 @@ beforeEach(() => {
   vi.mocked(api).mockImplementation(async (path: unknown) => {
     const url = String(path);
     if (url.includes('/messages')) return page;
-    if (url === '/chat/conversations') return { items: [conversation], nextCursor: null };
+    if (url === '/chat/conversations')
+      return { items: [conversation, conversationB], nextCursor: null };
     return { items: [], nextCursor: null };
   });
   useAuthStore.setState({
@@ -116,6 +126,7 @@ beforeEach(() => {
   // Раскладка руками: строка места на 240, вьюпорт (край экрана) на 100.
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.getAttribute('data-message-id') === PLACE.messageId) return rect(240, 40);
+    if (this.getAttribute('data-message-id') === PLACE_B.messageId) return rect(240, 40);
     if (this.getAttribute('data-slot') === 'message-scroller-viewport') return rect(100, 600);
     return rect(0, 0);
   });
@@ -163,6 +174,39 @@ describe('ConversationPane — открытие на запомненном ме
       expect(document.querySelector('[data-message-id="m5"]')).not.toBeNull();
     });
     // Строка места — на 48 px ниже края: 240 − 100 − 48.
+    expect(scrollTopOf()).toBe(92);
+  });
+
+  it('смена беседы без ремаунта: новая беседа открывается на своём месте, а не на месте прежней', async () => {
+    const at = Date.now();
+    useFeedPositionStore.setState({
+      byUser: { [ME]: { [SCOPE]: { ...PLACE, at }, [SCOPE_B]: { ...PLACE_B, at } } },
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatKeys.messages(CONV), page);
+    client.setQueryData(chatKeys.messages(CONV_B), pageB);
+    const tree = (conversationId: string, item: ConversationListItem) => (
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          {/* Хост НЕ ключит по беседе — смена беседы в мессенджере идёт без
+              ремаунта; ключ обязан стоять внутри панели. */}
+          <ConversationPane conversationId={conversationId} conversation={item} />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree(CONV, conversation));
+    await waitFor(() => {
+      expect(document.querySelector('[data-message-id="m5"]')).not.toBeNull();
+    });
+    expect(scrollTopOf()).toBe(92);
+
+    rerender(tree(CONV_B, conversationB as unknown as ConversationListItem));
+    await waitFor(() => {
+      expect(document.querySelector('[data-message-id^="b-"]')).not.toBeNull();
+    });
+    // Место беседы Б — b-20 на 48 px ниже края (240 − 100 − 48): след места
+    // беседы А («m5 → b5») сел бы на другой строке.
+    expect(document.querySelector('[data-message-id="b-20"]')).not.toBeNull();
     expect(scrollTopOf()).toBe(92);
   });
 });
