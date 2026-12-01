@@ -63,14 +63,16 @@ export async function updateMyProfileOf(
   });
 }
 
-/** Роли из тела запроса должны существовать (иначе 400 с перечнем). */
+/** Роли из тела запроса должны существовать (иначе 400 с перечнем).
+ *  Дубли id — не ошибка: сравниваем уникальный набор (#1152). */
 export async function assertRolesExist(
   roles: RolesRepository,
   roleIds: readonly string[],
 ): Promise<void> {
-  if (roleIds.length === 0) return;
-  const found = await roles.countByIds([...roleIds]);
-  if (found !== roleIds.length) {
-    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unknown role ids', { roleIds });
+  const unique = [...new Set(roleIds)];
+  if (unique.length === 0) return;
+  const found = await roles.countByIds(unique);
+  if (found !== unique.length) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unknown role ids', { roleIds: unique });
   }
 }
