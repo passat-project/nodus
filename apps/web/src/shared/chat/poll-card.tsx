@@ -141,26 +141,34 @@ function PollCardBody({
                 className={cn(
                   'flex w-full flex-col gap-1 rounded-lg py-2 pr-2.5 text-left text-sm transition-colors',
                   canPress ? 'cursor-pointer hover:bg-current/5' : 'cursor-default',
-                  selectedNow && 'bg-current/5',
+                  selectedNow && 'bg-current/15 ring-1 ring-current/35',
                 )}
               >
                 <span className="flex min-w-0 items-baseline gap-2">
-                  <span className="w-11 shrink-0 text-sm font-semibold tabular-nums">
+                  <span
+                    className={cn(
+                      'w-11 shrink-0 text-sm tabular-nums',
+                      selectedNow ? 'font-semibold' : 'text-current/70',
+                    )}
+                  >
                     {percent}%
                   </span>
-                  <span className="min-w-0 flex-1 wrap-break-word">{option.text}</span>
                   <span
-                    className="ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums text-current/70"
+                    className={cn('min-w-0 flex-1 wrap-break-word', selectedNow && 'font-semibold')}
+                  >
+                    {option.text}
+                  </span>
+                  <span
+                    className={cn(
+                      'ml-auto flex shrink-0 items-center gap-1.5 text-xs tabular-nums',
+                      selectedNow ? 'text-current' : 'text-current/70',
+                    )}
                     title={ui.chat.poll.votes(option.votes)}
                   >
                     {selectedNow ? (
-                      <Check
-                        className="size-3.5 shrink-0 opacity-80"
-                        strokeWidth={2.5}
-                        aria-hidden
-                      />
+                      <Check className="size-4 shrink-0" strokeWidth={2.5} aria-hidden />
                     ) : (
-                      <span className="size-3.5 shrink-0" aria-hidden />
+                      <span className="size-4 shrink-0" aria-hidden />
                     )}
                     {option.votes}
                   </span>
@@ -170,7 +178,10 @@ function PollCardBody({
                   aria-hidden
                 >
                   <span
-                    className="block h-full rounded-full bg-current/40 transition-[width] duration-300"
+                    className={cn(
+                      'block h-full rounded-full transition-[width] duration-300',
+                      selectedNow ? 'bg-current/60' : 'bg-current/40',
+                    )}
                     style={{ width: `${percent}%` }}
                   />
                 </span>
