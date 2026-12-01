@@ -157,7 +157,6 @@ function PollCardBody({
               />
             ))}
           </span>
-          <span className="tabular-nums">{poll.totalVoters}</span>
         </div>
       ) : null}
 
@@ -254,7 +253,7 @@ function PollCardBody({
           type="button"
           onClick={openVoters}
           disabled={disabled}
-          className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-current/10 text-xs font-medium transition-colors hover:bg-current/15 disabled:cursor-default disabled:opacity-50"
+          className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
         >
           <Users className="size-3.5" strokeWidth={2} aria-hidden />
           {ui.chat.poll.viewVotes(poll.totalVoters)}
