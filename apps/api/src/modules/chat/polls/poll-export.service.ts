@@ -21,12 +21,12 @@ import {
   headerCell,
   labelCell,
   markCell,
-  numberCell,
   optionCountCell,
   optionShareCell,
   optionTextCell,
   questionCell,
-  rowFill,
+  tableNumberCell,
+  tableTextCell,
   textCell,
   titleCell,
   valueCell,
@@ -91,7 +91,6 @@ export class PollExportService {
         sheet: S.exportSheetSummary,
         data: summaryData(snapshot, view, members.length, voters.length, byId, userId),
         columns: [{ width: 46 }, { width: 18 }, { width: 12 }],
-        showGridLines: false,
       },
     ];
     if (!snapshot.row.anonymous) {
@@ -109,14 +108,12 @@ export class PollExportService {
             { width: 18 },
           ],
           stickyRowsCount: 1,
-          showGridLines: false,
         },
         {
           sheet: S.exportSheetNonVoters,
           data: nonVotersData(nonVoterProfiles),
           columns: [{ width: 5 }, { width: 30 }, { width: 24 }, { width: 24 }],
           stickyRowsCount: 1,
-          showGridLines: false,
         },
       );
     }
@@ -177,10 +174,10 @@ function summaryData(
     [labelCell(S.exportVoted), valueCell(`${votersCount} из ${membersCount}`, true), null],
     [],
     [headerCell(S.exportOption), headerCell(S.exportVotes), headerCell(S.exportShare)],
-    ...view.options.map((option, index): Cell[] => [
-      optionTextCell(option.text, index),
-      optionCountCell(option.votes, index),
-      optionShareCell(view.totalVoters > 0 ? option.votes / view.totalVoters : 0, index),
+    ...view.options.map((option): Cell[] => [
+      optionTextCell(option.text),
+      optionCountCell(option.votes),
+      optionShareCell(view.totalVoters > 0 ? option.votes / view.totalVoters : 0),
     ]),
     [],
   ];
@@ -237,15 +234,14 @@ function votesData(
       .map((id) => optionById.get(id)?.text ?? '')
       .filter(Boolean)
       .join(', ');
-    const fill = rowFill(index);
     rows.push([
-      numberCell(index + 1, fill),
-      textCell(profile?.displayName ?? '—', fill),
-      textCell(profile?.departmentName ?? '', fill, { color: TONE.muted }),
-      textCell(profile?.positionName ?? '', fill, { color: TONE.muted }),
-      ...view.options.map((option) => markCell(voter.optionIds.includes(option.id), fill)),
-      textCell(chosen, fill),
-      textCell(formatDateTime(voter.votedAt), fill, { color: TONE.muted }),
+      tableNumberCell(index + 1),
+      tableTextCell(profile?.displayName ?? '—'),
+      tableTextCell(profile?.departmentName ?? '', { color: TONE.muted }),
+      tableTextCell(profile?.positionName ?? '', { color: TONE.muted }),
+      ...view.options.map((option) => markCell(voter.optionIds.includes(option.id))),
+      tableTextCell(chosen),
+      tableTextCell(formatDateTime(voter.votedAt), { color: TONE.muted }),
     ]);
   });
   if (sorted.length === 0) {
@@ -265,12 +261,11 @@ function nonVotersData(profiles: UserExportProfile[]): SheetData {
   ];
   const sorted = [...profiles].sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'));
   sorted.forEach((profile, index) => {
-    const fill = rowFill(index);
     rows.push([
-      numberCell(index + 1, fill),
-      textCell(profile.displayName, fill),
-      textCell(profile.departmentName ?? '', fill, { color: TONE.muted }),
-      textCell(profile.positionName ?? '', fill, { color: TONE.muted }),
+      tableNumberCell(index + 1),
+      tableTextCell(profile.displayName),
+      tableTextCell(profile.departmentName ?? '', { color: TONE.muted }),
+      tableTextCell(profile.positionName ?? '', { color: TONE.muted }),
     ]);
   });
   if (sorted.length === 0) {

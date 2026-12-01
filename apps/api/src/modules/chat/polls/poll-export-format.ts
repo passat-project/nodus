@@ -13,12 +13,13 @@ export const TONE = {
   primaryForeground: '#FBFAF8',
   green: '#2F7A1E',
   greenSoft: '#EFFDDE',
-  card: '#FBFAF9',
   foreground: '#26272A',
   muted: '#6B6D72',
-  stripe: '#F4F2EF',
   border: '#D9D7D2',
 } as const;
+
+/** Тонкая сетка таблиц: клеточки листа остаются, но таблицы читаются. */
+const TABLE_BORDER = { borderStyle: 'thin', borderColor: TONE.border } as const;
 
 /** autoFilter — после sheetData и до mergeCells (порядок OOXML). */
 export function autoFilterFeature(ranges: Array<string | null>) {
@@ -103,7 +104,7 @@ export function headerCell(value: string): Cell {
     backgroundColor: TONE.primary,
     textColor: TONE.primaryForeground,
     borderStyle: 'thin',
-    borderColor: TONE.primary,
+    borderColor: TONE.border,
     wrap: true,
     align: 'center',
     alignVertical: 'center',
@@ -129,39 +130,47 @@ export function numberCell(value: number, fill?: string): Cell {
   return { value, type: Number, align: 'right', backgroundColor: fill };
 }
 
-/** Тёплая нейтральная полоса строк — «наши» тона, не белая сетка. */
-export function rowFill(index: number): string {
-  return index % 2 === 0 ? TONE.card : TONE.stripe;
+/** Ячейка таблицы с тонкой границей (сетка листа сохраняется). */
+export function tableTextCell(
+  value: string,
+  options: { color?: string; italic?: boolean } = {},
+): Cell {
+  return { ...textCell(value, undefined, options), ...TABLE_BORDER };
 }
 
-export function optionTextCell(value: string, index: number): Cell {
-  return textCell(value, rowFill(index));
+export function tableNumberCell(value: number): Cell {
+  return { ...numberCell(value), ...TABLE_BORDER };
 }
 
-export function optionCountCell(value: number, index: number): Cell {
-  return numberCell(value, rowFill(index));
+export function optionTextCell(value: string): Cell {
+  return tableTextCell(value);
 }
 
-export function optionShareCell(value: number, index: number): Cell {
+export function optionCountCell(value: number): Cell {
+  return tableNumberCell(value);
+}
+
+export function optionShareCell(value: number): Cell {
   return {
     value,
     type: Number,
     format: '0.0%',
     align: 'right',
-    backgroundColor: rowFill(index),
     textColor: TONE.green,
     fontWeight: 'bold',
+    ...TABLE_BORDER,
   };
 }
 
-/** 1/0 в «Голосах»: выбранный вариант — зелёный, невыбранный — приглушён. */
-export function markCell(value: boolean, fill: string): Cell {
+/** 1/0 в «Голосах»: выбранный вариант — зелёный, невыбранный — без заливки. */
+export function markCell(value: boolean): Cell {
   return {
     value: value ? 1 : 0,
     type: Number,
     align: 'center',
-    backgroundColor: value ? TONE.greenSoft : fill,
+    backgroundColor: value ? TONE.greenSoft : undefined,
     textColor: value ? TONE.green : TONE.muted,
     fontWeight: value ? 'bold' : undefined,
+    ...TABLE_BORDER,
   };
 }
