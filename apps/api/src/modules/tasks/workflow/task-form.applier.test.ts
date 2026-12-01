@@ -37,7 +37,7 @@ function setup(overrides: Record<string, unknown> = {}) {
         conversationTitle: null,
         excerpt: '',
         attachmentCount: 1,
-        attachmentIds: [],
+        attachmentIds: [] as string[],
       })),
     ),
   };
@@ -142,6 +142,30 @@ describe('TaskFormApplier — окно перехода задачи (#380)', ()
     await expect(
       applier.apply(TX, 't1', actor('bob'), {
         result: { text: '', messageIds: [crypto.randomUUID()] },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+  });
+
+  it('чужое вложение — одинаковый 404 (без оракула, #965)', async () => {
+    const { applier, messages } = setup();
+    const messageId = crypto.randomUUID();
+    messages.taskMessages.mockResolvedValueOnce([
+      {
+        messageId,
+        conversationId: 'c1',
+        conversationTitle: null,
+        excerpt: '',
+        attachmentCount: 1,
+        attachmentIds: ['a1'],
+      },
+    ]);
+    await expect(
+      applier.apply(TX, 't1', actor('bob'), {
+        result: {
+          text: '',
+          messageIds: [messageId],
+          attachmentIds: [crypto.randomUUID()],
+        },
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });

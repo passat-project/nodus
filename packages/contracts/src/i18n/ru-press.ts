@@ -38,7 +38,7 @@ export const pressStrings = {
     deactivatedReason: 'Сотрудник деактивирован',
     quorumAfterRemovalReason: 'Кворум собран после снятия участника — нажмите кнопку',
     excludedReason: 'Снят',
-    removedFromTaskReason: 'Больше не участник задачи',
+    removedFromTaskReason: 'Больше не участвует в сборе',
     returnedReason: 'Возврат',
     taskNumberPrefix: 'ПП-',
   },

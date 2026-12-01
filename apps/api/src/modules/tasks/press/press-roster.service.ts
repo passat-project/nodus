@@ -155,6 +155,12 @@ export class PressRosterService {
   async syncAdded(tx: TransactionClient, taskId: string, userId: string): Promise<void> {
     const round = await this.repo.findOpenRound(tx, 'task', taskId);
     if (!round) return;
+    const config = pressConfigSchema.parse(round.config);
+    const resolved = await this.sources.resolve(tx, taskId, config);
+    // Смена роли (соисполнитель → наблюдатель) вызывает syncAdded следом за
+    // syncRemoved: источник уже не отдаёт человека — оставляем excluded,
+    // иначе наблюдатель вернулся бы в кворум (#965).
+    if (!resolved.some((entry) => entry.userId === userId)) return;
     const existing = round.entries.find((entry) => entry.userId === userId);
     if (existing) {
       if (existing.state === 'excluded') {
@@ -170,9 +176,6 @@ export class PressRosterService {
       }
       return;
     }
-    const config = pressConfigSchema.parse(round.config);
-    const resolved = await this.sources.resolve(tx, taskId, config);
-    if (!resolved.some((entry) => entry.userId === userId)) return;
     const order = Math.max(-1, ...round.entries.map((entry) => entry.order)) + 1;
     await this.repo.addEntry(tx, round.id, userId, order);
   }

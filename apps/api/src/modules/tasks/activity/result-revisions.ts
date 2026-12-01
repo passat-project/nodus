@@ -51,12 +51,14 @@ export class ResultRevisions {
       { taskId: task.id, number: task.number, audience: audienceIds(task), resultId: result.id },
       { actorId, aggregateType: 'task', aggregateId: task.id },
     );
-    // Выбранные файлы (#965) — точное число; пусто — все вложения сообщений
-    // (старые ревизии и закрепление сообщения целиком).
-    const fileCount =
-      data.attachmentIds.length > 0
-        ? data.attachmentIds.length
-        : snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
+    // Файлы итога (#965): выбранные вложения уточняют набор **внутри
+    // сообщения**; если у сообщения ничего не выбрано — все его вложения
+    // (старые ревизии и перенос сообщения целиком).
+    const selected = new Set(data.attachmentIds);
+    const fileCount = snaps.reduce((sum, snap) => {
+      const chosen = snap.attachmentIds.filter((id) => selected.has(id)).length;
+      return sum + (chosen > 0 ? chosen : snap.attachmentCount);
+    }, 0);
     return { result, fileCount };
   }
 }

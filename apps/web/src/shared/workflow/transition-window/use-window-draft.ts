@@ -133,8 +133,35 @@ export function useWindowDraft(
     setResultText: (resultText: string) => patch({ resultText }),
     setComment: (comment: string) => patch({ comment }),
     setRegistration: (registration: LetterRegistrationInput | null) => patch({ registration }),
-    toggleFile: (messageId: string, attachmentId: string) =>
+    toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) =>
       setDraft((prev) => {
+        const carried = prev.carried.includes(messageId);
+        if (carried && messageFiles.length > 0) {
+          // Перенесённая ревизия: первый клик материализует её выбор в явные
+          // пары и снимает/добавляет только этот файл; остальные файлы
+          // сообщения не теряются (#965).
+          const messageAttachmentIds = new Set(messageFiles.map((file) => file.attachmentId));
+          const explicitlyCarried = new Set(prev.carriedAttachments);
+          const carriedForMessage = prev.carriedAttachments.filter((id) =>
+            messageAttachmentIds.has(id),
+          );
+          const current =
+            carriedForMessage.length === 0
+              ? messageFiles
+              : messageFiles.filter((file) => explicitlyCarried.has(file.attachmentId));
+          const selected = current.some((file) => file.attachmentId === attachmentId);
+          const next = selected
+            ? current.filter((file) => file.attachmentId !== attachmentId)
+            : [...current, { messageId, attachmentId }];
+          return {
+            ...prev,
+            files: [...prev.files.filter((file) => file.messageId !== messageId), ...next],
+            carried: prev.carried.filter((id) => id !== messageId),
+            carriedAttachments: prev.carriedAttachments.filter(
+              (id) => !messageAttachmentIds.has(id),
+            ),
+          };
+        }
         const exists = prev.files.some(
           (file) => file.messageId === messageId && file.attachmentId === attachmentId,
         );

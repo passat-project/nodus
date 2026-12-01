@@ -60,7 +60,7 @@ function makeAdapter() {
   const forms = { apply: vi.fn() };
   const messages = {
     countAttachments: vi.fn(async () => 0),
-    countTaskAttachments: vi.fn(async () => 0),
+    countResultAttachments: vi.fn(async () => 0),
   };
   const customFields = { definitions: vi.fn(async () => []) };
   const deciders = {
@@ -148,21 +148,23 @@ describe('TaskWorkflowAdapter (#428, ADR-0024)', () => {
 
   it('result_files: считает живые выбранные вложения, а не сохранённый список (#965)', async () => {
     const { adapter, messages } = makeAdapter();
+    facts.resultMessageIds = ['m1'];
     facts.resultAttachmentIds = ['a1', 'a2'];
-    messages.countTaskAttachments.mockResolvedValue(2);
+    messages.countResultAttachments.mockResolvedValue(2);
     try {
       const subject = await adapter.subject({} as never, TASK, {
         id: 'u2',
         permissions: [],
       });
-      expect(messages.countTaskAttachments).toHaveBeenCalledWith(
+      expect(messages.countResultAttachments).toHaveBeenCalledWith(
         TASK,
+        ['m1'],
         ['a1', 'a2'],
         expect.anything(),
       );
-      expect(messages.countAttachments).not.toHaveBeenCalled();
       expect(subject.facts.resultFileCount).toBe(2);
     } finally {
+      facts.resultMessageIds = [];
       facts.resultAttachmentIds = [];
     }
   });

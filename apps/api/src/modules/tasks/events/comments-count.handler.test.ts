@@ -26,7 +26,7 @@ function setup(discussion: { taskId: string; count: number } | null, enabled = t
     taskDiscussion: vi.fn().mockResolvedValue(discussion),
     taskMessages: vi.fn(),
     countAttachments: vi.fn(),
-    countTaskAttachments: vi.fn(),
+    countResultAttachments: vi.fn(),
   };
   const counter = new TaskCommentsCounter(
     txRunner as never,

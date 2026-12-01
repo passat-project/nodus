@@ -20,3 +20,17 @@ export function pressWithdrawItem(
     onSelect: onWithdraw,
   };
 }
+
+/** Коллективная кнопка — первой в слоте: кольцо прогресса не прячется (#965). */
+export function pressFirst<T extends { id: string }>(items: readonly T[], id: string): T[] {
+  return [...items.filter((item) => item.id === id), ...items.filter((item) => item.id !== id)];
+}
+
+/** Пункт «Отозвать отметку» или null, если отзыв недоступен (#965). */
+export function withdrawItemOf(
+  press: PressRoundView | null | undefined,
+  running: boolean,
+  onWithdraw: () => void,
+): ProcessSlotItem | null {
+  return press?.canWithdraw && press.labels ? pressWithdrawItem(press, running, onWithdraw) : null;
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EffectiveSection } from '@nodus/contracts';
 
-import { buildExecuteBody } from './build-execute-body.js';
+import { buildExecuteBody, withPressReturn } from './build-execute-body.js';
 import { emptyDraft, type WindowDraft } from './use-window-draft.js';
 import type { TransitionWindowContext } from './window-context.js';
 
@@ -33,6 +33,13 @@ const draft = (patch: Partial<WindowDraft> = {}): WindowDraft => ({
 const sections = (...kinds: EffectiveSection[]): EffectiveSection[] => kinds;
 
 describe('buildExecuteBody (#380)', () => {
+  it('withPressReturn добавляет участников только при непустом выборе', () => {
+    expect(withPressReturn({ form: { comment: 'x' } }, ['u1'])).toEqual({
+      form: { comment: 'x', pressReturnUserIds: ['u1'] },
+    });
+    expect(withPressReturn({ form: { comment: 'x' } }, [])).toEqual({ form: { comment: 'x' } });
+  });
+
   it('отправляет только изменённые поля и не дублирует неизменённый итог', () => {
     const body = buildExecuteBody({
       sections: sections({

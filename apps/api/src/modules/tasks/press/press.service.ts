@@ -150,16 +150,18 @@ export class PressService {
       if (snaps.length !== result.messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
-      if (result.attachmentIds.length > 0) {
-        // Файл итога — вложение выбранного сообщения (#965).
-        const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
-        if (result.attachmentIds.some((id) => !allowed.has(id))) {
-          throw DomainException.notFound('Attachment not found');
-        }
-        result.fileCount = result.attachmentIds.length;
-      } else {
-        result.fileCount = snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
+      // Файл итога — вложение выбранного сообщения (#965).
+      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
+      if (result.attachmentIds.some((id) => !allowed.has(id))) {
+        throw DomainException.notFound('Attachment not found');
       }
+      // Выбор по файлам — внутри сообщения; сообщение без явного выбора
+      // отдаёт все свои вложения (старые ревизии, перенос целиком).
+      const selected = new Set(result.attachmentIds);
+      result.fileCount = snaps.reduce((sum, snap) => {
+        const chosen = snap.attachmentIds.filter((id) => selected.has(id)).length;
+        return sum + (chosen > 0 ? chosen : snap.attachmentCount);
+      }, 0);
     }
     await this.repo.updateEntry(tx, entry.id, {
       state: 'pressed',

@@ -154,4 +154,13 @@ describe('PressRosterService (#965)', () => {
       }),
     );
   });
+
+  it('смена роли на наблюдателя не возвращает снятого в кворум', async () => {
+    const { service, repo, sources } = setup();
+    sources.resolve.mockResolvedValueOnce([]);
+    const excluded = { ...ROUND.entries[0]!, state: 'excluded' };
+    repo.findOpenRound.mockResolvedValueOnce({ ...ROUND, entries: [excluded as never] });
+    await service.syncAdded({} as never, 't1', 'u1');
+    expect(repo.updateEntry).not.toHaveBeenCalled();
+  });
 });

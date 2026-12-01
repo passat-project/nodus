@@ -25,7 +25,7 @@ import {
 } from '../../../shared/workflow/process-button-slot.js';
 import { PressAnalyticsDialog, PressSubmitDialog, pressHasWindow } from './task-press-dialogs.js';
 import { TaskPressButton, TaskPressStatus } from './task-press-button.js';
-import { pressWithdrawItem } from './task-press-withdraw.js';
+import { pressFirst, withdrawItemOf } from './task-press-withdraw.js';
 import { PressRing } from './task-press.js';
 import { useActionRunner } from './task-action-runner.js';
 import { TaskTimerButton } from './task-time.js';
@@ -123,16 +123,10 @@ export function TaskActionBar({
   // Коллективная кнопка никогда не прячется в список — она первая в слоте.
   const secondary =
     press && press.canSubmit
-      ? [
-          ...orderedTransitions.filter((t) => t.id === press.transitionId),
-          ...orderedTransitions.filter((t) => t.id !== press.transitionId),
-        ]
+      ? pressFirst(orderedTransitions, press.transitionId)
       : orderedTransitions;
   // После сдачи отзыв — отдельный элемент панели, а не пункт меню.
-  const withdrawItem: ProcessSlotItem | null =
-    press?.canWithdraw && press.labels
-      ? pressWithdrawItem(press, withdrawPress.isPending, () => withdrawPress.mutate())
-      : null;
+  const withdrawItem = withdrawItemOf(press, withdrawPress.isPending, () => withdrawPress.mutate());
   // В слоте действий обычные кнопки первыми, «в конце списка» — последними.
   const orderedActions = [
     ...actionRunner.actions.filter((action) => action.display !== 'menu'),

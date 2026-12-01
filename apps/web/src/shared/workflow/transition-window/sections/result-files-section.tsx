@@ -36,7 +36,7 @@ export function ResultFilesSection({
   conversationId: string | null;
   draft: WindowDraft;
   addFiles: (entries: DraftFile[]) => void;
-  toggleFile: (messageId: string, attachmentId: string) => void;
+  toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) => void;
   detachCarried: (
     messageId: string,
     allAttachmentIds: readonly string[],
@@ -85,7 +85,7 @@ export function ResultFilesSection({
    *  ревизии остальные её файлы становятся явным выбором (#965). */
   function removeAttachment({ messageId, attachment }: DraftAttachment) {
     if (explicit.has(`${messageId}:${attachment.id}`)) {
-      toggleFile(messageId, attachment.id);
+      toggleFile(messageId, attachment.id, []);
       return;
     }
     const carriedAttachments = new Set(draft.carriedAttachments);
@@ -181,7 +181,17 @@ export function ResultFilesSection({
               <ChatFilePicker
                 conversationId={conversationId}
                 selected={selectedIds}
-                onToggle={(attachmentId, messageId) => toggleFile(messageId, attachmentId)}
+                onToggle={(attachmentId, messageId) => {
+                  const messageFiles = (
+                    messages.find((message) => message.id === messageId)?.attachments ?? []
+                  )
+                    .filter(
+                      (item) =>
+                        item.kind === 'image' || item.kind === 'video' || item.kind === 'file',
+                    )
+                    .map((item) => ({ messageId, attachmentId: item.id }));
+                  toggleFile(messageId, attachmentId, messageFiles);
+                }}
               />
             ) : null}
           </PopoverContent>

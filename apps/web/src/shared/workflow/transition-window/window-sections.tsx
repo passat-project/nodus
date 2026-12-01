@@ -40,7 +40,7 @@ export interface WindowSectionApi {
   setResultText: (text: string) => void;
   setComment: (text: string) => void;
   addFiles: (entries: DraftFile[]) => void;
-  toggleFile: (messageId: string, attachmentId: string) => void;
+  toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) => void;
   detachCarried: (
     messageId: string,
     allAttachmentIds: readonly string[],

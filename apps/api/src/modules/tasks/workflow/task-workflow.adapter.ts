@@ -75,9 +75,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     private readonly press: PressRoundsService,
   ) {}
 
-  lock(tx: TransactionClient, taskId: string): Promise<void> {
-    return this.tasks.lock(tx, taskId);
-  }
+  lock = (tx: TransactionClient, taskId: string): Promise<void> => this.tasks.lock(tx, taskId);
 
   async subject(
     tx: TransactionClient,
@@ -118,7 +116,6 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       actor.id,
     );
     const pressTransitionIds = await this.press.submittableTransitionIds(tx, taskId, actor.id);
-    const pressRoundExists = await this.press.hasOpenRound(tx, taskId);
     return {
       workflowId: task.workflowId,
       typeId: task.typeId,
@@ -134,14 +131,16 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           }
         : {}),
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
-      pressRoundExists,
+      pressRoundExists: await this.press.hasOpenRound(tx, taskId),
       facts: {
         ...gateFacts,
         activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
-        resultFileCount:
-          resultAttachmentIds.length > 0
-            ? await this.messages.countTaskAttachments(taskId, resultAttachmentIds, tx)
-            : await this.messages.countAttachments(resultMessageIds, tx),
+        resultFileCount: await this.messages.countResultAttachments(
+          taskId,
+          resultMessageIds,
+          resultAttachmentIds,
+          tx,
+        ),
       },
     };
   }

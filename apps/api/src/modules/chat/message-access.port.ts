@@ -40,10 +40,12 @@ export interface ChatMessageAccess {
   /** Число живых вложений у сообщений (#380): факт задачи, а не зрителя —
    *  членство не проверяется (нужно движку для гейта `result_files`). */
   countAttachments(messageIds: readonly string[], tx?: TransactionClient): Promise<number>;
-  /** Живые вложения по id внутри беседы задачи (#965): гейт `result_files`
-   *  не доверяет сохранённому списку — файл могли удалить из сообщения. */
-  countTaskAttachments(
+  /** Живые вложения результата внутри беседы задачи (#965): выбор по
+   *  файлам действует внутри сообщения; сообщение без выбранных вложений
+   *  отдаёт все свои файлы. Гейт `result_files` не доверяет снимку. */
+  countResultAttachments(
     taskId: string,
+    messageIds: readonly string[],
     attachmentIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<number>;
