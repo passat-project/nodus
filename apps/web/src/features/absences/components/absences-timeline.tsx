@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -27,6 +28,21 @@ import { TimelineRowView, type RowPreview, type TimelineRowHandlers } from './ti
 
 /** Строки-заглушки на время первой загрузки (высота — как у строки графика). */
 const SKELETON_ROWS = 8;
+/** Как часто проверять смену текущего часа в представлении «День», мс. */
+const HOUR_TICK_MS = 60_000;
+
+/** Текущий час пользователя для подсветки колонки в масштабе «День» (#1171). */
+function useCurrentHour(enabled: boolean): number {
+  const [hour, setHour] = useState(() => new Date().getHours());
+  useEffect(() => {
+    if (!enabled) return;
+    const sync = () => setHour(new Date().getHours());
+    sync();
+    const timer = window.setInterval(sync, HOUR_TICK_MS);
+    return () => window.clearInterval(timer);
+  }, [enabled]);
+  return hour;
+}
 
 /**
  * График отсутствий (#1097): слева — сотрудники по подразделениям, сверху —
@@ -54,6 +70,7 @@ export function AbsencesTimeline({
   onRetry,
   hasActiveFilters = false,
   onResetFilters,
+  currentHour,
 }: {
   groups: readonly TimelineGroup[];
   timeline: Timeline;
@@ -78,7 +95,11 @@ export function AbsencesTimeline({
   /** Активны фильтры или поиск — в пустом состоянии предложить сброс. */
   hasActiveFilters?: boolean;
   onResetFilters?: () => void;
+  /** Явный текущий час (для детерминированных тестов); по умолчанию — системное время. */
+  currentHour?: number;
 }) {
+  const liveHour = useCurrentHour(timeline.scale === 'day' && currentHour === undefined);
+  const activeHour = currentHour ?? liveHour;
   const empty = !isLoading && !isError && groups.length === 0;
   return (
     <div
@@ -125,7 +146,7 @@ export function AbsencesTimeline({
             </Button>
           </div>
           <div className="min-w-0 flex-1">
-            <TimelineHeader timeline={timeline} today={today} />
+            <TimelineHeader timeline={timeline} today={today} currentHour={activeHour} />
           </div>
         </div>
 
@@ -152,7 +173,7 @@ export function AbsencesTimeline({
                карточки, как во всех таблицах портала (#1171). */
             <div className="relative" data-timeline-grid-body>
               <div className={cn('absolute inset-y-0 right-0', TRACK_OFFSET_CLASS)}>
-                <TimelineBackdrop timeline={timeline} today={today} />
+                <TimelineBackdrop timeline={timeline} today={today} currentHour={activeHour} />
               </div>
               {isLoading
                 ? Array.from({ length: SKELETON_ROWS }, (_, index) => (

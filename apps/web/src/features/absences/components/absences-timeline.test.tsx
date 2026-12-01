@@ -257,4 +257,18 @@ describe('график отсутствий (#1097)', () => {
     // Декабрь — 31/365 ≈ 8.49% ширины (не 0.27% одного дня).
     expect(Number.parseFloat(todayCol.style.width)).toBeGreaterThan(7);
   });
+
+  it('день: подсвечена только колонка текущего часа в рабочем окне 08:00–20:00', () => {
+    renderTimeline({ timeline: buildTimeline('day', TODAY), currentHour: 11 });
+    const hourCol = document.querySelector('[data-today-line]') as HTMLElement;
+    expect(hourCol).toBeTruthy();
+    // 11:00 — четвёртая колонка окна 08:00–20:00 (3/12 = 25%, ширина 1/12 ≈ 8.33%).
+    expect(hourCol.style.left).toBe('25%');
+    expect(Number.parseFloat(hourCol.style.width)).toBeCloseTo(100 / 12, 1);
+    expect(screen.getByText('11').className).toContain('text-primary');
+    cleanup();
+    // Ночью (вне рабочего окна) подсветки колонки нет.
+    renderTimeline({ timeline: buildTimeline('day', TODAY), currentHour: 2 });
+    expect(document.querySelector('[data-today-line]')).toBeNull();
+  });
 });

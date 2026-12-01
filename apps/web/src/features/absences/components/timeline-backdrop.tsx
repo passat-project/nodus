@@ -1,16 +1,22 @@
-import { DAY_HOURS } from '../lib/timeline-hours.js';
+import { DAY_END_HOUR, DAY_HOURS, DAY_START_HOUR } from '../lib/timeline-hours.js';
 import { dayIndexOf, type Timeline } from '../lib/timeline-scale.js';
 
 /**
- * Фон области шкалы (#1097) — ОДИН слой на всю высоту графика: сетка ячеек,
- * выходные, границы месяцев и линия «сегодня». Не ячейками в каждой строке:
- * при 170 сотрудниках это десятки тысяч узлов; строки несут только полосы.
- *
- * Ячейки — по масштабу: день — часы рабочего окна (11 внутренних линий),
- * неделя и месяц — каждый день, год — месяцы. Выходные подсвечиваются в дне,
- * неделе и месяце; в годе две седьмых площади затемнены — это шум.
+ * Фон области шкалы (#1097) — ОДИН слой на высоту строк графика: сетка ячеек,
+ * выходные, границы месяцев и подсветка текущей колонки (час в «Дне», день в
+ * «Неделе»/«Месяце», месяц в «Годе»). Не ячейками в каждой строке: при 170
+ * сотрудниках это десятки тысяч узлов; строки несут только полосы.
  */
-export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; today: string }) {
+export function TimelineBackdrop({
+  timeline,
+  today,
+  currentHour = null,
+}: {
+  timeline: Timeline;
+  today: string;
+  /** Текущий час (0..23) для подсветки колонки в масштабе «День» (#1171). */
+  currentHour?: number | null;
+}) {
   const { scale, dayCount } = timeline;
   const dayWidth = 100 / dayCount;
   const todayIndex = dayIndexOf(timeline, today);
@@ -18,11 +24,24 @@ export function TimelineBackdrop({ timeline, today }: { timeline: Timeline; toda
   // День — часовая сетка рабочего окна (11 внутренних разделителей, без линии на 100%).
   if (scale === 'day') {
     const weekend = timeline.days[0]?.weekend ?? false;
+    const hourVisible =
+      todayVisible &&
+      currentHour !== null &&
+      currentHour >= DAY_START_HOUR &&
+      currentHour < DAY_END_HOUR;
     return (
       <div className="pointer-events-none absolute inset-0" aria-hidden>
         {weekend ? <div className="absolute inset-0 bg-foreground/[0.03]" /> : null}
-        {todayVisible ? (
-          <div data-today-line className="absolute inset-0 bg-primary/[0.05]" />
+        {hourVisible ? (
+          // В «Дне» подсвечиваем только колонку текущего часа в рабочем окне 08:00–20:00.
+          <div
+            data-today-line
+            className="absolute inset-y-0 bg-primary/[0.07]"
+            style={{
+              left: `${((currentHour - DAY_START_HOUR) / DAY_HOURS) * 100}%`,
+              width: `${100 / DAY_HOURS}%`,
+            }}
+          />
         ) : null}
         {Array.from({ length: DAY_HOURS - 1 }, (_, index) => index + 1).map((hour) => (
           <div
