@@ -194,9 +194,11 @@ export function FeedPositionAnchor({
  *
  * undefined — ждём (первая страница/бэкфилл); null — места нет либо пришла
  * пора открывать как обычно: история кончилась или потолок бэкфилла — место
- * снимается; ошибка запроса — место остаётся (отказ сети не доказывает, что
- * оно недостижимо): лента открывается как обычно; значение — цель готова
- * (само сообщение либо ближайший ряд не новее места).
+ * снимается; ошибка запроса без данных для места — место остаётся (отказ сети
+ * не доказывает, что оно недостижимо): лента открывается как обычно; значение —
+ * цель готова (само сообщение либо ближайший ряд не новее места). Загруженные
+ * данные главнее ошибки: отказ фонового обновления не сбрасывает место на уже
+ * открытой ленте.
  */
 const BACKFILL_PAGE_LIMIT = 60;
 const BACKFILL_TIME_LIMIT_MS = 6_000;
@@ -231,20 +233,28 @@ export function useFeedPositionGate({
   let ready: FeedPosition | null | undefined;
   if (!position) {
     ready = null;
+  } else if (data !== undefined) {
+    // Загруженные данные главнее ошибки: отказ фонового обновления не должен
+    // сбрасывать якорь места на уже открытой ленте — иначе хост пересчитает
+    // решение, смонтирует якорь непрочитанных, лента прыгнет к ним и
+    // перезапишет место (воспроизведено живой пробой валидатора 2.1).
+    const target = resolveFeedPosition(position, data.items, isRowRef.current);
+    if (target) ready = { ...position, ...target };
+    // Дотягивать историю через падающий эндпоинт не пытаемся: открываем как
+    // обычно, место не трогаем — при следующем открытии попробуем снова.
+    else if (data.nextCursor === null || gaveUp || isError) ready = null;
   } else if (isError) {
-    // Запрос сообщений не отвечает (403, постоянный 5xx): ждать нечего —
+    // Первая страница не пришла (403, постоянный 5xx): ждать нечего —
     // лента открывается как обычно, тело само покажет состояние ошибки
     // (#1051). Место НЕ стираем: сетевой отказ не доказывает, что место
     // недостижимо — при следующем открытии попробуем снова.
     ready = null;
-  } else if (data !== undefined) {
-    const target = resolveFeedPosition(position, data.items, isRowRef.current);
-    if (target) ready = { ...position, ...target };
-    else if (data.nextCursor === null || gaveUp) ready = null;
   }
 
   useEffect(() => {
-    if (!position || !data || !userId || gaveUp) return;
+    // Падающий эндпоинт страницами не дотягиваем: гейт уже отдал null —
+    // открываем как обычно, место не трогаем.
+    if (!position || !data || !userId || gaveUp || isError) return;
     if (resolveFeedPosition(position, data.items, isRowRef.current) || data.nextCursor === null)
       return;
     startedAt.current ||= Date.now();
@@ -261,7 +271,7 @@ export function useFeedPositionGate({
     void ensureOlderPage(queryClient, conversationId).then((loaded) => {
       if (!loaded) setRetryTick((tick) => tick + 1);
     });
-  }, [conversationId, data, gaveUp, position, queryClient, retryTick, scope, userId]);
+  }, [conversationId, data, gaveUp, isError, position, queryClient, retryTick, scope, userId]);
 
   return ready;
 }

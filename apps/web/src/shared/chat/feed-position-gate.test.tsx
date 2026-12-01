@@ -141,6 +141,32 @@ describe('useFeedPositionGate — место после перезапуска (
     expect(ensureOlderPage).not.toHaveBeenCalled();
   });
 
+  it('ошибка фонового обновления на открытой ленте — место из загруженного главнее ошибки', () => {
+    // Живой репро (валидатор 2.1): isError при удержанных data давал null —
+    // якорь места размонтировался, лента прыгала к непрочитанным и
+    // перезаписывала место (st +10 302 px, место seq 982 → 1162).
+    vi.mocked(useConversationMessages).mockReturnValue({
+      data: { items: [msg(49), msg(50), msg(51)], nextCursor: 'cursor-49' },
+      isError: true,
+    } as never);
+    const { result } = gate(position);
+    expect(result.current).toMatchObject({ messageId: 'm50', seq: 50, offset: -12 });
+    expect(ensureOlderPage).not.toHaveBeenCalled();
+  });
+
+  it('место вне загруженного при ошибке — null без догрузки, место в хранилище цело', () => {
+    useFeedPositionStore.getState().save(USER, SCOPE, { messageId: 'm50', seq: 50, offset: -12 });
+    vi.mocked(useConversationMessages).mockReturnValue({
+      data: { items: [msg(101), msg(102)], nextCursor: 'cursor-100' },
+      isError: true,
+    } as never);
+    const { result } = gate(position);
+    expect(result.current).toBeNull();
+    // Падающий эндпоинт страницами не дотягиваем: сразу обычное открытие.
+    expect(ensureOlderPage).not.toHaveBeenCalled();
+    expect(feedPositionFor(USER, SCOPE)).toMatchObject({ messageId: 'm50', seq: 50 });
+  });
+
   it('места нет — null сразу, кэш сообщений не читается', () => {
     cache([msg(1)], null);
     const { result } = gate(null);
