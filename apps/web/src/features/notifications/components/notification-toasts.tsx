@@ -97,7 +97,9 @@ function PersonalToastCard({
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [dismiss, toastKey]);
+    // #1149: «+1» обновляет count/addedAt у того же ключа — таймер обязан
+    // перевзвестись, иначе второй тост живёт остаток окна первого.
+  }, [dismiss, toastKey, count]);
 
   const urgent = snapshot.priority === 'urgent';
   // Клик — к источнику (F1, #300): у тоста только снимок события, источник
