@@ -158,7 +158,15 @@ export class PressRosterService {
     const existing = round.entries.find((entry) => entry.userId === userId);
     if (existing) {
       if (existing.state === 'excluded') {
-        await this.repo.updateEntry(tx, existing.id, { state: 'waiting', returnReason: null });
+        // Возвращённый из снятых начинает заново: старый результат/время
+        // нажатия не должны показываться в «ждём» и попадать в кворум (#965).
+        await this.repo.updateEntry(tx, existing.id, {
+          state: 'waiting',
+          returnReason: null,
+          result: null,
+          input: null,
+          pressedAt: null,
+        });
       }
       return;
     }

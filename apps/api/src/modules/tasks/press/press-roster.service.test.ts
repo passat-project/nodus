@@ -131,15 +131,27 @@ describe('PressRosterService (#965)', () => {
     );
   });
 
-  it('добавленный участник возвращается из excluded в waiting', async () => {
+  it('добавленный участник возвращается из excluded в waiting без старого результата', async () => {
     const { service, repo } = setup();
-    const excluded = { ...ROUND.entries[0]!, state: 'excluded', result: null, input: null };
+    const excluded = {
+      ...ROUND.entries[0]!,
+      state: 'excluded',
+      pressedAt: new Date(),
+      input: { result: { text: 'Старое', messageIds: [] } },
+      result: { text: 'Старое', messageIds: [], fileCount: 1, minutes: 10, date: null },
+    };
     repo.findOpenRound.mockResolvedValueOnce({ ...ROUND, entries: [excluded as never] });
     await service.syncAdded({} as never, 't1', 'u1');
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
       'e1',
-      expect.objectContaining({ state: 'waiting', returnReason: null }),
+      expect.objectContaining({
+        state: 'waiting',
+        returnReason: null,
+        result: null,
+        input: null,
+        pressedAt: null,
+      }),
     );
   });
 });
