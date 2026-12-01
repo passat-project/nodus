@@ -77,6 +77,9 @@ export const DOMAIN_EVENTS = [
   CHAT_EVENTS.STICKER_REMOVED,
   CHAT_EVENTS.STICKER_PACK_INSTALLED,
   CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
+  // Голосовое прослушано (#1172): user-комната — точка «не прослушано» гаснет
+  // синхронно на всех вкладках/устройствах пользователя.
+  CHAT_EVENTS.VOICE_LISTENED,
   // Живые уведомления (#100): user-комната получает весь журнал-будил.
   'notification.dispatch_requested',
   'notification.read',

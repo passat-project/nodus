@@ -10,7 +10,6 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { toast } from 'sonner';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useComposerInputActions, useGrown } from './composer-input-utils.js';
@@ -39,6 +38,8 @@ import type { ComposerSubmit } from './composer-submit.js';
 import type { ComposerSelection } from './selection-island.js';
 import { useComposerFocus } from './use-composer-focus.js';
 import { useComposerSubmit, useRequestScrollEnd } from './use-composer-submit.js';
+import { useComposerVoice } from './use-composer-voice.js';
+import { VoiceDraftBanner, VoiceRecordingRow } from './voice/voice-composer-bar.js';
 
 /**
  * Композер сообщений (единый для чатов, каналов, тредов и обсуждений; файл
@@ -246,9 +247,21 @@ export function ChatComposer({
     onSubmit,
     requestScrollEnd,
   });
+  const voice = useComposerVoice({
+    focusId,
+    draft,
+    draftMentions,
+    onSubmit,
+    requestScrollEnd,
+  });
+  const voiceAllowed = attachmentsEnabled && draft.edit === null && pending === null;
 
   function onSubmitForm(event: FormEvent) {
     event.preventDefault();
+    if (voice.hasDraft) {
+      void voice.sendVoice();
+      return;
+    }
     submit();
   }
 
@@ -276,7 +289,10 @@ export function ChatComposer({
         pick: suggest.pick,
         dismiss: suggest.dismiss,
       },
-      submit,
+      submit: () => {
+        if (voice.hasDraft) void voice.sendVoice();
+        else submit();
+      },
       insertNewline,
       pendingForward: pending !== null,
       hasReply: draft.reply !== null,
@@ -377,38 +393,56 @@ export function ChatComposer({
                 onCancel={() => useForwardPending.getState().clear(focusId)}
               />
             ) : null}
-            {/* Трея вложений НЕТ (#144): прикреплённые файлы живёт в окне
-                отправки (attach-send-dialog), строка ввода — только текст. */}
+            {/* Черновик голосового на паузе (#1172): живёт отдельной плашкой ПОД
+                цитатой ответа и НАД полем ввода, не смешиваясь с чужим сообщением. */}
+            {voice.hasDraft && voice.draft ? (
+              <VoiceDraftBanner
+                draft={voice.draft}
+                uploading={voice.isUploading}
+                onResume={() => void voice.resume()}
+                onDiscard={voice.discard}
+              />
+            ) : null}
             {/* Превалидация лимита текста (раунд 3): счётчик у черты 4000,
                 при превышении — понятное сообщение; отправка заблокирована,
                 текст остаётся в поле/черновике (серверный 422 не наступает).
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
-            <span className="flex items-end gap-0.5">
-              {attachmentsEnabled ? (
-                <ComposerClipMenu
-                  draftKey={focusId}
-                  islandRef={islandRef}
-                  align={align}
-                  disabled={pending !== null}
-                />
-              ) : leadingControl ? (
-                leadingControl
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className={cn('shrink-0 text-muted-foreground', align)}
-                  // Хост запретил вложения: скрепка на месте, но выключена.
-                  aria-label={ui.chat.attachFile}
-                  title={ui.chat.attachFile}
-                  disabled
-                >
-                  <Paperclip strokeWidth={1.75} />
-                </Button>
-              )}
-              {/* Фокус на входе в чат — ЧЕРЕЗ registerComposer (реф-колбэк
+            {voice.isRecording ? (
+              <VoiceRecordingRow
+                durationMs={voice.durationMs}
+                liveLevels={voice.liveLevels}
+                uploading={voice.isUploading}
+                onPause={() => void voice.pause()}
+                onDiscard={voice.discard}
+                onSend={() => void voice.sendVoice()}
+              />
+            ) : (
+              <span className="flex items-end gap-0.5">
+                {attachmentsEnabled ? (
+                  <ComposerClipMenu
+                    draftKey={focusId}
+                    islandRef={islandRef}
+                    align={align}
+                    disabled={pending !== null}
+                  />
+                ) : leadingControl ? (
+                  leadingControl
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className={cn('shrink-0 text-muted-foreground', align)}
+                    // Хост запретил вложения: скрепка на месте, но выключена.
+                    aria-label={ui.chat.attachFile}
+                    title={ui.chat.attachFile}
+                    disabled
+                  >
+                    <Paperclip strokeWidth={1.75} />
+                  </Button>
+                )}
+                {/* Фокус на входе в чат — ЧЕРЕЗ registerComposer (реф-колбэк
                   textarea): el.focus({preventScroll:true}). БЕЗ autoFocus-
                   атрибута (#132 р.11): НАТИВНЫЙ автофокус скроллит ВСЕХ
                   предков без preventScroll — при открытии окна трэда композер
@@ -422,81 +456,85 @@ export function ChatComposer({
                   метрически 1:1 с подчёркиванием чипов. Каретка НАТИВНАЯ
                   (caret-foreground) — стоит там, где ввод; клики по
                   подчёркнутому имени открывают поповер правки. */}
-              <ComposerTextField
-                focusId={focusId}
-                conversationId={conversationId}
-                typingThreadRootId={typingThreadRootId}
-                text={text}
-                draftMentions={draftMentions}
-                mentions={mentions}
-                inputRef={inputRef}
-                registerInput={registerInput}
-                editToken={editToken}
-                onEditToken={setEditToken}
-                onInputFocus={onInputFocus}
-                onKeyDown={onKeyDown}
-                onPaste={onPaste}
-                placeholder={placeholder}
-              />
-              {/* Молния «Важное» (#177, ревизия 05.10 — тоггл с бейджем
+                <ComposerTextField
+                  focusId={focusId}
+                  conversationId={conversationId}
+                  typingThreadRootId={typingThreadRootId}
+                  text={text}
+                  draftMentions={draftMentions}
+                  mentions={mentions}
+                  inputRef={inputRef}
+                  registerInput={registerInput}
+                  editToken={editToken}
+                  onEditToken={setEditToken}
+                  onInputFocus={onInputFocus}
+                  onKeyDown={onKeyDown}
+                  onPaste={onPaste}
+                  placeholder={placeholder}
+                />
+                {/* Молния «Важное» (#177, ревизия 05.10 — тоггл с бейджем
                   зарядов): слева от смайликов; в правке, пересылке, селекте
                   и без права поста — выключена; в Заметках — скрыта. */}
-              {urgentEnabled && disabledPlaceholder === null ? (
-                <ComposerUrgentButton
-                  draftKey={focusId}
-                  align={align}
-                  disabled={draft.edit !== null || pending !== null || selPhase !== 'normal'}
-                />
-              ) : null}
-              {/* Медиа-пикер (#130 → #143): вкладки «Эмодзи | Стикеры»,
+                {urgentEnabled && disabledPlaceholder === null ? (
+                  <ComposerUrgentButton
+                    draftKey={focusId}
+                    align={align}
+                    disabled={draft.edit !== null || pending !== null || selPhase !== 'normal'}
+                  />
+                ) : null}
+                {/* Медиа-пикер (#130 → #143): вкладки «Эмодзи | Стикеры»,
                   вставка эмодзи в каретку, стикер — мгновенная отправка;
                   попап не крадёт «вечный курсор». Стикеры недоступны в
                   режиме селекта/пересылки и без права поста. */}
-              {emojiPicker ? (
-                <MediaPickerButton
-                  onPickEmoji={insertEmoji}
-                  onPickSticker={pickSticker}
-                  closeOnStickerPick /* #288: стикер ушёл — панель закрыта, каретка в поле */
-                  finalFocusRef={inputRef}
-                  stickersDisabled={stickersDisabled}
-                  onOpenChange={setMediaPickerOpen}
-                >
+                {emojiPicker ? (
+                  <MediaPickerButton
+                    onPickEmoji={insertEmoji}
+                    onPickSticker={pickSticker}
+                    closeOnStickerPick /* #288: стикер ушёл — панель закрыта, каретка в поле */
+                    finalFocusRef={inputRef}
+                    stickersDisabled={stickersDisabled}
+                    onOpenChange={setMediaPickerOpen}
+                  >
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className={cn('shrink-0 text-muted-foreground', align)}
+                      aria-label={ui.chat.emoji}
+                      title={ui.chat.emoji}
+                    >
+                      <Smile strokeWidth={1.75} />
+                    </Button>
+                  </MediaPickerButton>
+                ) : (
+                  /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className={cn('shrink-0 text-muted-foreground', align)}
-                    aria-label={ui.chat.emoji}
-                    title={ui.chat.emoji}
+                    disabled={!voiceAllowed}
+                    className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
+                    aria-label={ui.chat.voiceRecordStart}
+                    title={ui.chat.voiceRecordStart}
+                    onClick={() => void voice.start()}
                   >
-                    <Smile strokeWidth={1.75} />
+                    <Mic strokeWidth={1.75} />
                   </Button>
-                </MediaPickerButton>
-              ) : (
-                /* Голос вместо смайлов (вердикт владельца 17.11.2026):
-                   аудиозапись появится позже — сейчас честная заглушка. */
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className={cn('shrink-0 text-muted-foreground', align)}
-                  aria-label={ui.chat.voice}
-                  title={ui.chat.voice}
-                  onClick={() => toast(ui.chat.voiceSoon)}
-                >
-                  <Mic strokeWidth={1.75} />
-                </Button>
-              )}
-              <ComposerSendButton
-                sendVisible={sendVisible}
-                editing={draft.edit !== null}
-                align={align}
-                running={running}
-                onStop={onStop}
-                stopLabel={stopLabel}
-                alwaysVisible={alwaysShowSend}
-              />
-            </span>
+                )}
+                <ComposerSendButton
+                  sendVisible={sendVisible || voice.hasDraft}
+                  editing={draft.edit !== null}
+                  align={align}
+                  running={running}
+                  onStop={onStop}
+                  stopLabel={stopLabel}
+                  alwaysVisible={alwaysShowSend}
+                  voiceEnabled={voiceAllowed}
+                  voiceUploading={voice.isUploading}
+                  onStartVoice={() => void voice.start()}
+                />
+              </span>
+            )}
           </span>
         )}
       </span>

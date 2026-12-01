@@ -1,0 +1,168 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ui } from '@nodus/contracts';
+import { toast } from 'sonner';
+
+import {
+  VoiceRecorderEngine,
+  type FinishedVoiceRecording,
+  type VoiceRecorderErrorCode,
+  type VoiceRecordingDraft,
+} from './voice-recorder-engine.js';
+import { useVoicePlayerStore } from './voice-player-store.js';
+
+/**
+ * Хук управления записью голосового сообщения в композере (#1172):
+ * режимы `idle → recording ⇄ paused → uploading`, освобождение микрофона на
+ * паузе и при смене беседы, тосты ошибок и автопауза глобального плеера.
+ */
+
+export type VoiceRecorderMode = 'idle' | 'recording' | 'paused' | 'uploading';
+
+const LIVE_BARS_LIMIT = 48;
+
+function showMicErrorToast(code: VoiceRecorderErrorCode): void {
+  if (code === 'denied') toast.error(ui.chat.voiceMicDenied);
+  else if (code === 'not-found') toast.error(ui.chat.voiceMicNotFound);
+  else if (code === 'unsupported') toast.error(ui.chat.voiceMicUnsupported);
+  else if (code === 'too-short') toast.info(ui.chat.voiceTooShort);
+  else toast.error(ui.chat.voiceMicError);
+}
+
+export interface UseVoiceRecorderResult {
+  mode: VoiceRecorderMode;
+  durationMs: number;
+  liveLevels: number[];
+  draft: VoiceRecordingDraft | null;
+  start: () => Promise<void>;
+  pause: () => Promise<void>;
+  resume: () => Promise<void>;
+  discard: () => void;
+  finish: () => Promise<FinishedVoiceRecording | null>;
+  setUploading: (value: boolean) => void;
+}
+
+export function useVoiceRecorder(resetKey: string): UseVoiceRecorderResult {
+  const engineRef = useRef<VoiceRecorderEngine | null>(null);
+  const [mode, setMode] = useState<VoiceRecorderMode>('idle');
+  const [durationMs, setDurationMs] = useState(0);
+  const [liveLevels, setLiveLevels] = useState<number[]>([]);
+  const [draft, setDraft] = useState<VoiceRecordingDraft | null>(null);
+
+  const getEngine = useCallback(() => {
+    if (!engineRef.current) {
+      engineRef.current = new VoiceRecorderEngine();
+    }
+    return engineRef.current;
+  }, []);
+
+  const discard = useCallback(() => {
+    engineRef.current?.discard();
+    setMode('idle');
+    setDurationMs(0);
+    setLiveLevels([]);
+    setDraft(null);
+  }, []);
+
+  // Смена беседы или размонтирование — обязательно освобождаем микрофон и objectURL.
+  useEffect(() => {
+    return () => {
+      engineRef.current?.discard();
+    };
+  }, [resetKey]);
+
+  const startSegment = useCallback(async () => {
+    // Ставим глобальный плеер на паузу, чтобы звук динамика не попадал в микрофон.
+    useVoicePlayerStore.getState().pause();
+    const engine = getEngine();
+    try {
+      await engine.start({
+        onTick: (elapsed, level) => {
+          setDurationMs(elapsed);
+          setLiveLevels((prev) => {
+            const next = [...prev, level];
+            return next.length > LIVE_BARS_LIMIT ? next.slice(next.length - LIVE_BARS_LIMIT) : next;
+          });
+        },
+        onMaxDurationReached: (pausedDraft) => {
+          setDraft(pausedDraft);
+          setDurationMs(pausedDraft.durationMs);
+          setMode('paused');
+          toast.info(ui.chat.voiceMaxDuration);
+        },
+        onError: (code) => {
+          showMicErrorToast(code);
+          discard();
+        },
+      });
+      setMode('recording');
+    } catch (error) {
+      const code = (error instanceof Error ? error.message : 'error') as VoiceRecorderErrorCode;
+      showMicErrorToast(code);
+      if (mode !== 'paused') {
+        discard();
+      }
+    }
+  }, [discard, getEngine, mode]);
+
+  const start = useCallback(async () => {
+    getEngine().discard();
+    setDraft(null);
+    setDurationMs(0);
+    setLiveLevels([]);
+    await startSegment();
+  }, [getEngine, startSegment]);
+
+  const pause = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const pausedDraft = await engine.pause();
+    if (!pausedDraft) {
+      discard();
+      return;
+    }
+    setDraft(pausedDraft);
+    setDurationMs(pausedDraft.durationMs);
+    setMode('paused');
+  }, [discard]);
+
+  const resume = useCallback(async () => {
+    await startSegment();
+  }, [startSegment]);
+
+  const finish = useCallback(async (): Promise<FinishedVoiceRecording | null> => {
+    const engine = engineRef.current;
+    if (!engine) return null;
+    try {
+      const finished = await engine.finish();
+      setDraft(null);
+      setDurationMs(0);
+      setLiveLevels([]);
+      setMode('idle');
+      return finished;
+    } catch (error) {
+      const code = (error instanceof Error ? error.message : 'error') as VoiceRecorderErrorCode;
+      showMicErrorToast(code);
+      if (code === 'too-short') {
+        discard();
+      }
+      return null;
+    }
+  }, [discard]);
+
+  const setUploading = useCallback((value: boolean) => {
+    setMode((prev) => (value ? 'uploading' : prev === 'uploading' ? 'idle' : prev));
+  }, []);
+
+  return {
+    mode,
+    durationMs,
+    liveLevels,
+    draft,
+    start,
+    pause,
+    resume,
+    discard,
+    finish,
+    setUploading,
+  };
+}

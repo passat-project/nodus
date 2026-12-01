@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
+
+import { useJumpStore } from '../jump-store.js';
+import {
+  resetVoiceAudioForTests,
+  useVoicePlayerStore,
+  type VoiceTrack,
+} from './voice-player-store.js';
+import { VoiceMiniPlayer } from './voice-mini-player.js';
+
+/** Модульные тесты глобального мини-плеера `VoiceMiniPlayer` (#1172). */
+
+const TRACK: VoiceTrack = {
+  attachmentId: 'att-mini-1',
+  messageId: 'msg-mini-1',
+  conversationId: 'conv-mini-1',
+  threadRootId: null,
+  url: 'blob:mini-1',
+  durationMs: 12_000,
+  authorName: 'Иван Петров',
+  waveform: [10, 50, 80],
+};
+
+describe('VoiceMiniPlayer', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    resetVoiceAudioForTests();
+    useVoicePlayerStore.getState().stop();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('скрыт без активного трека и показывает автора, Play/Pause, скорость, перемотку, прыжок и закрытие', () => {
+    const { container, rerender } = render(<VoiceMiniPlayer />);
+    expect(container.firstChild).toBeNull();
+
+    useVoicePlayerStore.setState({
+      active: TRACK,
+      playing: true,
+      loading: false,
+      currentTimeMs: 3_000,
+      durationMs: 12_000,
+      playbackRate: 1,
+    });
+    rerender(<VoiceMiniPlayer />);
+
+    expect(screen.getByText('Иван Петров')).toBeTruthy();
+
+    // Пауза по клику
+    const toggleSpy = vi.spyOn(useVoicePlayerStore.getState(), 'toggle');
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.voicePause }));
+    expect(toggleSpy).toHaveBeenCalledWith(TRACK);
+
+    // Смена скорости 1× → 1.5×
+    fireEvent.click(screen.getByRole('button', { name: /Скорость/i }));
+    expect(useVoicePlayerStore.getState().playbackRate).toBe(1.5);
+
+    // Переход к исходному сообщению
+    const jumpSpy = vi.spyOn(useJumpStore.getState(), 'request');
+    fireEvent.click(screen.getByTitle(ui.chat.voiceMiniPlayerJump));
+    expect(jumpSpy).toHaveBeenCalledWith('conv-mini-1', 'msg-mini-1', null);
+
+    // Перемотка по нижней полосе прогресса
+    const seekSpy = vi.spyOn(useVoicePlayerStore.getState(), 'seek');
+    const bar = screen.getByRole('presentation');
+    vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 200,
+      bottom: 4,
+      width: 200,
+      height: 4,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.click(bar, { clientX: 100 });
+    expect(seekSpy).toHaveBeenCalledWith('att-mini-1', 6_000);
+
+    // Закрытие мини-плеера
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.voiceMiniPlayerClose }));
+    expect(useVoicePlayerStore.getState().active).toBeNull();
+  });
+});

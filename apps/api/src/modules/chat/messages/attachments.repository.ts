@@ -16,8 +16,13 @@ export interface AttachmentRow {
   kind: string;
   width: number | null;
   height: number | null;
-  /** Длительность видео, мс (#250); null — не видео/неизвестна. */
+  /** Длительность видео или голосового, мс (#250, #1172); null — неизвестна. */
   durationMs: number | null;
+  /** Пики звуковой волны голосового (0..100, #1172). */
+  waveform?: Prisma.JsonValue | null;
+  /** Задел под транскрибацию голосового (I13, #1172). */
+  transcriptStatus?: string | null;
+  transcriptText?: string | null;
   thumbFileId: string | null;
 }
 
@@ -80,6 +85,8 @@ export class AttachmentsRepository {
       width: number | null;
       height: number | null;
       durationMs: number | null;
+      waveform?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+      transcriptStatus?: string | null;
     },
     tx?: TransactionClient,
   ): Promise<AttachmentRow> {

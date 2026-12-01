@@ -1,0 +1,153 @@
+import { useMemo, useRef, useState } from 'react';
+import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { fallbackWaveform, formatVoiceDuration, resampleWaveform } from './voice-format.js';
+
+/**
+ * Интерактивная звуковая волна-скруббер голосового сообщения (#1172):
+ * - клик и плавное перетаскивание мышкой/пальцем (pointer capture);
+ * - клавиатурное управление: ←/→ ±5 с, Home/End — начало/конец, Space — пуск/пауза;
+ * - точное визуальное разделение пройденного и оставшегося фрагмента через
+ *   токены активной темы (свой пузырь / чужой пузырь / черновик композера).
+ */
+
+export function VoiceWaveform({
+  peaks,
+  progress,
+  durationMs,
+  onSeek,
+  onTogglePlay,
+  surface = 'incoming',
+  barsCount = 44,
+  heightClass = 'h-7',
+  disabled = false,
+}: {
+  peaks: readonly number[] | null | undefined;
+  /** Доля воспроизведения 0..1. */
+  progress: number;
+  durationMs: number;
+  onSeek: (fraction: number) => void;
+  onTogglePlay?: () => void;
+  /** Поверхность рендера: свой залитый пузырь, чужой пузырь или черновик в композере. */
+  surface?: 'outgoing' | 'incoming' | 'draft';
+  barsCount?: number;
+  heightClass?: string;
+  disabled?: boolean;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [draggingFraction, setDraggingFraction] = useState<number | null>(null);
+
+  const bars = useMemo(() => {
+    if (peaks && peaks.length > 0) return resampleWaveform(peaks, barsCount);
+    return fallbackWaveform(barsCount);
+  }, [peaks, barsCount]);
+
+  const effectiveProgress = Math.max(0, Math.min(1, draggingFraction ?? progress));
+
+  function fractionFromClientX(clientX: number): number {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  }
+
+  function handlePointerDown(event: React.PointerEvent<HTMLDivElement>): void {
+    if (disabled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const next = fractionFromClientX(event.clientX);
+    setDraggingFraction(next);
+    onSeek(next);
+  }
+
+  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>): void {
+    if (draggingFraction === null || disabled) return;
+    const next = fractionFromClientX(event.clientX);
+    setDraggingFraction(next);
+    onSeek(next);
+  }
+
+  function handlePointerUp(event: React.PointerEvent<HTMLDivElement>): void {
+    if (draggingFraction === null) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setDraggingFraction(null);
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (disabled) return;
+    const step = durationMs > 0 ? Math.min(1, 5_000 / durationMs) : 0.1;
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      onSeek(Math.min(1, effectiveProgress + step));
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      onSeek(Math.max(0, effectiveProgress - step));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      onSeek(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      onSeek(1);
+    } else if (event.key === ' ' && onTogglePlay) {
+      event.preventDefault();
+      onTogglePlay();
+    }
+  }
+
+  const playedColor = surface === 'outgoing' ? 'bg-bubble-out-accent' : 'bg-info';
+  const unplayedColor =
+    surface === 'outgoing'
+      ? 'bg-bubble-out-accent/30'
+      : surface === 'draft'
+        ? 'bg-muted-foreground/30'
+        : 'bg-foreground/20';
+
+  const currentMs = Math.round(effectiveProgress * Math.max(durationMs, 0));
+  const valueText = `${formatVoiceDuration(currentMs)} / ${formatVoiceDuration(durationMs)}`;
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      tabIndex={disabled ? -1 : 0}
+      aria-label={ui.chat.voiceScrubber}
+      aria-valuemin={0}
+      aria-valuemax={Math.max(1, Math.round(durationMs / 1000))}
+      aria-valuenow={Math.round(currentMs / 1000)}
+      aria-valuetext={valueText}
+      aria-disabled={disabled || undefined}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onKeyDown={handleKeyDown}
+      className={cn(
+        'relative flex w-full min-w-0 select-none items-center justify-between gap-[2px] rounded-md py-1 outline-none',
+        'focus-visible:ring-1 focus-visible:ring-ring',
+        disabled ? 'cursor-default opacity-60' : 'cursor-pointer',
+        heightClass,
+      )}
+    >
+      {bars.map((peak, index) => {
+        const ratio = (index + 0.5) / bars.length;
+        const active = ratio <= effectiveProgress && effectiveProgress > 0;
+        // Минимальная высота 16% сохраняет читаемость тихих пауз в речи.
+        const pct = Math.max(16, Math.min(100, peak));
+        return (
+          <span
+            key={index}
+            aria-hidden
+            className={cn(
+              'min-w-[2px] max-w-[3px] flex-1 rounded-full transition-colors duration-75',
+              active ? playedColor : unplayedColor,
+            )}
+            style={{ height: `${pct}%` }}
+          />
+        );
+      })}
+    </div>
+  );
+}

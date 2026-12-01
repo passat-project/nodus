@@ -219,8 +219,19 @@ export class FilesController {
       'video/mpeg',
       'video/x-msvideo',
       'video/3gpp',
+      // Голосовые сообщения и аудиовложения (#1172): inline + nosniff + Range/206
+      // для мгновенного воспроизведения и перемотки в браузере и WebView2.
+      'audio/webm',
+      'audio/ogg',
+      'audio/mp4',
+      'audio/mpeg',
+      'audio/wav',
+      'audio/aac',
+      'audio/x-m4a',
     ]);
-    const disposition = INLINE_MIME.has(file.mime) ? 'inline' : 'attachment';
+    // Базовый MIME без параметров (`audio/webm;codecs=opus` → `audio/webm`).
+    const baseMime = file.mime.split(';')[0]?.trim().toLowerCase() ?? '';
+    const disposition = INLINE_MIME.has(baseMime) ? 'inline' : 'attachment';
     const headers: Record<string, string | number> = {
       // mime клиентский: управляющие символы не должны уронить заголовок.
       'Content-Type': safeContentType(file.mime),

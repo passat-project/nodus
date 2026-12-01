@@ -187,7 +187,9 @@ export class MessagesWriteRepository {
     }
     return tx.$queryRaw<ClaimedAttachmentRow[]>(Prisma.sql`
       SELECT id, file_id AS "fileId", name, size, mime, kind, width, height,
-             duration_ms AS "durationMs", thumb_file_id AS "thumbFileId"
+             duration_ms AS "durationMs", waveform,
+             transcript_status AS "transcriptStatus", transcript_text AS "transcriptText",
+             thumb_file_id AS "thumbFileId"
       FROM message_attachments
       WHERE message_id = ${messageId}::uuid
       ORDER BY sort_order ASC, id ASC
@@ -198,7 +200,8 @@ export class MessagesWriteRepository {
    * Копии вложений пересылки: новые строки-метаданные с тем же file_id —
    * «по ссылке» на уровне файла (перекачки нет), у каждого сообщения своя
    * строка (FK message_id одиночный). Стикеры копируются вместе со
-   * снапшотом пака (sticker_meta) — пересланный стикер рендерится дальше.
+   * снапшотом пака (sticker_meta), голосовые — с волной и заделом
+   * транскрибации (#1172).
    */
   async copyAttachments(
     sourceMessageId: string,
@@ -208,10 +211,12 @@ export class MessagesWriteRepository {
     await tx.$executeRaw(Prisma.sql`
       INSERT INTO message_attachments (
         id, message_id, file_id, owner_id, name, size, mime, kind, width, height,
-        duration_ms, thumb_file_id, sort_order, sticker_meta
+        duration_ms, waveform, transcript_status, transcript_text,
+        thumb_file_id, sort_order, sticker_meta
       )
       SELECT gen_random_uuid(), ${targetMessageId}::uuid, file_id, owner_id, name, size,
-             mime, kind, width, height, duration_ms, thumb_file_id, sort_order, sticker_meta
+             mime, kind, width, height, duration_ms, waveform, transcript_status,
+             transcript_text, thumb_file_id, sort_order, sticker_meta
       FROM message_attachments WHERE message_id = ${sourceMessageId}::uuid
     `);
   }

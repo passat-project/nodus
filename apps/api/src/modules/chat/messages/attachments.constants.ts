@@ -15,3 +15,26 @@ export const MAX_PENDING_ATTACHMENTS = 20;
  *  chat.attachment_preview_ready (канон Zulip: мелкие синхронно в запросе,
  *  тяжёлые — воркером; «HTTP тяжёлую работу не выполняет»). */
 export const SYNC_PREVIEW_BYTES = 10 * 1024 * 1024;
+
+/** Максимальная длительность одного голосового сообщения (#1172): 10 минут. */
+export const MAX_VOICE_DURATION_MS = 10 * 60 * 1000;
+
+/** Допуск поверх лимита длительности на погрешность таймера и заголовка контейнера. */
+export const VOICE_DURATION_TOLERANCE_MS = 5_000;
+
+/** Максимальный размер голосового вложения (#1172): 25 МБ (с запасом на 10 мин). */
+export const MAX_VOICE_BYTES = 25 * 1024 * 1024;
+
+/** Целевое число столбиков звуковой волны, хранимое на сервере (#1172). */
+export const VOICE_WAVEFORM_BARS = 64;
+
+/** Белый список базовых MIME-типов аудио, принимаемых как голосовые сообщения. */
+export const ALLOWED_VOICE_MIMES: ReadonlySet<string> = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/aac',
+  'audio/x-m4a',
+]);

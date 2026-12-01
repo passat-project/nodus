@@ -70,6 +70,7 @@ function vaultKindOf(attachment: {
   mime: string;
 }): 'image' | 'video' | 'audio' | 'document' | null {
   if (attachment.kind === 'image') return 'image';
+  if (attachment.kind === 'voice') return 'audio';
   if (attachment.kind === 'sticker') return null;
   if (attachment.mime.startsWith('video/')) return 'video';
   if (attachment.mime.startsWith('audio/')) return 'audio';

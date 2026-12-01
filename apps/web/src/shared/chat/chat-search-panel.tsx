@@ -417,7 +417,7 @@ interface SearchHit {
   kind: 'note' | 'message' | 'favorite';
   author: string;
   snippet: string;
-  attachments: ('image' | 'video' | 'file' | 'sticker')[];
+  attachments: ('image' | 'video' | 'voice' | 'file' | 'sticker')[];
   date: string;
   threadRootId: string | null;
   /** Звезда-индикатор: у сообщений из поиска — реальная закладка (#956). */

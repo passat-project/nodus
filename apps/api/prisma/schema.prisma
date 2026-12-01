@@ -530,6 +530,7 @@ model Message {
   reactions          MessageReaction[]
   messagePins        ConversationPin[]
   attachments        MessageAttachment[]
+  voiceListens       MessageVoiceListen[]
   favorites          Favorite[]
   links              MessageLink[]
 
@@ -640,21 +641,27 @@ model MessageAttachment {
   name        String
   size        Int
   mime        String
-  /// image | file | sticker — явный вид (НЕ выводится из mime; контракт).
-  kind        String
-  width       Int?
-  height      Int?
-  /// Длительность видео, мс (#250): клиент — по метаданным, ffprobe — авторитетно.
-  durationMs  Int?     @map("duration_ms")
+  /// image | video | voice | file | sticker — явный вид (НЕ выводится из mime).
+  kind             String
+  width            Int?
+  height           Int?
+  /// Длительность видео или голосового, мс (#250, #1172): ffprobe — авторитетно.
+  durationMs       Int?     @map("duration_ms")
+  /// Нормализованные пики звуковой волны голосового (0..100, до 128 шт., #1172).
+  waveform         Json?
+  /// Задел под будущую транскрибацию голосовых (I13, #1172): none|pending|ready|failed.
+  transcriptStatus String?  @map("transcript_status")
+  /// Текст расшифровки голосового (задел I13, #1172); null — не расшифровано.
+  transcriptText   String?  @map("transcript_text")
   /// FileObject серверного превью (WebP-дериват, #150); null — не сгенерировано
   /// (воркер ещё не дошёл / формат не декодируется). Пересылка копирует ссылку.
-  thumbFileId String?  @map("thumb_file_id") @db.Uuid
+  thumbFileId      String?  @map("thumb_file_id") @db.Uuid
   /// Снапшот метаданных стикера (kind='sticker', #143): {packId, packTitle,
   /// packScope, emojis} — заморожен на момент отправки, как reply-цитаты;
   /// удаление пака рендер отправленных сообщений не ломает.
-  stickerMeta Json?    @map("sticker_meta")
-  sortOrder   Int      @default(0) @map("sort_order")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  stickerMeta      Json?    @map("sticker_meta")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   message Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
@@ -663,6 +670,20 @@ model MessageAttachment {
   /// Гейт доступа к файлу (`WHERE file_id = ?` на каждую отдачу вложения).
   @@index([fileId])
   @@map("message_attachments")
+}
+
+/// Личный статус прослушивания голосового сообщения (#1172): PK (messageId, userId)
+/// гарантирует идемпотентность отметки и мгновенный батч-поиск для ленты.
+model MessageVoiceListen {
+  messageId  String   @map("message_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  listenedAt DateTime @default(now()) @map("listened_at") @db.Timestamptz()
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
+  @@map("message_voice_listens")
 }
 
 // ===================== избранное чата (#171, M6) =====================
