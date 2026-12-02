@@ -152,7 +152,7 @@ describe('mergeHistoryPage — тред: граница истории по от
 
     const merged = mergeHistoryPage(prev, server, undefined, { threadRootId: ROOT });
 
-    expect(merged.items.map((x) => x.id)).toEqual(['h1', 'h2', ROOT, 'w1', 'w2', 'n1']);
+    expect(merged.items.map((x) => x.id)).toEqual([ROOT, 'h1', 'h2', 'w1', 'w2', 'n1']);
     expect(merged.oldestLoadedSeq).toBe(20);
     // Курсор истории не откатывается к границе свежего окна.
     expect(merged.nextCursor).toBe('cursor-19');

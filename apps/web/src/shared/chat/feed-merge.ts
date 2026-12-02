@@ -69,6 +69,8 @@ export function mergeHistoryPage(
   const history: ChatMessage[] = [];
   for (const item of prev.items) {
     // История — только между маркером бэкфилла и границей свежего окна.
+    // Корень треда живёт в снимке первым блоком, в историю не попадает.
+    if (item.id === options?.threadRootId) continue;
     if (marker !== undefined && item.seq >= marker && item.seq < serverOldest) {
       history.push(item);
     }
@@ -87,7 +89,15 @@ export function mergeHistoryPage(
         .filter((m) => m.seq > serverNewest && !serverIds.has(m.id) && !knownBefore.has(m.id))
         .sort((a, b) => a.seq - b.seq)
     : [];
-  const items = [...history, ...server.items, ...fresh, ...carry];
+  // Тред: корень — первый блок окна (seq меньше ответов), поэтому он идёт
+  // перед историей; иначе плоский кэш перестаёт быть возрастающим по seq и
+  // Shift-выделение/копирование через диапазон индексов ломаются (#1089).
+  const root = options?.threadRootId
+    ? server.items.find((m) => m.id === options.threadRootId)
+    : undefined;
+  const items = root
+    ? [root, ...history, ...server.items.filter((m) => m.id !== root.id), ...fresh, ...carry]
+    : [...history, ...server.items, ...fresh, ...carry];
   const hasHistory = history.length > 0;
   return {
     items,
