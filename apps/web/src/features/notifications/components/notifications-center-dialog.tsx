@@ -100,7 +100,7 @@ export function NotificationsCenterDialog() {
                   {ui.notifications.centerTitle}
                 </span>
                 {attentionCount > 0 ? (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-4xl bg-danger px-1.5 font-mono text-[11px] leading-none font-semibold text-danger-foreground tabular-nums">
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-4xl bg-danger px-1.5 pt-px font-mono text-[11px] leading-none font-semibold text-danger-foreground tabular-nums">
                     {formatCount(attentionCount)}
                   </span>
                 ) : null}

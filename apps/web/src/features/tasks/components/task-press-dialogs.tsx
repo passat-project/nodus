@@ -124,7 +124,7 @@ export function PressAnalyticsDialog({
             {ui.tasks.press.analyticsTitle} · {press.pressed}/{press.total}
           </DialogTitle>
         </DialogHeader>
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <div className="overflow-x-auto overflow-y-hidden rounded-lg border border-border">
           <div className="min-w-[560px]">
             <div
               className={`grid ${gridCols} gap-3 border-b border-border px-3 py-2 text-[12px] text-muted-foreground`}

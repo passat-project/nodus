@@ -220,7 +220,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
     // чата (см. chatCeiling): панель входит в его ширину. `overflow-x-auto` —
     // крайний случай #814 (левая зона 18rem + минимальная лента не влезают):
     // карточка скроллится по горизонтали, а не режет профиль.
-    <div ref={rowRef} className="flex h-full min-w-0 overflow-x-auto">
+    <div ref={rowRef} className="flex h-full min-w-0 overflow-x-auto overflow-y-hidden">
       <div
         className="grid min-h-0 min-w-0 flex-1"
         style={{ gridTemplateColumns: `minmax(${EMPLOYEE_PROFILE_MIN_W}px,1fr) auto` }}

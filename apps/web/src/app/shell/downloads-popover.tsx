@@ -127,7 +127,7 @@ function FormatBadge({ fileName }: { fileName: string }) {
   return (
     <span
       aria-hidden
-      className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted font-mono text-[9px] leading-none font-semibold tracking-tight text-muted-foreground uppercase"
+      className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted pt-px font-mono text-[9px] leading-none font-semibold tracking-tight text-muted-foreground uppercase"
     >
       {extension ? extension.slice(0, 4) : <File className="size-3.5" strokeWidth={1.75} />}
     </span>
