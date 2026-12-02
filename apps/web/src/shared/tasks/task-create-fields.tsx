@@ -203,7 +203,13 @@ function PeopleField({
           </span>
         ))
       )}
-      <PeoplePicker selectedIds={selected} multiple ariaLabel={label} onToggle={(id) => toggle(id)}>
+      <PeoplePicker
+        selectedIds={selected}
+        multiple
+        ariaLabel={label}
+        onToggle={(id) => toggle(id)}
+        width="inline"
+      >
         <button
           type="button"
           className="ml-auto flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"

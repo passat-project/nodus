@@ -47,6 +47,7 @@ export function PeopleEditor(props: EditorProps) {
       multiple={multiple}
       onToggle={toggle}
       ariaLabel={props.definition.name}
+      width={props.variant === 'inline' ? 'inline' : 'field'}
     >
       <EditorTrigger
         variant={props.variant}
