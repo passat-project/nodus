@@ -12,7 +12,7 @@ export const TONE = {
   primary: '#4B57C8',
   primaryForeground: '#FBFAF8',
   green: '#2F7A1E',
-  greenSoft: '#EFFDDE',
+  greenSoft: '#A6C393',
   foreground: '#26272A',
   muted: '#6B6D72',
   border: '#D9D7D2',
@@ -69,7 +69,7 @@ export function titleCell(value: string): Cell {
   return { value, fontWeight: 'bold', fontSize: 18, textColor: TONE.primary };
 }
 
-/** Вопрос как «пузырь»: светло-зелёная плашка своих сообщений. */
+/** Вопрос как «пузырь»: зелёная плашка своих сообщений. */
 export function questionCell(value: string): Cell {
   return {
     value,

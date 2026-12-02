@@ -181,7 +181,7 @@ describe('PollExportService (#1121)', () => {
     const question = sheets[0]?.data[1]?.[0] as { backgroundColor?: string };
     const header = sheets[0]?.data[10]?.[0] as { backgroundColor?: string };
     expect(title.textColor).toBe('#4B57C8');
-    expect(question.backgroundColor).toBe('#EFFDDE');
+    expect(question.backgroundColor).toBe('#A6C393');
     expect(header.backgroundColor).toBe('#4B57C8');
   });
 
