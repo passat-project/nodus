@@ -189,12 +189,12 @@ export const KbMarkdownView = memo(function KbMarkdownView({
             </div>
           ),
           th: ({ children }) => (
-            <th className="border-b border-border bg-muted px-3 py-2 text-left text-xs font-semibold text-foreground">
+            <th className="border-b border-border bg-muted px-2.5 py-2 text-left text-xs font-semibold break-words text-foreground">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="border-t border-border px-3 py-2 align-top">{children}</td>
+            <td className="border-t border-border px-2.5 py-2 align-top break-words">{children}</td>
           ),
           pre: ({ children }) => <KbCodeBlock>{children}</KbCodeBlock>,
           code: ({ children, className }) =>

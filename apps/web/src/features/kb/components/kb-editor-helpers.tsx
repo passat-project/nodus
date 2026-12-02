@@ -92,7 +92,7 @@ export function KbVersionConflictBanner({
   );
 }
 
-/** Нижняя панель сохранения статьи БЗ: комментарий к версии, статус изменений и кнопки. */
+/** Однострочная нижняя панель сохранения статьи БЗ: комментарий к версии, статус и кнопки. */
 export function KbEditorFooter({
   changeNote,
   onChangeNote,
@@ -111,16 +111,16 @@ export function KbEditorFooter({
   onSave: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-4 py-2.5">
+    <div className="flex h-12 min-w-0 shrink-0 flex-nowrap items-center justify-between gap-2.5 border-t border-border bg-card px-4">
       <Input
         value={changeNote}
         maxLength={KB_LIMITS.changeNoteMax}
         onChange={(event) => onChangeNote(event.target.value)}
         placeholder={t.changeNotePlaceholder}
-        className="h-8 max-w-sm text-xs"
+        className="h-8 min-w-0 flex-1 max-w-xs text-xs"
       />
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">
+      <div className="flex shrink-0 items-center gap-1.5">
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
           {saving ? t.saving : isDirty ? t.unsaved : t.saved}
         </span>
         <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={saving}>

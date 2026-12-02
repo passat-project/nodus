@@ -75,11 +75,15 @@ export function KbSpaceOverview({
                     onClick={() => onSelectPage(item.id)}
                     className="flex w-full items-center justify-between rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-accent/50"
                   >
-                    <span className="flex items-center gap-2 truncate">
-                      {item.isPinned ? <Pin className="size-3.5 text-primary" /> : null}
-                      <span className="truncate font-medium">{item.title}</span>
+                    <span className="flex min-w-0 items-start gap-2">
+                      {item.isPinned ? (
+                        <span className="flex h-5 shrink-0 items-center">
+                          <Pin className="size-3.5 text-primary" />
+                        </span>
+                      ) : null}
+                      <span className="pt-px line-clamp-2 font-medium leading-5">{item.title}</span>
                     </span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
+                    <span className="ml-3 shrink-0 text-xs text-muted-foreground tabular-nums">
                       {formatListTimestamp(item.updatedAt)}
                     </span>
                   </button>
@@ -136,7 +140,10 @@ export function KbCreateNodeDialog({
   );
 }
 
-/** Шапка левой панели дерева базы знаний с названием (или переключателем баз) и настройками. */
+/**
+ * Шапка левой панели дерева базы знаний с единой высотой `h-12` (48px),
+ * совпадающей по горизонтальному бордюру с шапкой статьи и правой панели.
+ */
 export function KbSpaceSidebarHeader({
   space,
   spaceSwitcher,
@@ -149,18 +156,16 @@ export function KbSpaceSidebarHeader({
   onOpenSettings: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-1.5 border-b border-border bg-card px-2.5 py-2">
+    <div className="flex h-12 shrink-0 items-center justify-between gap-1 border-b border-border bg-card px-2.5">
       {spaceSwitcher ? (
         spaceSwitcher
       ) : (
-        <div className="min-w-0 flex-1 px-1">
-          <div className="truncate text-sm font-semibold text-foreground">{space?.name ?? '…'}</div>
-          {space ? (
-            <div className="text-[11px] text-muted-foreground tabular-nums">
-              {t.overviewStats(space.pageCount)}
-            </div>
-          ) : null}
-        </div>
+        <span
+          title={space?.name}
+          className="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-foreground"
+        >
+          {space?.name ?? '…'}
+        </span>
       )}
       <div className="flex shrink-0 items-center gap-0.5">
         {headerExtra}
@@ -195,7 +200,7 @@ export function KbPageReaderBody({
   onNavigatePage: (pageId: string) => void;
 }) {
   return (
-    <article className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+    <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6">
       <div className="mx-auto max-w-3xl">
         <h1 className="mb-5 text-2xl font-semibold tracking-tight text-foreground">{page.title}</h1>
         {page.kind === 'folder' ? (

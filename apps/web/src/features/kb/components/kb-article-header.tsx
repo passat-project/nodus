@@ -4,9 +4,8 @@ import {
   Copy,
   FileText,
   Folder,
-  History,
-  ListTree,
   MoreHorizontal,
+  PanelRight,
   Pencil,
   Pin,
   PinOff,
@@ -24,22 +23,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
-import { toast } from 'sonner';
-
 import { NodeChip } from '@nodus/ui/components/node-chip';
+import { toast } from 'sonner';
 
 const t = ui.kb;
 
+/** Параметры верхней панели карточки статьи/папки (`KbArticleHeader`). */
 export interface KbArticleHeaderProps {
   page: KbPageDetail;
   editing: boolean;
   rightOpen: boolean;
-  rightTab: 'toc' | 'revisions';
   onSelectBreadcrumb: (pageId: string) => void;
   onStartEdit: () => void;
   onPublishToggle: () => void;
   onTogglePin: () => void;
-  onToggleRightPanel: (tab: 'toc' | 'revisions') => void;
+  onToggleRightPanel: () => void;
   onArchive: () => void;
   onRestore: () => void;
   onDelete: () => void;
@@ -47,15 +45,14 @@ export interface KbArticleHeaderProps {
 }
 
 /**
- * Верхняя панель карточки статьи/папки (#1208):
- * хлебные крошки пути, статус-чип, закрепление, копирование постоянной ссылки,
- * переключение оглавления/истории версий, кнопка правки и меню жизненного цикла.
+ * Верхняя панель карточки статьи/папки (#1208) с фиксированной высотой `h-12` (48px),
+ * совпадающей по горизонтальному бордюру с шапкой дерева и правой панели.
+ * Показывает только родительский путь (без дублирования заголовка `h1`) и главные действия.
  */
 export function KbArticleHeader({
   page,
   editing,
   rightOpen,
-  rightTab,
   onSelectBreadcrumb,
   onStartEdit,
   onPublishToggle,
@@ -67,9 +64,11 @@ export function KbArticleHeader({
   onOpenSpaceSettings,
 }: KbArticleHeaderProps) {
   const canEdit = page.access.canEdit && page.status !== 'archived';
-  const statusTone =
-    page.status === 'published' ? 'success' : page.status === 'draft' ? 'warning' : 'muted';
+  const showArchivedDelete = page.access.canEdit && page.status === 'archived';
+  const showSpaceSettings = Boolean(page.access.canManage && onOpenSpaceSettings);
+  const hasSecondaryActions = canEdit || showArchivedDelete || showSpaceSettings;
 
+  /** Копирует постоянную ссылку на текущую статью в буфер обмена. */
   const copyLink = () => {
     const url = `${window.location.origin}/kb/pages/${page.id}`;
     void navigator.clipboard
@@ -79,76 +78,39 @@ export function KbArticleHeader({
   };
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-5 py-2.5">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="truncate font-medium text-foreground/80">{page.spaceName}</span>
-        {page.breadcrumbs.map((crumb) => (
-          <span key={crumb.id} className="flex min-w-0 items-center gap-1">
-            <ChevronRight className="size-3.5 shrink-0 opacity-60" />
-            <button
-              type="button"
-              onClick={() => onSelectBreadcrumb(crumb.id)}
-              className="max-w-36 truncate hover:text-foreground hover:underline"
-            >
-              {crumb.title}
-            </button>
-          </span>
-        ))}
-        <ChevronRight className="size-3.5 shrink-0 opacity-60" />
-        <span className="flex min-w-0 items-center gap-1 text-foreground">
-          {page.kind === 'folder' ? (
-            <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-          )}
-          <span className="truncate font-medium">{page.title}</span>
-        </span>
-      </div>
+    <header className="flex h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-card px-4">
+      <nav
+        aria-label={t.treeSection}
+        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground"
+      >
+        {page.breadcrumbs.length > 0 ? (
+          page.breadcrumbs.map((crumb, index) => (
+            <span key={crumb.id} className="flex min-w-0 items-center gap-1.5">
+              {index === 0 ? (
+                <Folder className="size-3.5 shrink-0 opacity-70" />
+              ) : (
+                <ChevronRight className="size-3.5 shrink-0 opacity-60" />
+              )}
+              <button
+                type="button"
+                onClick={() => onSelectBreadcrumb(crumb.id)}
+                className="truncate font-medium transition-colors hover:text-foreground hover:underline"
+              >
+                {crumb.title}
+              </button>
+            </span>
+          ))
+        ) : (
+          <span className="truncate font-medium text-muted-foreground">{page.spaceName}</span>
+        )}
+      </nav>
 
-      <div className="flex items-center gap-1.5">
-        <NodeChip tone={statusTone}>{t.status[page.status]}</NodeChip>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {page.status === 'draft' ? <NodeChip tone="warning">{t.status.draft}</NodeChip> : null}
+        {page.status === 'archived' ? <NodeChip tone="muted">{t.status.archived}</NodeChip> : null}
 
         {page.access.readOnlyReason === 'project_archived' ? (
           <NodeChip tone="muted">{t.readOnlyBadge}</NodeChip>
-        ) : null}
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          title={t.copyLink}
-          aria-label={t.copyLink}
-          className="size-8"
-          onClick={copyLink}
-        >
-          <Copy className="size-4" />
-        </Button>
-
-        {page.kind === 'page' ? (
-          <>
-            <Button
-              type="button"
-              variant={rightOpen && rightTab === 'toc' ? 'secondary' : 'ghost'}
-              size="icon"
-              title={t.toc}
-              aria-label={t.toc}
-              className="size-8"
-              onClick={() => onToggleRightPanel('toc')}
-            >
-              <ListTree className="size-4" />
-            </Button>
-            <Button
-              type="button"
-              variant={rightOpen && rightTab === 'revisions' ? 'secondary' : 'ghost'}
-              size="icon"
-              title={t.revisions}
-              aria-label={t.revisions}
-              className="size-8"
-              onClick={() => onToggleRightPanel('revisions')}
-            >
-              <History className="size-4" />
-            </Button>
-          </>
         ) : null}
 
         {!editing && canEdit && page.kind === 'page' && page.status === 'draft' ? (
@@ -165,14 +127,29 @@ export function KbArticleHeader({
           </Button>
         ) : null}
 
-        {!editing && page.access.canEdit && page.status === 'archived' ? (
+        {!editing && showArchivedDelete ? (
           <Button type="button" variant="outline" size="sm" onClick={onRestore}>
             <RotateCcw className="mr-1.5 size-3.5" />
             {t.restorePage}
           </Button>
         ) : null}
 
-        {!editing && (page.access.canEdit || page.access.canManage) ? (
+        {!editing && page.kind === 'page' ? (
+          <Button
+            type="button"
+            variant={rightOpen ? 'secondary' : 'ghost'}
+            size="icon"
+            title={t.articlePanel}
+            aria-label={t.articlePanel}
+            aria-pressed={rightOpen}
+            className="size-8"
+            onClick={onToggleRightPanel}
+          >
+            <PanelRight className="size-4" />
+          </Button>
+        ) : null}
+
+        {!editing ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -186,6 +163,11 @@ export function KbArticleHeader({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem onSelect={copyLink}>
+                <Copy className="size-4" />
+                {t.copyLink}
+              </DropdownMenuItem>
+              {hasSecondaryActions ? <DropdownMenuSeparator /> : null}
               {canEdit ? (
                 <>
                   <DropdownMenuItem onSelect={onTogglePin}>
@@ -211,15 +193,15 @@ export function KbArticleHeader({
                   ) : null}
                 </>
               ) : null}
-              {page.access.canEdit && page.status === 'archived' ? (
+              {showArchivedDelete ? (
                 <DropdownMenuItem className="text-danger" onSelect={onDelete}>
                   <Trash2 className="size-4" />
                   {t.deleteForever}
                 </DropdownMenuItem>
               ) : null}
-              {page.access.canManage && onOpenSpaceSettings ? (
+              {showSpaceSettings ? (
                 <>
-                  <DropdownMenuSeparator />
+                  {canEdit || showArchivedDelete ? <DropdownMenuSeparator /> : null}
                   <DropdownMenuItem onSelect={onOpenSpaceSettings}>
                     <Settings2 className="size-4" />
                     {t.editSpace}

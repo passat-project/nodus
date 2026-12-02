@@ -36,7 +36,8 @@ describe('KbEditor', () => {
     );
 
     // Переключение Редактор ↔ Markdown без единой правки НЕ должно помечать документ изменённым.
-    fireEvent.click(screen.getByRole('button', { name: ui.kb.modeMarkdown }));
+    const mdToggle = screen.getByRole('button', { name: ui.kb.modeMarkdown });
+    fireEvent.click(mdToggle);
     const textarea = screen.getByRole('textbox', {
       name: ui.kb.modeMarkdown,
     }) as HTMLTextAreaElement;
@@ -44,12 +45,19 @@ describe('KbEditor', () => {
     expect(textarea.value).toContain('[!TIP]');
     expect(textarea.value).toContain('| Поле | Значение |');
     expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+    // Обратный возврат в визуальный режим и снова в Markdown тоже сохраняет чистый статус.
+    fireEvent.click(mdToggle);
+    fireEvent.click(mdToggle);
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+    const textareaAgain = screen.getByRole('textbox', {
+      name: ui.kb.modeMarkdown,
+    }) as HTMLTextAreaElement;
 
     // После правки заголовка и текста редактор становится dirty и сохраняет новые данные.
     const titleInput = screen.getByPlaceholderText(ui.kb.titlePlaceholder) as HTMLInputElement;
     expect(titleInput.value).toBe('Тестовая статья');
     fireEvent.change(titleInput, { target: { value: 'Обновлённая статья' } });
-    fireEvent.change(textarea, { target: { value: '## Новая глава\n\nТекст после правки' } });
+    fireEvent.change(textareaAgain, { target: { value: '## Новая глава\n\nТекст после правки' } });
     await waitFor(() => {
       expect(onDirtyChange).toHaveBeenCalledWith(true);
     });

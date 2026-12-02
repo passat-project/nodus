@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -81,9 +81,9 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     });
     fireEvent.click(screen.getByLabelText(ui.common.close));
 
-    // Переключение на вкладку «История версий» в правой панели и предпросмотр v1.
-    const revBtn = screen.getByTitle(ui.kb.revisions);
-    fireEvent.click(revBtn);
+    // Открываем правую панель «Оглавление и версии», переходим на вкладку версий и смотрим предпросмотр v1.
+    fireEvent.click(screen.getByTitle(ui.kb.articlePanel));
+    fireEvent.click(screen.getByRole('button', { name: /v1/i }));
     await waitFor(() => {
       expect(screen.getByText(ui.kb.revisionsTitle)).toBeTruthy();
     });
@@ -105,9 +105,13 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
       ).toBeTruthy();
     });
 
-    // Копирование ссылки, возврат на вкладку TOC, клик по заголовку и «Показать архив».
+    // Копирование ссылки из меню статьи, возврат на вкладку TOC в правой панели и «Показать архив».
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
-    fireEvent.click(screen.getByTitle(ui.kb.copyLink));
+    const headerMore = within(screen.getByRole('banner')).getByRole('button', {
+      name: ui.common.rowMenu,
+    });
+    fireEvent.pointerDown(headerMore, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText(ui.kb.copyLink));
     fireEvent.click(screen.getAllByRole('button', { name: ui.kb.toc })[0]!);
     const tocBtn = await screen.findByRole('button', { name: /Зачем нужен портал Nodus/i });
     fireEvent.click(tocBtn);
@@ -120,8 +124,10 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     });
     fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
 
-    // Создание новой статьи через кнопку «+» в дереве.
-    fireEvent.click(screen.getByTitle(ui.kb.newPage));
+    // Создание новой статьи через единую кнопку «+» («Создать») в дереве.
+    const createTrigger = screen.getByTitle(ui.kb.createItem);
+    fireEvent.pointerDown(createTrigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText(ui.kb.newPage));
     const titleInput = await screen.findByPlaceholderText(ui.kb.titlePlaceholder);
     fireEvent.change(titleInput, { target: { value: 'Новая памятка инженера' } });
     fireEvent.click(screen.getByRole('button', { name: ui.common.create }));
@@ -153,15 +159,16 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
       expect(screen.getByText(ui.kb.folderEmptyBody)).toBeTruthy();
     });
 
-    // Переключаем на кнопку создания новой базы знаний в шапке дерева.
-    fireEvent.click(screen.getByRole('button', { name: ui.kb.createSpace }));
+    // Открываем переключатель баз знаний и создаём новую базу знаний из его меню.
+    const switcher = screen.getByRole('button', { name: ui.kb.tabSpaces });
+    fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText(ui.kb.createSpace));
     await waitFor(() => {
       expect(screen.getByText(ui.kb.spaceDialogCreateTitle)).toBeTruthy();
     });
     fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
 
-    // Открываем выпадающий переключатель баз знаний (KbSpaceSwitcher) и переключаемся на проектную базу.
-    const switcher = screen.getByRole('button', { name: ui.kb.tabSpaces });
+    // Снова открываем переключатель баз знаний и переключаемся на проектную базу.
     fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
     const projectSpaceOption = await screen.findByText(/База знаний:/i);
     fireEvent.click(projectSpaceOption);

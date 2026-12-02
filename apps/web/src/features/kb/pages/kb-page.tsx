@@ -117,21 +117,6 @@ export function KbPage() {
               onCreateSpace={() => setCreateOpen(true)}
             />
           }
-          headerExtra={
-            canCreateSpace ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                title={t.createSpace}
-                aria-label={t.createSpace}
-                className="size-7"
-                onClick={() => setCreateOpen(true)}
-              >
-                <Plus className="size-3.5" />
-              </Button>
-            ) : null
-          }
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">

@@ -2,34 +2,30 @@ import type { Editor } from '@tiptap/react';
 import {
   Bold,
   CheckSquare,
-  Code,
-  Code2,
-  Heading1,
-  Heading2,
-  Heading3,
+  FileCode2,
   ImagePlus,
   Italic,
   Link2,
   List,
   ListOrdered,
-  Minus,
-  Quote,
   Redo2,
-  Strikethrough,
   Undo2,
 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
-import { cn } from '@nodus/ui/lib/utils';
+import { Button } from '@nodus/ui/components/button';
 
 import {
   KbCalloutMenu,
+  KbMoreBlocksMenu,
   KbTableMenu,
+  KbTextStyleMenu,
   KbToolBtn as ToolBtn,
   KbToolDivider as Divider,
 } from './kb-editor-toolbar-menus.js';
 
 const t = ui.kb;
 
+/** Параметры верхнего тулбара визуального редактора БЗ (`KbEditorToolbar`). */
 interface KbEditorToolbarProps {
   editor: Editor | null;
   mode: 'visual' | 'markdown';
@@ -39,9 +35,9 @@ interface KbEditorToolbarProps {
 }
 
 /**
- * Верхний тулбар визуального редактора Tiptap v3 (#1208):
- * форматирование текста, заголовки, списки, чек-листы, таблицы, выноски,
- * изображения и переключатель «Редактор / Markdown».
+ * Компактный однострочный тулбар визуального редактора Tiptap v3 (#1208):
+ * стиль текста, базовое форматирование, списки, вставка блоков (таблица, выноска,
+ * изображение, «Ещё»), отмена/повтор и тумблер режима исходного Markdown.
  */
 export function KbEditorToolbar({
   editor,
@@ -52,6 +48,7 @@ export function KbEditorToolbar({
 }: KbEditorToolbarProps) {
   const disabled = mode !== 'visual' || !editor;
 
+  /** Запрашивает адрес ссылки и безопасно применяет её к выделению в редакторе. */
   const handleLink = () => {
     if (!editor) return;
     const current = (editor.getAttributes('link').href as string | undefined) ?? '';
@@ -67,31 +64,8 @@ export function KbEditorToolbar({
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-0 border-b border-border bg-card px-2 py-1.5">
-      <ToolBtn
-        title={t.toolbar.heading1}
-        active={Boolean(editor?.isActive('heading', { level: 1 }))}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleHeading({ level: 1 }).run()}
-      >
-        <Heading1 className="size-4" />
-      </ToolBtn>
-      <ToolBtn
-        title={t.toolbar.heading2}
-        active={Boolean(editor?.isActive('heading', { level: 2 }))}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
-      >
-        <Heading2 className="size-4" />
-      </ToolBtn>
-      <ToolBtn
-        title={t.toolbar.heading3}
-        active={Boolean(editor?.isActive('heading', { level: 3 }))}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleHeading({ level: 3 }).run()}
-      >
-        <Heading3 className="size-4" />
-      </ToolBtn>
+    <div className="flex h-11 min-w-0 shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto border-b border-border bg-card px-3">
+      <KbTextStyleMenu editor={editor} disabled={disabled} />
 
       <Divider />
 
@@ -110,22 +84,6 @@ export function KbEditorToolbar({
         onClick={() => editor?.chain().focus().toggleItalic().run()}
       >
         <Italic className="size-4" />
-      </ToolBtn>
-      <ToolBtn
-        title={t.toolbar.strike}
-        active={Boolean(editor?.isActive('strike'))}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleStrike().run()}
-      >
-        <Strikethrough className="size-4" />
-      </ToolBtn>
-      <ToolBtn
-        title={t.toolbar.code}
-        active={Boolean(editor?.isActive('code'))}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleCode().run()}
-      >
-        <Code className="size-4" />
       </ToolBtn>
       <ToolBtn
         title={t.toolbar.link}
@@ -162,36 +120,11 @@ export function KbEditorToolbar({
       >
         <CheckSquare className="size-4" />
       </ToolBtn>
-      <ToolBtn
-        title={t.toolbar.blockquote}
-        active={Boolean(editor?.isActive('blockquote'))}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleBlockquote().run()}
-      >
-        <Quote className="size-4" />
-      </ToolBtn>
-      <ToolBtn
-        title={t.toolbar.codeBlock}
-        active={Boolean(editor?.isActive('codeBlock'))}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().toggleCodeBlock().run()}
-      >
-        <Code2 className="size-4" />
-      </ToolBtn>
 
       <Divider />
 
       <KbTableMenu editor={editor} disabled={disabled} />
       <KbCalloutMenu editor={editor} disabled={disabled} />
-
-      <ToolBtn
-        title={t.toolbar.horizontalRule}
-        active={false}
-        disabled={disabled}
-        onClick={() => editor?.chain().focus().setHorizontalRule().run()}
-      >
-        <Minus className="size-4" />
-      </ToolBtn>
       <ToolBtn
         title={t.toolbar.image}
         active={false}
@@ -200,51 +133,39 @@ export function KbEditorToolbar({
       >
         <ImagePlus className="size-4" />
       </ToolBtn>
+      <KbMoreBlocksMenu editor={editor} disabled={disabled} />
 
-      <Divider />
-
-      <ToolBtn
-        title={t.toolbar.undo}
-        active={false}
-        disabled={disabled || !editor?.can().undo()}
-        onClick={() => editor?.chain().focus().undo().run()}
-      >
-        <Undo2 className="size-4" />
-      </ToolBtn>
-      <ToolBtn
-        title={t.toolbar.redo}
-        active={false}
-        disabled={disabled || !editor?.can().redo()}
-        onClick={() => editor?.chain().focus().redo().run()}
-      >
-        <Redo2 className="size-4" />
-      </ToolBtn>
-
-      <div className="ml-auto flex items-center rounded-lg border border-border bg-muted p-0.5 text-xs">
-        <button
-          type="button"
-          onClick={() => onModeChange('visual')}
-          className={cn(
-            'rounded-md px-2 py-0.5 font-medium transition-colors',
-            mode === 'visual'
-              ? 'bg-segmented-active text-segmented-active-foreground'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
+      <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-1">
+        <ToolBtn
+          title={t.toolbar.undo}
+          active={false}
+          disabled={disabled || !editor?.can().undo()}
+          onClick={() => editor?.chain().focus().undo().run()}
         >
-          {t.modeVisual}
-        </button>
-        <button
-          type="button"
-          onClick={() => onModeChange('markdown')}
-          className={cn(
-            'rounded-md px-2 py-0.5 font-medium transition-colors',
-            mode === 'markdown'
-              ? 'bg-segmented-active text-segmented-active-foreground'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
+          <Undo2 className="size-4" />
+        </ToolBtn>
+        <ToolBtn
+          title={t.toolbar.redo}
+          active={false}
+          disabled={disabled || !editor?.can().redo()}
+          onClick={() => editor?.chain().focus().redo().run()}
         >
+          <Redo2 className="size-4" />
+        </ToolBtn>
+
+        <Divider />
+
+        <Button
+          type="button"
+          variant={mode === 'markdown' ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={mode === 'markdown'}
+          onClick={() => onModeChange(mode === 'markdown' ? 'visual' : 'markdown')}
+          className="h-7 shrink-0 gap-1 px-2 text-xs font-medium"
+        >
+          <FileCode2 className="size-3.5" />
           {t.modeMarkdown}
-        </button>
+        </Button>
       </div>
     </div>
   );

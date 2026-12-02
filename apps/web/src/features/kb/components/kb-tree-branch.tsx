@@ -109,9 +109,9 @@ export function KbTreeBranchView({
     <div>
       <div
         ref={setRowRef}
-        style={{ paddingLeft: `${depth * 14 + 6}px` }}
+        style={{ paddingLeft: `${depth * 12 + (hasChildren ? 6 : 10)}px` }}
         className={cn(
-          'group flex items-center gap-1 rounded-lg pr-1 text-sm transition-colors',
+          'group flex items-start gap-1 rounded-lg pr-1.5 text-sm transition-colors',
           selected
             ? 'bg-accent font-medium text-foreground'
             : 'text-foreground/85 hover:bg-accent/50',
@@ -120,41 +120,42 @@ export function KbTreeBranchView({
           item.status === 'archived' && 'opacity-60',
         )}
       >
-        <button
-          type="button"
-          onClick={() => (hasChildren ? onToggleCollapse(item.id) : onSelectPage(item.id))}
-          aria-label={isExpanded ? ui.nav.collapse : ui.nav.expand}
-          className={cn(
-            'flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground',
-            !hasChildren && 'invisible',
-          )}
-        >
-          {isExpanded ? (
-            <ChevronDown className="size-3.5" />
-          ) : (
-            <ChevronRight className="size-3.5" />
-          )}
-        </button>
+        {hasChildren ? (
+          <button
+            type="button"
+            onClick={() => onToggleCollapse(item.id)}
+            aria-label={isExpanded ? ui.nav.collapse : ui.nav.expand}
+            className="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+          >
+            {isExpanded ? (
+              <ChevronDown className="size-3.5" />
+            ) : (
+              <ChevronRight className="size-3.5" />
+            )}
+          </button>
+        ) : null}
 
         <button
           type="button"
           {...attributes}
           {...listeners}
           onClick={() => onSelectPage(item.id)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left"
+          className="flex min-w-0 flex-1 items-start gap-2 py-1.5 text-left"
         >
-          {item.kind === 'folder' ? (
-            isExpanded ? (
-              <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+          <span className="flex h-5 shrink-0 items-center text-muted-foreground">
+            {item.kind === 'folder' ? (
+              isExpanded ? (
+                <FolderOpen className="size-4" />
+              ) : (
+                <Folder className="size-4" />
+              )
             ) : (
-              <Folder className="size-4 shrink-0 text-muted-foreground" />
-            )
-          ) : (
-            <FileText className="size-4 shrink-0 text-muted-foreground" />
-          )}
-          <span className="truncate">{item.title}</span>
+              <FileText className="size-4" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1 pt-px line-clamp-2 leading-5">{item.title}</span>
           {item.status === 'draft' ? (
-            <span className="ml-auto shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
+            <span className="mt-0.5 shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] leading-none font-medium text-muted-foreground">
               {t.status.draft}
             </span>
           ) : null}
@@ -166,7 +167,7 @@ export function KbTreeBranchView({
               <button
                 type="button"
                 aria-label={ui.common.rowMenu}
-                className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 hover:bg-accent hover:text-foreground"
+                className="mt-1 hidden size-6 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex group-focus-within:flex data-[state=open]:flex hover:bg-accent hover:text-foreground"
               >
                 <MoreHorizontal className="size-3.5" />
               </button>

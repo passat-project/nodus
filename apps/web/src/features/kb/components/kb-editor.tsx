@@ -242,7 +242,7 @@ export function KbEditor({
   }, [saving, triggerSave]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-card">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
       {conflict ? (
         <KbVersionConflictBanner
           conflict={conflict}
@@ -272,7 +272,7 @@ export function KbEditor({
         }}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="mx-auto max-w-3xl space-y-4">
           <input
             type="text"

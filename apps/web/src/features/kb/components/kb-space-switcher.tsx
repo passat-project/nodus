@@ -1,4 +1,4 @@
-import { Check, ChevronsUpDown, Plus } from 'lucide-react';
+import { BookOpen, Check, ChevronsUpDown, ExternalLink, Link2, Plus, Unlink } from 'lucide-react';
 import { ui, type KbSpaceSummary } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -45,26 +45,20 @@ export function KbSpaceSwitcher({
         <button
           type="button"
           aria-label={t.tabSpaces}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-accent/60"
+          title={active?.name ?? t.tabSpaces}
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors hover:bg-accent/60"
         >
           {active && ActiveIcon ? (
             <span
               style={{ color: kbSpaceToneColor(active.tone) }}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted ring-1 ring-border"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted ring-1 ring-border"
             >
-              <ActiveIcon className="size-4" />
+              <ActiveIcon className="size-3.5" />
             </span>
           ) : null}
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold text-foreground">
-              {active?.name ?? t.tabSpaces}
-            </div>
-            {active ? (
-              <div className="text-[11px] text-muted-foreground tabular-nums">
-                {t.overviewStats(active.pageCount)}
-              </div>
-            ) : null}
-          </div>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+            {active?.name ?? t.tabSpaces}
+          </span>
           <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
@@ -136,7 +130,7 @@ function SpaceMenuItem({
       >
         <Icon className="size-3" />
       </span>
-      <span className={cn('min-w-0 flex-1 truncate text-sm', active && 'font-medium')}>
+      <span className={cn('min-w-0 flex-1 leading-snug text-sm', active && 'font-medium')}>
         {space.name}
       </span>
       <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -144,5 +138,131 @@ function SpaceMenuItem({
       </span>
       {active ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
     </DropdownMenuItem>
+  );
+}
+
+/** Параметры компактного переключателя баз во вкладке «База знаний» проекта. */
+export interface KbProjectSpaceSwitcherProps {
+  ownSpace: KbSpaceSummary | null;
+  linkedSpaces: readonly KbSpaceSummary[];
+  activeSpaceId: string;
+  canManage: boolean;
+  creatingOwn: boolean;
+  onSelectSpace: (spaceId: string) => void;
+  onCreateOwnSpace: () => void;
+  onOpenLinkDialog: () => void;
+  onUnlinkSpace: (spaceId: string) => void;
+  onOpenFullModule: () => void;
+}
+
+/**
+ * Компактный выпадающий переключатель баз в шапке вкладки «База знаний» проекта (#1208):
+ * объединяет собственную базу проекта, подключённые корпоративные справочники,
+ * привязку/отвязку справочника и переход в полный модуль БЗ в одной строке `h-12`.
+ */
+export function KbProjectSpaceSwitcher({
+  ownSpace,
+  linkedSpaces,
+  activeSpaceId,
+  canManage,
+  creatingOwn,
+  onSelectSpace,
+  onCreateOwnSpace,
+  onOpenLinkDialog,
+  onUnlinkSpace,
+  onOpenFullModule,
+}: KbProjectSpaceSwitcherProps) {
+  const isOwnActive = Boolean(ownSpace && activeSpaceId === ownSpace.id);
+  const activeLinked = linkedSpaces.find((s) => s.id === activeSpaceId) ?? null;
+  const triggerLabel = isOwnActive
+    ? t.projectSpaceShort
+    : (activeLinked?.name ?? ownSpace?.name ?? t.title);
+  const triggerTitle = isOwnActive ? (ownSpace?.name ?? t.projectSpaceShort) : triggerLabel;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={t.tabSpaces}
+          title={triggerTitle}
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors hover:bg-accent/60"
+        >
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-primary ring-1 ring-border">
+            {isOwnActive ? <BookOpen className="size-3.5" /> : <Link2 className="size-3.5" />}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+            {triggerLabel}
+          </span>
+          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </DropdownMenuTrigger>
+
+      <DropdownMenuContent align="start" className="w-72">
+        {ownSpace ? (
+          <DropdownMenuItem onSelect={() => onSelectSpace(ownSpace.id)} className="gap-2 py-1.5">
+            <BookOpen className="size-4 shrink-0 text-primary" />
+            <span className={cn('min-w-0 flex-1 leading-snug', isOwnActive && 'font-medium')}>
+              {ownSpace.name}
+            </span>
+            {isOwnActive ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
+          </DropdownMenuItem>
+        ) : canManage ? (
+          <DropdownMenuItem disabled={creatingOwn} onSelect={onCreateOwnSpace}>
+            <Plus className="size-4" />
+            {t.createProjectSpace}
+          </DropdownMenuItem>
+        ) : null}
+
+        {linkedSpaces.length > 0 ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
+              {t.linkedSpacesTitle}
+            </DropdownMenuLabel>
+            {linkedSpaces.map((linked) => {
+              const active = linked.id === activeSpaceId;
+              return (
+                <div key={linked.id} className="flex items-center gap-0.5 pr-1">
+                  <DropdownMenuItem
+                    onSelect={() => onSelectSpace(linked.id)}
+                    className="min-w-0 flex-1 gap-2 py-1.5"
+                  >
+                    <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className={cn('min-w-0 flex-1 leading-snug', active && 'font-medium')}>
+                      {linked.name}
+                    </span>
+                    {active ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
+                  </DropdownMenuItem>
+                  {canManage ? (
+                    <button
+                      type="button"
+                      title={t.unlinkSpace}
+                      aria-label={t.unlinkSpace}
+                      onClick={() => onUnlinkSpace(linked.id)}
+                      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-danger"
+                    >
+                      <Unlink className="size-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </>
+        ) : null}
+
+        <DropdownMenuSeparator />
+        {canManage ? (
+          <DropdownMenuItem onSelect={onOpenLinkDialog}>
+            <Link2 className="size-4" />
+            {t.linkSpaceButton}
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem onSelect={onOpenFullModule}>
+          <ExternalLink className="size-4" />
+          {t.openFullModule}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

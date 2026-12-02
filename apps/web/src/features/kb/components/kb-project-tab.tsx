@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { BookOpen, ExternalLink, Link2, Plus, Unlink } from 'lucide-react';
+import { BookOpen, Link2, Plus } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { cn } from '@nodus/ui/lib/utils';
 
 import {
   useCreateKbSpace,
@@ -13,14 +12,16 @@ import {
   useProjectKb,
   useProjectKbLinks,
 } from '../api/kb-queries.js';
+import { KbProjectSpaceSwitcher } from './kb-space-switcher.js';
 import { KbSpaceWorkspace } from './kb-space-workspace.js';
 
 const t = ui.kb;
 
 /**
  * Вкладка «База знаний» внутри карточки проекта (#1208):
- * показывает собственную проектную БЗ 1-к-1 (или кнопку её создания) и подключённые
- * корпоративные справочники с переключением прямо на месте без перехода со страницы проекта.
+ * рендерит рабочую зону без лишней верхней полосы чипов — выбор собственной базы проекта,
+ * подключённых справочников и переход в полный раздел объединены в компактный переключатель
+ * шапки дерева `h-12` (48px), совпадающий по горизонтальному бордюру с шапкой статьи.
  */
 export function KbProjectTab({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
@@ -54,6 +55,16 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
     (s) => !s.archivedAt && !linkedIds.has(s.id),
   );
 
+  /** Переключает отображаемую базу во вкладке проекта с подтверждением при несохранённых правках. */
+  const handleSelectSpace = (spaceId: string) => {
+    if (resolvedSpaceId === spaceId) return;
+    if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
+    setWorkspaceDirty(false);
+    setActiveSpaceId(spaceId);
+    setSelectedPageId(null);
+  };
+
+  /** Создаёт собственную базу знаний проекта 1-к-1 и сразу открывает её во вкладке. */
   const handleCreateOwnSpace = async () => {
     const created = await createSpace.mutateAsync({
       kind: 'project',
@@ -71,102 +82,6 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {data.ownSpace ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (resolvedSpaceId === data.ownSpace!.id) return;
-                if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
-                setWorkspaceDirty(false);
-                setActiveSpaceId(data.ownSpace!.id);
-                setSelectedPageId(null);
-              }}
-              className={cn(
-                'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
-                resolvedSpaceId === data.ownSpace.id
-                  ? 'bg-segmented-active text-segmented-active-foreground'
-                  : 'bg-muted text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <BookOpen className="size-3.5" />
-              {data.ownSpace.name}
-            </button>
-          ) : null}
-
-          {data.linkedSpaces.map((linked) => (
-            <div
-              key={linked.id}
-              className={cn(
-                'inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors',
-                resolvedSpaceId === linked.id
-                  ? 'bg-segmented-active text-segmented-active-foreground'
-                  : 'bg-muted text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (resolvedSpaceId === linked.id) return;
-                  if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
-                  setWorkspaceDirty(false);
-                  setActiveSpaceId(linked.id);
-                  setSelectedPageId(null);
-                }}
-                className="flex items-center gap-1"
-              >
-                <Link2 className="size-3" />
-                {linked.name}
-              </button>
-              {data.canManageProjectKb ? (
-                <button
-                  type="button"
-                  title={t.unlinkSpace}
-                  aria-label={t.unlinkSpace}
-                  onClick={() => unlink.mutate(linked.id)}
-                  className="ml-0.5 rounded p-0.5 hover:bg-background/40"
-                >
-                  <Unlink className="size-3" />
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {data.canManageProjectKb ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={() => setLinkDialogOpen(true)}
-            >
-              <Link2 className="mr-1 size-3.5" />
-              {t.linkSpaceButton}
-            </Button>
-          ) : null}
-          {resolvedSpaceId ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs"
-              onClick={() =>
-                void navigate({
-                  to: '/kb/spaces/$spaceId',
-                  params: { spaceId: resolvedSpaceId },
-                })
-              }
-            >
-              <ExternalLink className="mr-1 size-3.5" />
-              {t.openFullModule}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
       {resolvedSpaceId ? (
         <div className="min-h-0 flex-1">
           <KbSpaceWorkspace
@@ -176,6 +91,25 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
             onSelectPage={setSelectedPageId}
             onDirtyChange={setWorkspaceDirty}
             embedded
+            spaceSwitcher={
+              <KbProjectSpaceSwitcher
+                ownSpace={data.ownSpace}
+                linkedSpaces={data.linkedSpaces}
+                activeSpaceId={resolvedSpaceId}
+                canManage={data.canManageProjectKb}
+                creatingOwn={createSpace.isPending}
+                onSelectSpace={handleSelectSpace}
+                onCreateOwnSpace={() => void handleCreateOwnSpace()}
+                onOpenLinkDialog={() => setLinkDialogOpen(true)}
+                onUnlinkSpace={(spaceId) => unlink.mutate(spaceId)}
+                onOpenFullModule={() =>
+                  void navigate({
+                    to: '/kb/spaces/$spaceId',
+                    params: { spaceId: resolvedSpaceId },
+                  })
+                }
+              />
+            }
           />
         </div>
       ) : (
@@ -232,9 +166,9 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
                   className="flex w-full items-center justify-between rounded-lg border border-border px-3 py-2 text-left text-sm transition-colors hover:bg-accent/50"
                 >
                   <div className="min-w-0">
-                    <div className="truncate font-medium text-foreground">{space.name}</div>
+                    <div className="leading-snug font-medium text-foreground">{space.name}</div>
                     {space.description ? (
-                      <div className="truncate text-xs text-muted-foreground">
+                      <div className="line-clamp-2 text-xs text-muted-foreground">
                         {space.description}
                       </div>
                     ) : null}

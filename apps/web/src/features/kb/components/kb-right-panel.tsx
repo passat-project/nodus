@@ -62,12 +62,12 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
       aria-hidden={!open}
       className={cn(
         'flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-card transition-[width,opacity] duration-200 ease-out',
-        open && page ? 'w-60 opacity-100' : 'w-0 border-l-0 opacity-0',
+        open && page ? 'w-56 opacity-100' : 'w-0 border-l-0 opacity-0',
       )}
     >
       {open && page ? (
-        <div className="flex h-full w-60 flex-col">
-          <div className="flex items-center justify-between border-b border-border px-2.5 py-2">
+        <div className="flex h-full w-56 flex-col">
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-2.5">
             <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 text-xs">
               <button
                 type="button"
@@ -123,7 +123,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                           type="button"
                           onClick={() => scrollToHeading(entry.id)}
                           style={{ paddingLeft: `${(entry.level - 1) * 10}px` }}
-                          className="block w-full truncate py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+                          className="block w-full py-0.5 text-left text-xs leading-snug text-muted-foreground transition-colors hover:text-foreground"
                         >
                           {entry.title}
                         </button>
@@ -253,9 +253,9 @@ function MetaPerson({
   return (
     <div className="space-y-1 text-xs">
       <div className="text-muted-foreground">{label}</div>
-      <div className="flex items-center gap-2">
-        <PersonAvatar name={name} avatarUrl={avatarUrl} className="size-5" />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{name}</span>
+      <div className="flex items-start gap-2">
+        <PersonAvatar name={name} avatarUrl={avatarUrl} className="mt-0.5 size-5 shrink-0" />
+        <span className="min-w-0 flex-1 leading-snug font-medium text-foreground">{name}</span>
       </div>
       {extra ? <div className="text-[11px] text-muted-foreground tabular-nums">{extra}</div> : null}
     </div>

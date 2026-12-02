@@ -132,11 +132,11 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     )!;
     renderQ(<KbProjectTab projectId={firstProject.id} />);
 
-    await waitFor(() => {
-      expect(screen.getByText('Руководство по Nodus')).toBeTruthy();
-    });
-    // Переключаемся на подключённый справочник.
-    fireEvent.click(screen.getByRole('button', { name: 'Руководство по Nodus' }));
+    // Открываем компактный переключатель баз в шапке вкладки и выбираем подключённый справочник.
+    const switcher = await screen.findByRole('button', { name: ui.kb.tabSpaces });
+    expect(screen.getByText(ui.kb.projectSpaceShort)).toBeTruthy();
+    fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText('Руководство по Nodus'));
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Добро пожаловать в Nodus' })).toBeTruthy();
     });
@@ -148,7 +148,7 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     const createBtn = await screen.findByRole('button', { name: ui.kb.createProjectSpace });
     fireEvent.click(createBtn);
     await waitFor(() => {
-      expect(screen.getByText(/База знаний:/)).toBeTruthy();
+      expect(screen.getByText(ui.kb.projectSpaceShort)).toBeTruthy();
     });
   });
 
@@ -179,29 +179,44 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
       expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ forceOverwrite: true })),
     );
 
-    // Кнопки тулбара: заголовки, форматирование, ссылка, списки, код, разделитель, undo/redo.
+    // Прямые кнопки тулбара: форматирование, ссылка, списки, undo/redo.
     const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue('https://nodus.by/docs');
     for (const title of [
-      ui.kb.toolbar.heading1,
-      ui.kb.toolbar.heading2,
-      ui.kb.toolbar.heading3,
       ui.kb.toolbar.bold,
       ui.kb.toolbar.italic,
-      ui.kb.toolbar.strike,
-      ui.kb.toolbar.code,
       ui.kb.toolbar.link,
       ui.kb.toolbar.bulletList,
       ui.kb.toolbar.orderedList,
       ui.kb.toolbar.taskList,
-      ui.kb.toolbar.blockquote,
-      ui.kb.toolbar.codeBlock,
-      ui.kb.toolbar.horizontalRule,
       ui.kb.toolbar.undo,
       ui.kb.toolbar.redo,
     ]) {
       fireEvent.click(screen.getByTitle(title));
     }
     promptSpy.mockRestore();
+
+    // Выпадашка стиля текста (H1–H3 и обычный текст) и меню «Ещё» (зачёркнутый, цитата, код, разделитель).
+    const styleBtn = screen.getByTitle(ui.kb.toolbar.textStyle);
+    for (const itemLabel of [
+      ui.kb.toolbar.heading1,
+      ui.kb.toolbar.heading2,
+      ui.kb.toolbar.heading3,
+      ui.kb.toolbar.normalText,
+    ]) {
+      fireEvent.pointerDown(styleBtn, { button: 0, ctrlKey: false });
+      fireEvent.click(await screen.findByText(itemLabel));
+    }
+    const moreBtn = screen.getByTitle(ui.kb.toolbar.moreBlocks);
+    for (const itemLabel of [
+      ui.kb.toolbar.strike,
+      ui.kb.toolbar.blockquote,
+      ui.kb.toolbar.code,
+      ui.kb.toolbar.codeBlock,
+      ui.kb.toolbar.horizontalRule,
+    ]) {
+      fireEvent.pointerDown(moreBtn, { button: 0, ctrlKey: false });
+      fireEvent.click(await screen.findByText(itemLabel));
+    }
 
     // Слэш-меню выбора блока: стрелки вниз/вверх, клик мышкой и Escape.
     const chainObj = {

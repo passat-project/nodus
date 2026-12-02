@@ -1,8 +1,14 @@
 import { useMemo, useState } from 'react';
 import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { FilePlus2, FolderPlus, Pin, Search, X } from 'lucide-react';
+import { FilePlus2, FolderPlus, Pin, Plus, Search, X } from 'lucide-react';
 import { ui, type KbTreeItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@nodus/ui/components/dropdown-menu';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Switch } from '@nodus/ui/components/switch';
@@ -101,8 +107,8 @@ export function KbTree({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-muted/40">
-      <div className="flex items-center gap-1.5 border-b border-border p-2.5">
-        <div className="relative flex-1">
+      <div className="flex items-center gap-1.5 px-2.5 pt-2.5 pb-1.5">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={searchQuery}
@@ -122,34 +128,34 @@ export function KbTree({
           ) : null}
         </div>
         {canEdit ? (
-          <div className="flex items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              title={t.newPage}
-              aria-label={t.newPage}
-              className="size-8"
-              onClick={() => onCreateNode('page', null)}
-            >
-              <FilePlus2 className="size-4" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              title={t.newFolder}
-              aria-label={t.newFolder}
-              className="size-8"
-              onClick={() => onCreateNode('folder', null)}
-            >
-              <FolderPlus className="size-4" />
-            </Button>
-          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                title={t.createItem}
+                aria-label={t.createItem}
+                className="size-8 shrink-0"
+              >
+                <Plus className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onSelect={() => onCreateNode('page', null)}>
+                <FilePlus2 className="size-4" />
+                {t.newPage}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onCreateNode('folder', null)}>
+                <FolderPlus className="size-4" />
+                {t.newFolder}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {searchActive ? (
           <div className="space-y-1">
             {searching ? (
@@ -165,7 +171,7 @@ export function KbTree({
                     selectedPageId === hit.id ? 'bg-accent text-foreground' : 'hover:bg-accent/50',
                   )}
                 >
-                  <span className="truncate text-sm font-medium">{hit.title}</span>
+                  <span className="line-clamp-2 text-sm font-medium leading-snug">{hit.title}</span>
                   {hit.pathLabel ? (
                     <span className="truncate text-[11px] text-muted-foreground">
                       {hit.pathLabel}
@@ -194,14 +200,18 @@ export function KbTree({
                       type="button"
                       onClick={() => onSelectPage(item.id)}
                       className={cn(
-                        'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors',
+                        'flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors',
                         selectedPageId === item.id
                           ? 'bg-accent font-medium text-foreground'
                           : 'text-foreground/85 hover:bg-accent/50',
                       )}
                     >
-                      <Pin className="size-3.5 shrink-0 text-primary" />
-                      <span className="truncate">{item.title}</span>
+                      <span className="flex h-5 shrink-0 items-center">
+                        <Pin className="size-3.5 text-primary" />
+                      </span>
+                      <span className="min-w-0 flex-1 pt-px line-clamp-2 leading-5">
+                        {item.title}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -243,7 +253,7 @@ export function KbTree({
       </div>
 
       {canEdit ? (
-        <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between px-3 py-2.5 text-xs text-muted-foreground">
           <span>{t.showArchived}</span>
           <Switch checked={includeArchived} onCheckedChange={onToggleArchived} />
         </div>

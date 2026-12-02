@@ -127,6 +127,11 @@
   margin: 0.75rem 0;
 }
 
+.kb-prosemirror .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .kb-prosemirror table {
   width: 100%;
   border-collapse: collapse;
@@ -139,10 +144,11 @@
 
 .kb-prosemirror th,
 .kb-prosemirror td {
-  min-width: 5rem;
+  min-width: 3.5rem;
   border: 1px solid var(--border);
-  padding: 0.45rem 0.65rem;
+  padding: 0.4rem 0.6rem;
   vertical-align: top;
+  overflow-wrap: break-word;
 }
 
 .kb-prosemirror th {

@@ -63,9 +63,8 @@ export function KbSpaceWorkspace({
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [conflict, setConflict] = useState<KbVersionConflictInfo | null>(null);
-  const [rightOpen, setRightOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1280 && !embedded : false,
-  );
+  /** Правая панель оглавления и версий скрыта по умолчанию, чтобы не перегружать экран чтения. */
+  const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'toc' | 'revisions'>('toc');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createDialog, setCreateDialog] = useState<{
@@ -187,136 +186,130 @@ export function KbSpaceWorkspace({
   const treeItems = tree?.items ?? [];
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
-      <div
-        className={`flex h-full shrink-0 flex-col border-r border-border ${embedded ? 'w-56' : 'w-68'}`}
-      >
-        <KbSpaceSidebarHeader
-          space={space}
-          spaceSwitcher={spaceSwitcher}
-          headerExtra={headerExtra}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
+      <KbReadOnlyBanner reason={space?.access.readOnlyReason} />
 
-        <div className="min-h-0 flex-1">
-          {treeLoading ? (
-            <KbTreeSkeleton />
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div
+          className={`flex h-full shrink-0 flex-col border-r border-border ${embedded ? 'w-60' : 'w-68'}`}
+        >
+          <KbSpaceSidebarHeader
+            space={space}
+            spaceSwitcher={spaceSwitcher}
+            headerExtra={headerExtra}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+
+          <div className="min-h-0 flex-1">
+            {treeLoading ? (
+              <KbTreeSkeleton />
+            ) : (
+              <KbTree
+                spaceId={spaceId}
+                items={treeItems}
+                selectedPageId={selectedPageId}
+                canEdit={canEdit}
+                includeArchived={includeArchived}
+                onToggleArchived={setIncludeArchived}
+                onSelectPage={guardSelectPage}
+                onCreateNode={(kind, parentId) => {
+                  setCreateDialog({ kind, parentId });
+                  setNewNodeTitle('');
+                }}
+                onTogglePin={(item) =>
+                  updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } })
+                }
+                onArchive={(item) => void handleArchiveItem(item)}
+                onRestore={(item) => lifecycle.restore.mutate(item.id)}
+                onDelete={(item) => void handleDeleteItem(item)}
+                onMove={(pageId, parentId, position) =>
+                  movePage.mutate({ pageId, input: { parentId, position } })
+                }
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+          {selectedPageId && pageLoading ? (
+            <KbArticleSkeleton />
+          ) : page ? (
+            <>
+              <KbArticleHeader
+                page={page}
+                editing={editing}
+                rightOpen={rightOpen}
+                onSelectBreadcrumb={guardSelectPage}
+                onStartEdit={() => {
+                  setConflict(null);
+                  setEditing(true);
+                }}
+                onPublishToggle={() =>
+                  updatePage.mutate({
+                    pageId: page.id,
+                    input: { status: page.status === 'published' ? 'draft' : 'published' },
+                  })
+                }
+                onTogglePin={() =>
+                  updatePage.mutate({ pageId: page.id, input: { isPinned: !page.isPinned } })
+                }
+                onToggleRightPanel={() => setRightOpen((prev) => !prev)}
+                onArchive={() => void handleArchiveItem(page)}
+                onRestore={() => lifecycle.restore.mutate(page.id)}
+                onDelete={() => void handleDeleteItem(page)}
+                onOpenSpaceSettings={() => setSettingsOpen(true)}
+              />
+
+              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+                {editing && page.access.canEdit && page.status !== 'archived' ? (
+                  <KbEditor
+                    key={`${page.id}-v${page.version}`}
+                    initialTitle={page.title}
+                    initialMarkdown={page.contentMarkdown}
+                    attachments={page.attachments}
+                    saving={updatePage.isPending}
+                    conflict={conflict}
+                    onSave={handleSaveEditor}
+                    onCancel={() => {
+                      if (dirty && !window.confirm(t.unsavedConfirm)) return;
+                      resetEditor();
+                    }}
+                    onLoadFresh={() => {
+                      setConflict(null);
+                      setDirty(false);
+                      void refetchPage();
+                    }}
+                    onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
+                    onDirtyChange={setDirty}
+                  />
+                ) : (
+                  <KbPageReaderBody
+                    page={page}
+                    canEdit={canEdit}
+                    onCreateChild={(kind, parentId) => setCreateDialog({ kind, parentId })}
+                    onNavigatePage={guardSelectPage}
+                  />
+                )}
+              </div>
+            </>
           ) : (
-            <KbTree
-              spaceId={spaceId}
-              items={treeItems}
-              selectedPageId={selectedPageId}
+            <KbSpaceOverview
+              space={space}
+              treeItems={treeItems}
               canEdit={canEdit}
-              includeArchived={includeArchived}
-              onToggleArchived={setIncludeArchived}
+              onCreateNode={(kind, parentId) => setCreateDialog({ kind, parentId })}
               onSelectPage={guardSelectPage}
-              onCreateNode={(kind, parentId) => {
-                setCreateDialog({ kind, parentId });
-                setNewNodeTitle('');
-              }}
-              onTogglePin={(item) =>
-                updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } })
-              }
-              onArchive={(item) => void handleArchiveItem(item)}
-              onRestore={(item) => lifecycle.restore.mutate(item.id)}
-              onDelete={(item) => void handleDeleteItem(item)}
-              onMove={(pageId, parentId, position) =>
-                movePage.mutate({ pageId, input: { parentId, position } })
-              }
             />
           )}
         </div>
-      </div>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
-        <KbReadOnlyBanner reason={space?.access.readOnlyReason} />
-
-        {selectedPageId && pageLoading ? (
-          <KbArticleSkeleton />
-        ) : page ? (
-          <>
-            <KbArticleHeader
-              page={page}
-              editing={editing}
-              rightOpen={rightOpen}
-              rightTab={rightTab}
-              onSelectBreadcrumb={guardSelectPage}
-              onStartEdit={() => {
-                setConflict(null);
-                setEditing(true);
-              }}
-              onPublishToggle={() =>
-                updatePage.mutate({
-                  pageId: page.id,
-                  input: { status: page.status === 'published' ? 'draft' : 'published' },
-                })
-              }
-              onTogglePin={() =>
-                updatePage.mutate({ pageId: page.id, input: { isPinned: !page.isPinned } })
-              }
-              onToggleRightPanel={(tab) => {
-                if (rightOpen && rightTab === tab) {
-                  setRightOpen(false);
-                } else {
-                  setRightTab(tab);
-                  setRightOpen(true);
-                }
-              }}
-              onArchive={() => void handleArchiveItem(page)}
-              onRestore={() => lifecycle.restore.mutate(page.id)}
-              onDelete={() => void handleDeleteItem(page)}
-              onOpenSpaceSettings={() => setSettingsOpen(true)}
-            />
-
-            <div className="flex min-h-0 flex-1 overflow-hidden">
-              {editing && page.access.canEdit && page.status !== 'archived' ? (
-                <KbEditor
-                  key={`${page.id}-v${page.version}`}
-                  initialTitle={page.title}
-                  initialMarkdown={page.contentMarkdown}
-                  attachments={page.attachments}
-                  saving={updatePage.isPending}
-                  conflict={conflict}
-                  onSave={handleSaveEditor}
-                  onCancel={() => {
-                    if (dirty && !window.confirm(t.unsavedConfirm)) return;
-                    resetEditor();
-                  }}
-                  onLoadFresh={() => {
-                    setConflict(null);
-                    setDirty(false);
-                    void refetchPage();
-                  }}
-                  onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
-                  onDirtyChange={setDirty}
-                />
-              ) : (
-                <KbPageReaderBody
-                  page={page}
-                  canEdit={canEdit}
-                  onCreateChild={(kind, parentId) => setCreateDialog({ kind, parentId })}
-                  onNavigatePage={guardSelectPage}
-                />
-              )}
-
-              <KbRightPanel
-                open={rightOpen && !editing && page.kind === 'page'}
-                tab={rightTab}
-                page={page}
-                onTabChange={setRightTab}
-                onClose={() => setRightOpen(false)}
-              />
-            </div>
-          </>
-        ) : (
-          <KbSpaceOverview
-            space={space}
-            treeItems={treeItems}
-            canEdit={canEdit}
-            onCreateNode={(kind, parentId) => setCreateDialog({ kind, parentId })}
-            onSelectPage={guardSelectPage}
-          />
-        )}
+        <KbRightPanel
+          open={Boolean(page) && rightOpen && !editing && page?.kind === 'page'}
+          tab={rightTab}
+          page={page ?? null}
+          onTabChange={setRightTab}
+          onClose={() => setRightOpen(false)}
+        />
       </div>
 
       <KbCreateNodeDialog
