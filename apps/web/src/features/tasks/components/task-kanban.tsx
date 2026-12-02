@@ -11,6 +11,7 @@ import {
   mergedColumnAxis,
   type MergedKanbanColumn,
 } from '../../../shared/lib/board/merged-columns.js';
+import { useCommentsTouchedAt } from '../../../shared/tasks/comments-live.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
 import { BoardColumn } from '../../../shared/ui/board/board-column.js';
 import { BoardScroller } from '../../../shared/ui/board/board-scroller.js';
@@ -101,6 +102,7 @@ export function TaskKanban({
   const columnById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
 
   const quick = useQuickCreate();
+  const liveTouchedAt = useCommentsTouchedAt();
   const cardFields = useTaskCardFields();
   const { isVisible, fields } = useViewFields('tasks.kanban', cardFields);
 
@@ -231,7 +233,17 @@ export function TaskKanban({
         )}
       >
         {display.columns.map((stage) => {
-          const cards = visibleItems.filter((t) => display.axis.keyOf(t) === stage.id);
+          const rawCards = visibleItems.filter((t) => display.axis.keyOf(t) === stage.id);
+          // Внутри каждой колонки задачи идут по последней активности (свежие
+          // изменения и новые сообщения — сверху). Во время DnD порядок не
+          // пересортировывается, чтобы не мешать перетаскиванию.
+          const cards = board.activeTask
+            ? rawCards
+            : [...rawCards].sort((a, b) => {
+                const ta = Math.max(Date.parse(a.updatedAt) || 0, liveTouchedAt[a.id] ?? 0);
+                const tb = Math.max(Date.parse(b.updatedAt) || 0, liveTouchedAt[b.id] ?? 0);
+                return tb - ta;
+              });
           const totalCount = stage.count + (countDelta[stage.id] ?? 0);
           const singleStageId = stage.stageIds.length === 1 ? stage.stageIds[0] : undefined;
           return (

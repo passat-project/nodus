@@ -13,9 +13,12 @@ const overdueWhere = (now: Date): Prisma.TaskWhereInput => ({
   systemState: { in: statesOfPhase('open') },
 });
 
-/** Порядок выдачи списка: колонка глобальной оси или номер. */
+/** Порядок выдачи списка: колонка доски проекта (stageOrder), колонка
+ *  канбана задач по последней активности (updatedAt DESC) или номер задачи. */
 export type TaskOrder =
-  { kind: 'stage'; after?: { o: string; id: string } } | { kind: 'number'; after?: { n: number } };
+  | { kind: 'stage'; after?: { o: string; id: string } }
+  | { kind: 'activity'; after?: { u: string; id: string } }
+  | { kind: 'number'; after?: { n: number } };
 
 /**
  * Чтения задач вне транзакций (CQRS-лайт, пара TasksQueryService): фиды обеих
@@ -68,6 +71,25 @@ export class TasksQueryRepository {
     viewerId: string,
   ): Promise<{ rows: TaskListRow[]; sortKeys: Map<string, string> }> {
     const include = taskListInclude(viewerId);
+    if (order.kind === 'activity') {
+      const a = order.after;
+      const cutoff = a ? new Date(a.u) : undefined;
+      const rows = await this.prisma.task.findMany({
+        where:
+          a && cutoff
+            ? {
+                AND: [
+                  where,
+                  { OR: [{ updatedAt: { lt: cutoff } }, { updatedAt: cutoff, id: { lt: a.id } }] },
+                ],
+              }
+            : where,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        include,
+      });
+      return { rows, sortKeys: new Map(rows.map((r) => [r.id, r.updatedAt.toISOString()])) };
+    }
     if (order.kind === 'stage') {
       const a = order.after;
       const rows = await this.prisma.task.findMany({

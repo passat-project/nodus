@@ -117,14 +117,29 @@ function TasksSection({
     typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
       ? toolbar.filters.type
       : undefined;
-  const { data: stages } = useTaskStages({
+  // Каталог всех стадий по всем типам текущего режима: даёт и счётчики
+  // в «Все типы ▾» (не пропадают при выборе одного типа), и просроченные;
+  // в «Все типы» разделяет один ключ кэша с TaskKanban (0 лишних запросов).
+  const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
     role: effectiveMode === 'all_mine' ? role : undefined,
-    typeId: filterTypeId,
-    // В виде канбана разделяем один ключ кэша с TaskKanban — без второго запроса.
     recentClosedDays: view === 'kanban' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
   });
-  const overdueTotal = stages?.reduce((sum, s) => sum + s.overdueCount, 0) ?? 0;
+  const { countsByType, totalTypesCount, overdueTotal } = useMemo(() => {
+    const byType: Record<string, number> = {};
+    let total = 0;
+    let overdue = 0;
+    for (const stage of allTypeStages ?? []) {
+      total += stage.count;
+      if (stage.typeId) byType[stage.typeId] = (byType[stage.typeId] ?? 0) + stage.count;
+      if (!filterTypeId || stage.typeId === filterTypeId) overdue += stage.overdueCount;
+    }
+    return {
+      countsByType: allTypeStages ? byType : undefined,
+      totalTypesCount: allTypeStages ? total : undefined,
+      overdueTotal: overdue,
+    };
+  }, [allTypeStages, filterTypeId]);
 
   /** Переключение личного режима сбрасывает фильтр-чип «Все доступные». */
   const handleChangeMode = (next: TaskListMode) => {
@@ -299,6 +314,8 @@ function TasksSection({
                   (в стиле кнопки «Портфели» из модуля «Проекты», #438). */}
               <TaskTypePicker
                 value={filterTypeId}
+                totalCount={totalTypesCount}
+                countsByType={countsByType}
                 onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
               />
             </>

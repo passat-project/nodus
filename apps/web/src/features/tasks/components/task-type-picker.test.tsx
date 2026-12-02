@@ -31,24 +31,44 @@ vi.mock('../../../shared/api/process-types-api.js', () => ({
 afterEach(cleanup);
 
 describe('TaskTypePicker (#438)', () => {
-  it('показывает «Все типы» по умолчанию, выбирает тип и сбрасывает обратно', () => {
+  it('показывает «Все типы» по умолчанию, счётчики по типам, выбирает тип и сбрасывает обратно', () => {
     const onChange = vi.fn();
-    const { rerender } = render(<TaskTypePicker value={undefined} onChange={onChange} />);
+    const countsByType = { 'type-std': 5, 'type-overtime': 2 };
+    const { rerender, container } = render(
+      <TaskTypePicker
+        value={undefined}
+        totalCount={7}
+        countsByType={countsByType}
+        onChange={onChange}
+      />,
+    );
 
     const trigger = screen.getByRole('button', {
       name: `${ui.tasks.type}: ${ui.tasks.allTypes}`,
     });
     fireEvent.click(trigger);
 
-    fireEvent.click(screen.getByRole('option', { name: 'Переработка' }));
+    expect(document.querySelector('[data-type-count="all"]')?.textContent).toBe('7');
+    expect(document.querySelector('[data-type-count="type-std"]')?.textContent).toBe('5');
+    expect(document.querySelector('[data-type-count="type-overtime"]')?.textContent).toBe('2');
+
+    fireEvent.click(screen.getByRole('option', { name: /Переработка/ }));
     expect(onChange).toHaveBeenCalledWith('type-overtime');
 
-    rerender(<TaskTypePicker value="type-overtime" onChange={onChange} />);
+    rerender(
+      <TaskTypePicker
+        value="type-overtime"
+        totalCount={7}
+        countsByType={countsByType}
+        onChange={onChange}
+      />,
+    );
     const selectedTrigger = screen.getByRole('button', {
       name: `${ui.tasks.type}: Переработка`,
     });
     fireEvent.click(selectedTrigger);
-    fireEvent.click(screen.getByRole('option', { name: ui.tasks.allTypes }));
+    fireEvent.click(screen.getByRole('option', { name: new RegExp(ui.tasks.allTypes) }));
     expect(onChange).toHaveBeenLastCalledWith(undefined);
+    expect(container).toBeTruthy();
   });
 });

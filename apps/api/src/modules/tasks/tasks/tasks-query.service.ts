@@ -43,6 +43,7 @@ import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workfl
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
 const keyCursor = z.object({ o: z.string(), id: z.uuid() });
+const activityCursor = z.object({ u: z.iso.datetime(), id: z.uuid() });
 const numberCursor = z.object({ n: z.number().int() });
 /** Потолок подзадач в карточке (ранние — первыми, порядок номеров). */
 const SUBTASKS_LIMIT = 200;
@@ -152,7 +153,9 @@ export class TasksQueryService {
       nextCursor =
         order.kind === 'number'
           ? encodeCursor({ n: last.number })
-          : encodeCursor({ o: sortKeys.get(last.id)!, id: last.id });
+          : order.kind === 'activity'
+            ? encodeCursor({ u: sortKeys.get(last.id)!, id: last.id })
+            : encodeCursor({ o: sortKeys.get(last.id)!, id: last.id });
     }
     const baseItems = await this.mapper.toListItems(page, undefined, user);
     let items = await withFormulaState(this.formulas, baseItems, {
@@ -167,6 +170,15 @@ export class TasksQueryService {
 
   private order(q: ListTasksQuery): TaskOrder {
     if (q.stageId || (q.stageIds && q.stageIds.length > 0)) {
+      // Канбан раздела «Задачи» (с параметром `mode`) сортирует колонки по
+      // последней активности (`updatedAt DESC`), чтобы свежие правки и сообщения
+      // всегда поднимались наверх; проектная доска сохраняет ручной `stageOrder`.
+      if (q.mode !== undefined) {
+        return {
+          kind: 'activity',
+          after: q.cursor ? decodeCursor(q.cursor, activityCursor) : undefined,
+        };
+      }
       return { kind: 'stage', after: q.cursor ? decodeCursor(q.cursor, keyCursor) : undefined };
     }
     return { kind: 'number', after: q.cursor ? decodeCursor(q.cursor, numberCursor) : undefined };
