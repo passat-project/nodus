@@ -57,10 +57,11 @@ describe('TaskModeSwitch (#438)', () => {
       />,
     );
 
+    const expectedLabel = `${ui.tasks.modeAllMine} · ${ui.tasks.myRoles.assignee}`;
     const roleTrigger = screen.getByRole('button', {
-      name: `${ui.tasks.roleLabel}: ${ui.tasks.myRoles.assignee}`,
+      name: `${ui.tasks.roleLabel}: ${expectedLabel}`,
     });
-    expect(roleTrigger.textContent).toContain(ui.tasks.myRoles.assignee);
+    expect(roleTrigger.textContent).toContain(expectedLabel);
 
     rerender(
       <TaskModeSwitch mode="all" role="assignee" onChangeMode={vi.fn()} onChangeRole={vi.fn()} />,
@@ -68,6 +69,6 @@ describe('TaskModeSwitch (#438)', () => {
     const allTrigger = screen.getByRole('button', {
       name: `${ui.tasks.roleLabel}: ${ui.tasks.modeAllMine}`,
     });
-    expect(allTrigger.className).toContain('text-muted-foreground/70');
+    expect(allTrigger.className).toContain('text-muted-foreground');
   });
 });
