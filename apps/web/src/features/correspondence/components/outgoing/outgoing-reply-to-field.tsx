@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Reply, Search, X } from 'lucide-react';
-import type { LetterDetail } from '@nodus/contracts';
+import type { CounterpartyRef, LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { apiUpload } from '../../../../shared/api-client.js';
@@ -59,12 +59,12 @@ export interface ReplyToSelection {
  * - если письмо зафиксировано кнопкой «Ответить» (`locked = true`) — показывает
  *   карточку без очистки;
  * - иначе открывает справа широкую выезжающую панель `OutgoingReplyPicker` с
- *   серверным поиском, быстрыми фильтрами («Не отвечено», «Тот же корреспондент»,
- *   «Тот же проект») и постраничной подгрузкой — рассчитано на тысячи писем.
+ *   серверным поиском, воронкой системных фильтров (без ответа, корреспондент,
+ *   проект, дата регистрации) и постраничной подгрузкой — рассчитано на тысячи писем.
  */
 export function OutgoingReplyToField({
   value,
-  counterpartyId,
+  counterparty,
   projectId,
   locked,
   disabled,
@@ -72,9 +72,9 @@ export function OutgoingReplyToField({
   onPickMeta,
 }: {
   value: ReplyToSelection | null;
-  /** Выбранный корреспондент формы — включает быстрый фильтр в панели выбора. */
-  counterpartyId?: string | null;
-  /** Выбранный проект формы — включает быстрый фильтр в панели выбора. */
+  /** Выбранный корреспондент формы — предзаполняет фильтр при открытии панели. */
+  counterparty?: CounterpartyRef | null;
+  /** Выбранный проект формы — предзаполняет фильтр при открытии панели. */
   projectId?: string | null;
   locked: boolean;
   disabled: boolean;
@@ -139,7 +139,7 @@ export function OutgoingReplyToField({
         <OutgoingReplyPicker
           open={open}
           onOpenChange={setOpen}
-          counterpartyId={counterpartyId}
+          counterparty={counterparty}
           projectId={projectId}
           selectedId={value?.id ?? null}
           onPick={handlePick}

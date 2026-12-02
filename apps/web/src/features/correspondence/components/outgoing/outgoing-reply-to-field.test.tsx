@@ -15,27 +15,23 @@ vi.mock('../../../../shared/api-client.js', () => ({
   apiUpload: (...args: unknown[]) => apiUploadMock(...args),
 }));
 
+const useLettersInfiniteMock = vi.fn();
 vi.mock('../../../../shared/api/letters-list.js', () => ({
-  useLettersInfinite: () => ({
-    data: {
-      pages: [
-        {
-          items: [
-            {
-              id: 'l-in-1',
-              regNumber: 'Вх-2026/9',
-              regDate: '2026-12-01',
-              subject: 'Запрос по договору',
-              counterparty: { id: 'cp-1', name: 'ООО Заказчик', archivedAt: null },
-              confidential: false,
-            },
-          ],
-        },
-      ],
-    },
-  }),
+  useLettersInfinite: (...args: unknown[]) => useLettersInfiniteMock(...args),
   letterRows: (data: { pages?: { items: unknown[] }[] } | undefined) =>
     data?.pages?.flatMap((p) => p.items) ?? [],
+}));
+
+vi.mock('../../../../shared/counterparties/counterparty-combobox.js', () => ({
+  CounterpartyCombobox: ({ ariaLabel }: { ariaLabel: string }) => (
+    <input aria-label={ariaLabel} readOnly />
+  ),
+}));
+
+vi.mock('../../../../shared/ui/project-picker.js', () => ({
+  ProjectPicker: ({ ariaLabel }: { ariaLabel: string }) => (
+    <input aria-label={ariaLabel} readOnly />
+  ),
 }));
 
 afterEach(() => {
@@ -44,14 +40,61 @@ afterEach(() => {
 });
 
 describe('OutgoingReplyToField и хелперы черновика исходящего (#464)', () => {
-  it('выбирает письмо из поиска и очищает выбор', () => {
+  it('открывает боковую панель, раскрывает фильтры по воронке, выбирает письмо и очищает выбор', () => {
+    useLettersInfiniteMock.mockReturnValue({
+      isLoading: false,
+      hasNextPage: false,
+      isFetchingNextPage: false,
+      fetchNextPage: vi.fn(),
+      data: {
+        pages: [
+          {
+            items: [
+              {
+                id: 'l-in-1',
+                regNumber: 'Вх-2026/9',
+                regDate: '2026-12-01',
+                subject: 'Запрос по договору',
+                stage: { id: 's-1', name: 'В работе', color: 'blue' },
+                counterparty: { id: 'cp-1', name: 'ООО Заказчик' },
+                project: { id: 'pr-1', code: 'П-1', name: 'Жилой дом' },
+                theirNumber: '12/А',
+                confidential: false,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
     const onChange = vi.fn();
+    const onPickMeta = vi.fn();
     const { rerender } = render(
-      <OutgoingReplyToField value={null} locked={false} disabled={false} onChange={onChange} />,
+      <OutgoingReplyToField
+        value={null}
+        locked={false}
+        disabled={false}
+        onChange={onChange}
+        onPickMeta={onPickMeta}
+      />,
     );
 
-    const searchInput = screen.getByPlaceholderText(ui.letters.relations.targetPlaceholder);
-    fireEvent.focus(searchInput);
+    fireEvent.click(screen.getByText(ui.letters.outgoing.replyPickerPlaceholder));
+
+    // По воронке раскрывается блок фильтров с «Только без ответа» и сбросом.
+    const funnel = screen.getByRole('button', { name: ui.letters.outgoing.replyPickerFilters });
+    expect(funnel.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(funnel);
+    expect(funnel.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText(ui.letters.outgoing.replyPickerOnlyUnanswered)).toBeTruthy();
+
+    fireEvent.click(screen.getByText(ui.letters.outgoing.replyPickerResetFilters));
+    expect(useLettersInfiniteMock).toHaveBeenLastCalledWith(
+      'incoming',
+      expect.objectContaining({ preset: undefined, counterpartyId: undefined }),
+      { enabled: true },
+    );
+
     fireEvent.click(screen.getByText('Вх-2026/9'));
     expect(onChange).toHaveBeenCalledWith({
       id: 'l-in-1',
@@ -59,6 +102,13 @@ describe('OutgoingReplyToField и хелперы черновика исходя
       subject: 'Запрос по договору',
       confidential: false,
     });
+    expect(onPickMeta).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'l-in-1',
+        counterparty: { id: 'cp-1', name: 'ООО Заказчик' },
+        projectId: 'pr-1',
+      }),
+    );
 
     rerender(
       <OutgoingReplyToField

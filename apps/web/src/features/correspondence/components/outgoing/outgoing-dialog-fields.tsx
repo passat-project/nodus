@@ -135,7 +135,7 @@ export function OutgoingDialogFields({
               </span>
               <OutgoingReplyToField
                 value={replyTo}
-                counterpartyId={counterparty?.id ?? null}
+                counterparty={counterparty}
                 projectId={projectId}
                 locked={replyToLocked}
                 disabled={submitting}

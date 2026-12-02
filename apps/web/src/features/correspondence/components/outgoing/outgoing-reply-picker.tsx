@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Loader2, Lock, Search, X } from 'lucide-react';
+import { Filter, Loader2, Lock, Search, X } from 'lucide-react';
 import type { CounterpartyRef, LetterListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Input } from '@nodus/ui/components/input';
 import {
   Sheet,
   SheetContent,
@@ -17,6 +16,11 @@ import { letterRows, useLettersInfinite } from '../../../../shared/api/letters-l
 import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
 import { StageChip } from '../../../../shared/ui/stage-chip.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
+import {
+  countReplyPickerFilters,
+  OutgoingReplyFilters,
+  type ReplyPickerFiltersState,
+} from './outgoing-reply-filters.js';
 
 const t = ui.letters.outgoing;
 
@@ -32,49 +36,79 @@ export interface PickedReplyLetter {
 
 /**
  * Боковая выезжающая панель выбора входящего письма «В ответ на» (#464):
- * рассчитана на тысячи писем (50–100 в день) — живой серверный поиск,
- * быстрые фильтры «Не отвечено» / «Тот же корреспондент» / «Тот же проект»,
- * строгий фильтр только по зарегистрированным входящим и постраничная подгрузка.
+ * рассчитана на тысячи писем — живой серверный поиск, иконка-воронка справа
+ * в строке поиска с раскрывающимся блоком системных фильтров (без ответа,
+ * корреспондент, проект, дата регистрации), строгий фильтр только по
+ * зарегистрированным входящим и постраничная подгрузка.
  */
 export function OutgoingReplyPicker({
   open,
   onOpenChange,
-  counterpartyId,
+  counterparty,
   projectId,
   selectedId,
   onPick,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  counterpartyId?: string | null;
+  /** Корреспондент из формы создания — предзаполняет фильтр при открытии. */
+  counterparty?: CounterpartyRef | null;
+  /** Проект из формы создания — предзаполняет фильтр при открытии. */
   projectId?: string | null;
   selectedId?: string | null;
   onPick: (letter: PickedReplyLetter) => void;
 }) {
   const [query, setQuery] = useState('');
-  const [onlyUnanswered, setOnlyUnanswered] = useState(true);
-  const [onlyCounterparty, setOnlyCounterparty] = useState(Boolean(counterpartyId));
-  const [onlyProject, setOnlyProject] = useState(Boolean(projectId));
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [resetEpoch, setResetEpoch] = useState(0);
+  const [filters, setFilters] = useState<ReplyPickerFiltersState>(() => ({
+    onlyUnanswered: true,
+    counterparty: counterparty ?? null,
+    projectId: projectId ?? null,
+    regDateFrom: null,
+    regDateTo: null,
+  }));
 
-  // При каждом открытии синхронизируем быстрые фильтры с текущими полями формы.
+  // При открытии подхватываем выбранного корреспондента и проект из формы.
   useEffect(() => {
     if (!open) return;
-    setOnlyCounterparty(Boolean(counterpartyId));
-    setOnlyProject(Boolean(projectId));
-  }, [open, counterpartyId, projectId]);
+    setFilters((prev) => ({
+      ...prev,
+      counterparty: counterparty ?? null,
+      projectId: projectId ?? null,
+    }));
+  }, [open, counterparty, projectId]);
 
+  const activeFilters = countReplyPickerFilters(filters);
   const search = useDebouncedValue(query.trim(), 250);
   const letters = useLettersInfinite(
     'incoming',
     {
       search: search || undefined,
-      preset: onlyUnanswered ? 'unanswered' : undefined,
-      counterpartyId: onlyCounterparty && counterpartyId ? counterpartyId : undefined,
-      projectId: onlyProject && projectId ? projectId : undefined,
+      preset: filters.onlyUnanswered ? 'unanswered' : undefined,
+      counterpartyId: filters.counterparty?.id ?? undefined,
+      projectId: filters.projectId ?? undefined,
+      regDateFrom: filters.regDateFrom ?? undefined,
+      regDateTo: filters.regDateTo ?? undefined,
     },
     { enabled: open },
   );
   const items = letterRows(letters.data).filter((item) => item.regNumber !== null);
+
+  function patchFilters(patch: Partial<ReplyPickerFiltersState>) {
+    setFilters((prev) => ({ ...prev, ...patch }));
+  }
+
+  function resetFilters() {
+    setFilters({
+      onlyUnanswered: false,
+      counterparty: null,
+      projectId: null,
+      regDateFrom: null,
+      regDateTo: null,
+    });
+    setResetEpoch((n) => n + 1);
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -87,48 +121,51 @@ export function OutgoingReplyPicker({
           <SheetDescription className="sr-only">{t.replyPickerSearch}</SheetDescription>
         </SheetHeader>
 
-        <div className="relative shrink-0">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
+        <div className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-input bg-transparent pr-1 pl-2.5 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
+          <Search className="size-4 shrink-0 text-muted-foreground" />
+          <input
             autoFocus
+            type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.replyPickerSearch}
-            className="h-9 pr-8 pl-9 text-sm"
+            className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
           />
           {query ? (
             <button
               type="button"
               aria-label={ui.common.close}
               onClick={() => setQuery('')}
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <X className="size-3.5" />
             </button>
           ) : null}
+          <button
+            type="button"
+            aria-label={t.replyPickerFilters}
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((v) => !v)}
+            className={cn(
+              'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors',
+              filtersOpen || activeFilters > 0
+                ? 'bg-primary/10 text-primary hover:bg-primary/15'
+                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+            )}
+          >
+            <Filter className="size-3.5" />
+            {activeFilters > 0 ? <span className="tabular-nums">{activeFilters}</span> : null}
+          </button>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <FilterChip
-            active={onlyUnanswered}
-            label={t.replyPickerOnlyUnanswered}
-            onToggle={() => setOnlyUnanswered((v) => !v)}
+        {filtersOpen ? (
+          <OutgoingReplyFilters
+            value={filters}
+            resetEpoch={resetEpoch}
+            onChange={patchFilters}
+            onReset={resetFilters}
           />
-          {counterpartyId ? (
-            <FilterChip
-              active={onlyCounterparty}
-              label={t.replyPickerOnlyCounterparty}
-              onToggle={() => setOnlyCounterparty((v) => !v)}
-            />
-          ) : null}
-          {projectId ? (
-            <FilterChip
-              active={onlyProject}
-              label={t.replyPickerOnlyProject}
-              onToggle={() => setOnlyProject((v) => !v)}
-            />
-          ) : null}
-        </div>
+        ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-1">
           {letters.isLoading ? (
@@ -177,33 +214,6 @@ export function OutgoingReplyPicker({
         </div>
       </SheetContent>
     </Sheet>
-  );
-}
-
-/** Чип-переключатель быстрого фильтра в панели выбора письма. */
-function FilterChip({
-  active,
-  label,
-  onToggle,
-}: {
-  active: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onToggle}
-      className={cn(
-        'inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-medium transition-colors',
-        active
-          ? 'border-primary/40 bg-primary/10 text-primary'
-          : 'border-border bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-      )}
-    >
-      {label}
-    </button>
   );
 }
 
