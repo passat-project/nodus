@@ -83,7 +83,7 @@ export function FavoriteMenu({
           onContextMenuCapture={(event) => {
             const target = event.target as HTMLElement | null;
             const onSurface = target?.closest?.(
-              '[data-slot="bubble-content"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="media-message"]',
+              '[data-slot="bubble-content"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]',
             );
             if (!onSurface) {
               event.stopPropagation();

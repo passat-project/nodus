@@ -227,7 +227,7 @@ export function PostCard({
             2px (leading-[19px] короб строки #96). */}
           {sticker ? (
             <span className={cn('block w-fit px-2.5 pt-2.5', showName && 'pt-[2px]')}>
-              <StickerWindowTrigger message={message} attachment={sticker}>
+              <StickerWindowTrigger message={message} attachment={sticker} plate={false}>
                 <StickerGlyph
                   url={sticker.url ?? ''}
                   mime={sticker.mime}

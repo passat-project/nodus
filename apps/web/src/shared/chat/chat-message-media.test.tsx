@@ -140,11 +140,12 @@ describe('Медиа-пузырь Telegram (#187): изображение = ча
       <ChatMessageItem message={message({ attachments: [img(1, 1200, 800)], text: '' })} mine />,
     );
     const block = container.querySelector('[data-slot="media-message"]')!;
+    const body = block.querySelector('[data-slot="media-body"]')!;
     expect(block.querySelectorAll('[data-slot="media-part"]').length).toBe(0);
-    const frame = block.querySelector('span[class*="rounded-t-[12px]"]')!;
+    const frame = body.querySelector('span[class*="rounded-t-[12px]"]')!;
     expect(frame.querySelector('time')).toBeTruthy();
-    // group/bubble на обёртке — ховер-пилюля реакций работает (р.2 п.3)
-    expect(block.className).toContain('group/bubble');
+    // group/bubble на обёртке тела — ховер-пилюля реакций привязана к картинке (р.2 п.3, #1182)
+    expect(body.className).toContain('group/bubble');
   });
 
   it('СВОЁ чистое изображение — БЕЗ хвостика и прямого угла (р.5 п.4)', () => {
@@ -182,7 +183,7 @@ describe('Медиа-пузырь Telegram (#187): изображение = ча
     expect(bottom.className).toContain('rounded-bl-none');
   });
 
-  it('bare: реакции — чипами ПОД картинкой (не пузырь)', () => {
+  it('bare: реакции — чипами ПОД картинкой, снаружи рамки выделения и пилюли реакций (#1182)', () => {
     const withReaction = message({
       attachments: [img(1, 1200, 800)],
       text: '',
@@ -190,11 +191,35 @@ describe('Медиа-пузырь Telegram (#187): изображение = ча
     });
     const { container } = renderMessage(<ChatMessageItem message={withReaction} mine={false} />);
     const bare = container.querySelector('[data-slot="media-message"]')!;
-    const frame = bare.querySelector('span[class*="rounded-t-[12px]"]')!;
-    const chip = bare.querySelector('button[aria-pressed]')!;
-    // чип реакции — после картинки в потоке bare-блока (п.9)
+    const body = bare.querySelector('[data-slot="media-body"]')!;
+    const frame = body.querySelector('span[class*="rounded-t-[12px]"]')!;
+    const ring = body.querySelector('[data-slot="bubble-select-ring"]')!;
+    const picker = body.querySelector('[data-slot="reaction-picker-trigger"]')!;
+    const chip = [...bare.querySelectorAll('button[aria-pressed]')].find(
+      (btn) => !btn.closest('[data-slot="reaction-picker-trigger"]'),
+    )!;
+    // чип реакции — после картинки в потоке bare-блока (п.9), но СНАРУЖИ
+    // media-body, чтобы рамка выделения и ховер-пилюля не съезжали на ряд реакций
+    expect(chip).toBeTruthy();
     expect(frame.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(frame.contains(chip)).toBe(false);
+    expect(body.contains(ring)).toBe(true);
+    expect(body.contains(picker)).toBe(true);
+    expect(body.contains(chip)).toBe(false);
+  });
+
+  it('медиа с подписью и urgent: отступ mb-2 снаружи media-body, рамка не тянется вниз (#1182)', () => {
+    const { container } = renderMessage(
+      <ChatMessageItem
+        message={message({ attachments: [img(1, 1200, 800)], text: 'срочно', urgent: true })}
+        mine={false}
+      />,
+    );
+    const block = container.querySelector('[data-slot="media-message"]')!;
+    const body = block.querySelector('[data-slot="media-body"]')!;
+    const bubble = body.querySelector('[data-slot="bubble"]')!;
+    expect(block.className).toContain('mb-2');
+    expect(bubble.className).not.toContain('mb-2');
   });
 
   it('медиа с подписью: части шапка/картинка/низ, ширина = медиа, фон за картинкой отсутствует', () => {

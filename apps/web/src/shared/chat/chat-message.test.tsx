@@ -451,18 +451,53 @@ describe('Стикер — цитата ответа (#288)', () => {
     expect(quote.textContent).toContain('🙂');
   });
 
-  it('выделение: плита обнимает ТОЛЬКО глиф (цитата снаружи, #297), двойной рамки нет', () => {
-    // Рамка селекта красит sticker-body (globals.css) — с ревизии 15.10 она
-    // обнимает глиф без цитаты (цитата — рядом, вне плиты); мета-строка —
-    // снаружи, как у пузырей
+  it('выделение: контур ровно по границе картинки без зазора p-2/border (#1182), двойной рамки нет', () => {
+    // Рамка селекта (media-shield + select-ring) лежит поверх sticker-body
+    // ровно по краю картинки без p-2 и внешнего border: ховер-пилюля реакций
+    // и «Ответить» сидят вплотную к изображению, цитата — снаружи и без
+    // компенсационного отступа сверху.
     const { container } = renderMessage(
       <StickerMessageView message={message({ reply })} attachment={sticker} mine />,
     );
     const body = container.querySelector('[data-slot="sticker-body"]')!;
     expect(body).toBeTruthy();
-    // У глифа в ленте плиты нет (data-slot 'sticker-glyph') — иначе рамка
-    // красила бы тело И глиф вместе: двойная рамка (жалоба владельца 14.10)
-    expect(body.querySelector('[data-slot="sticker-glyph"]')).toBeTruthy();
+    expect(body.className).not.toContain('p-2');
+    expect(body.className).not.toContain('border-transparent');
+    expect(body.className).toContain('overflow-hidden');
+    expect(body.querySelector('[data-slot="media-shield"]')).toBeTruthy();
+    const ring = body.querySelector('[data-slot="select-ring"]')!;
+    expect(ring).toBeTruthy();
+    expect(ring.className).toContain('rounded-2xl');
+    // У глифа в ленте нет внешнего border и p-2, слот sticker-glyph (без двойной рамки)
+    const glyphBtn = body.querySelector('[data-slot="sticker-glyph"]')!;
+    expect(glyphBtn).toBeTruthy();
+    expect(glyphBtn.className).toContain('border-0');
+    expect(glyphBtn.className).toContain('p-0');
+    expect(glyphBtn.className).not.toContain('p-2');
     expect(body.querySelector('[data-slot="sticker-surface"]')).toBeNull();
+    // Цитата выровнена ровно по верху картинки — старого хака mt-[calc(0.5rem+1px)] нет
+    const quote = body.parentElement!.parentElement!.querySelector('.w-40')!;
+    expect(quote.className).not.toContain('mt-');
+  });
+
+  it('реакции стикера не создают пустой mt-1 при отсутствии реакций и рендерятся снаружи рамки (#1182)', () => {
+    const empty = renderMessage(
+      <StickerMessageView message={message()} attachment={sticker} mine />,
+    );
+    expect(empty.container.querySelector('[data-slot="sticker-message"] .mt-1')).toBeNull();
+
+    const withReaction = renderMessage(
+      <StickerMessageView
+        message={message({ reactions: [{ emoji: '🎉', count: 1, mine: true, users: [] }] })}
+        attachment={sticker}
+        mine
+      />,
+    );
+    const body = withReaction.container.querySelector('[data-slot="sticker-body"]')!;
+    const reactionsWrap = withReaction.container.querySelector(
+      '[data-slot="sticker-message"] .mt-1',
+    )!;
+    expect(reactionsWrap).toBeTruthy();
+    expect(body.contains(reactionsWrap)).toBe(false);
   });
 });
