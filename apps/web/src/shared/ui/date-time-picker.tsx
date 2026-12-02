@@ -15,8 +15,10 @@ import { cn } from '@nodus/ui/lib/utils';
 import {
   formatDateRu,
   monthGridCells,
+  normalizeTimeInput,
   parseTime,
   quickOptionDate,
+  stepTimeOption,
   type QuickOptionId,
 } from './date-time-grid.js';
 
@@ -47,7 +49,7 @@ function sameDay(a: Date, b: Date): boolean {
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
 const MINUTE_OPTIONS = Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0'));
 
-/** Компактный выбор часа или минуты в подвале пикера. */
+/** Компактный выбор часа или минуты в подвале пикера: клик, стрелки или колесо мыши (#1100). */
 function TimeSelect({
   value,
   options,
@@ -64,6 +66,11 @@ function TimeSelect({
       <SelectTrigger
         className="h-7 w-16 px-2 text-sm tabular-nums [&>svg]:size-3 [&>svg]:opacity-60"
         aria-label={label}
+        onWheel={(event) => {
+          if (event.deltaY === 0) return;
+          event.preventDefault();
+          onChange(stepTimeOption(options, value, event.deltaY < 0 ? 1 : -1));
+        }}
       >
         <SelectValue />
       </SelectTrigger>
@@ -165,12 +172,13 @@ export function DateTimePicker({
     setOpen(false);
   }
 
-  /** Смена времени в подвале сразу обновляет выбранную дату без повторного клика по дню. */
-  function applyTime(nextTimeStr: string) {
-    setTimeStr(nextTimeStr);
-    if (!withTime || !value) return;
-    const time = parseTime(nextTimeStr);
+  /** Смена времени в подвале: валидирует диапазон 00:00–23:59 и сразу
+   *  обновляет выбранную дату без повторного клика по дню (#1100). */
+  function applyTime(rawTimeStr: string) {
+    const time = normalizeTimeInput(rawTimeStr);
     if (!time) return;
+    setTimeStr(time.formatted);
+    if (!withTime || !value) return;
     onChange(
       new Date(value.getFullYear(), value.getMonth(), value.getDate(), time.hours, time.minutes),
     );
@@ -326,8 +334,16 @@ export function DateTimePicker({
               </div>
             )}
             {withTime ? (
-              // Время — двумя списками: ручной ввод «1700» ломал пикер (#1100).
-              <div className="mt-2 flex items-center gap-2">
+              // Время — двумя списками с колесом и валидируемой вставкой (#1100).
+              <div
+                className="mt-2 flex items-center gap-2"
+                onPaste={(event) => {
+                  const normalized = normalizeTimeInput(event.clipboardData.getData('text'));
+                  if (!normalized) return;
+                  event.preventDefault();
+                  applyTime(normalized.formatted);
+                }}
+              >
                 <span className="text-xs font-medium text-muted-foreground">
                   {ui.common.timeLabel}
                 </span>

@@ -126,3 +126,55 @@ describe('DateTimePicker: выбор года (#923)', () => {
     expect(screen.getByRole('button', { name: 'Свой лейбл' })).toBeTruthy();
   });
 });
+
+describe('DateTimePicker: пикер времени — колесо и вставка (#1100)', () => {
+  it('колесо мыши по часам и минутам меняет время без раскрытия списка', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 10)}
+        onChange={onChange}
+        ariaLabel="Крайний срок"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
+
+    const hoursTrigger = screen.getByRole('combobox', { name: 'Время: часы' });
+    fireEvent.wheel(hoursTrigger, { deltaY: -100 });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect((onChange.mock.calls[0]?.[0] as Date).getHours()).toBe(10);
+    expect((onChange.mock.calls[0]?.[0] as Date).getMinutes()).toBe(10);
+
+    const minutesTrigger = screen.getByRole('combobox', { name: 'Время: минуты' });
+    fireEvent.wheel(minutesTrigger, { deltaY: 100 });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect((onChange.mock.calls[1]?.[0] as Date).getHours()).toBe(10);
+    expect((onChange.mock.calls[1]?.[0] as Date).getMinutes()).toBe(5);
+  });
+
+  it('вставка «1700» и «7:5» нормализует время, а «25:00» отклоняется', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 0)}
+        onChange={onChange}
+        ariaLabel="Крайний срок"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
+    const hoursTrigger = screen.getByRole('combobox', { name: 'Время: часы' });
+
+    fireEvent.paste(hoursTrigger, { clipboardData: { getData: () => '1700' } });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect((onChange.mock.calls[0]?.[0] as Date).getHours()).toBe(17);
+    expect((onChange.mock.calls[0]?.[0] as Date).getMinutes()).toBe(0);
+
+    fireEvent.paste(hoursTrigger, { clipboardData: { getData: () => '7:5' } });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect((onChange.mock.calls[1]?.[0] as Date).getHours()).toBe(7);
+    expect((onChange.mock.calls[1]?.[0] as Date).getMinutes()).toBe(5);
+
+    fireEvent.paste(hoursTrigger, { clipboardData: { getData: () => '25:00' } });
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+});

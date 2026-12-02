@@ -52,6 +52,45 @@ export function parseTime(value: string): { hours: number; minutes: number } | n
   return { hours: Number(m[1]), minutes: Number(m[2]) };
 }
 
+/**
+ * Быстрая нормализация ручного ввода времени (#1100): принимает «17» → 17:00,
+ * «1700» → 17:00, «945» → 09:45, «7:5» → 07:05, «09:30» → 09:30; всё вне
+ * диапазона 00:00–23:59 («24:00», «25:00», «99», мусор) отклоняет (null).
+ */
+export function normalizeTimeInput(
+  raw: string,
+): { hours: number; minutes: number; formatted: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  let hours: number;
+  let minutes: number;
+  const colon = /^(\d{1,2}):(\d{1,2})$/.exec(trimmed);
+  if (colon) {
+    hours = Number(colon[1]);
+    minutes = Number(colon[2]);
+  } else if (/^\d{1,2}$/.test(trimmed)) {
+    hours = Number(trimmed);
+    minutes = 0;
+  } else if (/^\d{3,4}$/.test(trimmed)) {
+    hours = Number(trimmed.slice(0, trimmed.length - 2));
+    minutes = Number(trimmed.slice(-2));
+  } else {
+    return null;
+  }
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return null;
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  const formatted = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  return { hours, minutes, formatted };
+}
+
+/** Цикличный шаг по упорядоченному списку значений времени (колесо мыши, #1100). */
+export function stepTimeOption(options: readonly string[], current: string, delta: 1 | -1): string {
+  if (options.length === 0) return current;
+  const index = options.indexOf(current);
+  if (index === -1) return options[0]!;
+  return options[(index + delta + options.length) % options.length]!;
+}
+
 /** «yyyy-mm-dd» из контрактов → локальная дата; null — пусто или мусор.
  *  Проверяет реальность дня (31.02 не превращается в 3 марта). */
 export function parseIsoDate(value: string): Date | null {

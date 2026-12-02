@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   formatDateRu,
   monthGridCells,
+  normalizeTimeInput,
   parseIsoDate,
   parseTime,
   quickOptionDate,
+  stepTimeOption,
   timeSlots,
 } from './date-time-grid.js';
 
@@ -59,6 +61,35 @@ describe('parseTime', () => {
     expect(parseTime('24:00')).toBeNull();
     expect(parseTime('17:60')).toBeNull();
     expect(parseTime('abc')).toBeNull();
+  });
+});
+
+describe('normalizeTimeInput / stepTimeOption (#1100)', () => {
+  it('нормализует быстрый ввод «17», «1700», «7:5», «945» и отклоняет выход за 00:00–23:59', () => {
+    expect(normalizeTimeInput('17')).toEqual({ hours: 17, minutes: 0, formatted: '17:00' });
+    expect(normalizeTimeInput('7')).toEqual({ hours: 7, minutes: 0, formatted: '07:00' });
+    expect(normalizeTimeInput('1700')).toEqual({ hours: 17, minutes: 0, formatted: '17:00' });
+    expect(normalizeTimeInput('945')).toEqual({ hours: 9, minutes: 45, formatted: '09:45' });
+    expect(normalizeTimeInput('7:5')).toEqual({ hours: 7, minutes: 5, formatted: '07:05' });
+    expect(normalizeTimeInput('00:00')).toEqual({ hours: 0, minutes: 0, formatted: '00:00' });
+    expect(normalizeTimeInput('23:59')).toEqual({ hours: 23, minutes: 59, formatted: '23:59' });
+
+    expect(normalizeTimeInput('25:00')).toBeNull();
+    expect(normalizeTimeInput('24:00')).toBeNull();
+    expect(normalizeTimeInput('99')).toBeNull();
+    expect(normalizeTimeInput('9999')).toBeNull();
+    expect(normalizeTimeInput('17:60')).toBeNull();
+    expect(normalizeTimeInput('abc')).toBeNull();
+    expect(normalizeTimeInput('   ')).toBeNull();
+  });
+
+  it('stepTimeOption листает список циклично и безопасно обрабатывает крайние случаи', () => {
+    const opts = ['00', '05', '10'];
+    expect(stepTimeOption(opts, '00', 1)).toBe('05');
+    expect(stepTimeOption(opts, '10', 1)).toBe('00');
+    expect(stepTimeOption(opts, '00', -1)).toBe('10');
+    expect(stepTimeOption(opts, '13', 1)).toBe('00');
+    expect(stepTimeOption([], '13', 1)).toBe('13');
   });
 });
 
