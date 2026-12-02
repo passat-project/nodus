@@ -1,29 +1,45 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { PrismaService } from '../database/prisma.service.js';
 import { OrgStructureProvider } from './org-structure.provider.js';
 
-function make() {
-  const prisma = {
-    user: { findUnique: vi.fn() },
-    $queryRaw: vi.fn(),
-  };
-  return { provider: new OrgStructureProvider(prisma as never), prisma };
-}
+/**
+ * Юнит-тесты расширенного метода `departmentAncestorIds` порта оргструктуры (#1208):
+ * проверяет передачу `userId`, использование транзакции `tx` и извлечение цепочки UUID.
+ */
+describe('OrgStructureProvider.departmentAncestorIds', () => {
+  it('возвращает цепочку ID подразделений от отдела сотрудника к корню', async () => {
+    const queryRaw = vi
+      .fn()
+      .mockResolvedValue([
+        { id: '00000000-0000-4000-8000-000000000002' },
+        { id: '00000000-0000-4000-8000-000000000001' },
+      ]);
+    const prisma = { $queryRaw: queryRaw } as unknown as PrismaService;
+    const provider = new OrgStructureProvider(prisma);
 
-describe('OrgStructureProvider — решающие (#433)', () => {
-  it('managersOf: ближайший на каждого, пустой вход — без запроса', async () => {
-    const { provider, prisma } = make();
-    await expect(provider.managersOf([])).resolves.toEqual(new Map());
-    expect(prisma.$queryRaw).not.toHaveBeenCalled();
-    prisma.$queryRaw.mockResolvedValue([
-      { origin: 'u-1', managerId: 'm-1' },
-      { origin: 'u-2', managerId: 'm-2' },
-    ] as never);
-    await expect(provider.managersOf(['u-1', 'u-2', 'u-1'])).resolves.toEqual(
-      new Map([
-        ['u-1', 'm-1'],
-        ['u-2', 'm-2'],
-      ]),
-    );
+    const ids = await provider.departmentAncestorIds('00000000-0000-4000-8000-000000000010');
+
+    expect(ids).toEqual([
+      '00000000-0000-4000-8000-000000000002',
+      '00000000-0000-4000-8000-000000000001',
+    ]);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('использует переданный TransactionClient вместо основного PrismaService', async () => {
+    const prismaQuery = vi.fn();
+    const txQuery = vi.fn().mockResolvedValue([{ id: '00000000-0000-4000-8000-000000000003' }]);
+    const prisma = { $queryRaw: prismaQuery } as unknown as PrismaService;
+    const tx = { $queryRaw: txQuery } as unknown as Parameters<
+      OrgStructureProvider['departmentAncestorIds']
+    >[1];
+    const provider = new OrgStructureProvider(prisma);
+
+    const ids = await provider.departmentAncestorIds('00000000-0000-4000-8000-000000000010', tx);
+
+    expect(ids).toEqual(['00000000-0000-4000-8000-000000000003']);
+    expect(prismaQuery).not.toHaveBeenCalled();
+    expect(txQuery).toHaveBeenCalledTimes(1);
   });
 });

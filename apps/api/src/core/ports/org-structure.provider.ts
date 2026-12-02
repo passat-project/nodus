@@ -57,6 +57,31 @@ export class OrgStructureProvider implements OrgStructureReader {
     return department.id;
   }
 
+  /** Цепочка активных управленческих подразделений от отдела сотрудника вверх
+   *  (#1208): правило доступа БЗ на родительский отдел действует на подотделы. */
+  async departmentAncestorIds(userId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await this.db(tx).$queryRaw<{ id: string }[]>(Prisma.sql`
+      WITH RECURSIVE chain(id, parent_id, depth, visited) AS (
+        SELECT d.id, d.parent_id, 0, ARRAY[d.id]
+        FROM departments d
+        JOIN users u ON u.department_id = d.id
+        WHERE u.id = ${userId}::uuid
+          AND d.is_active
+          AND d.kind = 'management'
+        UNION ALL
+        SELECT p.id, p.parent_id, c.depth + 1, c.visited || p.id
+        FROM departments p
+        JOIN chain c ON p.id = c.parent_id
+        WHERE c.depth < ${MAX_DEPTH}
+          AND p.is_active
+          AND p.kind = 'management'
+          AND NOT (p.id = ANY(c.visited))
+      )
+      SELECT id FROM chain ORDER BY depth ASC
+    `);
+    return rows.map((row) => row.id);
+  }
+
   async departmentRefs(ids: readonly string[], tx?: TransactionClient): Promise<DepartmentRef[]> {
     if (ids.length === 0) return [];
     return this.db(tx).department.findMany({

@@ -25,6 +25,8 @@ import { CustomFieldsModule } from './modules/custom-fields/custom-fields.module
 import { DictionariesModule } from './modules/dictionaries/dictionaries.module.js';
 import { DirectoryModule } from './modules/directory/directory.module.js';
 import { FilesModule } from './modules/files/files.module.js';
+import { KbFileAccessModule } from './modules/kb/kb-file-access.module.js';
+import { KbModule } from './modules/kb/kb.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { PreferencesModule } from './modules/preferences/preferences.module.js';
 import { PortalSettingsModule } from './modules/portal-settings/portal-settings.module.js';
@@ -84,6 +86,10 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     // Задачи (#37): самостоятельные задачи; движок маршрутов — в workflows,
     // задачи подключаются адаптером сущности (ADR-0024).
     TasksModule,
+    // База знаний (#1208, ADR-0058): корпоративные и проектные базы, дерево,
+    // Markdown-статьи, вложения и поисковый источник `kb_page`; за флагом `kb`.
+    KbModule,
+    KbFileAccessModule,
     // Поиск по порталу (#952): проекция search_documents и единое окно;
     // ядро — фичефлага нет (I10); источники — провайдеры модулей (P2).
     SearchModule,

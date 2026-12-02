@@ -203,11 +203,12 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
                m.base
                * CASE doc.source_type
                    WHEN 'project' THEN 1.10 WHEN 'employee' THEN 1.10
-                   WHEN 'task' THEN 1.05 WHEN 'letter' THEN 1.05 ELSE 0.95
+                   WHEN 'task' THEN 1.05 WHEN 'letter' THEN 1.05 WHEN 'kb_page' THEN 1.05 ELSE 0.95
                  END
                * CASE WHEN m.exact_leg THEN 1.4 ELSE 1.0 END
                * CASE doc.source_type
                    WHEN 'employee' THEN 1.0
+                   WHEN 'kb_page' THEN 1.0
                    WHEN 'message' THEN 0.7 + 0.3 * exp(-EXTRACT(EPOCH FROM (now() - doc.source_created_at)) / 604800.0)
                    WHEN 'task' THEN 0.7 + 0.3 * exp(-EXTRACT(EPOCH FROM (now() - doc.source_created_at)) / 2592000.0)
                    WHEN 'letter' THEN 0.7 + 0.3 * exp(-EXTRACT(EPOCH FROM (now() - doc.source_created_at)) / 2592000.0)

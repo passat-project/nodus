@@ -1,0 +1,47 @@
+import { Module } from '@nestjs/common';
+
+import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
+import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
+import { KbAccessCoreModule } from './kb-access-core.module.js';
+import { KbFilesController } from './kb-files.controller.js';
+import { KbFilesService } from './kb-files.service.js';
+import { KbPagesController } from './kb-pages.controller.js';
+import { KbPagesMapper } from './kb-pages.mapper.js';
+import { KbPagesRepository } from './kb-pages.repository.js';
+import { KbPagesTreeService } from './kb-pages-tree.service.js';
+import { KbPagesService } from './kb-pages.service.js';
+import { KbProjectLinksService } from './kb-project-links.service.js';
+import { KbSearchSourceProvider } from './kb-search-source.provider.js';
+import { KbSpacesController } from './kb-spaces.controller.js';
+import { KbSpacesMapper } from './kb-spaces.mapper.js';
+import { KbSpacesRepository } from './kb-spaces.repository.js';
+import { KbSpacesService } from './kb-spaces.service.js';
+
+/**
+ * Модуль «База знаний» (`kb`, #1208, ADR-0058):
+ * корпоративные и проектные базы знаний, дерево папок и статей в GFM Markdown,
+ * история версий, вложения через `FILE_STORAGE` и источник поисковой проекции `kb_page`.
+ *
+ * Экспорт прав видимости для `search` идёт через отдельный `KbPortsModule`,
+ * контрибьютор прав файлов — через `@Global KbFileAccessModule`.
+ */
+@Module({
+  imports: [KbAccessCoreModule, ProjectsPortsModule],
+  controllers: [KbSpacesController, KbPagesController, KbFilesController],
+  providers: [
+    { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    KbSpacesRepository,
+    KbSpacesMapper,
+    KbSpacesService,
+    KbProjectLinksService,
+    KbPagesRepository,
+    KbPagesMapper,
+    KbPagesService,
+    KbPagesTreeService,
+    KbFilesService,
+    // Источник поисковой проекции «статья БЗ» (находится SearchSourceRegistry через DiscoveryService).
+    KbSearchSourceProvider,
+  ],
+})
+export class KbModule {}

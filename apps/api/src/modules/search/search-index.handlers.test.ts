@@ -3,6 +3,7 @@ import {
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
   DIRECTORY_EVENTS,
+  KB_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
   type DomainEvent,
@@ -10,6 +11,7 @@ import {
 
 import {
   SearchIndexDirectoryHandler,
+  SearchIndexKbHandler,
   SearchIndexLetterHandler,
   SearchIndexMessageHandler,
   SearchIndexProjectHandler,
@@ -29,8 +31,11 @@ const event = (type: string, payload: Record<string, unknown>) =>
 const runnerWith = () => {
   const index = {
     indexIds: vi.fn().mockResolvedValue(undefined),
+    removeIds: vi.fn().mockResolvedValue(undefined),
     indexByDepartment: vi.fn().mockResolvedValue(undefined),
     indexByPosition: vi.fn().mockResolvedValue(undefined),
+    indexBySpace: vi.fn().mockResolvedValue(undefined),
+    removeBySpace: vi.fn().mockResolvedValue(undefined),
   };
   return { index, runner: new SearchIndexRunner(index as never) };
 };
@@ -100,5 +105,20 @@ describe('обработчики outbox → проекция поиска (#952)
     expect(index.indexByDepartment.mock.calls).toEqual([['d1']]);
     expect(index.indexByPosition.mock.calls).toEqual([['pos1'], ['pos3'], ['pos2']]);
     expect(index.indexIds.mock.calls).toEqual([['employee', ['u1']]]);
+  });
+
+  it('база знаний (#1208): события страниц (affectedPageIds), удаление и архивация БЗ', async () => {
+    expect(SearchIndexKbHandler.eventTypes).toContain(KB_EVENTS.PAGE_MOVED);
+    expect(SearchIndexKbHandler.eventTypes).toContain(KB_EVENTS.SPACE_ARCHIVED);
+    const { index, runner } = runnerWith();
+    await runner.run(event(KB_EVENTS.PAGE_MOVED, { pageId: 'p1', affectedPageIds: ['p1', 'p2'] }));
+    await runner.run(event(KB_EVENTS.PAGE_DELETED, { pageId: 'p3' }));
+    await runner.run(event(KB_EVENTS.SPACE_ARCHIVED, { spaceId: 's1' }));
+    await runner.run(event(KB_EVENTS.SPACE_RESTORED, { spaceId: 's1' }));
+
+    expect(index.indexIds).toHaveBeenCalledWith('kb_page', ['p1', 'p2']);
+    expect(index.removeIds).toHaveBeenCalledWith('kb_page', ['p3']);
+    expect(index.removeBySpace).toHaveBeenCalledWith('s1');
+    expect(index.indexBySpace).toHaveBeenCalledWith('s1');
   });
 });

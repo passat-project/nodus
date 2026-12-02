@@ -363,6 +363,20 @@ export class ProjectsRepository {
     });
   }
 
+  /**
+   * Краткое состояние проектов для модуля «База знаний» без блокировки строк (#1208):
+   * возвращает видимость, статус (для проверки заморозки архива) и название.
+   */
+  async knowledgeStatesByIds(
+    ids: readonly string[],
+  ): Promise<{ id: string; status: string; visibility: string; name: string }[]> {
+    if (ids.length === 0) return [];
+    return this.prisma.project.findMany({
+      select: { id: true, status: true, visibility: true, name: true },
+      where: { id: { in: [...new Set(ids)] } },
+    });
+  }
+
   // ===== Портальные настройки =====
   // Настройка «видимость новых проектов» удалена (#738). Таблица
   // `portal_settings` живёт в модуле «Настройки портала» (#558): здесь её

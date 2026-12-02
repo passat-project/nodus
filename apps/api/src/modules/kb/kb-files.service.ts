@@ -1,0 +1,122 @@
+import type { Readable } from 'node:stream';
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  ErrorCode,
+  KB_FILE_TOKEN_PREFIX,
+  KB_LIMITS,
+  type KbPageAttachment,
+} from '@nodus/contracts';
+
+import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
+import { TransactionRunner } from '../../core/database/transaction-runner.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
+import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
+import { KbAccessService, type KbActor } from './kb-access.service.js';
+import { KbPagesRepository } from './kb-pages.repository.js';
+
+/** Входные метаданные загружаемого файла/изображения статьи БЗ. */
+export interface UploadKbFileInput {
+  name: string;
+  mime: string;
+  size: number;
+}
+
+/**
+ * Сервис вложений и изображений статей БЗ (#1208, ADR-0013).
+ *
+ * `kb_page_files` пополняется ИСКЛЮЧИТЕЛЬНО этим сервисом при реальной загрузке,
+ * что исключает IDOR через подстановку чужих `nodus-file://` в Markdown.
+ */
+@Injectable()
+export class KbFilesService {
+  constructor(
+    private readonly repository: KbPagesRepository,
+    private readonly access: KbAccessService,
+    private readonly txRunner: TransactionRunner,
+    private readonly signedUrls: SignedUrlService,
+    @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+  ) {}
+
+  /** Загружает файл в `FILE_STORAGE` и привязывает его к статье в `kb_page_files`. */
+  async uploadFile(
+    actor: KbActor,
+    pageId: string,
+    input: UploadKbFileInput,
+    content: Readable,
+  ): Promise<KbPageAttachment> {
+    if (input.size > KB_LIMITS.fileMaxBytes) {
+      throw new DomainException(
+        ErrorCode.KB_FILE_TOO_LARGE,
+        'File exceeds maximum allowed size for knowledge base',
+        { maxBytes: KB_LIMITS.fileMaxBytes },
+        413,
+      );
+    }
+
+    const page = await this.repository.findById(pageId);
+    if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+    const spaceAccess = await this.access.resolveSpaceAccess(page.space, actor, { fresh: true });
+    this.access.assertSpaceWritable(spaceAccess);
+
+    if (page.status === 'archived') {
+      throw new DomainException(ErrorCode.CONFLICT, 'Cannot upload file to archived page');
+    }
+
+    const existingCount = await this.repository.countPageFiles(pageId);
+    if (existingCount >= KB_LIMITS.pageMaxFiles) {
+      throw new DomainException(
+        ErrorCode.KB_FILE_LIMIT,
+        'Page reached maximum attached files limit',
+        { maxFiles: KB_LIMITS.pageMaxFiles },
+      );
+    }
+
+    const saved = await this.storage.save(
+      {
+        ownerId: actor.id,
+        name: input.name,
+        mime: input.mime,
+        size: input.size,
+      },
+      content,
+    );
+
+    try {
+      const bound = await this.txRunner.run(async (tx) => {
+        const locked = await this.repository.lockPage(tx, pageId);
+        if (!locked) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+        const count = await this.repository.countPageFiles(pageId, tx);
+        if (count >= KB_LIMITS.pageMaxFiles) {
+          throw new DomainException(ErrorCode.KB_FILE_LIMIT, 'Page reached maximum files limit');
+        }
+        return this.repository.attachFile(tx, pageId, saved.fileId, actor.id);
+      });
+
+      return {
+        fileId: saved.fileId,
+        token: `${KB_FILE_TOKEN_PREFIX}${saved.fileId}`,
+        name: input.name,
+        mime: input.mime,
+        size: input.size,
+        url: this.signedUrls.fileContentUrl(saved.fileId),
+        createdAt: bound.createdAt.toISOString(),
+      };
+    } catch (error) {
+      // При откате транзакции БД удаляем осиротевший объект из хранилища (best-effort).
+      await this.storage.remove([saved.fileId]).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Отвязывает файл от статьи; доступ через `KbFileAccessContributor` исчезает мгновенно. */
+  async deleteFile(actor: KbActor, pageId: string, fileId: string): Promise<void> {
+    const page = await this.repository.findById(pageId);
+    if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+    const spaceAccess = await this.access.resolveSpaceAccess(page.space, actor, { fresh: true });
+    this.access.assertSpaceWritable(spaceAccess);
+
+    await this.txRunner.run(async (tx) => {
+      await this.repository.detachFile(tx, pageId, fileId);
+    });
+  }
+}
