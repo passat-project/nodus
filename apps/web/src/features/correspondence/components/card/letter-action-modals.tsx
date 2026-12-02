@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { Loader2, MoreHorizontal, Trash2, UserPlus, Zap, type LucideIcon } from 'lucide-react';
 import type {
   ExecuteTransitionBody,
@@ -132,11 +133,16 @@ export function LetterActionModals({
   );
 }
 
+/** Порог ширины бара карточки (px), ниже которого вторичные кнопки уходят в меню «⋯». */
+const NARROW_BAR_PX = 580;
+
 /**
  * Меню «Ещё ⋯» нижнего бара карточки письма (#465):
  * - всегда держит редкие пункты (`menu`), приглашение в обсуждение и удаление спама;
- * - на узкой левой колонке (`@max-[580px]`) дополнительно вмещает вторичные переходы
+ * - на узкой левой колонке (`< 580px`) дополнительно вмещает вторичные переходы
  *   (`visible`) и действия (`slotActions`) с полными русскими подписями.
+ *   Ширина измеряется по родителю триггера при открытии, т.к. DropdownMenuContent
+ *   рендерится в портале `document.body` вне `@container`.
  */
 export function LetterActionMoreMenu({
   visible,
@@ -163,13 +169,25 @@ export function LetterActionMoreMenu({
   onInvite: () => void;
   onDeleteSpam: () => void;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [isNarrow, setIsNarrow] = useState(false);
   const hasAlwaysMenu = menu.length > 0 || canDeleteSpam || canInvite;
   const hasOverflowMenu = visible.length > 0 || slotActions.length > 0;
   if (!hasAlwaysMenu && !hasOverflowMenu) return null;
 
+  const showOverflow = isNarrow && hasOverflowMenu;
+
   return (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) {
+          const width = triggerRef.current?.parentElement?.clientWidth ?? 0;
+          setIsNarrow(width > 0 && width < NARROW_BAR_PX);
+        }
+      }}
+    >
       <DropdownMenuTrigger
+        ref={triggerRef}
         aria-label={ui.letters.pipeline.more}
         title={ui.letters.pipeline.more}
         className={cn(
@@ -181,34 +199,34 @@ export function LetterActionMoreMenu({
         <MoreHorizontal className="size-4" strokeWidth={1.75} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-max min-w-44">
-        {visible.map((t) => {
-          const Icon = iconOf(t);
-          return (
-            <DropdownMenuItem
-              key={`narrow-${t.id}`}
-              title={t.toStageName}
-              className="@min-[580px]:hidden"
-              onSelect={() => onSelectTransition(t)}
-            >
-              <Icon className="size-3.5" />
-              {t.name}
-            </DropdownMenuItem>
-          );
-        })}
-        {slotActions.map((action) => (
-          <DropdownMenuItem
-            key={`narrow-action-${action.id}`}
-            title={action.name}
-            className="@min-[580px]:hidden"
-            onSelect={() => onSelectAction(action)}
-          >
-            <Zap className="size-3.5" />
-            {action.name}
-          </DropdownMenuItem>
-        ))}
-        {hasOverflowMenu && hasAlwaysMenu ? (
-          <DropdownMenuSeparator className="@min-[580px]:hidden" />
-        ) : null}
+        {showOverflow
+          ? visible.map((t) => {
+              const Icon = iconOf(t);
+              return (
+                <DropdownMenuItem
+                  key={`narrow-${t.id}`}
+                  title={t.toStageName}
+                  onSelect={() => onSelectTransition(t)}
+                >
+                  <Icon className="size-3.5" />
+                  {t.name}
+                </DropdownMenuItem>
+              );
+            })
+          : null}
+        {showOverflow
+          ? slotActions.map((action) => (
+              <DropdownMenuItem
+                key={`narrow-action-${action.id}`}
+                title={action.name}
+                onSelect={() => onSelectAction(action)}
+              >
+                <Zap className="size-3.5" />
+                {action.name}
+              </DropdownMenuItem>
+            ))
+          : null}
+        {showOverflow && hasAlwaysMenu ? <DropdownMenuSeparator /> : null}
         {menu.map((t) => (
           <DropdownMenuItem key={t.id} title={t.toStageName} onSelect={() => onSelectTransition(t)}>
             {t.name}
