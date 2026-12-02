@@ -118,10 +118,12 @@ export function useKanbanFeeds({
   });
   const columnsRef = useRef(columns);
   columnsRef.current = columns;
-  // Момент получения страницы каждой колонки — триггер точечной пересборки.
-  const updatedSignature = columns.map((c) => c.dataUpdatedAt).join('|');
+  // Момент получения страницы или ошибки каждой колонки — триггер точечной пересборки.
+  const updatedSignature = columns
+    .map((c) => `${c.status}:${c.dataUpdatedAt}:${c.errorUpdatedAt}`)
+    .join('|');
 
-  /** Применённые версии колонок (dataUpdatedAt) и подпись доски. */
+  /** Применённые версии колонок (dataUpdatedAt или отрицательный errorUpdatedAt) и подпись доски. */
   const appliedRef = useRef<{ signature: string; at: Record<string, number> }>({
     signature: '',
     at: {},
@@ -134,10 +136,11 @@ export function useKanbanFeeds({
     if (lockRef.current) return;
     const stages = stageListRef.current;
     const current = columnsRef.current;
-    // Борд обновляем, когда у ВСЕХ колонок новой доски есть первая страница
-    // (без поколоночного мигания и пустых столбцов при смене режима/типа).
+    // Борд обновляем, когда КАЖДАЯ колонка новой доски завершила первый запрос
+    // (получила данные или ошибку — иначе 5xx на одной колонке навсегда
+    // заблокирует `synced` и оставит доску в `pointer-events-none opacity-60`).
     if (stages.length === 0 || current.length !== stages.length) return;
-    if (current.some((c) => !c.data)) return;
+    if (current.some((c) => !c.data && !c.isError)) return;
     const applied = appliedRef.current;
     const full = applied.signature !== boardSignature;
     // Первая сборка доски или смена режима/типа: страницы из кэша применяем
@@ -147,9 +150,20 @@ export function useKanbanFeeds({
     const fresh = new Map<string, TaskListItem[]>();
     const nextCursors: Record<string, string | null> = {};
     const serverItems: TaskListItem[] = [];
+    let hadNewError = false;
     stages.forEach((s, i) => {
       const column = current[i];
-      if (!column?.data) return;
+      if (!column) return;
+      if (!column.data) {
+        if (!column.isError) return;
+        const errVersion = -(column.errorUpdatedAt || 1);
+        if (!full && applied.at[s.id] === errVersion) return;
+        fresh.set(s.id, []);
+        nextCursors[s.id] = null;
+        applied.at[s.id] = errVersion;
+        hadNewError = true;
+        return;
+      }
       const version = column.dataUpdatedAt;
       const appliedAt = applied.at[s.id];
       if (!full && appliedAt === version) return;
@@ -168,8 +182,14 @@ export function useKanbanFeeds({
       if (!column.isFetching) serverItems.push(...column.data.items);
     });
     if (fresh.size === 0) return;
-    if (full)
-      applied.at = Object.fromEntries(stages.map((s, i) => [s.id, current[i]!.dataUpdatedAt]));
+    if (full) {
+      applied.at = Object.fromEntries(
+        stages.map((s, i) => {
+          const col = current[i]!;
+          return [s.id, col.data ? col.dataUpdatedAt : -(col.errorUpdatedAt || 1)];
+        }),
+      );
+    }
     applied.signature = boardSignature;
     setBoard((prev) => mergeRefreshedColumns(full ? [] : (prev ?? []), fresh, axisRef.current));
     const cur = full ? nextCursors : { ...cursorsRef.current, ...nextCursors };
@@ -178,6 +198,7 @@ export function useKanbanFeeds({
     setCommittedSignature(boardSignature);
     // Строки из свежих страниц — серверные: записи оверлея доски больше не нужны.
     consumeTaskItems(serverItems.map((t) => t.id));
+    if (hadNewError) toast.error(ui.common.loadError);
   }, [updatedSignature, boardSignature, lockRef, lockTick, setBoard]);
 
   /** Подгрузка следующей страницы колонки (sentinel в скролл-контейнере).

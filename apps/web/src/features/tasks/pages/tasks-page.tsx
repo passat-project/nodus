@@ -73,7 +73,7 @@ export function TasksPage() {
   return (
     <div className="relative flex h-full flex-col">
       {/* key по виду: у каждого представления — своя память фильтров (viewKey),
-          но выбранный режим («Мои действия / Все мои») общий. */}
+          но выбранная роль («Все мои / Делаю / …») общая. */}
       <TasksSection
         key={view}
         view={view}
@@ -106,8 +106,8 @@ function TasksSection({
   const cardFields = useTaskCardFields();
   const ext = useListExt();
   const [activeViewId, setActiveViewId] = useState<string | undefined>(undefined);
-  // «Ждут моего решения» — только в списке (#433): канбан — рабочая доска
-  // по статусам, а журналы проектов/сотрудника — чужие фиды.
+  // «Ждут моего решения» и «Все доступные» доступны в обоих видах раздела «Задачи»
+  // (#433, #438); у журналов проектов/сотрудника свои фиды без этого пресета.
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
   const toolbar = useListToolbar(viewKey, presets);
   // Серверный охват «Все доступные» и выбранный тип задачи (#438).
