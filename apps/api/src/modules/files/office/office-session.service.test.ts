@@ -94,6 +94,19 @@ describe('OfficeSessionService (#138)', () => {
     expect(typeof session.token).toBe('string');
   });
 
+  it('текстовый файл получает office=1 в подписи ссылки (#1007)', async () => {
+    const { service } = makeService(makeFile({ name: 'Смета.txt', mime: 'text/plain' }));
+    const session = await service.createSession(FILE_ID, makeUser(USER_ID), 'view');
+    const url = new URL(session.document.url);
+    expect(url.searchParams.get('office')).toBe('1');
+    const exp = Number(url.searchParams.get('exp'));
+    const sig = url.searchParams.get('sig') ?? '';
+    const signedUrls = new SignedUrlService({ STORAGE_URL_SECRET: SECRET });
+    // Флаг входит в подпись: URL валиден именно как ресурс `id:office`.
+    expect(signedUrls.verify(`${FILE_ID}:office`, exp, sig)).toBe(true);
+    expect(signedUrls.verify(FILE_ID, exp, sig)).toBe(false);
+  });
+
   it('право контекста: контрибьютор chat открывает файл участнику беседы', async () => {
     const contributor: FileAccessContributor = {
       fileAccessContext: 'chat',

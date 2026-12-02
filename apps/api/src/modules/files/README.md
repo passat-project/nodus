@@ -67,9 +67,12 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   (`removeIncompleteUpload`) — иначе брошенные части не убирает никто.
 - **Отдача**: `GET /api/v1/files/:id/content?exp&sig[&v=N]` — `@Public`,
   HMAC-подпись (`SignedUrlService`, `STORAGE_URL_SECRET`, TTL 24 ч,
-  константное сравнение); ресурс подписи включает версию (`{id}:v{N}`) —
-  ссылкой на v2 не открыть v3. URL выпускает потребитель в DTO
-  (`fileContentUrl` / `fileVersionUrl`). ETag `{id}-v{N}` → 304 (только для
+  константное сравнение); ресурс подписи включает версию (`{id}:v{N}`) и
+  флаг нормализации `office=1` (`{id}:office`), поэтому к обычной ссылке
+  флаг не добавить (#1007) — ссылкой на v2 не открыть v3. URL выпускает
+  потребитель в DTO (`fileContentUrl` / `fileVersionUrl`). Нормализация
+  читает не больше 5 МиБ (независимо от `size` в БД) и не больше четырёх
+  параллельно на процесс — сверх лимита 429 `RATE_LIMITED`. ETag `{id}-v{N}` → 304 (только для
   запросов без `Range`); Content-Disposition inline (изображения и
   видео-контейнеры) / attachment; `scan_status=infected` → 410
   `FILE_QUARANTINED` (сканер — фаза 2/M14, до него pending отдаётся).
