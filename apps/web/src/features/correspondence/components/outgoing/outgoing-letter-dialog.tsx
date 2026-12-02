@@ -177,10 +177,10 @@ export function OutgoingLetterDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[90vh] max-w-[560px] flex-col gap-4 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]">
+      <DialogContent className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]">
         <DialogHeader className="shrink-0">
           <DialogTitle>{replyTo ? t.replyTitle : t.createTitle}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className={replyTo ? undefined : 'sr-only'}>
             {replyTo
               ? `${t.replyToLabel}: ${replyTo.regNumber ?? replyTo.subject ?? ''}`
               : t.subjectPlaceholder}
@@ -191,8 +191,9 @@ export function OutgoingLetterDialog({
           onSubmit={(e) => void handleSubmit(e)}
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
         >
-          {/* overflow-x-hidden + px-0.5: не даём focus-ring полей вызывать горизонтальный скроллбар. */}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-0.5 pr-1 pb-1">
+          {/* pb-2.5 + px-1: поглощает хитбокс Switch (after:-inset-y-2/-inset-x-3),
+              чтобы не появлялся ложный скроллбар на несколько пикселей. */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-1 pt-0.5 pb-2.5">
             {outgoingTypes.length > 1 ? (
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">
