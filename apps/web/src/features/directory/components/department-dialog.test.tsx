@@ -42,9 +42,7 @@ vi.mock('../../../shared/api/users-list.js', () => ({
           email: 'u-1@test.local',
           managerId: null,
           departmentId: null,
-          legalDepartmentId: null,
           positionId: null,
-          legalPositionId: null,
         },
         {
           id: 'u-2',
@@ -56,9 +54,7 @@ vi.mock('../../../shared/api/users-list.js', () => ({
           email: 'u-2@test.local',
           managerId: null,
           departmentId: null,
-          legalDepartmentId: null,
           positionId: null,
-          legalPositionId: null,
         },
       ],
       nextCursor: null,
@@ -77,9 +73,7 @@ const person = (id: string, displayName: string, status: UserListItem['status'])
   email: `${id}@test.local`,
   managerId: null,
   departmentId: null,
-  legalDepartmentId: null,
   positionId: null,
-  legalPositionId: null,
 });
 
 const editing: DepartmentNode = {

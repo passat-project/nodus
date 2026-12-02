@@ -52,7 +52,7 @@ export class ReferenceGuard {
     }
   }
 
-  /** Активное подразделение нужного вида структуры (departmentId/legalDepartmentId). */
+  /** Активное подразделение нужного вида структуры (родитель узла, подразделение сотрудника). */
   async ensureDepartment(
     id: string | null | undefined,
     kind: OrgUnitKind,
@@ -66,7 +66,7 @@ export class ReferenceGuard {
     if (department.kind !== kind) this.fail(field, 'kind_mismatch');
   }
 
-  /** Должность нужного вида структуры (positionId/legalPositionId). Удаление
+  /** Должность нужного вида структуры (должность сотрудника). Удаление
    *  строки жёсткое (#768): «неактивных» должностей не бывает — только
    *  существующие или отсутствующие. */
   async ensurePosition(

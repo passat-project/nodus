@@ -44,9 +44,7 @@ const person = (id: string, overrides: Partial<UserListItem> = {}): UserListItem
   email: `${id}@test.local`,
   managerId: null,
   departmentId: null,
-  legalDepartmentId: null,
   positionId: null,
-  legalPositionId: null,
   ...overrides,
 });
 

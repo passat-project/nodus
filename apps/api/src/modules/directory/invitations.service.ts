@@ -79,8 +79,6 @@ export class InvitationsService {
             displayName: buildDisplayName(dto),
             departmentId: dto.departmentId,
             positionId: dto.positionId,
-            legalDepartmentId: null,
-            legalPositionId: null,
             // HR-поля задаёт администратор при приглашении (#101): сотрудник их
             // сам не правит, после активации в карточке их уже не заполнить.
             workRate: dto.workRate,

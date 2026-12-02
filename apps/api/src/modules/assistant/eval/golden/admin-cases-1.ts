@@ -63,11 +63,11 @@ export const ADMIN_CASES_1: readonly GoldenCase[] = [
     id: 'adm-org-03',
     role: 'admin',
     form: 'typo',
-    query: 'Пакажи юридическую структуру',
+    query: 'Пакажи структуру компании',
     expectedTools: ['directory.departments'],
     forbiddenTools: ['directory.get_user'],
     rationale:
-      'Юридическая структура — directory.departments с kind=legal; карточка сотрудника не даёт дерево.',
+      'Структура компании — управленческое дерево directory.departments; карточка сотрудника не даёт дерево.',
   },
   {
     id: 'adm-users-01',

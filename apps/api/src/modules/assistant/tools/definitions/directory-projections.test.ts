@@ -102,20 +102,20 @@ describe('directory.find_users / get_user: сотрудники (#892)', () => {
         },
         null,
       ],
-      { kind: 'legal', limit: 60 },
+      { limit: 60 },
     );
-    expect(text).toContain('юридическая структура');
+    expect(text).toContain('управленческая структура');
     expect(text).toContain('Управление (руководитель: Директор) — сотрудников 10');
     expect(text).toContain('  Отдел — сотрудников 4');
     expect(text).toContain('  Пустой');
-    expect(directoryDepartmentsTool.build!({ kind: 'management', limit: 60 })).toEqual({
+    expect(directoryDepartmentsTool.build!({ limit: 60 })).toEqual({
       path: '/directory/departments/tree',
       query: { kind: 'management' },
     });
   });
 
   it('пустая оргструктура — честный ответ', () => {
-    expect(directoryDepartmentsTool.project!([], { kind: 'management', limit: 60 }).text).toBe(
+    expect(directoryDepartmentsTool.project!([], { limit: 60 }).text).toBe(
       'Оргструктура пуста или недоступна',
     );
   });

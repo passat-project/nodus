@@ -39,8 +39,6 @@ export function toUserCard(
     managerId: row.managerId,
     departmentId: row.departmentId,
     positionId: row.positionId,
-    legalDepartmentId: row.legalDepartmentId,
-    legalPositionId: row.legalPositionId,
     mobilePhone: row.mobilePhone,
     city: row.city,
     officeLocation: row.officeLocation,
@@ -74,9 +72,7 @@ export function toListItem(
     email: row.email,
     managerId: row.managerId,
     departmentId: row.departmentId,
-    legalDepartmentId: row.legalDepartmentId,
     positionId: row.positionId,
-    legalPositionId: row.legalPositionId,
     positionName: row.position?.name ?? null,
     departmentName: row.department?.name ?? null,
   };

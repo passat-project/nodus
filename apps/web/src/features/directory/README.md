@@ -354,13 +354,12 @@ DIRECTORY_POSITION_EXISTS`). В строке «шашка» меню (три г�
   `['tasks','assignee',…]`) инвалидируют и создание задачи
   (`useCreateTask`), и WS-события `task.*`: журнал и счётчик вкладки
   обновляются без перезахода в карточку (#1036).
-- Контракты: `UserListItem` (+`departmentId`/`legalDepartmentId` — принадлежность
-  обеим структурам, `positionId`/`legalPositionId`), `UserCard` (полный профиль),
-  `PresenceEntry`, `DepartmentNode`/`departmentTreeQuerySchema`/create-update DTO
-  подразделений, `Position`/create-update DTO должностей и `reassignPositionSchema`
-  (#768). Семантика фильтра
-  `GET /directory/users?departmentId=`: принадлежность в ТОЙ структуре, к которой
-  относится само подразделение (kind сервер берёт из подразделения).
+- Контракты: `UserListItem` (+`departmentId`/`positionId` управленческой
+  структуры), `UserCard` (полный профиль), `PresenceEntry`,
+  `DepartmentNode`/`departmentTreeQuerySchema`/create-update DTO подразделений,
+  `Position`/create-update DTO должностей и `reassignPositionSchema` (#768).
+  Семантика фильтра `GET /directory/users?departmentId=`: принадлежность
+  управленческому подразделению (#1060: юридические поля сотрудника удалены).
 - Эндпоинты — живые (`apps/api/src/modules/directory`): `GET /directory/users?limit=100`
   (курсор, `fetchAllUsers` листает все страницы), `GET /directory/users/:id`
   (UserCard), `GET /directory/presence` (только моки — presence эфемерный, WS),
@@ -369,8 +368,8 @@ DIRECTORY_POSITION_EXISTS`). В строке «шашка» меню (три г�
   `POST/PATCH /directory/departments`, `GET/POST/PATCH/DELETE
 /directory/positions` и `POST /directory/positions/:id/reassign`.
   Ссылки оргструктуры валидирует сервер (#441): руководитель/зам подразделения,
-  `departmentId/positionId/legal*` сотрудника — существующий объект
-  своего вида (подразделение — ещё и активный; должность удаляется жёстко, «неактивных»
+  `departmentId/positionId` сотрудника — существующий объект управленческой
+  структуры (подразделение — ещё и активный; должность удаляется жёстко, «неактивных»
   нет); `kind` подразделения и должности неизменяем после
   создания. Руководитель сотрудника — производное поле (#923, ADR-0053):
   клиент его не присылает, карточка показывает вычисленное значение. UI сверен

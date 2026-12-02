@@ -120,20 +120,13 @@ export class UsersService {
 
     return this.tx.run(async (tx) => {
       // Ссылки оргструктуры (#441): подразделения и должности — только
-      // существующие объекты своего вида структуры. Внутри транзакции — без
+      // существующие объекты управленческой структуры. Внутри транзакции — без
       // окна TOCTOU между проверкой и записью. Строки должностей предварительно
       // лочатся: параллельное удаление ждёт коммита.
       // Руководитель не принимается (#923): он производный, считается ниже.
       await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
-      await this.references.lockPositions([dto.positionId, dto.legalPositionId], tx);
+      await this.references.lockPositions([dto.positionId], tx);
       await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
-      await this.references.ensureDepartment(
-        dto.legalDepartmentId,
-        'legal',
-        'legalDepartmentId',
-        tx,
-      );
-      await this.references.ensurePosition(dto.legalPositionId, 'legal', 'legalPositionId', tx);
       const created = await this.users.create(
         {
           email: dto.email,
@@ -144,8 +137,6 @@ export class UsersService {
           displayName: buildDisplayName(dto),
           departmentId: dto.departmentId,
           positionId: dto.positionId,
-          legalDepartmentId: dto.legalDepartmentId,
-          legalPositionId: dto.legalPositionId,
         },
         tx,
       );

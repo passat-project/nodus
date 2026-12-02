@@ -46,9 +46,7 @@ const person = (overrides: Partial<UserListItem> = {}): UserListItem => ({
   email: 'anna@nodus.local',
   managerId: null,
   departmentId: null,
-  legalDepartmentId: null,
   positionId: null,
-  legalPositionId: null,
   ...overrides,
 });
 

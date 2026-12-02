@@ -22,9 +22,7 @@ const demo = vi.hoisted(() => {
     email: `${id}@test.local`,
     managerId: null,
     departmentId: null,
-    legalDepartmentId: null,
     positionId: null,
-    legalPositionId: null,
   });
   return {
     items: [

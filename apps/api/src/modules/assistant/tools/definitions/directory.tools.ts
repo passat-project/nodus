@@ -144,7 +144,6 @@ export const directoryGetUserTool = defineTool({
 });
 
 const departmentsInput = z.object({
-  kind: z.enum(['management', 'legal']).default('management'),
   limit: z.number().int().min(1).max(80).default(60),
 });
 
@@ -170,15 +169,13 @@ export const directoryDepartmentsTool = defineTool({
   ...directoryMeta['directory.departments'],
   id: 'directory.departments',
   title: 'Сотрудники: оргструктура',
-  description:
-    'Дерево подразделений (управленческая или юридическая структура) с руководителями и числом сотрудников.',
+  description: 'Дерево управленческих подразделений с руководителями и числом сотрудников.',
   keywords: [
     'оргструктура',
     'подразделения',
     'отделы',
     'руководители',
     'структура компании',
-    'юридическая структура',
     'departments',
   ],
   module: 'directory',
@@ -187,21 +184,16 @@ export const directoryDepartmentsTool = defineTool({
   hot: false,
   input: departmentsInput,
   api: { method: 'GET', path: '/directory/departments/tree' },
-  build: (input) => ({
+  build: () => ({
     path: '/directory/departments/tree',
-    query: { kind: input.kind },
+    query: { kind: 'management' },
   }),
   project: (data: DepartmentNode[], input) => {
     const out: string[] = [];
     walkDepartments(asArray(data), 0, out, input.limit);
     if (out.length === 0) return { text: 'Оргструктура пуста или недоступна' };
     return {
-      text: finalize(
-        [
-          `Подразделения (${input.kind === 'legal' ? 'юридическая структура' : 'управленческая структура'}):`,
-          ...out,
-        ].join('\n'),
-      ),
+      text: finalize(['Подразделения (управленческая структура):', ...out].join('\n')),
     };
   },
 });

@@ -50,8 +50,6 @@ const card = (overrides: Partial<UserCard> = {}): UserCard => ({
   managerId: null,
   departmentId: 'dep-1',
   positionId: null,
-  legalDepartmentId: null,
-  legalPositionId: null,
   mobilePhone: null,
   city: null,
   officeLocation: null,
