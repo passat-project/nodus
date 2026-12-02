@@ -98,9 +98,10 @@ export function creationFromBuilder(
   form: CreationForm,
   value: BuilderValue<CreationExtra>,
 ): CreationForm {
-  const { locks: _locks, titleFormula: _title, ...rest } = form;
+  const { locks: _locks, titleFormula: _title, hideTitle: _hideTitle, ...rest } = form;
   void _locks;
   void _title;
+  void _hideTitle;
   const fields: CreationElement[] = [];
   const chips: CreationChip[] = [];
   for (const item of value.items) {

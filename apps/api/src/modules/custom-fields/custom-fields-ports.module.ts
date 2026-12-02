@@ -22,6 +22,7 @@ import { CUSTOM_FIELD_REGISTRY } from './ports/custom-field-registry.port.js';
 import { FormulaEngineProvider } from './ports/formula-engine.provider.js';
 import { FORMULA_ENGINE } from './ports/formula-engine.port.js';
 import { FORMULA_CELLS } from './ports/formula-cells.port.js';
+import { FORMULA_TITLE_EVALUATOR } from './ports/formula-title.port.js';
 import { RECORD_VALUES_READER } from './ports/record-values.port.js';
 import { RecordValuesProvider } from './ports/record-values.provider.js';
 import { CONDITION_RECORDS_READER } from './ports/condition-records.port.js';
@@ -35,6 +36,7 @@ import { FormulaCellsRepository } from './formulas/formula-cells.repository.js';
 import { FormulaCellsService } from './formulas/formula-cells.service.js';
 import { FormulaContextService } from './formulas/formula-context.service.js';
 import { FormulaMetaService } from './formulas/formula-meta.service.js';
+import { FormulaTitleService } from './formulas/formula-title.service.js';
 import { FormulaValuesService } from './formulas/formula-values.service.js';
 
 /**
@@ -91,6 +93,8 @@ import { FormulaValuesService } from './formulas/formula-values.service.js';
     FormulaMetaService,
     FormulaValuesService,
     FormulaContextService,
+    FormulaTitleService,
+    { provide: FORMULA_TITLE_EVALUATOR, useExisting: FormulaTitleService },
     FormulaCellsService,
     { provide: FORMULA_CELLS, useExisting: FormulaCellsService },
   ],
@@ -102,6 +106,7 @@ import { FormulaValuesService } from './formulas/formula-values.service.js';
     CounterSummaryService,
     FORMULA_ENGINE,
     FORMULA_CELLS,
+    FORMULA_TITLE_EVALUATOR,
     RECORD_VALUES_READER,
     CONDITION_RECORDS_READER,
     // Репозиторий ячеек нужен usage-агрегату «В формулах» (F1): сервис

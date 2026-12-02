@@ -56,6 +56,8 @@ export function useCreationHost(
   readOnly: boolean,
   titleFormula: FormulaNode | null,
   setTitleFormula: (formula: FormulaNode | null) => void,
+  hideTitle = false,
+  setHideTitle?: (hidden: boolean) => void,
 ): FormBuilderHost<CreationExtra> {
   return useMemo(() => {
     const roleLabels = typeConfigOf(type).card.roleLabels;
@@ -163,13 +165,15 @@ export function useCreationHost(
         <CreationFixedRows
           typeName={type.name}
           titleFormula={titleFormula}
+          hideTitle={hideTitle}
           ownDefinitions={scoped}
           hostKind={type.category === 'letter' ? 'letter' : 'task'}
           readOnly={readOnly}
           onChange={setTitleFormula}
+          onHideTitle={setHideTitle}
         />
       ),
       limits: { fields: CREATION_FORM_LIMITS.fields, decor: CREATION_FORM_LIMITS.decor },
     };
-  }, [type, scoped, readOnly, titleFormula, setTitleFormula]);
+  }, [type, scoped, readOnly, titleFormula, setTitleFormula, hideTitle, setHideTitle]);
 }

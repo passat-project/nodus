@@ -132,7 +132,7 @@ describe('вкладка «Форма создания»: состав', () => {
     expect(screen.getByText('№ накладной')).toBeTruthy();
     expect(screen.getByDisplayValue('Что поручаем')).toBeTruthy();
     expect(screen.getAllByText(c.chipChecklist).length).toBeGreaterThan(0);
-    expect(screen.getByText(b.badgeFormula)).toBeTruthy();
+    expect(screen.getAllByText(b.badgeFormula).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(b.tray)).toBeTruthy();
     expect(screen.queryByRole('button', { name: b.done })).toBeNull();
     expect(screen.queryByRole('button', { name: b.cancel })).toBeNull();
@@ -238,10 +238,13 @@ describe('вкладка «Форма создания»: правки идут 
     ).toBe(true);
   });
 
-  it('формула названия открывается из системной строки листа', () => {
+  it('формула названия открывается из системной строки листа и поддерживает скрытие названия (#437)', () => {
     openTab(FORM);
     fireEvent.click(screen.getByRole('button', { name: b.titleFormula }));
     expect(screen.getByText(b.titleFormulaHint)).toBeTruthy();
     expect(screen.getByRole('button', { name: ui.formulas.typeFormula.edit })).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: new RegExp(b.hideTitle, 'u') }));
+    expect(lastCommit().hideTitle).toBe(true);
+    expect(lastCommit().titleFormula).toEqual(TITLE_FORMULA);
   });
 });

@@ -1,9 +1,17 @@
-import { ErrorCode, TASK_EVENTS, type CreateTaskBody, type ProcessType } from '@nodus/contracts';
+import {
+  effectiveCreationForm,
+  ErrorCode,
+  isTitleHidden,
+  TASK_EVENTS,
+  type CreateTaskBody,
+  type ProcessType,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { FormulaTitleEvaluator } from '../../custom-fields/ports/formula-title.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import {
   numberingFailureException,
@@ -78,6 +86,8 @@ export interface TaskCreateDeps {
   engine?: WorkflowEnginePort;
   /** Синхронный пересчёт проекции «Мои действия» в той же транзакции (#438). */
   holders?: TaskHoldersService;
+  /** Серверное вычисление формулы названия при скрытом поле заголовка (#437). */
+  titleEvaluator?: FormulaTitleEvaluator;
   events: EventBus;
 }
 
@@ -151,9 +161,16 @@ export async function createTaskInTx(
       ...plan.participants.map((p) => p.userId),
     ]);
   }
+  const form = effectiveCreationForm(type.creationForm, type.category);
+  // Для пользовательской двери (`assertProjectVisible === true`) скрытое название
+  // всегда собирается сервером поверх присланного `title` (как скрытые пресеты Р4,
+  // I8); системный шаг «Создать по шаблону» сохраняет свой шаблонный `title`, если он не пуст.
+  const needsAutoTitle =
+    isTitleHidden(form) && (plan.assertProjectVisible || body.title.trim().length === 0);
+  const createBody = needsAutoTitle ? { ...body, title: type.name.slice(0, 200) } : body;
   const stageOrder = await deps.repo.stageKeyAt(tx, plan.initial.id, 0);
-  const task = await deps.repo.create(
-    taskCreateData(body, {
+  const created = await deps.repo.create(
+    taskCreateData(createBody, {
       typeId,
       workflowId: type.workflowId,
       initial: plan.initial,
@@ -167,12 +184,53 @@ export async function createTaskInTx(
     }),
     tx,
   );
-  await deps.checklist.createInitial(tx, task.id, body.checklist ?? []);
-  const numbers = await numberPlan.issue(tx, task.id);
-  if (Object.keys(numbers).length > 0) {
-    const withNumbers = { ...customFields, ...numbers };
-    await deps.repo.updateFields(tx, task.id, { customFields: withNumbers as never });
+  await deps.checklist.createInitial(tx, created.id, body.checklist ?? []);
+  const numbers = await numberPlan.issue(tx, created.id);
+  const withNumbers =
+    Object.keys(numbers).length > 0 ? { ...customFields, ...numbers } : customFields;
+  let resolvedTitle = created.title;
+  if (needsAutoTitle) {
+    // Скрытое название (#437): вычисляем формулу уже после сохранения полей и
+    // выдачи системного/кастомных номеров; при пустоте/ошибке — «Тип №номер».
+    const evaluated =
+      form.titleFormula && deps.titleEvaluator
+        ? await deps.titleEvaluator.evaluateTitle(
+            {
+              ast: form.titleFormula,
+              hostKind: 'task',
+              hostData: {
+                kind: 'task',
+                id: created.id,
+                values: withNumbers,
+                system: {
+                  title: type.name,
+                  number: created.number,
+                  deadline: created.deadline?.toISOString() ?? null,
+                  createdAt: created.createdAt.toISOString(),
+                  stage: plan.initial.name,
+                  assignee: plan.assigneeId,
+                  creator: plan.authorId,
+                },
+                projectId: created.projectId,
+                parentId: created.parentId,
+                nodeId: created.nodeId,
+                placeId: typeId,
+                confidential: created.confidential,
+              },
+              actor: plan.actor,
+            },
+            tx,
+          )
+        : null;
+    resolvedTitle = (evaluated ?? `${type.name} №${created.number}`).slice(0, 200);
   }
+  if (Object.keys(numbers).length > 0 || needsAutoTitle) {
+    await deps.repo.updateFields(tx, created.id, {
+      ...(Object.keys(numbers).length > 0 ? { customFields: withNumbers as never } : {}),
+      ...(needsAutoTitle ? { title: resolvedTitle } : {}),
+    });
+  }
+  const task: CreatedTaskRow = needsAutoTitle ? { ...created, title: resolvedTitle } : created;
   let finalStage: { id: string; systemState: string; outcome: string | null } = plan.initial;
   if (!plan.targetIsInitial && plan.requested) {
     if (!deps.engine) {

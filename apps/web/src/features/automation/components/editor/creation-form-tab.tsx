@@ -55,14 +55,29 @@ export function CreationFormTab({
     [doc.creation, type.category],
   );
   const value = useMemo(() => creationToBuilder(form), [form]);
-  const commit = (next: BuilderValue<CreationExtra>, titleFormula: FormulaNode | null) => {
-    // `creationFromBuilder` собирает форму заново без формулы названия —
-    // возвращаем её в ТОЙ ЖЕ правке, иначе правка листа стирала формулу.
+  const hideTitle = form.hideTitle === true;
+  const commit = (
+    next: BuilderValue<CreationExtra>,
+    titleFormula: FormulaNode | null,
+    nextHideTitle: boolean,
+  ) => {
+    // `creationFromBuilder` собирает форму заново без формулы/скрытия названия —
+    // возвращаем их в ТОЙ ЖЕ правке, иначе правка листа их стирала.
     const base = creationFromBuilder(form, next);
-    useRouteDocStore.getState().setCreationForm(titleFormula ? { ...base, titleFormula } : base);
+    useRouteDocStore.getState().setCreationForm({
+      ...base,
+      ...(titleFormula ? { titleFormula } : {}),
+      ...(nextHideTitle ? { hideTitle: true } : {}),
+    });
   };
-  const host = useCreationHost(type, scoped, readOnly, form.titleFormula ?? null, (formula) =>
-    commit(value, formula),
+  const host = useCreationHost(
+    type,
+    scoped,
+    readOnly,
+    form.titleFormula ?? null,
+    (formula) => commit(value, formula, hideTitle),
+    hideTitle,
+    (nextHideTitle) => commit(value, form.titleFormula ?? null, nextHideTitle),
   );
 
   return (
@@ -81,7 +96,7 @@ export function CreationFormTab({
             value={value}
             host={host}
             readOnly={readOnly}
-            onChange={(next) => commit(next, form.titleFormula ?? null)}
+            onChange={(next) => commit(next, form.titleFormula ?? null, hideTitle)}
           />
         )
       }
@@ -92,7 +107,7 @@ export function CreationFormTab({
         value={value}
         readOnly={readOnly}
         focusKey={focusKey}
-        onChange={(next) => commit(next, form.titleFormula ?? null)}
+        onChange={(next) => commit(next, form.titleFormula ?? null, hideTitle)}
       />
     </FormTabLayout>
   );

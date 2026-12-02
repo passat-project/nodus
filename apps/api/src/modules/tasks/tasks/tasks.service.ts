@@ -36,6 +36,10 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
 import { withFormulaState } from './task-formula-state.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
@@ -84,6 +88,9 @@ export class TasksService {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   /** Подзадача/перепривязка: родителя правят только те, кто может править
@@ -194,6 +201,7 @@ export class TasksService {
       policy: this.policy,
       engine: this.engine,
       ...(this.holders ? { holders: this.holders } : {}),
+      ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
       events: this.eventBus,
     };
     const plan: TaskCreatePlan = {

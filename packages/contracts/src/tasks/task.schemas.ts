@@ -250,7 +250,9 @@ export type CreateSubtaskBody = z.infer<typeof createSubtaskBodySchema>;
  *  типа (задача без проекта и доски — обычный случай). projectId —
  *  необязательная привязка к проекту. */
 export const createTaskBodySchema = z.object({
-  title: z.string().trim().min(1).max(200),
+  /** Название задачи; может быть пустым/опущено, только если у формы создания
+   *  типа включено `hideTitle` (#437) — иначе отклоняется политикой создания. */
+  title: z.string().trim().max(200).optional().default(''),
   personalStageId: z.uuid().optional(),
   stageId: z.uuid().optional(),
   projectId: z.uuid().optional(),

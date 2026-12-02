@@ -9,6 +9,7 @@ import { minDateAllowed, presetAllowed, requiredAllowed, ui } from '@nodus/contr
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
+import { cn } from '@nodus/ui/lib/utils';
 import { ListChecks, Settings2, Timer, type LucideIcon } from 'lucide-react';
 
 import { TypeFormulaControl } from '../../../../../shared/custom-fields/formula/type-formula-control.js';
@@ -173,29 +174,55 @@ export function ChipPreview({ block }: { block: BuilderBlock<CreationExtra> }) {
   );
 }
 
-/** Системные строки листа: название (с формулой) и тип — всегда первые,
- *  прокручиваются вместе с полями, как в настоящем окне создания. */
+/** Системные строки листа: название (с формулой и опцией скрытия #437) и тип —
+ *  всегда первые, прокручиваются вместе с полями, как в настоящем окне создания. */
 export function CreationFixedRows({
   typeName,
   titleFormula,
+  hideTitle = false,
   ownDefinitions,
   hostKind,
   readOnly,
   onChange,
+  onHideTitle,
 }: {
   typeName: string;
   titleFormula: FormulaNode | null;
+  hideTitle?: boolean;
   ownDefinitions: readonly CustomFieldDefinition[];
   hostKind: 'task' | 'letter';
   readOnly: boolean;
   onChange: (formula: FormulaNode | null) => void;
+  onHideTitle?: (hidden: boolean) => void;
 }) {
   const isLetter = hostKind === 'letter';
+  const hidden = !isLetter && hideTitle;
   return (
     <div className="flex min-w-0 flex-col gap-3 px-2" title={b.fixedRow}>
       <div className="flex min-w-0 items-center gap-1">
-        <span className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-input px-2.5 text-body-lg text-muted-foreground dark:bg-transparent">
-          {isLetter ? ui.letters.fields.subject : ui.taskCreate.titlePlaceholder}
+        <span
+          className={cn(
+            'flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-input px-2.5 text-body-lg text-muted-foreground dark:bg-transparent',
+            hidden && 'border-dashed bg-muted/30',
+          )}
+        >
+          <span className="min-w-0 flex-1 truncate">
+            {isLetter
+              ? ui.letters.fields.subject
+              : hidden
+                ? b.titleAutoPlaceholder
+                : ui.taskCreate.titlePlaceholder}
+          </span>
+          {hidden ? (
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              {b.badgeHidden}
+            </span>
+          ) : null}
+          {titleFormula ? (
+            <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+              {b.badgeFormula}
+            </span>
+          ) : null}
         </span>
         <Popover>
           <PopoverTrigger asChild>
@@ -210,8 +237,20 @@ export function CreationFixedRows({
               <Settings2 className="size-3.5" strokeWidth={1.75} />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-80">
-            <PanelField label={b.titleFormula} hint={b.titleFormulaHint}>
+          <PopoverContent align="end" className="w-80 space-y-3">
+            {!isLetter && onHideTitle ? (
+              <SwitchRow
+                title={b.hideTitle}
+                hint={b.hideTitleHint}
+                checked={hideTitle}
+                disabled={readOnly}
+                onChange={onHideTitle}
+              />
+            ) : null}
+            <PanelField
+              label={b.titleFormula}
+              hint={hidden ? b.titleFormulaAutoHint : b.titleFormulaHint}
+            >
               <TypeFormulaControl
                 hostKind={hostKind}
                 targetType="text"

@@ -147,14 +147,23 @@ export const creationFormSchema = z
     /** Порядок окна: поля и оформление одним списком (#496, Р1/Р2). */
     fields: creationElementsSchema,
     chips: z.array(creationChipSchema).max(5),
-    /** Формула названия (#496, Р7): считается при открытии окна, правится
-     *  человеком; быстрые входы без окна её не применяют. */
+    /** Формула названия (#496, Р7): при видимом названии подставляется при
+     *  открытии окна; при `hideTitle: true` (#437) считается сервером при
+     *  сохранении после выдачи номеров (с фолбэком «Тип №номер»). */
     titleFormula: formulaNodeSchema.nullable().optional(),
+    /** Скрыть поле названия в окне создания (#437): сотрудник не придумывает
+     *  название вручную — сервер собирает его при сохранении. */
+    hideTitle: z.boolean().optional(),
     /** Замки окна создания (#496, Р4): закрепить после создания. */
     locks: formLocksSchema.optional(),
   })
   .strict();
 export type CreationForm = z.infer<typeof creationFormSchema>;
+
+/** Поле названия скрыто в окне создания — название генерирует сервер (#437). */
+export function isTitleHidden(form: Pick<CreationForm, 'hideTitle'> | null | undefined): boolean {
+  return form?.hideTitle === true;
+}
 
 /** Поля-слоты формы без оформления — ЕДИНСТВЕННЫЙ способ читать слоты
  *  (#496, Пакет 0): ключи, обязательность, пресеты, формулы. */

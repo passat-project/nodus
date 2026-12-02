@@ -10,6 +10,7 @@ import {
   customFieldIdOfKey,
   hasPairedRow,
   isFormDecor,
+  isTitleHidden,
   pastDateCreateFields,
   typeConfigOf,
   typeCreationFormOf,
@@ -44,11 +45,12 @@ export function wideWindow(form: CreationForm): boolean {
 /** Ключ названия в трассе префилла: человек тронул — формула не затирает. */
 export const TITLE_KEY = 'title';
 
-/** Слоты формул окна + формула названия (#496, Р7) отдельным псевдо-слотом:
- *  та же оценка, что у слотов, результат — текст. */
+/** Слоты формул окна + формула названия (#496, Р7) отдельным псевдо-слотом.
+ *  При `hideTitle: true` (#437) формула названия считается сервером при
+ *  сохранении (после выдачи номеров), поэтому на клиенте её не префиллим. */
 export function withTitleSlot(form: CreationForm): CreationFieldSlot[] {
   const slots = creationSlots(form);
-  if (!form.titleFormula) return slots;
+  if (!form.titleFormula || isTitleHidden(form)) return slots;
   return [
     ...slots,
     {
@@ -106,7 +108,10 @@ export function applyAuthorDepartmentDefaults(
   return next;
 }
 
-/** Возвращает доступные типы процессов для текущего места создания (проект + узел). */
+/** Возвращает доступные типы процессов для текущего места создания (проект + узел).
+ *  Если окно открыто с вкладки конкретного типа (`preferredTypeId`, #438), этот тип
+ *  остаётся в списке даже при `withoutProject: false` (если он не привязан к папке),
+ *  чтобы сотрудник сразу видел выбранный тип и просто указал проект в форме. */
 export function filterCreatableTypes(
   candidates: readonly ProcessType[],
   preview: boolean,
@@ -114,15 +119,19 @@ export function filterCreatableTypes(
   nodes: readonly { id: string; kindId: string | null }[],
   projectId: string | undefined,
   projectPlaces: readonly ProjectPlaceRef[],
+  preferredTypeId?: string | null,
 ): ProcessType[] {
   if (preview) return [...candidates];
   const nodeKindId = draftNodeId
     ? (nodes.find((node) => node.id === draftNodeId)?.kindId ?? null)
     : null;
   const projectTypeId = projectPlaces.find((item) => item.id === projectId)?.typeId ?? null;
-  return candidates.filter((type) =>
-    typeAllowedAtPlace(type, { projectTypeId, nodeKindId }, projectPlaces),
-  );
+  return candidates.filter((type) => {
+    if (typeAllowedAtPlace(type, { projectTypeId, nodeKindId }, projectPlaces)) return true;
+    if (!preferredTypeId || type.id !== preferredTypeId || projectTypeId !== null) return false;
+    const scope = typeConfigOf(type).creation;
+    return scope.folderKindId === null;
+  });
 }
 
 /** Вычисляет производные флаги валидации, недостающих полей и dirty-состояние окна создания. */
@@ -147,10 +156,17 @@ export function computeTaskCreateState(params: {
   const shownInvalidKeys =
     pastDateKeys.length > 0 ? new Set([...invalidKeys, ...pastDateKeys]) : invalidKeys;
   const missingStructure = params.structureRequired && draft.nodeId === null;
+  const missingProject =
+    shownType !== undefined &&
+    !typeConfigOf(shownType).creation.withoutProject &&
+    !draft.values.project &&
+    !missing.includes('project');
+  const titleReady = isTitleHidden(form) || draft.title.trim().length > 0;
   const canSubmit =
     !params.preview &&
-    draft.title.trim().length > 0 &&
+    titleReady &&
     missing.length === 0 &&
+    !missingProject &&
     pastDateKeys.length === 0 &&
     !missingStructure &&
     !params.structureLoading &&
@@ -158,11 +174,12 @@ export function computeTaskCreateState(params: {
   const roleLabels = shownType ? typeConfigOf(shownType).card.roleLabels : undefined;
   const missingText = [
     missingTextOf(missing, form, roleLabels, fieldDefs),
+    ...(missingProject ? [ui.tasks.project] : []),
     ...(missingStructure ? [ui.structure.taskNodeLabel] : []),
   ]
     .filter(Boolean)
     .join(', ');
-  const missingCount = missing.length + (missingStructure ? 1 : 0);
+  const missingCount = missing.length + (missingProject ? 1 : 0) + (missingStructure ? 1 : 0);
   const normalizedDraft =
     draft.typeId === autoTypeId ? { ...draft, typeId: initial.typeId } : draft;
   const dirty = JSON.stringify(normalizedDraft) !== JSON.stringify(initial);
@@ -187,8 +204,9 @@ export function resolveWindowTypeAndForm(params: {
   nodes: readonly { id: string; kindId: string | null }[];
   projectId: string | undefined;
   projectPlaces: readonly ProjectPlaceRef[];
+  preferredTypeId?: string | null;
 }) {
-  const { creatable, preview, draft, nodes, projectId, projectPlaces } = params;
+  const { creatable, preview, draft, nodes, projectId, projectPlaces, preferredTypeId } = params;
   const candidates = preview ? [preview.type] : (creatable ?? []);
   const types = filterCreatableTypes(
     candidates,
@@ -197,6 +215,7 @@ export function resolveWindowTypeAndForm(params: {
     nodes,
     projectId,
     projectPlaces,
+    preferredTypeId,
   );
   const shownType: ProcessType | undefined =
     preview?.type ?? types.find((type) => type.id === draft.typeId) ?? defaultTaskType(types);

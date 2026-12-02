@@ -138,4 +138,17 @@ describe('TaskCreatePolicy.assertComplete (#432, Р5)', () => {
       ),
     ).not.toThrow();
   });
+
+  it('assertComplete (#437): отклоняет пустое название без hideTitle и пропускает с hideTitle', () => {
+    const { policy } = setup();
+    const visibleTitleType = type([]);
+    expect(() => policy.assertComplete(visibleTitleType, { title: '   ' } as never)).toThrow(
+      /Task title is required/,
+    );
+    const hiddenTitleType = {
+      ...visibleTitleType,
+      creationForm: { fields: [], chips: [], hideTitle: true },
+    };
+    expect(() => policy.assertComplete(hiddenTitleType, { title: '' } as never)).not.toThrow();
+  });
 });

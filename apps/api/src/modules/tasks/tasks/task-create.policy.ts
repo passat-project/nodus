@@ -5,6 +5,7 @@ import {
   CREATION_FORM_LIMITS,
   effectiveCreationForm,
   ErrorCode,
+  isTitleHidden,
   missingCreateFields,
   pastDateCreateFields,
   type CreateTaskBody,
@@ -52,9 +53,15 @@ export class TaskCreatePolicy {
     return applyCreationPresets(form, body);
   }
 
-  /** Обязательные поля формы, которых нет после умолчаний, — 422 (Р5). */
+  /** Обязательные поля формы (и название, если оно не скрыто), которых нет после умолчаний (#432, #437). */
   assertComplete(type: ProcessType, body: CreateTaskBody): void {
-    const missing = missingCreateFields(formOf(type), body, {
+    const form = formOf(type);
+    if (!isTitleHidden(form) && body.title.trim().length === 0) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Task title is required', {
+        field: 'title',
+      });
+    }
+    const missing = missingCreateFields(form, body, {
       // Ответственного ставит сервер (постановщик), если форма его не задала.
       defaultsFilled: new Set(['assignee']),
     });

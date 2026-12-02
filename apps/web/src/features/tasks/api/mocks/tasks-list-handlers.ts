@@ -259,10 +259,11 @@ export const tasksListHandlers = [
     if (!numbering.ok) return numberingFailureResponse(numbering.failure);
     const taskId = crypto.randomUUID();
     const numbered = { ...values, ...numbering.issue(taskId) };
+    const nextNumber = Math.max(...demoTasks.map((t) => t.number)) + 1;
     const task: TaskListItem = {
       id: taskId,
-      number: Math.max(...demoTasks.map((t) => t.number)) + 1,
-      title: body.title,
+      number: nextNumber,
+      title: body.title.trim() || `${type.name} №${nextNumber}`,
       type: {
         id: type.id,
         code: type.code,

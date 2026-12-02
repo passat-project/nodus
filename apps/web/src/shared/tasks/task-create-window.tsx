@@ -5,6 +5,7 @@ import {
   ErrorCode,
   companyDate,
   errorMessages,
+  isTitleHidden,
   ui,
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -137,6 +138,7 @@ export function TaskCreateWindow({
     nodes: structure.nodes,
     projectId,
     projectPlaces,
+    preferredTypeId: prefill?.typeId ?? null,
   });
   if (open && !preview && !resetPending && synced) {
     trackingRef.current.autoType = synced.autoType;
@@ -233,6 +235,8 @@ export function TaskCreateWindow({
           <div className="flex flex-col gap-3 overflow-y-auto p-4 pb-3">
             <TaskCreateHead
               title={draft.title}
+              hidden={isTitleHidden(form)}
+              typeLabel={shownType?.name}
               onTitle={(title) => {
                 trackingRef.current.touched.add(TITLE_KEY);
                 editDraft(withTitle(draft, title));
