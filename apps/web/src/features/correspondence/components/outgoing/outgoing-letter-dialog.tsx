@@ -116,20 +116,6 @@ export function OutgoingLetterDialog({
     [activeType, definitions],
   );
   const defsById = useMemo(() => new Map(typeDefinitions.map((d) => [d.id, d])), [typeDefinitions]);
-  // Атрибуты, которые уже явно размещены в форме создания (или зафиксированы пресетом),
-  // не дублируем в нижнем блоке.
-  const formCustomFieldIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const slot of creationSlots(form)) {
-      const cfId = customFieldIdOfKey(slot.key);
-      if (cfId) ids.add(cfId);
-    }
-    return ids;
-  }, [form]);
-  const extraDefinitions = useMemo(
-    () => typeDefinitions.filter((d) => !formCustomFieldIds.has(d.id)),
-    [formCustomFieldIds, typeDefinitions],
-  );
 
   const canSubmit = useMemo(() => {
     if (!subject.trim()) return false;
@@ -249,7 +235,6 @@ export function OutgoingLetterDialog({
             <OutgoingDialogFields
               visibleSlots={visibleSlots}
               typeDefinitions={typeDefinitions}
-              extraDefinitions={extraDefinitions}
               defsById={defsById}
               counterparty={counterparty}
               onCounterpartyChange={(ref) => {
