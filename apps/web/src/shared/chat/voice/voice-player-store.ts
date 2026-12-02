@@ -1,89 +1,38 @@
 import { create } from 'zustand';
 
 import { registerSessionReset } from '../../session-reset.js';
-import { nextVoiceSpeed, VOICE_SPEEDS, type VoicePlaybackSpeed } from './voice-format.js';
+import { nextVoiceSpeed } from './voice-format.js';
+import {
+  pruneVoiceTracks,
+  readSavedSpeed,
+  saveSpeed,
+  type VoicePlayerState,
+  type VoiceTrack,
+} from './voice-player-helpers.js';
+
+export type { VoiceTrack } from './voice-player-helpers.js';
 
 /**
  * Глобальный аудиоплеер голосовых сообщений (#1172, модель Signal/Telegram):
  * единственный `HTMLAudioElement` на всё приложение — одновременно играет
- * строго одно голосовое, воспроизведение не обрывается при прокрутке,
- * вводе текста или переключении чатов, запоминаются позиция по каждому
- * вложению и выбранная скорость (1× / 1.5× / 2×), а по завершении трека
- * автоматически запускается следующее голосовое из очереди беседы.
+ * строго одно голосовое, запоминаются позиция по каждому вложению и выбранная
+ * скорость (1× / 1.5× / 2×), а по завершении трека автоматически запускается
+ * следующее голосовое из очереди беседы.
  */
-
-const SPEED_STORAGE_KEY = 'nodus-voice-speed-v1';
-
-/** Описание голосового трека для глобального плеера и очереди автоперехода. */
-export interface VoiceTrack {
-  messageId: string;
-  attachmentId: string;
-  conversationId: string;
-  threadRootId: string | null;
-  authorName: string;
-  url: string;
-  durationMs: number;
-  waveform: number[] | null;
-}
-
-interface VoicePlayerState {
-  active: VoiceTrack | null;
-  queue: VoiceTrack[];
-  playing: boolean;
-  loading: boolean;
-  error: string | null;
-  currentTimeMs: number;
-  durationMs: number;
-  playbackRate: VoicePlaybackSpeed;
-  /** Запомненная позиция (мс) по `attachmentId` — возврат к недослушанному. */
-  positions: Record<string, number>;
-  /** Запустить/поставить на паузу трек; при смене — сохранить позицию старого. */
-  toggle: (
-    track: VoiceTrack,
-    queue?: VoiceTrack[],
-    onFirstStart?: (track: VoiceTrack) => void,
-  ) => void;
-  /** Перемотать трек (работает на активном, на паузе и на неактивном треке). */
-  seek: (attachmentId: string, timeMs: number) => void;
-  /** Переключить на предыдущее голосовое в очереди беседы. */
-  playPrev: () => void;
-  /** Переключить на следующее голосовое в очереди беседы. */
-  playNext: () => void;
-  /** Переключить скорость по кругу: 1× → 1.5× → 2× → 1×. */
-  cycleSpeed: () => void;
-  /** Поставить текущее воспроизведение на паузу (например, перед записью). */
-  pause: () => void;
-  /** Полностью закрыть плеер и остановить звук. */
-  stop: () => void;
-  /** Остановить плеер и вычистить очередь, если удалили сообщение. */
-  stopIfMessage: (messageId: string) => void;
-  /** Остановить плеер и вычистить очередь при исключении из беседы (security #1172). */
-  stopIfConversation: (conversationId: string) => void;
-}
-
-function readSavedSpeed(): VoicePlaybackSpeed {
-  try {
-    const raw = window.localStorage.getItem(SPEED_STORAGE_KEY);
-    const parsed = Number(raw);
-    if (VOICE_SPEEDS.includes(parsed as VoicePlaybackSpeed)) {
-      return parsed as VoicePlaybackSpeed;
-    }
-  } catch {
-    // localStorage может быть недоступен в приватном режиме.
-  }
-  return 1;
-}
-
-function saveSpeed(speed: VoicePlaybackSpeed): void {
-  try {
-    window.localStorage.setItem(SPEED_STORAGE_KEY, String(speed));
-  } catch {
-    // Не критично.
-  }
-}
 
 let sharedAudio: HTMLAudioElement | null = null;
 let onTrackStartHook: ((track: VoiceTrack) => void) | null = null;
+let waitingTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Порог показа спиннера буферизации (мс): гасит 1-кадровое мигание на новом треке. */
+const LOADING_DELAY_MS = 250;
+
+function clearWaitingTimer(): void {
+  if (waitingTimer !== null) {
+    clearTimeout(waitingTimer);
+    waitingTimer = null;
+  }
+}
 
 function ensureAudio(): HTMLAudioElement | null {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
@@ -118,18 +67,27 @@ function ensureAudio(): HTMLAudioElement | null {
   });
 
   audio.addEventListener('playing', () => {
+    clearWaitingTimer();
     useVoicePlayerStore.setState({ playing: true, loading: false, error: null });
   });
 
   audio.addEventListener('waiting', () => {
-    useVoicePlayerStore.setState({ loading: true });
+    clearWaitingTimer();
+    waitingTimer = setTimeout(() => {
+      waitingTimer = null;
+      if (useVoicePlayerStore.getState().active) {
+        useVoicePlayerStore.setState({ loading: true });
+      }
+    }, LOADING_DELAY_MS);
   });
 
   audio.addEventListener('pause', () => {
+    clearWaitingTimer();
     useVoicePlayerStore.setState({ playing: false, loading: false });
   });
 
   audio.addEventListener('error', () => {
+    clearWaitingTimer();
     useVoicePlayerStore.setState({
       playing: false,
       loading: false,
@@ -138,6 +96,7 @@ function ensureAudio(): HTMLAudioElement | null {
   });
 
   audio.addEventListener('ended', () => {
+    clearWaitingTimer();
     const state = useVoicePlayerStore.getState();
     const finished = state.active;
     if (!finished) return;
@@ -190,7 +149,9 @@ export const useVoicePlayerStore = create<VoicePlayerState>((set, get) => ({
         return;
       }
       audio.playbackRate = state.playbackRate;
-      set({ loading: true, error: null });
+      // Оптимистично переходим сразу в playing без 1-кадрового мигания спиннера;
+      // спиннер покажется только при реальной буферизации (событие `waiting`).
+      set({ playing: true, loading: false, error: null });
       void audio
         .play()
         .then(() => onFirstStart?.(track))
@@ -212,8 +173,8 @@ export const useVoicePlayerStore = create<VoicePlayerState>((set, get) => ({
     set({
       active: track,
       queue: queue ?? state.queue,
-      playing: false,
-      loading: true,
+      playing: true,
+      loading: false,
       error: null,
       currentTimeMs: resumeMs,
       durationMs: effectiveDuration,
@@ -290,6 +251,7 @@ export const useVoicePlayerStore = create<VoicePlayerState>((set, get) => ({
   },
 
   stop() {
+    clearWaitingTimer();
     const audio = ensureAudio();
     if (audio) {
       audio.pause();
@@ -309,11 +271,11 @@ export const useVoicePlayerStore = create<VoicePlayerState>((set, get) => ({
   },
 
   stopIfMessage(messageId) {
-    pruneTracks(get(), set, (item) => item.messageId === messageId);
+    pruneVoiceTracks(get(), set, (item) => item.messageId === messageId);
   },
 
   stopIfConversation(conversationId) {
-    pruneTracks(get(), set, (item) => item.conversationId === conversationId);
+    pruneVoiceTracks(get(), set, (item) => item.conversationId === conversationId);
   },
 }));
 
@@ -325,31 +287,6 @@ function stepQueue(state: VoicePlayerState, delta: -1 | 1): void {
   if (target) state.toggle(target, state.queue, onTrackStartHook ?? undefined);
 }
 
-/** Очистка активного трека, очереди и позиций по предикату (удаление / исключение). */
-function pruneTracks(
-  state: VoicePlayerState,
-  set: (partial: Partial<VoicePlayerState>) => void,
-  match: (track: VoiceTrack) => boolean,
-): void {
-  const removedIds = new Set<string>();
-  const activeMatched = state.active !== null && match(state.active);
-  if (activeMatched && state.active) removedIds.add(state.active.attachmentId);
-  const nextQueue = state.queue.filter((item) => {
-    if (!match(item)) return true;
-    removedIds.add(item.attachmentId);
-    return false;
-  });
-  if (removedIds.size === 0) return;
-  const nextPositions = { ...state.positions };
-  for (const id of removedIds) delete nextPositions[id];
-  if (activeMatched) {
-    state.stop();
-    set({ positions: nextPositions });
-  } else {
-    set({ queue: nextQueue, positions: nextPositions });
-  }
-}
-
 // Изоляция сессий на общем ПК (AUD-005, security #1172): выход или смена
 // пользователя немедленно останавливает звук, чистит очередь и позиции.
 registerSessionReset(() => {
@@ -359,6 +296,7 @@ registerSessionReset(() => {
 
 /** Сброс синглтона HTMLAudioElement для изоляции unit-тестов. */
 export function resetVoiceAudioForTests(): void {
+  clearWaitingTimer();
   sharedAudio = null;
   onTrackStartHook = null;
 }

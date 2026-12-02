@@ -156,8 +156,13 @@ describe('useVoicePlayerStore (#1172)', () => {
     fakeAudio.emit('loadedmetadata');
     expect(useVoicePlayerStore.getState().durationMs).toBe(35_000);
 
+    // Быстрая буферизация (<250 мс) не мигает спиннером, долгая включает loading.
     fakeAudio.emit('waiting');
+    expect(useVoicePlayerStore.getState().loading).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 270));
     expect(useVoicePlayerStore.getState().loading).toBe(true);
+    fakeAudio.emit('playing');
+    expect(useVoicePlayerStore.getState().loading).toBe(false);
 
     fakeAudio.currentTime = 7.5;
     fakeAudio.emit('timeupdate');
