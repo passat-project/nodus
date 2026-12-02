@@ -53,10 +53,14 @@ export class KbFileAccessContributor implements FileAccessContributor {
       { fresh: true },
     );
 
+    const ancestorsByPage = await this.repository.findPageAncestorsByIds(
+      bindings.map((item) => item.pageId),
+    );
     const canView = bindings.some((binding) => {
       const spaceAccess = accessBySpace.get(binding.space.id);
-      if (!spaceAccess) return false;
-      return this.access.canReadPage(binding, spaceAccess, userId);
+      if (!spaceAccess || !this.access.canReadPage(binding, spaceAccess, userId)) return false;
+      const ancestors = ancestorsByPage.get(binding.pageId) ?? [];
+      return ancestors.every((ancestor) => this.access.canReadPage(ancestor, spaceAccess, userId));
     });
 
     if (!canView) return { canView: false, canEdit: false, deny: true };

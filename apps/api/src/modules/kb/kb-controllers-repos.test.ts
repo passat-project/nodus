@@ -285,5 +285,10 @@ describe('Контроллеры и репозитории модуля kb', () 
     await accessRepo.findActiveSpacesForAccess();
     await accessRepo.findSpaceMetaByIds([spaceId]);
     expect(await accessRepo.findPageBindingsByFileId(fileId)).toHaveLength(1);
+    tx.$queryRaw.mockResolvedValueOnce([
+      { originId: pageId, id: spaceId, status: 'published', authorId: spaceId },
+    ]);
+    expect((await accessRepo.findPageAncestorsByIds([pageId])).get(pageId)).toHaveLength(1);
+    expect((await accessRepo.findPageAncestorsByIds([])).size).toBe(0);
   });
 });

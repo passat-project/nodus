@@ -292,5 +292,13 @@ describe('KbPagesService и KbPagesTreeService', () => {
     await expect(revFixture.tree.getRevision(actor, pageId, 1)).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
+
+    // 3. Анти-оракул: write-мутация читателя по скрытому черновику отвечает 404, не 403.
+    hiddenFixture.access.assertSpaceWritable.mockImplementation(() => {
+      throw new Error('must not leak 403');
+    });
+    await expect(
+      hiddenFixture.pages.updatePage(actor, pageId, { title: 'Попытка' }),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { KB_FILE_TOKEN_PREFIX } from '@nodus/contracts';
+import { extractMarkdownToc, KB_FILE_TOKEN_PREFIX } from '@nodus/contracts';
 
 import { KbMarkdownView } from './kb-markdown-view.js';
 
@@ -74,5 +74,13 @@ describe('KbMarkdownView', () => {
     expect(headings).toHaveLength(2);
     expect(headings[0]?.id).toBe('vvedenie');
     expect(headings[1]?.id).toBe('vvedenie-2');
+
+    // Длинный заголовок (> 64 знаков в транслите) получает в DOM ровно тот же id, что и в TOC.
+    const longTitle =
+      'Очень длинный заголовок раздела проектной документации по конструктивным решениям здания';
+    const longMd = `## ${longTitle}\n\nТекст раздела`;
+    const toc = extractMarkdownToc(longMd);
+    const { container: longContainer } = render(<KbMarkdownView markdown={longMd} />);
+    expect(longContainer.querySelector('h2')?.id).toBe(toc[0]?.id);
   });
 });

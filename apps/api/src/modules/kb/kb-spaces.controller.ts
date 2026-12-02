@@ -70,7 +70,11 @@ export class KbSpacesController {
   @ApiErrors(400, 401, 404)
   async listSpaces(
     @GetUser() user: AuthUser,
-    @Query(new ZodValidationPipe(listKbSpacesQuerySchema)) query: ListKbSpacesQuery,
+    @Query({
+      schema: listKbSpacesQuerySchema,
+      pipes: [new ZodValidationPipe(listKbSpacesQuerySchema)],
+    })
+    query: ListKbSpacesQuery,
   ): Promise<KbSpaceListResponse> {
     return this.spaces.listSpaces(user, query);
   }
@@ -83,7 +87,11 @@ export class KbSpacesController {
   @ApiErrors(400, 401, 403, 404, 409, 422)
   async createSpace(
     @GetUser() user: AuthUser,
-    @Body(new ZodValidationPipe(createKbSpaceSchema)) body: CreateKbSpaceInput,
+    @Body({
+      schema: createKbSpaceSchema,
+      pipes: [new ZodValidationPipe(createKbSpaceSchema)],
+    })
+    body: CreateKbSpaceInput,
   ): Promise<KbSpaceDetail> {
     return this.spaces.createSpace(user, body);
   }
@@ -101,32 +109,43 @@ export class KbSpacesController {
 
   @Patch('spaces/:spaceId')
   @Audit({ action: 'kb.space_update', entity: 'kb_space' })
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Обновить настройки и оформление базы знаний' })
   @ApiOkResponse({ standardSchema: kbSpaceDetailSchema })
   @ApiErrors(400, 401, 403, 404, 409, 422)
   async updateSpace(
     @GetUser() user: AuthUser,
     @Param('spaceId', new ZodValidationPipe(uuidSchema)) spaceId: string,
-    @Body(new ZodValidationPipe(updateKbSpaceSchema)) body: UpdateKbSpaceInput,
+    @Body({
+      schema: updateKbSpaceSchema,
+      pipes: [new ZodValidationPipe(updateKbSpaceSchema)],
+    })
+    body: UpdateKbSpaceInput,
   ): Promise<KbSpaceDetail> {
     return this.spaces.updateSpace(user, spaceId, body);
   }
 
   @Put('spaces/:spaceId/access')
   @Audit({ action: 'kb.space_access_update', entity: 'kb_space' })
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Обновить права доступа корпоративной базы знаний' })
   @ApiOkResponse({ standardSchema: kbSpaceDetailSchema })
   @ApiErrors(400, 401, 403, 404, 409, 422)
   async replaceAccess(
     @GetUser() user: AuthUser,
     @Param('spaceId', new ZodValidationPipe(uuidSchema)) spaceId: string,
-    @Body(new ZodValidationPipe(updateKbSpaceAccessSchema)) body: UpdateKbSpaceAccessInput,
+    @Body({
+      schema: updateKbSpaceAccessSchema,
+      pipes: [new ZodValidationPipe(updateKbSpaceAccessSchema)],
+    })
+    body: UpdateKbSpaceAccessInput,
   ): Promise<KbSpaceDetail> {
     return this.spaces.replaceAccess(user, spaceId, body);
   }
 
   @Post('spaces/:spaceId/archive')
   @Audit({ action: 'kb.space_archive', entity: 'kb_space' })
+  @ApiIdempotencyKey()
   @HttpCode(200)
   @ApiOperation({ summary: 'Архивировать базу знаний' })
   @ApiOkResponse({ standardSchema: kbSpaceDetailSchema })
@@ -140,6 +159,7 @@ export class KbSpacesController {
 
   @Post('spaces/:spaceId/restore')
   @Audit({ action: 'kb.space_restore', entity: 'kb_space' })
+  @ApiIdempotencyKey()
   @HttpCode(200)
   @ApiOperation({ summary: 'Восстановить базу знаний из архива' })
   @ApiOkResponse({ standardSchema: kbSpaceDetailSchema })
@@ -171,13 +191,18 @@ export class KbSpacesController {
   async linkProjectSpace(
     @GetUser() user: AuthUser,
     @Param('projectId', new ZodValidationPipe(uuidSchema)) projectId: string,
-    @Body(new ZodValidationPipe(linkProjectSpaceSchema)) body: LinkProjectSpaceInput,
+    @Body({
+      schema: linkProjectSpaceSchema,
+      pipes: [new ZodValidationPipe(linkProjectSpaceSchema)],
+    })
+    body: LinkProjectSpaceInput,
   ): Promise<KbProjectKnowledge> {
     return this.projectLinks.linkProjectSpace(user, projectId, body.spaceId);
   }
 
   @Delete('projects/:projectId/links/:spaceId')
   @Audit({ action: 'kb.project_link_remove', entity: 'kb_space' })
+  @ApiIdempotencyKey()
   @HttpCode(204)
   @ApiNoContentResponse()
   @ApiOperation({ summary: 'Отключить корпоративную базу знаний от проекта' })

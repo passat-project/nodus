@@ -102,6 +102,7 @@ export class KbFilesController {
 
   @Delete(':fileId')
   @Audit({ action: 'kb.file_delete', entity: 'kb_page' })
+  @ApiIdempotencyKey()
   @HttpCode(204)
   @ApiNoContentResponse()
   @ApiOperation({ summary: 'Отвязать файл от статьи базы знаний' })

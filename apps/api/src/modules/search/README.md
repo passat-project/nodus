@@ -6,10 +6,11 @@ Ctrl+K (без рабочего листа — вердикт владельца
 
 ## Назначение
 
-Ищет по пяти источникам: задачи, письма (метаданные), сообщения чатов,
-проекты, сотрудники. Вложения отдельного типа не имеют — имя файла ищется в
-контексте письма/сообщения (ответ владельца В3). Векторы/реранк — не здесь:
-фаза #272 через `SearchProvider`/`EmbeddingProvider` (ADR-0032).
+Ищет по шести источникам: задачи, письма (метаданные), сообщения чатов,
+проекты, сотрудники и опубликованные статьи базы знаний (`kb_page`, #1208 / ADR-0059).
+Вложения отдельного типа не имеют — имя файла ищется в контексте письма/сообщения
+(ответ владельца В3). Векторы/реранк — не здесь: фаза #272 и RAG по БЗ #1209
+через `SearchProvider`/`EmbeddingProvider` (ADR-0032).
 
 Подробный план и решения — issue #952, пакеты P0–P4.
 
@@ -36,10 +37,11 @@ Ctrl+K (без рабочего листа — вердикт владельца
 
 - `search_documents` — проекция: одна строка = один источник (PK
   `source_type, source_id`), текст (title/body/keywords), контексты
-  (`project_id`, `conversation_id`, `counterparty_id`, `author_id`,
-  `participant_ids`), флаги `confidential`/`registered`, `acl_kind`,
-  `payload` (номер/рег. номер/шифр/seq), даты источника. Заполняется только
-  провайдерами модулей-источников; модуль search не читает чужие таблицы.
+  (`project_id`, `space_id`, `conversation_id`, `counterparty_id`, `author_id`,
+  `participant_ids`), флаги `confidential`/`registered`, `acl_kind` (в т.ч. `kb`),
+  `payload` (номер/рег. номер/шифр/seq или `spaceId`/`spaceKind`/`pathLabel` для БЗ),
+  даты источника. Заполняется только провайдерами модулей-источников; модуль search
+  не читает чужие таблицы.
 - `search_queries` — аналитика запросов (actor, query, types, project,
   период, result_count, took_ms, hint). Пишется best-effort после ответа.
 - Индексы: FTS по **раскрытому выражению** `setweight(to_tsvector('russian', …))`
@@ -62,8 +64,10 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
 членство без hidden ∪ чаты задач, где пользователь — решающий; гейтованный
 `TASK_CHAT_READER.deciderTaskIds`), письма — формулой по полям проекции
 (регистратор/адресат/участники/конфиденциальность/«Новые»), сотрудники —
-`directory.read` + активность. Никакого post-filter: невидимое не участвует
-в выдаче и фасетах.
+`directory.read` + активность, база знаний (`kb_page`) — `KB_VISIBILITY_READER.readableSpaceIds`
+(pre-filter `doc.space_id = ANY(...)` по доступным корпоративным и проектным БЗ, при
+выключенном флаге `kb` возвращает пустой набор). Никакого post-filter: невидимое
+не участвует в выдаче и фасетах.
 
 ## Аналитика и эксплуатация
 
@@ -72,7 +76,7 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
   `created_at`; в логи текст запроса не пишется — access-лог API вырезает
   query string `/search` (`core/logging`, сериализатор req), nginx для
   `/api/` access-log не ведёт (`infra/nginx/web.conf`, security-аудит #952).
-- Бэкфилл — CLI `pnpm search:reindex` (`--type=task|letter|message|project|employee`,
+- Бэкфилл — CLI `pnpm search:reindex` (`--type=task|letter|message|project|employee|kb_page`,
   `--rebuild`): скан провайдеров пачками 500, upsert идемпотентен; после
   выкатки — шаг runbook `docs/runbooks/prod-update.md`. Perf-замер —
   `pnpm search:perf -- --count=50000` (генератор сообщений, p95, уборка).
@@ -84,13 +88,17 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
 `chat.message_sent/edited/deleted`, `correspondence.letter_received/registered/
 updated/participants_changed/deleted`, `project.created/updated`,
 `directory.user.created/updated/deactivated/activated`,
-`directory.department.updated/archived`, `directory.position.updated/deleted`.
+`directory.department.updated/archived`, `directory.position.updated/deleted`,
+`kb.page.created/updated/published/moved/archived/restored/deleted`,
+`kb.space.archived/restored` (`SearchIndexKbHandler`).
 Один runner на группы событий (`eventTypes` на типе конструктора — O1).
 Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: true`)
 удаляет строку: мягко удалённые задача/письмо/сообщение, архивный проект,
-деактивированный сотрудник. Провайдеры: `tasks/ports/task-search-source`,
+деактивированный сотрудник, черновые/архивные статьи БЗ и ветки под черновиками.
+Провайдеры: `tasks/ports/task-search-source`,
 `correspondence/search/letter-search-source`, `chat/search/message-search-source`,
-`projects/ports/project-search-source`, `directory/users-search-source`.
+`projects/ports/project-search-source`, `directory/users-search-source`,
+`kb/kb-search-source.provider`.
 
 ## Границы
 
@@ -100,5 +108,5 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ЭТОГО API (`types=message&conversationId=…`); серверная часть здесь, UI —
   `shared/chat/chat-search-panel.tsx`. «Избранное» сохраняет свой режим
   записей/закладок (без серверного поиска сообщений).
-- Векторы, эмбеддинги, реранк, текст вложений/OCR, реестры и KB — вне v1
-  (#272, #636, N2).
+- Векторы, эмбеддинги, реранк, текст вложений/OCR и реестры — вне v1
+  (#272, #636, #1209).

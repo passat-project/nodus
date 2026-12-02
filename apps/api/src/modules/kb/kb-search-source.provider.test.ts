@@ -159,4 +159,57 @@ describe('KbSearchSourceProvider', () => {
       { type: 'kb_page', id: publishedId, deleted: true, sourceUpdatedAt: now },
     ]);
   });
+
+  it('scan возвращает и опубликованные статьи, и tombstone-записи для черновиков/архива без обрыва курсора', async () => {
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: publishedId,
+          spaceId,
+          kind: 'page',
+          title: 'Опубликованная',
+          contentMarkdown: 'Текст',
+          status: 'published',
+          authorId: '00000000-0000-4000-8000-000000000010',
+          createdAt: now,
+          updatedAt: now,
+          space: { id: spaceId, kind: 'corporate', projectId: null, archivedAt: null },
+        },
+        {
+          id: draftId,
+          spaceId,
+          kind: 'page',
+          title: 'Черновик',
+          contentMarkdown: 'Скрытый',
+          status: 'draft',
+          authorId: '00000000-0000-4000-8000-000000000010',
+          createdAt: now,
+          updatedAt: now,
+          space: { id: spaceId, kind: 'corporate', projectId: null, archivedAt: null },
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: publishedId,
+          spaceId,
+          parentId: null,
+          kind: 'page',
+          title: 'Опубликованная',
+          status: 'published',
+        },
+      ]);
+
+    const provider = new KbSearchSourceProvider({ kbPage: { findMany } } as never);
+    const page = await provider.scan(null, 50);
+    expect(page.next).toBeNull();
+    expect(page.rows).toHaveLength(2);
+    expect(page.rows[0]).toMatchObject({ id: publishedId, title: 'Опубликованная' });
+    expect(page.rows[1]).toEqual({
+      type: 'kb_page',
+      id: draftId,
+      deleted: true,
+      sourceUpdatedAt: now,
+    });
+  });
 });

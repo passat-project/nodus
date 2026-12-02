@@ -70,6 +70,9 @@ export interface KbTocItem {
   title: string;
 }
 
+/** Максимальная длина slug-якоря заголовка H1–H3 (единая для оглавления TOC и DOM-ридера). */
+export const KB_HEADING_SLUG_MAX = 64;
+
 /** Регулярное выражение для удаления внутренних токенов файлов `nodus-file://<uuid>`. */
 const FILE_TOKEN_RE = new RegExp(`${KB_FILE_TOKEN_PREFIX}[0-9a-f-]+`, 'giu');
 
@@ -269,7 +272,7 @@ export function splitMarkdownIntoSections(markdown: string): KbMarkdownSection[]
   let fenceMarker = '';
 
   const nextUniqueId = (title: string): string => {
-    const base = slugifyKbText(title, 64, 'section');
+    const base = slugifyKbText(title, KB_HEADING_SLUG_MAX, 'section');
     const seen = usedIds.get(base) ?? 0;
     usedIds.set(base, seen + 1);
     return seen === 0 ? base : `${base}-${seen + 1}`;

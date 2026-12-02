@@ -50,12 +50,7 @@ export class KbPagesTreeService {
    * проверяет отсутствие циклов и потолок глубины ≤ 12, плотно перенумеровывает сиблингов.
    */
   async movePage(actor: KbActor, pageId: string, input: MoveKbPageInput): Promise<KbTreeResponse> {
-    const existing = await this.repository.findById(pageId);
-    if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
-    const spaceAccess = await this.access.resolveSpaceAccess(existing.space, actor, {
-      fresh: true,
-    });
-    this.access.assertSpaceWritable(spaceAccess);
+    const { existing } = await this.pages.loadWritablePage(actor, pageId);
 
     if (existing.status === 'archived') {
       throw new DomainException(ErrorCode.CONFLICT, 'Archived node cannot be moved');
@@ -182,12 +177,7 @@ export class KbPagesTreeService {
 
   /** Восстанавливает статью до указанной версии (append-only: создаётся версия `current + 1`). */
   async restoreRevision(actor: KbActor, pageId: string, version: number): Promise<KbPageDetail> {
-    const existing = await this.repository.findById(pageId);
-    if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
-    const spaceAccess = await this.access.resolveSpaceAccess(existing.space, actor, {
-      fresh: true,
-    });
-    this.access.assertSpaceWritable(spaceAccess);
+    const { existing, spaceAccess } = await this.pages.loadWritablePage(actor, pageId);
 
     if (existing.status === 'archived') {
       throw new DomainException(

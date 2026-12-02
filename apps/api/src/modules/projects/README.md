@@ -212,9 +212,11 @@ node_moved / node_deleted`; `node_updated` несёт `customFieldChanges` и
 
 ## Порты (ADR-0012)
 
-- `PROJECT_READER` (потребители: tasks, correspondence, custom-fields):
+- `PROJECT_READER` (потребители: tasks, correspondence, custom-fields, kb):
   `refsFor` (невидимые → пропущены; шифр — по эффективному значению формулы
   типа, #657), `viewScopeFor` (множества Р3, кэш 5 с),
+  `knowledgeStates(projectIds)` (#1208 — статус, видимость и роли участников
+  проектов для расчёта прав и режима «только чтение» проектных баз знаний `kb`),
   `assertTaskProjectVisible` (422 #432), `assertMembersAllowed` (422),
   `projectTaskRights` (supervisor), `assertNodeAllowed(projectId, nodeId)`
   (узел этого проекта, иначе 422; архивный проект — 400, дерево заморожено #467), `lockNodeStructure(tx, projectId)`

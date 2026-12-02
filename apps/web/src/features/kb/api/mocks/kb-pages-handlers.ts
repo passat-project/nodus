@@ -148,9 +148,10 @@ export const kbPagesHandlers = [
     const contentChanged =
       (data.title !== undefined && data.title !== page.title) ||
       (data.contentMarkdown !== undefined && data.contentMarkdown !== page.contentMarkdown);
+    const publishedJustNow = page.status !== 'published' && data.status === 'published';
     const now = new Date().toISOString();
     if (data.title !== undefined) page.title = data.title;
-    if (data.contentMarkdown !== undefined && page.kind === 'page') {
+    if (data.contentMarkdown !== undefined) {
       page.contentMarkdown = data.contentMarkdown;
     }
     if (data.status !== undefined) page.status = data.status;
@@ -158,7 +159,7 @@ export const kbPagesHandlers = [
     if (data.curatorId !== undefined) page.curatorId = data.curatorId;
     page.updatedById = actor.id;
     page.updatedAt = now;
-    if (contentChanged) {
+    if (contentChanged || publishedJustNow) {
       page.version += 1;
       page.revisions.unshift({
         id: crypto.randomUUID(),

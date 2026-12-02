@@ -122,13 +122,15 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     return docs;
   }
 
-  /** Полный проход по опубликованным статьям БЗ для команды `pnpm search:reindex`. */
+  /**
+   * Полный проход по статьям БЗ (`kind = 'page'`) для `pnpm search:reindex`:
+   * опубликованные статьи с опубликованными предками идут в индекс, а черновики/архив/ветки под
+   * черновиками возвращаются как tombstone `deleted: true` (не прерывая курсор сканирования).
+   */
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {
     const rows = await this.prisma.kbPage.findMany({
       where: {
         kind: 'page',
-        status: 'published',
-        space: { archivedAt: null },
         ...(after
           ? {
               OR: [
@@ -145,10 +147,20 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
 
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
-    const trees = await this.loadTreesBySpaceIds(pageRows.map((row) => row.spaceId));
-    const docs = pageRows
-      .filter((row) => hasOnlyPublishedAncestors(row.id, trees.get(row.spaceId)))
-      .map((row) => this.toSearchRow(row, trees.get(row.spaceId)));
+    const activeRows = pageRows.filter((row) => this.isIndexable(row));
+    const trees = await this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId));
+    const docs = pageRows.map((row): SearchSourceDocument => {
+      const tree = trees.get(row.spaceId);
+      if (!this.isIndexable(row) || !hasOnlyPublishedAncestors(row.id, tree)) {
+        return {
+          type: 'kb_page',
+          id: row.id,
+          deleted: true,
+          sourceUpdatedAt: row.updatedAt,
+        };
+      }
+      return this.toSearchRow(row, tree);
+    });
     const last = pageRows[pageRows.length - 1];
 
     return {

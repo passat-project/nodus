@@ -333,13 +333,22 @@ export class KbPagesService {
       }));
   }
 
-  /** Загружает узел и проверяет права записи на его базу знаний (`fresh: true`). */
-  private async loadWritablePage(actor: KbActor, pageId: string) {
+  /**
+   * Загружает узел и проверяет право записи (`fresh: true`) без оракула существования скрытых узлов:
+   * если актёр без `canEdit` обращается к невидимому чужому черновику/архиву (или узлу под ним) — 404.
+   */
+  async loadWritablePage(actor: KbActor, pageId: string) {
     const existing = await this.repository.findById(pageId);
     if (!existing) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
     const spaceAccess = await this.access.resolveSpaceAccess(existing.space, actor, {
       fresh: true,
     });
+    if (!spaceAccess.canEdit) {
+      if (!this.access.canReadPage(existing, spaceAccess, actor.id)) {
+        throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+      }
+      await this.loadReadableBreadcrumbs(existing.id, spaceAccess, actor.id);
+    }
     this.access.assertSpaceWritable(spaceAccess);
     return { existing, spaceAccess };
   }

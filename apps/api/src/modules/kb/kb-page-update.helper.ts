@@ -45,13 +45,15 @@ export function buildKbPageUpdatePlan(
   const nextContent = input.contentMarkdown ?? current.contentMarkdown;
   const contentChanged = nextTitle !== current.title || nextContent !== current.contentMarkdown;
   const nextStatus = input.status ?? current.status;
-  const nextVersion = contentChanged ? lockedVersion + 1 : lockedVersion;
   const publishedJustNow = current.status !== 'published' && nextStatus === 'published';
+  // Снимок ревизии пишем как при изменении текста/заголовка, так и при публикации черновика (ADR-0059).
+  const shouldSnapshot = contentChanged || publishedJustNow;
+  const nextVersion = shouldSnapshot ? lockedVersion + 1 : lockedVersion;
 
   const patch: KbPageUpdatePlan['patch'] = {
     ...(input.title !== undefined ? { title: nextTitle } : {}),
     ...(input.contentMarkdown !== undefined ? { contentMarkdown: nextContent } : {}),
-    ...(contentChanged
+    ...(shouldSnapshot
       ? {
           contentSha: computeKbContentSha(nextTitle, nextContent),
           version: nextVersion,
@@ -64,7 +66,7 @@ export function buildKbPageUpdatePlan(
     updatedById: actorId,
   };
 
-  const revision = contentChanged
+  const revision = shouldSnapshot
     ? {
         version: nextVersion,
         title: nextTitle,

@@ -66,7 +66,11 @@ export class KbPagesController {
   async getTree(
     @GetUser() user: AuthUser,
     @Param('spaceId', new ZodValidationPipe(uuidSchema)) spaceId: string,
-    @Query(new ZodValidationPipe(kbTreeQuerySchema)) query: KbTreeQuery,
+    @Query({
+      schema: kbTreeQuerySchema,
+      pipes: [new ZodValidationPipe(kbTreeQuerySchema)],
+    })
+    query: KbTreeQuery,
   ): Promise<KbTreeResponse> {
     return this.pages.getTree(user, spaceId, query.includeArchived);
   }
@@ -78,7 +82,11 @@ export class KbPagesController {
   async searchInSpace(
     @GetUser() user: AuthUser,
     @Param('spaceId', new ZodValidationPipe(uuidSchema)) spaceId: string,
-    @Query(new ZodValidationPipe(searchKbSpaceQuerySchema)) query: SearchKbSpaceQuery,
+    @Query({
+      schema: searchKbSpaceQuerySchema,
+      pipes: [new ZodValidationPipe(searchKbSpaceQuerySchema)],
+    })
+    query: SearchKbSpaceQuery,
   ): Promise<KbSpaceSearchResponse> {
     return this.tree.searchInSpace(user, spaceId, query);
   }
@@ -92,7 +100,11 @@ export class KbPagesController {
   async createPage(
     @GetUser() user: AuthUser,
     @Param('spaceId', new ZodValidationPipe(uuidSchema)) spaceId: string,
-    @Body(new ZodValidationPipe(createKbPageSchema)) body: CreateKbPageInput,
+    @Body({
+      schema: createKbPageSchema,
+      pipes: [new ZodValidationPipe(createKbPageSchema)],
+    })
+    body: CreateKbPageInput,
   ): Promise<KbPageDetail> {
     return this.pages.createPage(user, spaceId, body);
   }
@@ -110,19 +122,25 @@ export class KbPagesController {
 
   @Patch('pages/:pageId')
   @Audit({ action: 'kb.page_update', entity: 'kb_page' })
+  @ApiIdempotencyKey()
   @ApiOperation({ summary: 'Обновить текст, заголовок, статус или закрепление статьи/папки' })
   @ApiOkResponse({ standardSchema: kbPageDetailSchema })
   @ApiErrors(400, 401, 403, 404, 409, 422)
   async updatePage(
     @GetUser() user: AuthUser,
     @Param('pageId', new ZodValidationPipe(uuidSchema)) pageId: string,
-    @Body(new ZodValidationPipe(updateKbPageSchema)) body: UpdateKbPageInput,
+    @Body({
+      schema: updateKbPageSchema,
+      pipes: [new ZodValidationPipe(updateKbPageSchema)],
+    })
+    body: UpdateKbPageInput,
   ): Promise<KbPageDetail> {
     return this.pages.updatePage(user, pageId, body);
   }
 
   @Post('pages/:pageId/move')
   @Audit({ action: 'kb.page_move', entity: 'kb_page' })
+  @ApiIdempotencyKey()
   @HttpCode(200)
   @ApiOperation({ summary: 'Переместить или переупорядочить узел в дереве базы знаний' })
   @ApiOkResponse({ standardSchema: kbTreeResponseSchema })
@@ -130,13 +148,18 @@ export class KbPagesController {
   async movePage(
     @GetUser() user: AuthUser,
     @Param('pageId', new ZodValidationPipe(uuidSchema)) pageId: string,
-    @Body(new ZodValidationPipe(moveKbPageSchema)) body: MoveKbPageInput,
+    @Body({
+      schema: moveKbPageSchema,
+      pipes: [new ZodValidationPipe(moveKbPageSchema)],
+    })
+    body: MoveKbPageInput,
   ): Promise<KbTreeResponse> {
     return this.tree.movePage(user, pageId, body);
   }
 
   @Post('pages/:pageId/archive')
   @Audit({ action: 'kb.page_archive', entity: 'kb_page' })
+  @ApiIdempotencyKey()
   @HttpCode(200)
   @ApiOperation({ summary: 'Архивировать статью или папку вместе с поддеревом' })
   @ApiOkResponse({ standardSchema: kbPageDetailSchema })
@@ -150,6 +173,7 @@ export class KbPagesController {
 
   @Post('pages/:pageId/restore')
   @Audit({ action: 'kb.page_restore', entity: 'kb_page' })
+  @ApiIdempotencyKey()
   @HttpCode(200)
   @ApiOperation({ summary: 'Восстановить статью или папку из архива' })
   @ApiOkResponse({ standardSchema: kbPageDetailSchema })
@@ -163,6 +187,7 @@ export class KbPagesController {
 
   @Delete('pages/:pageId')
   @Audit({ action: 'kb.page_delete', entity: 'kb_page' })
+  @ApiIdempotencyKey()
   @HttpCode(204)
   @ApiNoContentResponse()
   @ApiOperation({ summary: 'Удалить пустой черновик или архивный узел' })
@@ -199,6 +224,7 @@ export class KbPagesController {
 
   @Post('pages/:pageId/revisions/:version/restore')
   @Audit({ action: 'kb.page_revision_restore', entity: 'kb_page' })
+  @ApiIdempotencyKey()
   @HttpCode(200)
   @ApiOperation({ summary: 'Восстановить статью из указанной версии (создаётся новая версия)' })
   @ApiOkResponse({ standardSchema: kbPageDetailSchema })

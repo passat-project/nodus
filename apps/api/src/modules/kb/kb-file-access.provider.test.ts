@@ -13,7 +13,10 @@ describe('KbFileAccessContributor', () => {
   const userId = '00000000-0000-4000-8000-00000000u001';
 
   it('возвращает null для файла, которого нет в kb_page_files (не ломает чат и письма)', async () => {
-    const repo = { findPageBindingsByFileId: vi.fn().mockResolvedValue([]) };
+    const repo = {
+      findPageBindingsByFileId: vi.fn().mockResolvedValue([]),
+      findPageAncestorsByIds: vi.fn().mockResolvedValue(new Map()),
+    };
     const access = { resolveSpacesAccess: vi.fn(), canReadPage: vi.fn() };
     const flags = { isEnabled: vi.fn().mockResolvedValue(true) };
     const roles = { effectivePermissions: vi.fn() };
@@ -35,6 +38,11 @@ describe('KbFileAccessContributor', () => {
       findPageBindingsByFileId: vi
         .fn()
         .mockResolvedValue([{ pageId: 'p1', status: 'published', authorId: 'a1', space }]),
+      findPageAncestorsByIds: vi
+        .fn()
+        .mockResolvedValue(
+          new Map([['p1', [{ id: 'root', status: 'published', authorId: 'a1' }]]]),
+        ),
     };
     const access = {
       resolveSpacesAccess: vi
@@ -77,6 +85,7 @@ describe('KbFileAccessContributor', () => {
       findPageBindingsByFileId: vi
         .fn()
         .mockResolvedValue([{ pageId: 'p1', status: 'published', authorId: userId, space }]),
+      findPageAncestorsByIds: vi.fn().mockResolvedValue(new Map()),
     };
     const access = {
       resolveSpacesAccess: vi.fn().mockResolvedValue(
@@ -111,6 +120,51 @@ describe('KbFileAccessContributor', () => {
     });
 
     flags.isEnabled.mockResolvedValueOnce(false);
+    expect(await contributor.check(fileId, userId)).toEqual({
+      canView: false,
+      canEdit: false,
+      deny: true,
+    });
+  });
+
+  it('возвращает deny: true для вложения опубликованной статьи под скрытым черновым предком', async () => {
+    const space = { id: 's1', kind: 'corporate' };
+    const repo = {
+      findPageBindingsByFileId: vi
+        .fn()
+        .mockResolvedValue([{ pageId: 'p1', status: 'published', authorId: 'a1', space }]),
+      findPageAncestorsByIds: vi
+        .fn()
+        .mockResolvedValue(
+          new Map([['p1', [{ id: 'draft-parent', status: 'draft', authorId: 'a1' }]]]),
+        ),
+    };
+    const access = {
+      resolveSpacesAccess: vi
+        .fn()
+        .mockResolvedValue(
+          new Map([
+            [
+              's1',
+              { canRead: true, canEdit: false, canManage: false, readOnlyReason: 'no_edit_access' },
+            ],
+          ]),
+        ),
+      canReadPage: vi.fn(
+        (node: { status: string; authorId: string }) =>
+          node.status === 'published' || node.authorId === userId,
+      ),
+    };
+    const flags = { isEnabled: vi.fn().mockResolvedValue(true) };
+    const roles = { effectivePermissions: vi.fn().mockResolvedValue([Permission.DIRECTORY_READ]) };
+
+    const contributor = new KbFileAccessContributor(
+      repo as never,
+      access as never,
+      flags as never,
+      roles as never,
+    );
+
     expect(await contributor.check(fileId, userId)).toEqual({
       canView: false,
       canEdit: false,

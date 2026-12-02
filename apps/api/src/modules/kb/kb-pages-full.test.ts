@@ -214,6 +214,11 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
     const pinOnly = buildKbPageUpdatePlan(makePageRow() as never, 2, { isPinned: true }, actor.id);
     expect(pinOnly.contentChanged).toBe(false);
     expect(pinOnly.revision).toBeUndefined();
+
+    // Публикация черновика без правки текста всё равно пишет опубликованный снимок ревизии.
+    const publishOnly = buildKbPageUpdatePlan(draft as never, 1, { status: 'published' }, actor.id);
+    expect(publishOnly.publishedJustNow).toBe(true);
+    expect(publishOnly.revision).toMatchObject({ version: 2, status: 'published' });
   });
 
   it('getTree, getPage, createPage, updatePage, archivePage, restorePage, deletePage и searchInSpace', async () => {

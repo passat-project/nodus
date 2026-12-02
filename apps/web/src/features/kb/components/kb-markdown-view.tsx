@@ -4,6 +4,7 @@ import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import {
   KB_FILE_TOKEN_PREFIX,
+  KB_HEADING_SLUG_MAX,
   slugifyKbText,
   type KbCalloutKind,
   type KbPageAttachment,
@@ -75,7 +76,7 @@ export const KbMarkdownView = memo(function KbMarkdownView({
   // чтобы `id` на H1–H3 1-в-1 совпадали с `extractMarkdownToc`.
   const headingCounts = new Map<string, number>();
   const nextHeadingId = (children: ReactNode): string => {
-    const base = slugifyKbText(extractText(children));
+    const base = slugifyKbText(extractText(children), KB_HEADING_SLUG_MAX, 'section');
     const count = (headingCounts.get(base) ?? 0) + 1;
     headingCounts.set(base, count);
     return count === 1 ? base : `${base}-${count}`;

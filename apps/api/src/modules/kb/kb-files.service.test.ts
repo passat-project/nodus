@@ -33,10 +33,21 @@ describe('KbFilesService', () => {
         : vi.fn().mockResolvedValue({ createdAt: new Date('2026-12-02T10:00:00.000Z') }),
       detachFile: vi.fn().mockResolvedValue(overrides?.detachCount ?? 1),
       countFileBindings: vi.fn().mockResolvedValue(overrides?.remainingBindings ?? 0),
+      ancestorChain: vi.fn().mockResolvedValue([
+        {
+          id: pageId,
+          parentId: null,
+          kind: 'page',
+          title: 'Статья',
+          status: 'published',
+          authorId: actor.id,
+        },
+      ]),
     };
     const access = {
       resolveSpaceAccess: vi.fn().mockResolvedValue(writableAccess),
       assertSpaceWritable: vi.fn(),
+      canReadPage: vi.fn().mockReturnValue(true),
     };
     const txRunner = { run: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({})) };
     const signedUrls = {
@@ -135,5 +146,36 @@ describe('KbFilesService', () => {
     const shared = makeService({ detachCount: 1, remainingBindings: 1 });
     await shared.service.deleteFile(actor, pageId, fileId);
     expect(shared.storage.remove).not.toHaveBeenCalled();
+
+    // Анти-оракул: читатель без canEdit получает 404 на чужой черновик (до 403 assertSpaceWritable).
+    const hidden = makeService();
+    hidden.repo.findById.mockResolvedValue({
+      id: pageId,
+      status: 'draft',
+      authorId: '00000000-0000-4000-8000-000000000099',
+      space: { id: 's1' },
+    });
+    const readerAccess = {
+      canRead: true,
+      canEdit: false,
+      canManage: false,
+      readOnlyReason: 'no_edit_access',
+    };
+    const hiddenService = new KbFilesService(
+      hidden.repo as never,
+      {
+        resolveSpaceAccess: vi.fn().mockResolvedValue(readerAccess),
+        assertSpaceWritable: vi.fn(() => {
+          throw new Error('must not leak 403');
+        }),
+        canReadPage: vi.fn().mockReturnValue(false),
+      } as never,
+      { run: vi.fn() } as never,
+      hidden.signedUrls as never,
+      hidden.storage as never,
+    );
+    await expect(hiddenService.deleteFile(actor, pageId, fileId)).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
   });
 });

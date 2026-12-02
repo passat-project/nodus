@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 
 /** Срез правил доступа корпоративной базы для расчёта прав. */
@@ -114,5 +115,47 @@ export class KbAccessRepository {
       authorId: row.page.authorId,
       space: row.page.space,
     }));
+  }
+
+  /**
+   * Загружает цепочки предков (без самого узла) для пачки страниц одним рекурсивным CTE.
+   * Используется `KbFileAccessContributor`, чтобы вложения опубликованных статей под
+   * черновым или архивным родителем оставались недоступны читателю без `canEdit`.
+   */
+  async findPageAncestorsByIds(
+    pageIds: readonly string[],
+  ): Promise<Map<string, { id: string; status: string; authorId: string }[]>> {
+    const result = new Map<string, { id: string; status: string; authorId: string }[]>();
+    const uniqueIds = [...new Set(pageIds)];
+    if (uniqueIds.length === 0) return result;
+
+    const rows = await this.prisma.$queryRaw<
+      { originId: string; id: string; status: string; authorId: string }[]
+    >(Prisma.sql`
+      WITH RECURSIVE chain(origin_id, id, parent_id, status, author_id, depth, visited) AS (
+        SELECT p.id, p.id, p.parent_id, p.status, p.author_id, 0, ARRAY[p.id]
+        FROM kb_pages p
+        WHERE p.id = ANY(${uniqueIds}::uuid[])
+        UNION ALL
+        SELECT c.origin_id, a.id, a.parent_id, a.status, a.author_id, c.depth + 1, c.visited || a.id
+        FROM kb_pages a
+        JOIN chain c ON a.id = c.parent_id
+        WHERE c.depth < 32 AND NOT (a.id = ANY(c.visited))
+      )
+      SELECT origin_id AS "originId", id, status, author_id AS "authorId"
+      FROM chain
+      WHERE depth > 0
+      ORDER BY depth ASC
+    `);
+
+    for (const row of rows) {
+      let list = result.get(row.originId);
+      if (!list) {
+        list = [];
+        result.set(row.originId, list);
+      }
+      list.push({ id: row.id, status: row.status, authorId: row.authorId });
+    }
+    return result;
   }
 }

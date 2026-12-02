@@ -53,10 +53,7 @@ export class KbFilesService {
       );
     }
 
-    const page = await this.repository.findById(pageId);
-    if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
-    const spaceAccess = await this.access.resolveSpaceAccess(page.space, actor, { fresh: true });
-    this.access.assertSpaceWritable(spaceAccess);
+    const page = await this.loadWritablePage(actor, pageId);
 
     if (page.status === 'archived') {
       throw new DomainException(ErrorCode.CONFLICT, 'Cannot upload file to archived page');
@@ -114,10 +111,7 @@ export class KbFilesService {
    * Это предотвращает возврат доступа бывшему автору через owner-фолбэк `OfficeSessionService`.
    */
   async deleteFile(actor: KbActor, pageId: string, fileId: string): Promise<void> {
-    const page = await this.repository.findById(pageId);
-    if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
-    const spaceAccess = await this.access.resolveSpaceAccess(page.space, actor, { fresh: true });
-    this.access.assertSpaceWritable(spaceAccess);
+    await this.loadWritablePage(actor, pageId);
 
     const shouldRemoveObject = await this.txRunner.run(async (tx) => {
       const deleted = await this.repository.detachFile(tx, pageId, fileId);
@@ -129,5 +123,23 @@ export class KbFilesService {
     if (shouldRemoveObject) {
       await this.storage.remove([fileId]).catch(() => undefined);
     }
+  }
+
+  /** Загружает страницу и проверяет право записи без оракула существования скрытых черновиков/архивов. */
+  private async loadWritablePage(actor: KbActor, pageId: string) {
+    const page = await this.repository.findById(pageId);
+    if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+    const spaceAccess = await this.access.resolveSpaceAccess(page.space, actor, { fresh: true });
+    if (!spaceAccess.canEdit) {
+      const chain = await this.repository.ancestorChain(page.id);
+      const visible =
+        this.access.canReadPage(page, spaceAccess, actor.id) &&
+        chain
+          .slice(1)
+          .every((ancestor) => this.access.canReadPage(ancestor, spaceAccess, actor.id));
+      if (!visible) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+    }
+    this.access.assertSpaceWritable(spaceAccess);
+    return page;
   }
 }
