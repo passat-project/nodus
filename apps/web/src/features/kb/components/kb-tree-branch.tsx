@@ -35,10 +35,8 @@ export const KB_TREE_ROOT_DROP_ID = 'kb-drop-root';
 export const KB_TREE_ROOT_BOTTOM_DROP_ID = 'kb-drop-root-bottom';
 /** Базовый левый отступ корневого уровня иерархического дерева в пикселях. */
 const TREE_BASE_PAD_PX = 6;
-/** Шаг горизонтального отступа каждого уровня вложенности (канон Primer / Fluent 2). */
+/** Шаг горизонтального отступа каждого уровня вложенности (канон Notion / Confluence / Fluent 2). */
 const TREE_INDENT_PX = 16;
-/** Смещение вертикальной линии ветки ровно к центру кнопки-шеврона (`size-4` = 16px). */
-const TREE_GUIDE_CENTER_OFFSET_PX = TREE_BASE_PAD_PX + 8;
 
 /**
  * Полноширинный заголовок «Разделы и статьи», одновременно работающий как зона сброса DnD
@@ -116,8 +114,8 @@ export interface KbTreeBranchViewProps {
 
 /**
  * Рекурсивный узел дерева папок и статей базы знаний с DnD, мгновенным раскрытием
- * папок-контейнеров по клику (модель Confluence/Obsidian), вертикальной направляющей
- * вложенности (канон Primer/Fluent 2) и ПКМ-меню (#1208).
+ * папок-контейнеров по клику (модель Confluence/Obsidian), чистыми отступами вложенности
+ * (`+16px`/уровень со слотом шеврона) и ПКМ-меню (#1208).
  * Вынесен из `kb-tree.tsx` по правилу I5 (≤ 300 строк).
  */
 export function KbTreeBranchView({
@@ -143,13 +141,8 @@ export function KbTreeBranchView({
   const draggableEnabled = canEdit && item.status !== 'archived';
   /** Показывать ли пустой слот шеврона: на всех вложенных уровнях и на корне, если есть ветки. */
   const showChevronSlot = hasChildren || depth > 0 || reserveChevronSlot;
-  /**
-   * Внешний и внутренний отступы строки: плашка дочернего узла (`depth > 0`) начинается
-   * с зазором `6px` правее вертикальной линии родителя (стиль Obsidian/Linear), не разрезая
-   * скруглённый фон выделения, а сумма `margin + padding` сохраняет шаг `+16px` на уровень.
-   */
-  const rowMarginLeft = depth > 0 ? depth * TREE_INDENT_PX + 4 : 0;
-  const rowPaddingLeft = depth > 0 ? 2 : showChevronSlot ? TREE_BASE_PAD_PX : 10;
+  /** Внутренний левый отступ строки: полноширинная плашка с шагом `+16px` на уровень (плоская база — `10px`). */
+  const rowPaddingLeft = showChevronSlot ? TREE_BASE_PAD_PX + depth * TREE_INDENT_PX : 10;
 
   const {
     attributes,
@@ -173,7 +166,7 @@ export function KbTreeBranchView({
   const rowContent = (
     <div
       ref={setRowRef}
-      style={{ marginLeft: `${rowMarginLeft}px`, paddingLeft: `${rowPaddingLeft}px` }}
+      style={{ paddingLeft: `${rowPaddingLeft}px` }}
       className={cn(
         'group flex items-start gap-1 rounded-lg pr-2 text-sm transition-colors',
         selected
@@ -302,13 +295,7 @@ export function KbTreeBranchView({
       )}
 
       {hasChildren && isExpanded && children.length > 0 ? (
-        <div className="relative mt-0.5 space-y-0.5">
-          {/* Тихая вертикальная направляющая от центра шеврона папки до её последнего ребёнка. */}
-          <span
-            aria-hidden
-            style={{ left: `${TREE_GUIDE_CENTER_OFFSET_PX + depth * TREE_INDENT_PX}px` }}
-            className="pointer-events-none absolute top-0.5 bottom-1.5 z-10 w-px bg-border/75"
-          />
+        <div className="mt-0.5 space-y-0.5">
           {children.map((child) => (
             <KbTreeBranchView
               key={child.item.id}
