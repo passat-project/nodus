@@ -115,15 +115,15 @@ export function KbTree({
   const searchActive = searchQuery.trim().length >= 2;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-muted/40">
-      <div className="flex items-center gap-1.5 px-2.5 pt-2.5 pb-1.5">
+    <div className="flex h-full min-h-0 flex-col bg-card">
+      <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-2.5">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder={t.searchPlaceholder}
-            className="h-8 pr-7 pl-8 text-xs"
+            className="h-8 pr-7 pl-8 text-sm"
           />
           {searchQuery ? (
             <button
@@ -145,12 +145,12 @@ export function KbTree({
                 size="icon"
                 title={t.createItem}
                 aria-label={t.createItem}
-                className="size-8 shrink-0"
+                className="size-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <Plus className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent align="start" className="w-44">
               <DropdownMenuItem onSelect={() => onCreateNode('page', null)}>
                 <FilePlus2 className="size-4" />
                 {t.newPage}
@@ -164,7 +164,7 @@ export function KbTree({
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
         {searchActive ? (
           <div className="space-y-1">
             {searching ? (

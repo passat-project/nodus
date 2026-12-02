@@ -23,8 +23,8 @@ import {
   KbCreateNodeDialog,
   KbPageReaderBody,
   KbReadOnlyBanner,
+  KbSpaceEmptyHeader,
   KbSpaceOverview,
-  KbSpaceSidebarHeader,
   KbTreeSkeleton,
 } from './kb-space-overview.js';
 import { KbTree } from './kb-tree.js';
@@ -37,9 +37,11 @@ export interface KbSpaceWorkspaceProps {
   selectedPageId: string | null;
   onSelectPage: (pageId: string | null) => void;
   embedded?: boolean;
-  /** Выпадающий переключатель баз знаний для шапки левой панели (на основном экране `/kb`). */
-  spaceSwitcher?: React.ReactNode;
-  headerExtra?: React.ReactNode;
+  /** Фабрика переключателя баз знаний для начала хлебных крошек шапки с доступом к настройкам. */
+  renderSpaceSwitcher?: (ctx: {
+    canManage: boolean;
+    onOpenSettings: () => void;
+  }) => React.ReactNode;
   /** Уведомляет контейнер о наличии несохранённых правок в редакторе (для подтверждения смены базы). */
   onDirtyChange?: (dirty: boolean) => void;
 }
@@ -47,16 +49,15 @@ export interface KbSpaceWorkspaceProps {
 /**
  * Универсальная рабочая зона одной базы знаний (#1208):
  * работает и на основном экране `/kb`, и в `embedded`-режиме вкладки «База знаний» проекта.
- * Объединяет дерево слева, обзор базы / безопасный ридер / Tiptap-редактор в центре
- * и выдвижную правую панель оглавления и версий.
+ * Левая колонка выполнена в грамматике Мессенджера (`bg-card`, шапка `h-14` с поиском и `+`),
+ * справа — шапка `h-14` с переключателем базы в начале хлебных крошек, ридер/редактор и правая панель.
  */
 export function KbSpaceWorkspace({
   spaceId,
   selectedPageId,
   onSelectPage,
   embedded = false,
-  spaceSwitcher,
-  headerExtra,
+  renderSpaceSwitcher,
   onDirtyChange,
 }: KbSpaceWorkspaceProps) {
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -183,7 +184,23 @@ export function KbSpaceWorkspace({
   };
 
   const canEdit = Boolean(space?.access.canEdit);
+  const canManage = Boolean(space?.access.canManage);
   const treeItems = tree?.items ?? [];
+  const openSettings = () => setSettingsOpen(true);
+  const openCreate = (kind: 'folder' | 'page', parentId: string | null) => {
+    setCreateDialog({ kind, parentId });
+    setNewNodeTitle('');
+  };
+  const togglePin = (item: Pick<KbTreeItem, 'id' | 'isPinned'>) =>
+    updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } });
+  const resolvedSpaceSwitcher = renderSpaceSwitcher?.({ canManage, onOpenSettings: openSettings });
+  const emptyHeader = (
+    <KbSpaceEmptyHeader
+      space={space}
+      spaceSwitcher={resolvedSpaceSwitcher}
+      onOpenSettings={openSettings}
+    />
+  );
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
@@ -191,54 +208,54 @@ export function KbSpaceWorkspace({
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <div
-          className={`flex h-full shrink-0 flex-col border-r border-border ${embedded ? 'w-60' : 'w-68'}`}
+          className={`flex h-full shrink-0 flex-col border-r border-border bg-card ${embedded ? 'w-60' : 'w-68'}`}
         >
-          <KbSpaceSidebarHeader
-            space={space}
-            spaceSwitcher={spaceSwitcher}
-            headerExtra={headerExtra}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-
-          <div className="min-h-0 flex-1">
-            {treeLoading ? (
-              <KbTreeSkeleton />
-            ) : (
-              <KbTree
-                spaceId={spaceId}
-                items={treeItems}
-                selectedPageId={selectedPageId}
-                canEdit={canEdit}
-                includeArchived={includeArchived}
-                onToggleArchived={setIncludeArchived}
-                onSelectPage={guardSelectPage}
-                onCreateNode={(kind, parentId) => {
-                  setCreateDialog({ kind, parentId });
-                  setNewNodeTitle('');
-                }}
-                onTogglePin={(item) =>
-                  updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } })
-                }
-                onArchive={(item) => void handleArchiveItem(item)}
-                onRestore={(item) => lifecycle.restore.mutate(item.id)}
-                onDelete={(item) => void handleDeleteItem(item)}
-                onMove={(pageId, parentId, position) =>
-                  movePage.mutate({ pageId, input: { parentId, position } })
-                }
-              />
-            )}
-          </div>
+          {treeLoading ? (
+            <KbTreeSkeleton />
+          ) : (
+            <KbTree
+              spaceId={spaceId}
+              items={treeItems}
+              selectedPageId={selectedPageId}
+              canEdit={canEdit}
+              includeArchived={includeArchived}
+              onToggleArchived={setIncludeArchived}
+              onSelectPage={guardSelectPage}
+              onCreateNode={openCreate}
+              onTogglePin={togglePin}
+              onArchive={(item) => void handleArchiveItem(item)}
+              onRestore={(item) => lifecycle.restore.mutate(item.id)}
+              onDelete={(item) => void handleDeleteItem(item)}
+              onMove={(pageId, parentId, position) =>
+                movePage.mutate({ pageId, input: { parentId, position } })
+              }
+            />
+          )}
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
-          {selectedPageId && pageLoading ? (
-            <KbArticleSkeleton />
-          ) : page ? (
+          {!page ? (
+            <>
+              {emptyHeader}
+              {selectedPageId && pageLoading ? (
+                <KbArticleSkeleton />
+              ) : (
+                <KbSpaceOverview
+                  space={space}
+                  treeItems={treeItems}
+                  canEdit={canEdit}
+                  onCreateNode={openCreate}
+                  onSelectPage={guardSelectPage}
+                />
+              )}
+            </>
+          ) : (
             <>
               <KbArticleHeader
                 page={page}
                 editing={editing}
                 rightOpen={rightOpen}
+                spaceSwitcher={resolvedSpaceSwitcher}
                 onSelectBreadcrumb={guardSelectPage}
                 onStartEdit={() => {
                   setConflict(null);
@@ -250,14 +267,12 @@ export function KbSpaceWorkspace({
                     input: { status: page.status === 'published' ? 'draft' : 'published' },
                   })
                 }
-                onTogglePin={() =>
-                  updatePage.mutate({ pageId: page.id, input: { isPinned: !page.isPinned } })
-                }
+                onTogglePin={() => togglePin(page)}
                 onToggleRightPanel={() => setRightOpen((prev) => !prev)}
                 onArchive={() => void handleArchiveItem(page)}
                 onRestore={() => lifecycle.restore.mutate(page.id)}
                 onDelete={() => void handleDeleteItem(page)}
-                onOpenSpaceSettings={() => setSettingsOpen(true)}
+                onOpenSpaceSettings={openSettings}
               />
 
               <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -271,8 +286,7 @@ export function KbSpaceWorkspace({
                     conflict={conflict}
                     onSave={handleSaveEditor}
                     onCancel={() => {
-                      if (dirty && !window.confirm(t.unsavedConfirm)) return;
-                      resetEditor();
+                      if (!dirty || window.confirm(t.unsavedConfirm)) resetEditor();
                     }}
                     onLoadFresh={() => {
                       setConflict(null);
@@ -286,20 +300,12 @@ export function KbSpaceWorkspace({
                   <KbPageReaderBody
                     page={page}
                     canEdit={canEdit}
-                    onCreateChild={(kind, parentId) => setCreateDialog({ kind, parentId })}
+                    onCreateChild={openCreate}
                     onNavigatePage={guardSelectPage}
                   />
                 )}
               </div>
             </>
-          ) : (
-            <KbSpaceOverview
-              space={space}
-              treeItems={treeItems}
-              canEdit={canEdit}
-              onCreateNode={(kind, parentId) => setCreateDialog({ kind, parentId })}
-              onSelectPage={guardSelectPage}
-            />
           )}
         </div>
 

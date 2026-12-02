@@ -1,9 +1,9 @@
+import type { ReactNode } from 'react';
 import {
   Archive,
   ChevronRight,
   Copy,
   FileText,
-  Folder,
   MoreHorizontal,
   PanelRight,
   Pencil,
@@ -33,6 +33,8 @@ export interface KbArticleHeaderProps {
   page: KbPageDetail;
   editing: boolean;
   rightOpen: boolean;
+  /** Кликабельный переключатель базы знаний — первый узел хлебных крошек шапки. */
+  spaceSwitcher?: ReactNode;
   onSelectBreadcrumb: (pageId: string) => void;
   onStartEdit: () => void;
   onPublishToggle: () => void;
@@ -45,14 +47,15 @@ export interface KbArticleHeaderProps {
 }
 
 /**
- * Верхняя панель карточки статьи/папки (#1208) с фиксированной высотой `h-12` (48px),
- * совпадающей по горизонтальному бордюру с шапкой дерева и правой панели.
- * Показывает только родительский путь (без дублирования заголовка `h1`) и главные действия.
+ * Верхняя панель карточки статьи/папки (#1208) с канонической высотой `h-14` (56px),
+ * совпадающей по горизонтальному бордюру с шапкой `[Поиск… | +]` слева и правой панелью.
+ * Первым узлом крошек выступает переключатель базы знаний, за ним — родительские разделы.
  */
 export function KbArticleHeader({
   page,
   editing,
   rightOpen,
+  spaceSwitcher,
   onSelectBreadcrumb,
   onStartEdit,
   onPublishToggle,
@@ -78,35 +81,28 @@ export function KbArticleHeader({
   };
 
   return (
-    <header className="flex h-12 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-card px-4">
+    <header className="flex h-14 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-card px-3">
       <nav
         aria-label={t.treeSection}
-        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground"
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-muted-foreground"
       >
-        {page.breadcrumbs.length > 0 ? (
-          page.breadcrumbs.map((crumb, index) => (
-            <span key={crumb.id} className="flex min-w-0 items-center gap-1.5">
-              {index === 0 ? (
-                crumb.kind === 'folder' ? (
-                  <Folder className="size-3.5 shrink-0 opacity-70" />
-                ) : (
-                  <FileText className="size-3.5 shrink-0 opacity-70" />
-                )
-              ) : (
-                <ChevronRight className="size-3.5 shrink-0 opacity-60" />
-              )}
-              <button
-                type="button"
-                onClick={() => onSelectBreadcrumb(crumb.id)}
-                className="truncate font-medium transition-colors hover:text-foreground hover:underline"
-              >
-                {crumb.title}
-              </button>
-            </span>
-          ))
-        ) : (
-          <span className="truncate font-medium text-muted-foreground">{page.spaceName}</span>
+        {spaceSwitcher ?? (
+          <span className="truncate px-1 text-sm font-semibold text-foreground">
+            {page.spaceName}
+          </span>
         )}
+        {page.breadcrumbs.map((crumb) => (
+          <span key={crumb.id} className="flex min-w-0 items-center gap-1">
+            <ChevronRight className="size-3.5 shrink-0 opacity-60" />
+            <button
+              type="button"
+              onClick={() => onSelectBreadcrumb(crumb.id)}
+              className="truncate font-medium transition-colors hover:text-foreground hover:underline"
+            >
+              {crumb.title}
+            </button>
+          </span>
+        ))}
       </nav>
 
       <div className="flex shrink-0 items-center gap-1.5">

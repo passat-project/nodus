@@ -130,8 +130,10 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
       expect(screen.getByRole('button', { name: 'Навигация и единый поиск' })).toBeTruthy();
     });
 
-    // Открытие настроек базы знаний через кнопку шестерёнки.
-    fireEvent.click(screen.getByTitle(ui.kb.editSpace));
+    // Открытие настроек базы знаний через выпадающий переключатель базы в хлебных крошках.
+    const spaceSwitcher = screen.getByRole('button', { name: ui.kb.tabSpaces });
+    fireEvent.pointerDown(spaceSwitcher, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText(ui.kb.editSpace));
     await waitFor(() => {
       expect(screen.getByText(ui.kb.spaceDialogEditTitle)).toBeTruthy();
     });

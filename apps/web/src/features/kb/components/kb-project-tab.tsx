@@ -93,17 +93,19 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
             onSelectPage={setSelectedPageId}
             onDirtyChange={setWorkspaceDirty}
             embedded
-            spaceSwitcher={
+            renderSpaceSwitcher={({ canManage: canManageCurrent, onOpenSettings }) => (
               <KbProjectSpaceSwitcher
                 ownSpace={data.ownSpace}
                 linkedSpaces={data.linkedSpaces}
                 activeSpaceId={resolvedSpaceId}
                 canManage={data.canManageProjectKb}
+                canManageSpace={canManageCurrent}
                 creatingOwn={createSpace.isPending}
                 onSelectSpace={handleSelectSpace}
                 onCreateOwnSpace={() => void handleCreateOwnSpace()}
                 onOpenLinkDialog={() => setLinkDialogOpen(true)}
                 onUnlinkSpace={(spaceId) => unlink.mutate(spaceId)}
+                onOpenSpaceSettings={onOpenSettings}
                 onOpenFullModule={() =>
                   void navigate({
                     to: '/kb/spaces/$spaceId',
@@ -111,7 +113,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
                   })
                 }
               />
-            }
+            )}
           />
         </div>
       ) : (

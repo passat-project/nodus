@@ -67,7 +67,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
     >
       {open && page ? (
         <div className="flex h-full w-56 flex-col">
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-2.5">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-2.5">
             <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 text-xs">
               <button
                 type="button"

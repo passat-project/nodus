@@ -108,15 +108,17 @@ export function KbPage() {
           selectedPageId={selectedPageId}
           onSelectPage={handleSelectPage}
           onDirtyChange={setWorkspaceDirty}
-          spaceSwitcher={
+          renderSpaceSwitcher={({ canManage, onOpenSettings }) => (
             <KbSpaceSwitcher
               spaces={spaces}
               activeSpaceId={activeSpaceId}
               canCreateSpace={canCreateSpace}
+              canManageSpace={canManage}
               onSelectSpace={handleSelectSpace}
               onCreateSpace={() => setCreateOpen(true)}
+              onOpenSpaceSettings={onOpenSettings}
             />
-          }
+          )}
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">

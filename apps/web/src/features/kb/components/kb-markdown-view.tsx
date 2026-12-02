@@ -131,7 +131,7 @@ export const KbMarkdownView = memo(function KbMarkdownView({
           li: ({ children, className }) => (
             <li
               className={cn(
-                'leading-relaxed',
+                'leading-6',
                 className?.includes('task-list-item') && 'flex items-start gap-2',
               )}
             >
@@ -140,12 +140,14 @@ export const KbMarkdownView = memo(function KbMarkdownView({
           ),
           input: ({ type, checked }) =>
             type === 'checkbox' ? (
-              <input
-                type="checkbox"
-                checked={Boolean(checked)}
-                readOnly
-                className="mt-1 size-4 accent-primary"
-              />
+              <span className="inline-flex h-6 shrink-0 items-center">
+                <input
+                  type="checkbox"
+                  checked={Boolean(checked)}
+                  readOnly
+                  className="size-4 accent-primary"
+                />
+              </span>
             ) : null,
           blockquote: ({ children }) => {
             const text = extractText(children).trimStart();

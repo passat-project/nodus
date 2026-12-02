@@ -1,4 +1,13 @@
-import { BookOpen, Check, ChevronsUpDown, ExternalLink, Link2, Plus, Unlink } from 'lucide-react';
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  ExternalLink,
+  Link2,
+  Plus,
+  Settings2,
+  Unlink,
+} from 'lucide-react';
 import { ui, type KbSpaceSummary } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -14,30 +23,36 @@ import { kbSpaceIconComponent, kbSpaceToneColor } from '../lib/kb-icons.js';
 
 const t = ui.kb;
 
+/** Параметры выпадающего переключателя баз знаний в начале хлебных крошек шапки. */
 export interface KbSpaceSwitcherProps {
   spaces: readonly KbSpaceSummary[];
   activeSpaceId: string;
   canCreateSpace: boolean;
+  canManageSpace?: boolean;
   onSelectSpace: (spaceId: string) => void;
   onCreateSpace: () => void;
+  onOpenSpaceSettings?: () => void;
 }
 
 /**
- * Компактный переключатель баз знаний в шапке левой панели дерева (#1208):
- * объединяет выбор корпоративных/проектных баз и создание новой базы в одном выпадающем
- * меню, оставляя максимум горизонтального пространства статье и редактору.
+ * Компактный переключатель баз знаний в начале хлебных крошек шапки (#1208):
+ * объединяет выбор корпоративных/проектных баз, открытие настроек текущей базы
+ * и создание новой базы, оставляя левую колонку 1-в-1 в стиле Мессенджера (`[Поиск… | +]`).
  */
 export function KbSpaceSwitcher({
   spaces,
   activeSpaceId,
   canCreateSpace,
+  canManageSpace = false,
   onSelectSpace,
   onCreateSpace,
+  onOpenSpaceSettings,
 }: KbSpaceSwitcherProps) {
   const active = spaces.find((s) => s.id === activeSpaceId) ?? spaces[0] ?? null;
   const corporate = spaces.filter((s) => s.kind === 'corporate');
   const project = spaces.filter((s) => s.kind === 'project');
   const ActiveIcon = active ? kbSpaceIconComponent(active.icon) : null;
+  const showSettings = Boolean(canManageSpace && onOpenSpaceSettings);
 
   return (
     <DropdownMenu>
@@ -46,20 +61,20 @@ export function KbSpaceSwitcher({
           type="button"
           aria-label={t.tabSpaces}
           title={active?.name ?? t.tabSpaces}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors hover:bg-accent/60"
+          className="inline-flex h-8 max-w-60 shrink-0 items-center gap-1.5 rounded-lg px-2 text-left transition-colors hover:bg-accent/60"
         >
           {active && ActiveIcon ? (
             <span
               style={{ color: kbSpaceToneColor(active.tone) }}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted ring-1 ring-border"
+              className="flex size-5 shrink-0 items-center justify-center rounded bg-muted ring-1 ring-border"
             >
-              <ActiveIcon className="size-3.5" />
+              <ActiveIcon className="size-3" />
             </span>
           ) : null}
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+          <span className="min-w-0 truncate text-sm font-semibold text-foreground">
             {active?.name ?? t.tabSpaces}
           </span>
-          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
 
@@ -97,13 +112,21 @@ export function KbSpaceSwitcher({
           </>
         ) : null}
 
-        {canCreateSpace ? (
+        {showSettings || canCreateSpace ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={onCreateSpace}>
-              <Plus className="size-4" />
-              {t.createSpace}
-            </DropdownMenuItem>
+            {showSettings ? (
+              <DropdownMenuItem onSelect={onOpenSpaceSettings}>
+                <Settings2 className="size-4" />
+                {t.editSpace}
+              </DropdownMenuItem>
+            ) : null}
+            {canCreateSpace ? (
+              <DropdownMenuItem onSelect={onCreateSpace}>
+                <Plus className="size-4" />
+                {t.createSpace}
+              </DropdownMenuItem>
+            ) : null}
           </>
         ) : null}
       </DropdownMenuContent>
@@ -147,30 +170,33 @@ export interface KbProjectSpaceSwitcherProps {
   linkedSpaces: readonly KbSpaceSummary[];
   activeSpaceId: string;
   canManage: boolean;
+  canManageSpace?: boolean;
   creatingOwn: boolean;
   onSelectSpace: (spaceId: string) => void;
   onCreateOwnSpace: () => void;
   onOpenLinkDialog: () => void;
   onUnlinkSpace: (spaceId: string) => void;
   onOpenFullModule: () => void;
+  onOpenSpaceSettings?: () => void;
 }
 
 /**
- * Компактный выпадающий переключатель баз в шапке вкладки «База знаний» проекта (#1208):
- * объединяет собственную базу проекта, подключённые корпоративные справочники,
- * привязку/отвязку справочника и переход в полный модуль БЗ в одной строке `h-12`.
+ * Компактный выпадающий переключатель баз в начале хлебных крошек вкладки «База знаний» проекта (#1208):
+ * объединяет собственную базу проекта, подключённые справочники, настройки базы и переход в полный раздел.
  */
 export function KbProjectSpaceSwitcher({
   ownSpace,
   linkedSpaces,
   activeSpaceId,
   canManage,
+  canManageSpace = false,
   creatingOwn,
   onSelectSpace,
   onCreateOwnSpace,
   onOpenLinkDialog,
   onUnlinkSpace,
   onOpenFullModule,
+  onOpenSpaceSettings,
 }: KbProjectSpaceSwitcherProps) {
   const isOwnActive = Boolean(ownSpace && activeSpaceId === ownSpace.id);
   const activeLinked = linkedSpaces.find((s) => s.id === activeSpaceId) ?? null;
@@ -186,15 +212,15 @@ export function KbProjectSpaceSwitcher({
           type="button"
           aria-label={t.tabSpaces}
           title={triggerTitle}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors hover:bg-accent/60"
+          className="inline-flex h-8 max-w-56 shrink-0 items-center gap-1.5 rounded-lg px-2 text-left transition-colors hover:bg-accent/60"
         >
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-primary ring-1 ring-border">
-            {isOwnActive ? <BookOpen className="size-3.5" /> : <Link2 className="size-3.5" />}
+          <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted text-primary ring-1 ring-border">
+            {isOwnActive ? <BookOpen className="size-3" /> : <Link2 className="size-3" />}
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
+          <span className="min-w-0 truncate text-sm font-semibold text-foreground">
             {triggerLabel}
           </span>
-          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
 
@@ -251,6 +277,12 @@ export function KbProjectSpaceSwitcher({
         ) : null}
 
         <DropdownMenuSeparator />
+        {canManageSpace && onOpenSpaceSettings ? (
+          <DropdownMenuItem onSelect={onOpenSpaceSettings}>
+            <Settings2 className="size-4" />
+            {t.editSpace}
+          </DropdownMenuItem>
+        ) : null}
         {canManage ? (
           <DropdownMenuItem onSelect={onOpenLinkDialog}>
             <Link2 className="size-4" />

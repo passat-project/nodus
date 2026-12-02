@@ -141,10 +141,11 @@ export function KbCreateNodeDialog({
 }
 
 /**
- * Шапка левой панели дерева базы знаний с единой высотой `h-12` (48px),
- * совпадающей по горизонтальному бордюру с шапкой статьи и правой панели.
+ * Верхняя шапка пустой/обзорной базы знаний (`h-14`, 56px), совпадающая по линии
+ * с шапкой `[Поиск… | +]` слева: гарантирует доступ к переключателю баз и настройкам,
+ * даже когда в текущей базе ещё нет ни одной статьи.
  */
-export function KbSpaceSidebarHeader({
+export function KbSpaceEmptyHeader({
   space,
   spaceSwitcher,
   headerExtra,
@@ -156,17 +157,19 @@ export function KbSpaceSidebarHeader({
   onOpenSettings: () => void;
 }) {
   return (
-    <div className="flex h-12 shrink-0 items-center justify-between gap-1 border-b border-border bg-card px-2.5">
-      {spaceSwitcher ? (
-        spaceSwitcher
-      ) : (
-        <span
-          title={space?.name}
-          className="min-w-0 flex-1 truncate px-1 text-sm font-semibold text-foreground"
-        >
-          {space?.name ?? '…'}
-        </span>
-      )}
+    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
+        {spaceSwitcher ? (
+          spaceSwitcher
+        ) : (
+          <span
+            title={space?.name}
+            className="min-w-0 truncate px-1 text-sm font-semibold text-foreground"
+          >
+            {space?.name ?? '…'}
+          </span>
+        )}
+      </div>
       <div className="flex shrink-0 items-center gap-0.5">
         {headerExtra}
         {space?.access.canManage ? (
@@ -176,14 +179,14 @@ export function KbSpaceSidebarHeader({
             size="icon"
             title={t.editSpace}
             aria-label={t.editSpace}
-            className="size-7"
+            className="size-8"
             onClick={onOpenSettings}
           >
-            <Settings2 className="size-3.5" />
+            <Settings2 className="size-4" />
           </Button>
         ) : null}
       </div>
-    </div>
+    </header>
   );
 }
 
@@ -263,13 +266,17 @@ export function KbReadOnlyBanner({ reason }: { reason: string | null | undefined
   );
 }
 
-/** Скелетон загрузки дерева разделов в левой панели БЗ. */
+/** Скелетон загрузки дерева разделов в левой панели БЗ с шапкой `h-14` вровень с правой частью. */
 export function KbTreeSkeleton() {
   return (
-    <div className="space-y-2 p-3">
-      <Skeleton className="h-8 w-full" />
-      <Skeleton className="h-6 w-4/5" />
-      <Skeleton className="h-6 w-3/4" />
+    <div className="flex h-full flex-col bg-card">
+      <div className="flex h-14 shrink-0 items-center border-b border-border px-2.5">
+        <Skeleton className="h-8 w-full" />
+      </div>
+      <div className="space-y-2 p-3">
+        <Skeleton className="h-6 w-4/5" />
+        <Skeleton className="h-6 w-3/4" />
+      </div>
     </div>
   );
 }
