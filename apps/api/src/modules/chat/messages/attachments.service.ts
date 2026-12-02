@@ -1,7 +1,12 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
-import { attachmentPreviewKind, ErrorCode, type MessageAttachment } from '@nodus/contracts';
+import {
+  attachmentPreviewKind,
+  ErrorCode,
+  type MessageAttachment,
+  type VoiceTranscriptStatus,
+} from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
@@ -12,11 +17,19 @@ import { safeFileName } from '../../../core/http/safe-file-name.js';
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_PENDING_ATTACHMENTS,
+  MAX_VOICE_BYTES,
+  MAX_VOICE_DURATION_MS,
   SYNC_PREVIEW_BYTES,
 } from './attachments.constants.js';
 import { AttachmentsRepository, type AttachmentRow } from './attachments.repository.js';
 import { ThumbnailQueue } from './thumbnail.queue.js';
 import { SYNC_PIXEL_LIMIT, ThumbnailService } from './thumbnail.service.js';
+import { VoiceProbeService } from '../voice/voice-probe.service.js';
+import {
+  isVoiceDurationAllowed,
+  normalizeVoiceMime,
+  parseWaveformField,
+} from '../voice/voice-validation.js';
 
 /** Брошенные загрузки (закрыл композер, не отправил): строка + объект
  *  хранилища убираются попутно при следующей загрузке того же владельца. */
@@ -28,8 +41,12 @@ export interface UploadAttachmentInput {
   size: number;
   width?: number | undefined;
   height?: number | undefined;
-  /** Длительность видео от клиента (мс, #250); сервер перепроверит ffprobe. */
+  /** Длительность видео или голосового от клиента (мс, #250, #1172); сервер перепроверит ffprobe. */
   durationMs?: number | undefined;
+  /** Явный признак голосового сообщения (#1172). */
+  kind?: 'voice' | undefined;
+  /** JSON-массив пиков волны (0..100) от клиента (#1172). */
+  waveform?: string | undefined;
 }
 
 /**
@@ -48,6 +65,7 @@ export class AttachmentsService {
     private readonly thumbnails: ThumbnailService,
     private readonly logger: PinoLogger,
     private readonly txRunner: TransactionRunner,
+    @Optional() private readonly voiceProbe?: VoiceProbeService,
   ) {
     this.logger.setContext(AttachmentsService.name);
   }
@@ -60,13 +78,32 @@ export class AttachmentsService {
     if (!Number.isSafeInteger(input.size) || input.size < 0 || input.mime.length === 0) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid attachment metadata');
     }
-    if (input.size > MAX_ATTACHMENT_BYTES) {
+    const isVoice = input.kind === 'voice';
+    const maxBytes = isVoice ? MAX_VOICE_BYTES : MAX_ATTACHMENT_BYTES;
+    if (input.size > maxBytes) {
       throw new DomainException(
         ErrorCode.CHAT_ATTACHMENT_TOO_LARGE,
         'Attachment exceeds chat file limit',
-        { maxBytes: MAX_ATTACHMENT_BYTES },
+        { maxBytes },
         413,
       );
+    }
+    let normalizedMime = input.mime;
+    let waveform: number[] | null = null;
+    if (isVoice) {
+      const voiceMime = normalizeVoiceMime(input.mime);
+      if (!voiceMime) {
+        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unsupported voice audio format');
+      }
+      if (!isVoiceDurationAllowed(input.durationMs)) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Voice message exceeds maximum duration',
+          { maxDurationMs: MAX_VOICE_DURATION_MS },
+        );
+      }
+      normalizedMime = voiceMime;
+      waveform = parseWaveformField(input.waveform);
     }
     await this.gcStaleUploads(ownerId);
     // Fast-fail до IO: заведомо полный трей не качаем в хранилище.
@@ -77,17 +114,50 @@ export class AttachmentsService {
     // multipart-имя не ограничено, а DTO размножает его всем участникам.
     const name = safeFileName(input.name);
     const { fileId } = await this.storage.save(
-      { ownerId, name, mime: input.mime, size: input.size },
+      { ownerId, name, mime: normalizedMime, size: input.size },
       content,
     );
-    // Вид — явный (контракт): галерея для изображений/видео, чип для остального.
-    const kind = input.mime.startsWith('image/')
-      ? 'image'
-      : input.mime.startsWith('video/')
-        ? 'video'
-        : 'file';
+    // Вид — явный (контракт): голосовое, галерея для изображений/видео, чип для остального.
+    const kind = isVoice
+      ? 'voice'
+      : normalizedMime.startsWith('image/')
+        ? 'image'
+        : normalizedMime.startsWith('video/')
+          ? 'video'
+          : 'file';
+    let durationMs = input.durationMs ?? null;
     let row: AttachmentRow;
     try {
+      // Для голосовых перепроверяем аудиопоток и реальную длительность через ffprobe,
+      // а при отсутствии/невалидности клиентской волны вычисляем её через ffmpeg (#1172):
+      // битые/подменённые файлы отклоняются сразу с компенсацией объекта хранилища.
+      if (isVoice && this.voiceProbe) {
+        const outcome = await this.voiceProbe.probeStoredFile(fileId, {
+          needWaveform: waveform === null,
+        });
+        if (outcome.status === 'busy') {
+          throw new DomainException(
+            ErrorCode.RATE_LIMITED,
+            'Too many concurrent voice uploads, please retry shortly',
+          );
+        }
+        if (outcome.status === 'invalid') {
+          throw new DomainException(
+            ErrorCode.VALIDATION_FAILED,
+            outcome.reason === 'too_long'
+              ? 'Voice message exceeds maximum duration'
+              : 'Uploaded file does not contain a valid audio stream',
+          );
+        }
+        if (outcome.status === 'ok') {
+          if (outcome.probe.durationMs !== null) {
+            durationMs = outcome.probe.durationMs;
+          }
+          if (waveform === null && outcome.waveform !== null) {
+            waveform = outcome.waveform;
+          }
+        }
+      }
       // Лимит атомарно (аудит #317): лок владельца → перечёт → INSERT в одной
       // tx — параллельные загрузки на границе лимита сериализуются. Поток
       // файла в транзакцию не входит (долгий IO не держит соединение пула).
@@ -101,11 +171,17 @@ export class AttachmentsService {
             ownerId,
             name,
             size: input.size,
-            mime: input.mime,
+            mime: normalizedMime,
             kind,
-            width: input.width ?? null,
-            height: input.height ?? null,
-            durationMs: input.durationMs ?? null,
+            width: isVoice ? null : (input.width ?? null),
+            height: isVoice ? null : (input.height ?? null),
+            durationMs,
+            ...(isVoice
+              ? {
+                  ...(waveform ? { waveform } : {}),
+                  transcriptStatus: 'none',
+                }
+              : {}),
           },
           tx,
         );
@@ -171,15 +247,21 @@ export class AttachmentsService {
     width: number | null;
     height: number | null;
     durationMs: number | null;
+    waveform?: unknown;
+    transcriptStatus?: string | null;
+    transcriptText?: string | null;
     thumbFileId: string | null;
   }): MessageAttachment {
+    const waveform = Array.isArray(row.waveform)
+      ? (row.waveform.filter((n): n is number => typeof n === 'number') as number[])
+      : null;
     return {
       id: row.id,
       fileId: row.fileId,
       name: row.name,
       size: row.size,
       mime: row.mime,
-      kind: row.kind as 'image' | 'video' | 'file',
+      kind: row.kind as 'image' | 'video' | 'voice' | 'file',
       url: this.signedUrls.fileContentUrl(row.fileId),
       // Превью — дериват в хранилище (#150); до готовности null (клиент
       // грузит оригинал, геометрия детерминирована отдельно).
@@ -190,6 +272,15 @@ export class AttachmentsService {
       width: row.width,
       height: row.height,
       durationMs: row.durationMs,
+      ...(row.kind === 'voice'
+        ? {
+            waveform,
+            listened: true,
+            transcriptStatus: ((row.transcriptStatus as VoiceTranscriptStatus | null | undefined) ??
+              'none') as VoiceTranscriptStatus,
+            transcriptText: row.transcriptText ?? null,
+          }
+        : {}),
     };
   }
 

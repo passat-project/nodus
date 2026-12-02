@@ -4,6 +4,7 @@ import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 import { AttachmentCard } from './attachment-card.js';
 import { AttachmentGallery, fitSingleBox, MEDIA_MAX_W } from './attachment-gallery.js';
 import { ImageLightbox } from './image-lightbox.js';
+import { VoiceMessageBubble } from './voice/voice-message-bubble.js';
 import { uiPx } from '../ui/ui-scale.js';
 
 export type AttachmentLayout =
@@ -89,15 +90,17 @@ export function MessageAttachments({
   /** Чья поверхность сообщения (пузырь/пост) — тон вторичного текста карточек. */
   mine?: boolean;
 }) {
-  return <AttachmentBlock attachments={message.attachments} mine={mine} />;
+  return <AttachmentBlock message={message} attachments={message.attachments} mine={mine} />;
 }
 
 /** Вложения как блок: та же грамматика и просмотрщики, что у сообщения —
  *  без зависимости от ChatMessage (внутренний хелпер MessageAttachments). */
 function AttachmentBlock({
+  message,
   attachments,
   mine = false,
 }: {
+  message: ChatMessage;
   attachments: MessageAttachment[];
   mine?: boolean;
 }) {
@@ -110,14 +113,18 @@ function AttachmentBlock({
     <>
       {layout.mode === 'list' ? (
         <span className="flex w-full min-w-0 flex-col gap-1">
-          {layout.items.map((item) => (
-            <AttachmentCard
-              key={item.id}
-              attachment={item}
-              mine={mine}
-              onOpenImage={item.kind === 'image' ? () => setOpenImageId(item.id) : undefined}
-            />
-          ))}
+          {layout.items.map((item) =>
+            item.kind === 'voice' ? (
+              <VoiceMessageBubble key={item.id} message={message} attachment={item} mine={mine} />
+            ) : (
+              <AttachmentCard
+                key={item.id}
+                attachment={item}
+                mine={mine}
+                onOpenImage={item.kind === 'image' ? () => setOpenImageId(item.id) : undefined}
+              />
+            ),
+          )}
         </span>
       ) : layout.mode === 'single' ? (
         <AttachmentGallery media={[layout.media]} />

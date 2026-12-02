@@ -15,7 +15,7 @@ import { useJumpStore } from './jump-store.js';
  *  превью сообщения; удалённый закреп — placeholder). */
 function pinSnippet(
   text: string,
-  kind: 'image' | 'video' | 'file' | 'sticker' | null,
+  kind: 'image' | 'video' | 'voice' | 'file' | 'sticker' | null,
   deleted: boolean,
 ): string {
   if (deleted) return ui.chat.deletedPlaceholder;
@@ -23,6 +23,7 @@ function pinSnippet(
   if (text) return stripMentionTokens(text);
   if (kind === 'image') return ui.chat.quotePhoto;
   if (kind === 'video') return ui.chat.quoteVideo;
+  if (kind === 'voice') return ui.chat.voice;
   if (kind === 'file') return ui.chat.quoteFile;
   if (kind === 'sticker') return ui.chat.stickerPreview;
   return '';

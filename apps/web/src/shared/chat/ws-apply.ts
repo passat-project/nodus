@@ -14,6 +14,7 @@ import type {
 
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
+import { normalizeSentVoiceListened } from './voice/ws-apply-voice.js';
 import { patchConversationReadAt } from './ws-apply-conversations.js';
 
 /**
@@ -42,12 +43,11 @@ export function applySentMessage(
   queryClient: QueryClient,
   payload: Pick<ChatMessageSentPayload, 'conversationId' | 'threadRootId' | 'message'>,
 ): boolean {
-  const { conversationId, threadRootId, message } = payload;
-  if (!message) return false;
-
+  if (!payload.message) return false;
+  const { conversationId, threadRootId } = payload;
+  const message = normalizeSentVoiceListened(payload.message);
   const listKey = chatKeys.messages(conversationId);
-  const listData = queryClient.getQueryData<Paginated<ChatMessage>>(listKey);
-  if (!listData) return false; // беседа не открыта — кэша нет, рефеч не нужен
+  if (!queryClient.getQueryData<Paginated<ChatMessage>>(listKey)) return false; // беседа не открыта — кэша нет, рефеч не нужен
 
   let applied = false;
   let pendingReplaced = false;

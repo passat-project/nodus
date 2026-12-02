@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { REPLY_SNIPPET_MAX, buildReplySnapshot, canonicalQuote } from './reply-snapshot.js';
+import {
+  REPLY_SNIPPET_MAX,
+  buildReplySnapshot,
+  canonicalQuote,
+  type ReplyOriginalInput,
+} from './reply-snapshot.js';
 
-function original(
-  overrides: Partial<{
-    authorId: string;
-    text: string;
-    deleted: boolean;
-    attachmentKind: 'image' | 'video' | 'file' | 'sticker' | null;
-    stickerFileId: string | null;
-    stickerEmoji: string | null;
-    stickerMime: string | null;
-  }> = {},
-) {
+function original(overrides: Partial<ReplyOriginalInput> = {}): ReplyOriginalInput {
   return {
     authorId: 'orig-1',
     text: 'Исходный текст',
@@ -176,6 +171,28 @@ describe('buildReplySnapshot', () => {
       text: '',
       quoteText: null,
       attachmentKind: null,
+      stickerFileId: null,
+      stickerEmoji: null,
+      stickerMime: null,
+    });
+  });
+
+  it('голосовой оригинал: сохраняет attachmentKind=voice и voiceDurationMs', () => {
+    expect(
+      buildReplySnapshot(
+        original({
+          text: '',
+          attachmentKind: 'voice',
+          voiceDurationMs: 24_500,
+        }),
+        null,
+      ),
+    ).toEqual({
+      authorId: 'orig-1',
+      text: '',
+      quoteText: null,
+      attachmentKind: 'voice',
+      voiceDurationMs: 24_500,
       stickerFileId: null,
       stickerEmoji: null,
       stickerMime: null,

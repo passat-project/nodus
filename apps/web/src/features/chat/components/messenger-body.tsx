@@ -31,6 +31,7 @@ import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dia
 import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
 import { ConversationList } from './conversation-list.js';
+import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
 
 export type ChatTab = 'chats' | 'tasks' | 'settings';
@@ -350,6 +351,7 @@ export function MessengerBody({
                 : onSelectConversation(conversation.id, conversation.type)
             }
           />
+          <VoiceMessengerExitGuard />
         </aside>
 
         {active ? (

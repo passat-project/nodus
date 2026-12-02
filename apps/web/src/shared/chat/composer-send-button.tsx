@@ -1,8 +1,7 @@
-import { Check, Mic, Square } from 'lucide-react';
+import { Check, Loader2, Mic, Square } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
-import { toast } from 'sonner';
 
 import { SendHexIcon } from '../ui/send-hex-icon.js';
 
@@ -21,6 +20,9 @@ export function ComposerSendButton({
   onStop,
   stopLabel,
   alwaysVisible = false,
+  voiceEnabled = true,
+  voiceUploading = false,
+  onStartVoice,
 }: {
   sendVisible: boolean;
   /** Режим правки — галка «Сохранить» вместо гексагона. */
@@ -33,14 +35,14 @@ export function ComposerSendButton({
   stopLabel?: string;
   /** Показывать отправку всегда (гексагон на пустом поле). */
   alwaysVisible?: boolean;
+  /** Разрешена ли запись голосовых в текущем хосте (#1172). */
+  voiceEnabled?: boolean;
+  /** Идёт загрузка голосового черновика. */
+  voiceUploading?: boolean;
+  /** Клик по микрофону — старт записи голосового сообщения (#1172). */
+  onStartVoice?: () => void;
 }) {
   if (running) {
-    // Останов генерации — ОДНА заливная кнопка с солидным квадратом
-    // (Exa-сверка 17.11.2026: 83% ИИ-интерфейсов заменяют «Отправить» на
-    // «Стоп» тем же слотом; ChatGPT — чёрная заливка, Claude — оранжевая,
-    // GitHub Copilot — красная; иконка — заполненный квадрат). Призрачная
-    // иконка с подсветкой читалась как «чёрный квадрат в розовом»
-    // (вердикт владельца), поэтому — заливка токеном destructive.
     return (
       <Button
         type="button"
@@ -65,6 +67,7 @@ export function ComposerSendButton({
       type="submit"
       variant="ghost"
       size="icon"
+      disabled={voiceUploading}
       /* Акцент info — тот же токен, что закреп/цитаты/бар
          пересылки (вердикт 24.09: «нравится цвет цитат и
          закрепов»; смена оттенка акцента = одна строка темы). */
@@ -74,17 +77,24 @@ export function ComposerSendButton({
       aria-label={editing ? ui.common.save : ui.tasks.send}
       title={editing ? ui.common.save : ui.tasks.send}
     >
-      {editing ? <Check className="size-5" strokeWidth={2} /> : <SendHexIcon className="size-5" />}
+      {voiceUploading ? (
+        <Loader2 className="size-4 animate-spin" strokeWidth={2} />
+      ) : editing ? (
+        <Check className="size-5" strokeWidth={2} />
+      ) : (
+        <SendHexIcon className="size-5" />
+      )}
     </Button>
   ) : (
     <Button
       type="button"
       variant="ghost"
       size="icon"
-      className={cn('shrink-0 text-muted-foreground', align)}
-      aria-label={ui.chat.voice}
-      title={ui.chat.voice}
-      onClick={() => toast(ui.chat.voiceSoon)}
+      disabled={!voiceEnabled || !onStartVoice}
+      className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
+      aria-label={ui.chat.voiceRecordStart}
+      title={ui.chat.voiceRecordStart}
+      onClick={onStartVoice}
     >
       <Mic strokeWidth={1.75} />
     </Button>

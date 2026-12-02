@@ -224,6 +224,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /chat/conversations/:id/messages/:messageId/pin': CHAT_MEMBERSHIP,
   'DELETE /chat/conversations/:id/messages/:messageId/pin': CHAT_MEMBERSHIP,
   'POST /chat/conversations/:id/messages/:messageId/reactions': CHAT_MEMBERSHIP,
+  'POST /chat/conversations/:id/messages/:messageId/listened': CHAT_MEMBERSHIP,
   'POST /chat/conversations/:id/forward': CHAT_MEMBERSHIP,
   'POST /chat/conversations/:id/messages': CHAT_MEMBERSHIP,
   'PATCH /chat/conversations/:id/messages/:messageId': CHAT_MEMBERSHIP,

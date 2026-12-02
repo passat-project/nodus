@@ -54,8 +54,10 @@ export const replyPreviewSchema = z.object({
   /** Частичная цитата (модель Telegram Replies 2.0): процитированный
    *  фрагмент вместо начала текста; null — цитата всего сообщения. */
   quoteText: z.string().nullable(),
-  /** Вид вложения оригинала — подписи «Фото»/«Файл»/«Стикер» в цитате без текста. */
-  attachmentKind: z.enum(['image', 'video', 'file', 'sticker']).nullable(),
+  /** Вид вложения оригинала — подписи «Фото»/«Видео»/«Голосовое»/«Файл»/«Стикер» в цитате без текста. */
+  attachmentKind: z.enum(['image', 'video', 'voice', 'file', 'sticker']).nullable(),
+  /** Длительность голосового в цитате (мс, #1172) — «Голосовое сообщение · 0:24». */
+  voiceDurationMs: z.number().int().min(0).nullable().optional(),
   /** #288: мини-глиф оригинального СТИКЕРА в цитате (референс Telegram) —
    *  подписанный url содержимого файла + первый эмодзи пака. Опционально:
    *  толерантность к старым снапшотам и записям events-лога. */
@@ -557,3 +559,12 @@ export const threadWatchResultSchema = z.object({
   watching: z.boolean(),
 });
 export type ThreadWatchResult = z.infer<typeof threadWatchResultSchema>;
+
+/** POST /chat/conversations/:id/messages/:messageId/listened — отметка о
+ *  прослушивании голосового сообщения текущим пользователем (#1172):
+ *  идемпотентна, гасит точку «не прослушано» в ленте и других вкладках. */
+export const voiceListenedResultSchema = z.object({
+  messageId: z.uuid(),
+  listened: z.boolean(),
+});
+export type VoiceListenedResult = z.infer<typeof voiceListenedResultSchema>;

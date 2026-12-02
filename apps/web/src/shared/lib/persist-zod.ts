@@ -116,7 +116,8 @@ const chatDraftSchema = z.object({
       quoteText: z.string().nullable(),
       // 'sticker' (#288): черновик ответа-на-стикер обязан переживать reload —
       // без значения enum разваливался весь reply-узел (.catch(null)).
-      attachmentKind: z.enum(['image', 'file', 'sticker']).nullable(),
+      attachmentKind: z.enum(['image', 'video', 'voice', 'file', 'sticker']).nullable(),
+      voiceDurationMs: z.number().int().min(0).nullable().optional(),
       // #288: мини-глиф оригинального стикера в цитате; битое значение →
       // null (глиф пропадает), а не весь черновик.
       stickerUrl: z.string().nullable().catch(null),

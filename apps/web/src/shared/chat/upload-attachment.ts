@@ -156,3 +156,31 @@ export function uploadAttachment(file: File, onProgress: (fraction: number) => v
 
   return { promise, cancel: () => controller.abort() };
 }
+
+/**
+ * Загрузка записанного голосового сообщения (#1172): multipart-поля
+ * (`size`, `durationMs`, `kind=voice`, `waveform`, `previewUrl`) строго ДО
+ * файловой части (контракт @fastify/multipart, #57).
+ */
+export async function uploadVoiceAttachment(
+  file: File,
+  meta: { durationMs: number; waveform: readonly number[] },
+): Promise<MessageAttachment> {
+  const objectUrl = URL.createObjectURL(file);
+  const form = new FormData();
+  form.append('previewUrl', objectUrl);
+  form.append('size', String(file.size));
+  form.append('durationMs', String(Math.max(0, Math.round(meta.durationMs))));
+  form.append('kind', 'voice');
+  if (meta.waveform.length > 0) {
+    form.append('waveform', JSON.stringify(meta.waveform));
+  }
+  form.append('file', file);
+  try {
+    return await apiUpload<MessageAttachment>('/chat/attachments', form, {
+      mswBypassIfLive: 'chat',
+    });
+  } finally {
+    if (!isDomainMocked('chat')) URL.revokeObjectURL(objectUrl);
+  }
+}

@@ -35,6 +35,7 @@ export function emptyAttachmentDelta(): VaultAttachmentDelta {
 export type VaultKind = 'image' | 'video' | 'audio' | 'document';
 export function vaultKindOf(mime: string, kind: string): VaultKind | null {
   if (kind === 'image') return 'image';
+  if (kind === 'voice') return 'audio';
   if (kind === 'sticker') return null;
   if (mime.startsWith('video/')) return 'video';
   if (mime.startsWith('audio/')) return 'audio';
