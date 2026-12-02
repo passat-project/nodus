@@ -121,22 +121,30 @@ export class LettersExtRepository {
     const axisExpr = Prisma.sql`COALESCE(l.registered_at, l.received_at)`;
     const prioExpr = prioritySql
       ? Prisma.sql`(CASE WHEN ${prioritySql} THEN 0 ELSE 1 END)`
-      : Prisma.sql`0`;
+      : Prisma.sql`0::int`;
+    const orderClause = prioritySql
+      ? Prisma.sql`${prioExpr} ASC, ${axisExpr} DESC, l.id DESC`
+      : Prisma.sql`${axisExpr} DESC, l.id DESC`;
     let keyset: Prisma.Sql | null = null;
     if (cursor) {
       const cPrio = Number(cursor.o[0] ?? 0);
       const cAxis = String(cursor.o[1] ?? '');
-      keyset = Prisma.sql`(
-        ${prioExpr} > ${cPrio}::int
-        OR (${prioExpr} = ${cPrio}::int AND ${axisExpr} < ${cAxis}::timestamptz)
-        OR (${prioExpr} = ${cPrio}::int AND ${axisExpr} = ${cAxis}::timestamptz AND l.id < ${cursor.id}::uuid)
-      )`;
+      keyset = prioritySql
+        ? Prisma.sql`(
+            ${prioExpr} > ${cPrio}::int
+            OR (${prioExpr} = ${cPrio}::int AND ${axisExpr} < ${cAxis}::timestamptz)
+            OR (${prioExpr} = ${cPrio}::int AND ${axisExpr} = ${cAxis}::timestamptz AND l.id < ${cursor.id}::uuid)
+          )`
+        : Prisma.sql`(
+            ${axisExpr} < ${cAxis}::timestamptz
+            OR (${axisExpr} = ${cAxis}::timestamptz AND l.id < ${cursor.id}::uuid)
+          )`;
     }
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
       SELECT l.id AS id, ${prioExpr}::int AS s0, (${axisExpr}) AS s1
       FROM letters l
       WHERE ${where}${keyset ? Prisma.sql` AND ${keyset}` : Prisma.empty}
-      ORDER BY ${prioExpr} ASC, ${axisExpr} DESC, l.id DESC
+      ORDER BY ${orderClause}
       LIMIT ${limit + 1}::int`;
     return {
       ids: rows.map((row) => String(row.id)),

@@ -288,7 +288,7 @@ describe.skipIf(!process.env.DATABASE_URL)('письма и папки: спис
     expect(file.status).toBe(200);
     const text = Buffer.from(await file.arrayBuffer()).toString('utf8');
     expect(text).toContain(
-      'Регистрационный номер;Корреспондент;Дата документа;Адресат;Тип;Статус маршрута;',
+      'Регистрационный номер;Корреспондент;Дата отправки;Адресат;Тип;Статус маршрута;',
     );
     const line = text.split('\r\n').find((l) => l.includes(`-2026/${runTag}-9001`))!;
     expect(line).toContain(counterpartyName);

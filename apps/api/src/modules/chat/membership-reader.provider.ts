@@ -103,7 +103,7 @@ export class MembershipReaderProvider implements ChatMembershipReader {
           SELECT 1 FROM messages m
           WHERE m.conversation_id = c.id
             AND m.deleted_at IS NULL
-            AND m.sender_id <> ${userId}::uuid
+            AND m.author_id <> ${userId}::uuid
             AND m.seq > cm.last_read_seq
         )
     `);
