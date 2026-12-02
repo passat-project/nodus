@@ -73,6 +73,48 @@ describe('dashboard.schemas (#1201)', () => {
     expect(widgetQueryBodySchema.safeParse({ kind: 'unknown' }).success).toBe(false);
   });
 
+  it('dashboardCrossFiltersSchema валидирует UUID/enum и отклоняет произвольные строки (Sec-2)', () => {
+    const validUuid = '00000000-0000-4000-8000-00000000a001';
+    expect(
+      widgetQueryBodySchema.safeParse({
+        kind: 'kpi',
+        source: 'tasks',
+        metric: 'tasks_active',
+        period: '30d',
+        filters: {
+          projectId: validUuid,
+          taskStatus: 'active',
+          taskPriority: 'high',
+          departmentId: 'no-department',
+          letterDirection: 'incoming',
+          weekStart: '2026-11-23',
+        },
+      }).success,
+    ).toBe(true);
+
+    // Невалидный UUID в projectId обязан отклоняться 400 VALIDATION_FAILED (не доходить до Prisma)
+    expect(
+      widgetQueryBodySchema.safeParse({
+        kind: 'kpi',
+        source: 'tasks',
+        metric: 'tasks_active',
+        period: '30d',
+        filters: { projectId: 'not-a-uuid' },
+      }).success,
+    ).toBe(false);
+
+    // Неизвестный enum в taskStatus обязан отклоняться
+    expect(
+      widgetQueryBodySchema.safeParse({
+        kind: 'kpi',
+        source: 'tasks',
+        metric: 'tasks_active',
+        period: '30d',
+        filters: { taskStatus: 'hacked' },
+      }).success,
+    ).toBe(false);
+  });
+
   it('DASHBOARD_METRIC_CATALOG не содержит дубликатов метрик', () => {
     const metrics = DASHBOARD_METRIC_CATALOG.map((m) => m.metric);
     expect(new Set(metrics).size).toBe(metrics.length);

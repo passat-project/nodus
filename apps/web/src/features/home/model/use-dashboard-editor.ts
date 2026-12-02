@@ -8,6 +8,13 @@ import {
   nextFreeY,
   type WidgetSizePreset,
 } from './dashboard-editor-templates.js';
+import {
+  compactVertical,
+  GRID_COLS,
+  rectsOverlap,
+  resizeItem,
+  type GridRect,
+} from './grid-layout-engine.js';
 
 export {
   createWidgetTemplate,
@@ -91,10 +98,31 @@ export function useDashboardEditor(
 
   const updateWidget = useCallback(
     (id: string, nextWidget: DashboardWidget) => {
-      commitDraft((prev) => ({
-        ...prev,
-        widgets: prev.widgets.map((w) => (w.id === id ? nextWidget : w)),
-      }));
+      commitDraft((prev) => {
+        const current = prev.widgets.find((w) => w.id === id);
+        if (!current) return prev;
+        const layoutChanged =
+          current.layout.x !== nextWidget.layout.x ||
+          current.layout.y !== nextWidget.layout.y ||
+          current.layout.w !== nextWidget.layout.w ||
+          current.layout.h !== nextWidget.layout.h;
+        const replaced: DashboardDocument = {
+          ...prev,
+          widgets: prev.widgets.map((w) => (w.id === id ? nextWidget : w)),
+        };
+        if (!layoutChanged) return replaced;
+        const rects: GridRect[] = prev.widgets.map((w) => ({
+          i: w.id,
+          x: w.id === id ? nextWidget.layout.x : w.layout.x,
+          y: w.id === id ? nextWidget.layout.y : w.layout.y,
+          w: w.layout.w,
+          h: w.layout.h,
+        }));
+        return mergeGridLayouts(
+          replaced,
+          resizeItem(rects, id, nextWidget.layout.w, nextWidget.layout.h, GRID_COLS),
+        );
+      });
     },
     [commitDraft],
   );
@@ -142,29 +170,38 @@ export function useDashboardEditor(
   const resizePreset = useCallback(
     (id: string, preset: WidgetSizePreset) => {
       const targetW = SIZE_PRESET_WIDTHS[preset];
-      commitDraft((prev) => ({
-        ...prev,
-        widgets: prev.widgets.map((w) => {
-          if (w.id !== id) return w;
-          const x = Math.min(w.layout.x, 12 - targetW);
-          return { ...w, layout: { ...w.layout, x, w: targetW } };
-        }),
-      }));
+      commitDraft((prev) => {
+        const target = prev.widgets.find((w) => w.id === id);
+        if (!target) return prev;
+        const nextX = Math.min(target.layout.x, GRID_COLS - targetW);
+        const rects: GridRect[] = prev.widgets.map((w) => ({
+          i: w.id,
+          x: w.id === id ? nextX : w.layout.x,
+          y: w.layout.y,
+          w: w.layout.w,
+          h: w.layout.h,
+        }));
+        return mergeGridLayouts(prev, resizeItem(rects, id, targetW, target.layout.h, GRID_COLS));
+      });
     },
     [commitDraft],
   );
 
-  /** Клавиатурная альтернатива перетаскиванию (WCAG 2.5.7): шаг вверх/вниз. */
+  /** Клавиатурная альтернатива перетаскиванию (WCAG 2.5.7): шаг вверх/вниз без наложений. */
   const moveStep = useCallback(
     (id: string, direction: 'up' | 'down') => {
-      commitDraft((prev) => ({
-        ...prev,
-        widgets: prev.widgets.map((w) => {
-          if (w.id !== id) return w;
-          const nextY = direction === 'up' ? Math.max(0, w.layout.y - 2) : w.layout.y + 2;
-          return { ...w, layout: { ...w.layout, y: nextY } };
-        }),
-      }));
+      commitDraft((prev) => {
+        const target = prev.widgets.find((w) => w.id === id);
+        if (!target) return prev;
+        const nextY = direction === 'up' ? Math.max(0, target.layout.y - 2) : target.layout.y + 2;
+        const moved: GridRect = { ...target.layout, i: id, y: nextY };
+        const rects: GridRect[] = prev.widgets.map((w) => {
+          if (w.id === id) return moved;
+          const r: GridRect = { i: w.id, ...w.layout };
+          return rectsOverlap(moved, r) ? { ...r, y: moved.y + moved.h } : r;
+        });
+        return mergeGridLayouts(prev, compactVertical(rects, id, GRID_COLS));
+      });
     },
     [commitDraft],
   );

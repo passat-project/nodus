@@ -25,16 +25,16 @@ export const dashboardFilterDimensionSchema = z.enum([
 ]);
 export type DashboardFilterDimension = z.infer<typeof dashboardFilterDimensionSchema>;
 
-/** Набор активных кросс-фильтров полотна, применяемых поверх RBAC-границ (I8). */
+/** Набор активных кросс-фильтров полотна, применяемых поверх RBAC-границ (I8, I7). */
 export const dashboardCrossFiltersSchema = z.object({
-  projectId: z.string().min(1).max(64).optional(),
-  taskStatus: z.string().min(1).max(40).optional(),
-  taskPriority: z.string().min(1).max(40).optional(),
-  taskTypeId: z.string().min(1).max(64).optional(),
-  userId: z.string().min(1).max(64).optional(),
-  departmentId: z.string().min(1).max(64).optional(),
-  letterDirection: z.string().min(1).max(40).optional(),
-  absenceType: z.string().min(1).max(40).optional(),
+  projectId: z.uuid().optional(),
+  taskStatus: z.enum(['backlog', 'active', 'paused', 'done', 'closed']).optional(),
+  taskPriority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  taskTypeId: z.uuid().optional(),
+  userId: z.uuid().optional(),
+  departmentId: z.union([z.uuid(), z.literal('no-department')]).optional(),
+  letterDirection: z.enum(['incoming', 'outgoing']).optional(),
+  absenceType: absenceTypeSchema.optional(),
   weekStart: z.iso.date().optional(),
 });
 export type DashboardCrossFilters = z.infer<typeof dashboardCrossFiltersSchema>;
@@ -81,7 +81,7 @@ export const widgetQueryBodySchema = z.discriminatedUnion('kind', [
 ]);
 export type WidgetQueryBody = z.infer<typeof widgetQueryBodySchema>;
 
-/** Точка графика (серия Recharts). */
+/** Точка графика (серия Apache ECharts). */
 export const chartPointSchema = z.object({
   key: z.string().min(1),
   label: z.string().min(1),

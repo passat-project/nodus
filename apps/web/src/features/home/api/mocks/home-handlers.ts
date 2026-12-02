@@ -159,9 +159,21 @@ function buildMockWidgetResult(query: WidgetQueryBody): WidgetQueryResult {
             user: e.user,
           }))
         : [
-            { id: 'p1', label: 'ЖК «Северный берег» — Очередь 2', value: 48 },
-            { id: 'p2', label: 'Бизнес-центр «Кристалл»', value: 35 },
-            { id: 'p3', label: 'Реконструкция цеха №4', value: 21 },
+            {
+              id: '00000000-0000-4000-8000-00000000a001',
+              label: 'ЖК «Северный берег» — Очередь 2',
+              value: 48,
+            },
+            {
+              id: '00000000-0000-4000-8000-00000000a002',
+              label: 'Бизнес-центр «Кристалл»',
+              value: 35,
+            },
+            {
+              id: '00000000-0000-4000-8000-00000000a003',
+              label: 'Реконструкция цеха №4',
+              value: 21,
+            },
           ].slice(0, query.limit);
     return {
       status: 'ok',

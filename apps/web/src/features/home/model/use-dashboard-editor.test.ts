@@ -9,6 +9,7 @@ import {
   mergeGridLayouts,
   useDashboardEditor,
 } from './use-dashboard-editor.js';
+import { rectsOverlap } from './grid-layout-engine.js';
 
 const ALL_KINDS: readonly DashboardWidgetKind[] = [
   'kpi',
@@ -122,5 +123,39 @@ describe('useDashboardEditor & helpers (#1201)', () => {
     act(() => result.current.redo());
     expect(result.current.draft!.widgets.length).toBe(initialCount + 1);
     expect(result.current.canRedo).toBe(false);
+  });
+
+  it('resizePreset, moveStep и ручное изменение layout через updateWidget не создают наложений в сетке (CR-4)', () => {
+    const serverDoc = defaultHomeDashboardDocument();
+    const { result } = renderHook(() => useDashboardEditor(serverDoc, 1));
+    act(() => result.current.enterEdit());
+
+    const assertNoOverlaps = () => {
+      const rects = result.current.draft!.widgets.map((w) => ({ i: w.id, ...w.layout }));
+      for (let i = 0; i < rects.length; i += 1) {
+        for (let j = i + 1; j < rects.length; j += 1) {
+          expect(rectsOverlap(rects[i]!, rects[j]!)).toBe(false);
+        }
+      }
+    };
+
+    const first = result.current.draft!.widgets[0]!;
+    // Расширяем первый виджет в верхнем ряду KPI на всю ширину (12 колонок) — соседи обязаны сдвинуться без перекрытий.
+    act(() => result.current.resizePreset(first.id, 'full'));
+    assertNoOverlaps();
+
+    // Сдвигаем виджет вниз через WCAG-кнопку — перекрытий быть не должно.
+    act(() => result.current.moveStep(first.id, 'down'));
+    assertNoOverlaps();
+
+    // Увеличиваем высоту второго виджета вручную через updateWidget (как в WidgetInspectorSize).
+    const second = result.current.draft!.widgets[1]!;
+    act(() =>
+      result.current.updateWidget(second.id, {
+        ...second,
+        layout: { ...second.layout, w: 8, h: 10 },
+      }),
+    );
+    assertNoOverlaps();
   });
 });

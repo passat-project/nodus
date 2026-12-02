@@ -23,6 +23,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -43,6 +44,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     private readonly flags: FeatureFlagService,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
   ) {}
 
   async isAvailable(): Promise<boolean> {
@@ -99,6 +101,23 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     }
     if (query.kind !== 'kpi' && query.kind !== 'chart') {
       return { status: 'empty', generatedAt, data: null };
+    }
+
+    // Защита от утечки переписки секретных проектов (I8): неконфиденциальное письмо
+    // может быть привязано к секретному проекту, но постороннему связь маскируется,
+    // поэтому кросс-фильтр `projectId` допускается только для видимых актёру проектов.
+    if (query.filters?.projectId && this.projectReader) {
+      const refs = await this.projectReader.refsFor(actor, [query.filters.projectId]);
+      if (refs.length === 0) {
+        if (query.kind === 'kpi') {
+          return {
+            status: 'ok',
+            generatedAt,
+            data: { kind: 'kpi', value: 0, previousValue: null, deltaPercent: null },
+          };
+        }
+        return { status: 'empty', generatedAt, data: null };
+      }
     }
 
     const bounds = query.filters?.weekStart

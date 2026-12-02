@@ -3,6 +3,8 @@ import { Permission, type AuthUser } from '@nodus/contracts';
 
 import type { PrismaService } from '../../../core/database/prisma.service.js';
 import type { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import { CorrespondenceDashboardProvider } from './correspondence-dashboard.provider.js';
 
@@ -27,6 +29,7 @@ function makeProvider(options?: {
   groupBy?: ReturnType<typeof vi.fn>;
   findMany?: ReturnType<typeof vi.fn>;
   stages?: { id: string; name: string }[];
+  visibleProjectIds?: readonly string[];
 }) {
   const prisma = {
     letter: {
@@ -41,7 +44,20 @@ function makeProvider(options?: {
   const catalog = {
     stagesByIds: vi.fn().mockResolvedValue(options?.stages ?? []),
   } as unknown as ProcessCatalogReader;
-  return { provider: new CorrespondenceDashboardProvider(prisma, flags, catalog), prisma };
+  const profiles = {
+    findIdsByDepartment: vi.fn().mockResolvedValue(['00000000-0000-4000-8000-000000000001']),
+  } as unknown as UserProfileReader;
+  const projectReader = {
+    refsFor: vi.fn(async (_actor: AuthUser, ids: string[]) =>
+      ids
+        .filter((id) => options?.visibleProjectIds?.includes(id))
+        .map((id) => ({ id, name: 'Проект', code: null })),
+    ),
+  } as unknown as ProjectReader;
+  return {
+    provider: new CorrespondenceDashboardProvider(prisma, flags, catalog, profiles, projectReader),
+    prisma,
+  };
 }
 
 /** Юнит-тесты BI-провайдера `correspondence` (#1201): 2 актёра (обычный vs регистратор/конфиденциальные), KPI, графики. */
@@ -151,5 +167,58 @@ describe('CorrespondenceDashboardProvider (#1201)', () => {
     });
     expect(trend.data).toMatchObject({ kind: 'chart', total: 3 });
     expect((trend.data as { points: unknown[] }).points).toHaveLength(2);
+  });
+
+  it('не раскрывает переписку секретного проекта через filters.projectId для постороннего (Sec-1, I8)', async () => {
+    const secretProjectId = '00000000-0000-4000-8000-000000009999';
+    const visibleProjectId = '00000000-0000-4000-8000-000000001111';
+    const count = vi.fn().mockResolvedValue(7);
+    const groupBy = vi.fn().mockResolvedValue([{ direction: 'incoming', _count: { _all: 7 } }]);
+    const { provider } = makeProvider({
+      count,
+      groupBy,
+      visibleProjectIds: [visibleProjectId],
+    });
+
+    // Посторонний фильтрует по секретному проекту -> 0 / empty без запроса в БД писем.
+    const kpiHidden = await provider.execute(
+      {
+        kind: 'kpi',
+        source: 'correspondence',
+        metric: 'letters_incoming',
+        period: '30d',
+        filters: { projectId: secretProjectId },
+      },
+      regularUser,
+    );
+    const chartHidden = await provider.execute(
+      {
+        kind: 'chart',
+        source: 'correspondence',
+        metric: 'letters_by_direction',
+        period: '30d',
+        filters: { projectId: secretProjectId },
+      },
+      regularUser,
+    );
+    expect(kpiHidden.data).toMatchObject({ kind: 'kpi', value: 0 });
+    expect(chartHidden.status).toBe('empty');
+    expect(chartHidden.data).toBeNull();
+    expect(count).not.toHaveBeenCalled();
+    expect(groupBy).not.toHaveBeenCalled();
+
+    // Видимый проект проходит штатно и фильтрует письма.
+    const chartVisible = await provider.execute(
+      {
+        kind: 'chart',
+        source: 'correspondence',
+        metric: 'letters_by_direction',
+        period: '30d',
+        filters: { projectId: visibleProjectId },
+      },
+      registrarUser,
+    );
+    expect(chartVisible.data).toMatchObject({ kind: 'chart', total: 7 });
+    expect(groupBy).toHaveBeenCalledTimes(1);
   });
 });

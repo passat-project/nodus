@@ -20,7 +20,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
 }));
 
-// В jsdom у ResizeObserver нет реализации — подставляем минимальный стаб для Recharts.
+// В jsdom у ResizeObserver нет реализации — подставляем минимальный стаб для Apache ECharts.
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -112,12 +112,21 @@ describe('Dashboard widgets (#1201)', () => {
           kind: 'leaderboard',
           unit: 'ч',
           rows: [
-            { id: 'p1', label: 'ЖК Северный', value: 42, linkTo: '/projects' },
             {
-              id: 'u1',
+              id: '00000000-0000-4000-8000-00000000a001',
+              label: 'ЖК Северный',
+              value: 42,
+              linkTo: '/projects',
+            },
+            {
+              id: '00000000-0000-4000-8000-00000000b001',
               label: 'Иван Петров',
               value: 12,
-              user: { id: 'u1', displayName: 'Иван Петров', avatarUrl: null },
+              user: {
+                id: '00000000-0000-4000-8000-00000000b001',
+                displayName: 'Иван Петров',
+                avatarUrl: null,
+              },
             },
           ],
         }}
@@ -131,7 +140,7 @@ describe('Dashboard widgets (#1201)', () => {
     expect(onToggle).toHaveBeenCalledWith(
       {
         dimension: 'projectId',
-        value: 'p1',
+        value: '00000000-0000-4000-8000-00000000a001',
         label: 'ЖК Северный',
         sourceWidgetId: 'l1',
       },

@@ -30,7 +30,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
 }));
 
-// Стаб ResizeObserver для react-grid-layout и Recharts в jsdom.
+// Стаб ResizeObserver для Apache ECharts в jsdom.
 class ResizeObserverStub {
   observe() {}
   unobserve() {}

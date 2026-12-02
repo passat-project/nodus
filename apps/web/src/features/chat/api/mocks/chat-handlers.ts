@@ -1,4 +1,4 @@
-import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
+import type { ChatMessage, ConversationListItem, MessageAttachment } from '@nodus/contracts';
 import {
   ErrorCode,
   readConversationBodySchema,
@@ -10,7 +10,7 @@ import { http, HttpResponse } from 'msw';
 
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import { demoTasks } from '../../../../shared/mocks/data/tasks.js';
-import { demoUserListItems } from '../../../../shared/mocks/data/users.js';
+import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { decodeSeqCursor, encodeSeqCursor } from './chat-mock-cursor.js';
 import { chatMutationHandlers } from './chat-mutation-handlers.js';

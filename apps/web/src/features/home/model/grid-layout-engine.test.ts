@@ -96,4 +96,54 @@ describe('grid-layout-engine', () => {
     expect(compacted.find((item) => item.i === 'b')?.y).toBe(0);
     expect(computeGridRows(compacted)).toBe(4);
   });
+
+  it('меняет местами 2 из 3 блоков разной ширины [4, 3, 5] в одном ряду без потери ширины', () => {
+    const row: GridRect[] = [
+      { i: 'a', x: 0, y: 0, w: 4, h: 4 },
+      { i: 'b', x: 4, y: 0, w: 3, h: 4 },
+      { i: 'c', x: 7, y: 0, w: 5, h: 4 },
+    ];
+    // Тянем левый блок (a, w=4) на правый (c, w=5): порядок ряда становится [c, b, a].
+    const swapped = moveItemWithSwap(row, 'a', row[0]!, 8, 0, 12, 9.5, 2);
+    expect(swapped.find((item) => item.i === 'c')).toMatchObject({ x: 0, y: 0, w: 5 });
+    expect(swapped.find((item) => item.i === 'b')).toMatchObject({ x: 5, y: 0, w: 3 });
+    expect(swapped.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0, w: 4 });
+  });
+
+  it('обрабатывает возврат в origin, перенос в свободное место, overlapArea-fallback и неизвестный id', () => {
+    const sparse: GridRect[] = [
+      { i: 'a', x: 0, y: 0, w: 4, h: 4 },
+      { i: 'b', x: 4, y: 4, w: 4, h: 4 },
+    ];
+    // Неизвестный id — возврат без изменений.
+    expect(moveItemWithSwap(sparse, 'missing', sparse[0]!, 4, 0)).toEqual(sparse);
+    expect(resizeItem(sparse, 'missing', 6, 4)).toEqual(sparse);
+    // Ресайз на те же габариты — no-op.
+    expect(resizeItem(sparse, 'a', 4, 4)).toEqual(sparse);
+
+    // Курсор остался внутри исходного слота origin — раскладка не меняется.
+    expect(moveItemWithSwap(sparse, 'a', sparse[0]!, 0.4, 0.4, 12, 1.5, 1.5)).toEqual(sparse);
+
+    // Перенос в полностью свободное пространство справа (x=8, y=0) без коллизий.
+    const movedFree = moveItemWithSwap(sparse, 'a', sparse[0]!, 8, 0, 12, 10, 1);
+    expect(movedFree.find((item) => item.i === 'a')).toMatchObject({ x: 8, y: 0 });
+
+    // Курсор вне всех виджетов, но тело proposed (x=3, y=4, w=4) перекрывает 'b' — срабатывает fallback-swap.
+    const fallbackSwap = moveItemWithSwap(sparse, 'a', sparse[0]!, 3, 4, 12, 2.5, 5);
+    expect(fallbackSwap.find((item) => item.i === 'a')).toMatchObject({ x: 4, y: 4 });
+    expect(fallbackSwap.find((item) => item.i === 'b')).toMatchObject({ x: 0, y: 0 });
+
+    // Перекрытие с двумя узкими виджетами сразу, когда прямой swap невозможен — мягкий push вниз.
+    const wideAndTwo: GridRect[] = [
+      { i: 'wide', x: 0, y: 0, w: 8, h: 4 },
+      { i: 'b1', x: 0, y: 4, w: 4, h: 4 },
+      { i: 'b2', x: 4, y: 4, w: 4, h: 4 },
+    ];
+    const pushed = moveItemWithSwap(wideAndTwo, 'wide', wideAndTwo[0]!, 0, 4, 12, 10, 5);
+    for (let i = 0; i < pushed.length; i += 1) {
+      for (let j = i + 1; j < pushed.length; j += 1) {
+        expect(rectsOverlap(pushed[i]!, pushed[j]!)).toBe(false);
+      }
+    }
+  });
 });

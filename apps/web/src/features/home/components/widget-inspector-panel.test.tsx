@@ -132,4 +132,48 @@ describe('WidgetInspectorPanel (#1201)', () => {
       expect.objectContaining({ body: 'Новый текст объявления' }),
     );
   });
+
+  it('управляет геометрией виджета через пресеты ширины, WCAG-кнопки и ручные поля (WidgetInspectorSize)', () => {
+    const onChange = vi.fn();
+    const onResizePreset = vi.fn();
+    const onMoveStep = vi.fn();
+    render(
+      <WidgetInspectorPanel
+        widget={{
+          id: 'w-size',
+          kind: 'banner',
+          title: 'Объявление',
+          layout: { x: 4, y: 2, w: 6, h: 5 },
+          body: 'Текст',
+          tone: 'chart-1',
+        }}
+        sources={mockSources}
+        onChange={onChange}
+        onClose={vi.fn()}
+        onResizePreset={onResizePreset}
+        onMoveStep={onMoveStep}
+      />,
+    );
+
+    // Пресет ширины S (3)
+    fireEvent.click(screen.getByRole('button', { name: 'S (3)' }));
+    expect(onResizePreset).toHaveBeenCalledWith('w-size', 'sm');
+
+    // Клавиатурный/кнопочный сдвиг «Выше» и «Ниже»
+    fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.widgetMoveUp }));
+    expect(onMoveStep).toHaveBeenCalledWith('w-size', 'up');
+    fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.widgetMoveDown }));
+    expect(onMoveStep).toHaveBeenCalledWith('w-size', 'down');
+
+    // Ручной ввод ширины (x сдвигается, чтобы w+x <= 12) и высоты
+    const [widthInput, heightInput] = screen.getAllByRole('spinbutton');
+    fireEvent.change(widthInput!, { target: { value: '10' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ layout: { x: 2, y: 2, w: 10, h: 5 } }),
+    );
+    fireEvent.change(heightInput!, { target: { value: '8' } });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ layout: { x: 4, y: 2, w: 6, h: 8 } }),
+    );
+  });
 });
