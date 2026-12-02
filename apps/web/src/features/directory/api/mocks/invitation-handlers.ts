@@ -88,8 +88,6 @@ export function invitationHandlers(state: InvitationMockState) {
         managerId: null,
         departmentId: department.id,
         positionId: position.id,
-        legalDepartmentId: null,
-        legalPositionId: null,
         mobilePhone: null,
         city: null,
         officeLocation: null,
@@ -117,9 +115,7 @@ export function invitationHandlers(state: InvitationMockState) {
           email,
           managerId: null,
           departmentId: department.id,
-          legalDepartmentId: null,
           positionId: position.id,
-          legalPositionId: null,
         },
         ...state.getUserState(),
       ]);

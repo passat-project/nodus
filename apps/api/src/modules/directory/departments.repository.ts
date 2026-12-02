@@ -11,8 +11,8 @@ const departmentInclude = {
     orderBy: { sortOrder: 'asc' },
     include: { user: { select: { id: true, displayName: true } } },
   },
-  // Юридические подразделения связаны через legalDepartmentId, а не
-  // departmentId: счётчик берём из своего отношения, иначе у legal всегда 0.
+  // Юридический каталог — legacy (#1060): legalMembers остаётся для дерева
+  // legal до contract-миграции; members — управленческий состав.
   _count: {
     select: {
       members: { where: { status: 'active' as const } },

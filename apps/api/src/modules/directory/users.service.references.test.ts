@@ -18,8 +18,6 @@ const CREATE_DTO: CreateUserDto = {
   middleName: null,
   departmentId: null,
   positionId: null,
-  legalDepartmentId: null,
-  legalPositionId: null,
   roleIds: ['role-1'],
 };
 
@@ -42,8 +40,6 @@ function cardRow(overrides: Record<string, unknown> = {}) {
     managerId: null,
     departmentId: null,
     positionId: null,
-    legalDepartmentId: null,
-    legalPositionId: null,
     mobilePhone: null,
     city: null,
     officeLocation: null,
@@ -139,19 +135,14 @@ describe('UsersService: ссылки оргструктуры (#441)', () => {
     });
   });
 
-  it('updateUser: назначение лочит строки должностей до проверки (гонка с удалением)', async () => {
+  it('updateUser: назначение лочит строку должности до проверки (гонка с удалением)', async () => {
     users.findCardById.mockResolvedValue(cardRow());
-    positions.findRef.mockImplementation((id: string) =>
-      Promise.resolve({
-        id,
-        kind: id === 'pos-1' ? 'management' : 'legal',
-      }),
-    );
+    positions.findRef.mockResolvedValue({ id: 'pos-1', kind: 'management' });
 
-    await service.updateUser('user-1', { positionId: 'pos-1', legalPositionId: 'pos-2' }, actor());
+    await service.updateUser('user-1', { positionId: 'pos-1' }, actor());
 
-    // Порядок захватов — по id внутри lockMany; обе должности под замком.
-    expect(positions.lockMany).toHaveBeenCalledWith(['pos-1', 'pos-2'], 'tx-handle');
+    // Порядок захватов — по id внутри lockMany.
+    expect(positions.lockMany).toHaveBeenCalledWith(['pos-1'], 'tx-handle');
   });
 
   it('updateUser: очистка ссылок (null) проходит без проверок', async () => {

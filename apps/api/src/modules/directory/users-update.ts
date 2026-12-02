@@ -88,10 +88,8 @@ export async function updateUserOf(
     // всегда идёт вверх по дереву и пропускает самого сотрудника).
     await deps.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
     // Замки должностей до проверки: удаление должности ждёт коммита назначения.
-    await deps.references.lockPositions([dto.positionId, dto.legalPositionId], tx);
+    await deps.references.lockPositions([dto.positionId], tx);
     await deps.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
-    await deps.references.ensureDepartment(dto.legalDepartmentId, 'legal', 'legalDepartmentId', tx);
-    await deps.references.ensurePosition(dto.legalPositionId, 'legal', 'legalPositionId', tx);
     // Замок строки admin (#490): решение о «последнем администраторе» —
     // по составу, прочитанному ПОД замком, не по снимку вне транзакции
     // (иначе параллельная выдача роли проходит мимо защиты).

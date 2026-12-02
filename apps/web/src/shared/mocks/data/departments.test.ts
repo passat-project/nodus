@@ -19,9 +19,7 @@ const user = (id: string, departmentId: string, status: UserListItem['status']):
   email: `${id}@test.local`,
   managerId: null,
   departmentId,
-  legalDepartmentId: null,
   positionId: null,
-  legalPositionId: null,
 });
 
 const department: Department = {

@@ -14,9 +14,7 @@ const USERS = [
     email: 'me@test.local',
     managerId: null,
     departmentId: null,
-    legalDepartmentId: null,
     positionId: null,
-    legalPositionId: null,
   },
   {
     id: 'active-1',
@@ -28,9 +26,7 @@ const USERS = [
     email: 'ivan@test.local',
     managerId: null,
     departmentId: null,
-    legalDepartmentId: null,
     positionId: null,
-    legalPositionId: null,
   },
   {
     id: 'fired',
@@ -42,9 +38,7 @@ const USERS = [
     email: 'anna@test.local',
     managerId: null,
     departmentId: null,
-    legalDepartmentId: null,
     positionId: null,
-    legalPositionId: null,
   },
 ] as const;
 

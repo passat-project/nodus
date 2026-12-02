@@ -24,8 +24,6 @@ function cardRow(overrides: Record<string, unknown> = {}) {
     managerId: null,
     departmentId: null,
     positionId: null,
-    legalDepartmentId: null,
-    legalPositionId: null,
     mobilePhone: null,
     city: null,
     officeLocation: null,

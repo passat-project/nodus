@@ -20,9 +20,7 @@ function user(
     email: 'user@example.com',
     managerId: null,
     departmentId: null,
-    legalDepartmentId: null,
     positionId: null,
-    legalPositionId: null,
     ...overrides,
   };
 }

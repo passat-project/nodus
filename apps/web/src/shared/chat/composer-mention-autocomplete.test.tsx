@@ -37,7 +37,6 @@ function userPage() {
         email: 'anna@nodus.local',
         managerId: null,
         departmentId: null,
-        legalDepartmentId: null,
       },
     ],
     nextCursor: null,

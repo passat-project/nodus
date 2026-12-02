@@ -17,8 +17,6 @@ const employeeSelect = {
   updatedAt: true,
   position: { select: { name: true } },
   department: { select: { name: true } },
-  legalPosition: { select: { name: true } },
-  legalDepartment: { select: { name: true } },
 } as const;
 
 interface EmployeeRow {
@@ -30,15 +28,13 @@ interface EmployeeRow {
   updatedAt: Date;
   position: { name: string } | null;
   department: { name: string } | null;
-  legalPosition: { name: string } | null;
-  legalDepartment: { name: string } | null;
 }
 
 /**
  * Провайдер источника «сотрудник» (#952, Р5): ФИО — title, должность и
- * подразделение (управленческое и юридическое, если отличаются) + email —
- * body. Активен (status=active) — иначе tombstone: деактивированный исчезает
- * из выдачи, а его сообщения остаются с именем (имя резолвится портом).
+ * подразделение + email — body. Активен (status=active) — иначе tombstone:
+ * деактивированный исчезает из выдачи, а его сообщения остаются с именем
+ * (имя резолвится портом).
  *
  * `loadByDepartment`/`loadByPosition` — переименование справочника меняет
  * текст всех держателей без отдельного события на каждого.
@@ -80,7 +76,7 @@ export class EmployeeSearchSourceProvider implements SearchSourceProvider {
 
   async loadByDepartment(departmentId: string): Promise<SearchSourceDocument[]> {
     const rows = await this.prisma.user.findMany({
-      where: { OR: [{ departmentId }, { legalDepartmentId: departmentId }] },
+      where: { departmentId },
       select: employeeSelect,
     });
     return rows.map(toDocument);
@@ -88,7 +84,7 @@ export class EmployeeSearchSourceProvider implements SearchSourceProvider {
 
   async loadByPosition(positionId: string): Promise<SearchSourceDocument[]> {
     const rows = await this.prisma.user.findMany({
-      where: { OR: [{ positionId }, { legalPositionId: positionId }] },
+      where: { positionId },
       select: employeeSelect,
     });
     return rows.map(toDocument);
@@ -101,15 +97,7 @@ function toDocument(row: EmployeeRow): SearchSourceDocument {
   }
   const positionName = row.position?.name ?? null;
   const departmentName = row.department?.name ?? null;
-  const legalPosition = row.legalPosition?.name ?? null;
-  const legalDepartment = row.legalDepartment?.name ?? null;
-  const body = [
-    positionName,
-    departmentName,
-    legalPosition !== positionName ? legalPosition : null,
-    legalDepartment !== departmentName ? legalDepartment : null,
-    row.email,
-  ]
+  const body = [positionName, departmentName, row.email]
     .filter((part): part is string => Boolean(part))
     .join(' · ');
   return {

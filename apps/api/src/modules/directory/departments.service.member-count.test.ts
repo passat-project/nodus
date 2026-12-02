@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { DepartmentsService } from './departments.service.js';
 
-/** Счётчик состава юрлица (#843): юрлица связаны через legalDepartmentId —
+/** Счётчик состава юрлица (#843): юрлица связаны отдельным legacy-отношением —
  *  include обязан брать legalMembers, иначе в дереве всегда 0. */
 
 function legalRow(members: number, legalMembers: number) {
