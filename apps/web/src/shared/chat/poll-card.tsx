@@ -1,6 +1,6 @@
 import type { ChatMessage, PollVoter, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Check, Lock, Users } from 'lucide-react';
+import { Check, ListChecks, Lock, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -246,7 +246,12 @@ function PollCardBody({
               {ui.chat.poll.anonymousNote}
             </span>
           ) : null}
-          {poll.multiple ? <span>{ui.chat.poll.multipleNote}</span> : null}
+          {poll.multiple ? (
+            <span className="inline-flex items-center gap-1">
+              <ListChecks className="size-3" strokeWidth={2} aria-hidden />
+              {ui.chat.poll.multipleNote}
+            </span>
+          ) : null}
           {closedNow ? (
             <span>{ui.chat.poll.closed}</span>
           ) : poll.closesAt ? (
