@@ -27,7 +27,7 @@ export function CounterpartyEditor(props: EditorProps) {
         setOpen(next);
         if (!next) setText('');
       }}
-      width="inline"
+      width={props.variant === 'inline' ? 'inline' : 'field'}
       ariaLabel={props.definition.name}
       trigger={
         <EditorTrigger

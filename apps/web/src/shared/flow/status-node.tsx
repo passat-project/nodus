@@ -1,4 +1,4 @@
-﻿import { memo } from 'react';
+import { memo } from 'react';
 import { Handle, useConnection, type NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
 import type { StageColor, StageOutcome, TaskSystemState } from '@nodus/contracts';

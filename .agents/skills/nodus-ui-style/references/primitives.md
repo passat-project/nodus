@@ -160,7 +160,34 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 
 ### ProjectPicker — комбобокс проекта (`shared/ui/project-picker.tsx`)
 
-Поиск по названию/коду с `ProjectIdentityIcon`, значение — projectId; потребитель — экспресс-форма задачи и фильтры. Сброс запроса при закрытии — рендер-тайм.
+Поиск по названию/коду с `ProjectIdentityIcon`, значение — projectId; потребитель — экспресс-форма задачи и фильтры. Оболочка — `EntityPickerPopover`: в форме `width="field"` (список по полю), в карточке `width="inline"` (22rem). Сброс запроса при закрытии — рендер-тайм.
+
+### EntityPickerPopover — единая оболочка пикеров сущностей (`shared/ui/entity-picker-popover.tsx`, #1195)
+
+Любой новый пикер сущности (проект, человек, контрагент, подразделение, запись, элемент справочника) собирается на этой оболочке, а не на голом `Popover`:
+
+```tsx
+<EntityPickerPopover
+  open={open}
+  onOpenChange={setOpen}
+  width={props.variant === 'inline' ? 'inline' : 'field'}
+  ariaLabel={label}
+  trigger={<button …>…</button>}
+  search={<Input … />}          // опционально: закреплён сверху
+  footer={<button …>Создать</button>} // опционально
+>
+  {rows.map((row) => (
+    <button key={row.id} type="button" className={entityPickerRowClass(row.id === value)} …>
+      …
+    </button>
+  ))}
+</EntityPickerPopover>
+```
+
+- `field` — список строго по ширине триггера (`w-(--radix-popover-trigger-width) min-w-0`, `max-w-[calc(100vw-1rem)]`);
+- `inline` — единый стандарт 22rem для чипа/«+» в карточке;
+- поиск — `border-b p-2`, список — `max-h` от available-height и `p-1.5`, строки — `entityPickerRowClass` (радиус 8, `px-2 py-2`);
+- ручные ширины у пикеров запрещены — страж в `entity-picker-popover.test.tsx`.
 
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 

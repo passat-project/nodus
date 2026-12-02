@@ -59,4 +59,21 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
     expect((screen.getByLabelText(ui.common.search) as HTMLInputElement).value).toBe('');
     expect(screen.getByText('Тендер УП')).toBeTruthy();
   });
+
+  it('в форме список шириной по полю, не 22rem', () => {
+    render(
+      <ProjectEditor
+        definition={definition}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        onCommit={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
+    const panel = document.querySelector('[data-slot="popover-content"]');
+    expect(panel?.className).toContain('w-(--radix-popover-trigger-width)');
+    expect(panel?.className).not.toContain('w-[22rem]');
+  });
 });

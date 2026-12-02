@@ -43,4 +43,12 @@ describe('ProjectPicker (#1195)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.projects.createProject }));
     expect(projects.create).toHaveBeenCalledOnce();
   });
+
+  it('в форме список шириной по полю, не 22rem', () => {
+    render(<ProjectPicker value={undefined} onChange={vi.fn()} ariaLabel="Проект" width="field" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
+    const panel = document.querySelector('[data-slot="popover-content"]');
+    expect(panel?.className).toContain('w-(--radix-popover-trigger-width)');
+    expect(panel?.className).not.toContain('w-[22rem]');
+  });
 });
