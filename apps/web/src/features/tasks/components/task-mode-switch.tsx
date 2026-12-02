@@ -35,7 +35,7 @@ export function TaskModeSwitch({
   const triggerLabel = !isAllAvailable && role ? ui.tasks.myRoles[role] : ui.tasks.modeAllMine;
 
   return (
-    <div className="flex h-8 w-[6.6rem] shrink-0 items-center rounded-lg bg-muted/40 p-0.5">
+    <div className="flex h-8 shrink-0 items-center rounded-lg bg-muted/40 p-0.5">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -44,13 +44,25 @@ export function TaskModeSwitch({
             aria-label={`${ui.tasks.roleLabel}: ${triggerLabel}`}
             title={ui.tasks.modeAllMineHint}
             className={cn(
-              'flex h-7 w-full items-center justify-between gap-1.5 rounded-md px-2.5 text-[13px] transition-colors',
+              'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors',
               isAllAvailable
                 ? 'text-muted-foreground hover:text-foreground'
                 : 'bg-accent font-medium text-foreground hover:bg-accent/80',
             )}
           >
-            <span className="truncate leading-none pt-px">{triggerLabel}</span>
+            {/* Резерв ширины по самой длинной подписи («Наблюдаю»), чтобы кнопка
+                и выпадающее меню не меняли ширину при смене роли и без лишнего запаса. */}
+            <span className="grid text-left">
+              <span
+                aria-hidden
+                className="invisible col-start-1 row-start-1 font-medium leading-none pt-px"
+              >
+                {ui.tasks.myRoles.observer}
+              </span>
+              <span className="col-start-1 row-start-1 truncate leading-none pt-px">
+                {triggerLabel}
+              </span>
+            </span>
             <ChevronDown className="size-[0.8rem] shrink-0" strokeWidth={1.75} aria-hidden />
           </button>
         </DropdownMenuTrigger>
@@ -61,7 +73,7 @@ export function TaskModeSwitch({
         >
           <DropdownMenuItem
             className={cn(
-              'h-7 gap-2 rounded-md px-2 text-[13px]',
+              'h-7 gap-1.5 rounded-md px-2 text-[13px]',
               !isAllAvailable && !role && 'bg-accent/55 font-medium',
             )}
             onSelect={() => {
@@ -80,7 +92,7 @@ export function TaskModeSwitch({
               <DropdownMenuItem
                 key={item}
                 className={cn(
-                  'h-7 gap-2 rounded-md px-2 text-[13px]',
+                  'h-7 gap-1.5 rounded-md px-2 text-[13px]',
                   active && 'bg-accent/55 font-medium',
                 )}
                 onSelect={() => {
