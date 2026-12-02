@@ -57,7 +57,7 @@ describe('TaskModeSwitch (#438)', () => {
       />,
     );
 
-    const expectedLabel = `${ui.tasks.modeAllMine} · ${ui.tasks.myRoles.assignee}`;
+    const expectedLabel = ui.tasks.myRoles.assignee;
     const roleTrigger = screen.getByRole('button', {
       name: `${ui.tasks.roleLabel}: ${expectedLabel}`,
     });

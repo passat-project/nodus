@@ -32,10 +32,7 @@ export function TaskModeSwitch({
   onChangeRole: (next: MyTaskRole | undefined) => void;
 }) {
   const isAllAvailable = mode === 'all';
-  const triggerLabel =
-    !isAllAvailable && role
-      ? `${ui.tasks.modeAllMine} · ${ui.tasks.myRoles[role]}`
-      : ui.tasks.modeAllMine;
+  const triggerLabel = !isAllAvailable && role ? ui.tasks.myRoles[role] : ui.tasks.modeAllMine;
 
   return (
     <div className="flex h-8 shrink-0 items-center rounded-lg bg-muted/40 p-0.5">
