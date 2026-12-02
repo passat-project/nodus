@@ -26,7 +26,7 @@ import type {
   WorkflowStepTarget,
 } from '../../../core/ports/workflow-step-target.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { audienceIds, planHolderIds } from '../access/task-access.js';
+import { audienceIds } from '../access/task-access.js';
 import { userIdsOf } from '../access/task-decider-facts.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
 import { ParticipantsService } from '../participants/participants.service.js';
@@ -34,7 +34,6 @@ import {
   ParticipantsRepository,
   type ParticipantRole,
 } from '../participants/participants.repository.js';
-import { Placements } from '../personal/placements.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
@@ -68,7 +67,6 @@ export class TaskStepTarget implements WorkflowStepTarget {
     private readonly participantsRepo: ParticipantsRepository,
     private readonly participants: ParticipantsService,
     private readonly relations: RelationsRepository,
-    private readonly placements: Placements,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly eventBus: EventBus,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
@@ -164,7 +162,6 @@ export class TaskStepTarget implements WorkflowStepTarget {
     // Побочные действия ParticipantsService.afterChange: «Мой план»,
     // отметка изменения и событие — состав чата синхронизирует chat.
     const fresh = await this.tasks.findWithParticipants(recordId, tx);
-    await this.placements.sync(tx, fresh, planHolderIds(fresh), by.actorId);
     await this.tasks.touch(tx, recordId);
     await this.eventBus.emit(
       tx,

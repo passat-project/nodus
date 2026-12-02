@@ -96,6 +96,19 @@ export class TasksExtRepository {
       );
     }
     if (q.stageId) and.push(Prisma.sql`t.stage_id = ${q.stageId}::uuid`);
+    if (q.stageIds && q.stageIds.length > 0) {
+      const stageIdsSql = Prisma.join(
+        q.stageIds.map((id) => Prisma.sql`${id}::uuid`),
+        ', ',
+      );
+      and.push(Prisma.sql`t.stage_id IN (${stageIdsSql})`);
+    }
+    if (q.recentClosedDays) {
+      const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
+      and.push(
+        Prisma.sql`(t.system_state <> 'closed' OR t.completed_at >= ${cutoff}::timestamptz)`,
+      );
+    }
     if (q.projectId) and.push(Prisma.sql`t.project_id = ${q.projectId}::uuid`);
     if (q.assigneeId) and.push(Prisma.sql`t.assignee_id = ${q.assigneeId}::uuid`);
     if (q.parentId) and.push(Prisma.sql`t.parent_id = ${q.parentId}::uuid`);

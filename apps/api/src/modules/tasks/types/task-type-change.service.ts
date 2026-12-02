@@ -14,8 +14,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, audienceIds, planHolderIds, taskAccess } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
@@ -42,7 +41,6 @@ export class TaskTypeChangeService {
     private readonly query: TasksQueryService,
     private readonly tasks: TasksRepository,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
-    private readonly placements: Placements,
     private readonly mover: StageMover,
     private readonly eventBus: EventBus,
     private readonly taskService: TasksService,
@@ -80,8 +78,6 @@ export class TaskTypeChangeService {
     }
     const target = stages.find((s) => s.id === stageId);
     if (!target) throw DomainException.notFound('Stage not found');
-
-    await this.placements.prepare(planHolderIds(row));
 
     await this.txRunner.run(async (tx) => {
       await this.tasks.lock(tx, taskId);

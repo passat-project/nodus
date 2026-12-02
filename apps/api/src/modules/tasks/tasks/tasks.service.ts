@@ -19,7 +19,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import { actorRoles, audienceIds, planHolderIds, taskAccess } from '../access/task-access.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -38,9 +38,6 @@ import {
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { withFormulaState } from './task-formula-state.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
-import { PersonalBoardsRepository } from '../personal/personal-boards.repository.js';
-import { Placements } from '../personal/placements.js';
-import { PlacementsRepository } from '../personal/placements.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
 import { participantRows } from './task-create.mapper.js';
 import { resolveCreateStage } from './task-create.stage.js';
@@ -71,11 +68,8 @@ export class TasksService {
     private readonly eventBus: EventBus,
     private readonly repo: TasksRepository,
     private readonly checklist: ChecklistRepository,
-    private readonly placementsRepo: PlacementsRepository,
-    private readonly boards: PersonalBoardsRepository,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
-    private readonly placements: Placements,
     private readonly query: TasksQueryService,
     private readonly mapper: TaskDtoMapper,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
@@ -170,19 +164,13 @@ export class TasksService {
       if (existing) return existing;
     }
     const workflowStages = await this.catalog.liveStages(type.workflowId);
-    const personalColumn = body.personalStageId
-      ? await this.personalColumn(user.id, body.personalStageId)
-      : null;
-    // Новая задача рождается только в открытой стадии, колонка «Моего плана»
-    // задаёт цель, но не обходит условия кнопки (#402, security-гейт #37) —
-    // разрешение стадии — `task-create.stage.ts`.
+    // Новая задача рождается только в открытой стадии; если указан stageId —
+    // выполняется переход маршрута с проверкой условий (#402).
     const { initial, requested, targetIsInitial } = resolveCreateStage(
       workflowStages,
-      personalColumn,
+      null,
       body.stageId,
     );
-    const holders = planHolderIds({ creatorId: user.id, assigneeId, participants });
-    await this.placements.prepare(holders);
     // Замки окна создания (#496, Р4): «Закрепить после создания» ставится в
     // строку той же транзакцией, что и сама задача. Ключи проверены
     // публикацией формы; снять замок может только правка с причиной.
@@ -197,8 +185,6 @@ export class TasksService {
     const createDeps: TaskCreateDeps = {
       repo: this.repo,
       checklist: this.checklist,
-      placements: this.placements,
-      placementsRepo: this.placementsRepo,
       registry: this.customFields,
       numbers: this.numberIssue,
       press: this.press,
@@ -214,12 +200,10 @@ export class TasksService {
       body,
       assigneeId,
       participants,
-      holders,
       fieldLocks,
       initial,
       requested,
       targetIsInitial,
-      personalColumn,
       assertProjectVisible: true,
     };
     const id = await this.txRunner
@@ -258,7 +242,6 @@ export class TasksService {
       const heir = await this.repo.liveAncestorId(tx, id);
       await this.repo.softDelete(tx, id, new Date());
       await this.repo.reparentChildren(tx, id, heir);
-      await this.placementsRepo.removeAllForTask(tx, id);
       // Удалённая задача не держит открытый раунд сбора (#434): иначе он
       // навсегда блокировал бы публикацию своей кнопки.
       await this.press.cancelForRecord(tx, 'task', id);
@@ -293,17 +276,6 @@ export class TasksService {
       { registry: this.customFields, actor, ...(tx ? { tx } : {}) },
     );
     return item!;
-  }
-
-  private async personalColumn(userId: string, stageId: string) {
-    const column = await this.boards.findColumn(userId, stageId);
-    if (!column) throw DomainException.notFound('Stage not found');
-    return column;
-  }
-
-  async placeInColumn(tx: TransactionClient, taskId: string, userId: string, stageId: string) {
-    const sortOrder = await this.placements.topKey(tx, userId, stageId);
-    await this.placementsRepo.move(tx, { taskId, userId, stageId, sortOrder });
   }
 
   /** Дедуп «В задачу»: одна живая задача на сообщение у постановщика

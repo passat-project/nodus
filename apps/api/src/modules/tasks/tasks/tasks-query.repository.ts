@@ -13,11 +13,9 @@ const overdueWhere = (now: Date): Prisma.TaskWhereInput => ({
   systemState: { in: statesOfPhase('open') },
 });
 
-/** Порядок выдачи списка: колонка глобальной оси, личной оси или номер. */
+/** Порядок выдачи списка: колонка глобальной оси или номер. */
 export type TaskOrder =
-  | { kind: 'stage'; after?: { o: string; id: string } }
-  | { kind: 'personal'; userId: string; stageId: string; after?: { o: string; id: string } }
-  | { kind: 'number'; after?: { n: number } };
+  { kind: 'stage'; after?: { o: string; id: string } } | { kind: 'number'; after?: { n: number } };
 
 /**
  * Чтения задач вне транзакций (CQRS-лайт, пара TasksQueryService): фиды обеих
@@ -38,6 +36,13 @@ export class TasksQueryRepository {
       and.push({ participants: { some: { userId: me, role: q.role } } });
     }
     if (q.stageId) and.push({ stageId: q.stageId });
+    if (q.stageIds && q.stageIds.length > 0) and.push({ stageId: { in: q.stageIds } });
+    if (q.recentClosedDays) {
+      const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
+      and.push({
+        OR: [{ systemState: { not: 'closed' } }, { completedAt: { gte: cutoff } }],
+      });
+    }
     if (q.projectId) and.push({ projectId: q.projectId });
     if (q.assigneeId) and.push({ assigneeId: q.assigneeId });
     if (q.parentId) and.push({ parentId: q.parentId });
@@ -63,26 +68,6 @@ export class TasksQueryRepository {
     viewerId: string,
   ): Promise<{ rows: TaskListRow[]; sortKeys: Map<string, string> }> {
     const include = taskListInclude(viewerId);
-    if (order.kind === 'personal') {
-      const a = order.after;
-      const placements = await this.prisma.taskPersonalPlacement.findMany({
-        where: {
-          userId: order.userId,
-          stageId: order.stageId,
-          task: where,
-          ...(a
-            ? { OR: [{ sortOrder: { gt: a.o } }, { sortOrder: a.o, taskId: { gt: a.id } }] }
-            : {}),
-        },
-        orderBy: [{ sortOrder: 'asc' }, { taskId: 'asc' }],
-        take: limit + 1,
-        include: { task: { include } },
-      });
-      return {
-        rows: placements.map((p) => p.task),
-        sortKeys: new Map(placements.map((p) => [p.taskId, p.sortOrder])),
-      };
-    }
     if (order.kind === 'stage') {
       const a = order.after;
       const rows = await this.prisma.task.findMany({
@@ -320,22 +305,6 @@ export class TasksQueryRepository {
       this.prisma.task.groupBy({
         by: ['stageId'],
         where: { AND: [where, overdueWhere(now)] },
-        _count: { _all: true },
-      }),
-    ]);
-    return { all, overdue };
-  }
-
-  async personalCounts(userId: string, where: Prisma.TaskWhereInput, now: Date) {
-    const [all, overdue] = await Promise.all([
-      this.prisma.taskPersonalPlacement.groupBy({
-        by: ['stageId'],
-        where: { userId, task: where },
-        _count: { _all: true },
-      }),
-      this.prisma.taskPersonalPlacement.groupBy({
-        by: ['stageId'],
-        where: { userId, task: { AND: [where, overdueWhere(now)] } },
         _count: { _all: true },
       }),
     ]);

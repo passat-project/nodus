@@ -84,8 +84,6 @@ function setup() {
     })),
   };
   const checklist = { createInitial: vi.fn(async () => void 0) };
-  const placements = { sync: vi.fn(async () => void 0), topKey: vi.fn(async () => 'k0') };
-  const placementsRepo = { move: vi.fn(async () => void 0) };
   const press = { ensureForStage: vi.fn(async () => void 0) };
   const relations = { ensure: vi.fn(async () => true) };
   const origins = {
@@ -126,8 +124,6 @@ function setup() {
   const creator = new TaskStepCreator(
     tasks as never,
     checklist as never,
-    placements as never,
-    placementsRepo as never,
     press as never,
     relations as never,
     origins as never,
@@ -144,8 +140,6 @@ function setup() {
     creator,
     tasks,
     checklist,
-    placements,
-    placementsRepo,
     press,
     relations,
     origins,
@@ -180,7 +174,6 @@ describe('TaskStepCreator.create (#436)', () => {
       assigneeId: 'bob',
     });
     expect(f.checklist.createInitial).toHaveBeenCalledWith(TX, 't1', []);
-    expect(f.placements.sync).toHaveBeenCalledWith(TX, CREATED, ['alice', 'bob'], 'alice');
     expect(f.press.ensureForStage).toHaveBeenCalledWith(TX, 'task', 't1', {
       notify: true,
       actorId: 'alice',

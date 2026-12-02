@@ -15,7 +15,6 @@ function makeService(
     Record<
       | 'txRunner'
       | 'query'
-      | 'placements'
       | 'taskService'
       | 'engine'
       | 'stepInputs'
@@ -30,7 +29,6 @@ function makeService(
   return new TaskTransitionsService(
     (deps.txRunner ?? { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) }) as never,
     (deps.query ?? { visibleRow: vi.fn(async () => ({ stageId: 's1' })) }) as never,
-    (deps.placements ?? {}) as never,
     (deps.taskService ?? {}) as never,
     (deps.engine ?? {}) as never,
     (deps.stepInputs ?? {
@@ -82,13 +80,12 @@ function listStand(answers: Record<string, unknown>) {
 }
 
 describe('TaskTransitionsService — сценарии API кнопок маршрута (#428)', () => {
-  it('executeFor: видимость → личные маршруты → переход и НОВЫЕ кнопки в одной tx → строка', async () => {
+  it('executeFor: видимость → переход и НОВЫЕ кнопки в одной tx → строка', async () => {
     const order: string[] = [];
     const row = { id: 't1', creatorId: 'alice', assigneeId: 'bob', participants: [] };
     const query = {
       visibleRow: vi.fn(async () => (order.push('visible'), row)),
     };
-    const placements = { prepare: vi.fn(async () => void order.push('prepare')) };
     const txRunner = {
       run: vi.fn(async (fn: (tx: unknown) => unknown) => (order.push('tx'), fn(TX))),
     };
@@ -97,14 +94,13 @@ describe('TaskTransitionsService — сценарии API кнопок марш�
       execute: vi.fn(async () => (order.push('execute'), { id: 'stage' })),
       available: vi.fn(async () => (order.push('available'), [{ id: 'next' }])),
     };
-    const service = makeService({ txRunner, placements, query, taskService, engine });
+    const service = makeService({ txRunner, query, taskService, engine });
     const result = await service.executeFor(USER, 't1', 'tr1', {
       override: true,
       reason: 'срочно',
     });
     expect(result).toEqual({ task: { id: 't1' }, transitions: [{ id: 'next' }] });
-    expect(order).toEqual(['visible', 'prepare', 'tx', 'execute', 'available', 'item']);
-    expect(placements.prepare).toHaveBeenCalledWith(['alice', 'bob']);
+    expect(order).toEqual(['visible', 'tx', 'execute', 'available', 'item']);
     expect(engine.execute).toHaveBeenCalledWith(
       TX,
       't1',
@@ -120,13 +116,12 @@ describe('TaskTransitionsService — сценарии API кнопок марш�
   it('executeFor: пустые источники коллективной кнопки — обычное нажатие (#434, решение 16.11)', async () => {
     const row = { id: 't1', creatorId: 'alice', assigneeId: 'bob', participants: [] };
     const query = { visibleRow: vi.fn(async () => row) };
-    const placements = { prepare: vi.fn(async () => void 0) };
     const engine = {
       execute: vi.fn(async () => ({ stage: { id: 's2', systemState: 'active' }, recordId: 'r' })),
       available: vi.fn(async () => []),
     };
     const taskService = { listItem: vi.fn(async () => ({ id: 't1' })) };
-    const service = makeService({ query, placements, engine, taskService });
+    const service = makeService({ query, engine, taskService });
 
     await expect(service.executeFor(USER, 't1', 'tr1', {})).resolves.toBeDefined();
     expect(engine.execute).toHaveBeenCalled();
@@ -236,7 +231,7 @@ describe('TaskTransitionsService — действия без смены стат
 });
 
 describe('TaskTransitionsService — окно перехода (#380)', () => {
-  it('новый ответственный из формы: активность и личные маршруты — до транзакции', async () => {
+  it('новый ответственный из формы: активность проверяется до транзакции', async () => {
     const row = {
       id: 't1',
       creatorId: 'alice',
@@ -244,7 +239,6 @@ describe('TaskTransitionsService — окно перехода (#380)', () => {
       participants: [{ userId: 'carol', role: 'coexecutor' }],
     };
     const query = { visibleRow: vi.fn(async () => row) };
-    const placements = { prepare: vi.fn(async () => void 0) };
     const taskService = {
       assertActiveUsers: vi.fn(async () => void 0),
       listItem: vi.fn(async () => ({ id: 't1' })),
@@ -254,12 +248,11 @@ describe('TaskTransitionsService — окно перехода (#380)', () => {
       available: vi.fn(async () => []),
     };
     const txRunner = { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) };
-    const service = makeService({ txRunner, placements, query, taskService, engine });
+    const service = makeService({ txRunner, query, taskService, engine });
     await service.executeFor(USER, 't1', 'tr1', {
       form: { fields: { assigneeId: 'dave' } },
     });
     expect(taskService.assertActiveUsers).toHaveBeenCalledWith(['dave']);
-    expect(placements.prepare).toHaveBeenCalledWith(['alice', 'dave', 'carol']);
     expect(engine.execute).toHaveBeenCalledWith(
       TX,
       't1',

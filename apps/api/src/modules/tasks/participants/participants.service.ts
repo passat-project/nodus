@@ -20,8 +20,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { actorRoles, audienceIds, planHolderIds, taskAccess } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
@@ -46,7 +45,6 @@ export class ParticipantsService {
   constructor(
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
-    private readonly placements: Placements,
     private readonly query: TasksQueryService,
     private readonly tasks: TasksService,
     private readonly tasksRepo: TasksRepository,
@@ -73,7 +71,6 @@ export class ParticipantsService {
     if (row.projectId) {
       await this.projects.assertMembersAllowed(row.projectId, [body.userId]);
     }
-    await this.placements.prepare([body.userId]);
     await this.txRunner.run(async (tx) => {
       // Единый порядок блокировок (#541, security): проект → задача.
       // Обратный порядок с правкой задачи давал deadlock 40P01.
@@ -231,7 +228,6 @@ export class ParticipantsService {
     lockReason?: string,
   ): Promise<void> {
     const task = await this.tasksRepo.findWithParticipants(taskId, tx);
-    await this.placements.sync(tx, task, planHolderIds(task), actorId);
     await this.tasksRepo.touch(tx, taskId);
     await this.eventBus.emit(
       tx,

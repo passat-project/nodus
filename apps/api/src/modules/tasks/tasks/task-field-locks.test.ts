@@ -82,7 +82,6 @@ function setup(fieldLocks: FieldLocks = LOCKS) {
   };
   const eventBus = { emit: vi.fn(async () => void 0) };
   const participantsRepo = { remove: vi.fn(async () => void 0) };
-  const placements = { sync: vi.fn(async () => void 0) };
   const customFields = {
     prepareUpdate: vi.fn(async () => ({
       next: { [FIELD]: 'значение' },
@@ -100,7 +99,6 @@ function setup(fieldLocks: FieldLocks = LOCKS) {
     { customFieldsOf: vi.fn(async () => ({})) } as never,
     eventBus as never,
     participantsRepo as never,
-    placements as never,
     customFields as never,
     formulaCells as never,
     catalog as never,

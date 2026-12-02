@@ -76,6 +76,30 @@ export const taskStageWithCountSchema = taskStageSchema.extend({
 
 export type TaskStageWithCount = z.infer<typeof taskStageWithCountSchema>;
 
+/** Счётчики раздела «Задачи» для бейджа в левой рейке (#438). */
+export const taskCountersSchema = z.object({
+  /** Количество видимых пользователю задач, требующих его действия сейчас. */
+  actionRequired: z.number().int().min(0),
+});
+export type TaskCounters = z.infer<typeof taskCountersSchema>;
+
+/** Режим экрана «Задачи» (#438): единый переключатель для канбана и списка. */
+export const taskListModeSchema = z.enum(['my_actions', 'all_mine', 'all']);
+export type TaskListMode = z.infer<typeof taskListModeSchema>;
+
+/** Главная кнопка-действие на карточке канбана (#438): батч-расчёт сервером без N+1. */
+export const taskPrimaryActionSchema = z.object({
+  kind: z.enum(['transition', 'action', 'press']),
+  id: z.uuid(),
+  name: z.string().min(1),
+  /** Требует открытия окна перед выполнением (форма кнопки, шаги или отметка сбора). */
+  needsForm: z.boolean(),
+  /** Кнопка видна, но заблокирована гейтами — карточка показывает тултип с причиной. */
+  blocked: z.boolean(),
+  blockedReason: z.string().nullable().optional(),
+});
+export type TaskPrimaryAction = z.infer<typeof taskPrimaryActionSchema>;
+
 /** Ссылка на задачу (для связей из других модулей — чат задачи и пр.). */
 export const taskRefSchema = z.object({
   id: z.uuid(),
@@ -132,6 +156,8 @@ export const taskListItemSchema = z.object({
   decidedBy: userRefSchema.nullable().optional(),
   /** «Когда решили» (#435): момент того же решения. */
   decidedAt: z.iso.datetime().nullable().optional(),
+  /** Главная кнопка-действие текущего пользователя для карточки канбана (#438). */
+  primaryAction: taskPrimaryActionSchema.nullable().optional(),
   updatedAt: z.iso.datetime(),
 });
 
@@ -452,10 +478,33 @@ export const taskRelationCreateBodySchema = z.object({
 });
 export type TaskRelationCreateBody = z.infer<typeof taskRelationCreateBodySchema>;
 
+/** Парсер списка UUID из query-параметра (`id1,id2` или массив `string[]`). */
+const uuidListQueryParam = z.preprocess((raw) => {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const parts = Array.isArray(raw) ? raw : String(raw).split(',');
+  return parts.map((item) => String(item).trim()).filter(Boolean);
+}, z.array(z.uuid()).min(1).max(50).optional());
+
+/** Query-параметры каталога стадий `GET /tasks/stages` (#438). */
+export const taskStagesQuerySchema = z.object({
+  scope: z.enum(['mine', 'all']).default('mine'),
+  /** Режим экрана: при передаче имеет приоритет над `scope`. */
+  mode: taskListModeSchema.optional(),
+  role: z.enum(['assignee', 'creator', 'coexecutor', 'observer', 'decider']).optional(),
+  typeId: z.uuid().optional(),
+  projectId: z.uuid().optional(),
+  /** Срез колонки этапа «Итог» (дней с момента завершения, #438). */
+  recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
+});
+export type TaskStagesQuery = z.infer<typeof taskStagesQuerySchema>;
+
 export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** mine — задачи, где я постановщик/ответственный/соисполнитель/наблюдатель;
    *  all — всё, что мне видно (подчинённые по оргструктуре, task.view_all). */
   scope: z.enum(['mine', 'all']).default('mine'),
+  /** Режим экрана «Задачи» (#438): `my_actions` (требует моего действия),
+   *  `all_mine` (все мои), `all` (все доступные). При передаче важнее `scope`. */
+  mode: taskListModeSchema.optional(),
   /** Уточнение «моих» по роли («делаю», «поручил», «помогаю», «наблюдаю»);
    *  `decider` — задачи, где я держатель шага (#433), серверный фильтр. */
   role: z.enum(['assignee', 'creator', 'coexecutor', 'observer', 'decider']).optional(),
@@ -472,8 +521,17 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** Фид колонки канбана: курсорная подгрузка порциями (industry-паттерн:
    *  колонки держат тысячи карточек, целиком не отдаются). */
   stageId: z.uuid().optional(),
-  /** Фид колонки личной доски «Мой план» (по TaskPersonalPlacement). */
+  /** Фид объединённой колонки канбана из нескольких стадий с одинаковым именем (#438). */
+  stageIds: uuidListQueryParam,
+  /** Устаревшее: фид личной доски «Мой план» (снято в #438, колонка БД до #439). */
   personalStageId: z.uuid().optional(),
+  /** Срез этапа «Итог» по дате завершения (дней назад, #438). */
+  recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
+  /** Вычислить главную кнопку-действие на карточках канбана батчем (#438). */
+  includePrimaryAction: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   /** Задачи проекта (список/канбан в карточке проекта). */
   projectId: z.uuid().optional(),
   /** Задачи исполнителя (вкладка «Задачи» карточки сотрудника). */

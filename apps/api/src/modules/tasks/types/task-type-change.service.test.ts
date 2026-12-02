@@ -61,7 +61,6 @@ function setup(
       liveStages: vi.fn(async () => stages),
       findLiveStage: vi.fn(async (id: string) => stages.find((s) => s.id === id) ?? null),
     },
-    placements: { prepare: vi.fn(async () => void 0) },
     mover: { apply: vi.fn(async () => void 0) },
     eventBus: { emit: vi.fn(async () => void 0) },
     taskService: {
@@ -83,7 +82,6 @@ function setup(
     deps.query as never,
     deps.tasks as never,
     deps.catalog as never,
-    deps.placements as never,
     deps.mover as never,
     deps.eventBus as never,
     deps.taskService as never,

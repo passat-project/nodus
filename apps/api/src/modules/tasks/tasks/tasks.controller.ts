@@ -33,8 +33,10 @@ import {
   taskBranchSchema,
   taskBulkBodySchema,
   taskBulkResultSchema,
+  taskCountersSchema,
   taskDetailSchema,
   taskListItemSchema,
+  taskStagesQuerySchema,
   taskStageWithCountSchema,
   taskUpdateBodySchema,
   type AuthUser,
@@ -50,8 +52,10 @@ import {
   type TaskBranch,
   type TaskBulkBody,
   type TaskBulkResult,
+  type TaskCounters,
   type TaskDetail,
   type TaskListItem,
+  type TaskStagesQuery,
   type TaskStageWithCount,
   type TaskUpdateBody,
 } from '@nodus/contracts';
@@ -64,6 +68,7 @@ import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { BulkService } from '../bulk/bulk.service.js';
+import { TaskCountersService } from '../holders/task-counters.service.js';
 import { TaskTypeChangeService } from '../types/task-type-change.service.js';
 import { TaskEditService } from './task-edit.service.js';
 import { TaskFormulaService } from './task-formula.service.js';
@@ -76,13 +81,9 @@ const uuid = new ZodValidationPipe(z.uuid());
  *  папки. Схема локальная — тело живёт только у dry-run маршрута. */
 const taskMovePreviewBodySchema = z.object({ nodeId: z.uuid().nullable() }).strict();
 type TaskMovePreviewBody = z.infer<typeof taskMovePreviewBodySchema>;
-const scopeQuery = z.object({
-  scope: z.enum(['mine', 'all']).default('mine'),
-  typeId: z.uuid().optional(),
-});
 
 /**
- * Задачи (`/api/v1/tasks`, #37): фиды обеих осей, каталоги, CRUD, ветка,
+ * Задачи (`/api/v1/tasks`, #37): фиды, счётчики, каталоги стадий, CRUD, ветка,
  * подзадачи, массовые операции. Модуль за флагом `tasks` (I10).
  */
 @ApiTags('tasks')
@@ -95,6 +96,7 @@ export class TasksController {
     private readonly edit: TaskEditService,
     private readonly query: TasksQueryService,
     private readonly ext: TasksExtService,
+    private readonly countersService: TaskCountersService,
     private readonly bulk: BulkService,
     private readonly typeChange: TaskTypeChangeService,
     private readonly formulas: TaskFormulaService,
@@ -117,6 +119,16 @@ export class TasksController {
     return hasListExt(q) ? this.ext.list(user, q) : this.query.list(user, q);
   }
 
+  @Get('counters')
+  @ApiOperation({
+    summary: 'Счётчик задач, требующих действия пользователя прямо сейчас (бейдж рейки, #438)',
+  })
+  @ApiOkResponse({ standardSchema: taskCountersSchema })
+  @ApiErrors(401)
+  counters(@GetUser() user: AuthUser): Promise<TaskCounters> {
+    return this.countersService.counters(user);
+  }
+
   @Get('stages')
   @ApiOperation({
     summary: 'Стадии со счётчиками: ?typeId= — одного типа; без — всех живых типов',
@@ -125,10 +137,10 @@ export class TasksController {
   @ApiErrors(400, 401)
   stages(
     @GetUser() user: AuthUser,
-    @Query({ schema: scopeQuery, pipes: [new ZodValidationPipe(scopeQuery)] })
-    q: z.infer<typeof scopeQuery>,
+    @Query({ schema: taskStagesQuerySchema, pipes: [new ZodValidationPipe(taskStagesQuerySchema)] })
+    q: TaskStagesQuery,
   ): Promise<TaskStageWithCount[]> {
-    return this.query.stages(user, q.scope, q.typeId);
+    return this.query.stages(user, q);
   }
 
   @Post(':id/type')

@@ -27,12 +27,11 @@ function setup() {
     stageKeyAt: vi.fn(async () => 'k'),
     setState: vi.fn(async () => undefined),
   };
-  const placements = { sync: vi.fn(async () => undefined) };
   const eventBus = { emit: vi.fn(async () => undefined) };
-  const mover = new StageMover(tasks as never, placements as never, eventBus as never);
+  const mover = new StageMover(tasks as never, eventBus as never);
   const types = () => eventBus.emit.mock.calls.map((c) => (c as unknown[])[1]);
   const moved = () => (tasks.moveToStage.mock.calls[0] as unknown[])[2] as Record<string, unknown>;
-  return { mover, tasks, placements, eventBus, types, moved };
+  return { mover, tasks, eventBus, types, moved };
 }
 
 const task = (systemState: string, completedAt: Date | null = null): MovableTask => ({

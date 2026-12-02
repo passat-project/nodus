@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import type {
   AuthUser,
@@ -9,6 +9,7 @@ import type {
   TaskChainNode,
   TaskDetail,
   TaskListItem,
+  TaskStagesQuery,
   TaskStageWithCount,
   ProjectRef,
 } from '@nodus/contracts';
@@ -39,6 +40,7 @@ import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-fiel
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { ResultsRepository } from '../activity/results.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
 const keyCursor = z.object({ o: z.string(), id: z.uuid() });
 const numberCursor = z.object({ n: z.number().int() });
@@ -64,6 +66,7 @@ export class TasksQueryService {
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly txRunner: TransactionRunner,
+    @Optional() private readonly primaryActions?: TaskPrimaryActionService,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -115,17 +118,26 @@ export class TasksQueryService {
   async list(user: AuthUser, q: ListTasksQuery): Promise<Paginated<TaskListItem>> {
     const viewer = await this.viewer(user);
     const me = user.id;
-    const order = this.order(q, me);
-    // Пресет «Ждут моего решения» (#433): серверный фильтр по держателям шага;
-    // scope принудительно all — при default mine задачи вне участия отсеклись бы.
-    const scope = q.role === 'decider' ? 'all' : q.scope;
-    const deciderWhere: Prisma.TaskWhereInput[] =
-      q.role === 'decider' ? [{ id: { in: [...(viewer.deciderTaskIds ?? [])] } }] : [];
+    const order = this.order(q);
+    // Режим экрана (#438): my_actions = держатель в task_action_holders ∩ все видимые;
+    // all_mine = scope 'mine'; all = scope 'all'. Без mode работает прежний scope/role.
+    const isMyActions = q.mode === 'my_actions';
+    const scope: 'mine' | 'all' =
+      isMyActions || q.mode === 'all' || q.role === 'decider'
+        ? 'all'
+        : q.mode === 'all_mine'
+          ? 'mine'
+          : q.scope;
+    const extraWhere: Prisma.TaskWhereInput[] = [];
+    if (isMyActions) extraWhere.push({ actionHolders: { some: { userId: me } } });
+    if (q.role === 'decider') {
+      extraWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
+    }
     const { rows, sortKeys } = await this.reads.list(
       {
         AND: [
           visibleTasksWhere(viewer, scope),
-          ...deciderWhere,
+          ...extraWhere,
           ...this.reads.feedFilters(q, me, new Date()),
         ],
       },
@@ -142,22 +154,19 @@ export class TasksQueryService {
           ? encodeCursor({ n: last.number })
           : encodeCursor({ o: sortKeys.get(last.id)!, id: last.id });
     }
-    const items = await this.mapper.toListItems(page, undefined, user);
-    return {
-      items: await withFormulaState(this.formulas, items, {
-        registry: this.customFields,
-        actor: user,
-      }),
-      nextCursor,
-    };
+    const baseItems = await this.mapper.toListItems(page, undefined, user);
+    let items = await withFormulaState(this.formulas, baseItems, {
+      registry: this.customFields,
+      actor: user,
+    });
+    if (q.includePrimaryAction && this.primaryActions) {
+      items = await this.primaryActions.attach(user, items);
+    }
+    return { items, nextCursor };
   }
 
-  private order(q: ListTasksQuery, me: string): TaskOrder {
-    if (q.personalStageId) {
-      const after = q.cursor ? decodeCursor(q.cursor, keyCursor) : undefined;
-      return { kind: 'personal', userId: me, stageId: q.personalStageId, after };
-    }
-    if (q.stageId) {
+  private order(q: ListTasksQuery): TaskOrder {
+    if (q.stageId || (q.stageIds && q.stageIds.length > 0)) {
       return { kind: 'stage', after: q.cursor ? decodeCursor(q.cursor, keyCursor) : undefined };
     }
     return { kind: 'number', after: q.cursor ? decodeCursor(q.cursor, numberCursor) : undefined };
@@ -327,19 +336,39 @@ export class TasksQueryService {
     return { root: build(rootId) };
   }
 
-  /** Каталог стадий со счётчиками: `typeId` — одного типа; без — всех
-   *  живых типов с полями typeId/typeName (#378). Реализация — чистый
-   *  помощник task-stages-catalog.ts. */
-  async stages(
-    user: AuthUser,
-    scope: 'mine' | 'all',
-    typeId?: string,
-  ): Promise<TaskStageWithCount[]> {
+  /** Каталог стадий со счётчиками (#378, #438): поддерживает режим экрана
+   *  (`my_actions`/`all_mine`/`all`), уточнение роли, проект, тип и срез «Итог». */
+  async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
+    const isMyActions = q.mode === 'my_actions';
+    const scope: 'mine' | 'all' =
+      isMyActions || q.mode === 'all' || q.role === 'decider'
+        ? 'all'
+        : q.mode === 'all_mine'
+          ? 'mine'
+          : q.scope;
+    const now = new Date();
+    const and: Prisma.TaskWhereInput[] = [visibleTasksWhere(viewer, scope)];
+    if (isMyActions) and.push({ actionHolders: { some: { userId: user.id } } });
+    if (q.role === 'decider') {
+      and.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
+    } else if (q.role === 'assignee') {
+      and.push({ assigneeId: user.id });
+    } else if (q.role === 'creator') {
+      and.push({ creatorId: user.id });
+    } else if (q.role === 'coexecutor' || q.role === 'observer') {
+      and.push({ participants: { some: { userId: user.id, role: q.role } } });
+    }
+    if (q.projectId) and.push({ projectId: q.projectId });
+    if (q.typeId) and.push({ typeId: q.typeId });
+    if (q.recentClosedDays) {
+      const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
+      and.push({ OR: [{ systemState: { not: 'closed' } }, { completedAt: { gte: cutoff } }] });
+    }
     return stagesCatalog(
       this.catalog,
-      () => this.reads.stageCounts(visibleTasksWhere(viewer, scope), new Date()),
-      typeId,
+      () => this.reads.stageCounts({ AND: and }, now),
+      q.typeId,
       user.id,
     );
   }

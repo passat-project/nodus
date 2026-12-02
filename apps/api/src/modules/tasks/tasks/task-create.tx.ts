@@ -13,13 +13,11 @@ import type { ProjectActor, ProjectReader } from '../../projects/ports/project-r
 import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.port.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
-import type { Placements } from '../personal/placements.js';
-import type { PlacementsRepository } from '../personal/placements.repository.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
 import type { TaskCreatePolicy } from './task-create.policy.js';
-import type { PersonalColumn, CreateStageRequest } from './task-create.stage.js';
+import type { CreateStageRequest } from './task-create.stage.js';
 import type { TasksRepository } from './tasks.repository.js';
 import type { TaskCreateData, CreatedTaskRow } from './task-create.mapper.js';
 
@@ -50,14 +48,11 @@ export interface TaskCreatePlan {
   body: CreateTaskBody;
   assigneeId: string;
   participants: ParticipantRows;
-  /** Держатели «Моего плана» (постановщик, ответственный, соисполнители). */
-  holders: string[];
   fieldLocks: TaskCreateData['fieldLocks'];
   initial: CatalogStage;
   /** Запрошенная цель перехода создания (колонка/стадия); null — начальная. */
   requested: CreateStageRequest | null;
   targetIsInitial: boolean;
-  personalColumn: PersonalColumn | null;
   /** Проверять видимость проекта актёру (дверь создания); шаг — от имени системы. */
   assertProjectVisible: boolean;
   /** Конфиденциальная задача (#463): поручение из конфиденциального письма. */
@@ -68,8 +63,6 @@ export interface TaskCreatePlan {
 export interface TaskCreateDeps {
   repo: TasksRepository;
   checklist: ChecklistRepository;
-  placements: Placements;
-  placementsRepo: PlacementsRepository;
   registry: CustomFieldRegistry;
   numbers: NumberIssue;
   press: WorkflowPress;
@@ -172,7 +165,6 @@ export async function createTaskInTx(
     tx,
   );
   await deps.checklist.createInitial(tx, task.id, body.checklist ?? []);
-  await deps.placements.sync(tx, task, plan.holders, plan.authorId);
   const numbers = await numberPlan.issue(tx, task.id);
   if (Object.keys(numbers).length > 0) {
     const withNumbers = { ...customFields, ...numbers };
@@ -189,10 +181,7 @@ export async function createTaskInTx(
     finalStage = execution.stage;
   }
   const wrongStage =
-    (plan.requested && 'stageId' in plan.requested && finalStage.id !== plan.requested.stageId) ||
-    (plan.personalColumn &&
-      (plan.personalColumn.systemState !== finalStage.systemState ||
-        (plan.personalColumn.outcome ?? null) !== (finalStage.outcome ?? null)));
+    plan.requested && 'stageId' in plan.requested && finalStage.id !== plan.requested.stageId;
   if (wrongStage) {
     throw new DomainException(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Transition not allowed', {
       fromStageName: plan.initial.name,
@@ -202,15 +191,6 @@ export async function createTaskInTx(
     notify: true,
     actorId: plan.authorId,
   });
-  if (plan.personalColumn) {
-    const sortOrder = await deps.placements.topKey(tx, plan.authorId, plan.personalColumn.id);
-    await deps.placementsRepo.move(tx, {
-      taskId: task.id,
-      userId: plan.authorId,
-      stageId: plan.personalColumn.id,
-      sortOrder,
-    });
-  }
   await deps.events.emit(
     tx,
     TASK_EVENTS.CREATED,

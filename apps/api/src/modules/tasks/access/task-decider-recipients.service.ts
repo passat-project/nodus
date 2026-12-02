@@ -92,6 +92,31 @@ export class TaskDeciderRecipients {
     return this.filterVisibleRecipients(tx, task, alive);
   }
 
+  /** Живые и видящие задачу решающие для заданного списка источников (#438):
+   *  используется движком `awaitingOf` для проекции `task_action_holders`. */
+  async idsForSources(
+    tx: TransactionClient | undefined,
+    task: DeciderTaskRow,
+    sources: readonly DeciderSource[],
+  ): Promise<string[]> {
+    if (sources.length === 0) return [];
+    const managers = await this.org.managersOf([task.creatorId, task.assigneeId], tx);
+    const definitions = await this.customFields.definitions({}, tx);
+    const userFieldIds = new Set(
+      definitions
+        .filter((definition) => definition.type === 'user' || definition.type === 'users')
+        .map((definition) => definition.id),
+    );
+    const ids = new Set<string>();
+    for (const source of sources) {
+      for (const id of await this.resolveIds(tx, task, source, managers, userFieldIds)) {
+        ids.add(id);
+      }
+    }
+    const alive = await this.profiles.filterActiveUserIds([...ids], tx);
+    return this.filterVisibleRecipients(tx, task, alive);
+  }
+
   /** Источник → id живых сотрудников. Пустой список = источник вакантен. */
   async resolveIds(
     tx: TransactionClient | undefined,

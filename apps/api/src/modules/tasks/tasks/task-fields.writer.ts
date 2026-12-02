@@ -13,9 +13,8 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { audienceIds, planHolderIds } from '../access/task-access.js';
+import { audienceIds } from '../access/task-access.js';
 import { ParticipantsRepository } from '../participants/participants.repository.js';
-import { Placements } from '../personal/placements.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -79,7 +78,6 @@ export class TaskFieldsWriter {
     private readonly facts: TaskFactsRepository,
     private readonly eventBus: EventBus,
     private readonly participantsRepo: ParticipantsRepository,
-    private readonly placements: Placements,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
@@ -261,7 +259,6 @@ export class TaskFieldsWriter {
     };
     const meta = { actorId: actor.id, aggregateType: 'task', aggregateId: row.id };
     if (reassigned) {
-      await this.placements.sync(tx, after, planHolderIds(after), actor.id);
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.ASSIGNED,
