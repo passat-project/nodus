@@ -325,11 +325,13 @@ export function useThreadMessages(conversationId: string, threadRootId: string) 
         `/chat/conversations/${conversationId}/messages?threadRootId=${threadRootId}&limit=100`,
       );
       // Как и лента: летящие ответы и догруженная история переживают рефеч
-      // (#243/#307).
+      // (#243/#307). Граница истории в треде — самый старый ОТВЕТ снимка,
+      // а не корень: корень по seq старше ответов (#1089).
       return mergeHistoryPage(
         queryClient.getQueryData<HistoryPage>(chatKeys.thread(conversationId, threadRootId)),
         page,
         knownBefore,
+        { threadRootId },
       );
     },
     enabled: conversationId.length > 0 && threadRootId.length > 0,

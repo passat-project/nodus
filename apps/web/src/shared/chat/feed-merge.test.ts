@@ -136,6 +136,40 @@ describe('mergeHistoryPage — история #307 (маркер oldestLoadedSeq
   });
 });
 
+describe('mergeHistoryPage — тред: граница истории по ответам (#1089)', () => {
+  const ROOT = 'root-1';
+
+  it('догруженные ответы переживают рефеч: корень первым не съедает историю', () => {
+    // Сервер ставит КОРЕНЬ первым, его seq (10) старше всех ответов. История
+    // ответов 20..21 лежит НИЖЕ окна 100..103 и должна выжить после рефеча;
+    // граница — самый старый ОТВЕТ снимка (100), а не seq корня.
+    const prev: HistoryPage = {
+      items: [m(ROOT, 10), m('h1', 20), m('h2', 21), m('w1', 100), m('w2', 101)],
+      nextCursor: 'cursor-19',
+      oldestLoadedSeq: 20,
+    };
+    const server = page([m(ROOT, 10), m('w1', 100), m('w2', 101), m('n1', 102)], 'cursor-99');
+
+    const merged = mergeHistoryPage(prev, server, undefined, { threadRootId: ROOT });
+
+    expect(merged.items.map((x) => x.id)).toEqual(['h1', 'h2', ROOT, 'w1', 'w2', 'n1']);
+    expect(merged.oldestLoadedSeq).toBe(20);
+    // Курсор истории не откатывается к границе свежего окна.
+    expect(merged.nextCursor).toBe('cursor-19');
+  });
+
+  it('без догруженной истории тред ведёт себя как лента', () => {
+    const prev = page([m(ROOT, 10), m('w1', 100)]);
+    const server = page([m(ROOT, 10), m('w1', 100), m('n1', 101)], 'cursor-99');
+
+    const merged = mergeHistoryPage(prev, server, undefined, { threadRootId: ROOT });
+
+    expect(merged.items.map((x) => x.id)).toEqual([ROOT, 'w1', 'n1']);
+    expect(merged.oldestLoadedSeq).toBeUndefined();
+    expect(merged.nextCursor).toBe('cursor-99');
+  });
+});
+
 describe('mergeHistoryPage — гонка рефеча с подтверждением (#1087)', () => {
   const msg = (id: string, seq: number) =>
     ({ id, seq, clientMessageId: `c-${id}`, author: { id: 'me' } }) as unknown as ChatMessage;

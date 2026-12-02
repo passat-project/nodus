@@ -34,14 +34,37 @@ export type HistoryPage = Paginated<ChatMessage> & {
   oldestLoadedSeq?: number;
 };
 
+/**
+ * Граница «свежего окна» снимка — seq самого старого сообщения страницы.
+ * В треде первым идёт КОРЕНЬ, его seq старше всех ответов (#1089), поэтому
+ * границей истории там служит самый старый ОТВЕТ: иначе догруженные ответы
+ * (seq > seq корня) не проходят проверку `seq < serverOldest` и стираются
+ * каждым рефечем окна. Если ответов в снимке нет — граница по первому
+ * сообщению (удалённые ответы историю не воскрешают).
+ */
+function snapshotOldest(items: readonly ChatMessage[], threadRootId?: string | null): number {
+  if (!threadRootId) {
+    return items.length > 0 ? (items[0]?.seq as number) : Number.POSITIVE_INFINITY;
+  }
+  let oldest = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    if (item.id !== threadRootId && item.seq > 0 && item.seq < oldest) oldest = item.seq;
+  }
+  return oldest !== Number.POSITIVE_INFINITY
+    ? oldest
+    : items.length > 0
+      ? (items[0]?.seq as number)
+      : Number.POSITIVE_INFINITY;
+}
+
 export function mergeHistoryPage(
   prev: HistoryPage | undefined,
   server: Paginated<ChatMessage>,
   knownBefore?: ReadonlySet<string>,
+  options?: { threadRootId?: string | null },
 ): HistoryPage {
   if (!prev || prev.items.length === 0) return server;
-  const serverOldest =
-    server.items.length > 0 ? (server.items[0]?.seq as number) : Number.POSITIVE_INFINITY;
+  const serverOldest = snapshotOldest(server.items, options?.threadRootId);
   const marker = prev.oldestLoadedSeq;
   const history: ChatMessage[] = [];
   for (const item of prev.items) {
