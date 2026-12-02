@@ -112,7 +112,7 @@ describe('PollOptionsService.addOption (#1121)', () => {
   it('невидимые символы не обходят проверку дублей', async () => {
     const { instance, polls } = setup({ options: ['Да', 'Нет'] });
     await expect(
-      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Да\u200B' }),
+      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Да\u00AD' }),
     ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_OPTION_DUPLICATE });
     expect(polls.appendOption).not.toHaveBeenCalled();
   });

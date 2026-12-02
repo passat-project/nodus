@@ -17,7 +17,7 @@ import { userRefSchema } from '../directory/user-ref.schema.js';
 export function normalizePollOptionText(value: string): string {
   return value
     .normalize('NFKC')
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\p{Cf}\p{Cc}\uFE0F\uFE0E]/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
