@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { resetAttentionForTests } from '../attention/attention-store.js';
 import { FeedLayout, GAP, ROW_H } from './feed-layout.js';
 import { blocksOf, ids, mountFeed, probe, resetFeed } from './feed-window.fixture.js';
 import type { FeedBlock } from './use-feed-window.js';
@@ -153,5 +154,50 @@ describe('useFeedWindow — регрессии живой проверки (Chro
     feed.renderBlocks([dayAfter, ...blocksOf(...page), ...blocksOf(...ids(0, 30))]);
     expect(layout.scrollTop).toBeGreaterThan(25 * STEP);
     expect(layout.screenTop('[data-message-id="b0"]')).toBe(beforeTop);
+  });
+
+  it('читатель у низа: обрезка старых блоков сверху при рефече не даёт двойной сдвиг вверх (#1181)', () => {
+    // Рефеч окна limit=100 после правки/входящего сдвигает верхнюю границу
+    // кэша: верхняя распорка сжимается, браузер усекает scrollTop к новому
+    // максимуму ДО sync(). Без учёта усечения applyScrollShift вычитал
+    // отрицательный shift вторично и отбрасывал ленту на несколько сообщений вверх.
+    resetAttentionForTests();
+    const layout = new FeedLayout();
+    const feed = mountFeed(layout, blocksOf(...ids(0, 100)), undefined, false, true);
+    feed.scrollTo(feed.viewport.scrollHeight - layout.viewportHeight);
+    expect(feed.viewport.scrollHeight - layout.scrollTop - layout.viewportHeight).toBe(0);
+
+    // 5 самых старых блоков выпали из 100-сообщенного окна при рефече.
+    feed.renderBlocks(blocksOf(...ids(5, 100)));
+    const gapAfterTrim = feed.viewport.scrollHeight - layout.scrollTop - layout.viewportHeight;
+    expect(gapAfterTrim).toBe(0);
+
+    // Одновременная обрезка 3 старых блоков сверху и приход нового блока снизу:
+    // читатель у низа остаётся на дне, новое сообщение сразу видно.
+    feed.renderBlocks([...blocksOf(...ids(8, 100)), ...blocksOf('b100')]);
+    const gapAfterBoth = feed.viewport.scrollHeight - layout.scrollTop - layout.viewportHeight;
+    expect(gapAfterBoth).toBe(0);
+
+    // Фоновая вкладка (без внимания): обрезка верха + новое сообщение снизу
+    // держат прежний якорь на месте, новое сообщение остаётся под сгибом.
+    resetAttentionForTests({ focused: false });
+    feed.renderBlocks([...blocksOf(...ids(11, 100)), ...blocksOf('b100', 'b101')]);
+    const gapInBackground = feed.viewport.scrollHeight - layout.scrollTop - layout.viewportHeight;
+    expect(gapInBackground).toBe(STEP);
+  });
+
+  it('читатель чуть выше низа (без pinBottom): обрезка сверху сильнее зазора не отбрасывает вдвойне (#1181)', () => {
+    const layout = new FeedLayout();
+    const feed = mountFeed(layout, blocksOf(...ids(0, 100)), undefined, false, false);
+    const maxBefore = feed.viewport.scrollHeight - layout.viewportHeight;
+    // Стоим на 50 px выше низа: обрезка 5 блоков (~260 px) заставит браузер
+    // усечь scrollTop до нового максимума (на 210 px), а не оставить на месте.
+    feed.scrollTo(maxBefore - 50);
+    const anchorTopBefore = layout.screenTop('[data-message-id="b95"]');
+
+    feed.renderBlocks(blocksOf(...ids(5, 100)));
+    const gapAfter = feed.viewport.scrollHeight - layout.scrollTop - layout.viewportHeight;
+    expect(gapAfter).toBe(50);
+    expect(layout.screenTop('[data-message-id="b95"]')).toBe(anchorTopBefore);
   });
 });

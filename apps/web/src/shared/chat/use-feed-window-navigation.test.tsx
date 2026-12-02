@@ -115,7 +115,7 @@ describe('useFeedWindow — навигация, pinBottom и гистерези�
     const offsets = buildOffsets(new Array<number>(count).fill(40), 12);
     const viewport = document.createElement('div');
     Object.defineProperty(viewport, 'clientHeight', { value: 600 });
-    const snapshot = { offsets, header: 0, anchor: null };
+    const snapshot = { offsets, header: 0, anchor: null, scrollTop: 0 };
 
     // Нижний край списка: range.end === count, сверху запас достаточный — скролл у низа не переставляет окно.
     viewport.scrollTop = (offsets[count] ?? 0) - 600;
