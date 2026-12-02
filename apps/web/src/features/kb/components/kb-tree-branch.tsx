@@ -138,11 +138,18 @@ export function KbTreeBranchView({
           type="button"
           {...attributes}
           {...listeners}
-          onClick={() => onSelectPage(item.id)}
-          onDoubleClick={() => {
-            if (hasChildren) onToggleCollapse(item.id);
+          onClick={(event) => {
+            if (event.detail <= 1) onSelectPage(item.id);
+            // Нативный dblclick в браузере срабатывает только при detail === 2 и молчит на 4-м/6-м клике без паузы 500мс;
+            // обработка чётных кликов позволяет быстро сворачивать и разворачивать папку сериями без задержки.
+            if (hasChildren && event.detail >= 2 && event.detail % 2 === 0) {
+              onToggleCollapse(item.id);
+            }
           }}
-          className="flex min-w-0 flex-1 items-start gap-2 py-1.5 text-left"
+          onDoubleClick={(event) => {
+            if (hasChildren && event.detail === 0) onToggleCollapse(item.id);
+          }}
+          className="flex min-w-0 flex-1 items-start gap-2 py-1.5 text-left select-none"
         >
           <span className="flex h-5 shrink-0 items-center text-muted-foreground">
             {item.kind === 'folder' ? (

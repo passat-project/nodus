@@ -138,21 +138,6 @@ export function KbArticleHeader({
           </Button>
         ) : null}
 
-        {!editing && page.kind === 'page' ? (
-          <Button
-            type="button"
-            variant={rightOpen ? 'secondary' : 'ghost'}
-            size="icon"
-            title={t.articlePanel}
-            aria-label={t.articlePanel}
-            aria-pressed={rightOpen}
-            className="size-8"
-            onClick={onToggleRightPanel}
-          >
-            <PanelRight className="size-4" />
-          </Button>
-        ) : null}
-
         {!editing ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -214,6 +199,24 @@ export function KbArticleHeader({
               ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
+        ) : null}
+
+        {!editing && page.kind === 'page' ? (
+          <>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+            <Button
+              type="button"
+              variant={rightOpen ? 'secondary' : 'ghost'}
+              size="icon"
+              title={t.articlePanel}
+              aria-label={t.articlePanel}
+              aria-pressed={rightOpen}
+              className="size-8"
+              onClick={onToggleRightPanel}
+            >
+              <PanelRight className="size-4" />
+            </Button>
+          </>
         ) : null}
       </div>
     </header>

@@ -117,13 +117,15 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     fireEvent.click(tocBtn);
     fireEvent.click(screen.getByRole('switch'));
 
-    // Двойной клик по папке сворачивает и снова раскрывает вложенные статьи в дереве.
+    // Серия быстрых двойных кликов подряд (detail 1→2→3→4) сворачивает и сразу разворачивает папку без паузы.
     const folderBtn = screen.getAllByRole('button', { name: 'Начало работы' })[0]!;
-    fireEvent.doubleClick(folderBtn);
+    fireEvent.click(folderBtn, { detail: 1 });
+    fireEvent.click(folderBtn, { detail: 2 });
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Навигация и единый поиск' })).toBeNull();
     });
-    fireEvent.doubleClick(folderBtn);
+    fireEvent.click(folderBtn, { detail: 3 });
+    fireEvent.click(folderBtn, { detail: 4 });
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Навигация и единый поиск' })).toBeTruthy();
     });
