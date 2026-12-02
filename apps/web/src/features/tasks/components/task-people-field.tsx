@@ -81,6 +81,7 @@ export function TaskPeopleField({
           excludeIds={task.assignee ? [task.assignee.id] : []}
           onToggle={toggle}
           ariaLabel={`${ui.common.add}: ${label}`}
+          width="inline"
         >
           <button
             type="button"
@@ -128,6 +129,7 @@ export function TaskAssigneeField({
           }
         }}
         ariaLabel={ui.tasks.assignee}
+        width="inline"
       >
         <button
           type="button"
