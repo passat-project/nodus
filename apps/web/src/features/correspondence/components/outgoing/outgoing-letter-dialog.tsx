@@ -201,8 +201,12 @@ export function OutgoingLetterDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
+        >
+          {/* overflow-x-hidden + px-0.5: не даём focus-ring полей вызывать горизонтальный скроллбар. */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto px-0.5 pr-1 pb-1">
             {outgoingTypes.length > 1 ? (
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">
