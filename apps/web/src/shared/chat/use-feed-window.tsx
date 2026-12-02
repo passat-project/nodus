@@ -235,9 +235,11 @@ export function useFeedWindow({
   const settle = useCallback((): void => {
     trackFollow();
     const current = snapshot.current;
-    if (!current) return;
-    snapshot.current = { ...current, anchor: capture(current.offsets, current.header) };
-  }, [capture, trackFollow]);
+    const viewport = viewportRef.current;
+    if (!current || !viewport) return;
+    const anchor = capture(current.offsets, current.header);
+    snapshot.current = { ...current, anchor, scrollTop: viewport.scrollTop };
+  }, [capture, trackFollow, viewportRef]);
 
   /** Один проход геометрии (один read-батч → один write-батч, без двойного
    *  forced layout): измерить блоки, шапку и сдвиг якоря → обновить распорки →
@@ -284,18 +286,17 @@ export function useFeedWindow({
       applySpacer(bottomSpacerRef.current, bottom, gap);
 
       if (!skipShift) {
-        applyScrollShift(
-          viewport,
-          shift,
+        const pin =
           pinBottomRef.current &&
-            wasPinnedAtBottom &&
-            !isScrollAnimating(viewport) &&
-            isWindowAttentive(),
-        );
+          wasPinnedAtBottom &&
+          !isScrollAnimating(viewport) &&
+          isWindowAttentive();
+        applyScrollShift(viewport, shift, pin, previous?.scrollTop ?? null);
       }
 
       trackFollow();
-      snapshot.current = { offsets, header, anchor: capture(offsets, header) };
+      const anchor = capture(offsets, header);
+      snapshot.current = { offsets, header, anchor, scrollTop: viewport.scrollTop };
     },
     [capture, scope, trackFollow, viewportRef],
   );

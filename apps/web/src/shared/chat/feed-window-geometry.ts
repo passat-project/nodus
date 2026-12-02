@@ -46,6 +46,10 @@ export interface FeedSnapshot {
    *  блоком (отступ, сентинел, зазор). */
   header: number;
   anchor: FeedAnchor | null;
+  /** Позиция прокрутки на момент снятия снимка: нужна, чтобы отличить
+   *  усечение `scrollTop` браузером при сжатии контента выше якоря от
+   *  несдвинутой прокрутки (иначе отрицательный `shift` вычитается дважды). */
+  scrollTop: number;
 }
 
 /** Отрисованные элементы блоков — по ключам окна. */
@@ -281,16 +285,39 @@ export function nextWindowRange(
 }
 
 /**
- * Применить сдвиг прокрутки в write-батче геометрии: при смещении якоря
- * (`|shift| > SHIFT_EPSILON_PX`) сдвигает `scrollTop` на `shift`; иначе при
- * активном `pinBottom` держит дно ленты при росте последнего пузыря (реакции,
- * правка). Преппенд сверху в ветку `pinBottom` не попадает — там `shift > 0`.
+ * Применить сдвиг прокрутки в write-батче геометрии:
+ * - при активном `pinBottom` и `shift <= 0` удерживает дно ленты (рост нижнего
+ *   пузыря, новое сообщение, либо одновременная обрезка верха на рефече и рост
+ *   низа); преппенд сверху (`shift > 0`) сюда не попадает — его держит якорь;
+ * - при смещении якоря (`|shift| > SHIFT_EPSILON_PX`) компенсирует сдвиг,
+ *   учитывая браузерное усечение `scrollTop`: если высота контента сжалась
+ *   выше якоря (`shift < 0`), браузер уже усекает `scrollTop` до нового `max`
+ *   ДО `sync()`, и базой служит `previousScrollTop`, а не усечённый `scrollTop`
+ *   (иначе лента прыгает вверх вдвойне, #1181).
  */
-export function applyScrollShift(viewport: HTMLElement, shift: number, pinBottom: boolean): void {
-  if (Math.abs(shift) > SHIFT_EPSILON_PX) {
-    viewport.scrollTop += shift;
-  } else if (pinBottom) {
-    const max = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+export function applyScrollShift(
+  viewport: HTMLElement,
+  shift: number,
+  pinBottom: boolean,
+  previousScrollTop: number | null = null,
+): void {
+  const max = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  if (pinBottom && shift <= SHIFT_EPSILON_PX) {
     if (max - viewport.scrollTop > 0.5) viewport.scrollTop = max;
+    return;
+  }
+  if (Math.abs(shift) > SHIFT_EPSILON_PX) {
+    // Браузер уже урезал scrollTop к новому потолку `max`: отнимать shift от
+    // урезанного значения нельзя — считаем цель от прошлой позиции снимка.
+    const clampedByBrowser =
+      shift < 0 &&
+      previousScrollTop !== null &&
+      previousScrollTop > viewport.scrollTop &&
+      max - viewport.scrollTop <= 1;
+    const base = clampedByBrowser ? previousScrollTop : viewport.scrollTop;
+    const target = Math.min(Math.max(0, base + shift), max);
+    if (Math.abs(target - viewport.scrollTop) > SHIFT_EPSILON_PX) {
+      viewport.scrollTop = target;
+    }
   }
 }
