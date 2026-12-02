@@ -42,7 +42,7 @@ function setup(required: CreationFieldSlot['key'][] = []) {
     lock: vi.fn(async () => void 0),
     parentIdOf: vi.fn(async () => ROW.parentId),
     isDescendant: vi.fn(async () => false),
-    updateFields: vi.fn(async () => void 0),
+    updateFields: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
     findWithParticipants: vi.fn(async () => ({
       ...ROW,
       title: 'Т',
@@ -159,7 +159,7 @@ describe('TaskFieldsWriter: узел структуры (#467)', () => {
       lockTree: vi.fn(async () => void 0),
       lock: vi.fn(async () => void 0),
       isDescendant: vi.fn(async () => false),
-      updateFields: vi.fn(async () => void 0),
+      updateFields: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
       findWithParticipants: vi.fn(async () => ({
         ...projectRow(),
         projectId: 'p2',
@@ -203,7 +203,7 @@ describe('TaskFieldsWriter: формульная блокировка ячейк
     } as never);
     kit.formulaCells.lockedFieldIds.mockResolvedValueOnce(new Set([FIELD_ID]));
     await expect(
-      apply(writer0(kit), { customFields: { [FIELD_ID]: 'руками' } }),
+      apply(kit.writer, { customFields: { [FIELD_ID]: 'руками' } }),
     ).rejects.toMatchObject({
       code: ErrorCode.FORMULA_CELL_LOCKED,
       details: { fields: [FIELD_ID] },
@@ -319,7 +319,6 @@ describe('TaskFieldsWriter: фактическая смена срока (#996)'
     expect(call[2]).toMatchObject({ deadline: new Date(DEADLINE) });
     expect(call[2]).not.toHaveProperty('overdueNotifiedAt');
   });
-
   it('срок изменён — флаг overdueNotifiedAt сбрасывается (#1031)', async () => {
     const kit = kitWith(new Date(DEADLINE), new Date(DEADLINE));
     await apply(kit.writer, { deadline: '2026-12-05T21:00:00.000Z' });
@@ -330,8 +329,9 @@ describe('TaskFieldsWriter: фактическая смена срока (#996)'
     ];
     expect(call[2]).toMatchObject({ overdueNotifiedAt: null });
   });
+  it('смена ответственного снимает флаг просрочки — новый получит уведомление (#1166)', async () => {
+    const kit = kitWith(new Date(DEADLINE), new Date(DEADLINE));
+    await apply(kit.writer, { assigneeId: 'carol' });
+    expect(kit.repo.updateFields.mock.calls.at(-1)![2]).toMatchObject({ overdueNotifiedAt: null });
+  });
 });
-
-function writer0(kit: ReturnType<typeof setup>): TaskFieldsWriter {
-  return kit.writer;
-}
