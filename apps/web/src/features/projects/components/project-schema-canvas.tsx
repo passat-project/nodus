@@ -1,4 +1,4 @@
-import type { ProjectType } from '@nodus/contracts';
+﻿import type { ProjectType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -75,7 +75,7 @@ export function ProjectSchemaCanvas({
             )}
           >
             <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-            <span className="truncate pt-[1px] text-[11px] leading-none font-medium tracking-[0.08em] uppercase">
+            <span className="truncate pt-px text-[11px] leading-none font-medium tracking-[0.08em] uppercase">
               {ui.projects.schemasCreationNode}
             </span>
           </button>
