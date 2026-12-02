@@ -106,13 +106,13 @@ describe('окно настроек кнопки (#1076)', () => {
     expect(screen.getByText(new RegExp('В работе → Завершена'))).toBeTruthy();
   });
 
-  it('клик по разделу переключает окно, у письма — только видимость, правила и окно', () => {
+  it('клик по разделу переключает окно, у письма — 6 разделов (без «Решающих»)', () => {
     const onSection = renderDialog('task');
     fireEvent.click(screen.getByRole('tab', { name: ui.automation.panel.sectionWhoSees }));
     expect(onSection).toHaveBeenCalledWith('roles');
     cleanup();
     renderDialog('letter');
-    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(screen.getAllByRole('tab')).toHaveLength(6);
   });
 
   it('редактор окна открывается вместо настроек и возвращает их на раздел «Окно»', () => {

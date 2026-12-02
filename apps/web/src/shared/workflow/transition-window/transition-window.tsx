@@ -1,4 +1,3 @@
-import { Loader2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type {
   ExecuteTransitionBody,
@@ -6,21 +5,16 @@ import type {
   WorkflowTransition,
 } from '@nodus/contracts';
 import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { Textarea } from '@nodus/ui/components/textarea';
 import { useMessagesLookup } from '../../chat/message-lookup-api.js';
-import { gateReasonsText } from '../../tasks/transition-error.js';
 import { buildExecuteBody } from './build-execute-body.js';
-import { ConditionsList } from './conditions-list.js';
 import { PressReturnSection } from './press-return-section.js';
 import {
   StepInputsBlock,
@@ -30,8 +24,9 @@ import {
 } from './step-inputs-block.js';
 import type { GateDetailsHost } from './gate-details.js';
 import { SubmissionBlock } from './submission-block.js';
+import { TransitionWindowError, TransitionWindowFooter } from './transition-window-footer.js';
 import { useWindowDraft, draftMessageIds } from './use-window-draft.js';
-import { missingLabel, PREVIEW_CONTEXT, sectionTitle } from './window-labels.js';
+import { PREVIEW_CONTEXT, sectionTitle } from './window-labels.js';
 import {
   windowCanSubmit,
   windowConditionLines,
@@ -106,6 +101,9 @@ export function TransitionWindow({
     setResultText,
     setComment,
     setRegistration,
+    setDeliveryMail,
+    setDeliveryOther,
+    setConfirmActor,
     addFiles,
     toggleFile,
     toggleMessage,
@@ -194,6 +192,9 @@ export function TransitionWindow({
         toggleFile,
         toggleMessage,
         setRegistration,
+        setDeliveryMail,
+        setDeliveryOther,
+        setConfirmActor,
         renderSection: mode === 'live' ? renderSection : undefined,
         // Замки окна (#496, Р4): метка «Закрепится после «…»» у полей.
         lockKeys: transition.form?.enabled
@@ -294,69 +295,28 @@ export function TransitionWindow({
             </div>
           ) : null}
 
-          {error ? (
-            <p className="text-xs text-danger" role="alert">
-              {ui.tasks.window.submitFailed}
-              {error.missing && error.missing.length > 0
-                ? ` (${error.missing.map(missingLabel).join(', ')})`
-                : ''}
-              {error.reasons && error.reasons.length > 0
-                ? ` — ${ui.tasks.processBlockedMissing} ${gateReasonsText(error.reasons)}`
-                : ''}
-            </p>
-          ) : null}
+          <TransitionWindowError error={error ?? null} />
         </div>
 
-        <div className="flex shrink-0 flex-col gap-3 border-t-0 pt-1">
-          <ConditionsList
-            lines={lines}
-            reasons={transition.blockedBy}
-            gate={gate}
-            onOpenChecklist={onOpenChecklist}
-            onOpenSubtasks={onOpenSubtasks}
-          />
-          {canOverride && overrideOpen ? (
-            <Textarea
-              value={overrideReason}
-              onChange={(e) => setOverrideReason(e.target.value)}
-              maxLength={500}
-              placeholder={ui.tasks.overrideReason}
-              aria-label={ui.tasks.overrideReason}
-              className="min-h-14 text-sm"
-            />
-          ) : null}
-          <DialogFooter>
-            <Button variant="ghost" onClick={onCancel} disabled={Boolean(submitting)}>
-              {ui.common.cancel}
-            </Button>
-            {canOverride && !overrideOpen ? (
-              <Button variant="outline" onClick={() => setOverrideOpen(true)}>
-                {ui.tasks.overrideGate}
-              </Button>
-            ) : null}
-            {canOverride && overrideOpen ? (
-              <Button
-                variant="outline"
-                disabled={!overrideReason.trim() || submitting}
-                onClick={submitOverride}
-              >
-                {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
-                {ui.tasks.overrideGate}
-              </Button>
-            ) : null}
-            <Button
-              disabled={!canSubmit || Boolean(submitting) || mode === 'preview'}
-              onClick={submit}
-              aria-busy={submitting || undefined}
-            >
-              {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
-              {submitLabel ?? (createsTask ? ui.common.create : transition.name)}
-            </Button>
-          </DialogFooter>
-          {mode === 'preview' ? (
-            <p className="text-xs text-muted-foreground">{ui.tasks.window.previewNote}</p>
-          ) : null}
-        </div>
+        <TransitionWindowFooter
+          lines={lines}
+          reasons={transition.blockedBy}
+          gate={gate}
+          onOpenChecklist={onOpenChecklist}
+          onOpenSubtasks={onOpenSubtasks}
+          canOverride={canOverride}
+          overrideOpen={overrideOpen}
+          overrideReason={overrideReason}
+          onOverrideOpen={() => setOverrideOpen(true)}
+          onOverrideReasonChange={setOverrideReason}
+          onSubmitOverride={submitOverride}
+          onCancel={onCancel}
+          onSubmit={submit}
+          canSubmit={canSubmit}
+          submitting={submitting}
+          isPreview={mode === 'preview'}
+          submitText={submitLabel ?? (createsTask ? ui.common.create : transition.name)}
+        />
       </DialogContent>
     </Dialog>
   );

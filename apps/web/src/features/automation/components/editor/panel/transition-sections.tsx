@@ -224,9 +224,6 @@ export function RulesSection({
         ) : (
           <p className="text-sm text-muted-foreground">{ui.automation.panel.noRules}</p>
         )}
-        <p className="text-xs break-words text-muted-foreground">
-          {ui.automation.letterCatalogLockedShort}
-        </p>
       </>
     );
   }

@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SmtpOutboxTransport, type SmtpOutboxJob } from './smtp-outbox.transport.js';
@@ -50,6 +51,7 @@ function makeTransport() {
       MAIL_SMTP_USER: 'u',
       MAIL_SMTP_PASSWORD: 'p',
       MAIL_FROM_ADDRESS: 'chancery@passat.by',
+      MAIL_SMTP_ALLOW_REAL: 'true',
     }),
     { run: async (cb: (tx: unknown) => Promise<void>) => cb({}) } as never,
     {
@@ -106,5 +108,92 @@ describe('SmtpOutboxTransport: повторы и провалы (#56, Р7)', () 
     const failed = events.find((event) => event.type === 'correspondence.letter_send_failed');
     expect(failed?.payload.letterId).toBe(JOB.letterId);
     expect(failed?.payload.error).toBe('reject');
+  });
+
+  it('MailReceptionConfig.useSafeStub (#464 security): в test/dev заглушка включена по умолчанию', () => {
+    expect(new MailReceptionConfig({ NODE_ENV: 'test' }).useSafeStub).toBe(true);
+    expect(new MailReceptionConfig({ NODE_ENV: 'development' }).useSafeStub).toBe(true);
+    expect(
+      new MailReceptionConfig({ NODE_ENV: 'test', MAIL_SMTP_ALLOW_REAL: 'true' }).useSafeStub,
+    ).toBe(false);
+    expect(
+      new MailReceptionConfig({ NODE_ENV: 'development', MAIL_TEST_REDIRECT: 'qa@passat.by' })
+        .useSafeStub,
+    ).toBe(false);
+    expect(new MailReceptionConfig({ NODE_ENV: 'production' }).useSafeStub).toBe(false);
+    expect(
+      new MailReceptionConfig({ NODE_ENV: 'production', MAIL_SMTP_MODE: 'stub' }).useSafeStub,
+    ).toBe(true);
+  });
+
+  it('useSafeStub (#464): имитирует отправку без nodemailer и вызывает callbacks.onSent', async () => {
+    const onSent = vi.fn().mockResolvedValue(undefined);
+    const transport = new SmtpOutboxTransport(
+      new MailReceptionConfig({ NODE_ENV: 'test' }),
+      { run: async (cb: (tx: unknown) => Promise<void>) => cb({}) } as never,
+      { emit: vi.fn() } as never,
+      {
+        get: vi.fn(),
+        getDerivative: vi.fn().mockResolvedValue({
+          name: 'letter.pdf',
+          mime: 'application/pdf',
+          size: 4,
+          stream: Readable.from([Buffer.from('%PDF')]),
+        }),
+      } as never,
+      { setContext() {}, info() {}, warn() {}, error() {} } as never,
+      { onSent, onFailed: vi.fn() },
+    );
+    const send = (transport as unknown as { send: (j: unknown) => Promise<unknown> }).send.bind(
+      transport,
+    );
+    const res = (await send({
+      data: {
+        ...JOB,
+        cc: ['copy@partner.by'],
+        attachmentFileIds: ['f-1'],
+        preferPdfFileIds: ['f-1'],
+      },
+      attemptsMade: 0,
+    })) as { messageId: string; accepted: string[] };
+
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(res.messageId).toMatch(/^<stub-.*@nodus\.local>$/);
+    expect(res.accepted).toEqual(['info@partner.by', 'copy@partner.by']);
+    expect(onSent).toHaveBeenCalledTimes(1);
+  });
+
+  it('MAIL_TEST_REDIRECT (#464): перенаправляет реальную отправку в тестовый ящик и помечает тему', async () => {
+    sendMail.mockResolvedValue({
+      messageId: '<redir@passat.by>',
+      accepted: ['qa@passat.by'],
+      rejected: [],
+    });
+    const transport = new SmtpOutboxTransport(
+      new MailReceptionConfig({
+        NODE_ENV: 'development',
+        MAIL_SMTP_HOST: 'smtp.test',
+        MAIL_SMTP_USER: 'u',
+        MAIL_SMTP_PASSWORD: 'p',
+        MAIL_FROM_ADDRESS: 'chancery@passat.by',
+        MAIL_TEST_REDIRECT: 'qa@passat.by',
+      }),
+      { run: async (cb: (tx: unknown) => Promise<void>) => cb({}) } as never,
+      { emit: vi.fn() } as never,
+      { get: vi.fn() } as never,
+      { setContext() {}, info() {}, warn() {}, error() {} } as never,
+    );
+    const send = (transport as unknown as { send: (j: unknown) => Promise<unknown> }).send.bind(
+      transport,
+    );
+    await send({ data: { ...JOB, cc: ['secret@partner.by'] }, attemptsMade: 0 });
+
+    expect(sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['qa@passat.by'],
+        subject: '[TEST → info@partner.by] Оферта',
+      }),
+    );
+    expect(sendMail.mock.calls[0]![0]).not.toHaveProperty('cc');
   });
 });

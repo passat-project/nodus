@@ -1,3 +1,4 @@
+import { ruCorrespondenceOutgoing } from './ru-correspondence-outgoing.js';
 import { pressStrings } from './ru-press.js';
 
 /**
@@ -366,4 +367,5 @@ export const lettersStrings = {
     on: 'Включено',
     off: 'Выключено',
   },
+  ...ruCorrespondenceOutgoing,
 } as const;

@@ -4,7 +4,6 @@ import {
   isPdfDerivativeCandidate,
   ui,
   type CustomFieldRef,
-  type CustomFieldValues,
   type LetterAccess,
   type LetterAttachment,
   type LetterCounterpartySuggestion,
@@ -49,8 +48,8 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { canRegisterLetters } from '../access/letter-access.js';
-import { bodyOf, mailInfoOf, peopleOfRole } from './letter-detail.parts.js';
+import { canManageRelations } from '../access/letter-access.js';
+import { bodyOf, buildLetterListItem, mailInfoOf, peopleOfRole } from './letter-detail.parts.js';
 import { letterListAttributes } from './letter-list-attributes.js';
 import type {
   LetterAttachedRefRow,
@@ -97,20 +96,23 @@ export class LetterDtoMapper {
     const typeIds = pick(rows.map((row) => row.typeId));
     const counterpartyIds = pick(rows.map((row) => row.counterpartyId));
     const receiptIds = pick(rows.map((row) => row.receiptMethodId));
+    const sendMethodIds = pick(rows.map((row) => row.sendMethodId));
+    const dictIds = [...new Set([...receiptIds, ...sendMethodIds])];
     const projectIds = pick(rows.map((row) => row.projectId));
-    // Люди письма (#463): адресат, исполнитель письма и расписавший — ссылки
-    // строки; наблюдатели и получатели ознакомления приходят от сервиса.
+    // Люди письма (#463, #464): адресат, исполнитель, расписавший; для исходящего — автор и подписавший.
     const userIds = pick([
       ...rows.map((row) => row.addresseeId),
       ...rows.map((row) => row.executorId),
       ...rows.map((row) => row.resolverId),
+      ...rows.map((row) => (row.direction === 'outgoing' ? row.createdBy : null)),
+      ...rows.map((row) => row.signedById),
       ...(extra.users ?? []),
     ]);
-    const [stages, types, counterparties, receipts, users, projects] = await Promise.all([
+    const [stages, types, counterparties, dictItems, users, projects] = await Promise.all([
       this.catalog.stagesByIds(stageIds),
       this.catalog.typeRefs(typeIds),
       this.counterparties.refs(counterpartyIds),
-      this.dictionaries.itemRefs(receiptIds),
+      this.dictionaries.itemRefs(dictIds),
       this.profiles.findRefs(userIds),
       extra.actor ? this.projects.refsFor(extra.actor, projectIds) : Promise.resolve([]),
     ]);
@@ -121,7 +123,10 @@ export class LetterDtoMapper {
     for (const stage of stages) refs.stages.set(stage.id, stage);
     for (const type of types) refs.types.set(type.id, type);
     for (const item of counterparties) refs.counterparties.set(item.id, item);
-    for (const item of receipts) refs.receipts.set(item.id, { id: item.id, name: item.name });
+    for (const item of dictItems) {
+      refs.receipts.set(item.id, { id: item.id, name: item.name });
+      refs.deliveryMethods.set(item.id, { id: item.id, name: item.name });
+    }
     for (const item of users) refs.users.set(item.id, item);
     for (const item of contacts) refs.contacts.set(item.id, item);
     for (const item of projects) refs.projects.set(item.id, item);
@@ -135,59 +140,13 @@ export class LetterDtoMapper {
     replyTo: LetterRef | null = null,
     viewed: boolean = false,
     attributes?: { refs: readonly CustomFieldRef[]; state?: FormulaHostState },
+    extras?: {
+      replies?: LetterRef[];
+      requiresMyAction?: boolean;
+      hasUnreadChat?: boolean;
+    },
   ): LetterListItem {
-    const stage = refs.stages.get(row.stageId);
-    return {
-      id: row.id,
-      typeId: row.typeId,
-      direction: row.direction as LetterListItem['direction'],
-      stage: {
-        id: row.stageId,
-        name: stage?.name ?? 'Статус',
-        order: stage?.sortOrder ?? 0,
-        systemState: (stage?.systemState ??
-          row.systemState) as LetterListItem['stage']['systemState'],
-        color: (stage?.color ?? 'neutral') as LetterListItem['stage']['color'],
-        outcome: (stage?.outcome ?? null) as LetterListItem['stage']['outcome'],
-      },
-      regNumber: row.regNumber,
-      regDate: dateOnly(row.regDate),
-      registeredAt: row.registeredAt?.toISOString() ?? null,
-      receivedAt: row.receivedAt.toISOString(),
-      source: row.source as LetterListItem['source'],
-      mailFromName: row.mailFromName,
-      mailFromAddress: row.mailFromAddress,
-      subject: row.subject,
-      counterparty: row.counterpartyId
-        ? (refs.counterparties.get(row.counterpartyId) ?? null)
-        : null,
-      theirNumber: row.theirNumber,
-      theirDate: dateOnly(row.theirDate),
-      receiptMethod: row.receiptMethodId ? (refs.receipts.get(row.receiptMethodId) ?? null) : null,
-      // Проект письма — только видимый смотрящему; невидимый → null (#52 Р13).
-      project: row.projectId ? (refs.projects.get(row.projectId) ?? null) : null,
-      addressee: row.addresseeId ? (refs.users.get(row.addresseeId) ?? null) : null,
-      // Резолюция (#463): исполнитель письма и расписавший — ссылки, как адресат.
-      executor: row.executorId ? (refs.users.get(row.executorId) ?? null) : null,
-      resolver: row.resolverId ? (refs.users.get(row.resolverId) ?? null) : null,
-      responseDeadline: dateOnly(row.responseDeadline),
-      replyTo,
-      attachmentCount,
-      viewed,
-      confidential: row.confidential,
-      // Атрибуты строки (#632, Р9): значения (формулы типа наложены на
-      // чтении), ссылки и формульное состояние — колонки без N+1.
-      ...(attributes
-        ? {
-            customFields: {
-              ...((row.customFields ?? {}) as CustomFieldValues),
-              ...(attributes.state?.values ?? {}),
-            } as LetterListItem['customFields'],
-            customFieldRefs: attributes.refs as LetterListItem['customFieldRefs'],
-            ...(attributes.state ? { customFieldFormulas: attributes.state.formulas } : {}),
-          }
-        : {}),
-    };
+    return buildLetterListItem(row, refs, attachmentCount, replyTo, viewed, attributes, extras);
   }
 
   async toListItems(
@@ -196,6 +155,11 @@ export class LetterDtoMapper {
     actor: ProjectActor,
     replyTos: ReadonlyMap<string, LetterRef> = new Map(),
     viewed: ReadonlySet<string> = new Set(),
+    extras: {
+      repliesByLetter?: ReadonlyMap<string, LetterRef[]>;
+      requiresMyAction?: ReadonlySet<string>;
+      unreadChat?: ReadonlySet<string>;
+    } = {},
   ): Promise<LetterListItem[]> {
     const [refs, attributes] = await Promise.all([
       this.refsOf(rows, { actor }),
@@ -209,6 +173,13 @@ export class LetterDtoMapper {
         replyTos.get(row.id) ?? null,
         viewed.has(row.id),
         attributes.get(row.id),
+        {
+          replies: extras.repliesByLetter?.get(row.id) ?? [],
+          ...(extras.requiresMyAction
+            ? { requiresMyAction: extras.requiresMyAction.has(row.id) }
+            : {}),
+          ...(extras.unreadChat ? { hasUnreadChat: extras.unreadChat.has(row.id) } : {}),
+        },
       ),
     );
   }
@@ -225,6 +196,7 @@ export class LetterDtoMapper {
     actor: ProjectActor,
     extra: {
       replyTo: LetterRef | null;
+      replies?: LetterRef[];
       replySuggestion: LetterRef | null;
       counterpartySuggestion: LetterCounterpartySuggestion | null;
       attachedRefs: readonly LetterAttachedRefRow[];
@@ -235,6 +207,10 @@ export class LetterDtoMapper {
       awaiting: readonly string[];
       /** Из письма уже созданы поручения — проект только для чтения. */
       projectLocked: boolean;
+      /** Настроена ли отправка исходящей почты (#464). */
+      mailSendConfigured?: boolean;
+      /** Подписанты по умолчанию из глобального атрибута компании (#464). */
+      defaultSigners?: UserRef[];
     },
   ): Promise<LetterDetail> {
     const refs = await this.refsOf([row], {
@@ -290,6 +266,8 @@ export class LetterDtoMapper {
         extra.replyTo,
         // Карточку показывают только тому, кто её открыл — он и просмотрел.
         true,
+        undefined,
+        { replies: extra.replies ?? [] },
       ),
       type: refs.types.get(row.typeId) ?? {
         id: row.typeId,
@@ -319,7 +297,7 @@ export class LetterDtoMapper {
         },
         date: dateOnly(ref.letterDate),
       })),
-      canManageRelations: canRegisterLetters(actor),
+      canManageRelations: canManageRelations(actor, row),
       access,
       // Резолюция (#463): текст — реквизит карточки; наблюдатели и получатели
       // ознакомления — строки участников своих ролей.
@@ -336,6 +314,12 @@ export class LetterDtoMapper {
         .filter((user): user is UserRef => user !== undefined),
       press: null,
       projectLocked: extra.projectLocked,
+      // Исходящее (#464): адресаты, примечание и ошибка отправки, флаг SMTP и подписанты компании.
+      sentToEmails: (row.sentToEmails as LetterDetail['sentToEmails']) ?? null,
+      sendNote: row.sendNote ?? null,
+      sendError: row.sendError ?? null,
+      mailSendConfigured: extra.mailSendConfigured ?? false,
+      defaultSigners: extra.defaultSigners ?? [],
     };
   }
 }

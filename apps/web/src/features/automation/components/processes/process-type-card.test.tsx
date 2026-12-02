@@ -325,7 +325,7 @@ describe('карточка типа процесса — рама с вклад�
     expect(tab(TAB.form).getAttribute('id')).toBe('process-type-card-t1-form-tab');
   });
 
-  it('письмо (системный каталог): всё только для чтения, форма — просмотр, чип «Только чтение» в баре', () => {
+  it('письмо после снятия замка (#463/#464): редактируется так же, как задача — форма и «где создаётся» доступны', () => {
     setup({
       type: TYPE({
         id: 'l1',
@@ -336,11 +336,10 @@ describe('карточка типа процесса — рама с вклад�
         }),
       }),
     });
-    expect(screen.getByText(ui.automation.readOnly)).toBeTruthy();
+    expect(screen.queryByText(ui.automation.readOnly)).toBeNull();
     fireEvent.click(tab(TAB.form));
-    expect(screen.getByTestId('form-tab').getAttribute('data-read-only')).toBe('yes');
+    expect(screen.getByTestId('form-tab').getAttribute('data-read-only')).toBe('no');
     fireEvent.click(tab(TAB.creation));
-    // У письма связка «где создаётся» не сохраняется — тумблеры выключены.
-    expect(screen.getByTestId('creation-tab').getAttribute('data-can-save')).toBe('no');
+    expect(screen.getByTestId('creation-tab').getAttribute('data-can-save')).toBe('yes');
   });
 });

@@ -26,7 +26,9 @@ export function useCloseAfterRegistration(
   }, [letterId]);
 
   useEffect(() => {
-    if (!letter) return;
+    // Автозакрытие после регистрации — только для очереди «Новые» (входящие):
+    // у исходящего после регистрации канцелярия прикладывает скан и отправляет (#464).
+    if (!letter || letter.direction !== 'incoming') return;
     if (wasNew.current === null || !wasNew.current || letter.registeredAt === null) {
       wasNew.current = letter.registeredAt === null;
       return;

@@ -28,6 +28,12 @@ export function canViewConfidential(user: { permissions: readonly string[] }): b
 
 /** Строка письма в объёме видимости. */
 export interface LetterVisibilityRow {
+  /** Направление письма (`incoming` | `outgoing`, #464); если не задано — входящее. */
+  direction?: string;
+  /** Системное состояние стадии (`backlog` | `active` | `closed`, #464). */
+  systemState?: string;
+  /** Автор письма (`createdBy`, #464): автор исходящего видит свой черновик и конфиденциальное. */
+  createdBy?: string;
   registeredAt: Date | null;
   confidential: boolean;
   registrarId: string | null;
@@ -36,18 +42,40 @@ export interface LetterVisibilityRow {
   executorId: string | null;
   /** Расписавший (#463): наложивший резолюцию видит письмо всегда. */
   resolverId: string | null;
+  /** Сотрудник, подписавший исходящее (#464). */
+  signedById?: string | null;
 }
 
 const NOBODY: ReadonlySet<string> = new Set();
 
-/** Видно ли письмо этому сотруднику; `participants` — состав обсуждения
- *  (читается вызывающим только для конфиденциальных — экономия запроса). */
+/** Видно ли письмо этому сотруднику; `participants` — состав участников
+ *  (для конфиденциальных и незарегистрированных исходящих читается до проверки). */
 export function canViewLetter(
   user: { id: string; permissions: readonly string[] },
   row: LetterVisibilityRow,
   participants: ReadonlySet<string> = NOBODY,
 ): boolean {
-  if (row.registeredAt === null) return canRegisterLetters(user);
+  if (row.registeredAt === null) {
+    // Незарегистрированное исходящее (#464):
+    // - в «Черновике» (`backlog`) — только автор и приглашённые участники;
+    // - после выхода из черновика (согласование/подпись/регистрация) — также
+    //   подписавший и канцелярия (чтобы принять на регистрацию).
+    // Новое входящее — только канцелярия.
+    if (row.direction === 'outgoing') {
+      const inDraft = row.systemState === 'backlog';
+      const isMember =
+        row.createdBy === user.id || row.signedById === user.id || participants.has(user.id);
+      if (isMember) return true;
+      if (inDraft) return false;
+      // Конфиденциальное исходящее до регистрации: канцелярия получает доступ
+      // только после подписи (стадия «На регистрации»), либо при праве view_confidential.
+      if (row.confidential) {
+        return canViewConfidential(user) || (canRegisterLetters(user) && Boolean(row.signedById));
+      }
+      return canRegisterLetters(user);
+    }
+    return canRegisterLetters(user);
+  }
   if (!row.confidential) return true;
   if (canViewConfidential(user)) return true;
   return (
@@ -55,44 +83,76 @@ export function canViewLetter(
     row.addresseeId === user.id ||
     row.executorId === user.id ||
     row.resolverId === user.id ||
+    (row.direction === 'outgoing' && row.createdBy === user.id) ||
+    row.signedById === user.id ||
     participants.has(user.id)
   );
 }
 
 /**
- * Права карточки (сервер — истина, I8): правка реквизитов и удаление спама —
- * канцелярия (правка незарегистрированного — заполнение полей по месту в
- * карточке, редизайн #56); «Присоединиться» — не участник: канцелярия может
- * «начать обсуждение» и до регистрации, остальные — только зарегистрированное.
- * У конфиденциального (#461) «Присоединиться» может только регистратор ЭТОГО
- * письма или держатель права: прочая канцелярия письма не видит (404).
+ * Права карточки (сервер — истина, I8):
+ * - входящее: правка реквизитов и удаление спама — канцелярия;
+ * - исходящее (#464): в «Черновике» (`backlog`) реквизиты и файлы правят автор
+ *   и участники обсуждения (`role = 'participant'`); после выхода из черновика
+ *   файлы заморожены для всех; после регистрации бумажной подписи канцелярия
+ *   прикладывает скан (`canUploadSignedScan`);
+ * - «Ответить» (`canReply`): любой, кто видит зарегистрированное входящее.
  */
 export function letterAccessOf(
   user: { id: string; permissions: readonly string[] },
   row: {
+    direction?: string;
+    createdBy?: string;
     registeredAt: Date | null;
     systemState: string;
     addresseeId: string | null;
     registrarId: string | null;
     confidential: boolean;
+    signMethod?: string | null;
   },
   isParticipant: boolean,
+  isDiscussionMember: boolean = isParticipant,
 ): LetterAccess {
   const registrar = canRegisterLetters(user);
   const registered = row.registeredAt !== null;
-  // Адресат — участник по построению (владелец беседы письма, Р10).
-  const participant = isParticipant || row.addresseeId === user.id;
+  const isOutgoing = row.direction === 'outgoing';
+  const isAuthor = isOutgoing && row.createdBy === user.id;
+  const isDraftOutgoing = isOutgoing && row.systemState === 'backlog';
+  // Адресат входящего и автор исходящего — участники беседы по построению.
+  const participant = isParticipant || row.addresseeId === user.id || isAuthor;
   const confidentialJoin =
-    !row.confidential || row.registrarId === user.id || canViewConfidential(user);
+    !row.confidential || row.registrarId === user.id || isAuthor || canViewConfidential(user);
   return {
-    canEdit: registrar,
-    canDeleteSpam: !registered && row.systemState !== 'closed' && registrar,
+    canEdit: isDraftOutgoing ? isAuthor || isDiscussionMember : registrar,
+    canDeleteSpam: !isOutgoing && !registered && row.systemState !== 'closed' && registrar,
     canJoin: !participant && (registered || registrar) && confidentialJoin,
     isParticipant: participant,
+    canEditFiles: isDraftOutgoing && (isAuthor || isDiscussionMember),
+    canUploadSignedScan:
+      isOutgoing &&
+      registered &&
+      row.systemState !== 'closed' &&
+      row.signMethod === 'paper' &&
+      registrar,
+    canReply: !isOutgoing && registered,
+    canInvite: registrar || (isDraftOutgoing && isAuthor),
   };
 }
 
-/** Связи правит только канцелярия (#461, Р1а, В2): «Добавить/Заменить/Снять». */
-export function canManageRelations(user: { permissions: readonly string[] }): boolean {
-  return canRegisterLetters(user);
+/** Связи правит канцелярия в любой момент; у исходящего в черновике — также автор (#464). */
+export function canManageRelations(
+  user: { id?: string; permissions: readonly string[] },
+  row?: { direction?: string; systemState?: string; createdBy?: string },
+): boolean {
+  if (canRegisterLetters(user)) return true;
+  if (
+    row &&
+    row.direction === 'outgoing' &&
+    row.systemState === 'backlog' &&
+    user.id !== undefined &&
+    row.createdBy === user.id
+  ) {
+    return true;
+  }
+  return false;
 }

@@ -44,6 +44,7 @@ import { LetterHistoryService } from './history/letter-history.service.js';
 import { LetterAttachedRefsRepository } from './letters/letter-attached-refs.repository.js';
 import { LetterAttachedRefsValidator } from './letters/letter-attached-refs.validator.js';
 import { LetterAssignmentsService } from './letters/letter-assignments.service.js';
+import { LetterAttachmentsRepository } from './letters/letter-attachments.repository.js';
 import { LetterDtoMapper } from './letters/letter-dto.mapper.js';
 import { LetterFieldsValidator } from './letters/letter-fields.validator.js';
 import { LetterFieldsWriter } from './letters/letter-fields.writer.js';
@@ -59,6 +60,8 @@ import { LettersController } from './letters/letters.controller.js';
 import { LettersManualCreateService } from './letters/letters-manual-create.service.js';
 import { LettersMainDocumentService } from './letters/letters-main-document.service.js';
 import { LettersMutationService } from './letters/letters-mutation.service.js';
+import { LettersAttachmentsService } from './letters/letters-attachments.service.js';
+import { LettersOutgoingService } from './letters/letters-outgoing.service.js';
 import { LettersExtRepository } from './letters/letters-ext.repository.js';
 import { LettersExtService } from './letters/letters-ext.service.js';
 import { LettersQueryService } from './letters/letters-query.service.js';
@@ -70,13 +73,15 @@ import { LetterThreadingService } from './letters/letter-threading.service.js';
 import { LetterBodyPdfQueue } from './mail/body-pdf/letter-body-pdf.queue.js';
 import { LetterBodyPdfService } from './mail/body-pdf/letter-body-pdf.service.js';
 import { LetterBodyPdfWorker } from './mail/body-pdf/letter-body-pdf.worker.js';
+import { LetterOutgoingMailService } from './mail/letter-outgoing-mail.service.js';
 import { MailInboxService } from './mail/mail-inbox.service.js';
 import { MailLetterWriter } from './mail/mail-letter-writer.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { MailPollJob } from './mail/mail-poll.job.js';
-import { SmtpOutboxTransport } from './mail/smtp-outbox.transport.js';
+import { SMTP_OUTBOX_CALLBACKS, SmtpOutboxTransport } from './mail/smtp-outbox.transport.js';
 import { LetterFormApplier } from './workflow/letter-form.applier.js';
+import { LetterOutgoingFormApplier } from './workflow/letter-outgoing-form.applier.js';
 import { LetterPressEvents } from './workflow/letter-press-events.js';
 import { LetterPressHostRepository } from './workflow/letter-press-host.repository.js';
 import { LetterPressHost } from './workflow/letter-press-host.js';
@@ -127,6 +132,7 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterSearchSourceProvider,
     // Репозитории — единственная точка доступа к таблицам модуля (patterns.md).
     LettersRepository,
+    LetterAttachmentsRepository,
     LettersExtRepository,
     LetterRelationsRepository,
     LetterAttachedRefsRepository,
@@ -185,6 +191,7 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterAttachedRefsValidator,
     LetterThreadingService,
     LetterFormApplier,
+    LetterOutgoingFormApplier,
     LetterStageMover,
     LetterWorkflowAdapter,
     // Сбор отметок письма (#463, «Ознакомлен»): хост категории `letter`
@@ -199,6 +206,8 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterStepTarget,
     LettersMutationService,
     LettersManualCreateService,
+    LettersOutgoingService,
+    LettersAttachmentsService,
     LettersMainDocumentService,
     LetterTransitionsService,
     LetterHistoryService,
@@ -207,6 +216,8 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     MailLetterWriter,
     MailInboxService,
     MailPollJob,
+    LetterOutgoingMailService,
+    { provide: SMTP_OUTBOX_CALLBACKS, useExisting: LetterOutgoingMailService },
     SmtpOutboxTransport,
     // «Основной документ письма» #56: фоновая PDF-копия тела (BullMQ) —
     // кандидат основного документа, конвертация через порт DOCUMENT_CONVERTER

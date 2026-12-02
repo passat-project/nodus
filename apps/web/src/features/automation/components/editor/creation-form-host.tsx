@@ -8,6 +8,7 @@ import type {
 } from '@nodus/contracts';
 import {
   CREATION_FORM_LIMITS,
+  LETTER_CREATION_SYSTEM_KEYS,
   LOCKABLE_SYSTEM_KEYS,
   TASK_CREATION_SYSTEM_KEYS,
   bindingsOf,
@@ -87,16 +88,20 @@ export function useCreationHost(
         lockable: true,
       };
     };
-    const systemKeys = TASK_CREATION_SYSTEM_KEYS.filter(
+    const isLetter = type.category === 'letter';
+    const systemKeys = (isLetter ? LETTER_CREATION_SYSTEM_KEYS : TASK_CREATION_SYSTEM_KEYS).filter(
       (key) => key !== 'project' || projectsAvailable(),
     );
     const attributeKeys = inType.map((entry) => customFieldKey(entry.id));
-    const blocks: BuilderBlockOption[] = creationChipSchema.options.map((chip) => ({
-      block: `chip:${chip}`,
-      label: CHIP_LABEL[chip],
-      preview: 'toggle',
-      layout: false,
-    }));
+    // У писем нет задачных чипов «Чек-лист» / «План времени» (#464).
+    const blocks: BuilderBlockOption[] = isLetter
+      ? []
+      : creationChipSchema.options.map((chip) => ({
+          block: `chip:${chip}`,
+          label: CHIP_LABEL[chip],
+          preview: 'toggle',
+          layout: false,
+        }));
     const requiredHintOf = (field: { key: string; extra: CreationExtra }) =>
       !requiredAllowed(field.key as CreationFieldKey)
         ? c.requiredAlways

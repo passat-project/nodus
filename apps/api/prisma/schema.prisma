@@ -2276,6 +2276,10 @@ model Letter {
   stageId        String   @map("stage_id") @db.Uuid
   /// Денормализация stage.systemState в той же tx (фильтры, I14).
   systemState    String   @map("system_state")
+  /// Денормализация stage.outcome (success | cancelled | rejected | null):
+  /// позволяет SQL-фильтрам журналов и ответов отличать аннулированные и
+  /// успешно закрытые письма без кросс-модульного JOIN к workflow_stages (I3).
+  stageOutcome   String?  @map("stage_outcome")
   stateChangedAt DateTime @default(now()) @map("state_changed_at") @db.Timestamptz()
   /// incoming | outgoing (совпадает с ProcessType.direction; CHECK в миграции).
   direction      String
@@ -2349,6 +2353,35 @@ model Letter {
   /// умолчанию флаг никому не выдаётся, даже администратору.
   confidential Boolean @default(false)
 
+  // ===== Исходящее письмо: подпись и отправка (#464) =====
+  /// Сотрудник компании, подписавший исходящее (или за кого канцелярия
+  /// отметила бумажную подпись); сбрасывается при возврате автору.
+  signedById   String?   @map("signed_by_id") @db.Uuid
+  /// Когда исходящее подписано.
+  signedAt     DateTime? @map("signed_at") @db.Timestamptz()
+  /// Способ подписи: paper | esign | null (CHECK в миграции).
+  signMethod   String?   @map("sign_method")
+  /// Фактическая дата/время отправки исходящего (почта — момент SMTP, иначе — указанная).
+  sentAt       DateTime? @map("sent_at") @db.Timestamptz()
+  /// Способ отправки — элемент справочника `delivery-method` (plain UUID, I15).
+  sendMethodId String?   @map("send_method_id") @db.Uuid
+  /// Адресаты электронной отправки `{ to: string[], cc?: string[] }`.
+  sentToEmails Json?     @map("sent_to_emails")
+  /// Примечание к отправке («Отправлено иначе»).
+  sendNote     String?   @map("send_note") @db.Text
+  /// Последняя ошибка окончательного отказа SMTP (очищается при новой попытке/успехе).
+  sendError    String?   @map("send_error") @db.Text
+  /// Причина закрытия без регистрации / отмены / аннулирования (#464, #465).
+  closedReason String?   @map("closed_reason") @db.Text
+
+  // ===== Проекция поручений для серверной сортировки/итогов журналов (#465, I3) =====
+  /// Всего поручений (задач, созданных из письма).
+  assignmentsTotal        Int @default(0) @map("assignments_total")
+  /// Завершённых поручений (с любым итогом).
+  assignmentsClosed       Int @default(0) @map("assignments_closed")
+  /// Сумма списанного времени поручений вместе с подзадачами, минуты.
+  assignmentsSpentMinutes Int @default(0) @map("assignments_spent_minutes")
+
   attachments   LetterAttachment[]
   attachedRefs  LetterAttachedRef[]
   participants  LetterParticipant[]
@@ -2361,10 +2394,14 @@ model Letter {
   /// Очередь «Новые» и реестр зарегистрированных (keyset, id — tiebreak).
   @@index([receivedAt(sort: Desc), id])
   @@index([registeredAt(sort: Desc), id])
+  @@index([sentAt(sort: Desc), id])
   @@index([counterpartyId, registeredAt(sort: Desc), id])
   @@index([addresseeId, systemState])
   @@index([executorId, systemState])
   @@index([resolverId, systemState])
+  @@index([createdBy, direction])
+  @@index([signedById])
+  @@index([sendMethodId])
   @@index([stageId])
   @@index([typeId])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "letters_custom_fields_gin")
@@ -2382,7 +2419,7 @@ model LetterAttachment {
   letterId  String   @map("letter_id") @db.Uuid
   /// Файл модуля files — plain UUID без FK (I3).
   fileId    String   @map("file_id") @db.Uuid
-  /// main | body | body_pdf | attachment | source (CHECK в миграции).
+  /// main | body | body_pdf | attachment | source | signed_scan (CHECK в миграции).
   role      String
   sortOrder Int      @default(0) @map("sort_order")
   /// Content-ID MIME-части (#56): связывает inline-картинку HTML-тела с
@@ -2406,7 +2443,8 @@ model LetterParticipant {
   userId    String   @map("user_id") @db.Uuid
   /// participant — участник обсуждения, observer — наблюдатель, reader —
   /// получатель ознакомления, task — участник поручения (производная строка:
-  /// модуль писем пересобирает её по событиям задач). CHECK — в миграции.
+  /// модуль писем пересобирает её по событиям задач), round — участник
+  /// маршрута/сбора исходящего (согласующие, подписанты). CHECK — в миграции.
   role      String   @default("participant")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
 

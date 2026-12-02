@@ -95,11 +95,23 @@ export function checkFormInput(
 
   for (const section of sections) {
     switch (section.kind) {
-      // Раздел «Регистрация» (#55): содержимое проверяет адаптер письма —
+      // Разделы категории писем (#55, #464): содержимое проверяет адаптер —
       // движок лишь требует сам объект и не пускает ключ в чужие окна.
       case 'registration':
         allowed.add('registration');
         if (!input.registration) missing.push('registration');
+        break;
+      case 'delivery_mail':
+        allowed.add('deliveryMail');
+        if (!input.deliveryMail) missing.push('delivery_mail');
+        break;
+      case 'delivery_other':
+        allowed.add('deliveryOther');
+        if (!input.deliveryOther) missing.push('delivery_other');
+        break;
+      case 'confirm_actor':
+        allowed.add('confirmActor');
+        if (!input.confirmActor) missing.push('confirm_actor');
         break;
       case 'fields':
         for (const field of section.fields) allowed.add(`fields.${field}`);
@@ -150,6 +162,9 @@ export function checkFormInput(
   if (input.result && !allowed.has('result')) unexpected.push('result');
   if (input.comment && !allowed.has('comment')) unexpected.push('comment');
   if (input.registration && !allowed.has('registration')) unexpected.push('registration');
+  if (input.deliveryMail && !allowed.has('deliveryMail')) unexpected.push('deliveryMail');
+  if (input.deliveryOther && !allowed.has('deliveryOther')) unexpected.push('deliveryOther');
+  if (input.confirmActor && !allowed.has('confirmActor')) unexpected.push('confirmActor');
 
   return { missing, unexpected };
 }

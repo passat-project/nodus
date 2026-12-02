@@ -32,6 +32,9 @@ export interface EffectiveSectionLayout {
  *  показывает подпись по умолчанию для гейтового раздела). */
 export type EffectiveSection =
   | ({ kind: 'registration'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
+  | ({ kind: 'delivery_mail'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
+  | ({ kind: 'delivery_other'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
+  | ({ kind: 'confirm_actor'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
   | {
       kind: 'fields';
       hint?: string | null;
@@ -200,6 +203,9 @@ export function gateFixableBy(
 export function requiredWindowSections(sections: readonly EffectiveSection[]): string[] {
   return sections.flatMap((section) => {
     if (section.kind === 'registration') return ['registration'];
+    if (section.kind === 'delivery_mail') return ['delivery_mail'];
+    if (section.kind === 'delivery_other') return ['delivery_other'];
+    if (section.kind === 'confirm_actor') return ['confirm_actor'];
     if (section.kind === 'comment' && section.required) return ['comment'];
     if (section.kind === 'result_messages' && section.required) return ['result_messages'];
     return [];

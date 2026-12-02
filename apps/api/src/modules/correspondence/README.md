@@ -353,3 +353,17 @@ ext-конвейер, что у задач — `LettersExtService`/`LettersExtRe
 корреспондента (`their_date`). Строки выгрузки CSV —
 `ports/letter-list-export-source.provider.ts` (порт views). Сохранённые
 настройки видов — модуль `views`.
+
+## Исходящие письма (#464)
+
+- **Маршрут `OUTGOING_WORKFLOW` (`modules/workflows/catalog/system-catalog-letters-outgoing.ts`)**:
+  9 стадий (`draft` → `on_approval` → `on_signature` → `on_registration` → `ready_to_send` → `sending` → `sent`, а также `cancelled` и `annulled`). Замок каталога с `outgoing` снят (`letter-lock.ts`).
+- **Чистота ядра**: в `workflows` нет доменных слов «подписант»/«согласование». Согласование (`quorum: 'all'`) и подпись (`quorum: 'any'`) работают через общий механизм `press` и атрибуты типа `users` (`OUTGOING_FIELD_IDS.approvers`, `OUTGOING_FIELD_IDS.signers`), а список подписантов компании — через глобальный атрибут `OUTGOING_FIELD_IDS.companySigners`. Возврат автору использует универсальное условие ядра `kind: 'press_participant'`.
+- **Создание и ответ (`POST /letters/outgoing`, `LettersOutgoingService`)**:
+  доступно любому сотруднику с правом создания типа в каталоге; при ответе на зарегистрированное входящее наследуются корреспондент, контакт, проект, тема «На № … от …», связь `reply_to` и обязательная конфиденциальность. Применяется опубликованная `creation`-форма типа.
+- **Файлы и заморозка (`POST/DELETE /letters/:id/attachments`, `LettersAttachmentsService`, `LetterFileAccess`)**:
+  в «Черновике» (`backlog`) автор и участники обсуждения (`role='participant'`) загружают/заменяют основной документ, приложения и правят Word в ONLYOFFICE; после выхода из черновика файлы замораживаются (`immutable: true`) и проверяется готовность PDF-копии (`LETTER_PDF_NOT_READY`); после регистрации бумажной подписи канцелярия загружает скан (`role='signed_scan'`).
+- **Секции окон и отправка (`LetterOutgoingFormApplier`, `LetterOutgoingMailService`, `SmtpOutboxTransport`)**:
+  поддержаны секции `confirm_actor`, `delivery_mail` и `delivery_other`. Вне `production` действует защита от отправки реальным контрагентам (`MAIL_SMTP_MODE=stub` / `MAIL_TEST_REDIRECT`). После успеха/провала SMTP воркер системно переводит письмо в «Отправлено» или возвращает в «Готово к отправке» с записью `sendError`.
+- **Уведомления (`modules/notifications/events/letter-events.handler.ts`)**:
+  канцелярии на стадии «На регистрацию», расписавшему входящего при регистрации ответа (`Ответ: Исх-…`), автору при отправке и участникам сборов (`LETTER_PRESS_STARTED` / `LETTER_PRESS_RETURNED`).

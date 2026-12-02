@@ -55,6 +55,7 @@ import { useLetterTypes, usePrefetchLetter } from '../api/letters-queries.js';
 import { LettersEmpty, LettersLoadError } from './letters-empty.js';
 import { LettersHeader } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
+import { OutgoingLetterDialog } from './outgoing/outgoing-letter-dialog.js';
 
 const journal = {
   new: {
@@ -163,6 +164,7 @@ export function LettersTable({ box }: { box: LetterBox }) {
   const openCard = useOpenCard();
   const prefetch = usePrefetchLetter();
   const [manualOpen, setManualOpen] = useState(false);
+  const [outgoingOpen, setOutgoingOpen] = useState(false);
 
   const savedViewsQuery = useJournalSavedViews('letter');
   const createView = useCreateSavedView();
@@ -271,13 +273,18 @@ export function LettersTable({ box }: { box: LetterBox }) {
             },
           }}
           // Закон кнопки создания (вердикт владельца 15.09.26): первый элемент
-          // строки инструментов, СЛЕВА от поиска; бумажное письмо создают
-          // только в очереди «Новые».
+          // строки инструментов, СЛЕВА от поиска; в «Новых» — бумажное входящее,
+          // в «Исходящих» (#464) — новое исходящее.
           left={
             box === 'new' ? (
               <Button onClick={() => setManualOpen(true)} className="shrink-0">
                 <FilePlus2 data-icon="inline-start" />
                 {ui.common.create}
+              </Button>
+            ) : box === 'outgoing' ? (
+              <Button onClick={() => setOutgoingOpen(true)} className="shrink-0">
+                <FilePlus2 data-icon="inline-start" />
+                {ui.letters.outgoing.createButton}
               </Button>
             ) : undefined
           }
@@ -336,6 +343,13 @@ export function LettersTable({ box }: { box: LetterBox }) {
         <ManualLetterDialog
           open={manualOpen}
           onOpenChange={setManualOpen}
+          onCreated={(created) => openCard({ kind: 'letter', id: created.id })}
+        />
+      ) : null}
+      {box === 'outgoing' && outgoingOpen ? (
+        <OutgoingLetterDialog
+          open={outgoingOpen}
+          onOpenChange={setOutgoingOpen}
           onCreated={(created) => openCard({ kind: 'letter', id: created.id })}
         />
       ) : null}

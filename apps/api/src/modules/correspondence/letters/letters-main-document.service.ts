@@ -48,6 +48,9 @@ export class LettersMainDocumentService {
     if (row.registeredAt !== null) {
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is frozen');
     }
+    if (row.direction === 'outgoing' && row.systemState !== 'backlog') {
+      throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is frozen');
+    }
     const attachments = await this.repo.attachments(id);
     const target = attachments.find((a) => a.id === attachmentId);
     if (
@@ -79,6 +82,16 @@ export class LettersMainDocumentService {
     const demoteIds = mainBefore ? [mainBefore.id] : [];
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
+      const fresh = await this.repo.findDetailById(id, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (
+        fresh.registeredAt !== null ||
+        (fresh.direction === 'outgoing' && fresh.systemState !== 'backlog')
+      ) {
+        throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is frozen');
+      }
       await this.repo.setMainRoles(tx, id, { promoteId, demoteIds });
       await this.eventBus.emit(
         tx,

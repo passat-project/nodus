@@ -1,22 +1,52 @@
 ﻿import { useState } from 'react';
 import type {
+  CustomFieldRef,
   ExecuteLetterTransitionResult,
+  ExecuteTransitionBody,
   LetterDetail,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { ErrorCode, OUTGOING_FIELD_IDS, errorMessages, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { TransitionWindow } from '../../../shared/workflow/transition-window/transition-window.js';
 import type { TransitionWindowContext } from '../../../shared/workflow/transition-window/window-context.js';
 import { alreadyRegisteredNumber, registrationIssueOf } from '../api/letters-cache.js';
 import { useExecuteLetterTransition } from '../api/letters-mutations.js';
+import { ConfirmActorSection } from './outgoing/confirm-actor-section.js';
+import { DeliveryMailSection } from './outgoing/delivery-mail-section.js';
+import { DeliveryOtherSection } from './outgoing/delivery-other-section.js';
 import { RegistrationSection } from './registration/registration-section.js';
 
 /** Контекст окна для письма: окно знает только стадию и вложения карточки;
- *  поля задачи (описание, сроки, время) у письма не участвуют. Экспорт —
- *  окно действия письма (#633) берёт тот же контекст. */
+ *  поля задачи (описание, сроки, время) у письма не участвуют. Для исходящих
+ *  предзаполняет `OUTGOING_FIELD_IDS.signers` из настройки компании
+ *  `letter.defaultSigners`, если поле у письма пусто (#464). */
 export function letterWindowContextOf(letter: LetterDetail): TransitionWindowContext {
+  const customFields = { ...letter.customFields };
+  const customFieldRefs: CustomFieldRef[] = [...letter.customFieldRefs];
+  if (
+    letter.direction === 'outgoing' &&
+    letter.defaultSigners &&
+    letter.defaultSigners.length > 0
+  ) {
+    const existing = customFields[OUTGOING_FIELD_IDS.signers];
+    const hasSigners = Array.isArray(existing) && existing.length > 0;
+    if (!hasSigners) {
+      customFields[OUTGOING_FIELD_IDS.signers] = letter.defaultSigners.map((u) => u.id);
+      const seen = new Set(customFieldRefs.map((ref) => `${ref.kind}:${ref.id}`));
+      for (const user of letter.defaultSigners) {
+        if (seen.has(`user:${user.id}`)) continue;
+        customFieldRefs.push({
+          kind: 'user',
+          id: user.id,
+          name: user.displayName,
+          avatarUrl: user.avatarUrl,
+          archived: false,
+        });
+      }
+    }
+  }
   return {
     entityId: letter.id,
     conversationId: null,
@@ -28,7 +58,7 @@ export function letterWindowContextOf(letter: LetterDetail): TransitionWindowCon
       deadline: letter.responseDeadline ? `${letter.responseDeadline}T12:00:00.000Z` : null,
       assigneeId: null,
       plannedMinutes: null,
-      customFields: letter.customFields,
+      customFields,
       letter: {
         resolution: letter.resolution ?? '',
         executorId: letter.executor?.id ?? null,
@@ -46,15 +76,27 @@ export function letterWindowContextOf(letter: LetterDetail): TransitionWindowCon
     submission: null,
     scope: 'entity',
     customFieldDefinitions: [],
-    customFieldRefs: letter.customFieldRefs,
+    customFieldRefs,
   };
 }
 
-/** Тост успеха перехода письма: регистрация — с выданным номером. */
-export function toastLetterTransition(result: ExecuteLetterTransitionResult, wasNew: boolean) {
-  if (wasNew && result.letter.regNumber) {
+/** Тост успеха перехода письма: регистрация с номером или отправка исходящего. */
+export function toastLetterTransition(
+  result: ExecuteLetterTransitionResult,
+  wasUnregistered: boolean,
+  body?: ExecuteTransitionBody,
+) {
+  if (body?.form?.deliveryMail) {
+    toast.success(ui.letters.outgoing.sentQueuedToast);
+    return;
+  }
+  if (body?.form?.deliveryOther) {
+    toast.success(ui.letters.outgoing.sentOtherToast);
+    return;
+  }
+  if (wasUnregistered && result.letter.regNumber) {
     toast.success(`${ui.letters.pipeline.registeredToast} ${result.letter.regNumber}`);
-  } else if (wasNew) {
+  } else if (wasUnregistered && result.letter.direction === 'incoming') {
     toast.success(ui.letters.pipeline.closedToast);
   }
 }
@@ -87,7 +129,12 @@ export function useLetterTransitionRunner(
     }
     execute.mutate(
       { letterId: letter.id, transition, body: {} },
-      { onSuccess: (result) => onDone?.(result) },
+      {
+        onSuccess: (result) => {
+          toastLetterTransition(result, letter.registeredAt === null);
+          onDone?.(result);
+        },
+      },
     );
   }
 
@@ -105,7 +152,7 @@ export function useLetterTransitionRunner(
             { letterId: letter.id, transition: open, body },
             {
               onSuccess: (result) => {
-                toastLetterTransition(result, letter.registeredAt === null);
+                toastLetterTransition(result, letter.registeredAt === null, body);
                 close();
                 onDone?.(result);
               },
@@ -118,11 +165,21 @@ export function useLetterTransitionRunner(
             },
           )
         }
-        renderSection={(section, ctl) =>
-          section.kind === 'registration' ? (
-            <RegistrationSection letter={letter} ctl={ctl} serverIssue={issue} />
-          ) : undefined
-        }
+        renderSection={(section, ctl) => {
+          if (section.kind === 'registration') {
+            return <RegistrationSection letter={letter} ctl={ctl} serverIssue={issue} />;
+          }
+          if (section.kind === 'confirm_actor') {
+            return <ConfirmActorSection letter={letter} ctl={ctl} pickActor />;
+          }
+          if (section.kind === 'delivery_mail') {
+            return <DeliveryMailSection letter={letter} ctl={ctl} />;
+          }
+          if (section.kind === 'delivery_other') {
+            return <DeliveryOtherSection ctl={ctl} />;
+          }
+          return undefined;
+        }}
       />
     ) : null;
 

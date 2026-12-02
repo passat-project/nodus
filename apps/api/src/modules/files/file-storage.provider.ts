@@ -10,10 +10,19 @@ import type {
   FileStorageSaveInput,
 } from '../../core/ports/file-storage.port.js';
 import { FILES_CONFIG, STORAGE_MAX_FILE_BYTES, type FilesConfig } from './files.config.js';
+import { DerivativesRepository } from './derivatives/derivatives.repository.js';
 import { FilesRepository } from './files.repository.js';
 import { safeContentType } from './safe-content-type.js';
 import { safeFileName } from '../../core/http/safe-file-name.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
+
+/** Заменяет расширение имени файла на `.pdf` для отдачи PDF-производной. */
+function pdfDerivativeFileName(originalName: string): string {
+  const safe = safeFileName(originalName);
+  const dot = safe.lastIndexOf('.');
+  const base = dot > 0 ? safe.slice(0, dot) : safe;
+  return `${base}.pdf`;
+}
 
 /**
  * Реализация порта FILE_STORAGE (ADR-0013): сохранение — стрим в MinIO, затем
@@ -26,6 +35,7 @@ export class FileStorageProvider implements FileStorage {
   constructor(
     private readonly driver: MinioStorageDriver,
     private readonly repository: FilesRepository,
+    private readonly derivatives: DerivativesRepository,
     @Inject(FILES_CONFIG) private readonly config: FilesConfig,
   ) {}
 
@@ -90,6 +100,25 @@ export class FileStorageProvider implements FileStorage {
       };
     } catch {
       // объект исчез (уборка/сбой) — для потребителя это «файла нет»
+      return null;
+    }
+  }
+
+  /** Отдаёт готовую PDF-производную текущей версии файла (#464). */
+  async getDerivative(fileId: string, kind: 'pdf'): Promise<FileStorageContent | null> {
+    const row = await this.repository.findById(fileId);
+    if (!row) return null;
+    const derivative = await this.derivatives.find(fileId, row.version, kind);
+    if (!derivative || derivative.status !== 'ready' || !derivative.key) return null;
+    try {
+      const stream = await this.driver.get(derivative.key);
+      return {
+        stream,
+        mime: derivative.mime || 'application/pdf',
+        name: pdfDerivativeFileName(row.name),
+        size: derivative.size,
+      };
+    } catch {
       return null;
     }
   }

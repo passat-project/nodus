@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Permission } from '@nodus/contracts';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
 import { LetterPressHost } from './letter-press-host.js';
 
@@ -228,5 +228,49 @@ describe('LetterPressHost (#463)', () => {
     await expect(service.openRecordsForWorkflow('wf-letter')).resolves.toEqual([]);
     expect(hostRepo.liveIdsInStages).toHaveBeenCalledWith('wf-letter', [STAGE]);
     expect(hostRepo.openTransitionIdsForWorkflow).toHaveBeenCalledWith('wf-letter', undefined);
+  });
+
+  it('submitEffects (#464 security): отклоняет esign (422) и чужого подписанта (403) до закрытия раунда', async () => {
+    const { service } = host();
+    await expect(
+      service.submitEffects({} as never, RECORD, user([], READER_1), {
+        confirmActor: { method: 'esign' },
+      } as never),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+    await expect(
+      service.submitEffects(
+        {} as never,
+        RECORD,
+        user([Permission.CORRESPONDENCE_REGISTER], READER_1),
+        { confirmActor: { method: 'paper', actorUserId: READER_2 } },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    await expect(
+      service.submitEffects({} as never, RECORD, user([], READER_1), {
+        confirmActor: { method: 'paper', actorUserId: READER_1 },
+      }),
+    ).resolves.toEqual({ timeEntryId: null, fileCount: null });
+  });
+
+  it('видимость конфиденциального незарегистрированного исходящего: учитывает оба права', async () => {
+    const { service } = host(
+      {
+        direction: 'outgoing',
+        registeredAt: null,
+        systemState: 'active',
+        confidential: true,
+        createdBy: READER_1,
+        signedById: null,
+      },
+      [{ userId: READER_2, role: 'round' }],
+      {
+        [Permission.CORRESPONDENCE_REGISTER]: [REGISTRAR],
+        [Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL]: [STRANGER],
+      },
+    );
+    // До подписи канцелярия без view_confidential не видит конфиденциальное исходящее.
+    await expect(
+      service.visibleOnly({} as never, RECORD, [READER_1, READER_2, REGISTRAR, STRANGER]),
+    ).resolves.toEqual([READER_1, READER_2, STRANGER]);
   });
 });

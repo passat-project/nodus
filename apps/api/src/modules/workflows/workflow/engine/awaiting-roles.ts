@@ -27,7 +27,15 @@ export function awaitingRoles(
   const roles = new Set<WorkflowActorRole>();
   for (const transition of transitions) {
     if (transition.fromStageId !== stageId) continue;
-    if (transition.intent !== 'action' || pressTransitionIds.has(transition.id)) continue;
+    // Коллективная кнопка (#434/#463): держателей даёт только `pressWaiting`,
+    // а не роли условий — иначе нажавший оставался бы в `letter_action_holders`.
+    if (
+      transition.intent !== 'action' ||
+      transition.press ||
+      pressTransitionIds.has(transition.id)
+    ) {
+      continue;
+    }
     for (const condition of transition.rules.conditions) {
       if (condition.kind === 'role_in') for (const role of condition.roles) roles.add(role);
     }

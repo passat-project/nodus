@@ -1,10 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CORRESPONDENCE_EVENTS, ErrorCode, type LetterStageChangedPayload } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../../core/ports/file-object-reader.port.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import type {
   WorkflowEntityStage,
@@ -14,16 +18,18 @@ import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 
 /**
- * Смена стадии письма (#55, Р1/Р5): денормализация `system_state`, событие
- * `letter_stage_changed` (блок чата), при номере — регистрационные поля и
- * `letter_registered` (мост чата синхронизирует состав), при закрытии без
- * регистрации — `letter_closed_unregistered`.
+ * Смена стадии письма (#55, Р1/Р5; #464 — исходящие): денормализация
+ * `system_state` и `stage_outcome`, проверка наличия документа и готовности
+ * PDF при выходе исходящего из черновика, сброс подписи при возврате в черновик,
+ * регистрационные поля и `letter_registered`, `letter_sent`,
+ * `letter_closed_unregistered`.
  */
 @Injectable()
 export class LetterStageMover {
   constructor(
     private readonly letters: LettersRepository,
     private readonly eventBus: EventBus,
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
   ) {}
 
   async apply(
@@ -43,10 +49,63 @@ export class LetterStageMover {
         { regNumber: letter.regNumber },
       );
     }
+
+    // Выход исходящего из черновика (`backlog` → `active`, #464): требуем
+    // основной документ и готовую PDF-копию (если основной — офисный файл).
+    if (
+      letter.direction === 'outgoing' &&
+      letter.systemState === 'backlog' &&
+      target.systemState === 'active'
+    ) {
+      const attachments = await this.letters.attachments(letter.id, tx);
+      const main = attachments.find((a) => a.role === 'main');
+      if (!main) {
+        throw new DomainException(
+          ErrorCode.LETTER_DOCUMENT_REQUIRED,
+          'Main document is required before sending outgoing letter to workflow',
+        );
+      }
+      if (this.files?.pdfStatus) {
+        const pdfStatus = await this.files.pdfStatus(main.fileId);
+        if (pdfStatus === 'pending' || pdfStatus === 'failed') {
+          await this.files.ensurePdfQueued?.(main.fileId).catch(() => undefined);
+          throw new DomainException(
+            ErrorCode.LETTER_PDF_NOT_READY,
+            'PDF copy of main document is not ready yet',
+            { fileId: main.fileId, status: pdfStatus },
+            409,
+          );
+        }
+      }
+    }
+
+    const returnedToDraft =
+      letter.direction === 'outgoing' &&
+      letter.systemState !== 'backlog' &&
+      target.systemState === 'backlog';
+    const closedWithReason =
+      target.systemState === 'closed' &&
+      (target.code === 'not_registered' ||
+        target.code === 'annulled' ||
+        target.outcome === 'cancelled');
+    // Подстраховка записи подписи при входе исходящего в «На регистрацию»
+    // (например, при завершении раунда кворума `any` без явного `confirmActor`).
+    const implicitPaperSign =
+      letter.direction === 'outgoing' &&
+      target.code === 'on_registration' &&
+      letter.signedById === null &&
+      actorId !== null;
+
     const data: Prisma.LetterUncheckedUpdateInput = {
       stageId: target.id,
       systemState: target.systemState,
+      stageOutcome: target.outcome ?? null,
       stateChangedAt: new Date(),
+      ...(returnedToDraft ? { signedById: null, signedAt: null, signMethod: null } : {}),
+      ...(implicitPaperSign
+        ? { signedById: actorId, signedAt: new Date(), signMethod: 'paper' }
+        : {}),
+      ...(closedWithReason && meta.comment ? { closedReason: meta.comment } : {}),
       ...(numbering
         ? {
             regNumber: numbering.display,
@@ -65,6 +124,7 @@ export class LetterStageMover {
       letterId: letter.id,
       fromStageId: letter.stageId,
       toStageId: target.id,
+      toStageCode: target.code ?? null,
       toStageName: target.name,
       fromState: letter.systemState as LetterStageChangedPayload['fromState'],
       toState: target.systemState as LetterStageChangedPayload['toState'],
@@ -101,9 +161,38 @@ export class LetterStageMover {
       );
     }
 
-    // Событие регистрации несёт состав для моста чата: без корреспондента,
-    // адресата и регистратора оно неполно (нумерация без формы — #464).
-    if (numbering && letter.counterpartyId && letter.addresseeId && actorId) {
+    // Событие регистрации: у входящего есть адресат, у исходящего (#464) —
+    // `addresseeId: null`, а корреспондент может быть задан.
+    if (
+      numbering &&
+      actorId &&
+      (letter.direction === 'outgoing' || (letter.counterpartyId && letter.addresseeId))
+    ) {
+      let replyToLetterId: string | null = null;
+      let replyToResolverId: string | null = null;
+      if (letter.direction === 'outgoing') {
+        const replyRef = await this.letters.replyTo(letter.id);
+        if (replyRef) {
+          replyToLetterId = replyRef.id;
+          const parent = await this.letters.findDetailById(replyRef.id, tx);
+          const candidateResolverId = parent?.resolverId ?? null;
+          if (candidateResolverId) {
+            if (!letter.confidential) {
+              replyToResolverId = candidateResolverId;
+            } else {
+              // Для конфиденциального исходящего не раскрываем факт и номер
+              // ответа расписавшему входящего, если он вне круга участников.
+              const members = await this.letters.participants(letter.id, tx);
+              const inCircle =
+                letter.createdBy === candidateResolverId ||
+                letter.signedById === candidateResolverId ||
+                actorId === candidateResolverId ||
+                members.some((m) => m.userId === candidateResolverId);
+              if (inCircle) replyToResolverId = candidateResolverId;
+            }
+          }
+        }
+      }
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
@@ -118,6 +207,27 @@ export class LetterStageMover {
           addresseeId: letter.addresseeId,
           registrarId: actorId,
           projectId: letter.projectId,
+          ...(replyToLetterId ? { replyToLetterId } : {}),
+          ...(replyToResolverId ? { replyToResolverId } : {}),
+        },
+        { actorId, aggregateType: 'letter', aggregateId: letter.id },
+      );
+    }
+    if (letter.direction === 'outgoing' && target.code === 'sent') {
+      const fresh = (await this.letters.findDetailById(letter.id, tx)) ?? letter;
+      const sentEmails = fresh.sentToEmails as { to?: string[]; cc?: string[] } | null;
+      await this.eventBus.emit(
+        tx,
+        CORRESPONDENCE_EVENTS.LETTER_SENT,
+        {
+          letterId: letter.id,
+          regNumber: fresh.regNumber,
+          sentAt: (fresh.sentAt ?? new Date()).toISOString(),
+          sendMethodId: fresh.sendMethodId,
+          viaEmail: Boolean(sentEmails?.to?.length),
+          ...(sentEmails?.to?.length ? { toEmails: sentEmails.to } : {}),
+          messageId: fresh.mailMessageId ?? null,
+          authorId: fresh.createdBy,
         },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },
       );

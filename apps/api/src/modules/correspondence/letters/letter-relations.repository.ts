@@ -32,19 +32,58 @@ export class LetterRelationsRepository {
     );
   }
 
-  /** Зарегистрированные письма-ответы на это письмо (#463, проверка «есть
-   *  зарегистрированный ответ»): связь «ответ на» держит отвечающее письмо. */
+  /** Зарегистрированные не-аннулированные письма-ответы на это письмо (#463/#464,
+   *  проверка «есть зарегистрированный ответ» и отметка во входящем): аннулированное
+   *  исходящее (`stageOutcome = 'cancelled'`) ответом больше не считается. */
   async registeredReplyIds(letterId: string, tx?: TransactionClient): Promise<string[]> {
     const rows = await (tx ?? this.prisma).letterRelation.findMany({
       where: {
         relatedLetterId: letterId,
         kind: 'reply_to',
-        letter: { regNumber: { not: null }, deletedAt: null },
+        letter: {
+          regNumber: { not: null },
+          deletedAt: null,
+          OR: [{ stageOutcome: null }, { stageOutcome: { not: 'cancelled' } }],
+        },
       },
       select: { letterId: true },
       orderBy: { createdAt: 'asc' },
     });
     return rows.map((row) => row.letterId);
+  }
+
+  /** Зарегистрированные не-аннулированные ответы на набор писем (#464/#465):
+   *  один батч-запрос для отметки «Ответ: Исх-…» в карточке и колонке журнала. */
+  async registeredRepliesOf(
+    letterIds: readonly string[],
+  ): Promise<Map<string, { id: string; regNumber: string | null; subject: string | null }[]>> {
+    if (letterIds.length === 0) return new Map();
+    const rows = await this.prisma.letterRelation.findMany({
+      where: {
+        relatedLetterId: { in: [...letterIds] },
+        kind: 'reply_to',
+        letter: {
+          regNumber: { not: null },
+          deletedAt: null,
+          OR: [{ stageOutcome: null }, { stageOutcome: { not: 'cancelled' } }],
+        },
+      },
+      select: {
+        relatedLetterId: true,
+        letter: { select: { id: true, regNumber: true, subject: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    const out = new Map<
+      string,
+      { id: string; regNumber: string | null; subject: string | null }[]
+    >();
+    for (const row of rows) {
+      const list = out.get(row.relatedLetterId) ?? [];
+      list.push(row.letter);
+      out.set(row.relatedLetterId, list);
+    }
+    return out;
   }
 
   /** Связь письма заданного вида (в транзакции — после блокировки). */

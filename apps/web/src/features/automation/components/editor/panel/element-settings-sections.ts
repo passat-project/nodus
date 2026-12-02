@@ -26,7 +26,14 @@ const TASK_TRANSITION: readonly SettingsSection[] = [
   'steps',
   'window',
 ];
-const LETTER_TRANSITION: readonly SettingsSection[] = ['roles', 'steps', 'window'];
+const LETTER_TRANSITION: readonly SettingsSection[] = [
+  'roles',
+  'press',
+  'conditions',
+  'checks',
+  'steps',
+  'window',
+];
 const TASK_ACTION: readonly SettingsSection[] = [
   'roles',
   'deciders',

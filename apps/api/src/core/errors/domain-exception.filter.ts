@@ -142,6 +142,13 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.LETTER_NOT_EDITABLE]: HttpStatus.CONFLICT,
   // Подтверждение связи «ответ на» (#56) — негодное значение, не конфликт.
   [ErrorCode.LETTER_RELATION_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Исходящие письма (#464): PDF ещё готовится — конфликт состояния;
+  // отсутствующие документ/скан/почта/подписанты — 422.
+  [ErrorCode.LETTER_PDF_NOT_READY]: HttpStatus.CONFLICT,
+  [ErrorCode.LETTER_SIGNED_SCAN_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.LETTER_MAIL_NOT_CONFIGURED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.LETTER_SIGNERS_NOT_CONFIGURED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.LETTER_DOCUMENT_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Кастомные поля (#431, ADR-0029): невалидное значение и неверная привязка
   // (архив/глобальная) — 422 (семантика значения, не форма запроса); имя,
   // лимит и несовместимая смена типа — конфликт состояния; справочники —

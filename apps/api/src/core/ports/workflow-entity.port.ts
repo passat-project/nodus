@@ -95,6 +95,9 @@ export interface WorkflowActorSubject {
   /** Есть ли у сущности открытый раунд сбора (#434): false — источники не
    *  дали участников, коллективная кнопка работает как обычная (fallback). */
   pressRoundExists?: boolean;
+  /** Актор — действующий участник открытого раунда сбора текущей стадии
+   *  (`waiting | pressed | returned`, #464): для условия `press_participant`. */
+  inOpenPress?: boolean;
   facts: WorkflowGateFacts;
 }
 

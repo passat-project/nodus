@@ -49,12 +49,31 @@ export const taskCreationSystemKeySchema = z.enum([
 ]);
 export type TaskCreationSystemKey = z.infer<typeof taskCreationSystemKeySchema>;
 
+/** Системные поля письма, которые можно вынести в форму создания (#464,
+ *  решение владельца 09.11.2026: общий редактор окон без задачных блоков). */
+export const letterCreationSystemKeySchema = z.enum([
+  'counterparty',
+  'signer',
+  'project',
+  'replyTo',
+  'mainDocument',
+  'attachments',
+  'confidential',
+]);
+export type LetterCreationSystemKey = z.infer<typeof letterCreationSystemKeySchema>;
+
+/** Системные ключи формы создания письма в порядке выбора. */
+export const LETTER_CREATION_SYSTEM_KEYS = letterCreationSystemKeySchema.options;
+
 /** Системные ключи в порядке выбора (группа «Системные» в редакторе формы). */
 export const TASK_CREATION_SYSTEM_KEYS = taskCreationSystemKeySchema.options;
 
-/** Ключ слота: системное поле задачи или атрибут `cf.<uuid>`. Union —
- *  надмножество: формы писем (#55) расширят системные ключи. */
-export const creationFieldKeySchema = z.union([taskCreationSystemKeySchema, customFieldKeySchema]);
+/** Ключ слота: системное поле задачи/письма или атрибут `cf.<uuid>`. */
+export const creationFieldKeySchema = z.union([
+  taskCreationSystemKeySchema,
+  letterCreationSystemKeySchema,
+  customFieldKeySchema,
+]);
 export type CreationFieldKey = z.infer<typeof creationFieldKeySchema>;
 
 /** Скрытое значение (пресет): текст, список, число, флаг или деньги. Тип
@@ -139,8 +158,8 @@ export function creationSlots(form: Pick<CreationForm, 'fields'>): CreationField
   return form.fields.filter(isCreationSlot);
 }
 
-/** Форма по умолчанию — нынешняя экспресс-форма задачи (Р2): описание,
- *  ответственный, срок, проект + чипы «Чек-лист» и «Планируемое время». */
+/** Форма по умолчанию: у задачи — экспресс-форма, у письма (#464) — поля
+ *  исходящего без задачных блоков и чипов. */
 export function defaultCreationForm(category: ProcessCategory): CreationForm {
   if (category === 'task') {
     return {
@@ -153,7 +172,18 @@ export function defaultCreationForm(category: ProcessCategory): CreationForm {
       chips: ['checklist', 'planned'],
     };
   }
-  return { fields: [], chips: [] };
+  return {
+    fields: [
+      { key: 'counterparty', label: null, required: true, preset: null },
+      { key: 'signer', label: null, required: false, preset: null },
+      { key: 'project', label: null, required: false, preset: null },
+      { key: 'replyTo', label: null, required: false, preset: null },
+      { key: 'mainDocument', label: null, required: false, preset: null },
+      { key: 'attachments', label: null, required: false, preset: null },
+      { key: 'confidential', label: null, required: false, preset: null },
+    ],
+    chips: [],
+  };
 }
 
 /** Эффективная форма: опубликованная или форма по умолчанию. Битая
@@ -164,16 +194,21 @@ export function effectiveCreationForm(raw: unknown, category: ProcessCategory): 
   return parsed.success ? parsed.data : defaultCreationForm(category);
 }
 
-/** «Обязательно» доступно всем, кроме ответственного и приоритета: у них
- *  всегда есть значение (Р2). */
+/** «Обязательно» доступно всем, кроме ответственного, приоритета и флага
+ *  конфиденциальности: у них всегда есть значение (Р2). */
 export function requiredAllowed(key: CreationFieldKey): boolean {
-  return key !== 'assignee' && key !== 'priority';
+  return key !== 'assignee' && key !== 'priority' && key !== 'confidential';
 }
 
-/** Скрытое значение: недоступно сроку (абсолютная дата бессмысленна, Р2);
- *  относительный срок «+N дней» — вместе с #436. */
+/** Скрытое значение: недоступно сроку, файловым слотам и связи «ответ на». */
 export function presetAllowed(key: CreationFieldKey): boolean {
-  return key !== 'deadline';
+  return (
+    key !== 'deadline' &&
+    key !== 'mainDocument' &&
+    key !== 'attachments' &&
+    key !== 'replyTo' &&
+    key !== 'signer'
+  );
 }
 
 /** Роли, чьи названия переопределяются настройками типа (`config.card`). */
@@ -200,6 +235,9 @@ export function slotLabel(slot: CreationFieldSlot, ctx: SlotLabelContext = {}): 
   const fieldId = customFieldIdOfKey(slot.key);
   if (fieldId !== null) {
     return ctx.definitions?.find((d) => d.id === fieldId)?.name ?? ui.taskCreate.unknownField;
+  }
+  if ((LETTER_CREATION_SYSTEM_KEYS as readonly string[]).includes(slot.key)) {
+    return ui.letters.createForm.fields[slot.key as LetterCreationSystemKey];
   }
   return ui.taskCreate.fields[slot.key as TaskCreationSystemKey];
 }
@@ -237,7 +275,10 @@ function presetFits(
   if (key === 'priority') {
     return typeof preset === 'string' && ['low', 'normal', 'high', 'urgent'].includes(preset);
   }
-  if (key === 'project') return typeof preset === 'string' && z.uuid().safeParse(preset).success;
+  if (key === 'project' || key === 'counterparty') {
+    return typeof preset === 'string' && z.uuid().safeParse(preset).success;
+  }
+  if (key === 'confidential') return typeof preset === 'boolean';
   if (key === 'assignee') {
     if (typeof preset !== 'string' || !z.uuid().safeParse(preset).success) return false;
     return facts.activeUserIds ? facts.activeUserIds.has(preset) : true;
@@ -278,8 +319,16 @@ export function checkCreationForm(form: CreationForm, facts: CreationFormFacts):
       if (!facts.customFields.inType.has(fieldId)) {
         problems.push(creationProblem('custom_field_not_in_type', key));
       }
-    } else if (key === 'project' && facts.projectsAvailable === false) {
-      problems.push(creationProblem('creation_field_unavailable', key));
+    } else {
+      // Системные ключи разделены по категориям (#464): задачный ключ у письма
+      // (или письменный у задачи) недопустим.
+      const allowedSystem: readonly string[] =
+        facts.category === 'letter' ? LETTER_CREATION_SYSTEM_KEYS : TASK_CREATION_SYSTEM_KEYS;
+      if (!allowedSystem.includes(key)) {
+        problems.push(creationProblem('creation_field_unavailable', key));
+      } else if (key === 'project' && facts.projectsAvailable === false) {
+        problems.push(creationProblem('creation_field_unavailable', key));
+      }
     }
 
     if (slot.preset !== null) {

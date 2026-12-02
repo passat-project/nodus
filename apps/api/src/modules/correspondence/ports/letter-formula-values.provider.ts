@@ -84,8 +84,8 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
     };
   }
 
-  /** Видимость писем — та же функция, что у карточки и реестра (#635):
-   *  состав обсуждения читается только для конфиденциальных. */
+  /** Видимость писем — та же функция, что у карточки и реестра (#635, #464):
+   *  состав обсуждения читается для конфиденциальных и незарегистрированных исходящих. */
   async visibleLetterIds(
     ids: readonly string[],
     actor: ProjectActor,
@@ -95,7 +95,9 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
     for (const id of ids) {
       const row = await this.letters.findDetailById(id, tx);
       if (!row || row.deletedAt !== null) continue;
-      const members = row.confidential
+      const needMembers =
+        row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+      const members = needMembers
         ? new Set((await this.letters.participants(id, tx)).map((p) => p.userId))
         : undefined;
       if (canViewLetter(actor, row, members)) visible.add(id);
@@ -111,9 +113,11 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
     const row = await this.letters.findDetailById(id, tx);
     if (!row || row.deletedAt !== null) return null;
     if (opts.actor) {
-      // Состав обсуждения читается только для конфиденциальных — как в
-      // реестре и карточке (лишний запрос на каждое обычное письмо не нужен).
-      const members = row.confidential
+      // Состав обсуждения читается для конфиденциальных и незарегистрированных
+      // исходящих — как в реестре и карточке (#464).
+      const needMembers =
+        row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+      const members = needMembers
         ? new Set(
             (await this.letters.participants(id, tx)).map((participant) => participant.userId),
           )

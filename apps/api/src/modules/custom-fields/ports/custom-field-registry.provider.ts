@@ -202,6 +202,15 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     }
     await this.repository.syncTargets(target.kind, target.id, fieldIds, removedFieldIds, tx);
   }
+
+  /** Идемпотентная допривязка системных атрибутов (в т.ч. к `process_type`, #464). */
+  async ensureBindings(
+    target: RegistryTarget,
+    fieldIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    await this.repository.ensureBindings(target.kind, target.id, fieldIds, tx);
+  }
 }
 
 /** Привязано ли определение к месту (Р3): строка field_bindings. */

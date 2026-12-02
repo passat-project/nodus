@@ -16,6 +16,7 @@ import {
   type TaskOriginReader,
 } from '../../tasks/ports/task-origin-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { canRegisterLetters } from '../access/letter-access.js';
 import { LetterFieldsValidator, asDate } from './letter-fields.validator.js';
 import type { LetterDetailRow } from './letter-row.js';
 import { LettersRepository } from './letters.repository.js';
@@ -96,9 +97,10 @@ export class LetterResolutionWriter {
     letter: LetterDetailRow,
     change: LetterResolutionChange,
     actorId: string | null,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<void> {
     await this.assertPeople(tx, change);
-    await this.assertProject(tx, letter, change);
+    await this.assertProject(tx, letter, change, actor);
     const data: Prisma.LetterUncheckedUpdateInput = {};
     const changes: ResolutionFieldChange[] = [];
     const set = (field: string, current: unknown, next: unknown, apply: () => void): void => {
@@ -216,6 +218,7 @@ export class LetterResolutionWriter {
     tx: TransactionClient,
     letter: LetterDetailRow,
     change: LetterResolutionChange,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<void> {
     if (change.projectId === undefined || change.projectId === letter.projectId) return;
     const assignments = await this.origins.countCreatedFrom({ kind: 'letter', id: letter.id }, tx);
@@ -227,7 +230,11 @@ export class LetterResolutionWriter {
       );
     }
     if (change.projectId !== null) {
-      await this.projects.assertProjectAttachable(change.projectId);
+      if (actor && !canRegisterLetters(actor)) {
+        await this.projects.assertTaskProjectVisible(actor, change.projectId);
+      } else {
+        await this.projects.assertProjectAttachable(change.projectId);
+      }
       await this.validator.assertProjectAllowsType(letter.typeId, change.projectId);
     }
   }

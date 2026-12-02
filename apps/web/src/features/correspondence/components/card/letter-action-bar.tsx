@@ -3,6 +3,7 @@ import {
   Check,
   Loader2,
   MoreHorizontal,
+  Reply,
   Stamp,
   Trash2,
   UserPlus,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { LetterDetail, PressRoundView, WorkflowTransition } from '@nodus/contracts';
+import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
 import { ErrorCode, errorMessages, isFinalState, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -24,6 +25,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
+import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../../shared/api-client.js';
 import { lettersKeys } from '../../../../shared/api/letters-keys.js';
 import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
@@ -35,14 +37,13 @@ import {
 } from '../../../../shared/workflow/process-button-slot.js';
 import { groupProcessButtons } from '../../../../shared/workflow/process-buttons.js';
 import { alreadyRegisteredNumber, registrationIssueOf } from '../../api/letters-cache.js';
-import { useExecuteLetterTransition } from '../../api/letters-mutations.js';
+import { useExecuteLetterTransition, useSubmitLetterPress } from '../../api/letters-mutations.js';
 import { useLetterTransitions, useReceiptMethods } from '../../api/letters-queries.js';
-import { letterRegistrationInput } from '../../lib/registration-draft.js';
-import { PressRing } from '../../../../shared/ui/press-ring.js';
-import { useSubmitLetterPress } from '../../api/letters-mutations.js';
 import { isAssignmentAction } from '../../lib/assignment-action.js';
+import { letterRegistrationInput } from '../../lib/registration-draft.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
 import { toastLetterTransition, useLetterTransitionRunner } from '../letter-transition-runner.js';
+import { LetterActionModals, LetterPressButton } from './letter-action-modals.js';
 
 /* Кнопки бара — одной высоты h-8 (канон панели процесса задачи); важность —
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
@@ -92,7 +93,10 @@ export function LetterActionBar({
   const execute = useExecuteLetterTransition();
   const { data: methods = [] } = useReceiptMethods();
   const queryClient = useQueryClient();
+  const openCard = useOpenCard();
   const [directId, setDirectId] = useState<string | null>(null);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [pressOpen, setPressOpen] = useState<WorkflowTransition | null>(null);
   const closed = isFinalState(letter.stage.systemState);
   const { primary, visible, menu } = groupProcessButtons(transitions ?? []);
   // Действия (#633, аудит В1): обычные первыми, показ `menu` — в конце слота.
@@ -122,7 +126,8 @@ export function LetterActionBar({
       onSelect: () => actionRunner.run(action),
     };
   };
-  const hasMenu = menu.length > 0 || letter.access.canDeleteSpam || letter.access.canEdit;
+  const canInvite = letter.access.canInvite ?? letter.access.canEdit;
+  const hasMenu = menu.length > 0 || letter.access.canDeleteSpam || canInvite;
 
   /** Регистрация из карточки-формы (редизайн #56): обязательное заполнено —
    *  ввод собирается из самого письма, окно не нужно. */
@@ -159,43 +164,22 @@ export function LetterActionBar({
     );
   }
 
-  /** Коллективная кнопка (#463, «Ознакомлен»): кольцо «n из m», своя
-   *  отметка — `press/submit`; уже отметился — кнопка гаснет с подписью. */
-  const renderPress = (t: WorkflowTransition, round: PressRoundView, main: boolean) => {
-    const mine = round.myEntry?.state === 'pressed';
-    const canPress = round.canSubmit && !mine;
-    return (
-      <button
-        key={t.id}
-        type="button"
-        disabled={!canPress || submitPress.isPending}
-        aria-label={`${t.name}: ${round.pressed} / ${round.total}`}
-        title={`${t.name}: ${round.pressed} / ${round.total}`}
-        onClick={() => submitPress.mutate({ letterId: letter.id })}
-        className={cn(
-          btn,
-          main && canPress
-            ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
-            : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
-          !canPress && 'cursor-default hover:bg-transparent',
-        )}
-      >
-        {submitPress.isPending ? (
-          <Loader2 className="size-4 shrink-0 animate-spin" strokeWidth={1.75} />
-        ) : (
-          <PressRing pressed={round.pressed} total={round.total} />
-        )}
-        <span className="max-w-56 min-w-0 truncate">{t.name}</span>
-        <span className="font-mono text-label-sm tabular-nums opacity-80">
-          {round.pressed}/{round.total}
-        </span>
-      </button>
-    );
-  };
-
   const renderButton = (t: WorkflowTransition, main: boolean) => {
     const round = letter.press?.transitionId === t.id ? letter.press : null;
-    if (round) return renderPress(t, round, main);
+    if (round) {
+      return (
+        <LetterPressButton
+          key={t.id}
+          transition={t}
+          round={round}
+          main={main}
+          pending={submitPress.isPending}
+          baseClassName={btn}
+          onPressImmediate={() => submitPress.mutate({ letterId: letter.id })}
+          onOpenWindow={setPressOpen}
+        />
+      );
+    }
     const running = runner.runningId === t.id || directId === t.id;
     const Icon = running ? Loader2 : transitionIcon(t);
     return (
@@ -284,7 +268,7 @@ export function LetterActionBar({
                 {t.name}
               </DropdownMenuItem>
             ))}
-            {letter.access.canEdit ? (
+            {canInvite ? (
               <>
                 {menu.length > 0 ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem onSelect={onInvite}>
@@ -295,7 +279,7 @@ export function LetterActionBar({
             ) : null}
             {letter.access.canDeleteSpam ? (
               <>
-                {menu.length > 0 || letter.access.canEdit ? <DropdownMenuSeparator /> : null}
+                {menu.length > 0 || canInvite ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem variant="destructive" onSelect={onDeleteSpam}>
                   <Trash2 className="size-3.5" />
                   {ui.letters.pipeline.deleteSpam}
@@ -306,6 +290,32 @@ export function LetterActionBar({
         </DropdownMenu>
       ) : null}
       <span className="ml-auto" />
+      {letter.access.canReply ? (
+        <button
+          type="button"
+          onClick={() => setReplyOpen(true)}
+          title={ui.letters.outgoing.replyButton}
+          className={cn(btn, 'border border-border text-foreground hover:bg-accent')}
+        >
+          <Reply className="size-4 shrink-0" strokeWidth={1.75} />
+          <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>
+        </button>
+      ) : null}
+      <LetterActionModals
+        letter={letter}
+        replyOpen={replyOpen}
+        onReplyOpenChange={setReplyOpen}
+        onReplyCreated={(created) => openCard({ kind: 'letter', id: created.id })}
+        pressOpen={pressOpen}
+        onPressCancel={() => setPressOpen(null)}
+        pressSubmitting={submitPress.isPending}
+        onPressSubmit={(body) =>
+          submitPress.mutate(
+            { letterId: letter.id, body: body.form ?? {} },
+            { onSuccess: () => setPressOpen(null) },
+          )
+        }
+      />
     </div>
   );
 }

@@ -64,8 +64,8 @@ describe('строки единой колонки: подписи меню «�
     const COPY = ui.automation.menuCopyType;
     const ARCHIVE = ui.common.typeSettings.archive;
     expect(await labelsOf('task')).toEqual([SETTINGS, COPY, ARCHIVE]);
-    // Каталог писем заморожен (#55): копии нет.
-    expect(await labelsOf('letter')).toEqual([SETTINGS, ARCHIVE]);
+    // Каталог писем разблокирован (#463/#464): копирование доступно как у всех видов.
+    expect(await labelsOf('letter')).toEqual([SETTINGS, COPY, ARCHIVE]);
     expect(await labelsOf('project')).toEqual([SETTINGS, COPY, ARCHIVE]);
     expect(await labelsOf('folder')).toEqual([SETTINGS, COPY, ARCHIVE]);
   });

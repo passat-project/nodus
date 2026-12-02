@@ -100,6 +100,10 @@ export const workflowConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('records'), query: conditionQuerySchema }),
   /** Режим «формула» для редких случаев: формула возвращает истину/ложь. */
   z.object({ kind: z.literal('formula'), formula: formulaNodeSchema }),
+  /** Участник открытого сбора отметок на текущем статусе (#464, ADR-0025):
+   *  позволяет альтернативной кнопке («Вернуть автору» / «Отклонить») быть
+   *  доступной ровно тем, кто сейчас участвует в активном раунде сбора. */
+  z.object({ kind: z.literal('press_participant') }),
 ]);
 export type WorkflowCondition = z.infer<typeof workflowConditionSchema>;
 

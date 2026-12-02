@@ -194,6 +194,7 @@ export class PressService {
     const closing: TransitionFormInput = {
       ...(input.result ? { result: input.result } : {}),
       ...(input.comment ? { comment: input.comment } : {}),
+      ...(input.confirmActor ? { confirmActor: input.confirmActor } : {}),
     };
     // Savepoint: сбой проверок откатывает только эффекты движка, но не
     // отметку последнего участника и не закрытие раунда.

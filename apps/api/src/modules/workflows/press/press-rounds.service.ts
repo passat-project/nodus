@@ -253,6 +253,23 @@ export class PressRoundsService {
     return round !== null;
   }
 
+  /** Участвует ли актор в открытом раунде текущей записи (#464): состояния
+   *  `waiting | pressed | returned` (исключённый/отозвавший — нет). */
+  async isParticipantInOpenRound(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    actorId: string,
+  ): Promise<boolean> {
+    const round = await this.repo.findOpenRound(tx, category, recordId);
+    if (!round) return false;
+    return round.entries.some(
+      (entry) =>
+        entry.userId === actorId &&
+        (entry.state === 'waiting' || entry.state === 'pressed' || entry.state === 'returned'),
+    );
+  }
+
   /** Коллективная кнопка, которую актор вправе нажать сейчас (для движка):
    *  участвует, ждёт/возвращён и его очередь по порядку. */
   async submittableTransitionIds(

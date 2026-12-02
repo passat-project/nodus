@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   customFieldIdOfKey,
+  ErrorCode,
   Permission,
   ui,
   type AuthUser,
   type PressSource,
+  type TransitionFormInput,
   type WorkflowActorRole,
 } from '@nodus/contracts';
 
@@ -22,6 +24,7 @@ import type {
   PressHostEvents,
   PressHostReasons,
   PressRecord,
+  PressSubmitEffects,
   WorkflowPressHost,
 } from '../../../core/ports/workflow-press-host.port.js';
 import {
@@ -91,12 +94,16 @@ export class LetterPressHost implements WorkflowPressHost {
     return letter && letter.deletedAt === null ? recordOf(letter) : null;
   }
 
-  /** Управлять сбором может расписавший (он закрывает письмо) или держатель
-   *  права регистрации — та же пара, что у кнопок-«действий» письма. */
+  /** Управлять сбором может расписавший (входящее), автор (исходящее, #464)
+   *  или держатель права регистрации. */
   async canManage(tx: TransactionClient, record: PressRecord, user: AuthUser): Promise<boolean> {
     if (canRegisterLetters(user)) return true;
     const letter = await this.letters.findDetailById(record.id, tx);
-    return letter !== null && letter.resolverId === user.id;
+    if (!letter) return false;
+    return (
+      letter.resolverId === user.id ||
+      (letter.direction === 'outgoing' && letter.createdBy === user.id)
+    );
   }
 
   /** Люди источника категории; null — источник общий (движок решает сам).
@@ -144,43 +151,79 @@ export class LetterPressHost implements WorkflowPressHost {
     if (userIds.length === 0) return userIds;
     const letter = await this.letters.findDetailById(record.id, tx);
     if (!letter) return userIds;
-    // Право, которое решает видимость этого письма: до регистрации — только
-    // канцелярия, у конфиденциального — «видеть конфиденциальные». У
-    // зарегистрированного обычного письма ограничения нет: состав не режем и
-    // права не читаем (лишний запрос на каждом раунде).
-    const permission =
-      letter.registeredAt === null
-        ? Permission.CORRESPONDENCE_REGISTER
-        : letter.confidential
-          ? Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL
-          : null;
-    if (permission === null) return userIds;
-    const holders = new Set(
-      (await this.membership.holdersOf(permission, tx)).map((holder) => holder.id),
-    );
-    // Круг обсуждения нужен только конфиденциальному: у незарегистрированного
-    // видимость решает право регистрации, участники её не расширяют.
-    const participants =
-      permission === Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL
-        ? new Set(
-            (await this.letters.participants(record.id, tx)).map(
-              (participant) => participant.userId,
-            ),
-          )
-        : undefined;
-    const allowed = userIds.filter((userId) =>
-      canViewLetter(
-        { id: userId, permissions: holders.has(userId) ? [permission] : [] },
-        letter,
-        participants,
-      ),
-    );
+    // Право, которое решает видимость этого письма: до регистрации — канцелярия
+    // (для исходящего также видят автор и участники `participants`, #464; для
+    // конфиденциального незарегистрированного исходящего нужны оба права), у
+    // зарегистрированного конфиденциального — «видеть конфиденциальные».
+    // У зарегистрированного обычного письма ограничения нет: права не читаем.
+    const checkRegister = letter.registeredAt === null;
+    const checkConfidential = letter.confidential;
+    if (!checkRegister && !checkConfidential) return userIds;
+    const registerHolders = checkRegister
+      ? new Set(
+          (await this.membership.holdersOf(Permission.CORRESPONDENCE_REGISTER, tx)).map(
+            (holder) => holder.id,
+          ),
+        )
+      : null;
+    const confidentialHolders = checkConfidential
+      ? new Set(
+          (await this.membership.holdersOf(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL, tx)).map(
+            (holder) => holder.id,
+          ),
+        )
+      : null;
+    // Круг участников нужен для конфиденциального и для незарегистрированного
+    // исходящего (#464: согласующие/подписанты видят черновик через `round`).
+    const needParticipants =
+      checkConfidential || (letter.direction === 'outgoing' && letter.registeredAt === null);
+    const participants = needParticipants
+      ? new Set(
+          (await this.letters.participants(record.id, tx)).map((participant) => participant.userId),
+        )
+      : undefined;
+    const allowed = userIds.filter((userId) => {
+      const permissions: string[] = [];
+      if (registerHolders?.has(userId)) permissions.push(Permission.CORRESPONDENCE_REGISTER);
+      if (confidentialHolders?.has(userId)) {
+        permissions.push(Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL);
+      }
+      return canViewLetter({ id: userId, permissions }, letter, participants);
+    });
     if (allowed.length !== userIds.length) {
       this.logger.warn(
         `Сбор: ${userIds.length - allowed.length} участников вне видимости письма ${letter.id} пропущены`,
       );
     }
     return allowed;
+  }
+
+  /**
+   * Проверка формы сдачи коллективной кнопки письма (#464, security):
+   * выполняется до фиксации отметки и закрытия раунда — ошибка не приводит к
+   * зависшему состоянию раунда. Запрещает недоступный способ `esign` (422) и
+   * попытку указать чужого `actorUserId` в коллективной кнопке (403).
+   */
+  async submitEffects(
+    _tx: TransactionClient,
+    _record: PressRecord,
+    user: AuthUser,
+    input: TransitionFormInput,
+  ): Promise<PressSubmitEffects> {
+    const confirm = input.confirmActor;
+    if (confirm) {
+      if (confirm.method === 'esign') {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Electronic signature is not available yet',
+          { field: 'confirmActor.method', reason: 'esign_unavailable' },
+        );
+      }
+      if (confirm.actorUserId && confirm.actorUserId !== user.id) {
+        throw DomainException.forbidden('Cannot confirm signature on behalf of another user');
+      }
+    }
+    return { timeEntryId: null, fileCount: null };
   }
 
   liveIdsInStages(workflowId: string, stageIds: readonly string[]): Promise<string[]> {

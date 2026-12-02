@@ -21,6 +21,10 @@ import { MessageReadHandler } from './events/message-read.handler.js';
 import { MessageSentHandler } from './events/message-sent.handler.js';
 import { ReactionAddedHandler } from './events/reaction-added.handler.js';
 import {
+  LetterLifecycleNotifyHandler,
+  LetterNotificationWriter,
+} from './events/letter-events.handler.js';
+import {
   LetterArrivedNotifyHandler,
   LetterSendFailedNotifyHandler,
   MailNotificationWriter,
@@ -79,6 +83,8 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
     // Письмо удалено (AUD-011): уведомления письма удаляются у всех получателей.
     LetterDeletedNotifyHandler,
     MailNotificationWriter,
+    LetterNotificationWriter,
+    LetterLifecycleNotifyHandler,
     LetterArrivedNotifyHandler,
     MailSyncFailedNotifyHandler,
     LetterSendFailedNotifyHandler,

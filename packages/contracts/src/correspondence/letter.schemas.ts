@@ -3,25 +3,13 @@ import { z } from 'zod';
 import { contactRefSchema, counterpartyRefSchema } from '../counterparties/counterparty.schemas.js';
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import { customFieldFormulasSchema } from '../custom-fields/formula-api.schemas.js';
-import {
-  customFieldValuesPatchSchema,
-  customFieldValuesSchema,
-} from '../custom-fields/custom-field-values.js';
+import { customFieldValuesSchema } from '../custom-fields/custom-field-values.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
-import {
-  jsonQueryParam,
-  LIST_VIEW_LIMITS,
-  listFilterSchema,
-  listGroupSchema,
-  listSortSchema,
-  listTotalSchema,
-} from '../lists/list-view.schemas.js';
-import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { projectRefSchema } from '../projects/project.schemas.js';
 import { taskStageSchema } from '../tasks/task.schemas.js';
 import { pressRoundViewSchema } from '../workflows/press.js';
 import { letterDirectionSchema, processTypeRefSchema } from '../workflows/process-type.schemas.js';
-import { LETTER_LIMITS, letterAttachedRefInputSchema } from './letter-registration.schemas.js';
+import { letterSentEmailsSchema, letterSignMethodSchema } from './outgoing-constants.js';
 
 /**
  * Контракты модуля корреспонденции (#55, ADR-0027): письмо — сущность
@@ -53,6 +41,7 @@ export const letterAttachmentRoleSchema = z.enum([
   'body_pdf',
   'attachment',
   'source',
+  'signed_scan',
 ]);
 export type LetterAttachmentRole = z.infer<typeof letterAttachmentRoleSchema>;
 
@@ -226,6 +215,27 @@ export const letterListItemSchema = z.object({
   customFields: customFieldValuesSchema.optional(),
   customFieldRefs: z.array(customFieldRefSchema).optional(),
   customFieldFormulas: customFieldFormulasSchema.optional(),
+  /** Автор письма (для исходящих — кто создал черновик, #464). */
+  author: userRefSchema.nullable().optional(),
+  /** Кто и как подписал исходящее (#464). */
+  signedBy: userRefSchema.nullable().optional(),
+  signedAt: z.iso.datetime().nullable().optional(),
+  signMethod: letterSignMethodSchema.nullable().optional(),
+  /** Дата и способ отправки исходящего (#464). */
+  sentAt: z.iso.datetime().nullable().optional(),
+  sendMethod: receiptMethodRefSchema.nullable().optional(),
+  /** Зарегистрированные не-аннулированные ответы на входящее (#464, #465). */
+  replies: z.array(letterRefSchema).optional(),
+  /** «Требует моего действия» (#465): метка строки и сортировка сверху. */
+  requiresMyAction: z.boolean().optional(),
+  /** «Новое в чате» (#465): есть непрочитанные сообщения в беседе письма. */
+  hasUnreadChat: z.boolean().optional(),
+  /** Поручения письма: всего, завершено и сумма часов в минутах (#465). */
+  assignmentsTotal: z.number().int().min(0).optional(),
+  assignmentsClosed: z.number().int().min(0).optional(),
+  spentMinutes: z.number().int().min(0).optional(),
+  /** Причина закрытия без регистрации / отмены / аннулирования (#464, #465). */
+  closedReason: z.string().nullable().optional(),
 });
 export type LetterListItem = z.infer<typeof letterListItemSchema>;
 
@@ -238,6 +248,14 @@ export const letterAccessSchema = z.object({
   canJoin: z.boolean(),
   /** Участник чата письма (адресат или присоединившийся). */
   isParticipant: z.boolean(),
+  /** Можно загружать, удалять и править файлы письма (черновик исходящего, #464). */
+  canEditFiles: z.boolean().optional(),
+  /** Канцелярия может приложить скан бумажной подписи после регистрации (#464). */
+  canUploadSignedScan: z.boolean().optional(),
+  /** Можно создать ответное исходящее на это входящее (#464). */
+  canReply: z.boolean().optional(),
+  /** Можно приглашать коллег в обсуждение (канцелярия или автор черновика, #464). */
+  canInvite: z.boolean().optional(),
 });
 export type LetterAccess = z.infer<typeof letterAccessSchema>;
 
@@ -309,6 +327,16 @@ export const letterDetailSchema = letterListItemSchema.extend({
   press: pressRoundViewSchema.nullable(),
   /** Проект письма только для чтения: из письма уже созданы поручения (#463). */
   projectLocked: z.boolean(),
+  /** Кому отправлено исходящее по почте (#464). */
+  sentToEmails: letterSentEmailsSchema.nullable().optional(),
+  /** Примечание к отправке «Отправлено иначе» (#464). */
+  sendNote: z.string().nullable().optional(),
+  /** Последняя ошибка отправки по почте (показывается после отката, #464). */
+  sendError: z.string().nullable().optional(),
+  /** Готова ли отправка по почте на сервере (флаг + SMTP, #464). */
+  mailSendConfigured: z.boolean().optional(),
+  /** Значение компании «Подписанты исходящих» для предзаполнения окон (#464). */
+  defaultSigners: z.array(userRefSchema).optional(),
 });
 export type LetterDetail = z.infer<typeof letterDetailSchema>;
 
@@ -340,157 +368,3 @@ export const letterAssignmentsSchema = z.object({
   spentMinutes: z.number().int().min(0),
 });
 export type LetterAssignments = z.infer<typeof letterAssignmentsSchema>;
-
-/** `GET /letters`: без `box` — зарегистрированные обоих направлений
- *  (палитра, вкладка «Письма» контрагента); `box=new` — только
- *  `correspondence.register` (иначе 403). Курсор: «Новые» —
- *  `(received_at, id) DESC`, остальное — `(registered_at, id) DESC`. */
-export const listLettersQuerySchema = cursorQuerySchema.extend({
-  box: letterBoxSchema.optional(),
-  counterpartyId: z.uuid().optional(),
-  /** Рамка проекта вкладки-списка (#435): только письма этого проекта —
-   *  фильтр на сервере, поверх видимости ящика. */
-  projectId: z.uuid().optional(),
-  search: z.string().trim().min(1).max(LETTER_LIMITS.search).optional(),
-  /** Расширение списка #435 (как у задач): JSON в query-параметрах. */
-  filter: jsonQueryParam(listFilterSchema).optional(),
-  sort: jsonQueryParam(z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort)).optional(),
-  group: jsonQueryParam(listGroupSchema).optional(),
-  totals: jsonQueryParam(z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals)).optional(),
-});
-export type ListLettersQuery = z.infer<typeof listLettersQuerySchema>;
-
-/** Поля multipart `POST /letters` (ручное создание входящего в «Новое»):
- *  идут ДО файлов; файлы 1–20, главный документ — `mainIndex` (по
- *  умолчанию первый). Значения multipart — строки, отсюда coerce. */
-export const createLetterFieldsSchema = z.object({
-  typeId: z.uuid(),
-  mainIndex: z.coerce
-    .number()
-    .int()
-    .min(0)
-    .max(LETTER_LIMITS.files - 1)
-    .default(0),
-});
-export type CreateLetterFields = z.infer<typeof createLetterFieldsSchema>;
-
-/** `PATCH /letters/:id` — правка реквизитов письма канцелярией (В3, Р11;
- * редизайн #56 — и незарегистрированного по месту в карточке): номер так не
- * меняется никогда; адресат — только до регистрации (после —
- * LETTER_NOT_EDITABLE). Явные необязательные поля без `.default()` (gotcha
- * Zod 4: умолчания в патче перетирали бы непереданное); `null` — очистить
- * необязательное. */
-export const updateLetterBodySchema = z
-  .object({
-    counterpartyId: z.uuid().optional(),
-    signerId: z.uuid().nullable().optional(),
-    theirNumber: z.string().trim().min(1).max(LETTER_LIMITS.theirNumber).optional(),
-    theirDate: z.iso.date().optional(),
-    subject: z.string().trim().min(1).max(LETTER_LIMITS.subject).optional(),
-    receiptMethodId: z.uuid().optional(),
-    projectId: z.uuid().nullable().optional(),
-    /** Адресат: только незарегистрированное письмо (редизайн #56 — поля
-     *  заполняются по месту в карточке до регистрации). */
-    addresseeId: z.uuid().nullable().optional(),
-    responseDeadline: z.iso.date().nullable().optional(),
-    /** «Конфиденциально» (#461, Р4): включается/снимается канцелярией в
-     *  карточке; снятие возвращает письмо в общие списки (история). */
-    confidential: z.boolean().optional(),
-    /** Строки «приложенных писем» целиком (#461, Р3): ввод при регистрации
-     *  и правка в карточке; сервер заменяет набор и пишет историю счётчиком. */
-    attachedRefs: z.array(letterAttachedRefInputSchema).max(LETTER_LIMITS.attachedRefs).optional(),
-    customFields: customFieldValuesPatchSchema.optional(),
-  })
-  .strict()
-  .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
-export type UpdateLetterBody = z.infer<typeof updateLetterBodySchema>;
-
-/** `POST /letters/:id/relations` (#461, Р1/Р1а): канцелярия ставит связь
- *  «ответ на» или «вложено в» на живое зарегистрированное письмо, видимое
- *  ей. Повтор той же цели — идемпотентный успех; другая цель при уже
- *  существующей связи того же вида — 422 `already_linked`, пока клиент не
- *  попросит `replace` (окно «заменит существующую»). */
-export const letterRelationCreateBodySchema = z
-  .object({
-    relatedLetterId: z.uuid(),
-    kind: letterRelationKindSchema,
-    replace: z.boolean().optional(),
-  })
-  .strict();
-export type LetterRelationCreateBody = z.infer<typeof letterRelationCreateBodySchema>;
-
-/** `POST /letters/:id/participants` — пригласить коллег в обсуждение
- *  (редизайн #56; множественный выбор — приёмка 28.10): только держатель
- *  `correspondence.register`, письмо в любом состоянии, 1–20 сотрудников,
- *  повторные приглашения идемпотентны. */
-export const addLetterParticipantBodySchema = z
-  .object({ userIds: z.array(z.uuid()).min(1).max(20) })
-  .strict();
-export type AddLetterParticipantBody = z.infer<typeof addLetterParticipantBodySchema>;
-
-/** `POST /letters/:id/main-document` — выбор основного документа письма
- *  («Основной документ письма» #56): канцелярия до регистрации помечает
- *  звёздочкой один из файлов-кандидатов (вложение или PDF-копию тела) —
- *  этот документ открывает вкладка «Письмо» и получает номер при
- *  регистрации. После регистрации выбор заморожен (LETTER_NOT_EDITABLE).
- *  Повтор того же выбора — не ошибка (идемпотентность). */
-export const setLetterMainDocumentBodySchema = z.object({ attachmentId: z.uuid() }).strict();
-export type SetLetterMainDocumentBody = z.infer<typeof setLetterMainDocumentBodySchema>;
-
-/** Изменение поля в истории (`letter_updated`): ключ — системное поле
- *  (`counterpartyId`, `theirDate`, …) или атрибут `cf.<uuid>`; значения —
- *  строки показа (ссылки — имена, гидрирует сервер; даты — ISO-дата,
- *  формат даёт веб по ключу поля); null — пусто. */
-export const letterHistoryChangeSchema = z.object({
-  field: z.string().min(1).max(64),
-  from: z.string().nullable(),
-  to: z.string().nullable(),
-});
-export type LetterHistoryChange = z.infer<typeof letterHistoryChangeSchema>;
-
-const historyEntryBase = {
-  id: z.uuid(),
-  at: z.iso.datetime(),
-  /** Кто сделал; null — система (приём почты). */
-  actor: userRefSchema.nullable(),
-};
-
-/** Запись истории письма (`GET /letters/:id/history`, event log по агрегату
- *  `letter`, Р11); страница — курсором. */
-export const letterHistoryEntrySchema = z.discriminatedUnion('kind', [
-  z.object({ ...historyEntryBase, kind: z.literal('received'), source: letterSourceSchema }),
-  z.object({ ...historyEntryBase, kind: z.literal('registered'), regNumber: z.string().min(1) }),
-  z.object({
-    ...historyEntryBase,
-    kind: z.literal('updated'),
-    changes: z.array(letterHistoryChangeSchema).min(1).max(LETTER_LIMITS.changes),
-  }),
-  z.object({
-    ...historyEntryBase,
-    kind: z.literal('stage_changed'),
-    transitionName: z.string().min(1),
-    fromStageName: z.string().min(1),
-    toStageName: z.string().min(1),
-    comment: z.string().optional(),
-  }),
-  z.object({ ...historyEntryBase, kind: z.literal('participant_joined') }),
-  /** Нажатие действия без смены статуса (#633, аудит В1): имя кнопки и статус,
-   *  в котором нажали; статус письма при этом не менялся. */
-  z.object({
-    ...historyEntryBase,
-    kind: z.literal('action_pressed'),
-    actionName: z.string().min(1),
-    stageName: z.string().min(1),
-    comment: z.string().optional(),
-  }),
-  /** Связь писем поставлена/снята/заменена (#461, Р6): номер второй стороны
-   *  гидрирует сервер (ссылка, не текст). */
-  z.object({
-    ...historyEntryBase,
-    kind: z.literal('relation_changed'),
-    action: letterRelationActionSchema,
-    relatedLetter: letterRefSchema,
-    relationKind: letterRelationKindSchema,
-  }),
-]);
-export type LetterHistoryEntry = z.infer<typeof letterHistoryEntrySchema>;

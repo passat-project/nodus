@@ -51,38 +51,65 @@ export function letterListSqlContext(defs: ListSqlContext['defs']): ListSqlConte
 export class LettersExtRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Ящик + конфиденциальность — SQL-эквивалент boxWhere и
-   * confidentialityWhere списков писем (видимость одна, #461 Р4). */
-  frameSql(q: ListLettersQuery, userId: string, canViewConfidential: boolean): Prisma.Sql[] {
+  /** Ящик + видимость исходящих + конфиденциальность — SQL-эквивалент
+   *  `boxWhere` + `outgoingVisibilityWhere` + `confidentialityWhere` (#461, #464). */
+  frameSql(
+    q: ListLettersQuery,
+    userId: string,
+    canViewConfidential: boolean,
+    canRegister = false,
+  ): Prisma.Sql[] {
     const and: Prisma.Sql[] = [Prisma.sql`l.deleted_at IS NULL`];
     switch (q.box) {
       case 'new':
-        and.push(Prisma.sql`l.registered_at IS NULL`);
+        // «Новые» — только незарегистрированные ВХОДЯЩИЕ (#464).
+        and.push(Prisma.sql`(l.registered_at IS NULL AND l.direction = 'incoming')`);
         break;
       case 'incoming':
         and.push(Prisma.sql`(l.registered_at IS NOT NULL AND l.direction = 'incoming')`);
         break;
-      case 'outgoing':
-        and.push(Prisma.sql`(l.registered_at IS NOT NULL AND l.direction = 'outgoing')`);
+      case 'outgoing': {
+        and.push(Prisma.sql`l.direction = 'outgoing'`);
+        // Видимость незарегистрированных исходящих (черновик — только автору/участникам).
+        const registrarBranch = canRegister
+          ? canViewConfidential
+            ? Prisma.sql`OR l.system_state <> 'backlog'`
+            : Prisma.sql`OR (l.system_state <> 'backlog' AND (l.confidential = false OR l.signed_by_id IS NOT NULL))`
+          : canViewConfidential
+            ? Prisma.sql`OR (l.system_state <> 'backlog' AND l.confidential = true)`
+            : Prisma.empty;
+        and.push(Prisma.sql`(
+          l.registered_at IS NOT NULL
+          OR l.created_by = ${userId}::uuid
+          OR l.signed_by_id = ${userId}::uuid
+          OR EXISTS (
+            SELECT 1 FROM letter_participants lp
+            WHERE lp.letter_id = l.id AND lp.user_id = ${userId}::uuid
+          )
+          ${registrarBranch}
+        )`);
         break;
+      }
       default:
         and.push(Prisma.sql`l.registered_at IS NOT NULL`);
     }
-    // «Новые» видит только канцелярия — конфиденциальный гейт не нужен
-    // (как в LettersQueryService.list); вне круга зрителя строки не даются.
-    // Круг тот же, что у карточки: регистратор, адресат, исполнитель письма
-    // и расписавший (#463), участники любых ролей.
     if (q.box !== 'new' && !canViewConfidential) {
+      const regAwaitingBranch = canRegister
+        ? Prisma.sql`OR (l.direction = 'outgoing' AND l.registered_at IS NULL AND l.system_state <> 'backlog' AND l.signed_by_id IS NOT NULL)`
+        : Prisma.empty;
       and.push(Prisma.sql`(
         l.confidential = false
         OR l.registrar_id = ${userId}::uuid
         OR l.addressee_id = ${userId}::uuid
         OR l.executor_id = ${userId}::uuid
         OR l.resolver_id = ${userId}::uuid
+        OR (l.direction = 'outgoing' AND l.created_by = ${userId}::uuid)
+        OR l.signed_by_id = ${userId}::uuid
         OR EXISTS (
           SELECT 1 FROM letter_participants lp
           WHERE lp.letter_id = l.id AND lp.user_id = ${userId}::uuid
         )
+        ${regAwaitingBranch}
       )`);
     }
     return and;

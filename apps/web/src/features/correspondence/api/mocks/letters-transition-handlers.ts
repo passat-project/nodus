@@ -70,6 +70,7 @@ function passes(condition: WorkflowCondition, letter: DemoLetter, actor: LetterA
     // считает по живым данным; в демо-маршрутах таких условий нет.
     case 'records':
     case 'formula':
+    case 'press_participant':
       return false;
   }
 }

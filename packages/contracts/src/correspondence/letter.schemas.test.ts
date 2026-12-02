@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  createLetterFieldsSchema,
   letterBodySchema,
   letterDetailSchema,
-  letterHistoryEntrySchema,
   letterRefSchema,
-  letterRelationCreateBodySchema,
   letterTreeResponseSchema,
+} from './letter.schemas.js';
+import {
+  createLetterFieldsSchema,
+  letterHistoryEntrySchema,
+  letterRelationCreateBodySchema,
   listLettersQuerySchema,
   updateLetterBodySchema,
-} from './letter.schemas.js';
+} from './letter-requests.schemas.js';
 
 const id = () => crypto.randomUUID();
 

@@ -57,8 +57,13 @@ export const CORRESPONDENCE_EVENTS = {
   MAIL_SYNC_FAILED: 'correspondence.mail_sync_failed',
   /** Исходящее письмо не отправлено (финальный провал SMTP, #56 Р7 → #464). */
   LETTER_SEND_FAILED: 'correspondence.letter_send_failed',
-  /** Зарезервировано: отправка исходящего (#464). */
+  /** Исходящее отправлено (почтой или иным способом, #464). */
   LETTER_SENT: 'correspondence.letter_sent',
+  /** Вложение загружено в существующее письмо (запуск PDF-производной, #464). */
+  LETTER_ATTACHMENT_UPLOADED: 'correspondence.letter_attachment_uploaded',
+  /** Изменился список держателей «требует моего действия» (#465): адресное
+   *  обновление счётчика на иконке «Корреспонденция» и журналов. */
+  LETTER_HOLDERS_CHANGED: 'correspondence.letter_holders_changed',
 } as const;
 
 export type CorrespondenceEventType =
@@ -75,6 +80,7 @@ export const letterReceivedPayloadSchema = z.object({
    *  Почта приносит до `LETTER_LIMITS.mailFiles` вложений + тело + исходник
    *  (#56, Р12). */
   fileIds: z.array(z.uuid()).max(Math.max(LETTER_LIMITS.files, LETTER_LIMITS.mailFiles) + 2),
+  audience: z.array(z.uuid()).optional(),
 });
 export type LetterReceivedPayload = z.infer<typeof letterReceivedPayloadSchema>;
 
@@ -84,11 +90,17 @@ export const letterRegisteredPayloadSchema = z.object({
   direction: letterDirectionSchema,
   regNumber: z.string().min(1),
   registeredAt: z.iso.datetime(),
-  counterpartyId: z.uuid(),
+  counterpartyId: z.uuid().nullable(),
   signerId: z.uuid().nullable(),
-  addresseeId: z.uuid(),
+  /** У входящего — руководитель-адресат; у исходящего — null (#464). */
+  addresseeId: z.uuid().nullable(),
   registrarId: z.uuid(),
   projectId: z.uuid().nullable(),
+  /** Родительское входящее и его расписавший (для уведомления об ответе, #464). */
+  replyToLetterId: z.uuid().nullable().optional(),
+  replyToResolverId: z.uuid().nullable().optional(),
+  audience: z.array(z.uuid()).optional(),
+  broadcast: z.boolean().optional(),
 });
 export type LetterRegisteredPayload = z.infer<typeof letterRegisteredPayloadSchema>;
 
@@ -98,6 +110,8 @@ export const letterStageChangedPayloadSchema = z.object({
   letterId: z.uuid(),
   fromStageId: z.uuid(),
   toStageId: z.uuid(),
+  /** Системный код целевой стадии (например, `on_registration`, #464). */
+  toStageCode: z.string().nullable().optional(),
   toStageName: z.string().min(1),
   fromState: taskSystemStateSchema,
   toState: taskSystemStateSchema,
@@ -109,10 +123,15 @@ export const letterStageChangedPayloadSchema = z.object({
   fromStageName: z.string().optional(),
   comment: z.string().optional(),
   commentLabel: z.string().optional(),
+  audience: z.array(z.uuid()).optional(),
+  broadcast: z.boolean().optional(),
 });
 export type LetterStageChangedPayload = z.infer<typeof letterStageChangedPayloadSchema>;
 
-export const letterClosedUnregisteredPayloadSchema = z.object({ letterId: z.uuid() });
+export const letterClosedUnregisteredPayloadSchema = z.object({
+  letterId: z.uuid(),
+  audience: z.array(z.uuid()).optional(),
+});
 export type LetterClosedUnregisteredPayload = z.infer<typeof letterClosedUnregisteredPayloadSchema>;
 
 /** Правка данных (Р11): изменения — ключи и id (подписи гидрирует история
@@ -257,5 +276,39 @@ export type MailSyncFailedPayload = z.infer<typeof mailSyncFailedPayloadSchema>;
 export const letterSendFailedPayloadSchema = z.object({
   letterId: z.uuid().nullable(),
   error: z.string().min(1),
+  audience: z.array(z.uuid()).optional(),
 });
 export type LetterSendFailedPayload = z.infer<typeof letterSendFailedPayloadSchema>;
+
+/** Исходящее отправлено по почте или иным способом (#464). */
+export const letterSentPayloadSchema = z.object({
+  letterId: z.uuid(),
+  regNumber: z.string().nullable(),
+  sentAt: z.iso.datetime(),
+  sendMethodId: z.uuid().nullable(),
+  viaEmail: z.boolean(),
+  toEmails: z.array(z.string()).optional(),
+  messageId: z.string().nullable().optional(),
+  /** Автор исходящего для уведомления об отправке (#464). */
+  authorId: z.uuid().nullable().optional(),
+  audience: z.array(z.uuid()).optional(),
+  broadcast: z.boolean().optional(),
+});
+export type LetterSentPayload = z.infer<typeof letterSentPayloadSchema>;
+
+/** Вложение загружено в существующее письмо (запуск PDF-производной, #464). */
+export const letterAttachmentUploadedPayloadSchema = z.object({
+  letterId: z.uuid(),
+  role: z.enum(['main', 'attachment', 'signed_scan']).optional(),
+  fileIds: z.array(z.uuid()).min(1).max(LETTER_LIMITS.files),
+  audience: z.array(z.uuid()).optional(),
+});
+export type LetterAttachmentUploadedPayload = z.infer<typeof letterAttachmentUploadedPayloadSchema>;
+
+/** Изменение держателей «требует моего действия» (#465): адресное событие для
+ *  обновления счётчика на значке «Корреспонденция» и журналов без утечек. */
+export const letterHoldersChangedPayloadSchema = z.object({
+  letterId: z.uuid(),
+  audience: z.array(z.uuid()),
+});
+export type LetterHoldersChangedPayload = z.infer<typeof letterHoldersChangedPayloadSchema>;

@@ -10,7 +10,7 @@ import type {
   WorkflowAction,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { SystemDictionary } from '@nodus/contracts';
+import { DELIVERY_METHOD_DICTIONARY_CODE, SystemDictionary } from '@nodus/contracts';
 
 import { ApiError, api } from '../../../shared/api-client.js';
 import { lettersKeys } from '../../../shared/api/letters-keys.js';
@@ -107,6 +107,11 @@ export function useLetterResolvers() {
 /** Способы поступления (Р14) — системный справочник. */
 export function useReceiptMethods() {
   return useDictionaryItems(SystemDictionary.RECEIPT_METHOD);
+}
+
+/** Способы отправки исходящего (#464) — системный справочник `delivery-method`. */
+export function useDeliveryMethods() {
+  return useDictionaryItems(DELIVERY_METHOD_DICTIONARY_CODE);
 }
 
 /** Типы писем: префикс серии номера («Вх»), выбор типа ручного создания. */

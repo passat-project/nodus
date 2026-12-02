@@ -36,6 +36,7 @@ import {
   DICTIONARY_READER,
   type DictionaryReader,
 } from '../../dictionaries/ports/dictionary-reader.port.js';
+import { canRegisterLetters } from '../access/letter-access.js';
 
 /** Проверенные значения регистрации — то, что пишется в письмо. */
 export interface RegistrationValues {
@@ -204,9 +205,14 @@ export class LetterFieldsValidator {
     if (body.theirNumber !== undefined) set('theirNumber', body.theirNumber);
     if (body.subject !== undefined) set('subject', body.subject);
     if (body.projectId !== undefined) {
-      // Тот же предикат регистрации (#52 Р5): живой не-архивный проект.
+      // Канцелярия привязывает любой живой не-архивный проект (#52 Р5); автор и
+      // участники черновика без права регистрации — только видимый проект (#464).
       if (body.projectId) {
-        await this.projects.assertProjectAttachable(body.projectId);
+        if (canRegisterLetters(actor)) {
+          await this.projects.assertProjectAttachable(body.projectId);
+        } else {
+          await this.projects.assertTaskProjectVisible(actor, body.projectId);
+        }
         // «Где создаётся» (#665): у типа письма та же связь, что у задачи.
         await this.assertProjectAllowsType(typeId, body.projectId);
       }

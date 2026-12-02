@@ -1,5 +1,5 @@
-import { Injectable, type OnApplicationBootstrap, Inject } from '@nestjs/common';
-import { WORKFLOW_EVENTS } from '@nodus/contracts';
+import { Injectable, type OnApplicationBootstrap, Inject, Optional } from '@nestjs/common';
+import { OUTGOING_FIELD_IDS, WORKFLOW_EVENTS } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
 import {
@@ -7,6 +7,10 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
 import {
   CATALOG_PROCESS_TYPES,
@@ -21,7 +25,8 @@ import { parseRules, parsePress } from '../workflow/transition-rules.js';
 import { parseForm } from '../workflow/transition-form.js';
 import { catalogUuid } from './catalog-ids.js';
 import { createCatalogRefs, resolveCatalogRefs, type CatalogRefs } from './catalog-refs.js';
-import { seedActions, seedRules, seedTemplates } from './catalog-seed.js';
+import { seedActions, seedRules, seedTemplates, stageDrift } from './catalog-seed.js';
+export { stageDrift } from './catalog-seed.js';
 import { CatalogRepository, type CatalogStageData } from './catalog.repository.js';
 
 /** Стадия засеяна; `restate` — каталог сменил её группу (задачи — фоном). */
@@ -69,6 +74,9 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     private readonly logger: PinoLogger,
     // Вид папки для «где создаётся» (#665): читаем справочник проектов портом.
     @Inject(NODE_REF_READER) private readonly nodeKinds: NodeRefReader,
+    // Реестр атрибутов (#464): привязка системных атрибутов исходящего типа
+    // при засеве на чистой БД (до появления строки `process_types` в миграции).
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {
     this.logger.setContext(CatalogBootstrap.name);
   }
@@ -127,6 +135,22 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
           continue;
         }
         typeIds.set(typeDef.code, type.id);
+        // Привязка системных атрибутов исходящего письма (#464): на свежей БД
+        // миграция выполнялась до появления `process_types`, поэтому страхуем
+        // привязку идемпотентным `ensureBindings` в бутстрапе.
+        if (typeDef.code === 'letter-outgoing' && this.customFields?.ensureBindings) {
+          const allDefs = await this.customFields.definitions({}, tx);
+          const wanted = [OUTGOING_FIELD_IDS.approvers, OUTGOING_FIELD_IDS.signers].filter((id) =>
+            allDefs.some((d) => d.id === id),
+          );
+          if (wanted.length > 0) {
+            await this.customFields.ensureBindings(
+              { kind: 'process_type', id: type.id },
+              wanted,
+              tx,
+            );
+          }
+        }
       }
       // Шаблоны задач (#436): id детерминированы от кодов — ссылки
       // `@template:` резолвятся и у типа, чья строка сеется позже.
@@ -343,19 +367,4 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     if (row.exists) await this.repo.updateTransition(tx, row.id, data);
     else await this.repo.createTransition(tx, workflowId, t.code, data, row.id);
   }
-}
-
-/** Поля системной стадии, разошедшиеся с каталогом (null — совпадает). */
-export function stageDrift(
-  found: CatalogStageData,
-  want: CatalogStageData,
-): Partial<CatalogStageData> | null {
-  const drift: Partial<CatalogStageData> = {};
-  if (found.name !== want.name) drift.name = want.name;
-  if (found.color !== want.color) drift.color = want.color;
-  if (found.sortOrder !== want.sortOrder) drift.sortOrder = want.sortOrder;
-  if (found.systemState !== want.systemState) drift.systemState = want.systemState;
-  if (found.outcome !== want.outcome) drift.outcome = want.outcome;
-  if (found.isInitial !== want.isInitial) drift.isInitial = want.isInitial;
-  return Object.keys(drift).length > 0 ? drift : null;
 }

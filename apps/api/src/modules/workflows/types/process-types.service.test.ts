@@ -155,15 +155,15 @@ describe('ProcessTypesService (#378)', () => {
     expect(repo.createType).not.toHaveBeenCalled();
   });
 
-  it('каталог писем под замком: новый тип письма — 409 letter_catalog (#55, Р4)', async () => {
+  it('после снятия замка #464 создание нового типа исходящего письма разрешено', async () => {
     const { service, repo } = setup();
-    await expect(
-      service.create(USER, body({ kind: 'simple' }, { category: 'letter', direction: 'outgoing' })),
-    ).rejects.toMatchObject({
-      code: ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED,
-      details: { reason: 'letter_catalog' },
-    });
-    expect(repo.createType).not.toHaveBeenCalled();
+    const created = await service.create(
+      USER,
+      body({ kind: 'simple' }, { category: 'letter', direction: 'outgoing' }),
+    );
+    expect(created.category).toBe('letter');
+    expect(created.direction).toBe('outgoing');
+    expect(repo.createType).toHaveBeenCalledTimes(1);
   });
 
   it('системный тип в архив нельзя — PROCESS_TYPE_SYSTEM_LOCKED', async () => {

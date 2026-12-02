@@ -136,12 +136,48 @@ export class SearchVisibilityService {
       OR (doc.acl_kind = 'conversation' AND ${conversationReadable})
       OR (
         doc.acl_kind = 'letter'
-        AND (${canRegister ? Prisma.sql`TRUE` : Prisma.sql`doc.registered`})
         AND (
-          doc.confidential = false
-          OR ${canViewConfidential ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
-          OR doc.author_id = ${actor.id}::uuid
-          OR doc.participant_ids @> ${me}
+          (
+            doc.registered
+            AND (
+              doc.confidential = false
+              OR ${canViewConfidential ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
+              OR doc.author_id = ${actor.id}::uuid
+              OR doc.participant_ids @> ${me}
+            )
+          )
+          OR (
+            NOT doc.registered
+            AND (
+              (
+                (doc.payload->>'direction') IS DISTINCT FROM 'outgoing'
+                AND ${canRegister ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
+              )
+              OR (
+                (doc.payload->>'direction') = 'outgoing'
+                AND (
+                  doc.author_id = ${actor.id}::uuid
+                  OR doc.participant_ids @> ${me}
+                  OR (
+                    (doc.payload->>'draft') IS DISTINCT FROM 'true'
+                    AND (
+                      (
+                        ${canRegister ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
+                        AND (
+                          doc.confidential = false
+                          OR (doc.payload->>'awaitingRegistration') = 'true'
+                        )
+                      )
+                      OR (
+                        doc.confidential = true
+                        AND ${canViewConfidential ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
         )
       )
       OR (doc.acl_kind = 'task' AND ${taskBranches})

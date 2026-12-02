@@ -62,7 +62,8 @@ export function ProcessTypeCard({
   /** Префикс id вкладок; у карточки стека свой, чтобы не дублировать раму. */
   idPrefix?: string;
 }) {
-  const locked = type.category !== 'task';
+  // Замок каталога писем снят в #463/#464 — оба направления редактируются.
+  const locked = false;
   const canManage = useCanManageWorkflows();
   const openSettings = useTypeSettingsStore((s) => s.openSettings);
   // Два места единого бара: состояние, главная кнопка; инструменты — только

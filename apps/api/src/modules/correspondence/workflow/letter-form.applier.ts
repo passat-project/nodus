@@ -160,7 +160,9 @@ export class LetterFormApplier {
   ): Promise<boolean> {
     const row = await this.letters.findDetailById(letterId);
     if (!row || row.deletedAt !== null) return false;
-    const members = row.confidential
+    const needMembers =
+      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+    const members = needMembers
       ? new Set(
           (await this.letters.participants(letterId)).map((participant) => participant.userId),
         )
@@ -179,11 +181,13 @@ export class LetterFormApplier {
   ): Promise<void> {
     const target = await this.letters.replyTargetById(tx, replyToLetterId);
     if (!target) throw relationFail('not_found');
-    // Конфиденциальное исходящее вне участия регистратора не связывается и не
-    // подтверждается: подсказка такого письма не показывается (#461, Р4).
-    const members = target.confidential
+    // Конфиденциальное или незарегистрированное исходящее вне участия
+    // регистратора не связывается и не подтверждается (#461 Р4, #464).
+    const needMembers =
+      target.confidential || (target.direction === 'outgoing' && target.registeredAt === null);
+    const members = needMembers
       ? new Set(
-          (await this.letters.participants(replyToLetterId)).map(
+          (await this.letters.participants(replyToLetterId, tx)).map(
             (participant) => participant.userId,
           ),
         )

@@ -1,10 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
   sameCustomFieldValue,
   type CustomFieldValue,
-  type CustomFieldValues,
   type ProjectRole,
   type TransitionFormInput,
   type WorkflowActorRole,
@@ -23,7 +22,7 @@ import type {
   WorkflowEntityAdapter,
   WorkflowEntityStage,
   WorkflowFormApplied,
-  WorkflowGateFacts,
+  WorkflowFormMeta,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
 import {
@@ -35,16 +34,16 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { LetterFieldsWriter } from '../letters/letter-fields.writer.js';
-import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LetterResolutionWriter } from '../letters/letter-resolution.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterFormApplier } from './letter-form.applier.js';
+import { LetterOutgoingFormApplier } from './letter-outgoing-form.applier.js';
 import {
   TASK_FIELDS,
-  deadlineDiff,
-  participantDiff,
+  buildLetterNumberTarget,
+  letterGateFactsOf,
+  recordResolutionDiff,
   resolutionChangeOf,
-  scalarDiff,
 } from './letter-form-fields.js';
 import { letterRolePeople, letterRolesOf } from './letter-role-people.js';
 import { LetterStageMover } from './letter-stage.mover.js';
@@ -78,6 +77,8 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     // Сбор отметок «Кнопку жмут несколько» (#463) — цикл раунда в движке
     // «Процессы», письмо даёт категорию и хост `LetterPressHost`.
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    // Исходящие секции окон переходов (#464: подпись, отправка, зеркало round).
+    @Optional() private readonly outgoingApplier?: LetterOutgoingFormApplier,
   ) {}
 
   async lock(tx: TransactionClient, letterId: string): Promise<void> {
@@ -105,8 +106,8 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
           (await this.projects.rolesIn(actor.id, [letter.projectId], tx))[letter.projectId] ?? [],
         )
       : new Set<ProjectRole>();
-    // Коллективная кнопка письма (#463, «Ознакомлен»): та, которую актор
-    // вправе нажать сейчас, и наличие открытого раунда (fallback кнопки).
+    // Коллективная кнопка письма (#463, «Ознакомлен»; #464, «Согласовать»/«Подписать»):
+    // та, которую актор вправе нажать сейчас, наличие открытого раунда и участие в нём.
     const pressTransitionIds = await this.press.submittableTransitionIds(
       tx,
       'letter',
@@ -114,6 +115,10 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       actor.id,
     );
     const pressRoundExists = await this.press.hasOpenRound(tx, 'letter', letterId);
+    const inOpenPress =
+      pressRoundExists && this.press.isParticipantInOpenRound
+        ? await this.press.isParticipantInOpenRound(tx, 'letter', letterId, actor.id)
+        : false;
     return {
       workflowId: letter.workflowId,
       typeId: letter.typeId,
@@ -127,7 +132,8 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       projectRoles,
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
       pressRoundExists,
-      facts: this.factsOf(
+      inOpenPress,
+      facts: letterGateFactsOf(
         letter,
         participants,
         definitions.map((d) => d.id),
@@ -182,6 +188,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     letterId: string,
     actor: WorkflowActor,
     input: TransitionFormInput,
+    meta?: WorkflowFormMeta,
   ): Promise<WorkflowFormApplied> {
     const fields = input.fields ?? {};
     // Задачные поля окно письма не применяет — ошибка настройки (422), а не
@@ -211,16 +218,8 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
         : letter;
     if (hasChange) {
       const before = await this.letters.participants(letterId, tx);
-      const currentOf = (role: string): string[] =>
-        before.filter((participant) => participant.role === role).map((p) => p.userId);
-      participantDiff(formFields, 'observerIds', currentOf('observer'), change.observerIds);
-      participantDiff(formFields, 'readerIds', currentOf('reader'), change.readerIds);
-      scalarDiff(formFields, 'resolution', fresh.resolution, change.resolution);
-      scalarDiff(formFields, 'executorId', fresh.executorId, change.executorId);
-      scalarDiff(formFields, 'addresseeId', fresh.addresseeId, change.addresseeId);
-      scalarDiff(formFields, 'projectId', fresh.projectId, change.projectId);
-      deadlineDiff(formFields, fresh.responseDeadline, change.deadline);
-      await this.resolution.apply(tx, fresh, change, actor.id);
+      recordResolutionDiff(formFields, fresh, before, change);
+      await this.resolution.apply(tx, fresh, change, actor.id, actor);
     }
     // Атрибуты окна — штатный писатель значений письма (#632, Р4): замок
     // строки, слияние по ключам и событие `letter_updated` с `cf.<id>`.
@@ -252,6 +251,20 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       for (const item of written) {
         formFields[`cf.${item.fieldId}`] = { from: item.from, to: item.to };
       }
+    }
+    // Исходящие секции окна перехода (#464): подтверждение подписи,
+    // отправка по почте / иным способом и зеркалирование `approvers`/`signers`.
+    if (this.outgoingApplier) {
+      const latest = (await this.letters.findDetailById(letterId, tx)) ?? fresh;
+      await this.outgoingApplier.apply(
+        tx,
+        latest,
+        actor,
+        input,
+        formFields,
+        Object.keys(windowFields),
+        Boolean(meta?.pressCompletion),
+      );
     }
     return { ...applied, fields: formFields };
   }
@@ -313,61 +326,13 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     return this.letters.restateStage(stageId, systemState);
   }
 
-  /** Факты писем (#55, #463): гейты задачи нейтральны; срок письма живой,
-   *  заполненность полей категории — по строке письма и ролям участников. */
-  private factsOf(
-    letter: LetterDetailRow,
-    participants: readonly { userId: string; role: string }[],
-    activeCustomFieldIds: readonly string[],
-  ): WorkflowGateFacts {
-    return {
-      stageId: letter.stageId,
-      acceptRequired: false,
-      creatorIsAssignee: false,
-      openSubtasks: 0,
-      reviewSubtasks: 0,
-      checklistDone: 0,
-      checklistTotal: 0,
-      spentMinutes: 0,
-      description: '',
-      deadline: letter.responseDeadline,
-      assigneeId: null,
-      plannedMinutes: null,
-      hasResult: false,
-      resultFileCount: 0,
-      customFields: (letter.customFields ?? {}) as CustomFieldValues,
-      activeCustomFieldIds: new Set(activeCustomFieldIds),
-      filledFields: {
-        resolution: Boolean(letter.resolution),
-        executor: Boolean(letter.executorId),
-        project: Boolean(letter.projectId),
-        // Получатели ознакомления — строки участников роли `reader` (#463).
-        readers: participants.some((participant) => participant.role === 'reader'),
-        addressee: Boolean(letter.addresseeId),
-      },
-    };
-  }
-
   async numberTarget(tx: TransactionClient, letterId: string): Promise<NumberTarget> {
     const letter = await this.letters.findDetailById(letterId, tx);
     if (!letter) throw DomainException.notFound('Letter not found');
     const contexts = letter.projectId
       ? await this.projects.numberContext([letter.projectId], [], tx)
       : { projects: [], nodes: [] };
-    const project = contexts.projects[0];
-    return {
-      host: 'letter',
-      typeId: letter.typeId,
-      folders: [],
-      projectId: project?.id ?? null,
-      portfolioId: project?.portfolioId ?? null,
-      projectTypeId: project?.typeId ?? null,
-      parentTaskId: null,
-      sources: {
-        self: (letter.customFields ?? {}) as Record<string, unknown>,
-        project: project?.values ?? null,
-      },
-    };
+    return buildLetterNumberTarget(letter, contexts.projects[0]);
   }
 
   async applyNumbers(
@@ -380,17 +345,15 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     if (!letter) return;
     const next = { ...((letter.customFields ?? {}) as Record<string, unknown>), ...numbers };
     await this.letters.update(tx, letterId, { customFields: next as never });
+    const changes = Object.entries(numbers).map(([fieldId, display]) => ({
+      field: `cf.${fieldId}`,
+      from: null,
+      to: display,
+    }));
     await this.events.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-      {
-        letterId,
-        changes: Object.entries(numbers).map(([fieldId, display]) => ({
-          field: `cf.${fieldId}`,
-          from: null,
-          to: display,
-        })),
-      },
+      { letterId, changes },
       { actorId, aggregateType: 'letter', aggregateId: letterId },
     );
   }

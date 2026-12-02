@@ -111,6 +111,16 @@ export function buildExecuteBody({
   if (sections.some((s) => s.kind === 'registration') && draft.registration) {
     form.registration = draft.registration;
   }
+  // Секции исходящего письма (#464): отправка по почте, иным способом и подтверждение подписи.
+  if (sections.some((s) => s.kind === 'delivery_mail') && draft.deliveryMail) {
+    form.deliveryMail = draft.deliveryMail;
+  }
+  if (sections.some((s) => s.kind === 'delivery_other') && draft.deliveryOther) {
+    form.deliveryOther = draft.deliveryOther;
+  }
+  if (sections.some((s) => s.kind === 'confirm_actor') && draft.confirmActor) {
+    form.confirmActor = draft.confirmActor;
+  }
 
   const commentSection = sections.find((s) => s.kind === 'comment');
   if (commentSection?.kind === 'comment' && draft.comment.trim()) {
