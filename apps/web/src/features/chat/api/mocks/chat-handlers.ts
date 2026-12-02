@@ -16,6 +16,7 @@ import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { decodeSeqCursor, encodeSeqCursor } from './chat-mock-cursor.js';
 import { chatMutationHandlers } from './chat-mutation-handlers.js';
+import { decodeSeqCursor, encodeSeqCursor } from './chat-cursor-mock.js';
 import { conversationMutationHandlers } from './conversation-mutation-handlers.js';
 import { classifyConversationSearchMatch } from './conversation-search-mock.js';
 import { favoriteHandlers } from './favorite-handlers.js';

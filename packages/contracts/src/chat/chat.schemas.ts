@@ -8,6 +8,7 @@ import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { chatMessageBlockSchema, chatMessageKindSchema } from './chat-block.schemas.js';
 import { attachmentRenameSchema, messageAttachmentSchema } from './chat-attachment.schemas.js';
 import { pollCreateSchema, pollViewSchema } from './poll.schemas.js';
+import { hasMessageContent, isPollStandaloneRoot } from './message-body-rules.js';
 
 /** Контракты модуля чата (chat.Conversation/Message). */
 
@@ -454,25 +455,12 @@ export const sendMessageBodySchema = z
     /** Опрос (#1121): текст = вопрос, динамика — отдельно; только корневой пост. */
     poll: pollCreateSchema.optional(),
   })
-  .refine(
-    (v) =>
-      v.text.length > 0 ||
-      (v.attachmentIds?.length ?? 0) > 0 ||
-      v.stickerId !== undefined ||
-      v.poll !== undefined,
-    { message: 'text or attachmentIds or stickerId or poll required' },
-  )
+  .refine(hasMessageContent, { message: 'text or attachmentIds or stickerId or poll required' })
   // Опрос — корневой пост: не смешивается с вложениями/стикером/ответом (v1).
-  .refine(
-    (v) =>
-      v.poll === undefined ||
-      (!v.attachmentIds?.length &&
-        v.stickerId === undefined &&
-        !v.urgent &&
-        v.threadRootId == null &&
-        v.replyToId == null),
-    { message: 'poll must be a standalone root message', path: ['poll'] },
-  )
+  .refine(isPollStandaloneRoot, {
+    message: 'poll must be a standalone root message',
+    path: ['poll'],
+  })
   // Переименование целится только в отправляемые вложения: иначе имя
   // «повисало» бы на чужой/непривязанной строке (граница прав #146).
   .refine(

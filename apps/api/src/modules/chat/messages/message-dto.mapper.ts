@@ -26,8 +26,7 @@ import { toAttachmentDto, type AttachmentDtoRow } from './message-attachment.dto
 import { computeReadAt, computeReadBy, type ReadCursor } from './message-read-receipts.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
-import { PollsRepository } from '../polls/polls.repository.js';
-import { buildPollView } from '../polls/poll-dto.js';
+import { PollsRepository, buildPollView } from '../polls/index.js';
 import {
   buildForwardedFrom,
   buildReplyPreview,
