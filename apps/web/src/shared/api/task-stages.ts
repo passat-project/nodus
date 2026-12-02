@@ -1,4 +1,4 @@
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
 import type { TaskListMode, TaskStageWithCount } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
@@ -55,7 +55,14 @@ export function taskStagesOptions(input?: string | TaskStagesFilter) {
   });
 }
 
-/** React Query хук каталога стадий со счётчиками. */
+/** React Query хук каталога стадий со счётчиками.
+ *  `keepPreviousData` удерживает предыдущие стадии/счётчики при смене режима
+ *  (`Мои действия` / `Все мои` / `Все задачи`), чтобы метка просроченных и
+ *  шапки колонок не мигали в пустоту до первого ответа на холодном кэше. */
 export function useTaskStages(input?: string | TaskStagesFilter, options?: { enabled?: boolean }) {
-  return useQuery({ ...taskStagesOptions(input), enabled: options?.enabled ?? true });
+  return useQuery({
+    ...taskStagesOptions(input),
+    enabled: options?.enabled ?? true,
+    placeholderData: keepPreviousData,
+  });
 }

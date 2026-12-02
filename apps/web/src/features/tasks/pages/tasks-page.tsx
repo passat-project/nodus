@@ -281,14 +281,10 @@ function TasksSection({
           }
           right={
             <>
-              {!deciderActive ? (
-                <TaskModeSwitch
-                  mode={mode}
-                  role={role}
-                  onChangeMode={onChangeMode}
-                  onChangeRole={onChangeRole}
-                />
-              ) : null}
+              {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
+                  когда в одном режиме просроченные есть, а в другом 0 (или идёт
+                  первая загрузка), тройной переключатель и шестерёнка вида
+                  остаются прибиты к правому краю и не прыгают под курсором. */}
               {overdueTotal > 0 ? (
                 <button
                   type="button"
@@ -307,6 +303,14 @@ function TasksSection({
                   </span>
                   <span className="leading-none pt-px">{ui.tasks.summaryOverdue}</span>
                 </button>
+              ) : null}
+              {!deciderActive ? (
+                <TaskModeSwitch
+                  mode={mode}
+                  role={role}
+                  onChangeMode={onChangeMode}
+                  onChangeRole={onChangeRole}
+                />
               ) : null}
               <ViewSettings
                 viewKey={viewKey}
