@@ -8,6 +8,7 @@ import { useActiveUsersList } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
 import { customFieldValuesOf } from '../custom-fields/queries.js';
+import { localIsoDay } from '../lib/local-day.js';
 import type { FilterFieldDef, FilterValue } from './list-filters.js';
 import { usePortfolioFilterDef } from './portfolio-filter-fields.js';
 import type { FilterPreset } from './use-list-toolbar.js';
@@ -56,11 +57,12 @@ export const taskListPresets: FilterPreset[] = [
   },
 ];
 
-/** Крайний срок в диапазоне дат (ISO-дата срезается до YYYY-MM-DD). */
-function deadlineMatch(item: TaskListItem, value: FilterValue): boolean {
+/** Крайний срок в диапазоне дат: день — локальный, как в чипе срока
+ *  (`formatDateTime`); UTC-срез терял сроки сразу после местной полуночи. */
+export function deadlineMatch(item: TaskListItem, value: FilterValue): boolean {
   if (typeof value !== 'object' || value === undefined) return true;
   if (!item.deadline) return false;
-  const day = item.deadline.slice(0, 10);
+  const day = localIsoDay(item.deadline) ?? item.deadline.slice(0, 10);
   if (value.from && day < value.from) return false;
   if (value.to && day > value.to) return false;
   return true;

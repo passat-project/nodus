@@ -13,6 +13,7 @@ import { projectsAvailable } from '../api/projects-available.js';
 import { useProjectsList } from '../api/projects-list.js';
 import { useActiveUsersList } from '../api/users-list.js';
 import { dictionariesKeys, fetchDictionaryItems } from '../dictionaries/queries.js';
+import { localIsoDay } from '../lib/local-day.js';
 import type { FilterFieldDef, FilterOption } from '../views/list-filters.js';
 import { useCustomFieldDefinitions } from './queries.js';
 
@@ -172,7 +173,12 @@ export function customFieldFilterDef<T>(
             if (typeof value !== 'object' || value === undefined) return true;
             const raw = read(item);
             if (typeof raw !== 'string') return false;
-            const day = raw.slice(0, 10);
+            // «Дата и время» — момент: день берём локальный, как в карточке;
+            // «Дата» хранится готовым днём YYYY-MM-DD.
+            const day =
+              definition.type === 'datetime'
+                ? (localIsoDay(raw) ?? raw.slice(0, 10))
+                : raw.slice(0, 10);
             if (value.from && day < value.from) return false;
             if (value.to && day > value.to) return false;
             return true;
