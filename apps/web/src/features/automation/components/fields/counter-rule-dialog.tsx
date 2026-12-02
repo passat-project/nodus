@@ -207,6 +207,7 @@ export function CounterRuleDialog({
                   onBindingFormulasChange={() => undefined}
                   disabled={disabled}
                   allowFormulas={false}
+                  employeeCardBlocked
                   describeTarget={kit.describeTargetFor(rule)}
                   targetAction={(_group, targetId) => {
                     const target = targets.find((entry) => entry.id === targetId);

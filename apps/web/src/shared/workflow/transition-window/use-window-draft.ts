@@ -11,18 +11,26 @@ import { customFieldIdOfKey } from '@nodus/contracts';
 import { EMPTY_TIME_ENTRY, type TimeEntryDraft } from '../../tasks/time-entry-fields.js';
 import type { TransitionWindowContext, WindowFieldValues } from './window-context.js';
 
+/** Выбранный файл итога: сообщение-носитель и конкретное вложение (#965). */
+export interface DraftFile {
+  messageId: string;
+  attachmentId: string;
+}
+
 /** Черновик окна: введённое пользователем до отправки. */
 export interface WindowDraft {
   fields: WindowFieldValues;
   time: TimeEntryDraft;
   /** Текст итога (префилл — последняя ревизия). */
   resultText: string;
-  /** Сообщения-файлы, выбранные в разделе «Файлы итога». */
-  files: string[];
+  /** Файлы-вложения, выбранные в разделе «Файлы итога» (#965). */
+  files: DraftFile[];
   /** Сообщения, отмеченные как отчёт в разделе «Сообщения». */
   messages: string[];
   /** id прежней ревизии итога: переносятся, пока пользователь их не заменил. */
   carried: string[];
+  /** Вложения прежней ревизии; пусто — все вложения `carried`. */
+  carriedAttachments: string[];
   comment: string;
   /** Раздел «Регистрация» (#55): валидный ввод хоста или null (форма не
    *  дозаполнена) — окно не знает формы письма, только её итог. */
@@ -77,6 +85,7 @@ export function emptyDraft(
     files: [],
     messages: [],
     carried: [...(context.lastResult?.messageIds ?? [])],
+    carriedAttachments: [...(context.lastResult?.attachmentIds ?? [])],
     comment: '',
     registration: null,
     deliveryMail: null,
@@ -87,14 +96,23 @@ export function emptyDraft(
 
 /** Все id сообщений итога, которые уйдут в ревизию (для lookup и подсчёта файлов). */
 export function draftMessageIds(draft: WindowDraft): string[] {
-  return [...new Set([...draft.carried, ...draft.files, ...draft.messages])];
+  return [
+    ...new Set([...draft.carried, ...draft.files.map((file) => file.messageId), ...draft.messages]),
+  ];
+}
+
+/** Все id выбранных вложений итога (#965). */
+export function draftAttachmentIds(draft: WindowDraft): string[] {
+  return [
+    ...new Set([...draft.carriedAttachments, ...draft.files.map((file) => file.attachmentId)]),
+  ];
 }
 
 /**
  * Состояние черновика окна перехода. Префилл — текущие значения полей и
  * последняя ревизия итога; разделы только меняют черновик, сервер решает
  * (пессимистичная отправка). Переключение выбранного файла в пикере —
- * добавление/снятие его сообщения.
+ * добавление/снятие конкретного вложения, а не сообщения целиком (#965).
  */
 export function useWindowDraft(
   context: TransitionWindowContext | null,
@@ -116,6 +134,7 @@ export function useWindowDraft(
           files: [],
           messages: [],
           carried: [],
+          carriedAttachments: [],
           comment: '',
           registration: null,
           deliveryMail: null,
@@ -136,15 +155,50 @@ export function useWindowDraft(
     setDeliveryMail: (deliveryMail: LetterDeliveryMailInput | null) => patch({ deliveryMail }),
     setDeliveryOther: (deliveryOther: LetterDeliveryOtherInput | null) => patch({ deliveryOther }),
     setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),
-    toggleFile: (messageId: string) =>
-      setDraft((prev) => ({
-        ...prev,
-        files: prev.files.includes(messageId)
-          ? prev.files.filter((id) => id !== messageId)
-          : [...prev.files, messageId],
-        // Выбор из чата заменяет прежний перенос этого id (не дублируем).
-        carried: prev.carried.filter((id) => id !== messageId),
-      })),
+    toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) =>
+      setDraft((prev) => {
+        const carried = prev.carried.includes(messageId);
+        if (carried && messageFiles.length > 0) {
+          // Перенесённая ревизия: первый клик материализует её выбор в явные
+          // пары и снимает/добавляет только этот файл; остальные файлы
+          // сообщения не теряются (#965).
+          const messageAttachmentIds = new Set(messageFiles.map((file) => file.attachmentId));
+          const explicitlyCarried = new Set(prev.carriedAttachments);
+          const carriedForMessage = prev.carriedAttachments.filter((id) =>
+            messageAttachmentIds.has(id),
+          );
+          const current =
+            carriedForMessage.length === 0
+              ? messageFiles
+              : messageFiles.filter((file) => explicitlyCarried.has(file.attachmentId));
+          const selected = current.some((file) => file.attachmentId === attachmentId);
+          const next = selected
+            ? current.filter((file) => file.attachmentId !== attachmentId)
+            : [...current, { messageId, attachmentId }];
+          return {
+            ...prev,
+            files: [...prev.files.filter((file) => file.messageId !== messageId), ...next],
+            carried: prev.carried.filter((id) => id !== messageId),
+            carriedAttachments: prev.carriedAttachments.filter(
+              (id) => !messageAttachmentIds.has(id),
+            ),
+          };
+        }
+        const exists = prev.files.some(
+          (file) => file.messageId === messageId && file.attachmentId === attachmentId,
+        );
+        return {
+          ...prev,
+          files: exists
+            ? prev.files.filter(
+                (file) => !(file.messageId === messageId && file.attachmentId === attachmentId),
+              )
+            : [...prev.files, { messageId, attachmentId }],
+          // Выбор из чата заменяет прежний перенос этих id (не дублируем).
+          carried: prev.carried.filter((id) => id !== messageId),
+          carriedAttachments: prev.carriedAttachments.filter((id) => id !== attachmentId),
+        };
+      }),
     toggleMessage: (messageId: string) =>
       setDraft((prev) => ({
         ...prev,
@@ -153,11 +207,32 @@ export function useWindowDraft(
           : [...prev.messages, messageId],
         carried: prev.carried.filter((id) => id !== messageId),
       })),
-    addFiles: (messageIds: string[]) =>
+    addFiles: (entries: DraftFile[]) =>
+      setDraft((prev) => {
+        const messageIds = new Set(entries.map((entry) => entry.messageId));
+        const unique = new Map(
+          entries.map((entry) => [`${entry.messageId}:${entry.attachmentId}`, entry]),
+        );
+        return {
+          ...prev,
+          files: [
+            ...prev.files.filter((file) => !messageIds.has(file.messageId)),
+            ...unique.values(),
+          ],
+          carried: prev.carried.filter((id) => !messageIds.has(id)),
+          carriedAttachments: prev.carriedAttachments.filter(
+            (id) => !entries.some((entry) => entry.attachmentId === id),
+          ),
+        };
+      }),
+    /** Снять один файл перенесённой ревизии: остальные её вложения становятся
+     *  явным выбором, чтобы результат не потерял остальные файлы (#965). */
+    detachCarried: (messageId: string, allAttachmentIds: readonly string[], keep: DraftFile[]) =>
       setDraft((prev) => ({
         ...prev,
-        files: [...new Set([...prev.files, ...messageIds])],
-        carried: prev.carried.filter((id) => !messageIds.includes(id)),
+        files: [...prev.files.filter((file) => file.messageId !== messageId), ...keep],
+        carried: prev.carried.filter((id) => id !== messageId),
+        carriedAttachments: prev.carriedAttachments.filter((id) => !allAttachmentIds.includes(id)),
       })),
     reset: () => context && setDraft(emptyDraft(context, prefill)),
   };

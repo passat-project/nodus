@@ -138,7 +138,8 @@ describe.skipIf(!process.env.DATABASE_URL)('type access and bindings (integratio
     );
     expect(again.status, await again.clone().text()).toBe(200);
     expect(
-      ((await again.json()) as { bindings: { processTypeIds: string[] } }).bindings,
+      ((await again.json()) as { bindings: { processTypeIds: string[]; employeeCard: false } })
+        .bindings,
     ).toMatchObject({ processTypeIds: [cf.typeId] });
 
     // Атрибут стоит в опубликованной форме создания, но снятие привязки
@@ -151,7 +152,8 @@ describe.skipIf(!process.env.DATABASE_URL)('type access and bindings (integratio
     );
     expect(removed.status, await removed.clone().text()).toBe(200);
     expect(
-      ((await removed.json()) as { bindings: { processTypeIds: string[] } }).bindings,
+      ((await removed.json()) as { bindings: { processTypeIds: string[]; employeeCard: false } })
+        .bindings,
     ).toMatchObject({ processTypeIds: [] });
 
     const audit = await waitForAudit(() =>

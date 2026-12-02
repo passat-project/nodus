@@ -1,12 +1,10 @@
-import { Fragment, memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { MessageGroup } from '@nodus/ui/components/message';
 import { cn } from '@nodus/ui/lib/utils';
 import {
   MessageScroller,
-  MessageScrollerButton,
   MessageScrollerContent,
-  MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
@@ -17,16 +15,13 @@ import { focusComposerWhenFree } from './composer-focus.js';
 import { useThreadTyping } from './use-thread-typing.js';
 import { useWatchThread } from './conversation-actions.js';
 import { ChatComposer } from './chat-composer.js';
-import { ChatMessageItem } from './chat-message.js';
+import { useChatPrefs } from './chat-prefs.js';
 import { addFiles } from './composer-files.js';
 import { DayBubble } from './day-bubble.js';
-import { DayChip } from './day-chip.js';
 import { FeedDropzone } from './feed-dropzone.js';
-import { MessageMenu } from './message-menu.js';
-import { MessageRow } from './message-row.js';
+import { FeedScrollerButton } from './feed-scroller-button.js';
 import { ThreadHeader } from './thread-header.js';
-import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
-import { MessageRunView } from './message-run.js';
+import { buildMessageRuns } from './message-groups.js';
 import { selectionComposerProps, useFeedSelection } from './use-feed-selection.js';
 import { useFeedViewportRead } from './use-viewport-read.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
@@ -38,6 +33,9 @@ import { JumpResponder } from './use-jump-responder.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
 import { useThreadHost } from './use-thread-host.js';
+import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { buildThreadBlocks } from './thread-blocks.js';
+import { useFeedWindow } from './use-feed-window.js';
 /**
  * Тред канала (вердикт владельца): «провалиться внутрь — обычный чат».
  * Шапка — моно-метка «Обсуждение»; корневой пост отделён штриховой линией и
@@ -91,6 +89,7 @@ export const ThreadPane = memo(function ThreadPane({
   const { data, isLoading } = useThreadMessages(conversationId, threadRootId);
   // Guardrail молнии (#177): размер беседы треда = размеру беседы.
   const me = useAuthStore((s) => s.user);
+  const align = useChatPrefs((s) => s.align);
   // Наблюдение и точка «есть новые» (раунд 3): состояния трэдов текущего
   // пользователя — кнопка «Следить» и индикатор чужой печати в шапке окна.
   const { data: threadStates } = useThreadStates(conversationId);
@@ -126,21 +125,20 @@ export const ThreadPane = memo(function ThreadPane({
     meId: me?.id,
     viewportRef,
     enabled: true,
+    compensateGrowth: false,
   });
-  // Квитанции просмотров (#102 р.2): watermark беседы («увидел где угодно»)
-  // И трэда (threadRootId — гасит точку «есть новые», раунд 3).
-  useFeedViewportRead(conversationId, viewportRef, items, { threadRootId });
-  // Догрузка истории ответов при прокрутке вверх (#307): тот же sentinel,
-  // кэш треда — тот же плоский (chatKeys.thread).
-  const { topSentinel } = useHistoryLoader({
+  const hasMore = (data?.nextCursor ?? null) !== null;
+  // Догрузка истории ответов при прокрутке вверх (#307): невидимый sentinel,
+  // кэш треда — тот же плоский (chatKeys.thread); место читателя при
+  // преппенде держит окно ленты (#1133).
+  const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     threadRootId,
     viewportRef,
-    hasMore: (data?.nextCursor ?? null) !== null,
+    hasMore,
     items,
     enabled: !isLoading && items.length > 0,
   });
-
   // Протокол хоста ленты (ответы — в тред threadRootId): отправка/правка,
   // submit окна вложений, ↑-правка последнего своего — use-feed-submit.ts.
   const { handleSubmit, handleEditLast } = useFeedSubmit({
@@ -151,42 +149,40 @@ export const ThreadPane = memo(function ThreadPane({
     meId: me?.id,
   });
 
-  /** Корень треда — ВНЕ серий: полный набор (имя чужое, аватар и хвостик —
-   *  свой слот, avatarSlot="avatar"); серия канона здесь не работает. */
-  function renderRoot(message: (typeof items)[number]) {
-    return (
-      <MessageRow
-        messageId={message.id}
-        selectionKey={message.clientMessageId}
-        selectable={selection.selectionActive && !message.deletedAt}
-        selected={selection.selectedSet.has(message.clientMessageId)}
-        onToggle={(shift) => selection.toggle(message.clientMessageId, shift)}
-      >
-        {message.deletedAt ? (
-          <ChatMessageItem message={message} mine={rootMine} showName={!rootMine} />
-        ) : (
-          <MessageMenu
-            message={message}
-            mine={rootMine}
-            conversationId={conversationId}
-            scope={scope}
-            messagesOfSelection={selection.getSelectedMessages}
-            /* #968: окно обсуждения — язычок «Ответить» нужен и у корня
-               треда: цитата поста в ответе — ответ конкретному человеку,
-               а не второй вход в обсуждение (тот — в ленте канала). */
-            inThread
-          >
-            <ChatMessageItem
-              message={message}
-              mine={rootMine}
-              showName={!rootMine}
-              reactionsHidden={selection.selectionActive}
-            />
-          </MessageMenu>
-        )}
-      </MessageRow>
-    );
-  }
+  // Окно ленты (#1134): корень треда — первый блок, ответы — сериями,
+  // длинная серия одного автора — частями (message-run-parts.ts). Блоки
+  // стабильны между рендерами (строки не перемонтируются): колбэки селекта
+  // читаются из рефа на момент вызова, в зависимостях — только данные.
+  const live = useRef(selection);
+  live.current = selection;
+  const selectionActive = selection.selectionActive;
+  const selectedSet = selection.selectedSet;
+
+  const blocks = useMemo(
+    () =>
+      buildThreadBlocks({
+        root,
+        rootMine,
+        runs,
+        align,
+        conversationId,
+        scope,
+        selectionActive,
+        selectedSet,
+        live,
+        hasMore,
+      }),
+    [align, conversationId, hasMore, root, rootMine, runs, scope, selectedSet, selectionActive],
+  );
+  const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
+  const windowApi = feedWindow.api;
+  // Квитанции просмотров (#102 р.2): watermark беседы («увидел где угодно»)
+  // И трэда (threadRootId — гасит точку «есть новые», раунд 3); окно
+  // переставилось — строки новые, наблюдение начинается заново.
+  useFeedViewportRead(conversationId, viewportRef, items, {
+    threadRootId,
+    observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
+  });
 
   // Обои чата — ТОЛЬКО НИЖЕ бара (канон «зона чата темнее только НИЖЕ бара»,
   // репорт владельца 24.11.2026 #1021): корень — тон рамы, как у колонки
@@ -209,15 +205,16 @@ export const ThreadPane = memo(function ThreadPane({
           onFiles={(files) => addFiles(scope, files)}
         >
           <MessageScrollerProvider autoScroll>
-            <ScrollEndResponder scope={scope} />
+            <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
             <JumpResponder
               conversationId={conversationId}
               threadRootId={threadRootId}
               itemCount={items.length}
               containerRef={viewportRef}
+              feedWindow={windowApi}
             />
             <MessageScroller className="min-h-0 flex-1">
-              <MessageScrollerViewport ref={viewportRef}>
+              <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
                 <MessageScrollerContent
                   className={cn(
                     'feed-reveal px-4 pt-4 pb-0',
@@ -225,92 +222,25 @@ export const ThreadPane = memo(function ThreadPane({
                   )}
                 >
                   {/* Р.12: скелетоны-полоски убраны (артефакт первого
-                    открытия, см. conversation-pane); пусто → feed-reveal. */}
+                      открытия, см. conversation-pane); пусто → feed-reveal. */}
                   {isLoading ? null : (
-                    <MessageGroup className="gap-3">
+                    <MessageGroup className="gap-0">
                       {/* Sentinel истории — первый элемент окна трэда (#307). */}
                       {topSentinel}
-                      {root ? (
-                        <MessageScrollerItem messageId={root.id}>
-                          {renderRoot(root)}
-                          <span
-                            aria-hidden
-                            className="mt-3 block border-b border-dashed border-border"
-                          />
-                        </MessageScrollerItem>
-                      ) : null}
-
-                      {runs.map((run, runIndex) => {
-                        const prevLast = runIndex === 0 ? root : runs[runIndex - 1]?.last;
-                        const { first } = run;
-                        return (
-                          <Fragment key={first.id}>
-                            {startsNewDay(prevLast, first) ? (
-                              <MessageScrollerItem>
-                                <DayChip label={formatDayLabel(first.createdAt)} />
-                              </MessageScrollerItem>
-                            ) : null}
-                            <MessageRunView
-                              run={run}
-                              showName={!run.mine}
-                              renderItem={(message, attrs) => (
-                                <MessageScrollerItem messageId={message.id} style={attrs.style}>
-                                  <MessageRow
-                                    messageId={message.id}
-                                    selectionKey={message.clientMessageId}
-                                    selectable={selection.selectionActive && !message.deletedAt}
-                                    selected={selection.selectedSet.has(message.clientMessageId)}
-                                    onToggle={(shift) =>
-                                      selection.toggle(message.clientMessageId, shift)
-                                    }
-                                  >
-                                    {message.deletedAt ? (
-                                      <ChatMessageItem
-                                        message={message}
-                                        mine={run.mine}
-                                        showName={attrs.showName}
-                                        avatarSlot="none"
-                                        tail={attrs.tail}
-                                      />
-                                    ) : (
-                                      <MessageMenu
-                                        message={message}
-                                        mine={run.mine}
-                                        conversationId={conversationId}
-                                        scope={scope}
-                                        messagesOfSelection={selection.getSelectedMessages}
-                                        /* #968: ответы треда — цитата соседнего
-                                         сообщения тем же композером треда. */
-                                        inThread
-                                      >
-                                        <ChatMessageItem
-                                          message={message}
-                                          mine={run.mine}
-                                          showName={attrs.showName}
-                                          avatarSlot="none"
-                                          tail={attrs.tail}
-                                          reactionsHidden={selection.selectionActive}
-                                        />
-                                      </MessageMenu>
-                                    )}
-                                  </MessageRow>
-                                </MessageScrollerItem>
-                              )}
-                            />
-                          </Fragment>
-                        );
-                      })}
+                      {/* Окно ленты (#1134): корень и серии ответов у экрана;
+                          геометрию держит одна компенсация (#1133). */}
+                      <FeedWindowBlocks window={feedWindow} blocks={blocks} />
                       <ConversationViewsLine
                         conversationId={conversationId}
                         messages={items}
-                        className="-mt-[3px]"
+                        className="mt-1"
                       />
                     </MessageGroup>
                   )}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
-              <DayBubble viewportRef={viewportRef} />
-              <MessageScrollerButton />
+              <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
+              <FeedScrollerButton viewportRef={viewportRef} feedWindow={windowApi} />
             </MessageScroller>
           </MessageScrollerProvider>
         </FeedDropzone>

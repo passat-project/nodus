@@ -28,6 +28,9 @@ export interface FieldDefinitionRow {
   defaultValue: unknown;
   reportIndexed: boolean;
   isCompany: boolean;
+  /** «Карточка сотрудника» (#814): место использования без цели; значения
+   *  в `users.custom_fields`. */
+  employeeCard: boolean;
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
@@ -170,7 +173,9 @@ export class DefinitionMapper {
 }
 
 /** Привязки строки → DTO (глобальная переменная связей не имеет). */
-export function bindingsOf(row: Pick<FieldDefinitionRow, 'bindings'>): CustomFieldBindings {
+export function bindingsOf(
+  row: Pick<FieldDefinitionRow, 'bindings' | 'employeeCard'>,
+): CustomFieldBindings {
   const processTypeIds: string[] = [];
   const projectTypeIds: string[] = [];
   const nodeKindIds: string[] = [];
@@ -183,6 +188,7 @@ export function bindingsOf(row: Pick<FieldDefinitionRow, 'bindings'>): CustomFie
     processTypeIds: processTypeIds.sort(),
     projectTypeIds: projectTypeIds.sort(),
     nodeKindIds: nodeKindIds.sort(),
+    employeeCard: row.employeeCard,
   };
 }
 

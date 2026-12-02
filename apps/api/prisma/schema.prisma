@@ -151,6 +151,12 @@ model User {
   /// Начало рабочего дня, «HH:mm».
   workdayStart   String?   @map("workday_start")
 
+  /// Кастомные атрибуты сотрудника (#814): значения по id определения
+  /// (`field_definitions.employee_card`), ключи только employee-атрибутов.
+  /// JSONB — как у задач/писем/проектов: карточка читает один документ,
+  /// фильтров и сортировок по атрибутам нет (GIN не нужен).
+  customFields   Json      @default("{}") @map("custom_fields")
+
   /// Приглашение по ссылке (#101): когда создано; история не перезаписывается.
   invitedAt   DateTime? @map("invited_at") @db.Timestamptz()
   /// Первая активация (пароль задан). NULL — строку никогда не активировали:
@@ -524,6 +530,7 @@ model Message {
   reactions          MessageReaction[]
   messagePins        ConversationPin[]
   attachments        MessageAttachment[]
+  voiceListens       MessageVoiceListen[]
   favorites          Favorite[]
   links              MessageLink[]
 
@@ -634,21 +641,27 @@ model MessageAttachment {
   name        String
   size        Int
   mime        String
-  /// image | file | sticker — явный вид (НЕ выводится из mime; контракт).
-  kind        String
-  width       Int?
-  height      Int?
-  /// Длительность видео, мс (#250): клиент — по метаданным, ffprobe — авторитетно.
-  durationMs  Int?     @map("duration_ms")
+  /// image | video | voice | file | sticker — явный вид (НЕ выводится из mime).
+  kind             String
+  width            Int?
+  height           Int?
+  /// Длительность видео или голосового, мс (#250, #1172): ffprobe — авторитетно.
+  durationMs       Int?     @map("duration_ms")
+  /// Нормализованные пики звуковой волны голосового (0..100, до 128 шт., #1172).
+  waveform         Json?
+  /// Задел под будущую транскрибацию голосовых (I13, #1172): none|pending|ready|failed.
+  transcriptStatus String?  @map("transcript_status")
+  /// Текст расшифровки голосового (задел I13, #1172); null — не расшифровано.
+  transcriptText   String?  @map("transcript_text")
   /// FileObject серверного превью (WebP-дериват, #150); null — не сгенерировано
   /// (воркер ещё не дошёл / формат не декодируется). Пересылка копирует ссылку.
-  thumbFileId String?  @map("thumb_file_id") @db.Uuid
+  thumbFileId      String?  @map("thumb_file_id") @db.Uuid
   /// Снапшот метаданных стикера (kind='sticker', #143): {packId, packTitle,
   /// packScope, emojis} — заморожен на момент отправки, как reply-цитаты;
   /// удаление пака рендер отправленных сообщений не ломает.
-  stickerMeta Json?    @map("sticker_meta")
-  sortOrder   Int      @default(0) @map("sort_order")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  stickerMeta      Json?    @map("sticker_meta")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   message Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
 
@@ -657,6 +670,20 @@ model MessageAttachment {
   /// Гейт доступа к файлу (`WHERE file_id = ?` на каждую отдачу вложения).
   @@index([fileId])
   @@map("message_attachments")
+}
+
+/// Личный статус прослушивания голосового сообщения (#1172): PK (messageId, userId)
+/// гарантирует идемпотентность отметки и мгновенный батч-поиск для ленты.
+model MessageVoiceListen {
+  messageId  String   @map("message_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  listenedAt DateTime @default(now()) @map("listened_at") @db.Timestamptz()
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
+  @@map("message_voice_listens")
 }
 
 // ===================== избранное чата (#171, M6) =====================
@@ -1744,6 +1771,9 @@ model TaskRelation {
 /// Трудозатраты (I14). taskId и projectId необязательны (задел «раскида
 /// дня» без миграций). Идущий таймер — method=timer, ended_at NULL; один на
 /// сотрудника — частичный unique в миграции.
+/// Пауза (#1049): started_at — начало ТЕКУЩЕГО рабочего сегмента,
+/// accumulated_seconds — секунды прошлых сегментов, paused_at != NULL — таймер
+/// на паузе (сегмент не тикает). Оба поля сбрасываются/замораживаются закрытием.
 model TimeEntry {
   id        String    @id @default(uuid()) @db.Uuid
   taskId    String?   @map("task_id") @db.Uuid
@@ -1756,6 +1786,10 @@ model TimeEntry {
   method    String
   startedAt DateTime? @map("started_at") @db.Timestamptz()
   endedAt   DateTime? @map("ended_at") @db.Timestamptz()
+  /// Момент постановки на паузу (#1049); NULL — тикает или запись ручная/закрыта.
+  pausedAt DateTime? @map("paused_at") @db.Timestamptz()
+  /// Секунды прошлых рабочих сегментов таймера (#1049).
+  accumulatedSeconds Int @default(0) @map("accumulated_seconds")
   comment   String?
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
@@ -1771,12 +1805,14 @@ model TimeEntry {
 
 /// Ревизии результата задачи (append-only; текущий — последний).
 model TaskResult {
-  id         String   @id @default(uuid()) @db.Uuid
-  taskId     String   @map("task_id") @db.Uuid
-  text       String
-  messageIds Json     @default("[]") @map("message_ids")
-  authorId   String   @map("author_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  id              String   @id @default(uuid()) @db.Uuid
+  taskId          String   @map("task_id") @db.Uuid
+  text            String
+  messageIds      Json     @default("[]") @map("message_ids")
+  /// Выбранные вложения сообщений результата (#965): пусто — все вложения.
+  attachmentIds   Json     @default("[]") @map("attachment_ids")
+  authorId        String   @map("author_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
@@ -2147,6 +2183,11 @@ model FieldDefinition {
   /// Глобальная переменная (Р7 #631): значений у записей не принимает,
   /// привязок не имеет; значение — строка company_values.
   isCompany     Boolean @default(false) @map("is_company")
+  /// Место использования «Карточка сотрудника» (#814): атрибут появляется у
+  /// всех сотрудников, значение у каждого своё (users.custom_fields) и
+  /// вводится вручную. Привязок к целям может не быть; XOR с isCompany
+  /// (CHECK миграции). Меняется PATCH-ом вместе с набором bindings.
+  employeeCard  Boolean @default(false) @map("employee_card")
   sortOrder     Int     @default(0) @map("sort_order")
   /// Автор определения — plain UUID без FK (пользователь живёт в auth, I3).
   createdById   String? @map("created_by_id") @db.Uuid

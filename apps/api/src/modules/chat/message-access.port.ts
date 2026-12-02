@@ -20,6 +20,8 @@ export interface ChatMessageSnapshot {
   excerpt: string;
   /** Живых вложений-файлов/изображений (стикеры не считаются, #380). */
   attachmentCount: number;
+  /** id живых вложений — проверка выбранных файлов итога (#965). */
+  attachmentIds: string[];
 }
 
 export interface ChatMessageAccess {
@@ -38,4 +40,13 @@ export interface ChatMessageAccess {
   /** Число живых вложений у сообщений (#380): факт задачи, а не зрителя —
    *  членство не проверяется (нужно движку для гейта `result_files`). */
   countAttachments(messageIds: readonly string[], tx?: TransactionClient): Promise<number>;
+  /** Живые вложения результата внутри беседы задачи (#965): выбор по
+   *  файлам действует внутри сообщения; сообщение без выбранных вложений
+   *  отдаёт все свои файлы. Гейт `result_files` не доверяет снимку. */
+  countResultAttachments(
+    taskId: string,
+    messageIds: readonly string[],
+    attachmentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<number>;
 }

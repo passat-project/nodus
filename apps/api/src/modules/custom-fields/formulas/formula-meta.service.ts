@@ -42,7 +42,12 @@ export class FormulaMetaService {
   }
 
   private async load(tx?: TransactionClient): Promise<FormulaRegistrySnapshot> {
-    const rows = await this.repo.list(tx);
+    // Атрибуты, живущие ТОЛЬКО в карточке сотрудника, в формулах не участвуют
+    // (#814): их значения не у записей. Атрибут с галочкой «Карточка
+    // сотрудника» и местом-записью — обычный, формулы задач его видят.
+    const rows = (await this.repo.list(tx)).filter(
+      (row) => !(row.employeeCard && row.bindings.length === 0),
+    );
     const byNumber = new Map<number, FieldDefinitionRow>();
     const byId = new Map<string, FieldDefinitionRow>();
     const bindingFormulas = new Map<string, { definitionId: string; ast: FormulaNode }[]>();

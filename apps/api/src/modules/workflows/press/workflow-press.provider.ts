@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   AuthUser,
+  PressEntryResult,
   PressExcludeBody,
   PressReturnBody,
   PressRoundView,
@@ -8,9 +9,11 @@ import type {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import type { PressCategory } from '../../../core/ports/workflow-press-host.port.js';
 import { PressAdminService } from './press-admin.service.js';
 import { PressRepository } from './press.repository.js';
+import { PressRosterService } from './press-roster.service.js';
 import { PressRoundsService } from './press-rounds.service.js';
 import { PressService } from './press.service.js';
 import type { PressStageState, WorkflowPress } from './workflow-press.port.js';
@@ -25,6 +28,7 @@ import type { PressStageState, WorkflowPress } from './workflow-press.port.js';
 export class WorkflowPressProvider implements WorkflowPress {
   constructor(
     private readonly rounds: PressRoundsService,
+    private readonly roster: PressRosterService,
     private readonly service: PressService,
     private readonly admin: PressAdminService,
     private readonly repo: PressRepository,
@@ -47,13 +51,15 @@ export class WorkflowPressProvider implements WorkflowPress {
     return this.rounds.cancelForRecord(tx, category, recordId);
   }
 
-  assertCanRemove(
+  syncRemoved(
     tx: TransactionClient,
     category: PressCategory,
     recordId: string,
     userIds: readonly string[],
+    actor: WorkflowActor,
+    reason?: string,
   ): Promise<void> {
-    return this.rounds.assertCanRemove(tx, category, recordId, userIds);
+    return this.roster.syncRemoved(tx, category, recordId, userIds, actor, reason);
   }
 
   syncAdded(
@@ -62,7 +68,17 @@ export class WorkflowPressProvider implements WorkflowPress {
     recordId: string,
     userId: string,
   ): Promise<void> {
-    return this.rounds.syncAdded(tx, category, recordId, userId);
+    return this.roster.syncAdded(tx, category, recordId, userId);
+  }
+
+  syncResult(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    userId: string,
+    result: PressEntryResult,
+  ): Promise<void> {
+    return this.roster.syncResult(tx, category, recordId, userId, result);
   }
 
   hasOpenRound(tx: TransactionClient, category: PressCategory, recordId: string): Promise<boolean> {

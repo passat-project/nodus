@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CORRESPONDENCE_EVENTS, ErrorCode } from '@nodus/contracts';
 
-import { DomainException } from '../../../core/errors/domain-exception.js';
 import { LetterResolutionWriter } from './letter-resolution.writer.js';
 import type { LetterDetailRow } from './letter-row.js';
 
@@ -52,7 +51,7 @@ function setup(overrides: Partial<LetterDetailRow> = {}) {
   // Открытый раунд сбора письма (#434): снятие при сборе — 409, добавление —
   // отметка «ждём».
   const press = {
-    assertCanRemove: vi.fn(async () => void 0),
+    syncRemoved: vi.fn(async () => void 0),
     syncAdded: vi.fn(async () => void 0),
   };
   const writer = new LetterResolutionWriter(
@@ -194,23 +193,21 @@ describe('LetterResolutionWriter (#463)', () => {
     kit.letters.replaceParticipants.mockResolvedValueOnce({ added: [OBSERVER], removed: [] });
     await kit.writer.apply({} as never, kit.row, { readerIds: [OBSERVER] }, ACTOR);
     expect(kit.press.syncAdded).toHaveBeenCalledWith({}, 'letter', LETTER, OBSERVER);
-    expect(kit.press.assertCanRemove).not.toHaveBeenCalled();
+    expect(kit.press.syncRemoved).not.toHaveBeenCalled();
   });
 
-  it('снятие участника при открытом сборе — 409, как у задач (#434)', async () => {
+  it('снятие участника при открытом сборе синхронизирует раунд (#434, #965)', async () => {
     const kit = setup();
     kit.letters.replaceParticipants.mockResolvedValueOnce({ added: [], removed: [OLD_OBSERVER] });
-    kit.press.assertCanRemove.mockRejectedValueOnce(
-      DomainException.conflict('Press round is open for these participants', {
-        userIds: [OLD_OBSERVER],
-      }),
+    await kit.writer.apply({} as never, kit.row, { observerIds: [] }, ACTOR);
+    expect(kit.press.syncRemoved).toHaveBeenCalledWith(
+      {},
+      'letter',
+      LETTER,
+      [OLD_OBSERVER],
+      expect.objectContaining({ id: ACTOR }),
     );
-    await expect(
-      kit.writer.apply({} as never, kit.row, { observerIds: [] }, ACTOR),
-    ).rejects.toMatchObject({ code: ErrorCode.CONFLICT, details: { userIds: [OLD_OBSERVER] } });
-    expect(kit.press.assertCanRemove).toHaveBeenCalledWith({}, 'letter', LETTER, [OLD_OBSERVER]);
     expect(kit.press.syncAdded).not.toHaveBeenCalled();
-    expect(kit.events.emit).not.toHaveBeenCalled();
   });
 
   it('срок письма: ISO-момент ложится днём по часовому поясу компании', async () => {

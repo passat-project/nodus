@@ -30,7 +30,7 @@ function definition(id: string, number: number, name: string): CustomFieldDefini
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: number,
     createdAt: STAMP,
     updatedAt: STAMP,
@@ -60,7 +60,12 @@ const DEFINITIONS = [
   {
     ...definition('a0000000-0000-4000-8000-000000000003', 30, 'Папочная'),
     isCompany: false,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [KIND_BUILDING] },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [KIND_BUILDING],
+      employeeCard: false,
+    },
   },
 ];
 

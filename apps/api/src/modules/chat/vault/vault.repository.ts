@@ -42,7 +42,9 @@ export interface VaultLinkRow {
 
 const ATTACHMENT_COLS = Prisma.sql`
   a.id, a.file_id AS "fileId", a.name, a.size, a.mime, a.kind,
-  a.width, a.height, a.duration_ms AS "durationMs", a.thumb_file_id AS "thumbFileId",
+  a.width, a.height, a.duration_ms AS "durationMs", a.waveform,
+  a.transcript_status AS "transcriptStatus", a.transcript_text AS "transcriptText",
+  a.thumb_file_id AS "thumbFileId",
   a.sort_order AS "sortOrder",
   m.id AS "messageId", m.thread_root_id AS "threadRootId", m.seq,
   m.author_id AS "authorId", m.created_at AS "messageCreatedAt"
@@ -86,7 +88,7 @@ export class VaultRepository {
         : opts.kind === 'video'
           ? Prisma.sql`(a.kind = 'video' OR (a.kind = 'file' AND a.mime LIKE 'video/%'))`
           : opts.kind === 'audio'
-            ? Prisma.sql`a.kind = 'file' AND a.mime LIKE 'audio/%'`
+            ? Prisma.sql`(a.kind = 'voice' OR (a.kind = 'file' AND a.mime LIKE 'audio/%'))`
             : Prisma.sql`a.kind = 'file' AND a.mime NOT LIKE 'video/%' AND a.mime NOT LIKE 'audio/%'`;
     const rows = await this.prisma.$queryRaw<VaultAttachmentRow[]>(Prisma.sql`
       SELECT ${ATTACHMENT_COLS} FROM message_attachments a
@@ -194,7 +196,7 @@ export class VaultRepository {
           WHERE m.conversation_id = ${conversationId}::uuid
             AND (${threadScope})
             AND m.deleted_at IS NULL AND NOT m.obliterated
-            AND a.kind = 'file' AND a.mime LIKE 'audio/%') AS audio_count,
+            AND (a.kind = 'voice' OR (a.kind = 'file' AND a.mime LIKE 'audio/%'))) AS audio_count,
         (SELECT COUNT(*) FROM message_attachments a
           JOIN messages m ON m.id = a.message_id
           WHERE m.conversation_id = ${conversationId}::uuid

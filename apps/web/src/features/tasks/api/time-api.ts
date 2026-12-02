@@ -84,6 +84,29 @@ export function useRunningTimer() {
   });
 }
 
+/**
+ * Секунды на табло таймера в момент `now` (#1049): серверная база
+ * `elapsedSeconds` (посчитана на момент ответа/записи в кэш) + дрейф с
+ * момента записи кэша `dataUpdatedAt` — обе точки отсчёта на часах КЛИЕНТА,
+ * поэтому расхождение часов клиента и сервера на табло не влияет. На паузе
+ * база заморожена сервером — без дрейфа. Фолбэк для переходного бэкенда без
+ * полей паузы — прежний расчёт от `startedAt`.
+ */
+export function timerElapsedSeconds(
+  timer: RunningTimer,
+  dataUpdatedAt: number,
+  now: number,
+): number {
+  if (typeof timer.elapsedSeconds === 'number') {
+    const drift =
+      timer.state === 'paused' || dataUpdatedAt <= 0
+        ? 0
+        : Math.max(0, Math.floor((now - dataUpdatedAt) / 1000));
+    return Math.max(0, timer.elapsedSeconds + drift);
+  }
+  return Math.max(0, Math.floor((now - Date.parse(timer.startedAt)) / 1000));
+}
+
 export function useStartTimer(taskId: string) {
   const queryClient = useQueryClient();
   const settle = useSettleTime();
@@ -102,6 +125,12 @@ export function useStartTimer(taskId: string) {
           entryId: crypto.randomUUID(),
           task: { id: detail.id, number: detail.number, title: detail.title },
           startedAt: new Date().toISOString(),
+          // Табло с нуля от момента клика: дрейф считается от dataUpdatedAt
+          // этой записи, серверный ответ заменит базу точным значением (#1049).
+          state: 'running',
+          accumulatedSeconds: 0,
+          pausedAt: null,
+          elapsedSeconds: 0,
         });
       }
       return previous;
@@ -132,6 +161,93 @@ export function useStopTimer() {
       const previous = queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null;
       queryClient.setQueryData(tasksKeys.timer(), null);
       return previous;
+    },
+    onError: (error, _vars, previous) => {
+      queryClient.setQueryData(tasksKeys.timer(), previous);
+      toast.error(errorText(error));
+    },
+    onSettled: (_data, _error, _vars, previous) => settle(previous?.task.id),
+  });
+}
+
+/** Пауза/продолжение минут не пишут — догоняем только табло и открытую
+ *  запись (её pausedAt виден в поповере «Учёт времени»), не трогая витрины. */
+function useSettleTimerToggle() {
+  const queryClient = useQueryClient();
+  return (taskId: string | undefined) => {
+    void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
+    if (taskId) {
+      void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
+    }
+  };
+}
+
+/** Пауза таймера (#1049): табло замирает на видимом числе с клика, плашка
+ *  НЕ пропадает — из паузы выходят продолжением или остановкой. Ошибка
+ *  откатывает к снапшоту. */
+export function usePauseTimer() {
+  const queryClient = useQueryClient();
+  const settle = useSettleTimerToggle();
+  return useMutation({
+    mutationFn: () => api<RunningTimer>('/tasks/timer/pause', { method: 'POST' }),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: tasksKeys.timer() });
+      const previous = queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null;
+      if (previous) {
+        const now = Date.now();
+        const dataUpdatedAt = queryClient.getQueryState(tasksKeys.timer())?.dataUpdatedAt ?? 0;
+        // Заморозка на том числе, что видит пользователь: без пересчёта
+        // табло «прыгало» бы назад на серверную базу ответа (#1049).
+        const frozen = timerElapsedSeconds(previous, dataUpdatedAt, now);
+        queryClient.setQueryData<RunningTimer>(tasksKeys.timer(), {
+          ...previous,
+          state: 'paused',
+          pausedAt: new Date(now).toISOString(),
+          elapsedSeconds: frozen,
+          // Сегмент закрыт — его секунды уходят в накопленное (серверный
+          // ответ заменит точными значениями).
+          accumulatedSeconds: frozen,
+        });
+      }
+      return previous;
+    },
+    onSuccess: (timer) => {
+      queryClient.setQueryData(tasksKeys.timer(), timer);
+      toast.success(ui.tasks.timerPaused);
+    },
+    onError: (error, _vars, previous) => {
+      queryClient.setQueryData(tasksKeys.timer(), previous);
+      toast.error(errorText(error));
+    },
+    onSettled: (_data, _error, _vars, previous) => settle(previous?.task.id),
+  });
+}
+
+/** Продолжение таймера с паузы (#1049): тикание идёт от замороженной базы —
+ *  дрейф считается от момента записи в кэш, а не от startedAt сегмента. */
+export function useResumeTimer() {
+  const queryClient = useQueryClient();
+  const settle = useSettleTimerToggle();
+  return useMutation({
+    mutationFn: () => api<RunningTimer>('/tasks/timer/resume', { method: 'POST' }),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: tasksKeys.timer() });
+      const previous = queryClient.getQueryData<RunningTimer | null>(tasksKeys.timer()) ?? null;
+      if (previous) {
+        const now = Date.now();
+        queryClient.setQueryData<RunningTimer>(tasksKeys.timer(), {
+          ...previous,
+          state: 'running',
+          pausedAt: null,
+          // Новый рабочий сегмент — с момента клика (как сделает сервер).
+          startedAt: new Date(now).toISOString(),
+        });
+      }
+      return previous;
+    },
+    onSuccess: (timer) => {
+      queryClient.setQueryData(tasksKeys.timer(), timer);
+      toast.success(ui.tasks.timerResumed);
     },
     onError: (error, _vars, previous) => {
       queryClient.setQueryData(tasksKeys.timer(), previous);

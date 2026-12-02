@@ -20,6 +20,7 @@ import {
   readConversationResultSchema,
   threadStateListSchema,
   threadWatchResultSchema,
+  voiceListenedResultSchema,
   type ChatMessage,
   type ForwardMessagesBody,
   type MessagePin,
@@ -28,6 +29,7 @@ import {
   type ReadConversationResult,
   type ThreadStateList,
   type ThreadWatchResult,
+  type VoiceListenedResult,
 } from '@nodus/contracts';
 
 import { Audit } from '../../../core/decorators/audit.decorator.js';
@@ -42,6 +44,7 @@ import { MessageReactionsService } from './message-reactions.service.js';
 import { ThreadWatchService } from './thread-watch.service.js';
 import { MessageDtoMapper } from './message-dto.mapper.js';
 import { MessagesService } from './messages.service.js';
+import { VoiceListenService } from '../voice/voice-listen.service.js';
 
 const uuidSchema = z.uuid();
 
@@ -62,6 +65,7 @@ export class MessageActionsController {
     private readonly threads: ThreadWatchService,
     private readonly mapper: MessageDtoMapper,
     private readonly messages: MessagesService,
+    private readonly voiceListens: VoiceListenService,
   ) {}
 
   // ===== Квитанции просмотров =====
@@ -187,6 +191,25 @@ export class MessageActionsController {
   ): Promise<ChatMessage> {
     const result = await this.reactions.toggleReaction(user.id, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
+  }
+
+  // ===== Голосовые сообщения: статус прослушивания (#1172) =====
+
+  @Post('messages/:messageId/listened')
+  @HttpCode(200)
+  @Audit({ action: 'chat.voice_listened', entity: 'message' })
+  @ApiOperation({
+    summary: 'Отметить голосовое сообщение прослушанным текущим пользователем (идемпотентно)',
+  })
+  @ApiOkResponse({ standardSchema: voiceListenedResultSchema })
+  @ApiErrors(400, 401, 404)
+  @ApiIdempotencyKey()
+  markVoiceListened(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+  ): Promise<VoiceListenedResult> {
+    return this.voiceListens.markListened(user.id, conversationId, messageId);
   }
 
   // ===== Пересылка =====

@@ -19,9 +19,11 @@ describe('periodOf / shiftPeriod (#1097)', () => {
     expect(shiftPeriod('year', '2026-06-30', -1)).toBe('2025-06-01');
   });
 
-  it('подписи периода', () => {
+  it('подписи периода (включая неделю на стыке месяцев и годов)', () => {
     expect(periodLabel('month', '2026-12-10')).toBe('Декабрь 2026');
     expect(periodLabel('week', '2026-12-10')).toBe('7 – 13 декабря 2026');
+    expect(periodLabel('week', '2026-12-02')).toBe('30 ноября – 6 декабря 2026');
+    expect(periodLabel('week', '2026-12-30')).toBe('28 декабря 2026 – 3 января 2027');
     expect(periodLabel('day', '2026-12-10')).toBe('10 декабря 2026 г.');
     expect(periodLabel('year', '2026-12-10')).toBe('2026');
   });

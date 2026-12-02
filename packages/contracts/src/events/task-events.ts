@@ -31,6 +31,10 @@ export const TASK_EVENTS = {
   TIME_LOGGED: 'task.time_logged',
   TIMER_STARTED: 'task.timer_started',
   TIMER_STOPPED: 'task.timer_stopped',
+  /** Пауза/продолжение таймера (#1049): личные события сотрудника
+   *  (audience = [userId]), в общую историю задачи не идут. */
+  TIMER_PAUSED: 'task.timer_paused',
+  TIMER_RESUMED: 'task.timer_resumed',
   RESULT_SET: 'task.result_set',
   RELATION_CHANGED: 'task.relation_changed',
   DELETED: 'task.deleted',
@@ -245,6 +249,20 @@ export const taskTimeLoggedPayloadSchema = taskEventBaseSchema.extend({
   spentMinutes: z.number().int(),
 });
 export type TaskTimeLoggedPayload = z.infer<typeof taskTimeLoggedPayloadSchema>;
+
+/** События таймера (#1049): личные, audience = [userId] владельца таймера;
+ *  минут нет — время клиент считает по записи/дочитывает API. */
+export const taskTimerPausedPayloadSchema = taskEventBaseSchema.extend({
+  entryId: z.uuid(),
+  userId: z.uuid(),
+});
+export type TaskTimerPausedPayload = z.infer<typeof taskTimerPausedPayloadSchema>;
+
+export const taskTimerResumedPayloadSchema = taskEventBaseSchema.extend({
+  entryId: z.uuid(),
+  userId: z.uuid(),
+});
+export type TaskTimerResumedPayload = z.infer<typeof taskTimerResumedPayloadSchema>;
 
 /** Личный маршрут «Мой план»: событие только владельцу (audience = [owner]). */
 export const taskPersonalStageEventPayloadSchema = z.object({

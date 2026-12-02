@@ -134,4 +134,45 @@ describe('мутации графика отсутствий: оптимисти
     await waitFor(() => expect(cached().map((item) => item.id)).toEqual(['a2']));
     expect(vi.mocked(api)).toHaveBeenCalledWith('/absences/a1', { method: 'DELETE' });
   });
+
+  it('успешное создание подменяет tempId реальной записью и применяет сдвинутые отпуска (#1171)', async () => {
+    const vacation = absence({ id: 'v1', startDate: '2026-12-10', endDate: '2026-12-14' });
+    const shifted = absence({ id: 'v1', startDate: '2026-12-10', endDate: '2026-12-17' });
+    const created = absence({
+      id: 's1',
+      type: 'sick',
+      startDate: '2026-12-11',
+      endDate: '2026-12-13',
+    });
+    const { wrapper, cached } = setup([vacation]);
+    vi.mocked(api).mockResolvedValueOnce({ ...created, adjusted: [shifted] } as never);
+    const { result } = renderHook(() => useCreateAbsence(), { wrapper });
+
+    act(() => {
+      result.current.mutate({
+        userId: USER,
+        type: 'sick',
+        startDate: '2026-12-11',
+        endDate: '2026-12-13',
+      });
+    });
+    await waitFor(() => expect(cached().some((item) => item.id === 's1')).toBe(true));
+    expect(cached().some((item) => item.id.startsWith('optimistic-'))).toBe(false);
+    expect(cached().find((item) => item.id === 'v1')?.endDate).toBe('2026-12-17');
+  });
+
+  it('перенос за пределы окна убирает запись из кэша этого окна (#1171)', async () => {
+    const { wrapper, cached } = setup([absence()]);
+    const pending = deferred<unknown>();
+    vi.mocked(api).mockReturnValue(pending.promise as never);
+    const { result } = renderHook(() => useUpdateAbsence(), { wrapper });
+
+    act(() => {
+      result.current.mutate({
+        id: 'a1',
+        patch: { startDate: '2027-02-01', endDate: '2027-02-05' },
+      });
+    });
+    await waitFor(() => expect(cached()).toHaveLength(0));
+  });
 });

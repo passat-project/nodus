@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect } from 'react';
-import { Outlet } from '@tanstack/react-router';
+import { Outlet, useNavigate } from '@tanstack/react-router';
 import type { OpenLetterEvent } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -30,6 +30,7 @@ import { useWhatsNewAutoOpen } from '../../features/whats-new/model/use-whats-ne
 import { useAbsenceStatusSync } from '../../shared/absences/use-absence-status-sync.js';
 import { useUnreadTitle } from '../../shared/chat/unread-title.js';
 import { useDesktopBridge } from '../../shared/desktop/use-desktop-bridge.js';
+import { useTimerWidgetBridge } from '../../features/tasks/model/timer-widget-bridge.js';
 import { desktopSetUiTheme, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { useChatSocket } from '../../shared/socket/use-chat-socket.js';
 import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
@@ -50,6 +51,7 @@ import { TopBar } from './top-bar.js';
 import { useCardStack, useOpenCard, useOpenCards, useReplaceTopCard } from './use-card-stack.js';
 import { useLinkInterception } from './use-link-interception.js';
 import { startSearchSession } from '../../features/search/model/search-session.js';
+import { startNotificationsSession } from '../../features/notifications/model/notifications-session.js';
 import { startChatDraftsSession } from '../../shared/chat/chat-drafts-session.js';
 import { startPreferencesSync } from '../../shared/preferences/ui-prefs-sync.js';
 import { startViewsSession } from '../../shared/views/views-session.js';
@@ -69,13 +71,18 @@ function ShellFallback() {
  * для будущей итерации живого фона, тест graph-stress). */
 export function AppShell() {
   const theme = useShellStore((s) => s.theme);
+  const navigate = useNavigate();
   const openCard = useOpenCard();
   const openCards = useOpenCards();
   const cardStack = useCardStack();
   const replaceTopCard = useReplaceTopCard();
-  // Ссылки портала (#644): внутренние карточки — стеком, внешние в десктопе —
-  // системным браузером через мост open_external (иначе клики глушились ACL).
-  useLinkInterception(openCards);
+  // Ссылки портала (#644, #1126): внутренние карточки — стеком, адреса своего
+  // портала — роутером (модификатор/средний клик — новой вкладкой), внешние в
+  // десктопе — системным браузером через мост open_external.
+  useLinkInterception(
+    openCards,
+    useCallback((href: string) => void navigate({ href }), [navigate]),
+  );
   // Геометрия вьюера вложений = канон карточек (ADR-0009): правый край у
   // служебной полосы; на модуле мессенджера полоса скрыта — stripW=0.
   const railHidden = useRailHidden();
@@ -114,6 +121,9 @@ export function AppShell() {
     // Строка и фильтры поиска — на пользователя (#952, AUD-005): вышедший
     // сотрудник не оставляет свой запрос следующему в этой вкладке.
     startSearchSession();
+    // Личные будила уведомлений (тосты, сводная, карточка) — на пользователя
+    // (AUD-005): следующий вошедший не видит превью чужих сообщений.
+    startNotificationsSession();
     // Чанки остальных разделов и движок PDF — в свободное время (#1051):
     // следующий клик по разделу не ждёт загрузки.
     void startModuleWarmup();
@@ -137,6 +147,9 @@ export function AppShell() {
     [openCard],
   );
   useDesktopBridge({ onOpenLetter: openLetterFromPopup });
+  // Плашка таймера оболочки (#1049): пуш состояния таймера/настроек/темы и
+  // действия из плашки (pause/resume/stop/open-task/update-settings).
+  useTimerWidgetBridge();
   // Тосты уведомлений (#100): поверх карточек (z-[70] внутри хоста).
   const stressMode =
     typeof window !== 'undefined' &&

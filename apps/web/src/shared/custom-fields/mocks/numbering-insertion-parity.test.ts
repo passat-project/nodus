@@ -56,7 +56,12 @@ function counterBody(name: string, bindings: string[], fieldNumber: number) {
   return {
     type: 'counter',
     name,
-    bindings: { processTypeIds: bindings, projectTypeIds: [], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: bindings,
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     numbering: ruleWith(fieldNumber),
   };
 }

@@ -1,9 +1,15 @@
 import { ArrowDownIcon } from 'lucide-react';
-import type { RefObject } from 'react';
+import { useRef, type RefObject } from 'react';
 import { ui } from '@nodus/contracts';
 import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
 
-import { isMessageFullyVisible, scrollMessageIntoView, scrollToEndSmooth } from './scroll-jump.js';
+import {
+  fastJumpToEnd,
+  fastJumpToMessage,
+  isMessageFullyVisible,
+  scrollMessageIntoView,
+} from './scroll-jump.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
  * Стрелка «вниз» ленты беседы (раунд 4, вердикты владельца): пока первое
@@ -35,6 +41,7 @@ export function FeedScrollerButton({
   viewportRef,
   unreadCount = 0,
   onBeforeNavigate,
+  feedWindow = null,
 }: {
   /** Таргет стрелки без плашки (ленты каналов/тредов): id первого
    *  непрочитанного корня. В беседе цель берётся из DOM-якоря плашки. */
@@ -46,6 +53,9 @@ export function FeedScrollerButton({
    *  начинающаяся анимация прокрутки (#845). Цель скролла берётся из DOM-якоря
    *  самой плашки (`data-divider-for`), поэтому рассинхрона быть не может. */
   onBeforeNavigate?: () => void;
+  /** Механика окна ленты (#1134): цель вне окна DOM — перелёт ведёт таблица
+   *  окна, окно следует за экраном. */
+  feedWindow?: FeedWindowApi | null;
 }) {
   const content = (
     <>
@@ -63,47 +73,66 @@ export function FeedScrollerButton({
       ) : null}
     </>
   );
+  /** Живая граница непрочитанных — по рефу: `onBeforeNavigate` (синк плашки)
+   *  перерисовывает хост ДО навигации, и замыкание клика держит устаревший id
+   *  — уже прочитанное сообщение. С окном ленты клетка плашки может быть
+   *  вне DOM, и запасная цель — именно эта строка. */
+  const liveUnreadId = useRef(firstUnreadId);
+  liveUnreadId.current = firstUnreadId;
   return (
     <MessageScrollerButton
       onClick={(event) => {
         onBeforeNavigate?.();
-        const viewport = viewportRef.current;
-        // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
-        // оказывается у верхней кромки, без рассинхрона с id сообщения.
-        if (!viewport) return;
-        const anchor = viewport.querySelector<HTMLElement>('[data-divider-for]');
-        // Беседа: цель — клетка плашки (по построению у верхней кромки).
-        // Канал/тред: плашки нет, цель — первый непрочитанный корень.
-        const target =
-          anchor ??
-          (firstUnreadId
-            ? viewport.querySelector<HTMLElement>(
-                `[data-message-id="${CSS.escape(firstUnreadId)}"]`,
-              )
-            : null);
-        // Границы нет или она уже видна — «в конец». ВСЕГДА своей плавной
-        // анимацией: штатный скролл примитива мгновенный, и повторное
-        // нажатие (плашка снята прочтением) телепортировало ленту (#845).
-        if (!target || isMessageFullyVisible(target, viewport)) {
-          event.preventDefault();
-          scrollToEndSmooth(viewport);
-          return;
-        }
         event.preventDefault();
-        scrollMessageIntoView(
-          () =>
-            viewport.querySelector<HTMLElement>(
-              anchor
-                ? '[data-divider-for]'
-                : `[data-message-id="${CSS.escape(firstUnreadId ?? '')}"]`,
-            ),
-          viewport,
-          {
-            align: 'start',
-            margin: anchor ? 8 : 48,
-            behavior: 'smooth',
-          },
-        );
+        const viewport = viewportRef.current;
+        if (!viewport) return;
+        navigate();
+        function navigate(): void {
+          if (!viewport) return;
+          const unreadId = liveUnreadId.current;
+          // Цель — КЛЕТКА плашки (DOM-якорь после синка): плашка по построению
+          // оказывается у верхней кромки, без рассинхрона с id сообщения.
+          const dividerOf = (): HTMLElement | null =>
+            viewport.querySelector<HTMLElement>('[data-divider-for]');
+          const rowOf = (): HTMLElement | null =>
+            unreadId
+              ? viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unreadId)}"]`)
+              : null;
+          const anchor = dividerOf();
+          const target = anchor ?? rowOf();
+
+          // Граница уже полностью видна — едем в самый низ (единым плавным
+          // Telegram-перелётом, без трёхэтапных рывков).
+          if (target && isMessageFullyVisible(target, viewport)) {
+            fastJumpToEnd(viewport, feedWindow, 'smooth');
+            return;
+          }
+
+          // Цель есть в ленте (в DOM либо за окном): единый плавный 60-fps
+          // Telegram-перелёт — если далеко, один раз монтирует окно у цели
+          // и плавно доезжает последние ~1.25 экрана без пересборок DOM.
+          if (unreadId && feedWindow) {
+            const jumped = fastJumpToMessage(viewport, unreadId, feedWindow, {
+              align: 'start',
+              margin: (node) => (node.hasAttribute('data-divider-for') ? 14 : 48),
+              findRow: () => dividerOf() ?? rowOf(),
+            });
+            if (jumped) return;
+          }
+
+          // Без окна ленты (либо граница вне кэша): в DOM есть цель — едем к
+          // ней; иначе — плавно в конец ленты.
+          if (target) {
+            scrollMessageIntoView(() => (anchor ? dividerOf() : rowOf()), viewport, {
+              align: 'start',
+              margin: anchor ? 8 : 48,
+              behavior: 'smooth',
+              afterScroll: feedWindow?.afterScroll,
+            });
+            return;
+          }
+          fastJumpToEnd(viewport, feedWindow, 'smooth');
+        }
       }}
     >
       {content}

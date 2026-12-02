@@ -2,7 +2,6 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { pressConfigSchema, type PressRoundView } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -22,12 +21,11 @@ import { pressRoundViewOf } from './press-view.js';
 import type { PressStageState } from './workflow-press.port.js';
 
 /**
- * Жизненный цикл раунда сбора (#434, #463): старт при входе записи в стадию
- * с коллективной кнопкой, снимок источников и окна, чтение для карточки.
- * Один открытый раунд на запись (partial unique); смена стадии/кнопки
- * закрывает прежний раунд. «Приостановлена/Отложена» прогресс НЕ сбрасывает:
- * раунд переживает паузу и продолжается после «Продолжить» (решение владельца
- * 11.11.2026). Завершённый раунд остаётся читаемым (аналитика/CSV).
+ * Жизненный цикл раунда сбора (#434, #463, #965): старт при входе записи в
+ * стадию с коллективной кнопкой, снимок источников и окна, чтение для карточки.
+ * Состав синхронизируется при изменении участников через `PressRosterService`
+ * (#965). Один открытый раунд на запись (partial unique); смена стадии/кнопки
+ * закрывает прежний раунд. «Приостановлена/Отложена» прогресс НЕ сбрасывает.
  *
  * Категорию записи движок не знает: блокировку, состав источников, видимость
  * и события отдаёт хост `WorkflowPressHost` (задачи, письма).
@@ -194,54 +192,6 @@ export class PressRoundsService {
     await this.repo.cancelOpenRound(tx, category, recordId, new Date());
   }
 
-  /** Снятие участника при открытом раунде запрещено (#434, security): иначе
-   *  снятый сохраняет доступ через `pressTaskIds`, может закрыть запись и
-   *  одновременно блокирует кворум «все». Состав раунда — снимок на старте;
-   *  сначала завершают сбор. */
-  async assertCanRemove(
-    tx: TransactionClient,
-    category: PressCategory,
-    recordId: string,
-    userIds: readonly string[],
-  ): Promise<void> {
-    if (userIds.length === 0) return;
-    const round = await this.repo.findOpenRound(tx, category, recordId);
-    if (!round) return;
-    const wanted = new Set(userIds);
-    const blocked = round.entries
-      .filter((entry) => wanted.has(entry.userId) && entry.state !== 'excluded')
-      .map((entry) => entry.userId);
-    if (blocked.length > 0) {
-      throw DomainException.conflict('Press round is open for these participants', {
-        userIds: blocked,
-      });
-    }
-  }
-
-  /** Добавленный участник входит в открытый раунд отметкой «ждём» (#434):
-   *  источник раунда решается заново, но только для этого человека. */
-  async syncAdded(
-    tx: TransactionClient,
-    category: PressCategory,
-    recordId: string,
-    userId: string,
-  ): Promise<void> {
-    const round = await this.repo.findOpenRound(tx, category, recordId);
-    if (!round) return;
-    const existing = round.entries.find((entry) => entry.userId === userId);
-    if (existing) {
-      if (existing.state === 'excluded') {
-        await this.repo.updateEntry(tx, existing.id, { state: 'waiting', returnReason: null });
-      }
-      return;
-    }
-    const config = pressConfigSchema.parse(round.config);
-    const resolved = await this.sources.resolve(tx, category, recordId, config);
-    if (!resolved.some((entry) => entry.userId === userId)) return;
-    const order = Math.max(-1, ...round.entries.map((entry) => entry.order)) + 1;
-    await this.repo.addEntry(tx, round.id, userId, order);
-  }
-
   /** Есть ли открытый раунд (#434): false — источники пусты или запись
    *  вышла из стадии; движок разрешает обычный переход как fallback. */
   async hasOpenRound(
@@ -338,7 +288,13 @@ export class PressRoundsService {
       [...new Set(round.entries.map((entry) => entry.userId))],
       tx,
     );
-    const names = new Map(refs.map((ref) => [ref.id, ref.displayName]));
-    return pressRoundViewOf(round, viewerId, (userId) => names.get(userId) ?? '—', canManage);
+    const byId = new Map(refs.map((ref) => [ref.id, ref]));
+    return pressRoundViewOf(
+      round,
+      viewerId,
+      (userId) => byId.get(userId)?.displayName ?? '—',
+      canManage,
+      (userId) => byId.get(userId)?.avatarUrl ?? null,
+    );
   }
 }

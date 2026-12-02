@@ -127,6 +127,8 @@ export function FieldsTab() {
           return projectTypeIds.length > 0;
         case 'node':
           return nodeKindIds.length > 0;
+        case 'employee':
+          return definition.bindings.employeeCard;
       }
     };
     return all
@@ -214,7 +216,9 @@ export function FieldsTab() {
               ? ui.customFields.page.emptySearch
               : module === 'company'
                 ? ui.customFields.page.emptyCompany
-                : ui.customFields.page.empty
+                : module === 'employee'
+                  ? ui.customFields.page.emptyEmployee
+                  : ui.customFields.page.empty
           }
           rowMenu={(definition) =>
             fieldRowMenu({

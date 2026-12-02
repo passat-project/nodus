@@ -6,9 +6,10 @@ import { cn } from '@nodus/ui/lib/utils';
 import { withoutPatronymic } from '../lib/format.js';
 import { personTone } from '../ui/person-tone.js';
 import type { ChatDraft } from './chat-drafts.js';
+import { formatVoiceDuration } from './voice/voice-format.js';
 
 /** Подпись медийного оригинала без текста (канон Telegram reply_media:
- *  «Фото» / «Файл» в цитате; стикер — «Стикер 🙂» с эмодзи пака, #288). */
+ *  «Фото» / «Видео» / «Голосовое сообщение · 0:24» / «Файл» / «Стикер 🙂»). */
 function replySnippet(draft: ChatDraft): string {
   const reply = draft.reply;
   if (!reply) return '';
@@ -16,6 +17,11 @@ function replySnippet(draft: ChatDraft): string {
   if (reply.snippet) return reply.snippet;
   if (reply.attachmentKind === 'image') return ui.chat.quotePhoto;
   if (reply.attachmentKind === 'video') return ui.chat.quoteVideo;
+  if (reply.attachmentKind === 'voice') {
+    return reply.voiceDurationMs
+      ? `${ui.chat.voice} · ${formatVoiceDuration(reply.voiceDurationMs)}`
+      : ui.chat.voice;
+  }
   if (reply.attachmentKind === 'sticker')
     return reply.stickerEmoji
       ? `${ui.chat.stickerPreview} ${reply.stickerEmoji}`

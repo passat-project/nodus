@@ -4,7 +4,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ErrorCode, type DepartmentNode } from '@nodus/contracts';
 
 import { DEPARTMENTS_TREE_PATH } from '../../../../shared/api/departments-list.js';
+import { demoCustomFieldDefinitions } from '../../../../shared/mocks/data/custom-fields.js';
 import { demoDepartments } from '../../../../shared/mocks/data/departments.js';
+import { fieldIds } from '../../../../shared/mocks/data/field-ids.js';
 import { demoPositions } from '../../../../shared/mocks/data/positions.js';
 import { userIds } from '../../../../shared/mocks/data/users.js';
 import { directoryHandlers } from './directory-handlers.js';
@@ -129,6 +131,46 @@ describe('моки подразделений: глава/зам — одно м
 
     expect(response.status).toBe(400);
     expect(((await response.json()) as { code: string }).code).toBe('VALIDATION_FAILED');
+  });
+});
+
+describe('моки атрибутов сотрудника: /me (#814)', () => {
+  const ME_URL = '/api/v1/directory/users/me';
+  const patch = (body: Record<string, unknown>) =>
+    fetch(ME_URL, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it('свой employee-атрибут: 200, null удаляет, чужой/неизвестный — 422', async () => {
+    const employeeId = fieldIds.employeeLegalPosition;
+    const set = await patch({ customFields: { [employeeId]: 'Проба мока 814' } });
+    expect(set.status).toBe(200);
+    expect(
+      ((await set.json()) as { customFields: Record<string, string> }).customFields,
+    ).toMatchObject({ [employeeId]: 'Проба мока 814' });
+
+    const cleared = await patch({ customFields: { [employeeId]: null } });
+    expect(cleared.status).toBe(200);
+    expect(
+      ((await cleared.json()) as { customFields: Record<string, string> }).customFields,
+    ).not.toHaveProperty(employeeId);
+
+    const unknown = await patch({ customFields: { [crypto.randomUUID()]: 'x' } });
+    expect(unknown.status).toBe(422);
+    expect(((await unknown.json()) as { code: string }).code).toBe(
+      ErrorCode.CUSTOM_FIELD_VALUE_INVALID,
+    );
+
+    // Не-employee определение — чужой ключ для этого места.
+    const foreign = demoCustomFieldDefinitions.find((entry) => !entry.bindings.employeeCard)!;
+    const wrong = await patch({ customFields: { [foreign.id]: 'x' } });
+    expect(wrong.status).toBe(422);
+
+    // Strict-allowlist профиля в моке не ослаблен.
+    const forbidden = await patch({ workRate: 0.5 });
+    expect(forbidden.status).toBe(400);
   });
 });
 

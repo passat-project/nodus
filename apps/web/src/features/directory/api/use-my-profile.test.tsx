@@ -63,6 +63,7 @@ const card = (overrides: Partial<UserCard> = {}): UserCard => ({
   workdayStart: null,
   avatarUrl: null,
   roles: [],
+  customFields: {},
   createdAt: '2026-09-24T09:00:00Z',
   updatedAt: '2026-09-24T09:00:00Z',
   ...overrides,
@@ -100,7 +101,7 @@ describe('useUpdateMyProfile (#923)', () => {
     });
 
     await act(async () => {
-      result.current.mutate({ firstName: 'Пётр' });
+      result.current.mutate({ body: { firstName: 'Пётр' } });
     });
 
     const optimistic = client.getQueryData(directoryKeys.userCard(ME)) as UserCard;
@@ -129,7 +130,7 @@ describe('useUpdateMyProfile (#923)', () => {
     });
 
     await act(async () => {
-      result.current.mutate({ firstName: 'Пётр' });
+      result.current.mutate({ body: { firstName: 'Пётр' } });
     });
     expect((client.getQueryData(directoryKeys.userCard(ME)) as UserCard).firstName).toBe('Пётр');
 
@@ -144,6 +145,50 @@ describe('useUpdateMyProfile (#923)', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect((client.getQueryData(directoryKeys.userCard(ME)) as UserCard).firstName).toBe('Иван');
     expect(useAuthStore.getState().user?.displayName).toBe('Иванов Иван');
+  });
+
+  it('свои атрибуты: патч ключей мержится, null удаляет, ссылки — сразу, ошибка откатывает', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(
+      directoryKeys.userCard(ME),
+      card({
+        customFields: { 'cf-a': 'А', 'cf-b': 'Б' },
+        customFieldRefs: [
+          { kind: 'user', id: 'u-1', name: 'Иван', avatarUrl: null, archived: false },
+        ],
+      }),
+    );
+    const gate = deferred<Response>();
+    stubMutation(gate.promise);
+    const { result } = renderHook(() => useUpdateMyProfile(), {
+      wrapper: makeWrapper(client),
+    });
+
+    await act(async () => {
+      result.current.mutate({
+        body: { customFields: { 'cf-a': 'А2', 'cf-b': null } },
+        customFieldRefs: [
+          { kind: 'user', id: 'u-2', name: 'Пётр', avatarUrl: null, archived: false },
+        ],
+      });
+    });
+
+    const optimistic = client.getQueryData(directoryKeys.userCard(ME)) as UserCard;
+    expect(optimistic.customFields).toEqual({ 'cf-a': 'А2' });
+    expect(optimistic.customFieldRefs?.map((ref) => ref.id)).toEqual(['u-1', 'u-2']);
+
+    await act(async () => {
+      gate.resolve(
+        new Response(JSON.stringify({ code: 'VALIDATION_FAILED', message: 'bad', traceId: 't' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    const rolledBack = client.getQueryData(directoryKeys.userCard(ME)) as UserCard;
+    expect(rolledBack.customFields).toEqual({ 'cf-a': 'А', 'cf-b': 'Б' });
+    expect(rolledBack.customFieldRefs?.map((ref) => ref.id)).toEqual(['u-1']);
   });
 });
 

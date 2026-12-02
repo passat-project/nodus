@@ -68,11 +68,16 @@ export class AbsenceHistoryRepository {
     action?: AbsenceHistoryAction;
     limit: number;
   }): Promise<AbsenceHistoryRow[]> {
+    // Явный выбор фильтра сотрудника исключает случайную перезапись ключа `userId`.
+    const userFilter = params.userId
+      ? { userId: params.userId }
+      : params.userIds
+        ? { userId: { in: [...params.userIds] } }
+        : {};
     const rows = await this.prisma.absenceHistory.findMany({
       where: {
         createdAt: { gte: params.from, lte: params.to },
-        ...(params.userId ? { userId: params.userId } : {}),
-        ...(params.userIds ? { userId: { in: [...params.userIds] } } : {}),
+        ...userFilter,
         ...(params.action ? { action: params.action } : {}),
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

@@ -68,7 +68,7 @@ describe('TaskPressEvents (#434)', () => {
       RECORD,
       'u1',
       'Завершить',
-      { text: 'Итог', messageIds: [], fileCount: 2, minutes: 30, date: null },
+      { text: 'Итог', messageIds: [], attachmentIds: [], fileCount: 2, minutes: 30, date: null },
       1,
       2,
     );

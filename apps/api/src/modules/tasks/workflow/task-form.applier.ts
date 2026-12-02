@@ -62,6 +62,7 @@ export class TaskFormApplier {
     const fields: Record<string, { from: unknown; to: unknown }> = {};
     let timeEntryId: string | null = null;
     let result: WorkflowFormApplied['result'] = null;
+    let previousAssigneeId: string | null = null;
 
     // Окно может прислать формульные слоты (always-send) даже актору без
     // права правки. Это не его ручной ввод: переход не блокируем, поля
@@ -99,14 +100,12 @@ export class TaskFormApplier {
       if (input.fields.assigneeId !== undefined && input.fields.assigneeId !== task.assigneeId) {
         // Секретный проект: новый ответственный — только участник проекта;
         // лок строки проекта исключает гонку с open→secret (#541).
-        // Открытый раунд сбора: прежний ответственный не может быть снят
-        // молча — иначе он сохранит доступ и право закрыть задачу (#434).
-        await this.press.assertCanRemove(tx, 'task', taskId, [task.assigneeId]);
         if (task.projectId) {
           await this.projects.lockProject(tx, task.projectId);
           await this.projects.assertMembersAllowed(task.projectId, [input.fields.assigneeId]);
         }
         patch.assigneeId = input.fields.assigneeId;
+        previousAssigneeId = task.assigneeId;
         keys.push('assigneeId');
         fields.assignee = { from: task.assigneeId, to: input.fields.assigneeId };
       }
@@ -144,7 +143,11 @@ export class TaskFormApplier {
             written.customFieldChanges.map((change) => change.fieldId),
           );
         }
-        // Новый ответственный входит в открытый раунд, если его даёт источник.
+        // Прежний ответственный уходит из раунда, если его больше не даёт
+        // источник; новый входит, если источник его включает (#965).
+        if (previousAssigneeId) {
+          await this.press.syncRemoved(tx, 'task', taskId, [previousAssigneeId], actor);
+        }
         if (patch.assigneeId) await this.press.syncAdded(tx, 'task', taskId, patch.assigneeId);
         // Смена ответственного меняет права на СЛЕДУЮЩИЕ разделы: время и
         // итог перепроверяются по свежим ролям (иначе актор, передавший
@@ -173,16 +176,22 @@ export class TaskFormApplier {
         throw DomainException.forbidden('Result change not allowed');
       }
       const messageIds = [...new Set(input.result.messageIds)];
+      const attachmentIds = [...new Set(input.result.attachmentIds ?? [])];
       // Чужое/удалённое/чужая беседа — одинаковый 404 (без оракула).
       const snaps = await this.messages.taskMessages(taskId, messageIds, actor.id, tx);
       if (snaps.length !== messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
+      // Выбранный файл обязан быть вложением этих сообщений (#965).
+      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds));
+      if (attachmentIds.some((id) => !allowed.has(id))) {
+        throw DomainException.notFound('Attachment not found');
+      }
       const created = await this.revisions.create(
         tx,
         actor.id,
         current,
-        { text: input.result.text, messageIds },
+        { text: input.result.text, messageIds, attachmentIds },
         snaps,
       );
       result = {

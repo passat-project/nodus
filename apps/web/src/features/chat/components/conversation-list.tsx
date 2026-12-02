@@ -75,11 +75,13 @@ function RowPreview({ conversation }: { conversation: ConversationListItem }) {
           ? ui.chat.quotePhoto
           : last.attachments[0]?.kind === 'video'
             ? ui.chat.quoteVideo
-            : last.attachments[0]?.kind === 'sticker'
-              ? ui.chat.stickerPreview
-              : last.attachments[0]
-                ? ui.chat.quoteFile
-                : '')
+            : last.attachments[0]?.kind === 'voice'
+              ? ui.chat.voice
+              : last.attachments[0]?.kind === 'sticker'
+                ? ui.chat.stickerPreview
+                : last.attachments[0]
+                  ? ui.chat.quoteFile
+                  : '')
     : '';
   return <span className="truncate text-xs text-muted-foreground">{text}</span>;
 }

@@ -164,7 +164,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.LIST_EXPORT_COLUMN_INVALID]: 'Колонку выгрузки собрать не удалось',
   [ErrorCode.ABSENCE_TYPE_NOT_ALLOWED]: 'Эту причину отсутствия может указать только отдел кадров',
   [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: 'Выберите действующего сотрудника',
-  [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты отсутствия',
+  [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты и время отсутствия',
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]:
     'У сотрудника уже есть отсутствие без даты окончания — сначала укажите, когда оно закончилось',
   [ErrorCode.LETTER_PDF_NOT_READY]:

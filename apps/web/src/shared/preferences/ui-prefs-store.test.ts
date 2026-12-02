@@ -179,3 +179,21 @@ describe('ui-prefs-store: личные области вкладок и ключ
     ]);
   });
 });
+
+describe('ui-prefs-store: настройки плашки таймера (#1049)', () => {
+  it('setTimerWidget пишет частичный патч, не затирая переданное ранее', () => {
+    useUiPrefsStore.getState().setTimerWidget({ expanded: true });
+    expect(useUiPrefsStore.getState().personal.timerWidget).toEqual({ expanded: true });
+    // Второй патч приходит без expanded — прежнее значение выживает.
+    useUiPrefsStore.getState().setTimerWidget({ showSeconds: true });
+    expect(useUiPrefsStore.getState().personal.timerWidget).toEqual({
+      expanded: true,
+      showSeconds: true,
+    });
+  });
+
+  it('гидратация с сервера заменяет личный слой целиком', () => {
+    useUiPrefsStore.getState().replacePersonal({ timerWidget: { expanded: false } });
+    expect(useUiPrefsStore.getState().personal.timerWidget).toEqual({ expanded: false });
+  });
+});

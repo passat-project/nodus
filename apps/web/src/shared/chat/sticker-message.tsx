@@ -9,6 +9,7 @@ import { MessageMeta } from './message-meta.js';
 import { MessageReactions } from './chat-message.js';
 import { useJumpStore } from './jump-store.js';
 import { ReplyHeader } from './message-headers.js';
+import { SelectRing } from './message-media-bubble.js';
 import { ReactionPicker } from './reaction-picker.js';
 import { StickerWindowTrigger } from './sticker-pack-window.js';
 
@@ -29,11 +30,10 @@ export function stickerAttachmentOf(message: ChatMessage): MessageAttachment | u
  *  208 CSS px (≈260 экранных при ui-scale 1.25) — паритет Telegram Desktop
  *  (maxStickerSize 256px, research Exa; вердикт владельца 01.10 #175).
  *  Мягкие углы (#288, вердикт владельца 14.10): скругление CSS-клипом,
- *  файлы не обрабатываются. Именно MAX, а не фиксированный квадрат:
- *  бокc обнимает картинку (сохраняя пропорции), иначе у неквадратных
- *  стикеров радиус резал углы ПУСТЫХ полей object-contain, а не рисунка
- *  (репро владельца 14.10: «прямоугольный не скруглился»). */
-export const stickerFeedClass = 'max-h-52 max-w-52 rounded-2xl object-contain';
+ *  файлы не обрабатываются. Именно MAX + block h-auto w-auto, а не
+ *  фиксированный квадрат: бокс обнимает саму картинку до пикселя без
+ *  inline-зазора снизу и без пустых полей object-contain (#1182). */
+export const stickerFeedClass = 'block h-auto w-auto max-h-52 max-w-52 rounded-2xl object-contain';
 
 /** Рендер одного стикера — в собственном модуле `sticker-glyph.ts` (#288:
  *  глиф нужен цитате ответа в message-headers без цикла импортов). */
@@ -69,6 +69,7 @@ export const StickerMessageView = memo(function StickerMessageView({
   const align = useChatPrefs((s) => s.align);
   const atEnd = mine && align === 'both';
   const meta = attachment.sticker ?? null;
+  const hasReactionsRow = reactionsRow !== undefined || message.reactions.length > 0;
   return (
     <Message align={atEnd ? 'end' : 'start'} className="group/msg">
       {/* Аватар автора — ВИДИМЫЙ (вердикт владельца 30.09: «скидываются
@@ -92,20 +93,18 @@ export const StickerMessageView = memo(function StickerMessageView({
         <span data-slot="sticker-message" className="flex w-fit flex-col">
           {/* Ряд «глиф + цитата» (#297, ревизия владельца 15.10, модель
               Telegram): цитата СПРАВА от глифа (у своих — слева, row-reverse),
-              ВНЕ плиты выделения и с зазором, в который проходит рамка
-              селекта: цитата больше не растягивает строку стикера и не
-              уводит якорь реакций от глифа (репорт владельца: «стикер 160px,
-              цитата 220px, реакции далеко»). */}
+              ВНЕ контура выделения и с зазором: цитата не растягивает строку
+              стикера и не уводит якорь реакций от глифа. */}
           <span className={cn('flex w-fit items-start gap-1.5', atEnd && 'flex-row-reverse')}>
-            {/* Плита выделения — ТОЛЬКО глиф (канон 14.10: рамка обнимает
-                стикер); она же якорь ховер-пилюли реакций и метки времени
-                (group/bubble + relative). В базе прозрачна с прозрачным
-                бордером (layout стабилен), data-selected красит целиком
-                (globals.css). */}
+            {/* Обёртка тела стикера (#1182): размер строго равен размеру самой
+                картинки (0px padding и 0px border), поэтому рамка выделения
+                (SelectRing + media-shield поверх, единый стиль с MediaMessage)
+                идёт ровно по границе изображения, а ховер-пилюля реакций и
+                «Ответить» сидят вплотную на углах картинки. */}
             <span className="group/bubble relative flex w-fit flex-col">
               <span
                 data-slot="sticker-body"
-                className="flex w-fit flex-col rounded-2xl border border-transparent p-2"
+                className="relative flex w-fit flex-col overflow-hidden rounded-2xl"
               >
                 <StickerWindowTrigger message={message} attachment={attachment} plate={false}>
                   <StickerGlyph
@@ -115,6 +114,12 @@ export const StickerMessageView = memo(function StickerMessageView({
                     className={stickerFeedClass}
                   />
                 </StickerWindowTrigger>
+                <span
+                  aria-hidden
+                  data-slot="media-shield"
+                  className="pointer-events-none absolute inset-0"
+                />
+                <SelectRing className="rounded-2xl" />
               </span>
               {/* Метка времени стикера — ТОЛЬКО по ховеру и СБОКУ глифа снизу
                   (Telegram; вердикт владельца 15.10): под глифом её пересекал
@@ -123,7 +128,7 @@ export const StickerMessageView = memo(function StickerMessageView({
                   ховеру панели реакций. */}
               <span
                 className={cn(
-                  // Правее кружка реакций (пилюля торчит за плиту на 12dp):
+                  // Правее кружка реакций (пилюля торчит за край на 12dp):
                   // ml/mr-3.5 = 14dp — метка не пересекает кружок (репорт
                   // владельца 15.10, ревизия 2). Заливка-пилюля как в
                   // Telegram — читается на любом фоне ленты.
@@ -142,16 +147,12 @@ export const StickerMessageView = memo(function StickerMessageView({
                 ? null
                 : (children ?? <ReactionPicker message={message} atEnd={atEnd} />)}
             </span>
-            {/* Цитата ответа (#288): связь стикер-ответ видима; клик — прыжок
-                с подсветкой. Ширина фикс w-40, длинное обрезается; стоит
-                В ПОТОКЕ рядом с глифом (наложение на глиф запрещено
-                вердиктом 14.10), верхняя кромка — по верхней кромке глифа
-                (mt-2 = паддинг плиты). Фон — штатная полупрозрачная цитата. */}
+            {/* Цитата ответа (#288/#1182): связь стикер-ответ видима; клик —
+                прыжок с подсветкой. Ширина фикс w-40, длинное обрезается;
+                стоит В ПОТОКЕ рядом с глифом, верхняя кромка совпадает с
+                верхней кромкой глифа (внешних паддингов у стикера нет). */}
             {message.reply ? (
-              // Верх цитаты — ТОЧНО по верху глифа: паддинг плиты p-2 + её
-              // бордер 1px (ревизия владельца 15.10: цитата висела на пару
-              // пикселей выше стикера).
-              <span className="mt-[calc(0.5rem+1px)] w-40 shrink-0">
+              <span className="w-40 shrink-0">
                 <ReplyHeader
                   reply={message.reply}
                   onFilled={mine}
@@ -166,15 +167,18 @@ export const StickerMessageView = memo(function StickerMessageView({
               </span>
             ) : null}
           </span>
-          {/* Чипы реакций — под плитой с минимальным зазором (вердикт
-              владельца 15.10: вплотную к рамке селекта — некрасиво). Тон
-              muted: стикер без поверхности (#127). Слот витрины
-              «Избранного» — личные метки вместо публичных реакций (#215). */}
-          <span
-            className={cn('mt-1 flex w-fit items-end gap-2', atEnd && 'flex-row-reverse self-end')}
-          >
-            {reactionsRow ?? <MessageReactions message={message} onFilled={false} />}
-          </span>
+          {/* Чипы реакций — под картинкой с минимальным зазором (#1182:
+              рендерятся только при наличии реакций/слота, без пустого mt-1). */}
+          {hasReactionsRow ? (
+            <span
+              className={cn(
+                'mt-1 flex w-fit items-end gap-2',
+                atEnd && 'flex-row-reverse self-end',
+              )}
+            >
+              {reactionsRow ?? <MessageReactions message={message} onFilled={false} />}
+            </span>
+          ) : null}
         </span>
       </MessageContent>
     </Message>

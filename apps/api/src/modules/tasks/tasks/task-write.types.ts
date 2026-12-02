@@ -12,6 +12,7 @@ import type { WorkflowGateFacts } from '../../../core/ports/workflow-entity.port
  *  считает порт чата (адаптер), поэтому `resultFileCount` добавляет он. */
 export type TaskGateFacts = Omit<WorkflowGateFacts, 'resultFileCount' | 'activeCustomFieldIds'> & {
   resultMessageIds: string[];
+  resultAttachmentIds: string[];
 };
 
 /** Поля новой задачи (участники — вложенным созданием в том же INSERT). */

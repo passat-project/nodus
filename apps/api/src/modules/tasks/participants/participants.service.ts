@@ -91,15 +91,16 @@ export class ParticipantsService {
         await this.projects.assertMembersAllowed(fresh.projectId, [body.userId]);
       }
       // Смена роли участника при открытом раунде — это снятие/добавление:
-      // снимок состава не переписываем на ходу (#434, security).
+      // состав раунда синхронизируется с составом задачи, а не блокирует
+      // изменение карточки (#965).
       const currentRole = fresh.participants.find((p) => p.userId === body.userId)?.role;
-      if (currentRole && currentRole !== body.role) {
-        await this.press.assertCanRemove(tx, 'task', taskId, [body.userId]);
-      }
       // Замок записи (#496, Р4): закреплённые «Соисполнители»/«Наблюдатели»
       // меняет только постановщик (или task.edit_locked) с причиной.
       await this.assertParticipantLocked(tx, fresh, body.role, user, body.lockReason);
       await this.repo.assignRole(tx, taskId, body.userId, body.role);
+      if (currentRole && currentRole !== body.role) {
+        await this.press.syncRemoved(tx, 'task', taskId, [body.userId], user);
+      }
       // Открытый раунд сбора (#434): добавленный участник входит в снимок
       // отметкой «ждём», если источник кнопки его теперь включает.
       await this.press.syncAdded(tx, 'task', taskId, body.userId);
@@ -145,9 +146,6 @@ export class ParticipantsService {
             'coexecutor' | 'observer' | undefined);
       // Замок записи (#496, Р4): снятие закреплённых участников — с причиной.
       await this.assertParticipantLocked(tx, fresh, role, user, lockReason);
-      // Снятый не должен сохранить доступ к карточке и право закрыть задачу
-      // через открытый раунд (#434, security): пока сбор идёт — снятие ждёт.
-      await this.press.assertCanRemove(tx, 'task', taskId, [userId]);
       const count = await this.repo.remove(
         tx,
         taskId,
@@ -162,6 +160,9 @@ export class ParticipantsService {
       // Обязательные при создании участники (#432, Р5): снятие последнего
       // соисполнителя/наблюдателя запрещено — форма типа требует хотя бы одного.
       await this.assertRequiredKept(tx, row.typeId, taskId, role);
+      // Открытый раунд: снятый уходит из кворума, не сохраняя доступ к
+      // карточке через участие в сборе (#965).
+      await this.press.syncRemoved(tx, 'task', taskId, [userId], user);
       await this.afterChange(tx, user.id, taskId, [], [userId], lockReason);
     });
     // Снявший себя наблюдатель может потерять видимость — тогда ответ пустой.

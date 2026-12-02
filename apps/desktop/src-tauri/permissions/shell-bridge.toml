@@ -88,3 +88,8 @@ commands.allow = ["downloads_list"]
 identifier = "allow-download-reveal"
 description = "Показать скачанный файл в проводнике (только каталог «Загрузки», симлинки наружу отвергаются)."
 commands.allow = ["download_reveal"]
+
+[[permission]]
+identifier = "allow-set-timer-widget-state"
+description = "Пуш состояния плашки таймера (#1049): таймер/задача/настройки/тема; null — скрыть плашку."
+commands.allow = ["set_timer_widget_state"]

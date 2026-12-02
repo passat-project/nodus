@@ -12,6 +12,7 @@ import { NotesPane } from '../../../shared/chat/notes-pane.js';
 import { NotesSourceWindow } from '../../../shared/chat/notes-source-window.js';
 import type { NotesSourceId } from '../../../shared/chat/notes-sources-pane.js';
 import { useConvRoom } from '../../../shared/socket/use-conv-room.js';
+import { VoiceMiniPlayer } from '../../../shared/chat/voice/voice-mini-player.js';
 import { ConversationBar } from './conversation-bar.js';
 
 /**
@@ -97,14 +98,17 @@ export function ChatWorkspace({
   }
 
   const bar = (
-    <ConversationBar
-      conversation={conversation}
-      panelOpen={panel.open}
-      onPanelToggle={togglePanel}
-      onOpenSearch={() => setSearchView(true)}
-      onOpenMembers={() => setMembersView(true)}
-      onAddMembers={() => setAddMembersOpen(true)}
-    />
+    <>
+      <ConversationBar
+        conversation={conversation}
+        panelOpen={panel.open}
+        onPanelToggle={togglePanel}
+        onOpenSearch={() => setSearchView(true)}
+        onOpenMembers={() => setMembersView(true)}
+        onAddMembers={() => setAddMembersOpen(true)}
+      />
+      <VoiceMiniPlayer />
+    </>
   );
 
   return (

@@ -47,8 +47,13 @@ export interface ClaimedAttachmentRow {
   kind: string;
   width: number | null;
   height: number | null;
-  /** Длительность видео, мс (#250); null — не видео/неизвестна. */
+  /** Длительность видео или голосового, мс (#250, #1172); null — неизвестна. */
   durationMs: number | null;
+  /** Пики звуковой волны голосового (0..100, #1172); null у не-голосовых. */
+  waveform?: unknown;
+  /** Задел под будущую транскрибацию голосовых (I13, #1172). */
+  transcriptStatus?: string | null;
+  transcriptText?: string | null;
   thumbFileId: string | null;
 }
 

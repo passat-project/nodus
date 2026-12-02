@@ -21,6 +21,7 @@ const ROW: FieldDefinitionRow = {
   defaultValue: null,
   reportIndexed: false,
   isCompany: true,
+  employeeCard: false,
   companyValue: { value: TASK },
   bindings: [],
   sortOrder: 0,

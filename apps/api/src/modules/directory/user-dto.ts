@@ -1,4 +1,5 @@
 import type { UserCard, UserListItem } from '@nodus/contracts';
+import type { CustomFieldValues } from '@nodus/contracts';
 
 import type { UserCardRow, UserListRow } from './users.repository.js';
 
@@ -51,6 +52,9 @@ export function toUserCard(
     workdayStart: row.workdayStart,
     avatarUrl: avatarUrlOf(row.avatarFileId),
     roles: row.roles.map((ur) => ({ id: ur.role.id, code: ur.role.code, name: ur.role.name })),
+    /** Кастомные атрибуты сотрудника (#814): пустой объект — «не задано»
+     *  у всех; имена ссылок добавляет `cardWithRefs` глазами зрителя. */
+    customFields: (row.customFields ?? {}) as CustomFieldValues,
     invitedAt: row.invitedAt?.toISOString() ?? null,
     activatedAt: row.activatedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),

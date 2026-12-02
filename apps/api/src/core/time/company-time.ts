@@ -49,6 +49,20 @@ export function companyDate(at: Date, timeZone: string = companyTimeZone()): str
   return `${String(year).padStart(4, '0')}-${month}-${day}`;
 }
 
+/** Минуты суток в поясе компании (0–1439) — окно тишины «Не беспокоить». */
+export function companyMinutes(at: Date, timeZone: string = companyTimeZone()): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(at);
+  const pick = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  // Intl в редких локалях отдаёт «24» за полночь — канонизируем в 0.
+  return (pick('hour') % 24) * 60 + pick('minute');
+}
+
 /** Дата и время по поясу компании человеком: «5 декабря, 17:00» — строки
  *  уведомлений о сроке (тот же вид, что чип срока в карточке): вечерние сроки
  *  не съезжают на день, а смена времени в пределах дня видна. */
@@ -67,29 +81,61 @@ export function companyDateTimeRu(at: Date, timeZone: string = companyTimeZone()
   return `${date}, ${time}`;
 }
 
-/** Конец дня `YYYY-MM-DD` в поясе компании как ISO-момент (#463): срок-дата
- *  (срок письма) становится сроком задачи «до конца этого дня по Минску», а
- *  не полуночью UTC. Смещение пояса берётся на сам день (Intl). */
-export function companyDayEnd(date: string, timeZone: string = companyTimeZone()): string {
-  const utcEnd = Date.parse(`${date}T23:59:59.999Z`);
-  const offsetMs = zoneOffsetMs(new Date(utcEnd), timeZone);
-  return new Date(utcEnd - offsetMs).toISOString();
-}
-
-/** Смещение пояса от UTC в момент `at`, мс (Минск: +3 ч). */
-function zoneOffsetMs(at: Date, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
+/** Смещение часового пояса в миллисекундах для конкретного момента `at`. */
+function timeZoneOffsetMs(at: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone,
-    hourCycle: 'h23',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+    hour12: false,
   }).formatToParts(at);
-  const n = (type: Intl.DateTimeFormatPartTypes) =>
+  const num = (type: Intl.DateTimeFormatPartTypes): number =>
     Number(parts.find((part) => part.type === type)?.value ?? 0);
-  const asUtc = Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second'));
+  const asUtc = Date.UTC(
+    num('year'),
+    num('month') - 1,
+    num('day'),
+    num('hour') % 24,
+    num('minute'),
+    num('second'),
+  );
+  // Округляем вход до секунды, чтобы миллисекунды не сдвигали разницу.
   return asUtc - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** Конец дня `YYYY-MM-DD` в поясе компании как ISO-момент (#463): срок-дата
+ *  (срок письма) становится сроком задачи «до конца этого дня по Минску», а
+ *  не полуночью UTC. Смещение пояса берётся на сам день (Intl). */
+export function companyDayEnd(date: string, timeZone: string = companyTimeZone()): string {
+  const utcEnd = Date.parse(`${date}T23:59:59.999Z`);
+  const offsetMs = timeZoneOffsetMs(new Date(utcEnd), timeZone);
+  return new Date(utcEnd - offsetMs).toISOString();
+}
+
+/** UTC-момент локальной полуночи `YYYY-MM-DD 00:00:00.000` в указанном поясе
+ *  (два прохода уточняют границу перевода часов для поясов с DST). */
+function companyMidnight(date: string, timeZone: string): Date {
+  const [year = 0, month = 1, day = 1] = date.split('-').map(Number);
+  const guess = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
+  const first = guess - timeZoneOffsetMs(new Date(guess), timeZone);
+  return new Date(guess - timeZoneOffsetMs(new Date(first), timeZone));
+}
+
+/** Границы диапазона календарных дней `[fromDate 00:00:00.000, toDate 23:59:59.999]`
+ *  по часовому поясу компании: события 00:00–03:00 по Минску остаются в своём дне. */
+export function companyDayBounds(
+  fromDate: string,
+  toDate: string,
+  timeZone: string = companyTimeZone(),
+): { from: Date; to: Date } {
+  const [year = 0, month = 1, day = 1] = toDate.split('-').map(Number);
+  const nextDay = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  return {
+    from: companyMidnight(fromDate, timeZone),
+    to: new Date(companyMidnight(nextDay, timeZone).getTime() - 1),
+  };
 }

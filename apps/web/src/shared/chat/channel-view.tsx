@@ -153,6 +153,7 @@ export function ChannelView({
         <div className="flex h-full min-w-0 flex-1 flex-col">
           {header}
           <ThreadPane
+            key={threadRootId}
             conversationId={conversationId}
             threadRootId={threadRootId}
             variant="drill"
@@ -212,6 +213,7 @@ export function ChannelView({
             <div className="h-full" style={{ width: dragging ? '100%' : effW }}>
               {open ? (
                 <ThreadPane
+                  key={threadRootId}
                   conversationId={conversationId}
                   threadRootId={threadRootId}
                   variant="side"

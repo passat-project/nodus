@@ -19,7 +19,9 @@ export interface ReplySnapshotValue {
   authorId: string | null;
   text: string;
   quoteText: string | null;
-  attachmentKind: 'image' | 'video' | 'file' | 'sticker' | null;
+  attachmentKind: 'image' | 'video' | 'voice' | 'file' | 'sticker' | null;
+  /** Длительность голосового оригинала (мс, #1172); старые снапшоты — без поля. */
+  voiceDurationMs?: number | null;
   /** #288: мини-глиф оригинального стикера в цитате — fileId (url строится
    *  подписью при чтении) + первый эмодзи пака. Старые снапшоты — без полей. */
   stickerFileId?: string | null;
@@ -67,6 +69,7 @@ export function buildReplyPreview(
       : (snapshot?.text ?? (original ? truncateMentionText(original.text, 160) : '')),
     quoteText: deleted ? null : (snapshot?.quoteText ?? null),
     attachmentKind: deleted ? null : (snapshot?.attachmentKind ?? null),
+    voiceDurationMs: deleted ? null : (snapshot?.voiceDurationMs ?? null),
     // #288: мини-глиф оригинального стикера; url подписывается при ЧТЕНИИ —
     // снапшот хранит только fileId (протухающие ссылки замораживать нельзя).
     stickerUrl:

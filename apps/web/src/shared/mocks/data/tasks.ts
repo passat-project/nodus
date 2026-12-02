@@ -14,6 +14,7 @@ import { isoAgo } from './dates.js';
 import { lid } from './letter-ids.js';
 import { personalNew } from './personal-stages.js';
 import { demoPlannedMinutes } from './task-item-factory.js';
+import { getMockActor } from '../mock-actor.js';
 import { pressOf } from './press.js';
 import { demoTasks, kjSubtask, tid } from './task-items.js';
 import { requestProcessType, stageNew, systemProcessType } from './task-stages.js';
@@ -184,11 +185,11 @@ export function taskDetailOf(task: TaskListItem): TaskDetail {
     plannedMinutes: extra.plannedMinutes ?? demoPlannedMinutes[task.id] ?? null,
     acceptRequired: extra.acceptRequired ?? false,
     result: extra.result ?? null,
-    press:
-      pressOf(task.id, currentAuthUser.id, task.assignee?.id === currentAuthUser.id)?.stageId ===
-      task.stage.id
-        ? pressOf(task.id, currentAuthUser.id, task.assignee?.id === currentAuthUser.id)
-        : null,
+    press: (() => {
+      const viewerId = getMockActor().id;
+      const round = pressOf(task.id, viewerId, task.assignee?.id === viewerId);
+      return round?.stageId === task.stage.id ? round : null;
+    })(),
     completedAt: closed ? task.updatedAt : null,
     // Состав карточки по типу (#432): блоки, названия ролей, обязательные поля.
     layout: layoutOf(task),

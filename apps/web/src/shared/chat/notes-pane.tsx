@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import {
   MessageScroller,
@@ -15,11 +15,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
 import { ChatComposer } from './chat-composer.js';
+import { useChatPrefs } from './chat-prefs.js';
 import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
 import type { ComposerSelection } from './selection-island.js';
 import { DayBubble } from './day-bubble.js';
 import { DayChip } from './day-chip.js';
+import { MessageAuthorAvatar } from './message-avatar.js';
 import { toFavoriteMessage } from './favorite-message.js';
 import { ensureOlderPage } from './messages-history.js';
 import { useFavorites } from './favorites-api.js';
@@ -33,7 +35,11 @@ import { useHistoryLoader } from './use-history-loader.js';
 import { useIncomingFollow } from './use-incoming-follow.js';
 import { FavoriteRunMessage } from './notes-row.js';
 import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups.js';
+import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
+import { FeedWindowBlocks } from './feed-window-blocks.js';
+import { useFeedWindow } from './use-feed-window.js';
+import type { FeedBlock } from './use-feed-window.js';
 import { notesSelectionIds, mergeNotesFlow, splitNotesSelection } from './notes-flow.js';
 import { reconcileServerDraft } from './draft-sync.js';
 import { useFeedSelection } from './use-feed-selection.js';
@@ -64,6 +70,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   const listQuery = useConversations();
   const conversation = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
   const meId = useAuthStore((s) => s.user?.id ?? null);
+  const align = useChatPrefs((s) => s.align);
 
   // Реконсилейшн серверного черновика — синхронно до рендера композера (#132).
   useState(() => {
@@ -128,10 +135,11 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
       .then(() => true)
       .catch(() => false);
   }, [favoritesHasNext, fetchFavoritesPage]);
-  const { topSentinel } = useHistoryLoader({
+  const hasMore = (messagesQuery.data?.nextCursor ?? null) !== null || favoritesQuery.hasNextPage;
+  const { topSentinel, loadingOlder } = useHistoryLoader({
     conversationId,
     viewportRef,
-    hasMore: (messagesQuery.data?.nextCursor ?? null) !== null || favoritesQuery.hasNextPage,
+    hasMore,
     items,
     enabled: items.length > 0,
     loadMore: useCallback(async () => {
@@ -166,6 +174,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
     meId: meId ?? undefined,
     viewportRef,
     enabled: true,
+    compensateGrowth: false,
   });
 
   // Островок селекта витрины (#215): корзина доступна ВСЕГДА (маршрутизация
@@ -205,6 +214,100 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   // ↑-правки в витрине нет.
   const { handleSubmit } = useFeedSubmit({ conversationId, scope });
 
+  // Окно ленты (#1134): серии витрины — блоки, длинная серия — частями
+  // (message-run-parts.ts); колбэки селекта — через реф (блоки стабильны
+  // между рендерами, строки не перемонтируются).
+  const live = useRef(selection);
+  live.current = selection;
+  const selectionActive = selection.selectionActive;
+  const selectedSet = selection.selectedSet;
+  const blocks = useMemo<FeedBlock[]>(
+    () =>
+      runs.flatMap((run, runIndex) => {
+        const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
+        const dayLabel = formatDayLabel(run.first.createdAt);
+        const newDay = runIndex === 0 ? !hasMore : startsNewDay(prevRun?.last, run.first);
+        const atEnd = run.mine && align === 'both';
+        const series = {
+          key: run.first.id,
+          atEnd,
+          renderAvatar: () => <MessageAuthorAvatar author={run.last.author} mine={run.mine} />,
+        };
+        const out: FeedBlock[] = [];
+        if (newDay) {
+          out.push({
+            key: `day:${run.first.id}`,
+            spacingBefore: runIndex === 0 ? undefined : 'series',
+            node: (
+              <MessageScrollerItem>
+                <DayChip label={dayLabel} />
+              </MessageScrollerItem>
+            ),
+          });
+        }
+        for (const [partIndex, part] of splitRun(run).entries()) {
+          out.push({
+            key: part.first.id,
+            day: dayLabel,
+            messageIds: part.items.map((message) => message.id),
+            spacingBefore: partIndex === 0 ? 'series' : 'chat-run',
+            series,
+            node: (
+              <MessageRunView
+                run={part}
+                part={part}
+                align={align}
+                omitAvatar
+                showName={!run.mine}
+                renderItem={(message, attrs) => {
+                  // Тэг-цель строки: ЛОКАЛЬНАЯ оптимистичная метка первична (#215),
+                  // затем карточка, затем пустышка (апсерт).
+                  const opt = optimisticLabels.get(message.id);
+                  const card =
+                    (feedCardIds.has(message.id) ? cardsById.get(message.id) : null) ?? null;
+                  const labelTarget = opt
+                    ? { messageId: message.id, labels: opt }
+                    : (cardsById.get(message.id) ?? { messageId: message.id, labels: [] });
+                  return (
+                    <FavoriteRunMessage
+                      message={message}
+                      card={card}
+                      labelTarget={labelTarget}
+                      mine={run.mine}
+                      showName={attrs.showName}
+                      tail={attrs.tail}
+                      style={attrs.style}
+                      conversationId={conversationId}
+                      scope={scope}
+                      selectionActive={selectionActive}
+                      selectedSet={selectedSet}
+                      onToggle={(id, shift) => live.current.toggle(id, shift)}
+                      messagesOfSelection={() => live.current.getSelectedMessages()}
+                    />
+                  );
+                }}
+              />
+            ),
+          });
+        }
+        return out;
+      }),
+    [
+      align,
+      cardsById,
+      conversationId,
+      feedCardIds,
+      hasMore,
+      optimisticLabels,
+      runs,
+      scope,
+      selectedSet,
+      selectionActive,
+    ],
+  );
+  const feedWindow = useFeedWindow({ scope, blocks, viewportRef, pinBottom: true });
+  const windowApi = feedWindow.api;
+
   return (
     <div className="relative flex h-full min-w-0 flex-1 flex-col chat-wallpaper bg-chat-zone">
       {/* Drop-зона файлов (#797): витрина — такая же лента, как беседы
@@ -220,18 +323,20 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
           {/* Своя отправка дотягивает ленту до конца с любой позиции (#215):
             композер витрины пишет scroll-end-запрос по тому же scope —
             резидент, как у ленты беседы (conversation-pane). */}
-          <ScrollEndResponder scope={scope} />
+          <ScrollEndResponder scope={scope} viewportRef={viewportRef} feedWindow={windowApi} />
           <JumpResponder
             conversationId={conversationId}
             threadRootId={null}
             itemCount={items.length}
             containerRef={viewportRef}
+            feedWindow={windowApi}
           />
           <MessageScroller className="min-h-0 flex-1">
-            <MessageScrollerViewport ref={viewportRef}>
+            {/* Браузерное якорение выключено: геометрию держит окно ленты (#1133). */}
+            <MessageScrollerViewport ref={viewportRef} className="[overflow-anchor:none]">
               <MessageScrollerContent
                 className={cn(
-                  'feed-reveal flex flex-col gap-3 px-4 pt-4 pb-3',
+                  'feed-reveal flex flex-col gap-3 px-4 pt-2 pb-3',
                   (selection.selectionActive || box.active) && 'select-none',
                 )}
               >
@@ -242,66 +347,17 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
                     </Empty>
                   </div>
                 ) : (
-                  <MessageGroup className="gap-3">
+                  <MessageGroup className="gap-0">
                     {/* Sentinel истории — первый элемент витрины (#307). */}
                     {topSentinel}
-                    {runs.map((run, runIndex) => {
-                      const prevRun = runIndex === 0 ? undefined : runs[runIndex - 1];
-                      return (
-                        <Fragment key={run.first.id}>
-                          {startsNewDay(prevRun?.last, run.first) ? (
-                            <MessageScrollerItem>
-                              <DayChip label={formatDayLabel(run.first.createdAt)} />
-                            </MessageScrollerItem>
-                          ) : null}
-                          <MessageRunView
-                            run={run}
-                            showName={!run.mine}
-                            renderItem={(message, attrs) => (
-                              <FavoriteRunMessage
-                                message={message}
-                                card={
-                                  (feedCardIds.has(message.id)
-                                    ? cardsById.get(message.id)
-                                    : null) ?? null
-                                }
-                                labelTarget={
-                                  // Тэг-цель строки: ЛОКАЛЬНАЯ оптимистичная
-                                  // метка первична (новейшая локальная истина
-                                  // мутации — иначе WS-рефетч с ещё не
-                                  // применённым PATCH мигал чипом, #215),
-                                  // затем карточка, затем пустышка (апсерт).
-                                  optimisticLabels.has(message.id)
-                                    ? {
-                                        messageId: message.id,
-                                        labels: optimisticLabels.get(message.id)!,
-                                      }
-                                    : (cardsById.get(message.id) ?? {
-                                        messageId: message.id,
-                                        labels: [],
-                                      })
-                                }
-                                mine={run.mine}
-                                showName={attrs.showName}
-                                tail={attrs.tail}
-                                style={attrs.style}
-                                conversationId={conversationId}
-                                scope={scope}
-                                selectionActive={selection.selectionActive}
-                                selectedSet={selection.selectedSet}
-                                onToggle={selection.toggle}
-                                messagesOfSelection={selection.getSelectedMessages}
-                              />
-                            )}
-                          />
-                        </Fragment>
-                      );
-                    })}
+                    {/* Окно ленты (#1134): серии у экрана, геометрию держит одна
+                        компенсация (#1133). */}
+                    <FeedWindowBlocks window={feedWindow} blocks={blocks} />
                   </MessageGroup>
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <DayBubble viewportRef={viewportRef} />
+            <DayBubble viewportRef={viewportRef} loading={loadingOlder} hasMore={hasMore} />
           </MessageScroller>
         </MessageScrollerProvider>
       </FeedDropzone>

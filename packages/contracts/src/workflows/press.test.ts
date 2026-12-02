@@ -42,12 +42,13 @@ describe('сбор отметок (#434)', () => {
   it('проекция отметки: дубли сообщений, текст или комментарий, время', () => {
     expect(
       pressEntryResultOf({
-        result: { text: ' Итог ', messageIds: ['m1', 'm1', 'm2'] },
+        result: { text: ' Итог ', messageIds: ['m1', 'm1', 'm2'], attachmentIds: [] },
         time: { minutes: 30, date: '2026-11-10' },
       }),
     ).toEqual({
       text: 'Итог',
       messageIds: ['m1', 'm2'],
+      attachmentIds: [],
       fileCount: 2,
       minutes: 30,
       date: '2026-11-10',
@@ -57,5 +58,10 @@ describe('сбор отметок (#434)', () => {
       fileCount: 0,
       minutes: null,
     });
+    expect(
+      pressEntryResultOf({
+        result: { text: '', messageIds: ['m1'], attachmentIds: ['a1', 'a2', 'a1'] },
+      }),
+    ).toMatchObject({ messageIds: ['m1'], attachmentIds: ['a1', 'a2'], fileCount: 2 });
   });
 });

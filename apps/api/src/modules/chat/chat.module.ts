@@ -37,6 +37,10 @@ import { ThumbnailService } from './messages/thumbnail.service.js';
 import { ThumbnailWorker } from './messages/thumbnail.worker.js';
 import { UrgentPolicyController } from './messages/urgent-policy.controller.js';
 import { UrgentPolicyReader } from './messages/urgent-policy.reader.js';
+import { VoiceListenRepository } from './voice/voice-listen.repository.js';
+import { VoiceListenService } from './voice/voice-listen.service.js';
+import { VoiceProbeService } from './voice/voice-probe.service.js';
+import { DisabledVoiceTranscriber, VOICE_TRANSCRIBER } from './voice/voice-transcriber.port.js';
 import { FileVersionHandler } from './events/file-version.handler.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
@@ -175,6 +179,12 @@ import {
     MessagePinsRepository,
     AttachmentsRepository,
     AttachmentsService,
+    // Голосовые сообщения (#1172): прослушивание, ffprobe-валидация и
+    // точка расширения транскрибации (I13, дефолт — выключена).
+    VoiceListenRepository,
+    VoiceListenService,
+    VoiceProbeService,
+    { provide: VOICE_TRANSCRIBER, useClass: DisabledVoiceTranscriber },
     MessageDtoMapper,
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },

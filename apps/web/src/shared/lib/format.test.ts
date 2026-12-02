@@ -1,13 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   firstNameOf,
   formatDateWithYear,
   formatDateTimeCompact,
   formatListTimestamp,
+  formatTime,
   formatVideoDuration,
   shortPersonName,
   withoutPatronymic,
+  zonedFormatterFactory,
 } from './format.js';
 
 /** Форматирование имён (#132): приветствие ПО ИМЕНИ из «Фамилия Имя
@@ -106,5 +108,38 @@ describe('withoutPatronymic (#132 р.5: снапшоты старых сообщ
 
   it('лишние пробелы схлопываются', () => {
     expect(withoutPatronymic('  Иванова   Полина   Сергеевна  ')).toBe('Иванова Полина');
+  });
+});
+
+describe('formatTime — время в мете строки ленты (#1134: форматтер один на модуль)', () => {
+  it('«ЧЧ:ММ» по-русски — ровно как toLocaleTimeString с теми же опциями', () => {
+    const iso = '2026-12-01T09:05:00Z';
+    expect(formatTime(iso)).toMatch(/^\d{2}:\d{2}$/);
+    expect(formatTime(iso)).toBe(
+      new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
+    );
+  });
+
+  it('битая дата — строка «Invalid Date», без исключения (форматтер с ней бросает RangeError)', () => {
+    expect(formatTime('')).toBe('Invalid Date');
+    expect(formatTime('не дата')).toBe('Invalid Date');
+  });
+});
+
+describe('zonedFormatterFactory — форматтер переживает смену часового пояса', () => {
+  it('тот же пояс — тот же экземпляр; пояс сменился — форматтер пересоздан', () => {
+    // Intl запоминает пояс на момент создания (ECMA-402), а вкладка живёт
+    // днями: переезд или переход на летнее время не должен оставлять метки
+    // на старом поясе. Пояс читается замером смещения — подменяем его.
+    const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset');
+    offset.mockReturnValue(-180);
+    const get = zonedFormatterFactory('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const first = get();
+    expect(get()).toBe(first);
+    offset.mockReturnValue(-240);
+    const second = get();
+    expect(second).not.toBe(first);
+    expect(get()).toBe(second);
+    offset.mockRestore();
   });
 });

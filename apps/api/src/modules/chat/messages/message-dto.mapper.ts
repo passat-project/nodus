@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   chatMessageBlockSchema,
   type ChatMessage,
@@ -25,6 +25,7 @@ import { normalizeUrl } from '../link-previews/url-normalize.js';
 import { toAttachmentDto, type AttachmentDtoRow } from './message-attachment.dto.js';
 import { computeReadAt, computeReadBy, type ReadCursor } from './message-read-receipts.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
+import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
 import {
   buildForwardedFrom,
   buildReplyPreview,
@@ -96,6 +97,7 @@ export class MessageDtoMapper {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     private readonly signedUrls: SignedUrlService,
     private readonly linkPreviews: LinkPreviewService,
+    @Optional() private readonly voiceListens?: VoiceListenRepository,
   ) {}
 
   async toDtos(rows: MessageRow[], ctx: MessageDtoContext): Promise<ChatMessage[]> {
@@ -131,6 +133,20 @@ export class MessageDtoMapper {
 
     const reactionsByMessage = groupBy(reactions, (r) => r.messageId);
     const attachmentsByMessage = groupBy(attachments, (a) => a.messageId);
+    // Личный статус прослушивания голосовых (#1172): один батч-запрос только
+    // когда на странице есть чужие сообщения с голосовыми вложениями.
+    const incomingVoiceMessageIds = rows
+      .filter(
+        (r) =>
+          r.deletedAt === null &&
+          r.authorId !== ctx.viewerId &&
+          (attachmentsByMessage.get(r.id) ?? []).some((a) => a.kind === 'voice'),
+      )
+      .map((r) => r.id);
+    const listenedVoiceIds =
+      incomingVoiceMessageIds.length > 0 && this.voiceListens
+        ? await this.voiceListens.listenedMessageIds(ctx.viewerId, incomingVoiceMessageIds)
+        : new Set<string>();
     const threadCountByRoot = new Map(threadCounts.map((t) => [t.rootId, t.count]));
     const originalById = new Map(replyOriginals.map((o) => [o.id, o]));
 
@@ -161,7 +177,9 @@ export class MessageDtoMapper {
         attachments: tombstone
           ? []
           : (attachmentsByMessage.get(row.id) ?? []).map((a): MessageAttachment =>
-              toAttachmentDto(a, this.signedUrls),
+              toAttachmentDto(a, this.signedUrls, {
+                listened: row.authorId === ctx.viewerId || listenedVoiceIds.has(row.id),
+              }),
             ),
         editedAt: row.editedAt?.toISOString() ?? null,
         deletedAt: row.deletedAt?.toISOString() ?? null,
@@ -232,7 +250,13 @@ export class MessageDtoMapper {
       threadRootId: row.threadRootId,
       threadRepliesCount: 0,
       reactions: [],
-      attachments: ctx.attachments.map((a) => toAttachmentDto(a, this.signedUrls)),
+      // Общий broadcast-DTO события chat.message_sent не привязан к зрителю:
+      // отдаём listened: false (клиент нормализует для автора по author.id === meId, #1172).
+      attachments: ctx.attachments.map((a) =>
+        toAttachmentDto(a, this.signedUrls, {
+          listened: false,
+        }),
+      ),
       editedAt: null,
       deletedAt: null,
       pinned: false,

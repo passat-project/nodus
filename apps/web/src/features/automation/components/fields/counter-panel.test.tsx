@@ -100,7 +100,12 @@ const draft = {
   numbering: rule,
   numberingNext: null,
   numberingOnCreate: [],
-  bindings: { processTypeIds: ['type-1'], projectTypeIds: [], nodeKindIds: [] },
+  bindings: {
+    processTypeIds: ['type-1'],
+    projectTypeIds: [],
+    nodeKindIds: [],
+    employeeCard: false,
+  },
 } as unknown as FieldDraft;
 
 describe('счётчик: панель, счета, охват, выдача существующим (#630)', () => {

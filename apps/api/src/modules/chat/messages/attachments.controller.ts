@@ -35,8 +35,12 @@ const uploadFieldsSchema = z.object({
   // приходят от sharp/ffprobe.
   width: z.coerce.number().int().min(1).max(16_384).optional(),
   height: z.coerce.number().int().min(1).max(16_384).optional(),
-  /** Длительность видео от клиента (мс, #250): резерв до ffprobe. */
+  /** Длительность видео или голосового от клиента (мс, #250, #1172): резерв до ffprobe. */
   durationMs: z.coerce.number().int().min(0).max(86_400_000).optional(),
+  /** Явный вид вложения от клиента (#1172): 'voice' для записанного голосового. */
+  kind: z.enum(['voice']).optional(),
+  /** JSON-массив пиков звуковой волны (0..100, #1172) для голосового сообщения. */
+  waveform: z.string().max(4096).optional(),
 });
 
 /**
@@ -101,6 +105,8 @@ export class AttachmentsController {
           width: parsed.data.width,
           height: parsed.data.height,
           durationMs: parsed.data.durationMs,
+          kind: parsed.data.kind,
+          waveform: parsed.data.waveform,
         },
         file.file,
       );

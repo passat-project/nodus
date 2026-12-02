@@ -221,7 +221,7 @@ describe('PressAdminService (#434)', () => {
       {
         pressCompletion: true,
         form: {
-          result: { text: 'Второй', messageIds: [] },
+          result: { text: 'Второй', messageIds: [], attachmentIds: [] },
           comment: 'Комментарий Второй',
         },
       },

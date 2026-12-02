@@ -16,7 +16,9 @@ export interface ReplyDraft {
   snippet: string;
   /** Частичная цитата: выделенный автором фрагмент (Replies 2.0). */
   quoteText: string | null;
-  attachmentKind: 'image' | 'video' | 'file' | 'sticker' | null;
+  attachmentKind: 'image' | 'video' | 'voice' | 'file' | 'sticker' | null;
+  /** Длительность голосового оригинала (мс, #1172) для подписи «Голосовое сообщение · 0:24». */
+  voiceDurationMs?: number | null;
   /** #288: мини-глиф оригинального СТИКЕРА в цитате (url + первый эмодзи
    *  пака + mime); null у остальных видов и старых черновиков. */
   stickerUrl: string | null;
@@ -34,6 +36,7 @@ export function replyDraftFrom(message: ChatMessage, quoteText?: string | null):
     snippet: message.text.slice(0, REPLY_SNIPPET_MAX),
     quoteText: quoteText ? quoteText.slice(0, REPLY_SNIPPET_MAX) : null,
     attachmentKind: first?.kind ?? null,
+    voiceDurationMs: first?.kind === 'voice' ? (first.durationMs ?? null) : null,
     stickerUrl: first?.kind === 'sticker' ? (first.url ?? null) : null,
     stickerEmoji: first?.kind === 'sticker' ? (first.sticker?.emojis[0] ?? null) : null,
     stickerMime: first?.kind === 'sticker' ? first.mime : null,
@@ -48,6 +51,7 @@ export function toReplyPreview(draft: ReplyDraft): ReplyPreview {
     text: draft.snippet,
     quoteText: draft.quoteText,
     attachmentKind: draft.attachmentKind,
+    voiceDurationMs: draft.voiceDurationMs ?? null,
     stickerUrl: draft.stickerUrl,
     stickerEmoji: draft.stickerEmoji,
     stickerMime: draft.stickerMime,
@@ -69,6 +73,7 @@ export function replyDraftFromPreview(preview: ReplyPreview): ReplyDraft | null 
     snippet: preview.text,
     quoteText: preview.quoteText ?? null,
     attachmentKind: preview.attachmentKind ?? null,
+    voiceDurationMs: preview.voiceDurationMs ?? null,
     stickerUrl: preview.stickerUrl ?? null,
     stickerEmoji: preview.stickerEmoji ?? null,
     stickerMime: preview.stickerMime ?? null,

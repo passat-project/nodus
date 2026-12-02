@@ -74,6 +74,7 @@ export function useIncomingFollow({
   meId,
   viewportRef,
   enabled,
+  compensateGrowth = true,
 }: {
   scope: string;
   items: readonly FollowItem[];
@@ -82,6 +83,11 @@ export function useIncomingFollow({
   /** Выключено, пока ленту ведёт якорь открытия (autoScroll примитива тоже
    *  выключен) — иначе догон перетянет ленту в конец при открытии. */
   enabled: boolean;
+  /** Локальная pre-paint компенсация роста scrollHeight у низа. В лентах с
+   *  `useFeedWindow` отключается (`false`): удержание низа и компенсацию
+   *  преппенда ведёт ОДИН хозяин геометрии (`useFeedWindow` с `pinBottom`),
+   *  иначе оба сдвигали бы `scrollTop` при догрузке у низа короткой ленты. */
+  compensateGrowth?: boolean;
 }): void {
   const atBottomRef = useRef(true);
 
@@ -143,6 +149,7 @@ export function useIncomingFollow({
   // рывка нет: контент уезжает вниз от края, а не обнажается.
   const prevScrollHeightRef = useRef<number | null>(null);
   useLayoutEffect(() => {
+    if (!compensateGrowth) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const height = viewport.scrollHeight;

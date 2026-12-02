@@ -28,6 +28,22 @@ const users = [
     departmentId: null,
     position: null,
   },
+  {
+    id: 'u3',
+    displayName: 'Уволенный Сотрудник',
+    avatarUrl: null,
+    status: 'inactive',
+    departmentId: 'd1',
+    position: null,
+  },
+  {
+    id: 'u4',
+    displayName: 'Уволенный Без Записей',
+    avatarUrl: null,
+    status: 'inactive',
+    departmentId: 'd1',
+    position: null,
+  },
 ] as unknown as UserListItem[];
 
 const absence = (patch: Partial<Absence> = {}): Absence =>
@@ -65,14 +81,27 @@ vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
 }));
 vi.mock('../../../shared/api/departments-list.js', () => ({
   useDepartmentsList: () => [
-    { id: 'd1', name: 'BIM', depth: 0, parentId: null, headId: null, deputyIds: [] },
+    {
+      id: 'd1',
+      name: 'BIM',
+      depth: 0,
+      isActive: true,
+      parentId: null,
+      headId: null,
+      deputyIds: [],
+    },
   ],
 }));
 vi.mock('../../../shared/api/users-list.js', () => ({
-  useActiveUsersList: () => ({ data: { items: users }, isLoading: false, isError: false }),
+  useUsersList: () => ({
+    data: { items: users },
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
 }));
 vi.mock('../api/absences-api.js', () => ({
-  useAbsenceScope: () => ({ data: scope }),
+  useAbsenceScope: () => ({ data: scope, isError: false, refetch: vi.fn() }),
   useAbsencesWindow: () => ({
     data: {
       items: [
@@ -84,9 +113,17 @@ vi.mock('../api/absences-api.js', () => ({
           startDate: '2026-12-08',
           endDate: '2026-12-09',
         }),
+        absence({
+          id: 'a3',
+          userId: 'u3',
+          type: 'vacation',
+          startDate: '2026-12-01',
+          endDate: '2026-12-05',
+        }),
       ],
     },
     isLoading: false,
+    isPlaceholderData: false,
     isError: false,
     refetch: vi.fn(),
   }),
@@ -100,10 +137,11 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 afterEach(cleanup);
 
 describe('доска отсутствий (#1097)', () => {
-  it('группирует по подразделениям, считает дорожки и права', () => {
+  it('группирует по подразделениям, считает дорожки, права и показывает уволенных с отсутствиями', () => {
     const { result } = renderHook(() => useAbsenceBoard(view, timeline, TODAY), { wrapper });
     expect(result.current.groups.length).toBeGreaterThan(0);
     const group = result.current.groups.find((item) => item.id === 'd1');
+    expect(group?.rows.map((row) => row.user.id)).toEqual(['u1', 'u3']);
     expect(group?.rows[0]?.laneCount).toBe(2);
     expect(result.current.scope.all).toBe(true);
     expect(result.current.isLoading).toBe(false);

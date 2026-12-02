@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SystemRole, ui, type UserCard, type UserListItem } from '@nodus/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  SystemRole,
+  ui,
+  type CustomFieldDefinition,
+  type UserCard,
+  type UserListItem,
+} from '@nodus/contracts';
 
 import { demoUserCards, demoUserListItems } from '../../../shared/mocks/data/users.js';
 import { stubLoadedImage } from '../../../test/stub-loaded-image.js';
@@ -25,7 +31,50 @@ vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => open
 
 vi.mock('../../../shared/ui/entity-fields.js', () => ({
   EntityFields: () => <div>поля профиля</div>,
+  // Блок кастомных атрибутов использует тот же примитив строки поля.
+  FieldRow: ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <div>
+      <span>{label}</span>
+      {children}
+    </div>
+  ),
 }));
+
+/** Реестр атрибутов сотрудников (#814): блок читает определения запросом. */
+const customFieldsState = vi.hoisted(() => ({
+  definitions: [] as CustomFieldDefinition[],
+  isLoading: false,
+  isError: false,
+  refetch: vi.fn(),
+}));
+
+vi.mock('../../../shared/custom-fields/queries.js', () => ({
+  useCustomFieldDefinitions: () => ({
+    data: customFieldsState.definitions,
+    isLoading: customFieldsState.isLoading,
+    isError: customFieldsState.isError,
+    refetch: customFieldsState.refetch,
+  }),
+}));
+
+const employeeField = (id: string, name: string): CustomFieldDefinition => ({
+  id,
+  number: 1,
+  type: 'text',
+  name,
+  hint: null,
+  settings: {},
+  dictionary: null,
+  defaultValue: null,
+  defaultRefs: [],
+  reportIndexed: false,
+  isCompany: false,
+  companyValue: null,
+  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: true },
+  sortOrder: 0,
+  createdAt: '2026-11-26T00:00:00.000Z',
+  updatedAt: '2026-11-26T00:00:00.000Z',
+});
 
 const card = demoUserCards.find((entry) => entry.status === 'active') as UserCard;
 const listItemOf = (id: string): UserListItem =>
@@ -45,11 +94,12 @@ function renderTab(
     canEditAvatar?: boolean;
     subordinates?: UserListItem[];
     deputyIds?: ReadonlySet<string>;
+    card?: UserCard;
   } = {},
 ) {
   return render(
     <EmployeeProfileTab
-      card={card}
+      card={options.card ?? card}
       listItem={listItemOf(card.id)}
       manager={undefined}
       subordinates={options.subordinates ?? []}
@@ -59,6 +109,12 @@ function renderTab(
     />,
   );
 }
+
+beforeEach(() => {
+  customFieldsState.definitions = [];
+  customFieldsState.isLoading = false;
+  customFieldsState.isError = false;
+});
 
 afterEach(cleanup);
 
@@ -135,5 +191,25 @@ describe('EmployeeProfileTab: секции и подчинённые (#923)', ()
     expect(screen.getByText(ui.employees.adminBadge)).not.toBeNull();
     // Подпись живёт у presence-чипа под фото, статус кадров не задет.
     expect(screen.getByText(ui.common.online)).not.toBeNull();
+  });
+
+  it('кастомные атрибуты (#814): группа внизу, значения видны, пустые — «Не задано»', () => {
+    customFieldsState.definitions = [
+      employeeField('cf-1', 'Юридическая должность'),
+      employeeField('cf-2', 'Юридическое подразделение'),
+    ];
+    renderTab({
+      card: { ...card, customFields: { 'cf-1': 'Ведущий юрист' } },
+      subordinates,
+    });
+    expect(screen.getByText(ui.employees.customAttributes)).not.toBeNull();
+    expect(screen.getByText('Ведущий юрист')).not.toBeNull();
+    // Пустое значение не прячется: «Не задано» видно всем (ответ В1).
+    expect(screen.getAllByText(ui.customFields.value.empty).length).toBeGreaterThan(0);
+  });
+
+  it('кастомные атрибуты (#814): нет определений — группы нет', () => {
+    renderTab();
+    expect(screen.queryByText(ui.employees.customAttributes)).toBeNull();
   });
 });

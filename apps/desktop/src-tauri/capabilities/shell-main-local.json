@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "shell-main-local",
+  "description": "Локальный интерфейс главного окна (подключение, меню, загрузки): чувствительные команды сервера, обновлений и файлов только здесь.",
+  "local": true,
+  "windows": ["main"],
+  "permissions": [
+    "allow-connection-state",
+    "allow-submit-portal-address",
+    "allow-retry-connection",
+    "allow-change-server",
+    "allow-run-updater",
+    "allow-downloads-list",
+    "allow-download-reveal"
+  ]
+}

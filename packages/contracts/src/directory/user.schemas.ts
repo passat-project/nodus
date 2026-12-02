@@ -2,6 +2,11 @@ import { z } from 'zod';
 
 import { emailInputSchema, passwordSchema } from '../auth/auth.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
+import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
+import {
+  customFieldValuesPatchSchema,
+  customFieldValuesSchema,
+} from '../custom-fields/custom-field-values.js';
 
 /**
  * Контракты справочника сотрудников (directory.User).
@@ -70,6 +75,12 @@ export const userCardSchema = z.object({
   ...userProfileSchema.shape,
   /** Роли сотрудника (RBAC-данные, не права — права разворачиваются в JWT). */
   roles: z.array(z.object({ id: z.uuid(), code: z.string(), name: z.string() })),
+  /** Кастомные атрибуты сотрудника (#814): значения по id определения.
+   *  Сервер всегда отдаёт объект (пустой — «не задано» у всех). */
+  customFields: customFieldValuesSchema,
+  /** Ссылки значений атрибутов (имена сотрудников, подразделений, записей):
+   *  производное поле — старые моки/клиенты могут его не присылать. */
+  customFieldRefs: z.array(customFieldRefSchema).optional(),
   /** Когда приглашён (null/нет — создан иначе/до #101). */
   invitedAt: z.iso.datetime().nullable().optional(),
   /** Когда впервые активировал учётку; null/нет — ещё не активировал. */
@@ -183,6 +194,9 @@ export const updateUserSchema = z
     ...userOrgAdminShape,
     ...userProfileSchema.omit({ avatarUrl: true }).shape,
     roleIds: z.array(z.uuid()),
+    /** Частичный патч кастомных атрибутов (#814): `null` удаляет значение;
+     *  проверяются только изменённые ключи (реестр атрибутов). */
+    customFields: customFieldValuesPatchSchema,
   })
   .partial();
 
@@ -207,6 +221,11 @@ export const updateMyProfileSchema = z
       birthDate: true,
       workdayStart: true,
     }).shape,
+    /** Свои значения кастомных атрибутов (#814): частичный патч по id
+     *  определения, `null` удаляет ключ. Атрибуты — данные карточки, а не
+     *  структура/HR: сотрудник правит только свои значения, чужие — только
+     *  администратор. Типы и активность значений проверяет реестр (422). */
+    customFields: customFieldValuesPatchSchema,
   })
   .partial()
   .strict();

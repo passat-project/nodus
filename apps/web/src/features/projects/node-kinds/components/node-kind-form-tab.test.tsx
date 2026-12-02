@@ -50,7 +50,12 @@ function definition(id: string, name: string, nodeKindId: string): CustomFieldDe
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [nodeKindId] },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [nodeKindId],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',

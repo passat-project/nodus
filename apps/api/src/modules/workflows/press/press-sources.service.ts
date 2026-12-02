@@ -50,9 +50,13 @@ export class PressSourcesService {
       for (const id of ids) if (!ordered.includes(id)) ordered.push(id);
     }
     const visible = await host.visibleOnly(tx, record, ordered);
-    const filtered = config.excludeAuthor
-      ? visible.filter((id) => id !== record.creatorId)
-      : visible;
+    // Автор не участвует «по умолчанию», но явное добавление соисполнителем
+    // сильнее настройки: иначе постановщик, которого сознательно включили
+    // в сбор, молча исчезал (#965).
+    const filtered =
+      config.excludeAuthor && !record.creatorIncludedExplicitly
+        ? visible.filter((id) => id !== record.creatorId)
+        : visible;
     return filtered.map((userId, order) => ({ userId, order }));
   }
 

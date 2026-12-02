@@ -4,6 +4,7 @@ import type { ChatMessage } from '@nodus/contracts';
 
 import { useFlashStore, useJumpStore } from './jump-store.js';
 import { scrollMessageIntoView } from './scroll-jump.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
  * Якорь «открыть на первом непрочитанном» (раунд 3, паттерн Telegram
@@ -24,8 +25,9 @@ import { scrollMessageIntoView } from './scroll-jump.js';
  * autoScroll включается только после якоря: пока пользователь не долистал
  * сам до низа, новые сообщения ленту не дёргают (модальный autoScroll
  * примитива: following-bottom включается фактом нахождения у низа).
- * Первое непрочитанное вне загруженного окна — остаёмся на дне
- * (дозагрузка истории назад — задел пагинации #117).
+ * Первое непрочитанное вне ОКНА ленты (виртуализация, #1134) — окно
+ * монтируется к цели и скролл идёт по смонтированной строке; старше
+ * загруженной истории — остаёмся на дне (дозагрузка назад — задел #117).
  */
 
 /** Полоса над якорем: разделитель непрочитанных (и дата-чип при смене дня)
@@ -39,6 +41,7 @@ export function UnreadAnchor({
   anchorSeq,
   jump,
   viewportRef,
+  feedWindow,
   onAnchored,
 }: {
   items: readonly ChatMessage[];
@@ -53,30 +56,48 @@ export function UnreadAnchor({
   jump: { messageId: string; nonce: number } | null;
   /** Viewport ленты-хозяина (кламп-скролл идёт по нему). */
   viewportRef: RefObject<HTMLElement | null>;
+  /** Механика окна ленты (#1134): непрочитанное вне окна DOM — окно к цели. */
+  feedWindow: FeedWindowApi;
   onAnchored: () => void;
 }): null {
   const settled = useRef(false);
 
+  // Строго `useEffect`, не `useLayoutEffect`: при холодном входе `MessageScroller`
+  // монтируется со скелетоном, и его `MutationObserver` применяет дефолтный
+  // прыжок «в конец» микрозадачей ПОСЛЕ `useLayoutEffect`, но ДО `useEffect`
+  // (docs/gotchas/chat-feed.md). `useEffect` гарантированно срабатывает позже
+  // и побеждает прыжок в конец.
   useEffect(() => {
     // Ждём готовые данные: устаревший кэш (isLoading=false, isFetching=true)
     // не содержит нового сообщения — фиксация на нём теряла якорь (#880).
     if (settled.current || isLoading || isFetching) return;
     settled.current = true;
     const viewport = viewportRef.current;
-    const scrollTo = (messageId: string, align: 'start' | 'center', margin?: number) => {
-      const el = viewport?.querySelector<HTMLElement>(
-        `[data-message-id="${CSS.escape(messageId)}"]`,
-      );
-      if (el && viewport) {
-        scrollMessageIntoView(el, viewport, { align, margin });
+    const scrollTo = (messageId: string, align: 'start' | 'center', margin?: number): boolean => {
+      // Резолвер, не узел: за время доводки (~0.5 с) окно ленты может
+      // пересоздать строку — захваченный узел «отсыхает» (scroll-jump.ts).
+      const rowOf = (): HTMLElement | null =>
+        viewportRef.current?.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(messageId)}"]`,
+        ) ?? null;
+      if (viewport && rowOf()) {
+        scrollMessageIntoView(rowOf, viewport, { align, margin });
         return true;
       }
-      return false;
+      // Строки нет в DOM — вне окна ленты: окно монтируется к цели, скролл —
+      // после монтажа (до отрисовки) и также через резолвер `rowOf`.
+      return Boolean(
+        viewport &&
+        feedWindow.reveal(messageId, () => {
+          const current = viewportRef.current;
+          if (current) scrollMessageIntoView(rowOf, current, { align, margin });
+        }),
+      );
     };
     if (jump !== null) {
       // Цель в окне — запрос исполнен здесь (исполнитель прыжка молчит),
       // вспышка как у обычного прыжка. Цели нет — оставляем исполнителю:
-      // он покажет тост «недоступно».
+      // он догрузит историю или покажет тост «недоступно».
       if (scrollTo(jump.messageId, 'center')) {
         useJumpStore.getState().consume(jump.nonce);
         useFlashStore.getState().flash(jump.messageId);
@@ -97,7 +118,7 @@ export function UnreadAnchor({
     }
     // Нет цели в окне — дефолт (низ) уже применён примитивом; якорь завершён.
     onAnchored();
-  }, [items, isLoading, isFetching, anchorSeq, jump, viewportRef, onAnchored]);
+  }, [items, isLoading, isFetching, anchorSeq, jump, viewportRef, feedWindow, onAnchored]);
 
   return null;
 }

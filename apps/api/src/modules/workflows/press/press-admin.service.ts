@@ -207,10 +207,17 @@ export class PressAdminService {
         .filter((entry) => entry.state === 'pressed')
         .sort((a, b) => (a.pressedAt?.getTime() ?? 0) - (b.pressedAt?.getTime() ?? 0))
         .at(-1);
-      const closing: { result?: { text: string; messageIds: string[] }; comment?: string } = {};
+      const closing: {
+        result?: { text: string; messageIds: string[]; attachmentIds: string[] };
+        comment?: string;
+      } = {};
       if (lastPressed?.result) {
         const result = pressEntryResultSchema.parse(lastPressed.result);
-        closing.result = { text: result.text, messageIds: result.messageIds };
+        closing.result = {
+          text: result.text,
+          messageIds: result.messageIds,
+          attachmentIds: result.attachmentIds,
+        };
       }
       const input = lastPressed?.input as { comment?: string } | null;
       const comment = input?.comment?.trim();

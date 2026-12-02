@@ -37,7 +37,8 @@ const facts = {
   assigneeId: 'u2',
   plannedMinutes: null,
   hasResult: false,
-  resultMessageIds: [],
+  resultMessageIds: [] as string[],
+  resultAttachmentIds: [] as string[],
 };
 
 function makeAdapter() {
@@ -57,7 +58,10 @@ function makeAdapter() {
   const factRepo = { gateFacts: vi.fn(async () => facts) };
   const placements = { prepare: vi.fn(async () => void 0) };
   const forms = { apply: vi.fn() };
-  const messages = { countAttachments: vi.fn(async () => 0) };
+  const messages = {
+    countAttachments: vi.fn(async () => 0),
+    countResultAttachments: vi.fn(async () => 0),
+  };
   const customFields = { definitions: vi.fn(async () => []) };
   const deciders = {
     contextFor: vi.fn(async () => undefined),
@@ -113,7 +117,7 @@ function makeAdapter() {
       ensureForStage: vi.fn(async () => void 0),
     } as never,
   );
-  return { adapter, mover, tasks, placements, deciders, events, query, projects };
+  return { adapter, mover, tasks, placements, deciders, events, query, projects, messages };
 }
 
 describe('TaskWorkflowAdapter (#428, ADR-0024)', () => {
@@ -134,10 +138,35 @@ describe('TaskWorkflowAdapter (#428, ADR-0024)', () => {
     expect(subject.canOverrideGates).toBe(false);
     expect(subject.actsWithoutConditions).toBe(true);
     const gateFacts = Object.fromEntries(
-      Object.entries(facts).filter(([key]) => key !== 'resultMessageIds'),
+      Object.entries(facts).filter(
+        ([key]) => key !== 'resultMessageIds' && key !== 'resultAttachmentIds',
+      ),
     );
     expect(subject.facts).toMatchObject(gateFacts);
     expect(subject.facts.resultFileCount).toBe(0);
+  });
+
+  it('result_files: считает живые выбранные вложения, а не сохранённый список (#965)', async () => {
+    const { adapter, messages } = makeAdapter();
+    facts.resultMessageIds = ['m1'];
+    facts.resultAttachmentIds = ['a1', 'a2'];
+    messages.countResultAttachments.mockResolvedValue(2);
+    try {
+      const subject = await adapter.subject({} as never, TASK, {
+        id: 'u2',
+        permissions: [],
+      });
+      expect(messages.countResultAttachments).toHaveBeenCalledWith(
+        TASK,
+        ['m1'],
+        ['a1', 'a2'],
+        expect.anything(),
+      );
+      expect(subject.facts.resultFileCount).toBe(2);
+    } finally {
+      facts.resultMessageIds = [];
+      facts.resultAttachmentIds = [];
+    }
   });
 
   it('смена стадии — общий StageMover в транзакции вызывающего', async () => {

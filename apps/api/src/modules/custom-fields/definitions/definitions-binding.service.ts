@@ -154,6 +154,8 @@ function assertNotCompany(
   kind: BindingTargetKind,
   targetId: string,
 ): void {
+  // Глобальная переменная привязок не имеет. «Карточка сотрудника» (#814) —
+  // обычное место использования: точечные PUT/DELETE целей ей разрешены.
   if (definition.isCompany) {
     throw new DomainException(
       ErrorCode.CUSTOM_FIELD_BINDING_INVALID,

@@ -104,7 +104,15 @@ afterEach(() => {
 describe('график отсутствий (#1097)', () => {
   it('рисует группу, строку, полосу с причиной и легенду', () => {
     renderTimeline();
-    expect(screen.getByText('BIM-технологии')).toBeTruthy();
+    const groupLabel = screen.getByText('BIM-технологии').closest('div') as HTMLElement;
+    expect(groupLabel).toBeTruthy();
+    // Заголовок подразделения должен оставаться sticky (без перекрытия relative, #1171).
+    expect(groupLabel.className).toContain('sticky');
+    expect(groupLabel.className).not.toContain('relative');
+    // Сетка календаря ограничена высотой реальных строк (без flex-1 в пустую зону).
+    const gridBody = document.querySelector('[data-timeline-grid-body]') as HTMLElement;
+    expect(gridBody).toBeTruthy();
+    expect(gridBody.className).not.toContain('flex-1');
     expect(screen.getByText('Воронич Алина')).toBeTruthy();
     const bar = document.querySelector('[data-absence-bar]');
     expect(bar?.getAttribute('title')).toContain('Трудовой отпуск');
@@ -113,7 +121,7 @@ describe('график отсутствий (#1097)', () => {
 
   it('полоса по ожидающему периоду стоит на новом месте до решения', () => {
     renderTimeline({
-      preview: { absenceId: 'a1', startDate: '2026-12-09', endDate: '2026-12-14' },
+      preview: { userId: 'u1', absenceId: 'a1', startDate: '2026-12-09', endDate: '2026-12-14' },
     });
     const bar = document.querySelector('[data-absence-bar]') as HTMLElement;
     expect(bar.getAttribute('title')).toContain('9–14 декабря');
@@ -155,9 +163,20 @@ describe('график отсутствий (#1097)', () => {
     expect(retry).toHaveBeenCalled();
   });
 
-  it('пусто: сотрудников нет', () => {
-    renderTimeline({ groups: [] });
+  it('пусто: сотрудников нет и кнопка сброса фильтров', () => {
+    const onResetFilters = vi.fn();
+    renderTimeline({ groups: [], hasActiveFilters: true, onResetFilters });
     expect(screen.getByText('Сотрудники не найдены')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: ui.absences.resetFilters }));
+    expect(onResetFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it('ошибка при keepPreviousData показывается заметным верхним баннером', () => {
+    const retry = vi.fn();
+    renderTimeline({ isError: true, onRetry: retry });
+    expect(screen.getByRole('alert').textContent).toContain(ui.absences.loadError);
+    fireEvent.click(screen.getByRole('button', { name: ui.common.retry }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('открытый период, дорожки пересечений и счётчик отпуска', () => {
@@ -206,16 +225,63 @@ describe('график отсутствий (#1097)', () => {
     expect(document.body.textContent).toContain('7/14');
   });
 
-  it('протяжка: фантомная ячейка с датами', () => {
+  it('протяжка: фантомная ячейка с датами и с часами в дневном масштабе', () => {
     renderTimeline({
       gesture: { kind: 'create', userId: 'u1', fromIndex: 6, toIndex: 9 },
     });
     const ghost = document.querySelector('[data-absence-selection]');
     expect(ghost?.textContent).toMatch(/7–10 декабря/);
+    cleanup();
+    renderTimeline({
+      timeline: buildTimeline('day', TODAY),
+      gesture: {
+        kind: 'create',
+        userId: 'u1',
+        fromIndex: 0,
+        toIndex: 0,
+        fromSlot: 14,
+        toSlot: 17,
+        startTime: '15:00',
+        endTime: '17:00',
+      },
+    });
+    const dayGhost = document.querySelector('[data-absence-selection]');
+    expect(dayGhost?.textContent).toContain('15:00–17:00');
   });
 
-  it('год: шапка только с месяцами, полоса месяца', () => {
+  it('режим «График отпусков»: полоса показывает адаптивные даты без лишнего слова «Отпуск»', () => {
+    renderTimeline({
+      timeline: buildTimeline('year', TODAY),
+      vacationByUser: new Map([['u1', { planned: 14, used: 7 }]]),
+    });
+    const bar = document.querySelector('[data-absence-bar="a1"]') as HTMLElement;
+    expect(bar.textContent).toContain('7');
+    expect(bar.textContent).toContain('07.12');
+    expect(bar.textContent).toContain('07.12–11.12');
+    expect(bar.textContent).toContain('7–11 декабря');
+    expect(bar.textContent).not.toContain('Отпуск');
+  });
+
+  it('год: шапка только с месяцами, подсвечена колонка текущего месяца целиком', () => {
     renderTimeline({ timeline: buildTimeline('year', TODAY) });
     expect(screen.getByText('янв')).toBeTruthy();
+    const todayCol = document.querySelector('[data-today-line]') as HTMLElement;
+    expect(todayCol).toBeTruthy();
+    // Декабрь — 31/365 ≈ 8.49% ширины (не 0.27% одного дня).
+    expect(Number.parseFloat(todayCol.style.width)).toBeGreaterThan(7);
+  });
+
+  it('день: подсвечена только колонка текущего часа в рабочем окне 08:00–20:00', () => {
+    renderTimeline({ timeline: buildTimeline('day', TODAY), currentHour: 11 });
+    const hourCol = document.querySelector('[data-today-line]') as HTMLElement;
+    expect(hourCol).toBeTruthy();
+    // 11:00 — четвёртая колонка окна 08:00–20:00 (3/12 = 25%, ширина 1/12 ≈ 8.33%).
+    expect(hourCol.style.left).toBe('25%');
+    expect(Number.parseFloat(hourCol.style.width)).toBeCloseTo(100 / 12, 1);
+    expect(screen.getByText('11').className).toContain('text-primary');
+    cleanup();
+    // Ночью (вне рабочего окна) подсветки колонки нет.
+    renderTimeline({ timeline: buildTimeline('day', TODAY), currentHour: 2 });
+    expect(document.querySelector('[data-today-line]')).toBeNull();
   });
 });

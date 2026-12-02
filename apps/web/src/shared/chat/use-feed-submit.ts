@@ -27,7 +27,7 @@ export function findLastMine(
 }
 
 /**
- * Общий протокол хостов ленты (conversation-pane, thread-pane, thread-feed,
+ * Общий протокол хостов ленты (conversation-pane, thread-pane, channel-feed,
  * notes-pane): отправка/правка из композера, регистрация submit окна
  * вложений по scope и ↑-правка последнего своего. threadRootId — хост треда
  * (ответы уходят в тред).
@@ -40,7 +40,7 @@ export function feedSendVars(
   const vars = toSendVars(submit);
   // Лента канала (#1027): корневые посты не отвечают цитатами — ответ
   // живёт в треде. Даже поднятый из черновика reply не должен дать
-  // невидимый пост (thread-feed рендерит только replyToId === null).
+  // невидимый пост (channel-feed рендерит только replyToId === null).
   const base = scope.startsWith('feed:')
     ? { ...vars, replyToId: null, quoteText: null, reply: null }
     : vars;

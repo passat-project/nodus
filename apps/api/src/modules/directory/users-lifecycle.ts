@@ -39,6 +39,19 @@ export interface LifecycleDeps {
   avatarUrlOf: (fileId: string | null) => string | null;
 }
 
+/** Сборка зависимостей жизненного цикла (users.service → users-lifecycle, I5). */
+export function lifecycleDepsOf(
+  users: UsersRepository,
+  roles: RolesRepository,
+  tx: TransactionRunner,
+  eventBus: EventBus,
+  departments: DepartmentsRepository,
+  managers: ManagerDerivationService,
+  avatarUrlOf: (fileId: string | null) => string | null,
+): LifecycleDeps {
+  return { users, roles, tx, eventBus, departments, managers, avatarUrlOf };
+}
+
 /** Деактивация (увольнение): статус + события; сессии отзовёт подписчик auth. */
 export async function deactivateUserOf(
   id: string,

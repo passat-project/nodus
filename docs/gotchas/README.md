@@ -12,6 +12,7 @@
 | [realtime.md](realtime.md) | WS-gateway, Socket.IO, Redis Streams |
 | [desktop.md](desktop.md) | Tauri-оболочка, WebView2, установщики |
 | [frontend.md](frontend.md) | React 19, Radix, Tailwind 4, анимации, dnd, холсты, пиксельные каноны |
+| [chat-feed.md](chat-feed.md) | Лента сообщений: MessageScroller, окно ленты, якоря, прыжки к цели, место чтения |
 | [windows-host.md](windows-host.md) | Хост разработки Windows, Git Bash |
 | [agent-tools.md](agent-tools.md) | Инструменты агента (Devin, OpenCode, ZCode) |
 | [process-docs.md](process-docs.md) | Процесс, документация, GitHub |

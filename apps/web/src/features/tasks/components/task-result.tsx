@@ -27,7 +27,11 @@ export function TaskResultSection({ task }: { task: TaskDetail }) {
     if (draft === null) return;
     const text = draft.trim();
     save.mutate(
-      { text, messageIds: result?.messageIds ?? [] },
+      {
+        text,
+        messageIds: result?.messageIds ?? [],
+        attachmentIds: result?.attachmentIds ?? [],
+      },
       { onSuccess: () => setDraft(null) },
     );
   }
@@ -63,7 +67,7 @@ export function TaskResultSection({ task }: { task: TaskDetail }) {
             }}
             placeholder={ui.tasks.resultPlaceholder}
             aria-label={ui.tasks.result}
-            className="min-h-20 text-sm leading-relaxed [field-sizing:content]"
+            className="max-h-48 min-h-20 resize-none overflow-y-auto text-sm leading-relaxed"
           />
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={submit} disabled={save.isPending}>

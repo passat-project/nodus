@@ -6,12 +6,13 @@ import type {
   FormulaNode,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useProcessTypes } from '../../api/automation-api.js';
 import { BindingFormulaDialog } from './binding-formula-dialog.js';
-import { Group, type DescribeTarget, type Target } from './field-usage-group.js';
+import { Group, Mark, type DescribeTarget, type Target } from './field-usage-group.js';
 
 export type { DescribeTarget, TargetNote } from './field-usage-group.js';
 
@@ -33,6 +34,7 @@ export function FieldUsagePicker({
   targetAction,
   hint,
   onlyGroups,
+  employeeCardBlocked = false,
   onChange,
 }: {
   /** Элемент справа в строке ОТМЕЧЕННОЙ цели (счётчик: способ выдачи
@@ -52,6 +54,8 @@ export function FieldUsagePicker({
   describeTarget?: DescribeTarget;
   /** Подсказка под пикером вместо общей. */
   hint?: string;
+  /** Счётчик: «Карточка сотрудника» недоступна (номер выдаёт место-запись). */
+  employeeCardBlocked?: boolean;
   onChange: (bindings: CustomFieldBindings) => void;
 }) {
   const [formulaTarget, setFormulaTarget] = useState<{
@@ -181,6 +185,32 @@ export function FieldUsagePicker({
             }
           />
         ))}
+      </div>
+      {/* Последняя строка «Где используется» — «Карточка сотрудника» (#814):
+          место без цели и без раскрытия; значение у каждого сотрудника своё. */}
+      <div
+        className={cn(
+          'rounded-lg border border-input transition-colors',
+          !(disabled || employeeCardBlocked) && 'hover:bg-accent/40',
+        )}
+      >
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={bindings.employeeCard}
+          disabled={disabled || employeeCardBlocked}
+          title={employeeCardBlocked ? ui.customFields.bind.employeeCounter : undefined}
+          onClick={() => onChange({ ...bindings, employeeCard: !bindings.employeeCard })}
+          className={cn(
+            'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left',
+            (disabled || employeeCardBlocked) && 'cursor-not-allowed opacity-60',
+          )}
+        >
+          <Mark state={bindings.employeeCard ? 'on' : 'off'} />
+          <span className="min-w-0 flex-1 truncate text-sm text-secondary-foreground">
+            {ui.customFields.bind.employeeCard}
+          </span>
+        </button>
       </div>
       <p className="text-xs break-words text-muted-foreground">
         {hint ?? ui.customFields.bind.usageHint}

@@ -98,165 +98,172 @@ export function MediaMessage({
   return (
     <div
       data-slot="media-message"
-      className="group/bubble relative flex w-fit max-w-full flex-col"
+      className={cn('flex w-fit max-w-full flex-col', hasBottom && message.urgent && 'mb-2')}
       style={width ? { width, maxWidth: '100%' } : undefined}
     >
-      {hasHeader ? (
-        <div
-          data-slot="media-part"
-          data-tone={tone}
-          className="flex flex-col gap-[2px] rounded-t-xl px-2.5 pt-2.5 pb-[9px] leading-tight"
-        >
-          {showName ? (
-            <span
-              className={cn(
-                '-mt-[3px] text-sm leading-[19px] font-semibold',
-                personTone(message.author.id),
-              )}
-            >
-              {shortPersonName(message.author.displayName)}
-            </span>
-          ) : null}
-          {message.forwardedFrom ? (
-            <ForwardedHeader from={message.forwardedFrom} onClick={onJumpToForwardSource} />
-          ) : null}
-          {reply ? (
-            <ReplyHeader reply={reply} onFilled={mine} onClick={() => onJumpToReply(reply.id)} />
-          ) : null}
-        </div>
-      ) : null}
-      {/* КАРТИНКА: края = края сообщения (за ней фона нет — швам неоткуда
-          взяться); верх прямой под шапкой, скруглённый без неё; низ
-          скруглён когда нижней части нет. Соло-изображение — БЕЗ хвостика
-          и без прямого угла (раунд 5 п.4: у чистой картинки хвостика нет).
-          Клип-спан ОБЯЗАН быть relative: щит селекта (absolute inset-0)
-          иначе якорится к внешнему фрейму и НЕ клипается скруглением —
-          серые квадратные уголки поверх дуг картинки (#187 валидатор).
-          Радиус соло-углов — 12css (раунд 12): AA скруглённого угла яркой
-          картинки на тёмной ленте даёт видимую 1px дугу-бленд; у Telegram
-          фото-радиус ЗАМЕТНО меньше пузырёвого (~12px против наших 17.5) —
-          короче дуга, слабее артефакт. Контур селекта обязан тем же радиусом
-          (SelectSilhouetteRing radius). */}
-      <span className="relative block">
-        <span
-          className={cn(
-            'relative block',
-            // 12css-радиус — только у ПОЛНОСТЬЮ голого медиа (без шапки и
-            // низа): фото-радиус Telegram; составные сообщения несут
-            // пузыревой rounded-xl по краям своих частей
-            !hasHeader &&
-              (hasBottom ? 'overflow-hidden rounded-t-xl' : 'overflow-hidden rounded-t-[12px]'),
-            !hasBottom &&
-              (hasHeader ? 'overflow-hidden rounded-b-xl' : 'overflow-hidden rounded-b-[12px]'),
-          )}
-        >
-          <MessageAttachments message={message} mine={mine} />
-          <span
-            aria-hidden
-            data-slot="media-shield"
-            className="pointer-events-none absolute inset-0"
-          />
-          {!hasBottom ? (
-            <>
-              <MediaTimeChip message={message} mine={mine} noReceipts={receiptsHidden} />
-              {/* Важное на голом медиа (#177): чипы стопкой НАД чипом времени
-                  (рамки у медиа нет — канон #187; бордер не рисуем). */}
-              {message.urgent ? (
-                <span className="absolute right-2 bottom-9">
-                  <UrgentChip />
-                </span>
-              ) : null}
-            </>
-          ) : null}
-        </span>
-      </span>
-      {hasBottom ? (
-        // НИЖНЯЯ ЧАСТЬ — на ТОМ же механизме, что текстовые пузыри (раунд 14:
-        // отдельный svg-плавник BubbleFin рядом с CSS-фоном части = ДВА
-        // растеризатора — на дробных зумах (125/175/200%) расходились
-        // «вертикальной линией» и по нижней кромке. Канон «одна линия = один
-        // механизм»: Bubble + BubbleOutline — коробка и плавник ОДНИМ путём).
-        <Bubble
-          variant={tone === 'out' ? 'default' : 'card'}
-          className={cn('w-full max-w-full', message.urgent && 'mb-2')}
-          data-urgent={message.urgent || undefined}
-        >
-          <BubbleOutline
-            side={finSide}
-            variant={tone === 'out' ? 'default' : 'card'}
-            /* Важное (#177): рамку на медиа не возвращаем — картинка есть
-               край сообщения (канон #187); метку несёт чип на нижней части. */
-            ringless
-            selectRing={false}
-            topRadius={0}
-          />
-          <BubbleContent
-            className={cn(
-              // w-full: часть растянута на ширину стопки (ширина = медиа,
-              // раунд 17): w-fit примитива сужал её до текста — булавка меты
-              // уезжала «сразу за текстом» вместо правого угла пузыря.
-              // Важное (#177): pb-14px — резерв под чипы на кромке.
-              'relative w-full rounded-b-xl px-2.5 pt-[5px] leading-tight',
-              message.urgent ? 'pb-[14px]' : 'pb-[8px]',
-              finSide === 'left' && 'rounded-bl-none',
-              finSide === 'right' && 'rounded-br-none',
-            )}
+      {/* Тело медиа (шапка + картинка + опциональная нижняя часть) — единый
+          контейнер рамки выделения и ховер-элементов (ReactionPicker,
+          «Ответить»). У голого медиа без подписи строка реакций вынесена
+          снаружи (#1182), чтобы рамка и кнопка реакций не съезжали вниз на
+          чипы реакций (паритет с PostCard и StickerMessageView). */}
+      <div data-slot="media-body" className="group/bubble relative flex w-full flex-col">
+        {hasHeader ? (
+          <div
+            data-slot="media-part"
+            data-tone={tone}
+            className="flex flex-col gap-[2px] rounded-t-xl px-2.5 pt-2.5 pb-[9px] leading-tight"
           >
-            {hasText ? (
-              <span className="block">
-                <MessageText text={message.text} />
-                {hasReactionsRow || entityRow || linkRow ? null : (
-                  <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
+            {showName ? (
+              <span
+                className={cn(
+                  '-mt-[3px] text-sm leading-[19px] font-semibold',
+                  personTone(message.author.id),
                 )}
-                {/* Карточка первой ссылки ПОД подписью (#212, канон Telegram);
-                    мета — строкой ПОД ней (#238). */}
-                <MessageLinkPreview text={message.text} preview={message.linkPreview} />
-                {(entityRow || linkRow) && !hasReactionsRow ? (
-                  <span className="flex justify-end">
-                    <MessageMeta
-                      message={message}
-                      onFilled={mine}
-                      ticks={mine}
-                      noReceipts={receiptsHidden}
-                    />
-                  </span>
-                ) : null}
+              >
+                {shortPersonName(message.author.displayName)}
               </span>
             ) : null}
-            {hasReactionsRow ? (
-              <span className="flex items-end gap-2">
-                {reactionsRow ?? <MessageReactions message={message} onFilled={mine} />}
-                <MessageMeta
-                  message={message}
-                  onFilled={mine}
-                  ticks={mine}
-                  noReceipts={receiptsHidden}
-                  className="ml-auto"
-                />
-              </span>
-            ) : entityRow || linkRow ? null : (
-              <MetaPin
-                message={message}
-                mine={mine}
-                noReceipts={receiptsHidden}
-                urgent={message.urgent}
-              />
+            {message.forwardedFrom ? (
+              <ForwardedHeader from={message.forwardedFrom} onClick={onJumpToForwardSource} />
+            ) : null}
+            {reply ? (
+              <ReplyHeader reply={reply} onFilled={mine} onClick={() => onJumpToReply(reply.id)} />
+            ) : null}
+          </div>
+        ) : null}
+        {/* КАРТИНКА: края = края сообщения (за ней фона нет — швам неоткуда
+            взяться); верх прямой под шапкой, скруглённый без неё; низ
+            скруглён когда нижней части нет. Соло-изображение — БЕЗ хвостика
+            и без прямого угла (раунд 5 п.4: у чистой картинки хвостика нет).
+            Клип-спан ОБЯЗАН быть relative: щит селекта (absolute inset-0)
+            иначе якорится к внешнему фрейму и НЕ клипается скруглением —
+            серые квадратные уголки поверх дуг картинки (#187 валидатор).
+            Радиус соло-углов — 12css (раунд 12): AA скруглённого угла яркой
+            картинки на тёмной ленте даёт видимую 1px дугу-бленд; у Telegram
+            фото-радиус ЗАМЕТНО меньше пузырёвого (~12px против наших 17.5) —
+            короче дуга, слабее артефакт. Контур селекта обязан тем же радиусом
+            (SelectSilhouetteRing radius). */}
+        <span className="relative block">
+          <span
+            className={cn(
+              'relative block',
+              // 12css-радиус — только у ПОЛНОСТЬЮ голого медиа (без шапки и
+              // низа): фото-радиус Telegram; составные сообщения несут
+              // пузыревой rounded-xl по краям своих частей
+              !hasHeader &&
+                (hasBottom ? 'overflow-hidden rounded-t-xl' : 'overflow-hidden rounded-t-[12px]'),
+              !hasBottom &&
+                (hasHeader ? 'overflow-hidden rounded-b-xl' : 'overflow-hidden rounded-b-[12px]'),
             )}
-          </BubbleContent>
-          {/* Чип важного (#177) на кромке нижней части медиа-стопки. */}
-          <UrgentChips message={message} />
-        </Bubble>
-      ) : hasReactionsRow ? (
+          >
+            <MessageAttachments message={message} mine={mine} />
+            <span
+              aria-hidden
+              data-slot="media-shield"
+              className="pointer-events-none absolute inset-0"
+            />
+            {!hasBottom ? (
+              <>
+                <MediaTimeChip message={message} mine={mine} noReceipts={receiptsHidden} />
+                {/* Важное на голом медиа (#177): чипы стопкой НАД чипом времени
+                    (рамки у медиа нет — канон #187; бордер не рисуем). */}
+                {message.urgent ? (
+                  <span className="absolute right-2 bottom-9">
+                    <UrgentChip />
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </span>
+        </span>
+        {hasBottom ? (
+          // НИЖНЯЯ ЧАСТЬ — на ТОМ же механизме, что текстовые пузыри (раунд 14:
+          // отдельный svg-плавник BubbleFin рядом с CSS-фоном части = ДВА
+          // растеризатора — на дробных зумах (125/175/200%) расходились
+          // «вертикальной линией» и по нижней кромке. Канон «одна линия = один
+          // механизм»: Bubble + BubbleOutline — коробка и плавник ОДНИМ путём).
+          <Bubble
+            variant={tone === 'out' ? 'default' : 'card'}
+            className="w-full max-w-full"
+            data-urgent={message.urgent || undefined}
+          >
+            <BubbleOutline
+              side={finSide}
+              variant={tone === 'out' ? 'default' : 'card'}
+              /* Важное (#177): рамку на медиа не возвращаем — картинка есть
+                 край сообщения (канон #187); метку несёт чип на нижней части. */
+              ringless
+              selectRing={false}
+              topRadius={0}
+            />
+            <BubbleContent
+              className={cn(
+                // w-full: часть растянута на ширину стопки (ширина = медиа,
+                // раунд 17): w-fit примитива сужал её до текста — булавка меты
+                // уезжала «сразу за текстом» вместо правого угла пузыря.
+                // Важное (#177): pb-14px — резерв под чипы на кромке.
+                'relative w-full rounded-b-xl px-2.5 pt-[5px] leading-tight',
+                message.urgent ? 'pb-[14px]' : 'pb-[8px]',
+                finSide === 'left' && 'rounded-bl-none',
+                finSide === 'right' && 'rounded-br-none',
+              )}
+            >
+              {hasText ? (
+                <span className="block">
+                  <MessageText text={message.text} />
+                  {hasReactionsRow || entityRow || linkRow ? null : (
+                    <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
+                  )}
+                  {/* Карточка первой ссылки ПОД подписью (#212, канон Telegram);
+                      мета — строкой ПОД ней (#238). */}
+                  <MessageLinkPreview text={message.text} preview={message.linkPreview} />
+                  {(entityRow || linkRow) && !hasReactionsRow ? (
+                    <span className="flex justify-end">
+                      <MessageMeta
+                        message={message}
+                        onFilled={mine}
+                        ticks={mine}
+                        noReceipts={receiptsHidden}
+                      />
+                    </span>
+                  ) : null}
+                </span>
+              ) : null}
+              {hasReactionsRow ? (
+                <span className="flex items-end gap-2">
+                  {reactionsRow ?? <MessageReactions message={message} onFilled={mine} />}
+                  <MessageMeta
+                    message={message}
+                    onFilled={mine}
+                    ticks={mine}
+                    noReceipts={receiptsHidden}
+                    className="ml-auto"
+                  />
+                </span>
+              ) : entityRow || linkRow ? null : (
+                <MetaPin
+                  message={message}
+                  mine={mine}
+                  noReceipts={receiptsHidden}
+                  urgent={message.urgent}
+                />
+              )}
+            </BubbleContent>
+            {/* Чип важного (#177) на кромке нижней части медиа-стопки. */}
+            <UrgentChips message={message} />
+          </Bubble>
+        ) : null}
+        {/* Единый контур селекта по телу медиа: радиус соло-медиа = фото-радиус
+            клипа (12css), составные стопки — пузыревой; хвостовик только при
+            нижней части (раунд 5 п.4 — у соло-изображения хвостика нет). */}
+        <SelectSilhouetteRing side={hasBottom ? finSide : null} radius={bare ? 12 : undefined} />
+        {children}
+      </div>
+      {!hasBottom && hasReactionsRow ? (
         <span className="mt-[3px]">
           {reactionsRow ?? <MessageReactions message={message} onFilled={false} />}
         </span>
       ) : null}
-      {/* Единый контур селекта по всей стопке: с хвостовиком только когда
-          есть нижняя часть (раунд 5 п.4 — у соло-изображения хвостика нет). */}
-      {/* Единый контур селекта: радиус соло-медиа = фото-радиус клипа (12css),
-          составные стопки — пузыревой; хвостовик только при нижней части. */}
-      <SelectSilhouetteRing side={hasBottom ? finSide : null} radius={bare ? 12 : undefined} />
-      {children}
     </div>
   );
 }
@@ -410,13 +417,18 @@ export function MediaTimeChip({
 }
 
 /** Рамка выделения НАД контентом (border-2 по краю, не шире): для хостов
- * без SVG-силуэта (посты каналов) — единый с пузырями стиль рамки селекта. */
-export function SelectRing() {
+ * без SVG-силуэта (посты каналов, стикеры) — единый с пузырями стиль рамки
+ * селекта. `className` позволяет переопределить радиус (например `rounded-2xl`
+ * у стикера, #1182). */
+export function SelectRing({ className }: { className?: string } = {}) {
   return (
     <span
       aria-hidden
       data-slot="select-ring"
-      className="pointer-events-none absolute inset-0 rounded-xl border-2 opacity-0 transition-opacity"
+      className={cn(
+        'pointer-events-none absolute inset-0 z-10 rounded-xl border-2 opacity-0 transition-opacity',
+        className,
+      )}
       style={{ borderColor: 'var(--selection-ring)' }}
     />
   );

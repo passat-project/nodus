@@ -58,10 +58,12 @@ export function EmployeeProfileDialog({
       manage: canManage,
     });
     if (isSelf) {
-      if (Object.keys(selfPatch).length > 0) updateSelf.mutate(selfPatch);
-      if (Object.keys(adminPatch).length > 0) updateUser.mutate(adminPatch);
+      if (Object.keys(selfPatch).length > 0)
+        updateSelf.mutate({ body: selfPatch, customFieldRefs: draft.customFieldRefs });
+      if (Object.keys(adminPatch).length > 0)
+        updateUser.mutate({ body: adminPatch, customFieldRefs: draft.customFieldRefs });
     } else if (Object.keys(adminPatch).length > 0) {
-      updateUser.mutate(adminPatch);
+      updateUser.mutate({ body: adminPatch, customFieldRefs: draft.customFieldRefs });
     }
     onOpenChange(false);
   }
@@ -105,6 +107,7 @@ export function EmployeeProfileDialog({
             draft={draft}
             users={users}
             canManage={canManage}
+            canEditCustomFields={isSelf || canManage}
             lastNameRef={lastNameRef}
             autoSelectGuard={autoSelectGuard}
             onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}

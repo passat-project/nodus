@@ -91,6 +91,24 @@ describe('TransitionPressSection (#434)', () => {
     expect(patch).toHaveBeenCalledWith('t1', { press: null });
   });
 
+  it('названия статусов и кнопки отзыва сохраняются в настройке (#965)', () => {
+    render(
+      <TransitionPressSection transition={transition(press)} readOnly={false} category="task" />,
+    );
+    fireEvent.change(screen.getByLabelText(ui.automation.press.waitingLabel), {
+      target: { value: 'Ожидает' },
+    });
+    expect(patch).toHaveBeenCalledWith('t1', {
+      press: { ...press, labels: { waiting: 'Ожидает' } },
+    });
+    fireEvent.change(screen.getByLabelText(ui.automation.press.withdrawLabel), {
+      target: { value: 'Забрать отметку' },
+    });
+    expect(patch).toHaveBeenCalledWith('t1', {
+      press: { ...press, labels: { withdraw: 'Забрать отметку' } },
+    });
+  });
+
   it('readOnly блокирует переключатели', () => {
     render(<TransitionPressSection transition={transition(press)} readOnly category="task" />);
     expect(screen.getAllByRole('switch').every((item) => item.hasAttribute('disabled'))).toBe(true);

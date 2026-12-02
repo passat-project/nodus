@@ -71,7 +71,7 @@ function definition(id: string, typeIds: string[]) {
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: typeIds, projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: typeIds, projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',

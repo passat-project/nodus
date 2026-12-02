@@ -42,7 +42,12 @@ function definition(id: string, extra: Partial<CustomFieldDefinition> = {}) {
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [TYPE_TASK], projectTypeIds: [], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: [TYPE_TASK],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -56,6 +61,7 @@ const OTHER_TYPE = definition('57000000-0000-4000-8000-000000000002', {
     processTypeIds: ['00000000-0000-4000-8000-0000000000a9'],
     projectTypeIds: [],
     nodeKindIds: [],
+    employeeCard: false,
   },
 });
 const WITH_HINT = definition('57000000-0000-4000-8000-000000000003', {

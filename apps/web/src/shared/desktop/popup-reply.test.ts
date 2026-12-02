@@ -8,8 +8,8 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('../api-client.js', () => ({ api: (...args: unknown[]) => h.api(...args) }));
-vi.mock('../chat/use-viewport-read.js', () => ({
-  settleReadReceipt: (...args: unknown[]) => h.settle(...args),
+vi.mock('../chat/read-receipt-cache.js', () => ({
+  applyReadReceipt: (...args: unknown[]) => h.settle(...args),
 }));
 vi.mock('../chat/chat-queries.js', () => ({
   cachedConversation: (_client: unknown, id: string) =>
@@ -154,13 +154,22 @@ describe('sendPopupReply — ответ гасит непрочитанност�
 
   it('ответ в обсуждении квитирует тред до отвеченного сообщения', async () => {
     rememberPopupTarget(MSG, { conversationId: CONV, threadRootId: ROOT, messageId: MSG, seq: 7 });
+    const receipt = { upToSeq: 7, lastSeq: 7, unreadCount: 0 };
+    h.api.mockImplementation(async (path: string) =>
+      path.includes('/lookup')
+        ? { items: [] }
+        : path.endsWith('/read')
+          ? receipt
+          : { id: 'sent', seq: 50 },
+    );
 
     await sendPopupReply(client, { id: MSG, conversationId: CONV, text: 'Ок' }, vi.fn());
 
     const [path, init] = readCall()!;
     expect(path).toBe(`/chat/conversations/${CONV}/read`);
     expect(init?.body).toEqual({ upToSeq: 7, threadRootId: ROOT });
-    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith(client, CONV, 7));
+    // В кэш ложится остаток из ответа сервера (#1127), не слепой ноль.
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith(client, CONV, receipt));
   });
 
   it('пост канала: ответ ушёл в обсуждение, квитанция — ленты до поста', async () => {

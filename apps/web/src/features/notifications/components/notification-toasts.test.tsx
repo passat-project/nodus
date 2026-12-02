@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 
@@ -118,6 +118,67 @@ describe('NotificationToasts: клик ведёт к источнику', () => 
     const preview = screen.getAllByText('Письмо пришло').at(-1)!;
     fireEvent.click(preview);
     expect(openCard).toHaveBeenCalledWith({ kind: 'letter', id: LETTER }, undefined);
+  });
+});
+
+/** #1149: «+1» — то же окно тоста, таймер обязан начаться заново. */
+describe('NotificationToasts: «+1» перевзводит автоскрытие (#1149)', () => {
+  const LETTER = '44444444-4444-4444-8444-444444444444';
+
+  const seed = (count: number) =>
+    useNotificationsToastStore.setState({
+      personal: [
+        {
+          key: 'ttl',
+          count,
+          attempt: 0,
+          addedAt: Date.now(),
+          snapshot: {
+            notificationId: '55555555-5555-4555-8555-555555555555',
+            userId: '22222222-2222-4222-8222-222222222222',
+            priority: 'high',
+            kind: 'letter.arrived',
+            sourceType: 'letter',
+            sourceId: LETTER,
+            conversationId: null,
+            conversationTitle: null,
+            messageId: null,
+            threadRootId: null,
+            preview: 'Письмо пришло',
+            actorName: null,
+          },
+        },
+      ],
+      actions: { count: 0, latest: null },
+      mutedConversations: new Set<string>(),
+      snoozedConversations: new Set<string>(),
+      dnd: { enabled: false, start: '22:00', end: '08:00' },
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    seed(1);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('второе сообщение на 7-й секунде продлевает жизнь тоста ещё на 8 с', async () => {
+    mountToasts();
+    expect(screen.queryByText('Письмо пришло')).not.toBeNull();
+
+    await act(async () => vi.advanceTimersByTime(7_000));
+    // «+1»: тот же ключ, count/addedAt обновились.
+    await act(async () => seed(2));
+    await act(async () => vi.advanceTimersByTime(2_000));
+
+    // Без фикса таймер первого окна уже погасил тост на 8-й секунде.
+    expect(screen.queryByText('Письмо пришло')).not.toBeNull();
+
+    await act(async () => vi.advanceTimersByTime(6_500));
+    expect(screen.queryByText('Письмо пришло')).toBeNull();
   });
 });
 

@@ -301,9 +301,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       const batch = await this.letters.byStagePage(fromStageId, afterId, MIGRATION_BATCH);
       if (batch.length === 0) return moved;
       for (const row of batch) {
-        await this.txRunner.run(async (tx) => {
+        const movedRow = await this.txRunner.run(async (tx) => {
           const letter = await this.letters.findDetailById(row.id, tx);
-          if (!letter || letter.stageId !== fromStageId) return;
+          if (!letter || letter.stageId !== fromStageId) return false;
           // Имя исходной стадии не передаём: у миграции его нет под рукой,
           // а UUID в поле имени попал бы в историю (код-ревью #55).
           await this.mover.apply(tx, letter, toStage, null, {
@@ -314,8 +314,10 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
           // Перенесённое письмо могло попасть в стадию с коллективной
           // кнопкой — раунд стартует так же, как при обычном переходе (#463).
           await this.press.ensureForStage(tx, 'letter', letter.id);
+          return true;
         });
-        moved += 1;
+        // #1151: пропущенное письмо (ушло со стадии/удалено) не считается.
+        if (movedRow) moved += 1;
       }
       afterId = batch[batch.length - 1]!.id;
       if (batch.length < MIGRATION_BATCH) return moved;

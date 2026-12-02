@@ -22,6 +22,8 @@ import {
   applyReactionEvent,
   applySentMessage,
 } from '../chat/ws-apply.js';
+import { applyVoiceListenedEvent } from '../chat/voice/ws-apply-voice.js';
+import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
@@ -125,6 +127,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     batcher.push(chatKeys.conversations(), 'feed', { wide: true, force: true });
     if (conversationId) {
       if (removed) {
+        // Исключённому сразу гасим глобальный голосовой плеер и очередь этой беседы (security #1172).
+        useVoicePlayerStore.getState().stopIfConversation(conversationId);
         void queryClient.resetQueries({ queryKey: chatKeys.conversations() });
         for (const key of conversationKeys(conversationId)) {
           void queryClient.resetQueries({ queryKey: key });
@@ -191,9 +195,25 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (conversationId) batcher.push(vaultKeys.all, 'feed');
           return;
         }
+        case 'chat.voice_listened': {
+          // Личная отметка прослушивания голосового (#1172): гасим точку в
+          // других вкладках/устройствах без рефетча.
+          if (conversationId && typeof payload.messageId === 'string') {
+            applyVoiceListenedEvent(queryClient, {
+              conversationId,
+              messageId: payload.messageId,
+            });
+          }
+          return;
+        }
         case 'chat.message_edited':
         case 'chat.message_deleted':
-          if (envelope.type === 'chat.message_deleted') bumpTaskComments(payload, 'deleted', -1);
+          if (envelope.type === 'chat.message_deleted') {
+            bumpTaskComments(payload, 'deleted', -1);
+            if (typeof payload.messageId === 'string') {
+              useVoicePlayerStore.getState().stopIfMessage(payload.messageId);
+            }
+          }
           push(batcher, conversationId, 'messages');
           // Витрина #211: правка меняет состав/ссылки, удаление гасит.
           if (conversationId) batcher.push(vaultKeys.all, 'feed');

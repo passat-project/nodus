@@ -153,8 +153,12 @@ export class MessagesService {
    * («увидел где угодно = просмотрено») двигает watermark трэда НАБЛЮДАТЕЛЯ
    * (точка «есть новые» на посте гаснет); не-наблюдателю писать нечего.
    * Квитанции «Просмотрено» при этом идут по своей области (#971): лента — по
-   * курсору ленты, ответы треда — по watermark трэда; чтение треда НЕ делает
+   * курсору ленты, ответы треда — по watermark треда; чтение треда НЕ делает
    * сотрудника просмотревшим ленту канала.
+   *
+   * Ответ (#1127) — точный остаток непрочитанного после квитанции (предикат
+   * списка бесед, та же транзакция) и последний seq беседы: клиент применяет
+   * число сервера — «видел часть» не значит «прочитал всё».
    */
   async readConversation(
     userId: string,
@@ -210,7 +214,10 @@ export class MessagesService {
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
       }
-      return { upToSeq: Number(target) };
+      // Остаток непрочитанного — тем же предикатом, что список бесед, в этой же
+      // транзакции: клиент применяет число сервера, а не угадывает (#1127).
+      const unreadCount = await this.conversations.unreadCountFor(conversationId, userId, tx);
+      return { upToSeq: Number(target), lastSeq: Number(lastSeq), unreadCount };
     });
   }
 

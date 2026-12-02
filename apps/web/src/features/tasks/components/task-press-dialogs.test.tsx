@@ -4,15 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PressRoundView, WorkflowTransition } from '@nodus/contracts';
 
 const mutateReturn = vi.fn();
-const mutateExclude = vi.fn();
-const mutateWithdraw = vi.fn();
 const mutateSubmit = vi.fn();
 
 vi.mock('../api/press-api.js', () => ({
   useSubmitPress: () => ({ mutate: mutateSubmit, isPending: false, error: null }),
-  useWithdrawPress: () => ({ mutate: mutateWithdraw, isPending: false }),
   useReturnPress: () => ({ mutate: mutateReturn, isPending: false }),
-  useExcludePress: () => ({ mutate: mutateExclude, isPending: false }),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('../../../shared/workflow/transition-window/transition-window.js', () => ({
@@ -58,11 +54,13 @@ const round = (overrides: Partial<PressRoundView> = {}): PressRoundView =>
     pressed: 1,
     order: 'parallel',
     quorum: { kind: 'all' },
+    labels: { waiting: 'Ждём', pressed: 'Сдано', withdraw: 'Отозвать отметку' },
     form: { enabled: false, sections: [] },
     entries: [
       {
         userId: 'u1',
         displayName: 'Борис',
+        avatarUrl: null,
         order: 0,
         state: 'pressed',
         pressedAt: '2026-11-10T10:00:00.000Z',
@@ -72,6 +70,7 @@ const round = (overrides: Partial<PressRoundView> = {}): PressRoundView =>
       {
         userId: 'u2',
         displayName: 'Админ',
+        avatarUrl: null,
         order: 1,
         state: 'waiting',
         pressedAt: null,
@@ -89,62 +88,43 @@ const round = (overrides: Partial<PressRoundView> = {}): PressRoundView =>
   }) as PressRoundView;
 
 describe('PressAnalyticsDialog (#434)', () => {
-  it('показывает статусы, CSV, возврат и снятие; включает режимы', () => {
+  it('по умолчанию показывает только CSV и «Закрыть», чекбоксы уже видны', () => {
     render(<PressAnalyticsDialog taskId="task-1" press={round()} open onClose={() => void 0} />);
     expect(screen.getByText('Статусы участников · 1/2')).toBeTruthy();
     expect(screen.getByText('Борис')).toBeTruthy();
     expect(screen.getByText('Админ')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Выгрузить CSV' })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Вернуть выбранным' }));
-    expect(screen.getByText('Причина возврата')).toBeTruthy();
-    expect(screen.getAllByRole('checkbox')).toHaveLength(2); // header + Борис
-    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Снять участника' }));
-    expect(screen.getByText('Причина снятия')).toBeTruthy();
-    expect(screen.getAllByRole('checkbox')).toHaveLength(3); // header + оба
+    expect(screen.getByRole('button', { name: 'Закрыть' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Вернуть на доработку/ })).toBeNull();
+    // Заголовок «выбрать всех» + чекбокс только у сдавшего.
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2);
   });
 
-  it('снятие: выбор, причина и вызов exclude', () => {
+  it('выбор сдавшего показывает причину и кнопку возврата', () => {
     render(<PressAnalyticsDialog taskId="task-1" press={round()} open onClose={() => void 0} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Снять участника' }));
-    fireEvent.click(screen.getAllByRole('checkbox')[2]!);
-    fireEvent.change(screen.getByPlaceholderText('Почему участник больше не нужен'), {
-      target: { value: 'Уволен' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Снять · 1' }));
-    expect(mutateExclude).toHaveBeenCalledWith(
-      { userIds: ['u2'], reason: 'Уволен' },
-      expect.objectContaining({ onSuccess: expect.any(Function) }),
-    );
-  });
-
-  it('возврат: выбор нажатого и вызов return', () => {
-    render(<PressAnalyticsDialog taskId="task-1" press={round()} open onClose={() => void 0} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Вернуть выбранным' }));
     fireEvent.click(screen.getAllByRole('checkbox')[1]!);
+    expect(screen.getByText('Причина возврата')).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText('Что нужно доработать'), {
       target: { value: 'Уточнить' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Вернуть · 1' }));
+    fireEvent.click(screen.getByRole('button', { name: /Вернуть на доработку/ }));
     expect(mutateReturn).toHaveBeenCalledWith(
       { userIds: ['u1'], reason: 'Уточнить' },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
   });
 
-  it('отзыв показывается нажавшему', () => {
+  it('без права возврата чекбоксов нет', () => {
     render(
       <PressAnalyticsDialog
         taskId="task-1"
-        press={round({ canWithdraw: true })}
+        press={round({ canReturn: false })}
         open
         onClose={() => void 0}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Отозвать отметку' }));
-    expect(mutateWithdraw).toHaveBeenCalled();
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Выгрузить CSV' })).toBeTruthy();
   });
 
   it('pressHasWindow учитывает только настроенные разделы кнопки', () => {

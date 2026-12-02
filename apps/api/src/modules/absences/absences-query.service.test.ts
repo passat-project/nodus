@@ -105,20 +105,65 @@ describe('AbsencesQueryService (#1097)', () => {
         type: 'sick',
         startDate: '2026-12-08',
         endDate: null,
+        startTime: null,
+        endTime: null,
         state: 'active',
         substitute: null,
       },
     ]);
   });
 
-  it('current: на месте сегодня — показываем ближайшее предстоящее', async () => {
+  it('current: на месте сегодня — показываем ближайшее предстоящее (при совпадении даты — по приоритету)', async () => {
     repo.findWindow.mockResolvedValue([
-      record({ id: 'near', userId: BORIS, startDate: '2026-12-15', endDate: '2026-12-20' }),
+      record({
+        id: 'dayoff',
+        userId: BORIS,
+        type: 'day_off',
+        startDate: '2026-12-15',
+        endDate: '2026-12-15',
+        startTime: '15:00',
+        endTime: '17:00',
+      }),
+      record({
+        id: 'trip',
+        userId: BORIS,
+        type: 'business_trip',
+        startDate: '2026-12-15',
+        endDate: '2026-12-18',
+      }),
       record({ id: 'far', userId: BORIS, startDate: '2026-12-22', endDate: '2026-12-30' }),
     ]);
     const result = await service.current(ACTOR, new Date('2026-12-10T09:00:00.000Z'));
     expect(result.items).toHaveLength(1);
-    expect(result.items[0]).toMatchObject({ absenceId: 'near', state: 'upcoming', userId: BORIS });
+    expect(result.items[0]).toMatchObject({
+      absenceId: 'trip',
+      type: 'business_trip',
+      state: 'upcoming',
+      userId: BORIS,
+      startTime: null,
+      endTime: null,
+    });
+  });
+
+  it('current: пробрасывает startTime/endTime частичного дня в статус', async () => {
+    repo.findWindow.mockResolvedValue([
+      record({
+        id: 'partial',
+        userId: ANNA,
+        type: 'day_off',
+        startDate: '2026-12-10',
+        endDate: '2026-12-10',
+        startTime: '15:00',
+        endTime: '17:00',
+      }),
+    ]);
+    const result = await service.current(ACTOR, new Date('2026-12-10T09:00:00.000Z'));
+    expect(result.items[0]).toMatchObject({
+      absenceId: 'partial',
+      startTime: '15:00',
+      endTime: '17:00',
+      state: 'active',
+    });
   });
 
   it('current: план «по графику» отсутствием не считается (значков не даёт)', async () => {
@@ -138,16 +183,54 @@ describe('AbsencesQueryService (#1097)', () => {
     expect(result.items.map((item) => item.absenceId)).toEqual(['sick']);
   });
 
-  it('history: сотрудник без прав видит только себя, кадры — всех', async () => {
-    const list = vi.fn().mockResolvedValue([]);
+  it('history: сотрудник без прав видит только себя, кадры — всех, границы — по поясу компании', async () => {
+    const list = vi.fn().mockResolvedValue([
+      {
+        id: 'h1',
+        absenceId: 'a1',
+        userId: ME,
+        actorId: ME,
+        action: 'update',
+        // Старый снимок без startTime/endTime — приводится к null, не теряется.
+        before: {
+          type: 'vacation',
+          status: 'confirmed',
+          startDate: '2026-11-10',
+          endDate: '2026-11-15',
+          comment: 'a',
+          substituteId: null,
+        },
+        after: {
+          type: 'vacation',
+          status: 'confirmed',
+          startDate: '2026-11-10',
+          endDate: '2026-11-16',
+          comment: 'b',
+          substituteId: SUB,
+        },
+        createdAt: new Date('2026-11-01T22:30:00.000Z'),
+      },
+    ]);
     const withHistory = new AbsencesQueryService(
       repo as never,
       access as never,
       profiles as never,
       { list } as never,
     );
-    await withHistory.history({ from: '2026-11-01', to: '2026-11-30' }, ACTOR);
-    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ userIds: [ME] }));
+    const entries = await withHistory.history({ from: '2026-11-01', to: '2026-11-30' }, ACTOR);
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        userIds: [ME],
+        from: new Date('2026-10-31T21:00:00.000Z'),
+        to: new Date('2026-11-30T20:59:59.999Z'),
+      }),
+    );
+    expect(entries[0]?.before?.startTime).toBeNull();
+    expect(entries[0]?.otherChanges).toEqual(['comment', 'substitute']);
+
+    await expect(
+      withHistory.history({ from: '2026-11-01', to: '2026-11-30', userId: ANNA }, ACTOR),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     access.scopeOf.mockResolvedValue(scope({ all: true }));
     await withHistory.history({ from: '2026-11-01', to: '2026-11-30' }, ACTOR);

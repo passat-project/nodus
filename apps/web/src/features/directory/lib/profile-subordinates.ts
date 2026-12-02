@@ -43,7 +43,16 @@ export function profileSubordinates(args: {
     seen.add(user.id);
   }
   for (const user of users) {
-    if (user.managerId !== userId || seen.has(user.id)) continue;
+    // Уволенный не висит в «Подчинённых» карточки (в структуре он скрыт);
+    // серверный manager_id мог остаться историческим (#1164).
+    if (
+      user.managerId !== userId ||
+      user.id === userId ||
+      user.status !== 'active' ||
+      seen.has(user.id)
+    ) {
+      continue;
+    }
     list.push(user);
     seen.add(user.id);
   }

@@ -180,11 +180,13 @@ export class TaskEditService {
             : [assigneeAfter],
         );
       }
-      if (changingAssignee) {
-        await this.press.assertCanRemove(tx, 'task', id, [fresh.assigneeId]);
-      }
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
+      }
+      if (changingAssignee) {
+        // Прежний ответственный уходит из сбора, если его больше не даёт
+        // источник кнопки; если он остался соисполнителем — останется.
+        await this.press.syncRemoved(tx, 'task', id, [fresh.assigneeId], user);
       }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
         await this.press.syncAdded(tx, 'task', id, body.assigneeId);

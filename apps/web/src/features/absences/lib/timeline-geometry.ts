@@ -13,7 +13,7 @@ export const BAR_HEIGHT = uiPx(16);
 /** Поле строки сверху и снизу. */
 export const ROW_PADDING = uiPx(1);
 /** Шапка шкалы — постоянной высоты во всех масштабах (переключение вида не
- *  двигает строки): месяц — одна строка дней, квартал — месяцы + дни, год —
+ *  двигает строки): день — часы рабочего окна, неделя/месяц — дни, год —
  *  только месяцы. */
 export const HEADER_HEIGHT = uiPx(40);
 export const HEADER_MONTH_HEIGHT = uiPx(20);
@@ -38,5 +38,5 @@ export const TRACK_OFFSET_CLASS = 'left-56';
 /** Наименьшая ширина сетки (колонка сотрудников + шкала): уже — график
  *  скроллится по горизонтали, а не сжимает дни до нечитаемых. */
 export const GRID_MIN_WIDTH_CLASS = 'min-w-[54rem]';
-/** Липкая ячейка левой колонки: непрозрачная подложка тона рабочей зоны. */
-export const STICKY_CELL_CLASS = 'sticky left-0 z-10 bg-card';
+/** Липкая ячейка левой колонки: непрозрачная подложка поверх перетаскиваемых полос (`z-10`). */
+export const STICKY_CELL_CLASS = 'sticky left-0 z-20 bg-card';

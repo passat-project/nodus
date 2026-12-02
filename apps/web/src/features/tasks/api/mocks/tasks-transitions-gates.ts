@@ -5,12 +5,7 @@ import type {
   TransitionFormInput,
   WorkflowTransition,
 } from '@nodus/contracts';
-import {
-  isFinalState,
-  lockFieldFilled,
-  lockKeysOfPatch,
-  windowWritableKeys,
-} from '@nodus/contracts';
+import { isFinalState, lockKeysOfPatch, windowWritableKeys } from '@nodus/contracts';
 
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import { applyDemoPatch } from '../../../../shared/mocks/data/custom-fields-rules.js';
@@ -20,36 +15,10 @@ import { lockDenial } from '../../../../shared/mocks/data/task-locks.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import type { standardDocument } from '../../../../shared/mocks/data/workflows.js';
 import { conditionGateReasonOf } from './tasks-condition-gates.js';
+import { fieldFilled, fileCount } from './tasks-transitions-files.js';
 
 /** Гейты, окно и запись блока перехода в мок-мире (#380): та же грамматика,
  *  что у сервера (ADR-0020) — демо на `:5173` и веб-тесты видят поведение. */
-
-/** Живые вложения сообщений (файлы итога — вложения чата задачи, #252). */
-export function fileCount(messageIds: readonly string[]): number {
-  const ids = new Set(messageIds);
-  return demoMessages
-    .filter((m) => ids.has(m.id) && !m.deletedAt)
-    .reduce(
-      (sum, m) =>
-        sum +
-        m.attachments.filter((a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file')
-          .length,
-      0,
-    );
-}
-
-export function fieldFilled(task: TaskListItem, field: string): boolean {
-  const detail = taskDetailOf(task);
-  // Грамматика заполненности — общая с сервером (#496, Р4, В10).
-  return lockFieldFilled(field, {
-    description: detail.description,
-    deadline: task.deadline,
-    assigneeId: task.assignee?.id ?? null,
-    plannedMinutes: detail.plannedMinutes,
-    hasResult: Boolean(detail.result?.text.trim()),
-    customFields: task.customFields,
-  });
-}
 
 /** Гейты мока — та же грамматика, что у сервера (ADR-0020); проверки общей
  *  выборки (#635) — tasks-condition-gates (записи-ссылки в причине). */
@@ -87,7 +56,8 @@ export function blockedByOf(
         if (!taskDetailOf(task).result?.text.trim()) reasons.push({ kind: validator.kind });
         break;
       case 'result_files': {
-        const count = fileCount(taskDetailOf(task).result?.messageIds ?? []);
+        const result = taskDetailOf(task).result;
+        const count = fileCount(result?.messageIds ?? [], result?.attachmentIds ?? []);
         if (count < validator.min) {
           reasons.push({ kind: validator.kind, count, min: validator.min });
         }
@@ -187,6 +157,7 @@ export function applyForm(task: TaskListItem, input: TransitionFormInput): void 
       id: crypto.randomUUID(),
       text: input.result.text,
       messageIds: input.result.messageIds,
+      attachmentIds: input.result.attachmentIds ?? [],
       author: userRef(actor.id),
       createdAt: new Date().toISOString(),
     };
@@ -222,7 +193,7 @@ export function postBlock(
       commentLabel: transition.form?.sections.find((s) => s.kind === 'comment')?.label ?? null,
       result: input.result
         ? {
-            fileCount: fileCount(input.result.messageIds),
+            fileCount: fileCount(input.result.messageIds, input.result.attachmentIds ?? []),
             messageCount: input.result.messageIds.length,
           }
         : null,
@@ -276,7 +247,7 @@ export function postActionBlock(
       commentLabel: action.form?.sections.find((s) => s.kind === 'comment')?.label ?? null,
       result: input.result
         ? {
-            fileCount: fileCount(input.result.messageIds),
+            fileCount: fileCount(input.result.messageIds, input.result.attachmentIds ?? []),
             messageCount: input.result.messageIds.length,
           }
         : null,

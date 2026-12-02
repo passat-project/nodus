@@ -73,15 +73,22 @@ export function AbsenceFormBody({
   );
   const choices = editing ? null : scope.all ? 'all' : own.length > 1 ? own : null;
 
+  // Записи сотрудника нужны только для проверки пересечения больничного с отпуском
+  // (при создании) и конфликта второго открытого периода (`openEnd`).
+  const needsExisting =
+    form.userId !== null && ((editing === null && form.type === 'sick') || form.openEnd);
+  const queryFrom = form.openEnd && today < form.startDate ? today : form.startDate;
   const existingQuery = useEmployeeAbsences(
-    form.userId,
-    form.startDate,
-    shiftAbsenceDate(form.startDate, EXISTING_WINDOW_DAYS),
+    needsExisting ? form.userId : null,
+    queryFrom,
+    shiftAbsenceDate(queryFrom, EXISTING_WINDOW_DAYS),
   );
   const existing = (existingQuery.data?.items ?? []).filter((item) => item.userId === form.userId);
   const editingId = editing?.id ?? null;
   const issue = absenceFormIssue(form, existing, editingId);
   const overlap = sickVacationOverlap(form, existing, editingId);
+  // Не даём отправить форму, пока грузится проверка пересечений/открытых периодов.
+  const checkingExisting = needsExisting && existingQuery.isFetching;
   const dayCount =
     !form.openEnd && form.endDate >= form.startDate
       ? absenceDayCount(form.startDate, form.endDate)
@@ -98,7 +105,7 @@ export function AbsenceFormBody({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (issue) return;
+    if (issue || checkingExisting) return;
     if (editing) {
       const changes = toUpdatePatch(form, editing);
       if (changes) updateAbsence.mutate({ id: editing.id, patch: changes });
@@ -108,11 +115,16 @@ export function AbsenceFormBody({
     onClose();
   }
 
+  const substitute = form.substituteId
+    ? (byId.get(form.substituteId) ??
+      (editing?.substitute?.id === form.substituteId ? editing.substitute : null))
+    : null;
+
   const items = absenceFormItems({
     form,
     setForm,
     person: form.userId ? (byId.get(form.userId) ?? null) : null,
-    substitute: form.substituteId ? (byId.get(form.substituteId) ?? null) : null,
+    substitute,
     choices,
     types,
     dayCount,
@@ -132,6 +144,11 @@ export function AbsenceFormBody({
           />
         ) : null}
       </div>
+      {issue && form.userId ? (
+        <p role="alert" className="px-5 pt-1 text-xs leading-snug text-danger">
+          {issue}
+        </p>
+      ) : null}
       <div className="flex h-12 shrink-0 items-center gap-2 px-5">
         {editing ? (
           <Button
@@ -145,15 +162,10 @@ export function AbsenceFormBody({
             {ui.absences.delete}
           </Button>
         ) : null}
-        {issue && form.userId ? (
-          <p role="alert" className="min-w-0 truncate text-xs text-danger" title={issue}>
-            {issue}
-          </p>
-        ) : null}
         <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={onClose}>
           {ui.common.cancel}
         </Button>
-        <Button type="submit" size="sm" disabled={issue !== null}>
+        <Button type="submit" size="sm" disabled={issue !== null || checkingExisting}>
           {editing ? ui.common.save : ui.common.create}
         </Button>
       </div>

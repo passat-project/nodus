@@ -4,6 +4,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useChatPrefs } from './chat-prefs.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import type { MessageRun } from './message-groups.js';
+import type { RunPart } from './message-run-parts.js';
 
 /**
  * Серия сообщений одного автора — grid «колонка аватара + пузыри» (#164,
@@ -24,12 +25,16 @@ import type { MessageRun } from './message-groups.js';
  * «По обе стороны» своя серия зеркалится: аватар — в колонке СПРАВА (как
  * раньше row-reverse у Message).
  *
- * Виртуализация (задел после пилота): механизм локален для контейнера серии
- * и совместим только с оконной виртуализацией НА РАспорках (in-flow окно +
- * spacer'ы, стиль react-virtuoso). Виртуализатор с абсолютным позиционированием
- * строк (react-window) вынимает строки из grid-потока — sticky с ним невозможен.
- * При нарезке окна серия передаётся СРЕЗКОЙ (items = смонтированные строки),
- * first/last — от полной серии (дистрибуция имени/хвостика не собьётся).
+ * Окно ленты (#1134, use-feed-window): механизм локален для контейнера серии
+ * и потому совместим с оконной виртуализацией на распорках (in-flow окно +
+ * spacer'ы, стиль react-virtuoso) — серия и есть блок окна, в поток она
+ * передаётся без срезки. Длинная серия режется на части (message-run-parts.ts):
+ * в окне ленты (`FeedWindowBlocks`) части одной серии рендерятся в общей
+ * CSS-сетке `subgrid` с ОДНИМ общим липким аватаром (`omitAvatar` у частей),
+ * а вне окна `MessageRunView` рендерит свой липкий аватар сам; имя и хвостик
+ * всегда идут по краям СЕРИИ (`part.head` / `part.tail`). Виртуализатор с
+ * абсолютным позиционированием строк (react-window) вынимает строки из
+ * grid-потока — sticky с ним невозможен.
  */
 
 /** Атрибуты строки серии, вычисленные компонентой (дистрибуция канона). */
@@ -44,6 +49,7 @@ export interface MessageRunItemAttrs {
 
 export function MessageRunView({
   run,
+  part,
   showName,
   spacing = 'chat',
   dividerBeforeId = null,
@@ -51,8 +57,12 @@ export function MessageRunView({
   renderItem,
   renderAvatar,
   align: alignProp,
+  omitAvatar = false,
 }: {
   run: MessageRun;
+  /** `run` — часть серии (message-run-parts.ts): имя и хвостик — только у
+   *  краёв серии. Серия целиком — без пропа. */
+  part?: Pick<RunPart, 'head' | 'tail'>;
   /** Показывать имя автора в первом пузыре (чужие серии в групповых). */
   showName: boolean;
   /** Форс выравнивания хостом (ИИ-ассистент: 'both' — пользователь справа,
@@ -73,6 +83,10 @@ export function MessageRunView({
   /** Замена аватара серии для не-человеческих авторов (ИИ-ассистент): хост
    *  рисует свой глиф вместо карточки сотрудника; дефолт — MessageAuthorAvatar. */
   renderAvatar?: (run: MessageRun) => ReactNode;
+  /** Режим внутри группы окна ленты (FeedWindowBlocks): сетка наследует
+   *  колонки родителя через `subgrid`, а единственный липкий аватар рисует
+   *  общий контейнер серии на все её видимые части. */
+  omitAvatar?: boolean;
 }) {
   // Разделитель считается строкой только когда он ДЕЙСТВИТЕЛЬНО внутри этой
   // серии (firstUnreadId — глобальный по ленте): лишняя строка сдвинула бы
@@ -85,28 +99,33 @@ export function MessageRunView({
   const prefAlign = useChatPrefs((s) => s.align);
   const align = alignProp ?? prefAlign;
   const atEnd = run.mine && align === 'both';
+  const opensSeries = part?.head ?? true;
+  const closesSeries = part?.tail ?? true;
   let row = 0;
   return (
     <div
       data-slot="message-run"
       className={cn(
-        'grid min-w-0 gap-x-2',
+        omitAvatar ? 'col-span-full grid min-w-0 grid-cols-subgrid' : 'grid min-w-0 gap-x-2',
         spacing === 'feed' ? 'gap-y-1.5' : 'gap-y-0.5',
-        atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]',
+        !omitAvatar &&
+          (atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]'),
       )}
     >
-      <div
-        data-slot="message-run-avatar"
-        className="sticky bottom-2 self-end"
-        style={{ gridColumn: atEnd ? 2 : 1, gridRow: `1 / ${rowCount + 1}` }}
-      >
-        {/* Аватар серии (#728): у чужой — кнопка карточки сотрудника. */}
-        {renderAvatar ? (
-          renderAvatar(run)
-        ) : (
-          <MessageAuthorAvatar author={run.last.author} mine={run.mine} />
-        )}
-      </div>
+      {omitAvatar ? null : (
+        <div
+          data-slot="message-run-avatar"
+          className="sticky bottom-2 self-end"
+          style={{ gridColumn: atEnd ? 2 : 1, gridRow: `1 / ${rowCount + 1}` }}
+        >
+          {/* Аватар серии (#728): у чужой — кнопка карточки сотрудника. */}
+          {renderAvatar ? (
+            renderAvatar(run)
+          ) : (
+            <MessageAuthorAvatar author={run.last.author} mine={run.mine} />
+          )}
+        </div>
+      )}
       {run.items.map((message) => {
         const dividerHere = message.id === dividerBeforeId;
         const cells: ReactNode[] = [];
@@ -116,6 +135,7 @@ export function MessageRunView({
             <div
               key={`unread-divider-${message.id}`}
               data-divider-for={message.id}
+              className="relative z-[2]"
               style={{ gridColumn: '1 / -1', gridRow: row }}
             >
               {divider}
@@ -126,8 +146,8 @@ export function MessageRunView({
         cells.push(
           <Fragment key={message.id}>
             {renderItem(message, {
-              showName: showName && message.id === run.first.id,
-              tail: message.id === run.last.id,
+              showName: showName && opensSeries && message.id === run.first.id,
+              tail: closesSeries && message.id === run.last.id,
               style: { gridColumn: atEnd ? 1 : 2, gridRow: row },
             })}
           </Fragment>,

@@ -253,7 +253,12 @@ const conversationHandlers = [
         { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
         { status: 404 },
       );
-    return HttpResponse.json({ upToSeq });
+    // Ответ — как на сервере (#1127): остаток непрочитанного той же квитанцией.
+    return HttpResponse.json({
+      upToSeq,
+      lastSeq: nextMessageSeq(conversationId) - 1,
+      unreadCount: demoConversations.find((c) => c.id === conversationId)?.unreadCount ?? 0,
+    });
   }),
 
   /** Состояния трэдов текущего пользователя (раунд 3): точка «есть новые» на

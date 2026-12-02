@@ -1,5 +1,6 @@
 import { definitionHandlers } from './custom-fields-definition-handlers.js';
 import { registryHandlers } from './custom-fields-registry-handlers.js';
+import { usageHandlers } from './custom-fields-usage-handler.js';
 import { formulaHandlers } from '../formula/formula-handlers.js';
 import { numberingHandlers } from './numbering-handlers.js';
 
@@ -22,5 +23,6 @@ export const customFieldsHandlers = [
   ...numberingHandlers,
   ...formulaHandlers,
   ...registryHandlers,
+  ...usageHandlers,
   ...definitionHandlers,
 ];

@@ -315,6 +315,11 @@ pub fn popup_ready(app: AppHandle, window: WebviewWindow) {
         crate::download_slot::ready(&app);
         return;
     }
+    // Плашка таймера (#1049): своя готовность — показ без гейтов фокуса.
+    if crate::timer_widget::is_widget(window.label()) {
+        crate::timer_widget::ready(&app);
+        return;
+    }
     show_if_ready(&app, window.label());
 }
 
@@ -550,6 +555,11 @@ pub(crate) fn focus_targets(app: &AppHandle) -> Vec<(isize, bool)> {
     if let Some(hwnd) = crate::download_slot::slot_hwnd() {
         targets.push((hwnd, false));
     }
+    // Плашка таймера (#1049): тоже своё окно с webview-ребёнком — гвард
+    // обязан узнавать его, иначе показ плашки оставлял бы в ней клавиатуру.
+    if let Some(hwnd) = crate::timer_widget::widget_hwnd() {
+        targets.push((hwnd, false));
+    }
     targets
 }
 
@@ -663,6 +673,10 @@ pub fn popup_get_data(app: AppHandle, window: WebviewWindow) -> Option<serde_jso
     let label = window.label();
     if crate::download_slot::is_slot(label) {
         return crate::download_slot::payload();
+    }
+    // Плашка таймера (#1049): состояние портала + тема + док геометрии.
+    if crate::timer_widget::is_widget(label) {
+        return crate::timer_widget::data_for_ui(&app);
     }
     if label == HIDE_ALL_LABEL {
         return Some(serde_json::json!({ "theme": bridge::ui_theme() }));

@@ -22,7 +22,7 @@ function context(): TransitionWindowContext {
       plannedMinutes: null,
       customFields: {},
     },
-    lastResult: { text: 'итог', messageIds: [MSG] },
+    lastResult: { text: 'итог', messageIds: [MSG], attachmentIds: [] },
   } as never;
 }
 
@@ -71,7 +71,14 @@ describe('emptyDraft: префилл формульных слотов (#632, Р
 describe('draftMessageIds', () => {
   it('перенос + файлы + сообщения без дублей', () => {
     expect(
-      draftMessageIds({ carried: [MSG], files: [MSG, 'm2'], messages: ['m2', 'm3'] } as never),
+      draftMessageIds({
+        carried: [MSG],
+        files: [
+          { messageId: MSG, attachmentId: 'a1' },
+          { messageId: 'm2', attachmentId: 'a2' },
+        ],
+        messages: ['m2', 'm3'],
+      } as never),
     ).toEqual([MSG, 'm2', 'm3']);
   });
 });
@@ -99,21 +106,56 @@ describe('useWindowDraft', () => {
   it('выбор файла заменяет перенос; повтор — снятие; сброс возвращает открытие', () => {
     const { result } = renderHook(() => useWindowDraft(context(), { [`cf.${CF}`]: 'КЖ-9' }));
     expect(result.current.draft.carried).toEqual([MSG]);
-    act(() => result.current.toggleFile(MSG));
+    act(() => result.current.toggleFile(MSG, 'a1', []));
     expect(result.current.draft.carried).toEqual([]);
-    expect(result.current.draft.files).toEqual([MSG]);
-    act(() => result.current.toggleFile(MSG));
+    expect(result.current.draft.files).toEqual([{ messageId: MSG, attachmentId: 'a1' }]);
+    act(() => result.current.toggleFile(MSG, 'a1', []));
     expect(result.current.draft.files).toEqual([]);
     act(() => {
       result.current.toggleMessage('m2');
-      result.current.addFiles(['m3', 'm3']);
+      result.current.addFiles([
+        { messageId: 'm3', attachmentId: 'a3' },
+        { messageId: 'm3', attachmentId: 'a3' },
+      ]);
     });
     expect(result.current.draft.messages).toEqual(['m2']);
-    expect(result.current.draft.files).toEqual(['m3']);
+    expect(result.current.draft.files).toEqual([{ messageId: 'm3', attachmentId: 'a3' }]);
     act(() => {
       void result.current.reset();
     });
     expect(result.current.draft.fields.customFields[CF]).toBe('КЖ-9');
     expect(result.current.draft.carried).toEqual([MSG]);
+  });
+
+  it('снятие файла перенесённой ревизии сохраняет остальные (#965)', () => {
+    const carriedContext = {
+      ...context(),
+      lastResult: { text: 'итог', messageIds: [MSG], attachmentIds: ['a1', 'a2'] },
+    } as never;
+    const { result } = renderHook(() => useWindowDraft(carriedContext));
+    expect(result.current.draft.carriedAttachments).toEqual(['a1', 'a2']);
+    act(() =>
+      result.current.detachCarried(MSG, ['a1', 'a2'], [{ messageId: MSG, attachmentId: 'a2' }]),
+    );
+    expect(result.current.draft.carried).toEqual([]);
+    expect(result.current.draft.carriedAttachments).toEqual([]);
+    expect(result.current.draft.files).toEqual([{ messageId: MSG, attachmentId: 'a2' }]);
+  });
+
+  it('клик по выбранному файлу перенесённой ревизии снимает только его (#965)', () => {
+    const carriedContext = {
+      ...context(),
+      lastResult: { text: 'итог', messageIds: [MSG], attachmentIds: ['a1', 'a2'] },
+    } as never;
+    const { result } = renderHook(() => useWindowDraft(carriedContext));
+    act(() =>
+      result.current.toggleFile(MSG, 'a1', [
+        { messageId: MSG, attachmentId: 'a1' },
+        { messageId: MSG, attachmentId: 'a2' },
+      ]),
+    );
+    expect(result.current.draft.carried).toEqual([]);
+    expect(result.current.draft.carriedAttachments).toEqual([]);
+    expect(result.current.draft.files).toEqual([{ messageId: MSG, attachmentId: 'a2' }]);
   });
 });

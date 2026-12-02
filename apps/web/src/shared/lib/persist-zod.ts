@@ -116,7 +116,8 @@ const chatDraftSchema = z.object({
       quoteText: z.string().nullable(),
       // 'sticker' (#288): черновик ответа-на-стикер обязан переживать reload —
       // без значения enum разваливался весь reply-узел (.catch(null)).
-      attachmentKind: z.enum(['image', 'file', 'sticker']).nullable(),
+      attachmentKind: z.enum(['image', 'video', 'voice', 'file', 'sticker']).nullable(),
+      voiceDurationMs: z.number().int().min(0).nullable().optional(),
       // #288: мини-глиф оригинального стикера в цитате; битое значение →
       // null (глиф пропадает), а не весь черновик.
       stickerUrl: z.string().nullable().catch(null),
@@ -139,6 +140,22 @@ const chatDraftSchema = z.object({
 
 export const chatDraftsEnvelopeSchema = z.object({
   drafts: z.record(z.string(), chatDraftSchema).catch({}),
+});
+
+/** Место чтения ленты (#1135): userId → scope ленты → «сообщение у верхнего
+ *  края + смещение». Сломанная запись места → null (на чтении отфильтровывается
+ *  и затирается), соседние ленты и пользователи живут. */
+export const feedPositionSchema = z.object({
+  messageId: z.string().min(1),
+  seq: z.number().int().nonnegative(),
+  offset: z.number().finite(),
+  at: z.number().int().nonnegative(),
+});
+
+export const feedPositionsEnvelopeSchema = z.object({
+  byUser: z
+    .record(z.string(), z.record(z.string(), feedPositionSchema.nullable().catch(null)).catch({}))
+    .catch({}),
 });
 
 /**

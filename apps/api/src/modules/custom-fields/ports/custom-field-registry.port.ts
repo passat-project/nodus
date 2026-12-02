@@ -34,11 +34,15 @@ export interface RegistryFieldChange {
  * атрибуты, привязанные к этому месту («Где используется»); XOR с пустым —
  * весь реестр (старые вызовы). Отдельной ветки `fieldIds` больше нет:
  * привязка вида папки — та же строка `field_bindings`.
+ *
+ * `{kind:'employee'}` (#814) — не место привязки, а вид значения: атрибуты
+ * сотрудников действуют на всех сразу и привязок не имеют. id у него нет.
  */
-export interface RegistryTarget {
-  kind: 'process_type' | 'project_type' | 'node_kind';
-  id: string;
-}
+export type RegistryTarget =
+  { kind: 'process_type' | 'project_type' | 'node_kind'; id: string } | { kind: 'employee' };
+
+/** Записываемое место (слоты форм бывают только у типов/видов). */
+export type PlaceTarget = Exclude<RegistryTarget, { kind: 'employee' }>;
 
 export interface RegistryScoping {
   target?: RegistryTarget;
@@ -114,7 +118,7 @@ export interface CustomFieldRegistry {
    *  project_type | node_kind — у типов процессов форм-слотов нет (окно
    *  создания живёт в маршруте). */
   syncPlaceBindings(
-    target: RegistryTarget,
+    target: PlaceTarget,
     fieldIds: readonly string[],
     removedFieldIds: readonly string[],
     tx?: TransactionClient,

@@ -8,6 +8,7 @@ import { withoutPatronymic } from '../lib/format.js';
 import { personTone, personToneVar } from '../ui/person-tone.js';
 import { MentionSnippet } from './mention-chip.js';
 import { StickerGlyph } from './sticker-glyph.js';
+import { formatVoiceDuration } from './voice/voice-format.js';
 
 /**
  * Шапки пузыря (A2/A7, #87): цитата ответа и атрибуция пересылки.
@@ -44,14 +45,18 @@ export function ReplyHeader({
         ? ui.chat.quotePhoto
         : reply.attachmentKind === 'video'
           ? ui.chat.quoteVideo
-          : reply.attachmentKind === 'file'
-            ? ui.chat.quoteFile
-            : reply.attachmentKind === 'sticker'
-              ? // #288 (референс Telegram): «Стикер 🙂» — эмодзи пака в подписи.
-                stickerEmoji
-                ? `${ui.chat.stickerPreview} ${stickerEmoji}`
-                : ui.chat.stickerPreview
-              : '');
+          : reply.attachmentKind === 'voice'
+            ? reply.voiceDurationMs
+              ? `${ui.chat.voice} · ${formatVoiceDuration(reply.voiceDurationMs)}`
+              : ui.chat.voice
+            : reply.attachmentKind === 'file'
+              ? ui.chat.quoteFile
+              : reply.attachmentKind === 'sticker'
+                ? // #288 (референс Telegram): «Стикер 🙂» — эмодзи пака в подписи.
+                  stickerEmoji
+                  ? `${ui.chat.stickerPreview} ${stickerEmoji}`
+                  : ui.chat.stickerPreview
+                : '');
   // Кликабельна: живой оригинал ИЛИ надгробие (#163). obliterated — нет якоря.
   const interactive = (!reply.deleted || !reply.obliterated) && onClick !== undefined;
   const Tag = interactive ? 'button' : 'span';

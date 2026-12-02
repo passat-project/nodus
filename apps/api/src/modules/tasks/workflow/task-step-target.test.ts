@@ -39,7 +39,7 @@ function setup(overrides: Record<string, unknown> = {}) {
   const placements = { sync: vi.fn(async () => void 0) };
   const press = {
     syncAdded: vi.fn(async () => void 0),
-    assertCanRemove: vi.fn(async () => void 0),
+    syncRemoved: vi.fn(async () => void 0),
   };
   const eventBus = { emit: vi.fn(async () => void 0) };
   const projects = {
@@ -213,30 +213,30 @@ describe('TaskStepTarget: участники шага (#634)', () => {
     expect(kit.participantsRepo.assignRole).not.toHaveBeenCalled();
   });
 
-  it('смена ответственного при открытом раунде — проверка снятия (#434)', async () => {
+  it('смена ответственного и роли при открытом раунде синхронизирует снятие (#434, #965)', async () => {
     const kit = setup();
-
     await kit.target.changeParticipants(
       TX,
       't1',
       { assigneeId: 'dave', coexecutorIds: [], observerIds: [] },
       ACTOR,
     );
+    expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['bob'], {
+      id: ACTOR.actorId,
+      permissions: [],
+    });
 
-    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 'task', 't1', ['bob']);
-  });
-
-  it('смена роли участника при открытом раунде — тоже снятие (#434)', async () => {
-    const kit = setup({ participants: [{ userId: 'carol', role: 'observer' }] });
-
-    await kit.target.changeParticipants(
+    const roleKit = setup({ participants: [{ userId: 'carol', role: 'observer' }] });
+    await roleKit.target.changeParticipants(
       TX,
       't1',
       { coexecutorIds: ['carol'], observerIds: [] },
       ACTOR,
     );
-
-    expect(kit.press.assertCanRemove).toHaveBeenCalledWith(TX, 'task', 't1', ['carol']);
+    expect(roleKit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['carol'], {
+      id: ACTOR.actorId,
+      permissions: [],
+    });
   });
 
   it('замок состава: шаг не обходит закреплённых соисполнителей (#496)', async () => {

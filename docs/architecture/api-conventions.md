@@ -36,7 +36,7 @@ workflow.type_created / type_updated / type_archived / published / layout_change
 workflow.rule_disabled  # правило процесса отключилось само после серии сбоев (#448): {workflowId, ruleId, ruleName, ownerId} — уведомление владельцу пишет модуль уведомлений (kind = rule_disabled)
 task.created / updated / status_changed / stage_changed / personal_stage_changed / assigned / completed / overdue
 task.time_logged
-task.participants_changed / checklist_changed / result_set / relation_changed / deleted / timer_started / timer_stopped
+task.participants_changed / checklist_changed / result_set / relation_changed / deleted / timer_started / timer_stopped / timer_paused / timer_resumed  # timer_* — личные события владельца таймера (audience=[userId]), в историю задачи не идут; paused/resumed (#1049): {taskId, number, audience, entryId, userId}; повторная пауза/продолжение — семантический no-op без события и аудита
 task.comments_counted  # пересчитан счётчик комментариев = сообщения беседы задачи (#252): клиенты ставят значение без рефеча досок
 task.personal_stage_created / personal_stage_updated / personal_stage_archived / personal_stage_changed  # УСТАРЕВШИЕ после «Моих действий» (ADR-0026): личные колонки сняты; имена зарезервированы
 task.type_created / type_updated / type_archived / workflow_published / workflow_layout_changed  # УСТАРЕВШИЕ (ADR-0024): движок в модуле «Процессы» — эмитятся `workflow.*`; имена зарезервированы, не эмитятся с #428
@@ -104,6 +104,13 @@ INTERNAL_ERROR      # непредвиденное (без деталей нар
 ```
 
 Доменные коды — по маске `MODULE_REASON` (`TASK_INVALID_STAGE_TRANSITION`, `LETTER_ALREADY_REGISTERED`), регистрируются в том же enum contracts. `message` — английский технический (для логов/отладки); русские UI-строки клиент берёт из i18n по `code` (I15).
+
+### Таймер трудозатрат (#1049)
+
+- Открытая запись `time_entries` (method=timer, ended_at NULL): `started_at` — начало ТЕКУЩЕГО рабочего сегмента, `accumulated_seconds` — секунды прошлых сегментов, `paused_at != null` — «на паузе» (сегмент не тикает). Частичный unique открытого таймера покрывает и paused: старт нового таймера закрывает прежний в любом состоянии.
+- `POST /tasks/timer/pause` и `POST /tasks/timer/resume` — 200 `RunningTimer`, Idempotency-Key, аудит `task.timer_pause`/`task.timer_resume`. Семантически идемпотентны: повтор в текущем состоянии возвращает `RunningTimer` без нового события и аудита (флаг `AUDIT_SKIP_KEY` на запросе); без открытого таймера — 409 `TASK_TIMER_NOT_RUNNING`. События `task.timer_paused`/`task.timer_resumed` — личные (audience=[userId]).
+- `RunningTimer`: `{ entryId, task, startedAt, state: running|paused, accumulatedSeconds, pausedAt, elapsedSeconds }`; `elapsedSeconds` считает сервер на момент ответа: accumulated + floor((now−startedAt)/1000) для running, accumulated для paused.
+- Остановка: totalSeconds = accumulated + (paused ? 0 : floor((now−startedAt)/1000)); minutes = min(1440, round(totalSeconds/60)) — честное округление без принудительного минимума. Закрытие сбрасывает `paused_at` (закрытая запись не «на паузе»).
 
 ### Окно перехода и блок чата (#380)
 

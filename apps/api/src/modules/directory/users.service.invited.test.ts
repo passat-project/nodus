@@ -31,6 +31,7 @@ describe('UsersService: приглашённый (#101)', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
     );
 
     await expect(

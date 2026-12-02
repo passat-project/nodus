@@ -33,23 +33,3 @@ export function conversationRowKeys(
   }
   return keys;
 }
-
-/** Прочитано — строкам на месте, без запроса: счётчик гаснет, отметка чтения
- *  двигается вперёд (отставшая квитанция её не откатывает). Летящий перезапрос
- *  строки отменяется: он отвечал бы «непрочитано» поверх погашенного. */
-export function patchConversationRowsRead(
-  queryClient: QueryClient,
-  conversationId: string,
-  upToSeq?: number,
-): void {
-  for (const key of conversationRowKeys(queryClient, conversationId)) {
-    void queryClient.cancelQueries({ queryKey: key, exact: true });
-    queryClient.setQueryData<ConversationListItem>(key, (row) => {
-      if (!row) return row;
-      const read = { ...row, unreadCount: 0 };
-      return upToSeq === undefined
-        ? read
-        : { ...read, myLastReadSeq: Math.max(row.myLastReadSeq, upToSeq) };
-    });
-  }
-}

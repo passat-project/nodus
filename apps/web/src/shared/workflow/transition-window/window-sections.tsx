@@ -9,7 +9,7 @@ import type {
 import { ui } from '@nodus/contracts';
 
 import type { TimeEntryDraft } from '../../tasks/time-entry-fields.js';
-import type { WindowDraft } from './use-window-draft.js';
+import type { DraftFile, WindowDraft } from './use-window-draft.js';
 import type { TransitionWindowContext, WindowFieldValues } from './window-context.js';
 import { CommentSection } from './sections/comment-section.js';
 import { FieldsSection } from './sections/fields-section.js';
@@ -51,8 +51,13 @@ export interface WindowSectionApi {
   setTime: (time: TimeEntryDraft) => void;
   setResultText: (text: string) => void;
   setComment: (text: string) => void;
-  addFiles: (messageIds: string[]) => void;
-  toggleFile: (messageId: string) => void;
+  addFiles: (entries: DraftFile[]) => void;
+  toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) => void;
+  detachCarried: (
+    messageId: string,
+    allAttachmentIds: readonly string[],
+    keep: DraftFile[],
+  ) => void;
   toggleMessage: (messageId: string) => void;
   setRegistration: (value: LetterRegistrationInput | null) => void;
   setDeliveryMail: (value: LetterDeliveryMailInput | null) => void;
@@ -138,6 +143,7 @@ export function WindowSection({
           draft={api.draft}
           addFiles={api.addFiles}
           toggleFile={api.toggleFile}
+          detachCarried={api.detachCarried}
           disabled={api.disabled}
         />
       );

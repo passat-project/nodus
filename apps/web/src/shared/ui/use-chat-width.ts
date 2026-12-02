@@ -22,8 +22,8 @@ const MAX_RATIO = 0.85;
  *  ряда карточки. */
 export const MIN_CHAT_WITH_PANEL = uiPx(280);
 
-function clamp(width: number) {
-  return Math.min(Math.max(width, MIN_W), Math.round(window.innerWidth * MAX_RATIO));
+function clamp(width: number, floor = MIN_W) {
+  return Math.min(Math.max(width, floor), Math.round(window.innerWidth * MAX_RATIO));
 }
 
 /**
@@ -42,7 +42,9 @@ function clamp(width: number) {
  * @param chatRef — колонка чата, которой drag выставляет ширину напрямую;
  * @param shrink — сколько px временно съедает открытая панель «О задаче»;
  * @param floor — нижний порог ширины колонки при drag (карточки с панелью
- *  беседы: не дать сузить колонку ниже «лента 360 + панель 300»).
+ *  беседы: не дать сузить колонку ниже «лента 360 + панель 300»). Он же —
+ *  пол рендер-формулы в кадрах drag: ОДНА формула с `chatColumnPx` у рендера
+ *  (карточка сотрудника #814 передаёт мягкий пол `MIN_CHAT_WITH_PANEL`).
  * @param ceiling — верхний порог ширины колонки при drag (карточка сотрудника:
  *  профиль слева не уже своего минимума); пол сильнее потолка.
  */
@@ -70,12 +72,23 @@ export function useChatWidth(
     (event: PointerEvent<HTMLDivElement>) => {
       event.preventDefault();
       const startX = event.clientX;
-      const startW = widthRef.current;
+      // Старт — от ОТРИСОВАННОЙ ширины, а не от памяти: потолок карточки
+      // сотрудника (#814) может быть ниже сохранённой (окно сузили), а пол —
+      // выше (панель съела ленту). Рендер: max(floor, min(память − shrink,
+      // ceiling)); в единицах памяти это max(floor + shrink, min(память,
+      // ceiling + shrink)). Ряд ещё не измерен — потолка нет (Infinity),
+      // квота пола при этом действует.
+      const startW = Math.max(
+        floorRef.current + shrinkRef.current,
+        Math.min(widthRef.current, ceilingRef.current + shrinkRef.current),
+      );
       let latest = startW;
       let raf = 0;
       setDragging(true);
       const onMove = (ev: globalThis.PointerEvent) => {
-        latest = clamp(startW + (startX - ev.clientX));
+        // Пол — тот же, что у рендер-формулы карточки: drag и рендер не
+        // расходятся в кадрах (карточка сотрудника: мягкий пол 350).
+        latest = clamp(startW + (startX - ev.clientX), floorRef.current + shrinkRef.current);
         // Не чаще одного кадра (pointermove идёт плотнее refresh rate).
         if (raf) return;
         raf = requestAnimationFrame(() => {
@@ -100,8 +113,15 @@ export function useChatWidth(
         // значением — визуального скачка нет. Потолок (профиль слева) съедает
         // из памяти лишнее — перетаскивание на узком окне не копит «мертвый ход».
         // Целые px (#969): дробная ширина при DPR 1.25 давала слою дробное
-        // смещение — текст «мылился» до перерисовки.
-        const capped = Math.round(Math.min(latest, ceilingRef.current + shrinkRef.current));
+        // смещение — текст «мылился» до перерисовки. Квота памяти — не ниже
+        // пола с учётом съедающего панелью shrink: после отпускания рендер и
+        // состояние совпадают, мёртвого хода нет.
+        const capped = Math.round(
+          Math.max(
+            floorRef.current + shrinkRef.current,
+            Math.min(latest, ceilingRef.current + shrinkRef.current),
+          ),
+        );
         setChatW(capped);
         localStorage.setItem(STORE_KEY, String(capped));
       };

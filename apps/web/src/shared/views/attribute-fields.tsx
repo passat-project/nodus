@@ -57,9 +57,10 @@ const ATTRIBUTE_WIDTHS: Record<CustomFieldType, number> = {
   counter: 150,
 };
 
-/** Место показа атрибута в видах (модуль без «Глобальных переменных»:
- *  переменная значений записей не принимает и в колонки не идёт). */
-export type AttributeModule = Exclude<CustomFieldModule, 'company'>;
+/** Место показа атрибута в видах (модуль без «Глобальных переменных» и без
+ *  атрибутов сотрудников #814: переменная значений записей не принимает, а
+ *  атрибуты карточки сотрудника в колонки списков не идут). */
+export type AttributeModule = Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node'>;
 
 /** id атрибутного поля представления — `cf.<fieldId>`. */
 export function attributeFieldId(definition: Pick<CustomFieldDefinition, 'id'>): string {

@@ -5,7 +5,6 @@ import {
   canAddAbsence,
   canEditAbsence,
   canManageAbsencesOf,
-  checkAbsencePeriod,
   planVacationAdjust,
   type Absence,
   type AbsenceEventType,
@@ -25,42 +24,16 @@ import { EventBus } from '../../core/events/event-bus.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { AbsenceAccessService, type AbsenceScope } from './absence-access.service.js';
 import { AbsenceHistoryRepository } from './absence-history.repository.js';
-import { AbsencesQueryService } from './absences-query.service.js';
 import {
-  AbsencesRepository,
-  type AbsencePatch,
-  type AbsenceRecord,
-} from './absences.repository.js';
-
-const PATCH_KEYS = [
-  'type',
-  'status',
-  'startDate',
-  'endDate',
-  'startTime',
-  'endTime',
-  'comment',
-  'substituteId',
-] as const;
-
-/** Нарушение уникального индекса (второй открытый период) — Prisma P2002. */
-const isUniqueViolation = (error: unknown): boolean =>
-  (error as { code?: string }).code === 'P2002';
-
-const employeeInvalid = (field: 'userId' | 'substituteId', reason: string): DomainException =>
-  new DomainException(ErrorCode.ABSENCE_EMPLOYEE_INVALID, 'Employee is not eligible', {
-    field,
-    reason,
-  });
-
-const typeNotAllowed = (type: string): DomainException =>
-  new DomainException(ErrorCode.ABSENCE_TYPE_NOT_ALLOWED, 'Absence type is not self-service', {
-    type,
-  });
-
-/** Пустой комментарий хранится как отсутствие комментария. */
-const normalizeComment = (comment: string | null | undefined): string | null =>
-  comment ? comment : null;
+  assertPeriodAndTime,
+  diffAbsencePatch,
+  employeeInvalid,
+  isUniqueViolation,
+  normalizeComment,
+  typeNotAllowed,
+} from './absence-mutations.helper.js';
+import { AbsencesQueryService } from './absences-query.service.js';
+import { AbsencesRepository, type AbsenceRecord } from './absences.repository.js';
 
 /**
  * Мутации графика отсутствий (#1097). Каждая — транзакция + событие outbox
@@ -87,6 +60,17 @@ export class AbsencesService {
       }
       throw typeNotAllowed(dto.type);
     }
+    const status = dto.status ?? 'confirmed';
+    const startTime = dto.startTime ?? null;
+    const endTime = dto.endTime ?? null;
+    assertPeriodAndTime({
+      type: dto.type,
+      status,
+      startDate: dto.startDate,
+      endDate: dto.endDate,
+      startTime,
+      endTime,
+    });
     const substituteId = dto.substituteId ?? null;
     await this.assertEmployees(dto.userId, substituteId, true);
     try {
@@ -97,10 +81,10 @@ export class AbsencesService {
           {
             userId: dto.userId,
             type: dto.type,
-            status: dto.status ?? 'confirmed',
+            status,
             startDate: dto.startDate,
-            startTime: dto.startTime ?? null,
-            endTime: dto.endTime ?? null,
+            startTime,
+            endTime,
             endDate: dto.endDate,
             comment: normalizeComment(dto.comment),
             substituteId,
@@ -118,8 +102,9 @@ export class AbsencesService {
           },
           tx,
         );
-        const shifted = await this.adjustVacations(dto.vacationAdjust, created, scope, tx);
+        // Сначала событие создания больничного, затем — события сдвинутых отпусков.
         await this.emit(tx, ABSENCE_EVENTS.CREATED, created, actor.id);
+        const shifted = await this.adjustVacations(dto.vacationAdjust, created, scope, tx);
         const [absence, ...adjusted] = await this.queries.toDtos([created, ...shifted], scope, tx);
         return { ...absence!, adjusted };
       });
@@ -129,42 +114,56 @@ export class AbsencesService {
     }
   }
 
-  async update(id: string, dto: UpdateAbsenceBody, actor: AuthUser): Promise<Absence> {
+  async update(
+    id: string,
+    dto: UpdateAbsenceBody,
+    actor: AuthUser,
+    options?: { onNoop?: () => void },
+  ): Promise<Absence> {
     const before = await this.absences.findById(id);
     if (!before) throw DomainException.notFound('Absence not found');
     const scope = await this.access.scopeOf(actor);
     if (!canEditAbsence(scope, before)) throw DomainException.forbidden('Cannot edit this absence');
 
-    const patch: AbsencePatch = {};
-    const input: AbsencePatch = { ...dto, comment: normalizeCommentPatch(dto.comment) };
-    for (const key of PATCH_KEYS) {
-      if (input[key] !== undefined && input[key] !== before[key]) {
-        Object.assign(patch, { [key]: input[key] });
-      }
+    // Быстрый выход для явного no-op до взятия транзакционной блокировки.
+    const prePatch = diffAbsencePatch(before, dto);
+    if (Object.keys(prePatch).length === 0) {
+      options?.onNoop?.();
+      return this.dtoOf(before, scope);
     }
-    if (Object.keys(patch).length === 0) return this.dtoOf(before, scope);
 
-    const next = { ...before, ...patch };
-    if (patch.type && !canAddAbsence(scope, before.userId, next.type)) {
-      throw typeNotAllowed(next.type);
+    const preNext = { ...before, ...prePatch };
+    if (prePatch.type && !canAddAbsence(scope, before.userId, preNext.type)) {
+      throw typeNotAllowed(preNext.type);
     }
-    const issue = checkAbsencePeriod(next);
-    if (issue) {
-      throw new DomainException(ErrorCode.ABSENCE_PERIOD_INVALID, 'Absence period is invalid', {
-        reason: issue,
-      });
+    assertPeriodAndTime(preNext);
+    if (prePatch.substituteId) {
+      await this.assertEmployees(before.userId, prePatch.substituteId, false);
     }
-    if (patch.substituteId) await this.assertEmployees(before.userId, patch.substituteId, false);
     try {
       return await this.txRunner.run(async (tx) => {
         await this.absences.lockUser(tx, before.userId);
-        // Повторная сверка на свежей записи: пока ждали лок, кадры могли
-        // сменить причину на закрытую — право считается по актуальной.
+        // Повторная сверка на свежей записи под локом: исключает TOCTOU-гонки
+        // с параллельным редактированием, удалением и сдвигом отпусков.
         const fresh = await this.absences.findById(id, tx);
-        if (!fresh || !canEditAbsence(scope, fresh)) {
+        if (!fresh) throw DomainException.notFound('Absence not found');
+        if (!canEditAbsence(scope, fresh)) {
           throw DomainException.forbidden('Cannot edit this absence');
         }
-        if (next.endDate === null) await this.assertNoOpenEnded(before.userId, id, tx);
+        const patch = diffAbsencePatch(fresh, dto);
+        if (Object.keys(patch).length === 0) {
+          options?.onNoop?.();
+          return this.dtoOf(fresh, scope, tx);
+        }
+        const next = { ...fresh, ...patch };
+        if (patch.type && !canAddAbsence(scope, fresh.userId, next.type)) {
+          throw typeNotAllowed(next.type);
+        }
+        assertPeriodAndTime(next);
+        if (patch.substituteId && patch.substituteId !== prePatch.substituteId) {
+          await this.assertEmployees(fresh.userId, patch.substituteId, false);
+        }
+        if (next.endDate === null) await this.assertNoOpenEnded(fresh.userId, id, tx);
         const updated = await this.absences.update(id, patch, tx);
         await this.history.append(
           {
@@ -194,12 +193,26 @@ export class AbsencesService {
       throw DomainException.forbidden('Cannot delete this absence');
     }
     await this.txRunner.run(async (tx) => {
+      await this.absences.lockUser(tx, before.userId);
+      // Повторная проверка под блокировкой: кадры могли сменить тип на закрытый
+      // или удалить запись параллельно.
+      const fresh = await this.absences.findById(id, tx);
+      if (!fresh) throw DomainException.notFound('Absence not found');
+      if (!canEditAbsence(scope, fresh)) {
+        throw DomainException.forbidden('Cannot delete this absence');
+      }
       await this.absences.delete(id, tx);
       await this.history.append(
-        { absenceId: id, userId: before.userId, actorId: actor.id, action: 'delete', before },
+        {
+          absenceId: id,
+          userId: fresh.userId,
+          actorId: actor.id,
+          action: 'delete',
+          before: fresh,
+        },
         tx,
       );
-      await this.emit(tx, ABSENCE_EVENTS.DELETED, before, actor.id);
+      await this.emit(tx, ABSENCE_EVENTS.DELETED, fresh, actor.id);
     });
   }
 
@@ -254,8 +267,26 @@ export class AbsencesService {
     // своим больничным продлевал бы отпуск, оформленный кадрами.
     const editable = vacations.filter((vacation) => canEditAbsence(scope, vacation));
     for (const shift of planVacationAdjust(mode, sick, editable)) {
-      const updated = await this.absences.update(shift.id, { endDate: shift.endDate }, tx);
       const was = editable.find((vacation) => vacation.id === shift.id);
+      const clearTime =
+        was !== undefined &&
+        shift.endDate !== was.startDate &&
+        (was.startTime !== null || was.endTime !== null);
+      if (was) {
+        assertPeriodAndTime({
+          ...was,
+          endDate: shift.endDate,
+          startTime: clearTime ? null : was.startTime,
+          endTime: clearTime ? null : was.endTime,
+        });
+      }
+      const updated = await this.absences.update(
+        shift.id,
+        clearTime
+          ? { endDate: shift.endDate, startTime: null, endTime: null }
+          : { endDate: shift.endDate },
+        tx,
+      );
       await this.history.append(
         {
           absenceId: shift.id,
@@ -295,9 +326,4 @@ export class AbsencesService {
     const [dto] = await this.queries.toDtos([record], scope, tx);
     return dto!;
   }
-}
-
-/** Правка комментария: пустая строка стирает его, отсутствие поля — не трогает. */
-function normalizeCommentPatch(comment: string | null | undefined): string | null | undefined {
-  return comment === undefined ? undefined : normalizeComment(comment);
 }

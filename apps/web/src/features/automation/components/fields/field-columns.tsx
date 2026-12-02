@@ -142,6 +142,9 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
       `${ui.customFields.moduleNames.node} · ${names.length > 0 ? names.join(', ') : bindings.nodeKindIds.length}`,
     );
   }
+  // «Карточка сотрудника» (#814) — место без цели: значение у каждого своё,
+  // атрибут виден в профилях всех сотрудников.
+  if (bindings.employeeCard) parts.push(ui.customFields.moduleNames.employee);
   if (parts.length === 0) {
     return <span className={muted}>{ui.customFields.cells.nowhere}</span>;
   }
@@ -218,7 +221,8 @@ export function fieldColumns(
           ? 0
           : definition.bindings.processTypeIds.length +
             definition.bindings.projectTypeIds.length +
-            definition.bindings.nodeKindIds.length,
+            definition.bindings.nodeKindIds.length +
+            (definition.bindings.employeeCard ? 1 : 0),
     },
     {
       id: 'value',
@@ -284,5 +288,6 @@ export const FIELD_MODULES: Array<CustomFieldModule | 'all'> = [
   'letter',
   'project',
   'node',
+  'employee',
   'company',
 ];

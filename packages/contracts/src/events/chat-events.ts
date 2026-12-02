@@ -44,6 +44,10 @@ export const CHAT_EVENTS = {
   // догенерила превью после отправки — клиенты патчат thumbnailUrl на месте
   // (плитка-заглушка → превью, без рефетча и без загрузки оригинала).
   ATTACHMENT_PREVIEW_READY: 'chat.attachment_preview_ready',
+  // Голосовое сообщение прослушано текущим пользователем (#1172): личное
+  // состояние (как «Избранное») — gateway шлёт только в user-комнату зрителя,
+  // чтобы точка «не прослушано» гасла синхронно на всех вкладках/устройствах.
+  VOICE_LISTENED: 'chat.voice_listened',
 } as const;
 
 export const chatConversationCreatedPayloadSchema = z.object({
@@ -303,3 +307,12 @@ export const chatLinkPreviewReadyPayloadSchema = z.object({
   preview: linkPreviewSchema,
 });
 export type ChatLinkPreviewReadyPayload = z.infer<typeof chatLinkPreviewReadyPayloadSchema>;
+
+/** Голосовое сообщение прослушано текущим пользователем (#1172): gateway
+ *  доставляет событие только в user-комнату зрителя (личное состояние). */
+export const chatVoiceListenedPayloadSchema = z.object({
+  userId: z.uuid(),
+  conversationId: z.uuid(),
+  messageId: z.uuid(),
+});
+export type ChatVoiceListenedPayload = z.infer<typeof chatVoiceListenedPayloadSchema>;

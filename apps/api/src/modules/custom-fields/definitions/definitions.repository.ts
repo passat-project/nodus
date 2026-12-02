@@ -16,6 +16,7 @@ const definitionSelect = {
   defaultValue: true,
   reportIndexed: true,
   isCompany: true,
+  employeeCard: true,
   sortOrder: true,
   createdAt: true,
   updatedAt: true,
@@ -36,6 +37,9 @@ export interface FieldDefinitionWriteData {
   defaultValue: Prisma.InputJsonValue | null;
   reportIndexed: boolean;
   isCompany: boolean;
+  /** «Карточка сотрудника» (#814): место использования без цели; required —
+   *  create обязан записать флаг (optional дал бы молчаливую потерю места). */
+  employeeCard: boolean;
   sortOrder: number;
   createdById: string | null;
 }

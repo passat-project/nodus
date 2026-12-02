@@ -108,7 +108,7 @@ export function useConversationMembers(
       );
     },
     enabled: conversationId.length > 0 && enabled,
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    getNextPageParam: (last) => last?.nextCursor ?? undefined,
   });
 }
 

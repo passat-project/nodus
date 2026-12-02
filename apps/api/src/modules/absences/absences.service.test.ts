@@ -208,12 +208,11 @@ describe('AbsencesService (#1097)', () => {
         {},
       );
       expect(repo.update).toHaveBeenCalledWith(VAC, { endDate: '2026-12-17' }, {});
-      expect(eventBus.emit).toHaveBeenCalledWith(
-        {},
+      // Причина (создание больничного) эмитится раньше следствия (сдвига отпуска).
+      expect(eventBus.emit.mock.calls.map((call) => call[1])).toEqual([
+        ABSENCE_EVENTS.CREATED,
         ABSENCE_EVENTS.UPDATED,
-        { absenceId: VAC, userId: ME },
-        expect.objectContaining({ aggregateId: VAC }),
-      );
+      ]);
       expect(result.adjusted).toEqual([{ id: VAC, endDate: '2026-12-17' }]);
     });
   });
@@ -232,12 +231,14 @@ describe('AbsencesService (#1097)', () => {
       expect(repo.update).not.toHaveBeenCalled();
     });
 
-    it('правка без изменений не пишет в БД и не шлёт событие', async () => {
+    it('правка без изменений не пишет в БД, не шлёт событие и вызывает onNoop', async () => {
+      const onNoop = vi.fn();
       repo.findById.mockResolvedValue(record());
-      await service.update(ID, { endDate: '2026-12-14', comment: '' }, ACTOR);
+      await service.update(ID, { endDate: '2026-12-14', comment: '' }, ACTOR, { onNoop });
       expect(txRunner.run).not.toHaveBeenCalled();
       expect(repo.update).not.toHaveBeenCalled();
       expect(eventBus.emit).not.toHaveBeenCalled();
+      expect(onNoop).toHaveBeenCalledTimes(1);
     });
 
     it('итоговый период против правил причины — ABSENCE_PERIOD_INVALID', async () => {
@@ -307,9 +308,10 @@ describe('AbsencesService (#1097)', () => {
       expect(repo.delete).not.toHaveBeenCalled();
     });
 
-    it('успех: запись удалена, событие absence.deleted', async () => {
+    it('успех: запись удалена под локом, событие absence.deleted', async () => {
       repo.findById.mockResolvedValue(record());
       await service.remove(ID, ACTOR);
+      expect(repo.lockUser).toHaveBeenCalledWith({}, ME);
       expect(repo.delete).toHaveBeenCalledWith(ID, {});
       expect(eventBus.emit).toHaveBeenCalledWith(
         {},

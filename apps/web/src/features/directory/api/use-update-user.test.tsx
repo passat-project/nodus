@@ -63,6 +63,7 @@ const card = (overrides: Partial<UserCard> = {}): UserCard => ({
   workdayStart: null,
   avatarUrl: null,
   roles: [],
+  customFields: {},
   createdAt: '2026-09-24T09:00:00Z',
   updatedAt: '2026-09-24T09:00:00Z',
   ...overrides,
@@ -97,7 +98,7 @@ describe('useUpdateUser — оптимистичность (#441)', () => {
     });
 
     await act(async () => {
-      result.current.mutate({ departmentId: 'dep-2' });
+      result.current.mutate({ body: { departmentId: 'dep-2' } });
     });
 
     // Оптимистично: до resolve.
@@ -129,7 +130,7 @@ describe('useUpdateUser — оптимистичность (#441)', () => {
     });
 
     await act(async () => {
-      result.current.mutate({ city: 'Витебск' });
+      result.current.mutate({ body: { city: 'Витебск' } });
     });
     expect((client.getQueryData(directoryKeys.userCard(USER_ID)) as UserCard).city).toBe('Витебск');
 
@@ -147,5 +148,45 @@ describe('useUpdateUser — оптимистичность (#441)', () => {
     });
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect((client.getQueryData(directoryKeys.userCard(USER_ID)) as UserCard).city).toBeNull();
+  });
+});
+
+describe('useUpdateUser — кастомные атрибуты (#814)', () => {
+  it('частичный патч мержится в кэш, null удаляет ключ, ссылки добавляются', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(
+      directoryKeys.userCard(USER_ID),
+      card({
+        customFields: { 'cf-a': 'А', 'cf-b': 'Б' },
+        customFieldRefs: [
+          { kind: 'user', id: 'u-1', name: 'Иван', avatarUrl: null, archived: false },
+        ],
+      }),
+    );
+    const gate = deferred<Response>();
+    stubPatch(gate.promise);
+    const { result } = renderHook(() => useUpdateUser(USER_ID), {
+      wrapper: makeWrapper(client),
+    });
+
+    await act(async () => {
+      result.current.mutate({
+        body: { customFields: { 'cf-a': 'А2', 'cf-b': null } },
+        customFieldRefs: [
+          { kind: 'user', id: 'u-2', name: 'Пётр', avatarUrl: null, archived: false },
+        ],
+      });
+    });
+
+    const optimistic = client.getQueryData(directoryKeys.userCard(USER_ID)) as UserCard;
+    expect(optimistic.customFields).toEqual({ 'cf-a': 'А2' });
+    expect(optimistic.customFieldRefs?.map((ref) => ref.id)).toEqual(['u-1', 'u-2']);
+
+    await act(async () => {
+      gate.resolve(new Response('boom', { status: 500 }));
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    const rolledBack = client.getQueryData(directoryKeys.userCard(USER_ID)) as UserCard;
+    expect(rolledBack.customFields).toEqual({ 'cf-a': 'А', 'cf-b': 'Б' });
   });
 });

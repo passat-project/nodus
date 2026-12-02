@@ -4,6 +4,8 @@ import {
   companyDate,
   companyDayEnd,
   companyDateTimeRu,
+  companyDayBounds,
+  companyMinutes,
   companyTimeZone,
   companyYear,
   DEFAULT_COMPANY_TIMEZONE,
@@ -30,6 +32,23 @@ describe('company-time (#55, F7)', () => {
     expect(companyDateTimeRu(new Date('2026-12-05T14:00:00.000Z'), 'Europe/Minsk')).toBe(
       '5 декабря, 17:00',
     );
+  });
+
+  it('минуты суток — по поясу компании (окно DND, #1142)', () => {
+    // 20:30 UTC = 23:30 в Минске.
+    const at = new Date('2026-12-01T20:30:00.000Z');
+    expect(companyMinutes(at, 'Europe/Minsk')).toBe(23 * 60 + 30);
+    expect(companyMinutes(at, 'UTC')).toBe(20 * 60 + 30);
+  });
+
+  it('границы суток считаются по поясу компании — ночные правки в Минске остаются в своём дне', () => {
+    const minsk = companyDayBounds('2026-12-02', '2026-12-02', 'Europe/Minsk');
+    expect(minsk.from.toISOString()).toBe('2026-12-01T21:00:00.000Z');
+    expect(minsk.to.toISOString()).toBe('2026-12-02T20:59:59.999Z');
+
+    const utc = companyDayBounds('2026-12-02', '2026-12-05', 'UTC');
+    expect(utc.from.toISOString()).toBe('2026-12-02T00:00:00.000Z');
+    expect(utc.to.toISOString()).toBe('2026-12-05T23:59:59.999Z');
   });
 
   it('пояс по умолчанию — Europe/Minsk, env переопределяет', () => {

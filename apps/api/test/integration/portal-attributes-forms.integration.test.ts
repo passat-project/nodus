@@ -42,7 +42,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const field = await cf.createField({
         type: 'text',
         name: `Слот ${cf.fx.runId}`,
-        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
       });
       const slot = { fieldId: field.id, state: 'optional' as const };
       // Привязка без слота (диалог «Где используется» / посев миграции):
@@ -50,7 +50,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const kept = await cf.createField({
         type: 'text',
         name: `Без слота ${cf.fx.runId}`,
-        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+        bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
       });
       const keptBound = await api(
         'PUT',

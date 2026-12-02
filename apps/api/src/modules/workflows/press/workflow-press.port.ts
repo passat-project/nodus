@@ -1,6 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 import type {
   AuthUser,
+  PressEntryResult,
   PressExcludeBody,
   PressReturnBody,
   PressRoundView,
@@ -8,6 +9,7 @@ import type {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import type { PressCategory } from '../../../core/ports/workflow-press-host.port.js';
 
 /**
@@ -48,12 +50,14 @@ export interface WorkflowPress {
   /** Запись удалена: открытый раунд закрывается. */
   cancelForRecord(tx: TransactionClient, category: PressCategory, recordId: string): Promise<void>;
 
-  /** Снятие участника при открытом раунде запрещено (#434, security). */
-  assertCanRemove(
+  /** Снятие участника из открытого раунда при изменении состава записи (#965). */
+  syncRemoved(
     tx: TransactionClient,
     category: PressCategory,
     recordId: string,
     userIds: readonly string[],
+    actor: WorkflowActor,
+    reason?: string,
   ): Promise<void>;
 
   /** Добавленный участник входит в открытый раунд отметкой «ждём». */
@@ -62,6 +66,15 @@ export interface WorkflowPress {
     category: PressCategory,
     recordId: string,
     userId: string,
+  ): Promise<void>;
+
+  /** Результат сохранён в карточке — обновляем проекцию в отметке автора (#965). */
+  syncResult(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordId: string,
+    userId: string,
+    result: PressEntryResult,
   ): Promise<void>;
 
   /** Есть ли открытый раунд (fallback коллективной кнопки в движке). */

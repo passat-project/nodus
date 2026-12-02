@@ -55,6 +55,7 @@ pub fn initialization_script(shell_version: &str) -> String {
     windowStartDragging: function () {{ return invoke('window_start_dragging'); }},
     windowIsMaximized: function () {{ return invoke('window_is_maximized'); }},
     copyText: function (text) {{ return invoke('copy_text', {{ text: text }}); }},
+    setTimerWidgetState: function (state) {{ return invoke('set_timer_widget_state', {{ state: state }}); }},
     onEvent: function (type, fn) {{
       (listeners[type] = listeners[type] || []).push(fn);
       return function () {{
@@ -95,6 +96,8 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
         // Реестр загрузок (эпик #1038, раздел 5): панель «Загрузки» портала.
         .permission("allow-downloads-list")
         .permission("allow-download-reveal")
+        // Плашка таймера (#1049): портал пушит состояние таймера/настроек.
+        .permission("allow-set-timer-widget-state")
         // Snap-оверлей (ADR-0055): скрипт плагина инжектится и в портал;
         // пока кнопки максимизации в DOM портала нет, он гасит оверлей
         // командой detach (иначе над шапкой портала остаётся невидимая
@@ -530,36 +533,42 @@ pub fn shell_ready(app: AppHandle) {
     crate::updates::on_portal_ready(&app);
 }
 
-/// Разбор `nodus://chat/<uuid>` и доставка в веб (или очередь до готовности).
+/// Разбор `nodus://…` и доставка в веб (или очередь до готовности портала):
+/// `nodus://chat/<uuid>` — беседа; `nodus://open?url=…` — адрес портала, по
+/// которому его открыли в другой программе (#1126) — только свой origin.
 pub fn route_deep_link(app: &AppHandle, raw: &str) {
-    let Ok(url) = tauri::Url::parse(raw) else {
-        log::warn!("некорректный deep link: {raw}");
+    let Some(link) = crate::deep_link::parse(raw) else {
+        log::info!("deep link без обработчика: {raw}");
         return;
     };
-    if url.scheme() != "nodus" {
-        return;
-    }
-    let conversation_id = match url.host_str() {
-        Some("chat") => url.path().trim_start_matches('/').to_string(),
-        _ => {
-            log::info!("deep link без обработчика: {raw}");
-            return;
-        }
-    };
-    if conversation_id.is_empty() {
-        return;
-    }
     if !portal::is_ready(app) {
         portal::set_pending_deep_link(app, raw.to_string());
         crate::show_main(app);
         return;
     }
     crate::show_main(app);
-    push_to_portal(
-        app,
-        "open-conversation",
-        &serde_json::json!({ "conversationId": conversation_id }),
-    );
+    match link {
+        crate::deep_link::PortalLink::Conversation(conversation_id) => push_to_portal(
+            app,
+            "open-conversation",
+            &serde_json::json!({ "conversationId": conversation_id }),
+        ),
+        crate::deep_link::PortalLink::OpenUrl(target) => {
+            let root = portal::portal_root(app).unwrap_or_default();
+            match crate::deep_link::open_url_target(&target, &root) {
+                Some(url) => {
+                    // Журнал — единственный след «тихого» пути (доставка в портал
+                    // не логируется): путь без запроса, адрес целиком не пишем.
+                    log::info!(
+                        "nodus://open: порталу передан маршрут {}",
+                        url.split('?').next().unwrap_or_default()
+                    );
+                    push_to_portal(app, "open-url", &serde_json::json!({ "url": url }));
+                }
+                None => log::info!("nodus://open ведёт вне портала — проигнорирован"),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -88,6 +88,8 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
     await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(inserts, tx);
       for (const row of created) {
+        // #1142: DND — журнал пишется, живой тост не уходит.
+        const silent = !(await this.service.shouldDeliver(row.user_id, row.priority));
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
@@ -104,6 +106,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
               threadRootId: row.thread_root_id,
               preview: row.preview,
               actorName,
+              silent,
             },
             attempt: 0,
             seq: Number(row.seq),

@@ -11,13 +11,23 @@ import { Textarea } from '@nodus/ui/components/textarea';
 
 import { FormFieldShell, type FormGridItem } from '../../../shared/forms/form-grid.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
-import { withType, type AbsenceFormState } from '../lib/absence-form.js';
+import {
+  DEFAULT_WORK_END,
+  DEFAULT_WORK_START,
+  withAbsenceTime,
+  withEndDate,
+  withOpenEnd,
+  withStartDate,
+  withType,
+  type AbsenceFormState,
+} from '../lib/absence-form.js';
 import {
   DateField,
   EmployeeField,
   StaticField,
   SubstituteField,
   TypeField,
+  type PersonBadgeInfo,
 } from './absence-dialog-fields.js';
 
 const STATUS_OPTIONS = [
@@ -43,8 +53,8 @@ export function absenceFormItems({
 }: {
   form: AbsenceFormState;
   setForm: Dispatch<SetStateAction<AbsenceFormState>>;
-  person: UserListItem | null;
-  substitute: UserListItem | null;
+  person: PersonBadgeInfo | null;
+  substitute: PersonBadgeInfo | null;
   choices: 'all' | readonly UserListItem[] | null;
   types: readonly AbsenceType[];
   /** Календарных дней в периоде; `null` — период открыт или задан неверно. */
@@ -92,15 +102,11 @@ export function absenceFormItems({
             value={form.startDate}
             label={ui.absences.fieldFrom}
             time={singleDay ? form.startTime : undefined}
-            onTimeChange={(startTime) => patch({ startTime })}
-            onChange={(startDate) =>
-              // Начало ушло за конец — конец следует за ним (однодневный период).
-              setForm((prev) => ({
-                ...prev,
-                startDate,
-                endDate: prev.endDate < startDate ? startDate : prev.endDate,
-              }))
+            defaultTime={DEFAULT_WORK_START}
+            onTimeChange={(startTime) =>
+              setForm((prev) => withAbsenceTime(prev, 'start', startTime))
             }
+            onChange={(startDate) => setForm((prev) => withStartDate(prev, startDate))}
           />
         </FormFieldShell>
       ),
@@ -128,8 +134,9 @@ export function absenceFormItems({
               value={form.endDate}
               label={ui.absences.fieldTo}
               time={singleDay ? form.endTime : undefined}
-              onTimeChange={(endTime) => patch({ endTime })}
-              onChange={(endDate) => patch({ endDate })}
+              defaultTime={DEFAULT_WORK_END}
+              onTimeChange={(endTime) => setForm((prev) => withAbsenceTime(prev, 'end', endTime))}
+              onChange={(endDate) => setForm((prev) => withEndDate(prev, endDate))}
             />
           )}
         </FormFieldShell>
@@ -144,7 +151,7 @@ export function absenceFormItems({
         <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
           <Checkbox
             checked={form.openEnd}
-            onCheckedChange={(checked) => patch({ openEnd: checked === true })}
+            onCheckedChange={(checked) => setForm((prev) => withOpenEnd(prev, checked === true))}
           />
           {ui.absences.noEndDate}
         </label>

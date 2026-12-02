@@ -101,7 +101,14 @@ describe('LetterPressEvents (#463)', () => {
       RECORD,
       READER,
       'Ознакомлен',
-      { text: 'я'.repeat(600), messageIds: [], fileCount: 0, minutes: null, date: null },
+      {
+        text: 'я'.repeat(600),
+        messageIds: [],
+        attachmentIds: [],
+        fileCount: 0,
+        minutes: null,
+        date: null,
+      },
       1,
       2,
     );

@@ -42,6 +42,7 @@ import { WorkflowPressHostRegistry } from './press/press-host.registry.js';
 import { WORKFLOW_PRESS_HOSTS } from '../../core/ports/workflow-press-host.port.js';
 import { PressAdminService } from './press/press-admin.service.js';
 import { PressRepository } from './press/press.repository.js';
+import { PressRosterService } from './press/press-roster.service.js';
 import { PressRoundsService } from './press/press-rounds.service.js';
 import { PressService } from './press/press.service.js';
 import { PressSourcesService } from './press/press-sources.service.js';
@@ -130,6 +131,7 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     { provide: WORKFLOW_PRESS_HOSTS, useExisting: WorkflowPressHostRegistry },
     PressRepository,
     PressSourcesService,
+    PressRosterService,
     PressRoundsService,
     PressService,
     PressAdminService,

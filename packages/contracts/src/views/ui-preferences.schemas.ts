@@ -119,6 +119,17 @@ export const strictCardTabsPreferencesSchema = z.object({
 });
 
 /**
+ * Личные настройки плашки таймера (#1049): развёрнутый/компактный размер
+ * и показ секунд. Оба поля необязательны — старые данные без них и частично
+ * заполненные объекты остаются валидными (дефолты — на клиенте).
+ */
+export const timerWidgetPrefSchema = z.object({
+  expanded: z.boolean().optional(),
+  showSeconds: z.boolean().optional(),
+});
+export type TimerWidgetPref = z.infer<typeof timerWidgetPrefSchema>;
+
+/**
  * Персонализация навигации (концепт «Персональный порядок», issue #4) —
  * ОДИН DTO для двух скоупов, разрешение на клиенте: личное ?? общее ??
  * системный дефолт реестра (новые id из кода дописываются в конец в
@@ -139,12 +150,16 @@ export const uiPreferencesSchema = z.object({
   navHidden: z.array(z.string().min(1)).optional(),
   /** Личные области вкладок карточек проекта/задачи/письма (#744). */
   cardTabs: cardTabsPreferencesSchema.optional().catch(undefined),
+  /** Плашка таймера (#1049): размер и секунды; битое значение на чтении
+   *  отбрасывается в дефолт, остальные настройки выживают. */
+  timerWidget: timerWidgetPrefSchema.optional().catch(undefined),
 });
 
 /** Строгая форма для записи: та же `UiPreferences`, но без `.catch` у
- *  `cardTabs` — сервер отклоняет мусор (контракт = истина). */
+ *  `cardTabs`/`timerWidget` — сервер отклоняет мусор (контракт = истина). */
 export const strictUiPreferencesSchema = uiPreferencesSchema.extend({
   cardTabs: strictCardTabsPreferencesSchema.optional(),
+  timerWidget: timerWidgetPrefSchema.optional(),
 });
 
 export type CardTabGroupPref = z.infer<typeof cardTabGroupPrefSchema>;

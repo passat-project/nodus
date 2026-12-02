@@ -9,8 +9,10 @@ export interface ReplyOriginalInput {
   authorId: string;
   text: string;
   deleted: boolean;
-  /** Вид первого вложения — подпись «Фото»/«Файл»/«Стикер» в цитате без текста. */
-  attachmentKind: 'image' | 'video' | 'file' | 'sticker' | null;
+  /** Вид первого вложения — подпись «Фото»/«Видео»/«Голосовое»/«Файл»/«Стикер» в цитате без текста. */
+  attachmentKind: 'image' | 'video' | 'voice' | 'file' | 'sticker' | null;
+  /** Длительность голосового оригинала в мс (#1172) для подписи цитаты. */
+  voiceDurationMs?: number | null;
   /** #288: оригинал-стикер — fileId для мини-глифа в цитате (url строится
    *  ПОДПИСЬЮ при чтении: замороженный снапшот не хранит протухающие ссылки)
    *  и первый эмодзи пака. */
@@ -82,6 +84,9 @@ export function buildReplySnapshot(
     text: truncateMentionText(original.text, REPLY_SNIPPET_MAX),
     quoteText: quoteText ? quoteSnippet(original.text, quoteText) : null,
     attachmentKind: original.attachmentKind,
+    ...(original.attachmentKind === 'voice'
+      ? { voiceDurationMs: original.voiceDurationMs ?? null }
+      : {}),
     stickerFileId: original.stickerFileId,
     stickerEmoji: original.stickerEmoji,
     stickerMime: original.stickerMime,

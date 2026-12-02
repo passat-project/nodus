@@ -1,4 +1,4 @@
-import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
+import type { ChatMessage } from '@nodus/contracts';
 import {
   batchDeleteMessagesBodySchema,
   editMessageBodySchema,
@@ -67,6 +67,8 @@ function canDeleteForeign(conversationId: string): boolean {
   return conversation.myRole === 'admin' || conversation.myRole === 'owner';
 }
 
+import { buildMockAttachment, markMockVoiceListened } from './voice-mock-helpers.js';
+
 export const chatMutationHandlers = [
   /** Загрузка вложения (multipart): сообщение хранит attachmentIds
    *  (задел POST /chat/attachments из плана бэкенда, трек 5). MOCK-СОГЛАШЕНИЕ:
@@ -77,31 +79,7 @@ export const chatMutationHandlers = [
     const form = await request.formData();
     const file = form.get('file');
     if (!(file instanceof File)) return validationFailed();
-    const previewUrl = form.get('previewUrl');
-    const width = Number(form.get('width'));
-    const height = Number(form.get('height'));
-    const isImage = file.type.startsWith('image/');
-    const isVideo = file.type.startsWith('video/');
-    const durationRaw = Number(form.get('durationMs'));
-    const attachment: MessageAttachment = {
-      id: crypto.randomUUID(),
-      fileId: crypto.randomUUID(),
-      name: file.name,
-      size: file.size,
-      mime: file.type || 'application/octet-stream',
-      kind: isImage ? 'image' : isVideo ? 'video' : 'file',
-      url: typeof previewUrl === 'string' && previewUrl ? previewUrl : null,
-      thumbnailUrl: isImage && typeof previewUrl === 'string' ? previewUrl : null,
-      previewKind: isImage ? 'image' : isVideo ? 'video' : 'file',
-      pdfUrl: null,
-      width: (isImage || isVideo) && Number.isFinite(width) && width > 0 ? Math.round(width) : null,
-      height:
-        (isImage || isVideo) && Number.isFinite(height) && height > 0 ? Math.round(height) : null,
-      durationMs:
-        isVideo && Number.isFinite(durationRaw) && durationRaw >= 0
-          ? Math.round(durationRaw)
-          : null,
-    };
+    const attachment = buildMockAttachment(form, file);
     uploadedAttachments.set(attachment.id, attachment);
     return HttpResponse.json(attachment, { status: 201 });
   }),
@@ -260,6 +238,14 @@ export const chatMutationHandlers = [
       return HttpResponse.json(message);
     },
   ),
+
+  /** Статус прослушивания голосового сообщения (#1172): паритет живому API. */
+  http.post('/api/v1/chat/conversations/:id/messages/:messageId/listened', ({ params }) => {
+    const message = findMessage(params.id, params.messageId);
+    if (!message || message.deletedAt) return notFound();
+    markMockVoiceListened(message);
+    return HttpResponse.json({ messageId: message.id, listened: true });
+  }),
 
   /** Пересылка (A7): серверные копии в целевую беседу (вложения — по ссылке,
    *  не перекачиваются); комментарий — отдельным сообщением ПЕРЕД блоком

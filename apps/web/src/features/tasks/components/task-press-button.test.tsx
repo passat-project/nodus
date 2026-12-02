@@ -6,6 +6,8 @@ import { TaskPressButton, TaskPressStatus } from './task-press-button.js';
 
 afterEach(cleanup);
 
+const participants = [{ displayName: 'Борис Ночной', avatarUrl: null }];
+
 function setup() {
   const onPress = vi.fn();
   const onOpenStatuses = vi.fn();
@@ -14,6 +16,7 @@ function setup() {
       name="Ознакомлен"
       pressed={5}
       total={9}
+      participants={participants}
       main
       onPress={onPress}
       onOpenStatuses={onOpenStatuses}
@@ -33,22 +36,30 @@ describe('кнопка коллективного действия (#434)', () =
 
     const ring = screen.getByRole('button', { name: 'Статусы участников: 5 / 9' });
     fireEvent.mouseEnter(ring);
-    expect(await screen.findByText('Прогресс')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Статусы участников' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Статусы участников' }));
     expect(onOpenStatuses).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.queryByText('Прогресс')).toBeNull());
   });
 
-  it('кольцо показывает прогресс без текста «Кто нажал»', async () => {
+  it('попап показывает иконки нажавших без заголовка прогресса', async () => {
     setup();
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Статусы участников: 5 / 9' }));
-    expect(await screen.findByText('5 / 9')).toBeTruthy();
+    expect(await screen.findByTitle('Борис Ночной')).toBeTruthy();
+    expect(screen.queryByText('Прогресс')).toBeNull();
     expect(screen.queryByText('Кто нажал')).toBeNull();
+    // Счётчик остаётся на самой кнопке-триггере, но не дублируется в поповере.
+    expect(screen.queryAllByText('5 / 9')).toHaveLength(0);
   });
 
   it('индикатор после нажатия открывает статусы без действия кнопки', async () => {
     const onOpenStatuses = vi.fn();
-    render(<TaskPressStatus pressed={5} total={9} onOpenStatuses={onOpenStatuses} />);
+    render(
+      <TaskPressStatus
+        pressed={5}
+        total={9}
+        participants={participants}
+        onOpenStatuses={onOpenStatuses}
+      />,
+    );
     const chip = screen.getByRole('button', { name: 'Статусы участников: 5 / 9' });
     expect(screen.queryByRole('button', { name: 'Ознакомлен' })).toBeNull();
     fireEvent.mouseEnter(chip);
@@ -60,9 +71,12 @@ describe('кнопка коллективного действия (#434)', () =
     setup();
     const ring = screen.getByRole('button', { name: 'Статусы участников: 5 / 9' });
     fireEvent.mouseEnter(ring);
-    expect(await screen.findByText('Прогресс')).toBeTruthy();
+    expect(await screen.findByTitle('Борис Ночной')).toBeTruthy();
     fireEvent.mouseLeave(ring);
-    await waitFor(() => expect(screen.queryByText('Прогресс')).toBeNull(), { timeout: 1000 });
+    await waitFor(
+      () => expect(screen.queryByRole('button', { name: 'Статусы участников' })).toBeNull(),
+      { timeout: 1000 },
+    );
   });
 
   it('клик по кольцу и чипу открывает статусы без нажатия кнопки', async () => {

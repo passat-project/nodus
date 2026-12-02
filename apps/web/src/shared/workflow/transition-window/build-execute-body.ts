@@ -2,7 +2,7 @@ import type { CustomFieldValue, EffectiveSection, ExecuteTransitionBody } from '
 import { customFieldIdOfKey, isCustomFieldValueFilled } from '@nodus/contracts';
 
 import { timeEntryBody } from '../../tasks/time-entry-fields.js';
-import { draftMessageIds, type WindowDraft } from './use-window-draft.js';
+import { draftAttachmentIds, draftMessageIds, type WindowDraft } from './use-window-draft.js';
 import type { LetterWindowFields, TransitionWindowContext } from './window-context.js';
 
 /**
@@ -99,12 +99,15 @@ export function buildExecuteBody({
       ? draft.resultText.trim()
       : (context.lastResult?.text ?? '');
     const messageIds = draftMessageIds(draft);
+    const attachmentIds = draftAttachmentIds(draft);
     const previous = context.lastResult;
     const changed =
       text !== (previous?.text ?? '') ||
       messageIds.length !== (previous?.messageIds.length ?? 0) ||
-      messageIds.some((id) => !(previous?.messageIds ?? []).includes(id));
-    if (changed) form.result = { text, messageIds };
+      messageIds.some((id) => !(previous?.messageIds ?? []).includes(id)) ||
+      attachmentIds.length !== (previous?.attachmentIds.length ?? 0) ||
+      attachmentIds.some((id) => !(previous?.attachmentIds ?? []).includes(id));
+    if (changed) form.result = { text, messageIds, attachmentIds };
   }
 
   // Регистрация (#55, Р1): ввод хоста уходит целиком — номер выдаёт сервер.
@@ -163,4 +166,14 @@ function letterFieldsInput(
     out.readerIds = next.readerIds;
   }
   return out;
+}
+
+/** Возврат в статус со сбором (#434): кого снова пригласить в раунд. */
+export function withPressReturn(
+  body: ExecuteTransitionBody,
+  pressReturnUserIds: readonly string[],
+): ExecuteTransitionBody {
+  return pressReturnUserIds.length > 0
+    ? { ...body, form: { ...(body.form ?? {}), pressReturnUserIds: [...pressReturnUserIds] } }
+    : body;
 }

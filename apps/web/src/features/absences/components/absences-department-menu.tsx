@@ -28,7 +28,8 @@ export function AbsencesDepartmentMenu({
   onChange: (departmentId: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const selected = value ? (departments.find((item) => item.id === value) ?? null) : null;
+  const visible = departments.filter((item) => item.isActive !== false || item.id === value);
+  const selected = value ? (visible.find((item) => item.id === value) ?? null) : null;
   const label = selected?.name ?? ui.absences.allDepartments;
   const pick = (id: string | null) => {
     onChange(id);
@@ -51,17 +52,19 @@ export function AbsencesDepartmentMenu({
       <PopoverContent align="start" className="w-80 p-1">
         <button
           type="button"
+          aria-current={selected === null ? 'true' : undefined}
           onClick={() => pick(null)}
           className={cn(ROW, 'pl-2 font-medium text-foreground')}
         >
           <span className="min-w-0 flex-1 truncate">{ui.absences.allDepartments}</span>
-          {value === null ? <Check className="size-3.5 shrink-0 text-port" /> : null}
+          {selected === null ? <Check className="size-3.5 shrink-0 text-port" /> : null}
         </button>
-        <div className="max-h-80 overflow-y-auto" data-no-scrollbar>
-          {departments.map((department) => (
+        <div className="max-h-80 overflow-y-auto">
+          {visible.map((department) => (
             <button
               key={department.id}
               type="button"
+              aria-current={value === department.id ? 'true' : undefined}
               onClick={() => pick(department.id)}
               style={{ paddingLeft: `${8 + department.depth * 12}px` }}
               className={cn(ROW, value === department.id && 'text-port')}

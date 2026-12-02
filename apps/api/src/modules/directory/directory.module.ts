@@ -4,9 +4,11 @@ import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
 import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
+import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { DepartmentsController } from './departments.controller.js';
 import { DepartmentsRepository } from './departments.repository.js';
 import { DepartmentsService } from './departments.service.js';
+import { EmployeeFieldValuesCleanupHandler } from './events/employee-field-values-cleanup.handler.js';
 import { InvitationExpiryJob } from './invitation-expiry.job.js';
 import { InvitationAcceptService } from './invitation-accept.service.js';
 import { InvitationThrottleService } from './invitation-throttle.service.js';
@@ -37,6 +39,7 @@ import { UsersService } from './users.service.js';
  * интегрируются событиями `directory.user.*` и `@nodus/contracts` (I3/I6).
  */
 @Module({
+  imports: [CustomFieldsPortsModule],
   controllers: [
     UsersController,
     DepartmentsController,
@@ -56,6 +59,9 @@ import { UsersService } from './users.service.js';
     // Источник поисковой проекции «сотрудник» (#952): маркер
     // searchSourceType, сбор — DiscoveryService ядра search.
     EmployeeSearchSourceProvider,
+    // Уборка значений атрибутов сотрудников (#814): событие удаления
+    // определения от custom-fields, колонка users.custom_fields — здесь (I3).
+    EmployeeFieldValuesCleanupHandler,
     DepartmentsService,
     DepartmentsRepository,
     ManagerDerivationService,

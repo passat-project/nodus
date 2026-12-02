@@ -1,9 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { CustomFieldDefinition } from '@nodus/contracts';
 import { ErrorCode } from '@nodus/contracts';
-
-import type { CustomFieldIssue } from '../values/value-validator.js';
-import { CustomFieldRegistryProvider, invalidValues } from './custom-field-registry.provider.js';
 
 /**
  * Порт реестра (#431/#631, Р2/Р5): единственная точка динамической
@@ -13,57 +10,7 @@ import { CustomFieldRegistryProvider, invalidValues } from './custom-field-regis
  * слотов форм мест.
  */
 
-const definition = (
-  overrides: Partial<CustomFieldDefinition> & Pick<CustomFieldDefinition, 'id' | 'type'>,
-): CustomFieldDefinition =>
-  ({
-    number: 1,
-    name: 'Поле',
-    hint: null,
-    settings: {},
-    dictionary: null,
-    defaultValue: null,
-    defaultRefs: [],
-    reportIndexed: false,
-    isCompany: false,
-    companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
-    sortOrder: 0,
-    createdAt: '2026-11-06T00:00:00.000Z',
-    updatedAt: '2026-11-06T00:00:00.000Z',
-    ...overrides,
-  }) as CustomFieldDefinition;
-
-const ACTOR = { id: 'author-1', permissions: [] };
-const BYN = '99999999-9999-4999-8999-999999999999';
-
-function makeRegistry(definitions: CustomFieldDefinition[]) {
-  const repository = {
-    list: vi.fn(async () => []),
-    syncTargets: vi.fn(async () => undefined),
-  };
-  const mapper = { toDtos: vi.fn(async () => definitions), toDto: vi.fn() };
-  const validator = { validate: vi.fn(async (): Promise<CustomFieldIssue[]> => []) };
-  const defaults = {
-    resolve: vi.fn<(defs: readonly CustomFieldDefinition[]) => Promise<Record<string, unknown>>>(
-      async () => ({}),
-    ),
-  };
-  const hydrator = {
-    hydrate: vi.fn(async (): Promise<unknown[]> => []),
-    hydrateMany: vi.fn(async (): Promise<unknown[]> => []),
-  };
-  const logger = { setContext: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const registry = new CustomFieldRegistryProvider(
-    repository as never,
-    mapper as never,
-    validator as never,
-    defaults as never,
-    hydrator as never,
-    logger as never,
-  );
-  return { registry, repository, validator, defaults, mapper, hydrator };
-}
+import { ACTOR, BYN, definition, makeRegistry } from './custom-field-registry.test-kit.js';
 
 describe('CustomFieldRegistry.prepareCreate (#431/#631, Р5)', () => {
   it('умолчания + ввод: явное значение важнее умолчания', async () => {
@@ -116,18 +63,28 @@ describe('CustomFieldRegistry.prepareCreate (#431/#631, Р5)', () => {
       definition({
         id: 'f-bound',
         type: 'text',
-        bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-1'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
         defaultValue: { kind: 'static', value: 'своё' },
       }),
       definition({
         id: 'f-other',
         type: 'text',
-        bindings: { processTypeIds: ['t-2'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-2'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
         defaultValue: { kind: 'static', value: 'чужое' },
       }),
     ];
     const { registry, defaults } = makeRegistry(definitions);
-    defaults.resolve.mockImplementation(async (defs) =>
+    defaults.resolve.mockImplementation(async (defs: readonly CustomFieldDefinition[]) =>
       Object.fromEntries(
         defs
           .filter((entry) => entry.defaultValue?.kind === 'static')
@@ -156,12 +113,22 @@ describe('CustomFieldRegistry.prepareCreate (#431/#631, Р5)', () => {
       definition({
         id: 'f-bound',
         type: 'text',
-        bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-1'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
       }),
       definition({
         id: 'f-other',
         type: 'text',
-        bindings: { processTypeIds: ['t-2'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-2'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
       }),
     ]);
     await expect(
@@ -249,12 +216,22 @@ describe('CustomFieldRegistry.prepareUpdate (#431, Р1/Р2)', () => {
       definition({
         id: 'f-bound',
         type: 'text',
-        bindings: { processTypeIds: ['t-1'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-1'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
       }),
       definition({
         id: 'f-other',
         type: 'text',
-        bindings: { processTypeIds: ['t-2'], projectTypeIds: [], nodeKindIds: [] },
+        bindings: {
+          processTypeIds: ['t-2'],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
       }),
     ];
     const { registry } = makeRegistry(definitions);
@@ -274,46 +251,6 @@ describe('CustomFieldRegistry.prepareUpdate (#431, Р1/Р2)', () => {
       }),
     ).rejects.toMatchObject({
       details: { issues: [{ fieldId: 'f-other', reason: 'not_in_type' }] },
-    });
-  });
-});
-
-describe('CustomFieldRegistry.syncPlaceBindings (#631, Р10)', () => {
-  it('process_type не имеет форм-слотов — ошибка программиста', async () => {
-    const { registry, repository } = makeRegistry([]);
-    await expect(
-      registry.syncPlaceBindings({ kind: 'process_type', id: 't-1' }, ['f-a'], []),
-    ).rejects.toThrow('process_type has no form slots');
-    expect(repository.syncTargets).not.toHaveBeenCalled();
-  });
-
-  it('project_type/node_kind: добавленные слоты и снятые — раздельно', async () => {
-    const { registry, repository } = makeRegistry([]);
-    await registry.syncPlaceBindings({ kind: 'project_type', id: 'pt-1' }, ['f-a', 'f-b'], ['f-c']);
-    await registry.syncPlaceBindings({ kind: 'node_kind', id: 'nk-1' }, [], ['f-d']);
-    expect(repository.syncTargets).toHaveBeenCalledWith(
-      'project_type',
-      'pt-1',
-      ['f-a', 'f-b'],
-      ['f-c'],
-      undefined,
-    );
-    expect(repository.syncTargets).toHaveBeenCalledWith(
-      'node_kind',
-      'nk-1',
-      [],
-      ['f-d'],
-      undefined,
-    );
-  });
-});
-
-describe('invalidValues (#431, Р2)', () => {
-  it('доменная ошибка 422 с перечнем полей', () => {
-    const error = invalidValues([{ fieldId: 'f-a', reason: 'unknown', message: 'Unknown' }]);
-    expect(error.code).toBe(ErrorCode.CUSTOM_FIELD_VALUE_INVALID);
-    expect(error.details).toEqual({
-      issues: [{ fieldId: 'f-a', reason: 'unknown', message: 'Unknown' }],
     });
   });
 });

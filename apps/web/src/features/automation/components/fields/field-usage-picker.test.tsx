@@ -55,7 +55,12 @@ vi.mock('../../api/automation-api.js', () => ({
   useProcessTypes: () => ({ data: fixtures.processTypes }),
 }));
 
-const EMPTY: CustomFieldBindings = { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] };
+const EMPTY: CustomFieldBindings = {
+  processTypeIds: [],
+  projectTypeIds: [],
+  nodeKindIds: [],
+  employeeCard: false,
+};
 
 function renderPicker(bindings: CustomFieldBindings, disabled = false, allowFormulas = true) {
   const onChange = vi.fn();
@@ -129,6 +134,7 @@ describe('пикер «Где используется» (#631)', () => {
       processTypeIds: [TASK_A],
       projectTypeIds: [],
       nodeKindIds: [],
+      employeeCard: false,
     });
   });
 
@@ -171,6 +177,7 @@ describe('пикер «Где используется» (#631)', () => {
       processTypeIds: [TASK_A, LETTER_A],
       projectTypeIds: [],
       nodeKindIds: [],
+      employeeCard: false,
     });
   });
 

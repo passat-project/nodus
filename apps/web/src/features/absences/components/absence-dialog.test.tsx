@@ -14,7 +14,11 @@ vi.mock('../api/absences-api.js', async (importOriginal) => {
     useCreateAbsence: () => ({ mutate: mutate.create, isPending: false }),
     useUpdateAbsence: () => ({ mutate: mutate.update, isPending: false }),
     useDeleteAbsence: () => ({ mutate: mutate.remove, isPending: false }),
-    useEmployeeAbsences: () => ({ data: [], isLoading: false }),
+    useEmployeeAbsences: () => ({
+      data: { items: [], nextCursor: null },
+      isLoading: false,
+      isFetching: false,
+    }),
   };
 });
 
@@ -108,6 +112,77 @@ describe('окно отсутствия (#1097)', () => {
     expect(screen.getByText(/Замещает/)).toBeTruthy();
     expect(screen.getByText(/Добавил/)).toBeTruthy();
     expect(screen.getByText(/Изменять эту запись могут/)).toBeTruthy();
+  });
+
+  it('смена дат с одного дня на многодневный период не вызывает ошибку времени (#1171)', () => {
+    const onClose = vi.fn();
+    render(
+      wrap(
+        <AbsenceDialog
+          mode={{ kind: 'create', prefill: { userId: 'u1' } }}
+          users={users}
+          scope={scope}
+          today={TODAY}
+          onClose={onClose}
+        />,
+      ),
+    );
+    // По умолчанию 1 день — Начало показывает 09:00, Окончание — 18:00 (не 09:00!).
+    const fromBtn = screen.getByRole('button', { name: /^Начало:/ });
+    const toBtn = screen.getByRole('button', { name: /^Окончание:/ });
+    expect(fromBtn.textContent).toContain('09:00');
+    expect(toBtn.textContent).toContain('18:00');
+
+    // Меняем дату начала на 11 декабря — ошибок нет, время не записывается принудительно.
+    fireEvent.click(fromBtn);
+    fireEvent.click(screen.getByRole('button', { name: '11' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Меняем дату окончания на 25 декабря — период стал многодневным, время скрылось, ошибок нет.
+    fireEvent.click(screen.getByRole('button', { name: /^Окончание:/ }));
+    fireEvent.click(screen.getByRole('button', { name: '25' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Начало:/ }).textContent).not.toContain('09:00');
+
+    // Кнопка «Создать» активна и отправляет startTime: null, endTime: null.
+    const submit = screen.getByRole('button', { name: 'Создать' }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    expect(mutate.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDate: '2026-12-11',
+        endDate: '2026-12-25',
+        startTime: null,
+        endTime: null,
+      }),
+    );
+  });
+
+  it('запись в режиме просмотра показывает время, статус «По графику» и комментарий', () => {
+    render(
+      wrap(
+        <AbsenceDialog
+          mode={{
+            kind: 'edit',
+            absence: absence({
+              status: 'planned',
+              startDate: '2026-12-10',
+              endDate: '2026-12-10',
+              startTime: '15:00',
+              endTime: '17:00',
+              comment: 'Поликлиника',
+            }),
+          }}
+          users={users}
+          scope={scope}
+          today={TODAY}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(screen.getByText(/15:00–17:00/)).toBeTruthy();
+    expect(screen.getByText('По графику')).toBeTruthy();
+    expect(screen.getByText('Поликлиника')).toBeTruthy();
   });
 
   it('своя запись: правка и удаление с подтверждением', () => {

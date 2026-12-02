@@ -120,9 +120,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
       if (task.projectId) {
         await this.projects.assertMembersAllowed(task.projectId, [change.assigneeId]);
       }
-      // Открытый раунд сбора (#434, security): старый ответственный из
-      // снимка не снимается на ходу — как при обычной смене ответственного.
-      await this.press.assertCanRemove(tx, 'task', recordId, [task.assigneeId]);
+      const previousAssigneeId = task.assigneeId;
       await this.writer.apply(
         tx,
         systemActor(by),
@@ -131,7 +129,9 @@ export class TaskStepTarget implements WorkflowStepTarget {
         ['assigneeId'],
         {},
       );
-      // Новый ответственный входит в открытый раунд сбора (#434).
+      // Живой состав раунда (#965): прежний ответственный уходит из сбора,
+      // новый входит отметкой «ждём», если источник его включает.
+      await this.press.syncRemoved(tx, 'task', recordId, [previousAssigneeId], systemActor(by));
       await this.press.syncAdded(tx, 'task', recordId, change.assigneeId);
       task = await this.tasks.findWithParticipants(recordId, tx);
     }
@@ -150,13 +150,13 @@ export class TaskStepTarget implements WorkflowStepTarget {
       if (userId === task.assigneeId) continue;
       const current = task.participants.find((person) => person.userId === userId);
       if (current?.role === role) continue;
-      // Смена роли при открытом раунде — это снятие: снимок состава не
-      // переписывается на ходу (#434, security; как ParticipantsService.add).
-      if (current) await this.press.assertCanRemove(tx, 'task', recordId, [userId]);
       // Замок состава (#496, Р4): закреплённые соисполнители/наблюдатели
       // шагом не меняются — системная запись без прав и причины.
       await this.participants.assertParticipantLocked(tx, task, role, systemActor(by));
       await this.participantsRepo.assignRole(tx, recordId, userId, role);
+      // Живой состав раунда (#965): при смене роли убираем из старого источника
+      // и добираем в новый, если он его включает.
+      if (current) await this.press.syncRemoved(tx, 'task', recordId, [userId], systemActor(by));
       await this.press.syncAdded(tx, 'task', recordId, userId);
       added.push({ userId, role });
     }

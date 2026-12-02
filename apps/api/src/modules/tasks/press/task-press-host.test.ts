@@ -150,8 +150,8 @@ describe('TaskPressHost (#463)', () => {
   it('сдача: время участника и вложения сообщений итога', async () => {
     const { service, time, messages } = host();
     messages.taskMessages.mockResolvedValueOnce([
-      { messageId: 'm1', attachmentCount: 2 },
-      { messageId: 'm2', attachmentCount: 1 },
+      { messageId: 'm1', attachmentCount: 2, attachmentIds: ['a1', 'a2'] },
+      { messageId: 'm2', attachmentCount: 1, attachmentIds: ['b1'] },
     ]);
     const form = {
       enabled: true,

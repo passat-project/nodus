@@ -77,6 +77,7 @@ const PREVIEW_DRAFT: WindowDraft = {
   files: [],
   messages: [],
   carried: [],
+  carriedAttachments: [],
   comment: '',
   registration: null,
   deliveryMail: null,
@@ -278,6 +279,7 @@ function BlockPreview({ block }: { block: BuilderBlock<TransitionExtra> }) {
           draft={PREVIEW_DRAFT}
           addFiles={noop}
           toggleFile={noop}
+          detachCarried={noop}
           disabled
         />
       );

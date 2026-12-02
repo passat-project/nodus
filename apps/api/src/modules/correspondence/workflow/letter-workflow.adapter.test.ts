@@ -38,11 +38,15 @@ function setup(
   participants: { userId: string; role: string }[] = [],
 ) {
   const letters = {
-    findDetailById: vi.fn(async (): Promise<Record<string, unknown> | null> => row(overrides)),
+    findDetailById: vi.fn<(id: string, tx?: unknown) => Promise<Record<string, unknown> | null>>(
+      async () => row(overrides),
+    ),
     participants: vi.fn(async () => participants),
     countByStages: vi.fn(async () => ({ 'stage-new': 2 })),
     restateStage: vi.fn(async () => 1),
-    byStagePage: vi.fn(async () => []),
+    byStagePage: vi.fn<
+      (from: string, afterId: string | null, limit: number) => Promise<{ id: string }[]>
+    >(async () => []),
     update: vi.fn(async () => void 0),
   };
   const applier = {
@@ -69,11 +73,13 @@ function setup(
       emptySources: false,
     })),
   };
+  const mover = { apply: vi.fn(async () => void 0) };
+  const tx = { run: vi.fn(async (cb: (t: string) => unknown) => cb('tx')) };
   const adapter = new LetterWorkflowAdapter(
     letters as never,
     applier as never,
-    { apply: vi.fn() } as never,
-    { run: vi.fn() } as never,
+    mover as never,
+    tx as never,
     { definitions: vi.fn(async () => [{ id: 'cf-1' }]) } as never,
     {
       rolesIn: vi.fn(async () => ({})),
@@ -97,7 +103,7 @@ function setup(
     profiles as never,
     press as never,
   );
-  return { adapter, letters, events, applier, resolution, fields, press };
+  return { adapter, letters, events, applier, resolution, fields, press, mover, tx };
 }
 
 const actor = { id: ACTOR, permissions: [] };
@@ -194,6 +200,21 @@ describe('адаптер письма (#55, Р6)', () => {
     expect(await adapter.countByStages(['stage-new'])).toEqual({ 'stage-new': 2 });
     expect(await adapter.restateStage('stage-new', 'active')).toBe(1);
     expect(letters.restateStage).toHaveBeenCalledWith('stage-new', 'active');
+  });
+
+  it('#1151: пропущенное письмо не считается перенесённым', async () => {
+    const { adapter, letters, mover } = setup();
+    letters.byStagePage.mockResolvedValueOnce([{ id: 'l1' }, { id: 'l2' }]);
+    letters.findDetailById.mockImplementation(async (id: string) =>
+      id === 'l1'
+        ? row({ id: 'l1', stageId: 'stage-new' })
+        : row({ id: 'l2', stageId: 'stage-elsewhere' }),
+    );
+
+    const moved = await adapter.migrateStage('stage-new', { id: 'stage-target' } as never);
+
+    expect(moved).toBe(1);
+    expect(mover.apply).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -52,6 +52,7 @@ import {
   replaceBindings,
   requireDefinition,
 } from './definition-guards.js';
+import { assertEmployeeCardShape } from './employee-guards.js';
 import { DefinitionsRepository, type FieldDefinitionWriteData } from './definitions.repository.js';
 import { FormulaBindingService } from '../formulas/formula-binding.service.js';
 import { CustomFieldValueValidator } from '../values/value-validator.js';
@@ -99,6 +100,9 @@ export class DefinitionsService {
     // #604: список на существующем справочнике — это управление справочником.
     // Проверка ДО существования словаря: 403, а не 404/422-оракул (I8).
     assertDictionaryManage(permissions, null, dto.type, dto.settings);
+    // «Карточка сотрудника» (#814): место использования без цели — вместе с
+    // глобальной переменной нельзя, счётчику недоступно (422 с reason).
+    assertEmployeeCardShape(dto.bindings?.employeeCard, dto);
     await assertSettingsUsable(
       this.dictionaries,
       dto.type,
@@ -148,6 +152,7 @@ export class DefinitionsService {
         defaultValue: (dto.defaultValue ?? null) as FieldDefinitionWriteData['defaultValue'],
         reportIndexed: dto.reportIndexed,
         isCompany: dto.isCompany,
+        employeeCard: bindings.employeeCard,
         sortOrder,
         createdById: actorId,
       };
@@ -235,6 +240,14 @@ export class DefinitionsService {
       // Счётчик (#630): условия после выдач заморожены, привязки достижимы,
       // «при создании» — у привязанных типов. Проверки ДО мутации.
       const nextBindings = dto.bindings ?? bindingsOf(fresh);
+      // «Карточка сотрудника» (#814) проверяется по НОВОМУ набору и типу
+      // ПОД ЛОКОМ (`fresh`): параллельная смена типа на счётчик не должна
+      // обойти запрет устаревшим снимком `current` (TOCTOU). Снятие галочки
+      // разрешено всегда, постановка — по типу и виду атрибута.
+      assertEmployeeCardShape(nextBindings.employeeCard, {
+        type: dto.type ?? fresh.type,
+        isCompany: fresh.isCompany,
+      });
       const currentOnCreate = fresh.bindings
         .filter((binding) => binding.numberOnCreate === true)
         .map((binding) => binding.targetId);
@@ -272,6 +285,7 @@ export class DefinitionsService {
         data.defaultValue = nextDefault as FieldDefinitionWriteData['defaultValue'];
       }
       if (dto.reportIndexed !== undefined) data.reportIndexed = dto.reportIndexed;
+      if (dto.bindings !== undefined) data.employeeCard = dto.bindings.employeeCard;
       await this.definitions.update(id, data, tx);
       if (dto.bindings !== undefined) {
         await replaceBindings(this.definitions, id, dto.bindings, tx);

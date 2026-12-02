@@ -157,13 +157,16 @@ export class LetterResolutionWriter {
       added.push(...diff.added);
       removed.push(...diff.removed);
     }
-    // Открытый раунд сбора письма (#434, #463): состав раунда — снимок на
-    // старте. Снятый участник при открытом сборе ждёт его завершения (409,
-    // как у задач: иначе он закрыл бы письмо через свою отметку), добавленный
-    // входит в раунд отметкой «ждём». Транзакция откатывает пересборку, если
-    // снятие запрещено.
+    // Открытый раунд сбора письма (#434, #463, #965): снятые участники уходят
+    // из открытого раунда, добавленные входят отметкой «ждём».
     if (removed.length > 0) {
-      await this.press.assertCanRemove(tx, 'letter', letter.id, removed);
+      await this.press.syncRemoved(
+        tx,
+        'letter',
+        letter.id,
+        removed,
+        actor ?? { id: actorId ?? letter.createdBy, permissions: [] },
+      );
     }
     for (const userId of added) {
       await this.press.syncAdded(tx, 'letter', letter.id, userId);

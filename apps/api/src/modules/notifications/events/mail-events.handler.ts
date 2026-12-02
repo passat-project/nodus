@@ -16,6 +16,7 @@ import {
 } from '../../../core/ports/role-membership.port.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
+import { NotificationsService } from '../notifications.service.js';
 
 /**
  * Уведомления канцелярии о почте (#56, Р8): «Поступило письмо» — на КАЖДОЕ
@@ -33,6 +34,7 @@ class MailNotificationWriter {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async write(
@@ -69,6 +71,8 @@ class MailNotificationWriter {
         tx,
       );
       for (const row of created) {
+        // #1142: DND — журнал пишется, живой тост не уходит.
+        const silent = !(await this.notifications.shouldDeliver(row.user_id, row.priority));
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
@@ -86,6 +90,7 @@ class MailNotificationWriter {
               threadRootId: null,
               preview: row.preview,
               actorName: null,
+              silent,
             },
             attempt: 0,
             seq: Number(row.seq),

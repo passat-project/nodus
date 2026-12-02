@@ -1,0 +1,378 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { SHELL_PANEL_HEIGHT, ui } from '@nodus/contracts';
+
+import {
+  ChevronGlyph,
+  PauseGlyph,
+  PlateButton,
+  PlayGlyph,
+  StatusDot,
+  StopGlyph,
+} from './plate-controls.js';
+import { elapsedNow, formatElapsed, type TimerWidgetPayload } from './timer-math.js';
+import { usePlateWidth } from './use-plate-width.js';
+
+const t = ui.desktop;
+
+/**
+ * Плашка таймера (#1049) — always-on-top пилюля на периметре монитора,
+ * живёт поверх CAD и любых программ. Канон концепта 25.11:
+ *
+ * - компакт: точка статуса · время · пауза/продолжить · стрелка раскрытия;
+ * - развёрнут: точка · время · № и имя задачи (truncate, полное в title;
+ *   клик — карточка задачи) · стоп · пауза/продолжить · стрелка свертывания —
+ *   порядок выбран так, чтобы раскрытие ничего не переставляло: появляется
+ *   только средняя группа (имя+стоп), края пилюли несут неизменные группы;
+ * - пауза НЕ прячет плашку: жёлтая точка, время притушено, «Продолжить»;
+ * - раскладка не зеркалится; якорь (правое ребро/правая половина верха —
+ *   рост влево) и направление стрелки приходят фактами геометрии от Rust;
+ * - скругления по касаниям рамок: угол у рамки прямой, внутренний — круглый;
+ * - время тикает ЛОКАЛЬНО от якоря elapsedSeconds+updatedAt (push только на
+ *   смену состояния), paused заморожен;
+ * - окно фиксированной ширины неподвижно, пилюля внутри прижата к якорю и
+ *   плавно меняет ширину CSS-переходом; Rust режет окно регионом по пилюле
+ *   (`use-plate-width.ts`).
+ *
+ * Данные: первичный pull (`popup_get_data`), обновления — live-push
+ * `window.__timerWidgetState(json)` от Rust (тем же объектом). Тело пилюли
+ * совмещает клик и перетаскивание: после порога хвата начинается рельса
+ * периметра (`timer_widget_drag_to` кадрами), короткий клик в компактном
+ * виде раскрывает пилюлю; проекция на ребро и магнит — в Rust.
+ */
+
+/** Порог различения клика и хвата: до него — клик тела, после — рельса. */
+const DRAG_THRESHOLD_PX = 6;
+
+/** Трек одного pointer-хвата по телу пилюли. */
+interface DragTrack {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  dragging: boolean;
+}
+
+export function TimerPlate() {
+  const [data, setData] = useState<TimerWidgetPayload | null>(null);
+  /** Локальные оптимистичные настройки — клики отвечают мгновенно, истина
+   *  догоняет пушем портала (update-settings → ui prefs → state push). */
+  const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
+  const [showSecondsOverride, setShowSecondsOverride] = useState<boolean | null>(null);
+  /** Секундный тик — перерисовка времени. */
+  const [, setTick] = useState(0);
+  const leftRef = useRef<HTMLDivElement>(null);
+  const middleRef = useRef<HTMLDivElement>(null);
+  const rightRef = useRef<HTMLDivElement>(null);
+  const groups = useMemo(() => ({ left: leftRef, middle: middleRef, right: rightRef }), []);
+  /** Активный pointer-хват тела: drag начинается после порога, до него это клик. */
+  const dragTrack = useRef<DragTrack | null>(null);
+  /** После стартовавшего хвата браузерный click не считается намеренным кликом. */
+  const suppressClick = useRef(false);
+  /** rAF-троттлинг рельсового drag — один IPC на кадр. */
+  const dragFrame = useRef(0);
+
+  // Прозрачное окно + запрет скролла (как у попапов): впритык-геометрия на
+  // дробном DPI даёт субпиксельное переполнение — глушим на корне.
+  useEffect(() => {
+    document.documentElement.style.background = 'transparent';
+    document.body.style.background = 'transparent';
+    document.documentElement.style.overflow = 'clip';
+    document.body.style.overflow = 'clip';
+  }, []);
+
+  // Применить payload: тема — до рендера (окно невидимо до popup_ready,
+  // кадров в чужой теме не бывает, #305). Смена настройки/состояния снимает
+  // оптимистичный override — портал прислал новую истину.
+  const applyPayload = useCallback((payload: TimerWidgetPayload | null) => {
+    if (payload?.theme === 'dark') document.documentElement.dataset.theme = 'dark';
+    else delete document.documentElement.dataset.theme;
+    setExpandedOverride(null);
+    setShowSecondsOverride(null);
+    setData(payload);
+  }, []);
+
+  // Pull-модель: окно забирает первую порцию само (гонки с маунтом нет);
+  // обновления — live-push от Rust полным payload тем же каналом.
+  useEffect(() => {
+    void invoke<TimerWidgetPayload | null>('popup_get_data').then(applyPayload);
+    const host = window as {
+      __timerWidgetState?: (payload: TimerWidgetPayload | null) => void;
+    };
+    host.__timerWidgetState = applyPayload;
+    return () => {
+      delete host.__timerWidgetState;
+    };
+  }, [applyPayload]);
+
+  const expanded = expandedOverride ?? data?.settings.expanded ?? false;
+  const showSeconds = showSecondsOverride ?? data?.settings.showSeconds ?? false;
+
+  // Ширина пилюли — Rust (зона кликов неподвижного окна, см. use-plate-width).
+  const reportSize = useCallback(
+    (width: number) =>
+      invoke('timer_widget_set_size', { width, height: SHELL_PANEL_HEIGHT }).catch(() => undefined),
+    [],
+  );
+
+  // Локальный секундный тик: плашка дотикивет от якоря elapsedSeconds+
+  // updatedAt; push от портала редкий (только смена состояния/настроек).
+  useEffect(() => {
+    if (!data) return;
+    const timer = window.setInterval(() => setTick((n) => n + 1), 500);
+    return () => window.clearInterval(timer);
+  }, [data]);
+
+  const plate = usePlateWidth({
+    active: data !== null,
+    expanded,
+    measureKey: data ? formatElapsed(elapsedNow(data, Date.now()), showSeconds) : '',
+    groups,
+    report: reportSize,
+  });
+
+  if (!data) {
+    return <div className="h-screen w-screen bg-transparent" />;
+  }
+
+  const paused = data.state === 'paused';
+  const mirror = data.dock?.mirror === true;
+  const seconds = elapsedNow(data, Date.now());
+  const timeText = formatElapsed(seconds, showSeconds);
+
+  function sendAction(action: 'pause' | 'resume' | 'stop' | 'open-task') {
+    if (!data) return;
+    void invoke('timer_widget_action', {
+      payload: { action, entryId: data.entryId },
+    }).catch(() => undefined);
+  }
+
+  function toggleExpanded() {
+    if (!data) return;
+    const next = !expanded;
+    setExpandedOverride(next);
+    void invoke('timer_widget_action', {
+      payload: { action: 'update-settings', expanded: next },
+    }).catch(() => undefined);
+  }
+
+  function toggleShowSeconds() {
+    if (!data) return;
+    const next = !showSeconds;
+    setShowSecondsOverride(next);
+    void invoke('timer_widget_action', {
+      payload: { action: 'update-settings', showSeconds: next },
+    }).catch(() => undefined);
+  }
+
+  /** Время — контрол личной настройки: развёрнутый вид переключает секунды,
+   *  компактный сначала раскрывается (иначе цель секунд недостижима). */
+  function activateTime() {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    if (!expanded) {
+      toggleExpanded();
+      return;
+    }
+    toggleShowSeconds();
+  }
+
+  /** Клик и drag живут на одном теле: до порога это потенциальный клик,
+   *  после порога — нативный хват окна. Кнопки действий хвата не дают;
+   *  контрол времени даёт (он занимает заметную часть компактной пилюли). */
+  function onBodyPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    suppressClick.current = false;
+    dragTrack.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      dragging: false,
+    };
+  }
+
+  function onBodyPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragTrack.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.dragging) {
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+      drag.dragging = true;
+      suppressClick.current = true;
+      // Захват указателя: движение продолжает приходить даже когда курсор
+      // уехал за пределы узкого окна пилюли — рельса не обрывается.
+      (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+    }
+    // Рельса периметра: курсор уходит в Rust каждый кадр (screenX/Y —
+    // логические экранные координаты), окно едет за пальцем мгновенно.
+    if (dragFrame.current) return;
+    const sx = event.screenX;
+    const sy = event.screenY;
+    dragFrame.current = requestAnimationFrame(() => {
+      dragFrame.current = 0;
+      void invoke('timer_widget_drag_to', { x: sx, y: sy }).catch(() => undefined);
+    });
+  }
+
+  function endBodyPointer(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragTrack.current;
+    if (drag?.pointerId !== event.pointerId) return;
+    if (drag.dragging) {
+      void invoke('timer_widget_drag_end').catch(() => undefined);
+      // Подавление живёт только до клика, который браузер шлёт сразу после
+      // pointerup; следующая задача его снимает — клики по стопу не глотаются.
+      window.setTimeout(() => {
+        suppressClick.current = false;
+      }, 0);
+    }
+    dragTrack.current = null;
+  }
+
+  /** Capture-фаза: если был настоящий хват, клик (в т.ч. по кнопке под
+   *  пальцем) не является намерением — гасим до обработчиков контролов. */
+  function onRootClickCapture(event: React.MouseEvent<HTMLDivElement>) {
+    if (!suppressClick.current) return;
+    suppressClick.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  /** Click здесь надёжнее ручного сравнения координат up/down: браузер сам
+   *  не шлёт его после настоящего native-drag, а страховка suppressClick
+   *  закрывает редкий случай отклонённого ОС хвата. */
+  function onBodyClick(event: React.MouseEvent<HTMLDivElement>) {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    // Раскрытие кликом по телу — поведение компактной пилюли (канон);
+    // развёрнутая сворачивается только явной стрелкой.
+    if (expanded || (event.target as HTMLElement).closest('button')) return;
+    toggleExpanded();
+  }
+
+  // Стрелка: в развёрнутом — направление сужения к якорному концу (где имя):
+  // обычный порядок — влево, зеркало правого ребра — вправо; в компактной —
+  // направление раскрытия (противоположно). Клик — переключение размера,
+  // настройка уезжает в портал update-settings.
+  const arrowRight = expanded ? mirror : !mirror;
+
+  // Время в развёрнутом виде — личная настройка секунд; в компактном его
+  // клик ведёт туда же, куда клик по телу, — раскрывает пилюлю, а тултип
+  // сохраняет имя задачи по канону компактного вида.
+  let timeAction = t.timerExpand;
+  let timeTitle = paused ? `${data.task.title} — ${ui.tasks.timer.paused}` : data.task.title;
+  if (expanded) {
+    timeAction = showSeconds ? t.timerHideSeconds : t.timerShowSeconds;
+    timeTitle = timeAction;
+  }
+
+  // Скругления по касаниям рамок монитора (концепт): угол у рамки прямой,
+  // скруглён только внутренний; вне рамок — капсула.
+  const touch = data.dock?.touch;
+  const round = '10px';
+  const radius = touch
+    ? `${touch.top || touch.left ? '0' : round} ${touch.top || touch.right ? '0' : round} ${
+        touch.bottom || touch.right ? '0' : round
+      } ${touch.bottom || touch.left ? '0' : round}`
+    : round;
+
+  return (
+    // Окно шире пилюли: пилюля прижата к якорному концу (правое ребро и
+    // правая половина верха — к правому), остальное прозрачно и срезано
+    // регионом. Клик по телу компактной пилюли раскрывает её; хват — тем же
+    // телом после порога, рельса периметра — в Rust.
+    <div
+      className={`flex h-screen w-screen items-start overflow-clip bg-transparent font-sans select-none ${
+        mirror ? 'justify-end' : 'justify-start'
+      }`}
+    >
+      <div
+        data-plate-root="true"
+        style={{ width: plate.width, height: SHELL_PANEL_HEIGHT, borderRadius: radius }}
+        className={`bg-primary text-primary-foreground flex shrink-0 cursor-grab items-center overflow-clip ${
+          mirror ? 'justify-end' : 'justify-start'
+        } ${
+          plate.animate
+            ? 'transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none'
+            : ''
+        }`}
+        onClickCapture={onRootClickCapture}
+        onPointerDown={onBodyPointerDown}
+        onPointerMove={onBodyPointerMove}
+        onPointerUp={endBodyPointer}
+        onPointerCancel={endBodyPointer}
+        onClick={onBodyClick}
+        onTransitionEnd={plate.onTransitionEnd}
+      >
+        {/* Три группы фиксированной ширины — ничего не перекладывается в
+            анимации: левая едет с левым краем пилюли, правая — с правым,
+            средняя (имя и стоп) открывается срезом, прижатая к якорю. */}
+        <div ref={leftRef} className="flex shrink-0 items-center gap-2 pl-3">
+          <StatusDot paused={paused} />
+          <button
+            type="button"
+            data-timer-time="true"
+            onClick={activateTime}
+            aria-label={`${timeText} — ${timeAction}`}
+            title={timeTitle}
+            className={`shrink-0 cursor-pointer rounded text-[14px] leading-none font-semibold tabular-nums ${
+              paused ? 'text-white/60' : ''
+            }`}
+          >
+            {timeText}
+          </button>
+        </div>
+        <div
+          className={`flex min-w-0 flex-1 self-stretch overflow-clip ${
+            mirror ? 'justify-end' : 'justify-start'
+          }`}
+        >
+          <div
+            ref={middleRef}
+            inert={!expanded}
+            aria-hidden={!expanded}
+            className={`flex w-max shrink-0 items-center gap-2 pl-3 transition-opacity duration-300 ease-[cubic-bezier(0.4,0,0.2,1)] motion-reduce:transition-none ${
+              expanded ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            {/* Имя задачи кликабельно — карточка задачи в портале; длинное
+                обрезается многоточием, полное — в тултипе (концепт). */}
+            <button
+              type="button"
+              onClick={() => sendAction('open-task')}
+              title={`${data.task.title} — ${t.timerOpenTask}`}
+              className="flex max-w-[150px] cursor-pointer items-baseline gap-1 text-left"
+            >
+              <span className="shrink-0 text-[12px] leading-none text-white/70 tabular-nums">
+                №{data.task.number}
+              </span>
+              <span className="truncate text-[13px] leading-none font-medium">
+                {data.task.title}
+              </span>
+            </button>
+            <PlateButton label={ui.tasks.timer.stop} onClick={() => sendAction('stop')}>
+              <StopGlyph className="size-3.5" />
+            </PlateButton>
+          </div>
+        </div>
+        <div ref={rightRef} className="flex shrink-0 items-center gap-1 pr-2 pl-1">
+          {paused ? (
+            <PlateButton label={ui.tasks.timer.resume} onClick={() => sendAction('resume')}>
+              <PlayGlyph className="size-3.5" />
+            </PlateButton>
+          ) : (
+            <PlateButton label={ui.tasks.timer.pause} onClick={() => sendAction('pause')}>
+              <PauseGlyph className="size-3.5" />
+            </PlateButton>
+          )}
+          <PlateButton label={expanded ? t.timerCollapse : t.timerExpand} onClick={toggleExpanded}>
+            <ChevronGlyph className="size-4" right={arrowRight} />
+          </PlateButton>
+        </div>
+      </div>
+    </div>
+  );
+}

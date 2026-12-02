@@ -66,6 +66,7 @@ const EMPTY_BINDINGS: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  employeeCard: false,
 };
 
 /** Привязки создания (#631): глобальная переменная привязок не имеет —
@@ -77,7 +78,8 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
     requested !== undefined &&
     (requested.processTypeIds.length > 0 ||
       requested.projectTypeIds.length > 0 ||
-      requested.nodeKindIds.length > 0);
+      requested.nodeKindIds.length > 0 ||
+      requested.employeeCard);
   if (bound) {
     throw new DomainException(
       ErrorCode.CUSTOM_FIELD_BINDING_INVALID,

@@ -91,4 +91,10 @@ export const desktopStrings = {
   tabMore: 'Ещё вкладки',
   tabStripLabel: 'Вкладки портала',
   chatTabTitle: 'Чат·{name}',
+  /** Плашка таймера (#1049): размер и переход к задаче; пауза/стоп — ui.tasks.timer. */
+  timerExpand: 'Развернуть',
+  timerCollapse: 'Свернуть',
+  timerOpenTask: 'Открыть задачу',
+  timerShowSeconds: 'Показывать секунды',
+  timerHideSeconds: 'Скрывать секунды',
 };

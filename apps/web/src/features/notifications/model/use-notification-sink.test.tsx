@@ -101,6 +101,17 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
   });
 
+  it('DND (silent): без тоста и попапа, но журнал инвалидируется (#1142)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const { queryClient } = mount();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    sink?.dispatched({ ...snap(3), silent: true }, 0);
+
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+    expect(notifyDesktopJournal).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
+  });
+
   it('размонтирование снимает синк', () => {
     const { unmount } = mount();
     unmount();

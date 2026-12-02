@@ -26,7 +26,7 @@ import { useCustomFieldDefinitions } from './queries.js';
  * сервером по привязкам.
  */
 export function useCustomFieldFilterDefs<T>(
-  module: Exclude<CustomFieldModule, 'company'>,
+  module: Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node'>,
   valuesOf: (item: T) => CustomFieldValues,
 ): FilterFieldDef<T>[] {
   const { data } = useCustomFieldDefinitions(module);

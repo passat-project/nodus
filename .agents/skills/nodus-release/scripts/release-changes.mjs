@@ -6,10 +6,11 @@
 // (агент читает суть изменений, а не только заголовок).
 //
 //   node .agents/skills/nodus-release/scripts/release-changes.mjs
-//        [--from <ref>] [--to <ref>] [--details | --changelog]
+//        [--from <ref>] [--to <ref>] [--details | --changelog [--silent]]
 //
 // --details:   тела PR и метки issue у кандидатов (для написания текстов).
 // --changelog: markdown технического changelog для `gh release create -F -`.
+// --silent:    с `--changelog` — шапка тихого патча (без упоминания окна «Что нового»).
 // --from: по умолчанию последний тег v*.*.* (выкаченный на прод выпуск);
 //         тегов ещё нет — обязателен (коммит, из которого собран прод).
 // --to:   по умолчанию origin/main (перед запуском — git fetch).
@@ -130,9 +131,13 @@ if (args.changelog) {
     list.length ? `### ${title}\n\n${list.map((c) => `- ${c.subject}`).join('\n')}\n` : '';
   const user = commits.filter((c) => c.bucket !== 'tech');
   const tech = commits.filter((c) => c.bucket === 'tech');
+  // В тихом патче JSON «Что нового» не создаётся — шапка не обещает несуществующее окно.
+  const note = args.silent
+    ? 'Тихий патч без окна «Что нового» в портале.'
+    : 'Пользовательские тексты — окно «Что нового» в портале.';
   console.log(
     [
-      `Изменения \`${from}..${to}\` (${commits.length} коммитов). Пользовательские тексты — окно «Что нового» в портале.\n`,
+      `Изменения \`${from}..${to}\` (${commits.length} коммитов). ${note}\n`,
       section('Продукт', user),
       section('Техническое', tech),
     ].join('\n'),

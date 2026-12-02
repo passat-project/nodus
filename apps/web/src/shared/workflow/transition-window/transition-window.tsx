@@ -1,9 +1,5 @@
 import { useMemo, useState } from 'react';
-import type {
-  ExecuteTransitionBody,
-  TransitionBlockReason,
-  WorkflowTransition,
-} from '@nodus/contracts';
+import type { ExecuteTransitionBody, WorkflowTransition } from '@nodus/contracts';
 import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
 import {
   Dialog,
@@ -15,6 +11,7 @@ import {
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { useMessagesLookup } from '../../chat/message-lookup-api.js';
 import { buildExecuteBody } from './build-execute-body.js';
+import { selectedDraftAttachments } from './draft-files.js';
 import { PressReturnSection } from './press-return-section.js';
 import {
   StepInputsBlock,
@@ -24,7 +21,10 @@ import {
 } from './step-inputs-block.js';
 import type { GateDetailsHost } from './gate-details.js';
 import { SubmissionBlock } from './submission-block.js';
-import { TransitionWindowError, TransitionWindowFooter } from './transition-window-footer.js';
+import {
+  TransitionWindowError as TransitionWindowErrorView,
+  TransitionWindowFooter,
+} from './transition-window-footer.js';
 import { useWindowDraft, draftMessageIds } from './use-window-draft.js';
 import { PREVIEW_CONTEXT, sectionTitle } from './window-labels.js';
 import {
@@ -32,7 +32,7 @@ import {
   windowConditionLines,
   type WindowConditionLine,
 } from './window-conditions.js';
-import type { TransitionWindowContext } from './window-context.js';
+import type { TransitionWindowContext, TransitionWindowError } from './window-context.js';
 import {
   WindowSection,
   type RenderWindowSection,
@@ -40,10 +40,7 @@ import {
 } from './window-sections.js';
 
 /** Ошибка отправки, которую окно показывает у себя (422/409 от сервера). */
-export interface TransitionWindowError {
-  missing?: string[];
-  reasons?: TransitionBlockReason[];
-}
+export type { TransitionWindowError } from './window-context.js';
 
 /** Всё, что окну нужно от кнопки: переход и действие без смены статуса
  *  (#633) кормят его одним типом. `toStageName` — только у перехода: у
@@ -106,6 +103,7 @@ export function TransitionWindow({
     setConfirmActor,
     addFiles,
     toggleFile,
+    detachCarried,
     toggleMessage,
   } = useWindowDraft(effectiveContext, transition.formPrefill);
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -136,14 +134,7 @@ export function TransitionWindow({
     resultIds,
     conversationId !== null,
   );
-  const attachmentCount = (resultMessages?.items ?? []).reduce(
-    (sum, message) =>
-      sum +
-      message.attachments.filter(
-        (a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'file',
-      ).length,
-    0,
-  );
+  const attachmentCount = selectedDraftAttachments(draft, resultMessages?.items ?? []).length;
 
   const lines = useMemo<WindowConditionLine[]>(
     () =>
@@ -190,6 +181,7 @@ export function TransitionWindow({
         setComment,
         addFiles,
         toggleFile,
+        detachCarried,
         toggleMessage,
         setRegistration,
         setDeliveryMail,
@@ -295,7 +287,7 @@ export function TransitionWindow({
             </div>
           ) : null}
 
-          <TransitionWindowError error={error ?? null} />
+          <TransitionWindowErrorView error={error ?? null} />
         </div>
 
         <TransitionWindowFooter

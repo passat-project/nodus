@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { canManageAbsencesOf, ui, type Absence } from '@nodus/contracts';
+import { canManageAbsencesOf, ui, type Absence, type UpdateAbsenceBody } from '@nodus/contracts';
 
 import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
@@ -17,10 +17,11 @@ import {
   parseAbsenceView,
   type AbsenceViewState,
 } from '../lib/absence-view-state.js';
-import { applyDrag, type DragEdge } from '../lib/drag-math.js';
+import type { DragEdge } from '../lib/drag-math.js';
+import { buildDragCommit } from '../lib/timeline-hours.js';
 import { buildTimeline, periodLabel, shiftPeriod } from '../lib/timeline-scale.js';
 import { useAbsenceBoard } from '../lib/use-absence-board.js';
-import { useTimelineGestures } from '../lib/use-timeline-gestures.js';
+import { useTimelineGestures, type GesturePeriod } from '../lib/use-timeline-gestures.js';
 
 /**
  * Вкладка «Отсутствия» раздела «Сотрудники» (#1097): график — сотрудники
@@ -56,43 +57,62 @@ export function AbsencesPage() {
   const updateAbsence = useUpdateAbsence();
   const [dialog, setDialog] = useState<AbsenceDialogMode | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  /** Правка периода ждёт подтверждения: полосу легко задеть, а запись чужая. */
+  /** Правка периода/времени ждёт подтверждения: полосу легко задеть, а запись чужая. */
   const [pending, setPending] = useState<{
     absence: Absence;
-    next: { startDate: string; endDate: string | null };
+    next: GesturePeriod;
+    patch: UpdateAbsenceBody;
   } | null>(null);
+  /** Подтверждённая правка в полёте до применения оптимистичного кэша (убирает скачок назад). */
+  const [committing, setCommitting] = useState<
+    | (GesturePeriod & {
+        userId: string;
+        absenceId: string;
+      })
+    | null
+  >(null);
 
   const commitDrag = useCallback(
-    (absenceId: string, edge: DragEdge, delta: number) => {
+    (absenceId: string, edge: DragEdge, delta: number, unit: 'day' | 'slot' = 'day') => {
       const absence = absenceById.get(absenceId);
       if (!absence || !absence.canEdit || isOptimisticAbsenceId(absenceId)) return null;
-      const next = applyDrag(absence, edge, delta);
-      const patch = {
-        ...(next.startDate !== absence.startDate ? { startDate: next.startDate } : {}),
-        ...(next.endDate !== absence.endDate ? { endDate: next.endDate } : {}),
-      };
-      if (Object.keys(patch).length === 0) return null;
+      const committed = buildDragCommit(absence, edge, delta, unit);
+      if (!committed) return null;
       // Молча не пишем: сначала «было → станет» и подтверждение. Полоса при
       // этом остаётся на новом месте (предпросмотр), чтобы видно было, что
       // именно подтверждается.
-      setPending({ absence, next });
-      return next;
+      setPending({ absence, ...committed });
+      return committed.next;
     },
     [absenceById],
   );
 
   const openCreate = useCallback(
-    (userId: string | null, startDate?: string, endDate?: string) =>
+    (
+      userId: string | null,
+      startDate?: string,
+      endDate?: string,
+      time?: { startTime: string; endTime: string },
+    ) =>
       setDialog({
         kind: 'create',
-        prefill: { userId, startDate, endDate, status: view.plan ? 'planned' : 'confirmed' },
+        prefill: {
+          userId,
+          startDate,
+          endDate,
+          startTime: time?.startTime,
+          endTime: time?.endTime,
+          status: view.plan ? 'planned' : 'confirmed',
+        },
       }),
     [view.plan],
   );
 
   // Пока висит подтверждение правки, предпросмотр полосы не сбрасывается.
   const pendingRef = useRef(false);
-  pendingRef.current = pending !== null;
+  useEffect(() => {
+    pendingRef.current = pending !== null;
+  }, [pending]);
   const gestures = useTimelineGestures({
     timeline,
     onBarCommit: commitDrag,
@@ -100,8 +120,15 @@ export function AbsencesPage() {
     holdPreview: () => pendingRef.current,
   });
   const { settle, consumeClick, startBarDrag, startCreate } = gestures;
-  // Записи окна обновились — отпущенная полоса больше не держит предпросмотр.
-  useEffect(() => settle(), [board.absences, settle]);
+  // Записи окна обновились (оптимистичный кэш или ответ сервера) — снимаем
+  // предпросмотр, только если окно подтверждения не открыто. Не включаем `pending`
+  // в зависимости, чтобы закрытие диалога не снимало `committing` раньше `onMutate`.
+  useEffect(() => {
+    if (!pendingRef.current) {
+      settle();
+      setCommitting(null);
+    }
+  }, [board.absences, settle]);
 
   const handlers = useMemo<TimelineRowHandlers>(
     () => ({
@@ -118,10 +145,35 @@ export function AbsencesPage() {
     [absenceById, commitDrag, consumeClick, startBarDrag, startCreate],
   );
 
-  const canAddFor = useCallback(
-    (userId: string) => userId === scope.actorId || canManageAbsencesOf(scope, userId),
-    [scope],
+  const inactiveIds = useMemo(
+    () => new Set(board.users.filter((u) => u.status !== 'active').map((u) => u.id)),
+    [board.users],
   );
+  const canAddFor = useCallback(
+    (userId: string) =>
+      !inactiveIds.has(userId) && (userId === scope.actorId || canManageAbsencesOf(scope, userId)),
+    [inactiveIds, scope],
+  );
+
+  const preview = useMemo(
+    () =>
+      pending
+        ? {
+            userId: pending.absence.userId,
+            absenceId: pending.absence.id,
+            ...pending.next,
+          }
+        : committing,
+    [pending, committing],
+  );
+
+  const hasAddableRow = useMemo(
+    () => board.groups.some((group) => group.rows.some((row) => canAddFor(row.user.id))),
+    [board.groups, canAddFor],
+  );
+  const hasActiveFilters =
+    board.toolbar.query.trim().length > 0 ||
+    Object.values(board.toolbar.filters).some((value) => value !== undefined && value !== '');
 
   return (
     <div data-absences-page className="relative flex h-full min-h-0 flex-col">
@@ -165,24 +217,26 @@ export function AbsencesPage() {
         canAddFor={canAddFor}
         vacationByUser={board.vacationByUser}
         gesture={gestures.gesture}
-        preview={
-          pending
-            ? {
-                absenceId: pending.absence.id,
-                startDate: pending.next.startDate,
-                endDate: pending.next.endDate,
-              }
-            : null
-        }
+        preview={preview}
         handlers={handlers}
         isLoading={board.isLoading}
+        isFetching={board.isFetching}
         isError={board.isError}
         onRetry={board.refetch}
+        hasActiveFilters={hasActiveFilters}
+        onResetFilters={() => {
+          board.toolbar.resetAll();
+          board.toolbar.setQuery('');
+        }}
       />
-      <AbsencesLegend shownTypes={board.shownTypes} hint={ui.absences.hintCreate} />
+      <AbsencesLegend
+        shownTypes={board.shownTypes}
+        hint={hasAddableRow ? ui.absences.hintCreate : undefined}
+      />
       <AbsencesHistoryDialog
         open={historyOpen}
         users={board.users}
+        scope={scope}
         today={today}
         onClose={() => setHistoryOpen(false)}
       />
@@ -195,17 +249,22 @@ export function AbsencesPage() {
           next={pending.next}
           today={today}
           onCancel={() => {
+            pendingRef.current = false;
             setPending(null);
             settle();
           }}
           onConfirm={() => {
-            updateAbsence.mutate({
-              id: pending.absence.id,
-              patch: {
-                startDate: pending.next.startDate,
-                endDate: pending.next.endDate,
-              },
+            const current = pending;
+            pendingRef.current = false;
+            setCommitting({
+              userId: current.absence.userId,
+              absenceId: current.absence.id,
+              ...current.next,
             });
+            updateAbsence.mutate(
+              { id: current.absence.id, patch: current.patch },
+              { onSettled: () => setCommitting(null) },
+            );
             setPending(null);
           }}
         />

@@ -73,6 +73,7 @@ export function AbsencesToolbar({
         toolbar={toolbar}
         defs={filterDefs}
         builtinPresets={ABSENCE_FILTER_PRESETS}
+        hiddenChips={['department']}
         left={
           // Закон кнопки создания: первой в строке, подпись всегда «Создать».
           <div className="flex shrink-0 items-center gap-2">
@@ -99,12 +100,16 @@ export function AbsencesToolbar({
             >
               <History className="size-3.5" />
             </Button>
-            <Button variant="ghost" onClick={onToday} aria-label={ui.absences.today}>
+            <Button
+              variant="ghost"
+              onClick={onToday}
+              aria-label={ui.absences.today}
+              title={ui.absences.today}
+            >
               <CalendarDays className="size-3.5 @min-[62rem]:hidden" />
               <span className="hidden @min-[62rem]:inline">{ui.absences.today}</span>
             </Button>
-            {/* Масштаб — выпадающий список (день/неделя/месяц/квартал/год):
-                пять сегментов не влезали в шапку и прятались в узком окне. */}
+            {/* Масштаб — выпадающий список (день/неделя/месяц/год). */}
             <Select value={scale} onValueChange={(next) => onScale(next as TimelineScale)}>
               <SelectTrigger className="ml-1 h-8 w-28 shrink-0" aria-label={ui.absences.scaleLabel}>
                 <SelectValue />

@@ -232,6 +232,24 @@ export class ConversationsRepository {
     return rows[0]?.last_seq ?? null;
   }
 
+  /** Остаток непрочитанного одной беседы — ЕДИНЫЙ предикат списка и сводки
+   *  (UNREAD_COUNT_EXPR). tx — чтение в транзакции квитанции просмотров, после
+   *  её курсоров: число отвечает ровно тому, что квитанция зафиксировала (#1127). */
+  async unreadCountFor(
+    conversationId: string,
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<number> {
+    const rows = await this.client(tx).$queryRaw<{ unread: number }[]>(Prisma.sql`
+      SELECT ${UNREAD_COUNT_EXPR(userId)} AS unread
+      FROM conversation_members cm
+      JOIN conversations c ON c.id = cm.conversation_id
+      WHERE cm.user_id = ${userId}::uuid AND c.id = ${conversationId}::uuid
+      LIMIT 1
+    `);
+    return rows[0]?.unread ?? 0;
+  }
+
   /** Участие пользователя (null — не член/беседы нет: одинаково, чтобы не палить). */
   async findMembership(
     conversationId: string,

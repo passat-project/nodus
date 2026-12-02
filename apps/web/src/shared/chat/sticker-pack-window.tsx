@@ -3,7 +3,6 @@ import { useState } from 'react';
 import type { ChatMessage, MessageAttachment, StickerPack } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { cn } from '@nodus/ui/lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import {
   DropdownMenu,
@@ -46,11 +45,10 @@ const WINDOW_CLASS =
 
 /** Кнопка-глиф стикера, открывающая окно пака: единая поверхность для
  *  ленты и постов тредов. ПКМ не перехватывает (MessageMenu снаружи).
- *  plate (#288): плита «прозрачный бордер + p-2» (layout стабилен, рамка
- *  выделения красит её по data-selected). В ленте стикер-ответ рисует плиту
- *  САМ на обёртке «цитата+глиф» (sticker-body) — единая рамка выделения
- *  вокруг виртуального пузыря, глифу двойная не нужна; посты канала —
- *  дефолт (плита на глифе). */
+ *  Внешних полей и бордеров нет (#1182): кнопка вплотную обнимает глиф,
+ *  рамку выделения рисует оверлей SelectRing/media-shield хозяина
+ *  (StickerMessageView / PostCard). `plate` сохраняет слот `sticker-surface`
+ *  для автономного использования без внешней обёртки. */
 export function StickerWindowTrigger({
   message,
   attachment,
@@ -67,19 +65,15 @@ export function StickerWindowTrigger({
   if (!meta) return <>{children}</>;
   return (
     <>
-      {/* Поверхность для ПКМ-меню сообщения и подсветки выделения
-          (globals.css красит по data-selected). Ховера НЕТ (вердикт
-          01.10 #175: плашка за стикером не нужна — только клик). */}
+      {/* Поверхность для ПКМ-меню сообщения и открытия окна пака. Ховера НЕТ
+          (вердикт 01.10 #175: плашка за стикером не нужна — только клик). */}
       <button
         type="button"
-        /* #288: без плиты (лента) глиф теряет data-slot='sticker-surface' —
-           иначе рамка выделения красила бы его ВМЕСТЕ с плитой тела
-           (sticker-body) — двойная рамка (замечание владельца 14.10). */
         data-slot={plate ? 'sticker-surface' : 'sticker-glyph'}
         aria-label={`${meta.packTitle}: ${meta.emojis.join(' ')}`}
         title={meta.packTitle}
         onClick={() => setOpen(true)}
-        className={cn('cursor-pointer rounded-2xl border border-transparent', plate && 'p-2')}
+        className="block cursor-pointer overflow-hidden rounded-2xl border-0 p-0"
       >
         {children}
       </button>

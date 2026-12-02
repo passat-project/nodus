@@ -1,5 +1,6 @@
 import { ArrowRight, Pencil, Plus, Trash2, type LucideIcon } from 'lucide-react';
 import {
+  ABSENCE_TYPES,
   ui,
   type AbsenceHistoryAction,
   type AbsenceHistoryEntry,
@@ -78,7 +79,8 @@ function diffRows(entry: AbsenceHistoryEntry, today: string): DiffRow[] {
   if (!snapshot) return [];
   const parts = [periodText(snapshot, today)];
   if (snapshot.startTime && snapshot.endTime) parts.push(timeText(snapshot));
-  parts.push(statusText(snapshot));
+  // Статус «По графику / Оформлен» имеет смысл только для планируемых причин (трудовой отпуск).
+  if (ABSENCE_TYPES[snapshot.type].plannable) parts.push(statusText(snapshot));
   return [{ label: ui.absences.fieldPeriod, from: null, to: parts.join(' · ') }];
 }
 
@@ -176,6 +178,7 @@ export function AbsenceHistoryEntryRow({
                         {row.from}
                       </span>
                       <ArrowRight className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="sr-only"> → </span>
                     </>
                   ) : null}
                   <span

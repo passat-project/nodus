@@ -10,11 +10,16 @@ function fakeBatcher() {
 }
 
 describe('pushAbsenceKeys (#1097)', () => {
-  it('любое событие отсутствий перечитывает статусы и окна графика одним ключом', () => {
+  it('любое событие отсутствий перечитывает окна, статусы, записи сотрудников и историю без scope', () => {
     for (const type of ['absence.created', 'absence.updated', 'absence.deleted']) {
       const { batcher, push } = fakeBatcher();
       expect(pushAbsenceKeys(batcher, type)).toBe(true);
-      expect(push).toHaveBeenCalledExactlyOnceWith(absencesKeys.all, 'list');
+      expect(push).toHaveBeenCalledTimes(4);
+      expect(push).toHaveBeenCalledWith(absencesKeys.windows(), 'list');
+      expect(push).toHaveBeenCalledWith(absencesKeys.current(), 'list');
+      expect(push).toHaveBeenCalledWith(absencesKeys.employees(), 'list');
+      expect(push).toHaveBeenCalledWith(absencesKeys.histories(), 'list');
+      expect(push).not.toHaveBeenCalledWith(absencesKeys.scope(), 'list');
     }
   });
 

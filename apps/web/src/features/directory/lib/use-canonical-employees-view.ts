@@ -19,8 +19,15 @@ export function useCanonicalEmployeesView(rawView: string | undefined): void {
       replace: true,
       search: (prev) => {
         const next = { ...prev };
-        if (canonical === undefined) delete next.view;
-        else next.view = canonical;
+        if (canonical === undefined) {
+          delete next.view;
+          // При снятии недоступной вкладки «Отсутствия» чистим и её URL-параметры.
+          delete next.scale;
+          delete next.date;
+          delete next.plan;
+        } else {
+          next.view = canonical;
+        }
         return next;
       },
     });

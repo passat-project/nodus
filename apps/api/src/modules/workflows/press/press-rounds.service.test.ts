@@ -63,6 +63,8 @@ function setup() {
     cancelOpenRound: vi.fn(async () => void 0),
     createRound: vi.fn(async () => ROUND),
     nextCycle: vi.fn(async () => 1),
+    updateEntry: vi.fn(async () => void 0),
+    completeRound: vi.fn(async () => void 0),
   };
   const sources = { resolve: vi.fn(async () => [{ userId: 'u1', order: 0 }]) };
   const host = {

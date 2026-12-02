@@ -1,177 +1,181 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createElement, useCallback, type ReactNode } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { ChatMessage } from '@nodus/contracts';
+import { act } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { useHistoryLoader } from './use-history-loader.js';
+import { FeedLayout, GAP, IntersectionObserverStub, ROW_H } from './feed-layout.js';
+import { blocksOf, m, mountFeed, resetFeed } from './feed-window.fixture.js';
+import { MAX_AUTO_PAGES } from './use-history-loader.js';
 
-// jsdom не знает IntersectionObserver — сентинел тут не тестируем (только
-// компенсацию), достаточно бездействующего стаба.
-class IntersectionObserverStub {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-}
-Object.defineProperty(globalThis, 'IntersectionObserver', {
-  value: IntersectionObserverStub,
-  configurable: true,
+/** Шаг блока (ряд + зазор). */
+const STEP = ROW_H + GAP;
+
+afterEach(() => {
+  resetFeed();
+  vi.useRealTimers();
 });
 
-/**
- * Компенсация скролла при преппенде истории (#307, ревью): якорь
-    расходуется ТОЛЬКО на смену первого элемента (преппенд) — аппенд
- * чужого события в окне полёта позицию не сдвигает, настоящий преппенд
- * компенсируется высотой добавленного контента.
- */
-
-const CONV = '11111111-1111-4111-8111-111111111111';
-
-const m = (id: string): ChatMessage => ({
-  id,
-  conversationId: CONV,
-  seq: 0,
-  clientMessageId: id,
-  author: { id: 'u1', displayName: 'Автор', avatarUrl: null },
-  text: `текст ${id}`,
-  replyToId: null,
-  reply: null,
-  threadRootId: null,
-  threadRepliesCount: 0,
-  reactions: [],
-  attachments: [],
-  editedAt: null,
-  deletedAt: null,
-  pinned: false,
-  forwardedFrom: null,
-  readAt: null,
-  readBy: [],
-  urgent: false,
-  mentionedUserIds: [],
-  linkPreview: null,
-  createdAt: '2026-10-07T10:00:00Z',
-});
-
-interface HarnessProps {
-  items: ChatMessage[];
-  onLoadMore: () => Promise<boolean>;
-  viewport: HTMLDivElement;
-}
-
-let probe: { loadOlder: () => Promise<boolean> } | null = null;
-
-function HistoryHarness({ items, onLoadMore, viewport }: HarnessProps) {
-  const stableLoadMore = useCallback(onLoadMore, [onLoadMore]);
-  const { topSentinel, loadOlder } = useHistoryLoader({
-    conversationId: CONV,
-    viewportRef: { current: viewport },
-    hasMore: true,
-    items,
-    loadMore: stableLoadMore,
+/** Лента у верха: «a» — старейший блок, ниже — ряды-заполнители; читатель на scrollTop. */
+function mountAtTop(scrollTop: number, onLoadMore: () => Promise<boolean>, fill = 30) {
+  const layout = new FeedLayout();
+  const tail = Array.from({ length: fill }, (_, i) => `f${i}`);
+  const loaded: string[] = [];
+  const loader = (items: string[], hasMore = true) => ({
+    items: items.map(m),
+    hasMore,
+    onLoadMore,
   });
-  probe = { loadOlder };
-  return createElement('div', null, topSentinel);
+  const feed = mountFeed(layout, blocksOf('a', ...tail), loader(['a', ...tail]));
+  feed.scrollTo(scrollTop);
+
+  /** Коммит страницы из одного поста: новый старейший блок, рисуется вся загруженная история. */
+  const commitPage = (id: string): void => {
+    loaded.unshift(id);
+    const items = [...loaded, 'a', ...tail];
+    feed.renderBlocks(blocksOf(...items), loader(items));
+  };
+  /** Страница без высоты (одни ответы треда): в кэше есть, в ленте строки нет. */
+  const commitRepliesOnly = (): void => {
+    loaded.unshift(`r${loaded.length}`);
+    feed.renderBlocks(blocksOf('a', ...tail), loader([...loaded, 'a', ...tail]));
+  };
+  return { ...feed, layout, tail, loader, commitPage, commitRepliesOnly };
 }
 
-/** jsdom не считает layout: метрики вьюпорта — контролируемыми геттерами. */
-function fakeViewport(height: () => number): HTMLDivElement {
-  const el = document.createElement('div');
-  Object.defineProperty(el, 'scrollHeight', { get: height, configurable: true });
-  el.scrollTop = 0;
-  document.body.append(el);
-  return el;
-}
+const trigger = async (): Promise<void> => {
+  await act(async () => {
+    IntersectionObserverStub.last!.emit(true);
+  });
+};
+/** Полёт страницы завершается (микрозадачи). */
+const settle = async (): Promise<void> => {
+  await act(async () => {});
+};
 
-function withClient(node: ReactNode): ReactNode {
-  return createElement(
-    QueryClientProvider,
-    { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
-    node,
-  );
-}
+describe('useHistoryLoader — непрерывная догрузка (#1125) на окне ленты (#1134)', () => {
+  it('короткая страница: следующая грузится сама после отрисовки, пока сентинел в зоне', async () => {
+    const onLoadMore = vi.fn(async () => true);
+    const { layout, commitPage } = mountAtTop(560, onLoadMore); // зона — 600px
 
-describe('useHistoryLoader — компенсация скролла (#307)', () => {
-  afterEach(() => {
-    probe = null;
-    cleanup();
-    document.body.innerHTML = '';
+    await trigger();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    // Компенсация ровно одна (#1133): страница 52 px — сдвиг 52 px, не 104.
+    commitPage('p1'); // 560 → 612: ещё в зоне — следующая грузится сама
+    expect(layout.scrollTop).toBe(560 + STEP);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    await settle(); // вторая страница пришла
+    commitPage('p2'); // 612 → 664: вне зоны
+    expect(layout.scrollTop).toBe(560 + 2 * STEP);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
   });
 
-  it('преппенд в окне полёта сдвигает scrollTop на прирост высоты', async () => {
-    let height = 100;
-    const viewport = fakeViewport(() => height);
-    const { rerender } = render(
-      withClient(
-        createElement(HistoryHarness, {
-          items: [m('a'), m('b')],
-          onLoadMore: () => new Promise<boolean>(() => {}),
-          viewport,
+  it('чужой преппенд (первая отрисовка ленты, прыжок назад) цепочку не продолжает', async () => {
+    const onLoadMore = vi.fn(async () => true);
+    const { tail, loader, renderBlocks, viewport } = mountAtTop(560, onLoadMore); // сентинел в зоне, загрузки нет
+
+    renderBlocks(blocksOf('x', 'a', ...tail), loader(['x', 'a', ...tail]));
+    await settle();
+    expect(onLoadMore).not.toHaveBeenCalled();
+    expect(viewport.scrollTop).toBe(560 + STEP); // место читателя держит окно
+  });
+
+  it('страница без высоты (одни ответы тредов): пачка с потолком, пауза, снова пачка', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const onLoadMore = vi.fn(async () => true);
+    const { commitRepliesOnly } = mountAtTop(100, onLoadMore);
+
+    await trigger();
+    for (let page = 1; page <= MAX_AUTO_PAGES + 1; page += 1) {
+      commitRepliesOnly();
+      await settle();
+    }
+    expect(onLoadMore).toHaveBeenCalledTimes(MAX_AUTO_PAGES + 1); // триггер + потолок продолжений
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(MAX_AUTO_PAGES + 2); // не тупик: новая пачка
+  });
+
+  it('отказ сети повторяется по нарастающей паузе, пока читатель у верха', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const onLoadMore = vi.fn(async () => false);
+    const { layout, scrollTo } = mountAtTop(100, onLoadMore);
+
+    await trigger();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(2); // повтор через секунду
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(2); // пауза выросла вдвое
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(3);
+
+    scrollTo(layout.contentHeight); // читатель ушёл вниз — повторов больше нет
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(3);
+  });
+
+  it('история исчерпана — таймер повторов не перезапрашивает', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const onLoadMore = vi.fn(async () => false);
+    const { tail, loader, renderBlocks } = mountAtTop(100, onLoadMore);
+    await trigger();
+    // Страницы принесли nextCursor: null.
+    renderBlocks(blocksOf('a', ...tail), loader(['a', ...tail], false));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('спрятанная лента (нулевая высота) не выкачивает историю', async () => {
+    const onLoadMore = vi.fn(async () => true);
+    const { layout } = mountAtTop(0, onLoadMore);
+    layout.viewportHeight = 0;
+
+    await trigger();
+    await settle();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('прыжок вниз во время полёта гасит цепочку', async () => {
+    const onLoadMore = vi.fn(async () => true);
+    const { layout, commitPage, scrollTo } = mountAtTop(560, onLoadMore, 80);
+    await trigger();
+
+    scrollTo(3000); // читатель прыгнул вниз, пока страница была в пути
+    commitPage('p1');
+    expect(layout.scrollTop).toBe(3000 + STEP); // пришедшая страница ленту не дёргает
+    expect(onLoadMore).toHaveBeenCalledTimes(1); // сентинел далеко выше зоны — продолжения нет
+  });
+
+  it('коммит пришёл раньше конца полёта — цепочку продолжает конец полёта', async () => {
+    let finishPage: (arrived: boolean) => void = () => undefined;
+    const onLoadMore = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishPage = resolve;
         }),
-      ),
     );
-    viewport.scrollTop = 40;
-    void probe!.loadOlder(); // якорь снят: top=40, height=100
+    const { layout, commitPage } = mountAtTop(560, onLoadMore);
+    await trigger();
 
-    height = 130; // страница пришла: контент вырос на 30
-    rerender(
-      withClient(
-        createElement(HistoryHarness, {
-          items: [m('old'), m('a'), m('b')],
-          onLoadMore: () => new Promise<boolean>(() => {}),
-          viewport,
-        }),
-      ),
-    );
-    expect(viewport.scrollTop).toBe(70); // 40 + 30
-  });
+    commitPage('p1'); // сервер ещё не ответил, страница уже отрисована
+    expect(layout.scrollTop).toBe(560 + STEP);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
 
-  it('аппенд чужого события в окне полёта якорь НЕ расходует', async () => {
-    let height = 100;
-    const viewport = fakeViewport(() => height);
-    const props = {
-      onLoadMore: () => new Promise<boolean>(() => {}),
-      viewport,
-    };
-    const { rerender } = render(
-      withClient(createElement(HistoryHarness, { ...props, items: [m('a'), m('b')] })),
-    );
-    viewport.scrollTop = 40;
-    void probe!.loadOlder();
-
-    height = 120; // чужое сообщение дописано в хвост — лента у низа, не дёргаем
-    rerender(
-      withClient(createElement(HistoryHarness, { ...props, items: [m('a'), m('b'), m('new')] })),
-    );
-    expect(viewport.scrollTop).toBe(40); // якорь цел: первый элемент тот же
-
-    height = 150; // теперь настоящая страница истории пришла сверху
-    rerender(
-      withClient(
-        createElement(HistoryHarness, {
-          ...props,
-          items: [m('old'), m('a'), m('b'), m('new')],
-        }),
-      ),
-    );
-    expect(viewport.scrollTop).toBe(90); // 40 + 50: вся высота преппенда
-  });
-
-  it('патч без смены состава (тот же первый id) якорь не тратит', () => {
-    let height = 100;
-    const viewport = fakeViewport(() => height);
-    const props = {
-      onLoadMore: () => new Promise<boolean>(() => {}),
-      viewport,
-    };
-    const { rerender } = render(
-      withClient(createElement(HistoryHarness, { ...props, items: [m('a')] })),
-    );
-    viewport.scrollTop = 40;
-    void probe!.loadOlder();
-
-    height = 110; // реакция/прочтение выросли контент — первый элемент тот же
-    rerender(withClient(createElement(HistoryHarness, { ...props, items: [m('a')] })));
-    expect(viewport.scrollTop).toBe(40);
+    await act(async () => {
+      finishPage(true);
+    });
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
   });
 });

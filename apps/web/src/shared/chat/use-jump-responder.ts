@@ -4,46 +4,47 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { JUMP_TTL_MS, useFlashStore, useJumpStore } from './jump-store.js';
-import { ensureOlderPage, hasOlderMessages } from './messages-history.js';
-import { revealMessage } from './scroll-jump.js';
+import { ensureHistoryUntil, hasOlderMessages } from './messages-history.js';
+import { fastJumpToMessage, revealMessage } from './scroll-jump.js';
+import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
  * Исполнитель прыжка к сообщению (A2/A3/A7, #87; скролл-политика — вердикт
- * 25.09): монтируется лентой-владельцем, получает запрос из jump-store.
- * Сначала решение «видно/не видно» (scroll-jump.ts): цель полностью в области
- * прокрутки — ТОЛЬКО вспышка, ноль скролла; не видна — плавный скролл внутрь
- * контейнера ленты (центр, кламп низа — лента не отрывается от низа, дыр нет;
- * scrollIntoView/спейсер примитива не используются — они и рвали низ).
- * Семантика TUIChat: цель в DOM — reveal+вспышка; лента ещё грузится — ждём
- * (запрос не теряется при навигации из другой беседы).
- *
- * #307: цель старее загруженного окна — НЕ тост, а бэкфилл: страница за
- * страницей догружаем историю (ensureOlderPage), эффект перезапускается на
- * выросшем кэше; лимит попыток режет глубокий промах, исчерпание — тост.
+ * 25.09; плавный Telegram-перелёт — #1134):
+ * - цель уже видна целиком → ноль скролла, только вспышка;
+ * - цель в кэше (в окне или вне окна DOM) → единый плавный 60-fps перелёт
+ *   `fastJumpToMessage` (при дальней дистанции — один монтаж окна у цели +
+ *   пред-прыжок на `maxDistance` + бархатный доезд и вспышка, без телепорта
+ *   и без перемонтирований в полёте);
+ * - цель старее загруженного кэша → тихий пакетный бэкфилл `ensureHistoryUntil`
+ *   страницами по 100 сообщений с единственным обновлением кэша (экран во
+ *   время загрузки стоит неподвижно), затем тот же плавный перелёт.
  */
 const BACKFILL_PAGE_LIMIT = 30;
 
-/** Счётчик бэкфилл-попыток прыжка (по nonce — переживает ререндеры резидента). */
-const backfillAttempts = new Map<number, number>();
+/** Активные пакетные бэкфиллы по nonce запроса (дедуп от повторных рендеров). */
+const inflightBackfills = new Set<number>();
 
 export function useJumpResponder(match: {
   conversationId: string;
   threadRootId: string | null;
   itemCount: number;
   /** Прокручиваемый контейнер ленты: viewport MessageScroller либо div ленты
-   *  канала (thread-feed). Якоря data-message-id ставит MessageRow. */
+   *  канала (channel-feed). Якоря data-message-id ставит MessageRow. */
   containerRef: RefObject<HTMLElement | null>;
+  /** Механика окна ленты: цель в кэше, но вне окна DOM. */
+  feedWindow?: FeedWindowApi | null;
 }): void {
   const queryClient = useQueryClient();
   const target = useJumpStore((s) => s.target);
-  const { conversationId, threadRootId, itemCount, containerRef } = match;
+  const { conversationId, threadRootId, itemCount, containerRef, feedWindow } = match;
 
   useEffect(() => {
     if (!target) return;
     if (target.conversationId !== conversationId) return;
     if ((target.threadRootId ?? null) !== threadRootId) return;
-    const consume = () => {
-      backfillAttempts.delete(target.nonce);
+    const consume = (): void => {
+      inflightBackfills.delete(target.nonce);
       useJumpStore.getState().consume(target.nonce);
     };
     if (Date.now() - target.requestedAt > JUMP_TTL_MS) {
@@ -52,31 +53,59 @@ export function useJumpResponder(match: {
     }
     if (itemCount === 0) return; // лента грузится — effect перезапустится на данных
     const container = containerRef.current;
-    const el = container?.querySelector(`[data-message-id="${CSS.escape(target.messageId)}"]`);
-    if (container && el instanceof HTMLElement) {
-      consume();
-      revealMessage(el, container);
-      useFlashStore.getState().flash(target.messageId);
-      return;
-    }
-    // Цель вне окна — бэкфилл истории (#307): по странице за перезапуск
-    // эффекта; страница не дала роста (граница кончилась) — тост сразу.
-    if (hasOlderMessages(queryClient, conversationId, threadRootId)) {
-      const attempts = (backfillAttempts.get(target.nonce) ?? 0) + 1;
-      backfillAttempts.set(target.nonce, attempts);
-      if (attempts <= BACKFILL_PAGE_LIMIT) {
-        void ensureOlderPage(queryClient, conversationId, threadRootId).then((loaded) => {
-          if (!loaded) {
-            consume();
-            toast(ui.chat.jumpNotFound);
-          }
-        });
-        return; // без consume: эффект перезапустится на выросшем кэше
+    if (!container) return;
+
+    const messageId = target.messageId;
+    if (feedWindow) {
+      if (
+        fastJumpToMessage(container, messageId, feedWindow, {
+          align: 'center',
+          skipIfVisible: true,
+          onDone: () => useFlashStore.getState().flash(messageId),
+        })
+      ) {
+        consume();
+        return;
       }
+    } else {
+      const el = container.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+      if (el instanceof HTMLElement) {
+        consume();
+        revealMessage(el, container);
+        useFlashStore.getState().flash(messageId);
+        return;
+      }
+    }
+
+    // Цели нет в загруженном кэше — тихий пакетный бэкфилл истории по 100
+    // сообщений без промежуточных перерисовок ленты.
+    if (hasOlderMessages(queryClient, conversationId, threadRootId)) {
+      if (inflightBackfills.has(target.nonce)) return;
+      inflightBackfills.add(target.nonce);
+      const nonce = target.nonce;
+      void ensureHistoryUntil(
+        queryClient,
+        conversationId,
+        threadRootId,
+        messageId,
+        BACKFILL_PAGE_LIMIT,
+      ).then((found) => {
+        inflightBackfills.delete(nonce);
+        // Пока шла загрузка, пользователь мог запросить другой прыжок.
+        if (useJumpStore.getState().target?.nonce !== nonce) return;
+        if (!found) {
+          useJumpStore.getState().consume(nonce);
+          toast(ui.chat.jumpNotFound);
+        }
+        // Если найдено: `ensureHistoryUntil` уже положил страницы в кэш одним
+        // `setQueryData` — эффект перезапустится с новым `itemCount` и сделает
+        // плавный Telegram-перелёт к цели.
+      });
+      return;
     }
     consume();
     toast(ui.chat.jumpNotFound);
-  }, [target, conversationId, threadRootId, itemCount, containerRef, queryClient]);
+  }, [containerRef, conversationId, feedWindow, itemCount, queryClient, target, threadRootId]);
 }
 
 /** Null-компонент для монтажа хука внутри MessageScrollerProvider лент. */
@@ -85,6 +114,7 @@ export function JumpResponder(props: {
   threadRootId: string | null;
   itemCount: number;
   containerRef: RefObject<HTMLElement | null>;
+  feedWindow?: FeedWindowApi | null;
 }): null {
   useJumpResponder(props);
   return null;

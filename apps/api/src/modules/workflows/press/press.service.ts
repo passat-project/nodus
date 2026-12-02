@@ -4,6 +4,7 @@ import {
   ErrorCode,
   pressConfigSchema,
   pressEntryResultOf,
+  pressEntryResultSchema,
   transitionFormSchema,
   type AuthUser,
   type PressRoundView,
@@ -133,11 +134,21 @@ export class PressService {
     }
 
     // Личные эффекты сдачи — забота категории: задача пишет время участника и
-    // проверяет закреплённые сообщения итога; письмо их не имеет.
+    // проверяет закреплённые сообщения/вложения итога; письмо их не имеет.
     const effects = host.submitEffects
       ? await host.submitEffects(tx, record, user, input, form)
       : { timeEntryId: null, fileCount: null };
-    const result = pressEntryResultOf(input);
+    let result = pressEntryResultOf(input);
+    // Результат мог быть сохранён в карточке до нажатия кнопки: пустое окно
+    // не должно затирать уже показанный результат (#965).
+    if (
+      !result.text &&
+      result.messageIds.length === 0 &&
+      result.attachmentIds.length === 0 &&
+      entry.result
+    ) {
+      result = pressEntryResultSchema.parse(entry.result);
+    }
     if (effects.fileCount !== null) result.fileCount = effects.fileCount;
     await this.repo.updateEntry(tx, entry.id, {
       state: 'pressed',

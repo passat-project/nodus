@@ -3,6 +3,7 @@ import {
   downloadEntrySchema,
   openConversationEventSchema,
   openLetterEventSchema,
+  openUrlEventSchema,
   popupDiagnosticSchema,
   popupPayloadSchema,
   popupReplyEventSchema,
@@ -12,6 +13,7 @@ import {
   shellVisibilityEventSchema,
   type OpenConversationEvent,
   type OpenLetterEvent,
+  type OpenUrlEvent,
   type PopupReplyEvent,
   type ShellUpdateState,
 } from '@nodus/contracts';
@@ -20,7 +22,12 @@ import { setShellFocused, setShellVisible } from '../attention/attention-store.j
 import { notifyDownloadFinished } from './desktop-bridge-files.js';
 import { getDesktopBridge } from './desktop-bridge-global.js';
 
-export { getDesktopBridge, isDesktopShell, shellPanelHeight } from './desktop-bridge-global.js';
+export {
+  getDesktopBridge,
+  hasTimerWidget,
+  isDesktopShell,
+  shellPanelHeight,
+} from './desktop-bridge-global.js';
 export * from './desktop-bridge-window.js';
 export * from './desktop-bridge-files.js';
 
@@ -195,6 +202,8 @@ export function bindDesktopShellEvents(handlers: {
   onPopupReply: (payload: PopupReplyEvent) => void;
   onOpenConversation: (payload: OpenConversationEvent) => void;
   onOpenLetter: (payload: OpenLetterEvent) => void;
+  /** Адрес портала из глубокого входа `nodus://open?url=…` (#1126). */
+  onOpenUrl: (payload: OpenUrlEvent) => void;
 }): () => void {
   const unsubs = [
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.popupReply, popupReplyEventSchema, handlers.onPopupReply),
@@ -205,6 +214,9 @@ export function bindDesktopShellEvents(handlers: {
     ),
     // Клик по попапу «Поступило письмо» (#618) — карточка письма.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openLetter, openLetterEventSchema, handlers.onOpenLetter),
+    // Ссылка на портал из другой программы (#1126): адрес уже свернут
+    // оболочкой с origin портала и пришел маршрутом — ведёт роутер.
+    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.openUrl, openUrlEventSchema, handlers.onOpenUrl),
     // Скрытие в трей: WebView2 может не трогать document.hidden — сигнал
     // оболочки переключает портал в «фон» для гейтов уведомлений.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.shellVisibility, shellVisibilityEventSchema, (payload) =>

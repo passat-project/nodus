@@ -42,7 +42,7 @@ function definition(
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [] },
+    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -51,14 +51,24 @@ function definition(
 }
 
 const taskAttribute = definition({
-  bindings: { processTypeIds: [TASK_TYPE], projectTypeIds: [], nodeKindIds: [] },
+  bindings: {
+    processTypeIds: [TASK_TYPE],
+    projectTypeIds: [],
+    nodeKindIds: [],
+    employeeCard: false,
+  },
   processCategories: ['task'],
 });
 const letterAttribute = definition(
   {
     id: '55000000-0000-4000-8000-000000000002',
     name: 'Шифр объекта',
-    bindings: { processTypeIds: [LETTER_TYPE], projectTypeIds: [], nodeKindIds: [] },
+    bindings: {
+      processTypeIds: [LETTER_TYPE],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: false,
+    },
     processCategories: ['letter'],
   },
   'text',
@@ -66,12 +76,22 @@ const letterAttribute = definition(
 const nodeAttribute = definition({
   id: '55000000-0000-4000-8000-000000000003',
   name: 'Код',
-  bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [NODE_KIND] },
+  bindings: {
+    processTypeIds: [],
+    projectTypeIds: [],
+    nodeKindIds: [NODE_KIND],
+    employeeCard: false,
+  },
 });
 const projectAttribute = definition({
   id: '55000000-0000-4000-8000-000000000004',
   name: 'Шифр',
-  bindings: { processTypeIds: [], projectTypeIds: [PROJECT_TYPE], nodeKindIds: [] },
+  bindings: {
+    processTypeIds: [],
+    projectTypeIds: [PROJECT_TYPE],
+    nodeKindIds: [],
+    employeeCard: false,
+  },
 });
 const companyVariable = definition({
   id: '55000000-0000-4000-8000-000000000005',
@@ -125,7 +145,12 @@ describe('attributeFieldDefs: какие атрибуты становятся �
   it('старый API без processCategories: решает наличие привязки к типу процесса', () => {
     const legacyTask = definition({
       id: '55000000-0000-4000-8000-000000000007',
-      bindings: { processTypeIds: [TASK_TYPE], projectTypeIds: [], nodeKindIds: [] },
+      bindings: {
+        processTypeIds: [TASK_TYPE],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        employeeCard: false,
+      },
     });
     expect(attributeFitsModule(legacyTask, 'task')).toBe(true);
     expect(attributeFitsModule(unboundAttribute, 'task')).toBe(false);

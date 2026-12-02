@@ -9,58 +9,28 @@ import {
   scrollTopFor,
   smoothDurationFor,
 } from './scroll-jump.js';
-
-/** Инфраструктура jsdom: габариты через getBoundingClientRect-стабы,
- *  геометрия контейнера — defineProperty (jsdom не считает layout). */
-interface Rect {
-  top: number;
-  bottom: number;
-  height: number;
-}
-
-function rect(top: number, bottom: number): Rect {
-  return { top, bottom, height: bottom - top };
-}
-
-function makeElement(): HTMLElement {
-  const el = document.createElement('div');
-  document.body.append(el);
-  return el;
-}
-
-function stubRects(el: HTMLElement, r: Rect): void {
-  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(r as unknown as DOMRect);
-}
-
-function makeContainer(opts: {
-  rect: Rect;
-  scrollTop: number;
-  scrollHeight: number;
-  clientHeight: number;
-}) {
-  const el = makeElement();
-  stubRects(el, opts.rect);
-  Object.defineProperty(el, 'scrollTop', { value: opts.scrollTop, writable: true });
-  Object.defineProperty(el, 'scrollHeight', { value: opts.scrollHeight, configurable: true });
-  Object.defineProperty(el, 'clientHeight', { value: opts.clientHeight, configurable: true });
-  el.scrollTo = vi.fn();
-  return el;
-}
-
-const CONTAINER_RECT = rect(0, 600); // область ленты 600px
+import {
+  CONTAINER_RECT,
+  liveStub,
+  makeContainer,
+  makeElement,
+  rect,
+  stubRects,
+} from './scroll-jump.fixture.js';
 
 describe('smoothDurationFor — длительность без «вечности»', () => {
-  it('близкий прыжок — базовые 320 мс', () => {
-    expect(smoothDurationFor(1200)).toBe(320);
-    expect(smoothDurationFor(-800)).toBe(320);
+  it('близкий прыжок — от 240 мс', () => {
+    expect(smoothDurationFor(0)).toBe(240);
+    expect(smoothDurationFor(200)).toBe(272);
+    expect(smoothDurationFor(-200)).toBe(272);
   });
 
-  it('длинный — быстрее (≈10 px/мс), но это ещё анимация', () => {
-    expect(smoothDurationFor(4000)).toBe(400);
+  it('перелёт на экран — плавный рост в пределах 240–420 мс', () => {
+    expect(smoothDurationFor(800)).toBe(368);
   });
 
-  it('гигантский чат — потолок 640 мс, пользователь не ждёт', () => {
-    expect(smoothDurationFor(50_000)).toBe(640);
+  it('гигантский чат — потолок 420 мс, пользователь не ждёт', () => {
+    expect(smoothDurationFor(50_000)).toBe(420);
   });
 });
 
@@ -153,6 +123,7 @@ describe('scroll-jump — видно/не видно и кламп низа', ()
 
 /** Собственная плавная анимация (#845): цель пересчитывается каждый кадр,
  *  узел — по резолверу (React может пересоздать строку во время прокрутки). */
+
 describe('scrollMessageIntoView — плавный режим', () => {
   function harness(container: HTMLElement, contentTop: number, height = 80) {
     let now = 0;
@@ -177,13 +148,6 @@ describe('scrollMessageIntoView — плавный режим', () => {
     };
     // Геометрия цели «в контенте»: экранная позиция зависит от scrollTop.
     return { flush, finish, restore, contentTop, container, height };
-  }
-
-  function liveStub(el: HTMLElement, container: HTMLElement, contentTop: number, height: number) {
-    vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
-      const top = contentTop - container.scrollTop;
-      return rect(top, top + height) as unknown as DOMRect;
-    });
   }
 
   it('доезжает до цели за ~320мс и снапится по живой геометрии', () => {
@@ -291,7 +255,7 @@ describe('scrollMessageIntoView — плавный режим', () => {
     h.restore();
   });
 
-  it('длинный прыжок АНИМИРУЕТСЯ (не телепорт), но не дольше 640 мс', () => {
+  it('длинный прыжок АНИМИРУЕТСЯ (не телепорт), но не дольше 420 мс', () => {
     const container = makeContainer({
       rect: CONTAINER_RECT,
       scrollTop: 0,
@@ -306,9 +270,9 @@ describe('scrollMessageIntoView — плавный режим', () => {
     // Первый кадр — часть пути: перелёт видимый, а не мгновенный.
     expect(container.scrollTop).toBeGreaterThan(0);
     expect(container.scrollTop).toBeLessThan(11952);
-    h.finish(); // 500 мс: потолок 640 ещё не достигнут
+    h.flush(200); // 250 мс: потолок 420 ещё не достигнут
     expect(container.scrollTop).toBeLessThan(11952);
-    h.flush(200); // 700 мс — кривая закрылась, снап на цели
+    h.flush(200); // 450 мс — кривая закрылась, снап на цели
     expect(container.scrollTop).toBe(11952);
     h.restore();
   });

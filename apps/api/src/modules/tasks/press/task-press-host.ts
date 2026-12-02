@@ -190,12 +190,23 @@ export class TaskPressHost implements WorkflowPressHost {
         : null;
     const result = pressEntryResultOf(input);
     let fileCount: number | null = null;
-    if (result.messageIds.length > 0) {
+    if (result.messageIds.length > 0 || result.attachmentIds.length > 0) {
       const snaps = await this.messages.taskMessages(task.id, result.messageIds, user.id, tx);
       if (snaps.length !== result.messageIds.length) {
         throw DomainException.notFound('Message not found');
       }
-      fileCount = snaps.reduce((sum, snap) => sum + snap.attachmentCount, 0);
+      // Файл итога — вложение выбранного сообщения (#965).
+      const allowed = new Set(snaps.flatMap((snap) => snap.attachmentIds ?? []));
+      if (result.attachmentIds.some((id) => !allowed.has(id))) {
+        throw DomainException.notFound('Attachment not found');
+      }
+      // Выбор по файлам — внутри сообщения; сообщение без явного выбора
+      // отдаёт все свои вложения (старые ревизии, перенос целиком).
+      const selected = new Set(result.attachmentIds);
+      fileCount = snaps.reduce((sum, snap) => {
+        const chosen = (snap.attachmentIds ?? []).filter((id) => selected.has(id)).length;
+        return sum + (chosen > 0 ? chosen : snap.attachmentCount);
+      }, 0);
     }
     return { timeEntryId: timeEntry?.id ?? null, fileCount };
   }
@@ -250,6 +261,9 @@ export class TaskPressHost implements WorkflowPressHost {
 
 /** Строка задачи → запись сбора (движок не знает остальных полей). */
 function recordOf(task: TaskRow): PressRecord {
+  const creatorIncludedExplicitly = task.participants.some(
+    (participant) => participant.userId === task.creatorId && participant.role === 'coexecutor',
+  );
   return {
     id: task.id,
     stageId: task.stageId,
@@ -258,5 +272,6 @@ function recordOf(task: TaskRow): PressRecord {
     projectId: task.projectId,
     creatorId: task.creatorId,
     systemState: task.systemState,
+    ...(creatorIncludedExplicitly ? { creatorIncludedExplicitly: true } : {}),
   };
 }

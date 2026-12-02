@@ -50,6 +50,8 @@ export function createBody(
     defaultValue: extra.defaultValue !== undefined ? extra.defaultValue : scalarDefault(draft),
     reportIndexed: draft.reportIndexed,
     isCompany: draft.isCompany,
+    // Глобальная переменная привязок не имеет; «Карточка сотрудника» живёт
+    // внутри bindings (#814) и уходит вместе с набором.
     ...(draft.isCompany
       ? {}
       : {

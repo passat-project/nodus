@@ -27,6 +27,7 @@ const press = {
   pressed: 0,
   order: 'parallel' as const,
   quorum: { kind: 'all' as const },
+  labels: { waiting: 'Ждём', pressed: 'Сдано', withdraw: 'Отозвать отметку' },
   form: { enabled: false, sections: [] },
   entries: [
     {

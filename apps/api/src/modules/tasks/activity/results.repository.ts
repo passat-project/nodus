@@ -28,10 +28,20 @@ export class ResultsRepository {
 
   create(
     tx: TransactionClient,
-    data: { taskId: string; text: string; messageIds: string[]; authorId: string },
+    data: {
+      taskId: string;
+      text: string;
+      messageIds: string[];
+      attachmentIds: string[];
+      authorId: string;
+    },
   ) {
     return tx.taskResult.create({
-      data: { ...data, messageIds: data.messageIds as Prisma.InputJsonValue },
+      data: {
+        ...data,
+        messageIds: data.messageIds as Prisma.InputJsonValue,
+        attachmentIds: data.attachmentIds as Prisma.InputJsonValue,
+      },
     });
   }
 }

@@ -131,8 +131,10 @@ export function EmployeeActionsMenu({
 
   function run(action: ConfirmAction) {
     if (action === 'deactivate') deactivate.mutate();
-    if (action === 'grant' && adminRole) grant.mutate({ roleIds: roleIds(true, adminRole.id) });
-    if (action === 'revoke' && adminRole) revoke.mutate({ roleIds: roleIds(false, adminRole.id) });
+    if (action === 'grant' && adminRole)
+      grant.mutate({ body: { roleIds: roleIds(true, adminRole.id) } });
+    if (action === 'revoke' && adminRole)
+      revoke.mutate({ body: { roleIds: roleIds(false, adminRole.id) } });
     if (action === 'reset') {
       // Ссылка выпускается ТОЛЬКО после подтверждения (#101): до него сессии
       // сотрудника не гасятся — случайный клик не выкидывает его из портала.
