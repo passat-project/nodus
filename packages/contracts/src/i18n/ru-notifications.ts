@@ -69,7 +69,7 @@ export const notificationsStrings = {
   modeUnread: 'Новые',
   modeHistory: 'История',
   /** Поиск по журналу уведомлений (серверный ?q=, #1199). */
-  searchPlaceholder: 'Поиск по уведомлениям…',
+  searchPlaceholder: 'Поиск по уведомлениям',
   searchClear: 'Очистить поиск',
   /** Кнопка догрузки следующей страницы по курсору (#1199). */
   loadMore: 'Показать ещё',

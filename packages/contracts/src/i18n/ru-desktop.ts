@@ -26,7 +26,7 @@ export const desktopStrings = {
   popupReply: 'Ответить',
   popupOpen: 'Открыть',
   popupSend: 'Отправить',
-  popupReplyPlaceholder: 'Сообщение…',
+  popupReplyPlaceholder: 'Сообщение',
   /** Текст попапа о правке сообщения (#1079): видно, что это правка. */
   popupEdited: (text: string): string => `Изменено: ${text}`,
   /** Источник попапа (#1080): группа, канал, чат задачи — автор перед текстом. */
