@@ -5,13 +5,14 @@
 ## Структура
 
 - `api/` — фабрика ключей (`kb-keys.ts`), HTTP-клиент с multipart-загрузкой (`kb-api.ts`), хуки TanStack Query с оптимистичными обновлениями (`kb-queries.ts`), MSW-моки и parity-тест (`api/mocks/`).
-- `lib/` — иконки и тона `--chart-1..6` (`kb-icons.ts`), построение и навигация по дереву (`kb-tree-utils.ts`).
+- `lib/` — иконки и тона `--chart-1..6` (`kb-icons.ts`), построение, фильтрация, автовыбор статьи и сохранение ширины дерева (`kb-tree-utils.ts`).
 - `components/`:
   - `kb-callout-extension.ts`, `kb-editor-toolbar.tsx`, `kb-slash-menu.tsx`, `kb-editor.tsx`, `kb-editor.css` — визуальный редактор Tiptap v3 + `@tiptap/markdown` с выносками GitHub Alerts, таблицами, чек-листами, вставкой картинок из буфера (`Ctrl+V`) и режимом исходного Markdown.
   - `kb-markdown-view.tsx` — безопасный ридер (`react-markdown` + `remark-gfm` + `rehype-sanitize`, без `rehype-raw`), якорные заголовки TOC и рендер только подтверждённых `nodus-file://` из вложений.
-  - `kb-tree.tsx` — дерево папок и статей любой глубины с `@dnd-kit`, поиском и закреплением.
-  - `kb-right-panel.tsx` — выдвижная панель оглавления TOC, метаданных, вложений и истории версий с восстановлением.
-  - `kb-space-dialog.tsx` — диалог создания/настройки БЗ и матрицы прав корпоративной базы.
-  - `kb-space-workspace.tsx` — универсальная рабочая зона (раздел `/kb` и `embedded`-режим вкладки проекта).
+  - `kb-tree-pane.tsx`, `kb-tree.tsx`, `kb-tree-branch.tsx`, `kb-tree-filter-menu.tsx` — ресайзабельная левая панель (`CardDataSplitter`, `200–460px`, запоминается в `localStorage`) в стиле Мессенджера (`bg-card`, шапка `h-14` с поиском, компактным фильтром и `+`), блок «Закреплённое», дерево папок-контейнеров (модель Confluence/Obsidian: клик сворачивает/раскрывает ветку без сброса статьи, чистые отступы `+16px`/уровень со слотом шеврона), ПКМ-меню узлов (включая «Переименовать») и DnD (`@dnd-kit`, `pointerWithin`, `DragOverlay`, полноширинная зона сброса в корень на «Разделы и статьи» и снизу дерева).
+  - `kb-article-header.tsx`, `kb-space-switcher.tsx`, `kb-space-overview.tsx` — шапка `h-14` с адаптацией через `@container`, переключателем базы знаний в начале хлебных крошек, спокойными некликабельными крошками папок и универсальным диалогом создания/переименования узла.
+  - `kb-right-panel.tsx`, `kb-revisions-panel.tsx` — выдвижная правая панель оглавления TOC, метаданных, вложений и истории версий с предпросмотром и восстановлением.
+  - `kb-space-dialog.tsx`, `kb-space-appearance-section.tsx`, `kb-space-access-section.tsx` — диалог создания/настройки БЗ (`sm:max-w-xl`, фирменные `@nodus/ui/components/select`) и матрицы прав корпоративной базы.
+  - `kb-space-workspace.tsx` — универсальная рабочая зона (раздел `/kb` и `embedded`-режим вкладки проекта), автоматически перенаправляющая прямые ссылки на папку к её первой неархивной статье.
   - `kb-project-tab.tsx` — вкладка «База знаний» карточки проекта (собственная БЗ + ярлыки корпоративных справочников).
 - `pages/kb-page.tsx` — экран `/kb` (`splitWindow: true`).
