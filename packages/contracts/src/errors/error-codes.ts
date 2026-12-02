@@ -142,6 +142,10 @@ export const ErrorCode = {
   CHAT_POLL_OPTION_INVALID: 'CHAT_POLL_OPTION_INVALID',
   /** Правка опроса после первого голоса запрещена (#1121). */
   CHAT_POLL_EDIT_LOCKED: 'CHAT_POLL_EDIT_LOCKED',
+  /** В опросе уже максимум вариантов (12) — добавить нельзя (#1121). */
+  CHAT_POLL_OPTIONS_LIMIT: 'CHAT_POLL_OPTIONS_LIMIT',
+  /** Такой вариант в опросе уже есть (#1121). */
+  CHAT_POLL_OPTION_DUPLICATE: 'CHAT_POLL_OPTION_DUPLICATE',
   /** Фактический размер файла не совпал с заявленным (обрыв/подмена, #57). */
   FILE_SIZE_MISMATCH: 'FILE_SIZE_MISMATCH',
   /** Файл помещён в карантин (сканер пометил) и не отдаётся (ADR-0013). */

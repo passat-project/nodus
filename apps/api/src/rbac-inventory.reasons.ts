@@ -234,6 +234,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // выгрузки проверяются сервисом (в direct — только автор).
   'POST /chat/conversations/:id/messages/:messageId/poll/vote': CHAT_MEMBERSHIP,
   'DELETE /chat/conversations/:id/messages/:messageId/poll/vote': CHAT_MEMBERSHIP,
+  'POST /chat/conversations/:id/messages/:messageId/poll/options': CHAT_MEMBERSHIP,
   'POST /chat/conversations/:id/messages/:messageId/poll/close': CHAT_MEMBERSHIP,
   'PATCH /chat/conversations/:id/messages/:messageId/poll': CHAT_MEMBERSHIP,
   'GET /chat/conversations/:id/messages/:messageId/poll/voters': CHAT_MEMBERSHIP,

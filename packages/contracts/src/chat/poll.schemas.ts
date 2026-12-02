@@ -119,6 +119,12 @@ export const pollVoteBodySchema = z
   });
 export type PollVoteBody = z.infer<typeof pollVoteBodySchema>;
 
+/** Добавить свой вариант в открытый опрос (любой участник, сразу всем). */
+export const pollOptionAddSchema = z.object({
+  text: pollOptionInputSchema,
+});
+export type PollOptionAddBody = z.infer<typeof pollOptionAddSchema>;
+
 /** Строка списка «кто голосовал» (только открытый опрос). */
 export const pollVoterSchema = z.object({
   user: userRefSchema,

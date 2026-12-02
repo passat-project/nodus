@@ -7,6 +7,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { formatDateTimeShort } from '../lib/format.js';
 import { PollCardMenu } from './poll-card-menu.js';
 import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
+import { PollAddOptionAction } from './poll-add-option.js';
 import { PollOptionResult } from './poll-option-result.js';
 import { PollVoterFaces } from './poll-voter-faces.js';
 import { usePollClose, usePollExport, usePollVoters, usePollVote } from './poll-mutations.js';
@@ -79,6 +80,7 @@ function PollCardBody({
 
   const voted = poll.myOptionIds.length > 0;
   const showResults = poll.resultsVisible || closedNow;
+  const canAddOption = !closedNow && poll.options.length < 12;
   // Открытый опрос с видимыми результатами: сервер разрешит и список
   // голосующих — из него собираем аватары по вариантам.
   const showVoters = poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0;
@@ -243,6 +245,14 @@ function PollCardBody({
             <span>{ui.chat.poll.closesAt(formatDateTimeShort(poll.closesAt))}</span>
           ) : null}
         </div>
+      ) : null}
+
+      {canAddOption ? (
+        <PollAddOptionAction
+          conversationId={message.conversationId}
+          messageId={message.id}
+          disabled={disabled}
+        />
       ) : null}
 
       {showInlineVoters ? (

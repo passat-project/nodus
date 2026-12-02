@@ -3,7 +3,13 @@ import { Prisma } from '../../../generated/prisma/client.js';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { PollDraft, PollRow, PollSnapshot, PollVoterRow } from './poll.types.js';
+import type {
+  PollDraft,
+  PollOptionRow,
+  PollRow,
+  PollSnapshot,
+  PollVoterRow,
+} from './poll.types.js';
 
 type PollWithRelations = Prisma.MessagePollGetPayload<{
   include: {
@@ -194,6 +200,26 @@ export class PollsRepository {
         text: option.text,
         sortOrder: index,
       })),
+    });
+  }
+
+  /** Добавить вариант в открытый опрос (свой вариант участника). */
+  async appendOption(tx: TransactionClient, option: PollOptionRow): Promise<void> {
+    await tx.messagePollOption.create({
+      data: {
+        id: option.id,
+        pollId: option.pollId,
+        text: option.text,
+        sortOrder: option.sortOrder,
+      },
+    });
+  }
+
+  /** Обновить только payload-снапшот (без «изменено»): добавленный вариант. */
+  async updatePayload(tx: TransactionClient, messageId: string, payload: object): Promise<void> {
+    await tx.message.update({
+      where: { id: messageId },
+      data: { payload: payload as Prisma.InputJsonValue },
     });
   }
 

@@ -76,6 +76,42 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: опросы (integration)', (
     expect(poll?.options).toHaveLength(2);
   });
 
+  it('участник добавляет свой вариант: сразу в опросе, payload обновлён, дубль — 409', async () => {
+    const conv = await makeGroup();
+    const message = await createPoll(conv, {
+      question: 'Что добавим?',
+      options: ['Да', 'Нет'],
+      multiple: false,
+      anonymous: false,
+      revote: true,
+    });
+
+    const added = await fx.api(
+      bob,
+      'POST',
+      `/chat/conversations/${conv}/messages/${message.id}/poll/options`,
+      { body: { text: '  Может быть  ' } },
+    );
+    expect(added.status).toBe(200);
+    const addedDto = messageSchema.parse(await added.json());
+    expect(addedDto.poll?.options.map((option) => option.text)).toContain('Может быть');
+
+    const payload = await fx.prisma.message.findUnique({
+      where: { id: message.id },
+      select: { payload: true, editedAt: true },
+    });
+    expect(JSON.stringify(payload?.payload)).toContain('Может быть');
+    expect(payload?.editedAt).toBeNull();
+
+    const duplicate = await fx.api(
+      bob,
+      'POST',
+      `/chat/conversations/${conv}/messages/${message.id}/poll/options`,
+      { body: { text: 'может быть' } },
+    );
+    expect(duplicate.status).toBe(409);
+  });
+
   it('голос: счётчики, событие outbox, результаты после голоса; не голосовавший — без распределения', async () => {
     const conv = await makeGroup();
     const message = await createPoll(conv, {

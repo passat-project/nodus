@@ -103,6 +103,26 @@ export function predictPollWithdraw(message: ChatMessage): ChatMessage {
   };
 }
 
+/** Свой вариант ответа: сразу в опрос, серверная версия — истина. */
+export function usePollAddOption(conversationId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (vars: { messageId: string; text: string }) =>
+      api<ChatMessage>(
+        `/chat/conversations/${conversationId}/messages/${vars.messageId}/poll/options`,
+        { method: 'POST', body: { text: vars.text } },
+      ),
+    onError: () => toast.error(ui.chat.poll.addOptionError),
+    onSuccess: (server, vars) => {
+      mapMessage(qc, conversationId, vars.messageId, () => server);
+      toast.success(ui.chat.poll.addOptionAdded);
+    },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+    },
+  });
+}
+
 /** Отмена своего голоса: оптимистично, откат по ошибке. */
 export function usePollWithdraw(conversationId: string) {
   const qc = useQueryClient();

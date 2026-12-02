@@ -197,4 +197,20 @@ describe('опрос: голос без переголосования (#1121)',
     fireEvent.click(open);
     expect(await screen.findByText(ui.chat.poll.votersAnonymous)).toBeTruthy();
   });
+
+  it('участник добавляет свой вариант — сразу в опрос', async () => {
+    renderCard(pollView());
+
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOption }));
+    const input = await screen.findByPlaceholderText(ui.chat.poll.addOptionPlaceholder);
+    fireEvent.change(input, { target: { value: 'Третий' } });
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOptionSubmit }));
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        expect.stringContaining('/poll/options'),
+        expect.objectContaining({ method: 'POST', body: { text: 'Третий' } }),
+      ),
+    );
+  });
 });

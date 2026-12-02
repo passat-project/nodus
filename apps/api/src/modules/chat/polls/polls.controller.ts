@@ -5,10 +5,12 @@ import { z } from 'zod';
 import {
   messageSchema,
   pollEditBodySchema,
+  pollOptionAddSchema,
   pollVoteBodySchema,
   pollVotersResultSchema,
   type ChatMessage,
   type PollEditBody,
+  type PollOptionAddBody,
   type PollVoteBody,
   type PollVotersResult,
 } from '@nodus/contracts';
@@ -109,6 +111,27 @@ export class PollsController {
     dto: PollEditBody,
   ): Promise<ChatMessage> {
     const result = await this.polls.edit(user.id, conversationId, messageId, dto);
+    return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
+  }
+
+  @Post('messages/:messageId/poll/options')
+  @HttpCode(200)
+  @Audit({ action: 'chat.poll_option_add', entity: 'message' })
+  @ApiOperation({ summary: 'Добавить свой вариант в открытый опрос' })
+  @ApiOkResponse({ standardSchema: messageSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  async addOption(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+    @Body({
+      schema: pollOptionAddSchema,
+      pipes: [new ZodValidationPipe(pollOptionAddSchema)],
+    })
+    dto: PollOptionAddBody,
+  ): Promise<ChatMessage> {
+    const result = await this.polls.addOption(user.id, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 

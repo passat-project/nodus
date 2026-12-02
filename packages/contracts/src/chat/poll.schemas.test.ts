@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { chatMessageBlockSchema } from './chat-block.schemas.js';
 import { sendMessageBodySchema } from './chat.schemas.js';
-import { pollCreateSchema, pollVoteBodySchema } from './poll.schemas.js';
+import { pollCreateSchema, pollOptionAddSchema, pollVoteBodySchema } from './poll.schemas.js';
 
 const validPoll = {
   question: 'Куда поедем?',
@@ -43,6 +43,17 @@ describe('pollVoteBodySchema (#1121)', () => {
     expect(pollVoteBodySchema.safeParse({ optionIds: [id] }).success).toBe(true);
     expect(pollVoteBodySchema.safeParse({ optionIds: [id, id] }).success).toBe(false);
     expect(pollVoteBodySchema.safeParse({ optionIds: [] }).success).toBe(false);
+  });
+});
+
+describe('pollOptionAddSchema (#1121)', () => {
+  it('принимает текст варианта и обрезает пробелы', () => {
+    expect(pollOptionAddSchema.parse({ text: '  Может быть  ' }).text).toBe('Может быть');
+  });
+
+  it('отклоняет пустой и слишком длинный текст', () => {
+    expect(pollOptionAddSchema.safeParse({ text: '   ' }).success).toBe(false);
+    expect(pollOptionAddSchema.safeParse({ text: 'x'.repeat(101) }).success).toBe(false);
   });
 });
 
