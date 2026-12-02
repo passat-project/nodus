@@ -19,6 +19,7 @@ const letterSelect = {
   subject: true,
   theirNumber: true,
   direction: true,
+  systemState: true,
   createdBy: true,
   counterpartyId: true,
   registrarId: true,
@@ -145,6 +146,12 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
         regNumber: row.regNumber,
         counterpartyId: row.counterpartyId,
         direction: row.direction,
+        draft: isOutgoing && row.systemState === 'backlog',
+        awaitingRegistration:
+          isOutgoing &&
+          row.registeredAt === null &&
+          row.systemState !== 'backlog' &&
+          row.signedById !== null,
       },
       sourceCreatedAt: row.receivedAt,
       sourceUpdatedAt: row.updatedAt,

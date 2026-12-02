@@ -63,12 +63,16 @@ export function canViewLetter(
     // Новое входящее — только канцелярия.
     if (row.direction === 'outgoing') {
       const inDraft = row.systemState === 'backlog';
-      return (
-        row.createdBy === user.id ||
-        row.signedById === user.id ||
-        participants.has(user.id) ||
-        (!inDraft && canRegisterLetters(user))
-      );
+      const isMember =
+        row.createdBy === user.id || row.signedById === user.id || participants.has(user.id);
+      if (isMember) return true;
+      if (inDraft) return false;
+      // Конфиденциальное исходящее до регистрации: канцелярия получает доступ
+      // только после подписи (стадия «На регистрации»), либо при праве view_confidential.
+      if (row.confidential) {
+        return canViewConfidential(user) || (canRegisterLetters(user) && Boolean(row.signedById));
+      }
+      return canRegisterLetters(user);
     }
     return canRegisterLetters(user);
   }
@@ -119,7 +123,7 @@ export function letterAccessOf(
   const confidentialJoin =
     !row.confidential || row.registrarId === user.id || isAuthor || canViewConfidential(user);
   return {
-    canEdit: isDraftOutgoing ? isAuthor || isDiscussionMember || registrar : registrar,
+    canEdit: isDraftOutgoing ? isAuthor || isDiscussionMember : registrar,
     canDeleteSpam: !isOutgoing && !registered && row.systemState !== 'closed' && registrar,
     canJoin: !participant && (registered || registrar) && confidentialJoin,
     isParticipant: participant,
@@ -131,6 +135,7 @@ export function letterAccessOf(
       row.signMethod === 'paper' &&
       registrar,
     canReply: !isOutgoing && registered,
+    canInvite: registrar || (isDraftOutgoing && isAuthor),
   };
 }
 

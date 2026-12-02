@@ -129,7 +129,12 @@ export function useLetterTransitionRunner(
     }
     execute.mutate(
       { letterId: letter.id, transition, body: {} },
-      { onSuccess: (result) => onDone?.(result) },
+      {
+        onSuccess: (result) => {
+          toastLetterTransition(result, letter.registeredAt === null);
+          onDone?.(result);
+        },
+      },
     );
   }
 

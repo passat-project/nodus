@@ -254,6 +254,8 @@ export const letterAccessSchema = z.object({
   canUploadSignedScan: z.boolean().optional(),
   /** Можно создать ответное исходящее на это входящее (#464). */
   canReply: z.boolean().optional(),
+  /** Можно приглашать коллег в обсуждение (канцелярия или автор черновика, #464). */
+  canInvite: z.boolean().optional(),
 });
 export type LetterAccess = z.infer<typeof letterAccessSchema>;
 

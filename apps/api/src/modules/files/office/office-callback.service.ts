@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -12,6 +12,7 @@ import { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -21,7 +22,11 @@ import { DerivativesQueue } from '../derivatives/derivatives.queue.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { OFFICE_CONFIG, type OfficeConfig } from './office.config.js';
 import { OfficeSessionsStore } from './office-sessions.store.js';
-import { registeredEditorsCheck } from './office-save-guard.js';
+import {
+  isFileImmutable,
+  recordOfficeSaveRejected,
+  registeredEditorsCheck,
+} from './office-save-guard.js';
 import { OfficeTokenService } from './office-token.service.js';
 import { parseHttpUrl } from './office-url.js';
 
@@ -62,6 +67,7 @@ export class OfficeCallbackService {
     @Inject(USER_PROFILE_READER) private readonly userProfiles: UserProfileReader,
     private readonly sessions: OfficeSessionsStore,
     private readonly logger: PinoLogger,
+    @Optional() private readonly fileAccess?: FileAccessRegistry,
   ) {
     this.logger.setContext(OfficeCallbackService.name);
   }
@@ -128,12 +134,25 @@ export class OfficeCallbackService {
         { fileId, key: body.key, users: check.editors },
         'Office save rejected: all registered editors are deactivated',
       );
-      await this.audit.append({
-        actorId: null,
-        action: 'files.office_save_rejected',
-        entityType: 'file',
-        entityId: file.id,
-        details: { key: body.key, reason: 'editors_deactivated', editors: check.editors },
+      await recordOfficeSaveRejected(this.audit, file.id, {
+        key: body.key,
+        reason: 'editors_deactivated',
+        editors: check.editors,
+      });
+      return;
+    }
+    // Защита неизменяемости файла (#464, security): если документ перешёл в
+    // read-only контекст (например, исходящее вышло из «Черновика» или письмо
+    // зарегистрировано), открытая ранее сессия ONLYOFFICE не может дописать новую версию.
+    const actorForAccess = body.users?.[0] ?? file.ownerId;
+    if (await isFileImmutable(this.fileAccess, file.id, actorForAccess)) {
+      this.logger.warn(
+        { fileId, key: body.key },
+        'Office save rejected: file is immutable in its domain context',
+      );
+      await recordOfficeSaveRejected(this.audit, file.id, {
+        key: body.key,
+        reason: 'file_immutable',
       });
       return;
     }
@@ -186,17 +205,24 @@ export class OfficeCallbackService {
 
     // Загрузка объекта остаётся ВНЕ транзакции (замок строки не держим на
     // время скачивания). Непривязанный объект снимается компенсацией.
-    let savedVersion: number | null;
+    let saveResult: { version: number } | { rejected: 'immutable' } | null;
     try {
-      savedVersion = await this.saveUnderLock(file.id, body, key, bytes, incomingLastsave);
+      saveResult = await this.saveUnderLock(file.id, body, key, bytes, incomingLastsave);
     } catch (error) {
       await this.removeAttemptObject(key);
       throw error;
     }
-    if (savedVersion === null) {
+    if (!saveResult || 'rejected' in saveResult) {
       await this.removeAttemptObject(key);
+      if (saveResult && 'rejected' in saveResult) {
+        await recordOfficeSaveRejected(this.audit, file.id, {
+          key: body.key,
+          reason: 'file_immutable',
+        });
+      }
       return;
     }
+    const savedVersion = saveResult.version;
     await this.audit.append({
       actorId: null,
       action: 'files.office_save',
@@ -227,7 +253,7 @@ export class OfficeCallbackService {
     key: string,
     bytes: number,
     incomingLastsave: bigint | null,
-  ): Promise<number | null> {
+  ): Promise<{ version: number } | { rejected: 'immutable' } | null> {
     try {
       return await this.txRunner.run(async (tx) => {
         const locked = await this.repository.lockForSave(tx, fileId);
@@ -239,6 +265,17 @@ export class OfficeCallbackService {
           return null;
         }
         const { file, latest } = locked;
+        // Повторная проверка неизменяемости под замком строки файла (#464):
+        // закрывает гонку, если письмо успели отправить на согласование или
+        // зарегистрировать во время скачивания файла из DS.
+        const actorForAccess = body.users?.[0] ?? file.ownerId;
+        if (await isFileImmutable(this.fileAccess, file.id, actorForAccess)) {
+          this.logger.warn(
+            { fileId, key: body.key },
+            'Office save rejected under lock: file became immutable',
+          );
+          return { rejected: 'immutable' as const };
+        }
         // Устаревший ключ сверяем по СВЕЖЕЙ строке: пока шло скачивание,
         // другое сохранение могло уйти вперёд и закрыть сессию DS.
         const currentKey = `${file.id}.v${file.version}`;
@@ -281,7 +318,7 @@ export class OfficeCallbackService {
           aggregateType: 'file',
           aggregateId: file.id,
         });
-        return version;
+        return { version };
       });
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002') {

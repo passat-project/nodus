@@ -17,6 +17,7 @@ import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor
 import { formatBytes } from '../../../../shared/lib/format.js';
 import { ProjectPicker } from '../../../../shared/ui/project-picker.js';
 import { SignerField } from '../registration/signer-field.js';
+import { OutgoingReplyToField, type ReplyToSelection } from './outgoing-reply-to-field.js';
 
 const t = ui.letters.outgoing;
 
@@ -35,6 +36,9 @@ export function OutgoingDialogFields({
   onSignerChange,
   projectId,
   onProjectChange,
+  replyTo,
+  replyToLocked,
+  onReplyToChange,
   mainFile,
   onMainFileChange,
   attachments,
@@ -56,6 +60,9 @@ export function OutgoingDialogFields({
   onSignerChange: (next: ContactRef | null) => void;
   projectId: string | null;
   onProjectChange: (next: string | null) => void;
+  replyTo: ReplyToSelection | null;
+  replyToLocked: boolean;
+  onReplyToChange: (next: ReplyToSelection | null) => void;
   mainFile: File | null;
   onMainFileChange: (next: File | null) => void;
   attachments: readonly File[];
@@ -116,6 +123,22 @@ export function OutgoingDialogFields({
                 ariaLabel={label}
                 value={projectId ?? undefined}
                 onChange={(next) => onProjectChange(next ?? null)}
+              />
+            </div>
+          );
+        }
+        if (slot.key === 'replyTo') {
+          return (
+            <div key={slot.key} className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                {label}
+                {reqMark}
+              </span>
+              <OutgoingReplyToField
+                value={replyTo}
+                locked={replyToLocked}
+                disabled={submitting}
+                onChange={onReplyToChange}
               />
             </div>
           );

@@ -47,6 +47,7 @@ function setup(
   };
   const projects = {
     assertProjectAttachable: vi.fn(async () => void 0),
+    assertTaskProjectVisible: vi.fn(async () => void 0),
     projectTypeOf: vi.fn(async () =>
       overrides.projectTypeId === undefined || overrides.projectTypeId === null
         ? null

@@ -110,6 +110,8 @@ export const letterStageChangedPayloadSchema = z.object({
   letterId: z.uuid(),
   fromStageId: z.uuid(),
   toStageId: z.uuid(),
+  /** Системный код целевой стадии (например, `on_registration`, #464). */
+  toStageCode: z.string().nullable().optional(),
   toStageName: z.string().min(1),
   fromState: taskSystemStateSchema,
   toState: taskSystemStateSchema,

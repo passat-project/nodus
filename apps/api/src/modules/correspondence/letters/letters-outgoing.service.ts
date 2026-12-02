@@ -32,7 +32,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { canViewLetter } from '../access/letter-access.js';
+import { canRegisterLetters, canViewLetter } from '../access/letter-access.js';
 import { LetterFieldsValidator } from './letter-fields.validator.js';
 import { dateOnly } from './letter-refs.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
@@ -194,7 +194,14 @@ export class LettersOutgoingService {
       }
     }
     if (projectId) {
-      await this.projects.assertProjectAttachable(projectId);
+      // Не-канцелярия не может привязать письмо к невидимому секретному проекту
+      // (security #464: закрывает оракул перебора UUID); наследуемый от родителя
+      // проект проверяется мягко через `assertProjectAttachable`.
+      if (!canRegisterLetters(user) && projectId !== replyTarget?.projectId) {
+        await this.projects.assertTaskProjectVisible(user, projectId);
+      } else {
+        await this.projects.assertProjectAttachable(projectId);
+      }
       await this.validator.assertProjectAllowsType(type.id, projectId);
     }
 

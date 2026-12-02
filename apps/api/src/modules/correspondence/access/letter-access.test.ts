@@ -140,3 +140,41 @@ describe('права карточки письма (#55, Р11/Р12/Р10; ред�
     );
   });
 });
+
+describe('видимость и права исходящих писем (#464 security)', () => {
+  const OUT_DRAFT = {
+    direction: 'outgoing',
+    createdBy: 'u-author',
+    registeredAt: null,
+    systemState: 'backlog',
+    addresseeId: null,
+    registrarId: null,
+    executorId: null,
+    resolverId: null,
+    signedById: null,
+    confidential: false,
+  };
+  const OUT_CONF_ACTIVE = {
+    ...OUT_DRAFT,
+    systemState: 'active',
+    confidential: true,
+  };
+
+  it('черновик исходящего видит только автор и участники — канцелярия и view_confidential не видят', () => {
+    expect(canViewLetter({ id: 'u-author', permissions: [] }, OUT_DRAFT)).toBe(true);
+    expect(canViewLetter(EMPLOYEE, OUT_DRAFT, new Set(['u2']))).toBe(true);
+    expect(canViewLetter(REGISTRAR, OUT_DRAFT)).toBe(false);
+    expect(canViewLetter(CONFIDENTIAL_READER, OUT_DRAFT)).toBe(false);
+    // Правка черновика — только автор/участник обсуждения, не канцелярия со стороны.
+    expect(letterAccessOf(REGISTRAR, OUT_DRAFT, false, false).canEdit).toBe(false);
+    expect(
+      letterAccessOf({ id: 'u-author', permissions: [] }, OUT_DRAFT, true, true),
+    ).toMatchObject({ canEdit: true, canEditFiles: true, canInvite: true });
+  });
+
+  it('конфиденциальное незарегистрированное исходящее: канцелярия видит только после подписи', () => {
+    expect(canViewLetter(REGISTRAR, OUT_CONF_ACTIVE)).toBe(false);
+    expect(canViewLetter(CONFIDENTIAL_READER, OUT_CONF_ACTIVE)).toBe(true);
+    expect(canViewLetter(REGISTRAR, { ...OUT_CONF_ACTIVE, signedById: 'u-dir' })).toBe(true);
+  });
+});

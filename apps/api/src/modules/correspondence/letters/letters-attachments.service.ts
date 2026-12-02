@@ -91,8 +91,19 @@ export class LettersAttachmentsService {
           throw DomainException.notFound('Letter not found');
         }
         const freshParticipants = await this.repo.participants(letterId, tx);
-        // Повторная проверка под замком строки: защита от гонки с выходом из черновика.
+        // Повторная проверка под замком строки: защита от гонки с выходом из черновика
+        // и с параллельными загрузками сверх лимита `LETTER_LIMITS.files`.
         this.assertCanModifyRole(user, fresh, freshParticipants, role);
+        const beforeTx = await this.repo.attachments(letterId, tx);
+        const txReplaceCount =
+          role === 'main' || role === 'signed_scan'
+            ? beforeTx.filter((a) => a.role === role).length
+            : 0;
+        if (beforeTx.length - txReplaceCount + saved.length > LETTER_LIMITS.files) {
+          throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Too many files', {
+            max: LETTER_LIMITS.files,
+          });
+        }
 
         if (role === 'main' || role === 'signed_scan') {
           replacedFileIds = await this.attachmentsRepo.deleteByRole(tx, letterId, role);

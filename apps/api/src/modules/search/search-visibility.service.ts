@@ -149,9 +149,24 @@ export class SearchVisibilityService {
           OR (
             NOT doc.registered
             AND (
-              ${canRegister ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
-              OR doc.author_id = ${actor.id}::uuid
+              doc.author_id = ${actor.id}::uuid
               OR doc.participant_ids @> ${me}
+              OR (
+                (doc.payload->>'draft') IS DISTINCT FROM 'true'
+                AND (
+                  (
+                    ${canRegister ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
+                    AND (
+                      doc.confidential = false
+                      OR (doc.payload->>'awaitingRegistration') = 'true'
+                    )
+                  )
+                  OR (
+                    doc.confidential = true
+                    AND ${canViewConfidential ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}
+                  )
+                )
+              )
             )
           )
         )

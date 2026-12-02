@@ -4,6 +4,7 @@ import {
   DELIVERY_METHOD_DICTIONARY_CODE,
   ErrorCode,
   OUTGOING_FIELD_IDS,
+  Permission,
   type TransitionFormInput,
 } from '@nodus/contracts';
 
@@ -64,6 +65,7 @@ export class LetterOutgoingFormApplier {
     input: TransitionFormInput,
     formFields: WorkflowFormApplied['fields'],
     changedCustomFieldIds: readonly string[],
+    pressCompletion = false,
   ): Promise<void> {
     if (
       letter.direction === 'outgoing' &&
@@ -88,7 +90,14 @@ export class LetterOutgoingFormApplier {
     }
 
     if (input.confirmActor) {
-      await this.applyConfirmActor(tx, letter, actor, input.confirmActor, formFields);
+      await this.applyConfirmActor(
+        tx,
+        letter,
+        actor,
+        input.confirmActor,
+        formFields,
+        pressCompletion,
+      );
     }
     if (input.deliveryMail) {
       await this.applyDeliveryMail(tx, letter, input.deliveryMail, formFields);
@@ -98,13 +107,17 @@ export class LetterOutgoingFormApplier {
     }
   }
 
-  /** Фиксация подтверждения/подписания (`confirm_actor`). */
+  /** Фиксация подтверждения/подписания (`confirm_actor`):
+   *  - в коллективном сборе (`pressCompletion`) подписать можно только за себя;
+   *  - при прямом переходе канцелярии («Подписано на бумаге») требуется право
+   *    `correspondence.register` и явный `actorUserId`. */
   private async applyConfirmActor(
     tx: TransactionClient,
     letter: LetterDetailRow,
     actor: WorkflowActor,
     confirm: NonNullable<TransitionFormInput['confirmActor']>,
     formFields: WorkflowFormApplied['fields'],
+    pressCompletion: boolean,
   ): Promise<void> {
     if (confirm.method === 'esign') {
       throw new DomainException(
@@ -112,6 +125,18 @@ export class LetterOutgoingFormApplier {
         'Electronic signature is not available yet',
         { field: 'confirmActor.method', reason: 'esign_unavailable' },
       );
+    }
+    const isRegistrar = actor.permissions.includes(Permission.CORRESPONDENCE_REGISTER);
+    if (confirm.actorUserId && confirm.actorUserId !== actor.id) {
+      if (pressCompletion || !isRegistrar) {
+        throw DomainException.forbidden('Cannot sign on behalf of another user');
+      }
+    }
+    if (!pressCompletion && !confirm.actorUserId) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Signer user is required', {
+        field: 'confirmActor.actorUserId',
+        reason: 'required',
+      });
     }
     let signerUserId = actor.id;
     if (confirm.actorUserId) {

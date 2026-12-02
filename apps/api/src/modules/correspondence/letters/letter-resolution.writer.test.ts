@@ -44,7 +44,10 @@ function setup(overrides: Partial<LetterDetailRow> = {}) {
   const events = { emit: vi.fn(async () => void 0) };
   const profiles = { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) };
   const origins = { countCreatedFrom: vi.fn(async () => 0) };
-  const projects = { assertProjectAttachable: vi.fn(async () => void 0) };
+  const projects = {
+    assertProjectAttachable: vi.fn(async () => void 0),
+    assertTaskProjectVisible: vi.fn(async () => void 0),
+  };
   const validator = { assertProjectAllowsType: vi.fn(async () => void 0) };
   // Открытый раунд сбора письма (#434): снятие при сборе — 409, добавление —
   // отметка «ждём».

@@ -111,11 +111,12 @@ export class MailReceptionConfig {
   }
 
   /** Безопасный режим отправки вне прода (#464, Сложное место #4): реальным
-   *  контрагентам письма физически не уходят, если включён stub или окружение
-   *  не prod/test и не задан тестовый перехватчик `MAIL_TEST_REDIRECT`. */
+   *  контрагентам письма физически не уходят ни в dev, ни в test (где
+   *  интеграционные конфиги могут загружать `.env` с реальными SMTP-ключами),
+   *  пока явно не задан `MAIL_TEST_REDIRECT` или `MAIL_SMTP_ALLOW_REAL=true`. */
   get useSafeStub(): boolean {
     if (this.smtpStub) return true;
-    if (this.isProduction || this.isTest) return false;
+    if (this.isProduction) return false;
     return !this.testRedirectTo && !this.allowRealInNonProd;
   }
 }

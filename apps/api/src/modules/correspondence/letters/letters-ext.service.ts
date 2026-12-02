@@ -78,7 +78,12 @@ export class LettersExtService {
     this.assertFields(ext, ctx);
     const stages = buildStageFlagIndex(stageFlags);
 
-    const parts: Prisma.Sql[] = this.ext.frameSql(q, user.id, canViewConfidential(user));
+    const parts: Prisma.Sql[] = this.ext.frameSql(
+      q,
+      user.id,
+      canViewConfidential(user),
+      canRegisterLetters(user),
+    );
     // Рамка проекта вкладки-списка (#435): только письма этого проекта.
     if (q.projectId) parts.push(Prisma.sql`l.project_id = ${q.projectId}::uuid`);
     if (q.counterpartyId) parts.push(Prisma.sql`l.counterparty_id = ${q.counterpartyId}::uuid`);

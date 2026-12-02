@@ -397,12 +397,15 @@ export class LettersRepository {
       select: {
         id: true,
         direction: true,
+        systemState: true,
+        createdBy: true,
         registeredAt: true,
         confidential: true,
         registrarId: true,
         addresseeId: true,
         executorId: true,
         resolverId: true,
+        signedById: true,
       },
     });
   }

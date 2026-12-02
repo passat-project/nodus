@@ -29,6 +29,11 @@ import {
   type SmtpSendResult,
 } from './smtp-outbox.transport.js';
 
+/** Удаляет переводы строк и управляющие символы из почтовых заголовков (защита от CRLF-инъекции). */
+function sanitizeMailHeader(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').trim();
+}
+
 /**
  * Доменная оркестрация отправки исходящих писем по электронной почте (#464):
  * - проверяет готовность почты (флаг `mail-reception` + SMTP/stub);
@@ -67,6 +72,7 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
     letterId: string,
     actorId: string,
     input: LetterDeliveryMailInput,
+    recordId?: string,
   ): Promise<void> {
     const letter = await this.letters.findDetailById(letterId);
     if (!letter || letter.deletedAt !== null) return;
@@ -84,12 +90,16 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
     if (replyRef) {
       const parent = await this.letters.findDetailById(replyRef.id);
       if (parent?.mailMessageId) {
-        headers['In-Reply-To'] = parent.mailMessageId;
+        const cleanParentId = sanitizeMailHeader(parent.mailMessageId);
+        if (cleanParentId) headers['In-Reply-To'] = cleanParentId;
         const parentRefs = Array.isArray(parent.mailReferences)
-          ? parent.mailReferences.filter((item): item is string => typeof item === 'string')
+          ? parent.mailReferences
+              .filter((item): item is string => typeof item === 'string')
+              .map(sanitizeMailHeader)
+              .filter(Boolean)
           : [];
-        const refs = [...parentRefs, parent.mailMessageId].filter(Boolean);
-        headers['References'] = [...new Set(refs)].join(' ');
+        const refs = [...parentRefs, cleanParentId].filter(Boolean);
+        if (refs.length > 0) headers['References'] = [...new Set(refs)].join(' ');
       }
     }
 
@@ -98,13 +108,15 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
       actorId,
       to: input.to,
       ...(input.cc && input.cc.length > 0 ? { cc: input.cc } : {}),
-      subject: input.subject,
+      subject: sanitizeMailHeader(input.subject),
       text: input.body,
       attachmentFileIds,
       ...(preferPdfFileIds.length > 0 ? { preferPdfFileIds } : {}),
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
     };
-    const jobId = `letter-send-${letterId}-${Date.now()}`;
+    // Детерминированный jobId по id записи перехода гарантирует идемпотентность
+    // постановки в очередь при повторном вызове для того же перехода (#464).
+    const jobId = `letter-send-${letterId}-${recordId ?? Date.now()}`;
     await this.transport.enqueue(job, jobId);
   }
 

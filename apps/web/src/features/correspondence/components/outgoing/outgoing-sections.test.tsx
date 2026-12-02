@@ -8,6 +8,31 @@ import type { WindowSectionControl } from '../../../../shared/workflow/transitio
 import { ConfirmActorSection } from './confirm-actor-section.js';
 import { DeliveryMailSection } from './delivery-mail-section.js';
 import { DeliveryOtherSection } from './delivery-other-section.js';
+import { EmailChipsField } from './email-chips-field.js';
+import { OutgoingReplyToField } from './outgoing-reply-to-field.js';
+
+vi.mock('../../../../shared/api/letters-list.js', () => ({
+  useLettersInfinite: () => ({
+    data: {
+      pages: [
+        {
+          items: [
+            {
+              id: 'l-in-1',
+              regNumber: 'Вх-2026/9',
+              regDate: '2026-12-01',
+              subject: 'Запрос по договору',
+              counterparty: { id: 'cp-1', name: 'ООО Заказчик', archivedAt: null },
+              confidential: false,
+            },
+          ],
+        },
+      ],
+    },
+  }),
+  letterRows: (data: { pages?: { items: unknown[] }[] } | undefined) =>
+    data?.pages?.flatMap((p) => p.items) ?? [],
+}));
 
 vi.mock('../../../../shared/api/users-list.js', () => ({
   useUsersSearch: () => ({
@@ -215,5 +240,83 @@ describe('Секции окон исходящего письма (#464)', () =>
     const noteInput = screen.getByPlaceholderText(ui.letters.outgoing.sendNotePlaceholder);
     fireEvent.change(noteInput, { target: { value: 'Передано курьеру' } });
     expect(ctl.setDeliveryOther).toHaveBeenLastCalledWith(null);
+  });
+
+  it('ConfirmActorSection: фильтрует список подписантов по строке поиска', () => {
+    const ctl = makeCtl();
+    render(<ConfirmActorSection letter={makeLetter()} ctl={ctl} pickActor />);
+
+    const searchInput = screen.getByPlaceholderText(ui.letters.outgoing.signPersonPlaceholder);
+    fireEvent.change(searchInput, { target: { value: 'Зам' } });
+    expect(screen.queryByRole('option', { name: /Директор Главный/ })).toBeNull();
+    expect(screen.getByRole('option', { name: /Зам Директора/ })).toBeTruthy();
+  });
+
+  it('EmailChipsField: добавляет валидный email, переключает quickContacts и удаляет чип', () => {
+    const onChange = vi.fn();
+    render(
+      <EmailChipsField
+        label="Кому"
+        required
+        emails={['first@example.by']}
+        quickContacts={[{ email: 'quick@example.by', label: 'Контакт' }]}
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText(
+      ui.letters.outgoing.sendMailAddEmail,
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'bad-email' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: 'second@example.by' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith(['first@example.by', 'second@example.by']);
+
+    fireEvent.click(screen.getByText(/Контакт/));
+    expect(onChange).toHaveBeenCalledWith(['first@example.by', 'quick@example.by']);
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: `${ui.letters.outgoing.removeAttachment}: first@example.by`,
+      }),
+    );
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it('OutgoingReplyToField: выбирает письмо из поиска и очищает выбор', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <OutgoingReplyToField value={null} locked={false} disabled={false} onChange={onChange} />,
+    );
+
+    const searchInput = screen.getByPlaceholderText(ui.letters.relations.targetPlaceholder);
+    fireEvent.focus(searchInput);
+    fireEvent.click(screen.getByText('Вх-2026/9'));
+    expect(onChange).toHaveBeenCalledWith({
+      id: 'l-in-1',
+      regNumber: 'Вх-2026/9',
+      subject: 'Запрос по договору',
+      confidential: false,
+    });
+
+    rerender(
+      <OutgoingReplyToField
+        value={{
+          id: 'l-in-1',
+          regNumber: 'Вх-2026/9',
+          subject: 'Запрос по договору',
+          confidential: false,
+        }}
+        locked={false}
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
+    expect(onChange).toHaveBeenLastCalledWith(null);
   });
 });

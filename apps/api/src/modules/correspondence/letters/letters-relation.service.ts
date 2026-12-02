@@ -72,6 +72,15 @@ export class LettersRelationService {
       // Порядок блокировок — по id (deadlock-free): встречные связи A→B и
       // B→A сериализуются, вторая транзакция видит свежую цепочку.
       await this.relations.lockLetters(tx, [letterId, target.id]);
+      // Повторная проверка права под замком (TOCTOU, #464): пока запрос шёл,
+      // черновик исходящего мог выйти на согласование.
+      const fresh = await this.repo.findDetailById(letterId, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (!canManageRelations(user, fresh)) {
+        throw DomainException.forbidden('Letter relation management is forbidden');
+      }
       if (await this.reaches(tx, target.id, letterId)) relationFail('cycle');
       const existing = await this.relations.relationOf(tx, letterId, body.kind);
       if (existing?.relatedLetterId === target.id) return;
@@ -111,6 +120,14 @@ export class LettersRelationService {
     }
     await this.txRunner.run(async (tx) => {
       await this.relations.lockLetters(tx, [letterId]);
+      // Повторная проверка права под замком (TOCTOU, #464).
+      const fresh = await this.repo.findDetailById(letterId, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (!canManageRelations(user, fresh)) {
+        throw DomainException.forbidden('Letter relation management is forbidden');
+      }
       const link = await this.relations.relationById(tx, letterId, relationId);
       if (!link) return;
       await this.relations.unlinkRelation(tx, relationId);

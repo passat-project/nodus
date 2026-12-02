@@ -32,27 +32,17 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
-import { apiUpload } from '../../../../shared/api-client.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { useCreateOutgoingLetter } from '../../api/letters-outgoing-mutations.js';
 import { useLetterTypes } from '../../api/letters-queries.js';
-import { formatIsoDate } from '../../lib/letter-format.js';
 import { OutgoingDialogFields } from './outgoing-dialog-fields.js';
+import {
+  replySubjectOf,
+  uploadOutgoingDraftFiles,
+  type ReplyToSelection,
+} from './outgoing-reply-to-field.js';
 
 const t = ui.letters.outgoing;
-
-/** Собирает тему ответа по входящему: «На № … от … . <тема>». */
-function replySubjectOf(replyTo: LetterDetail): string {
-  const num = replyTo.theirNumber?.trim() || replyTo.regNumber?.trim() || '';
-  const dt = replyTo.theirDate
-    ? formatIsoDate(replyTo.theirDate)
-    : replyTo.regDate
-      ? formatIsoDate(replyTo.regDate)
-      : '';
-  const prefix = num && dt ? `На № ${num} от ${dt}` : num ? `На № ${num}` : '';
-  const base = replyTo.subject?.trim() ?? '';
-  return prefix && base ? `${prefix}. ${base}` : prefix || base;
-}
 
 /**
  * Диалог создания исходящего письма или ответа на входящее (#464):
@@ -91,6 +81,16 @@ export function OutgoingLetterDialog({
   );
   const [signer, setSigner] = useState<ContactRef | null>(() => replyTo?.signer ?? null);
   const [projectId, setProjectId] = useState<string | null>(() => replyTo?.project?.id ?? null);
+  const [selectedReplyTo, setSelectedReplyTo] = useState<ReplyToSelection | null>(() =>
+    replyTo
+      ? {
+          id: replyTo.id,
+          regNumber: replyTo.regNumber,
+          subject: replyTo.subject,
+          confidential: replyTo.confidential,
+        }
+      : null,
+  );
   const [confidential, setConfidential] = useState(() => Boolean(replyTo?.confidential));
   const [customFields, setCustomFields] = useState<CustomFieldValues>({});
   const [mainFile, setMainFile] = useState<File | null>(null);
@@ -145,14 +145,22 @@ export function OutgoingLetterDialog({
             : slot.key === 'project'
               ? projectId
               : slot.key === 'replyTo'
-                ? replyTo?.id
+                ? selectedReplyTo?.id
                 : cfId
                   ? customFields[cfId]
                   : true;
       if (!isCreationValueFilled(slot.key, val)) return false;
     }
     return true;
-  }, [counterparty?.id, customFields, projectId, replyTo?.id, signer?.id, subject, visibleSlots]);
+  }, [
+    counterparty?.id,
+    customFields,
+    projectId,
+    selectedReplyTo?.id,
+    signer?.id,
+    subject,
+    visibleSlots,
+  ]);
 
   const submitting = createOutgoing.isPending || uploadingFiles;
 
@@ -166,28 +174,13 @@ export function OutgoingLetterDialog({
         counterpartyId: counterparty?.id ?? null,
         signerId: signer?.id ?? null,
         projectId,
-        ...(replyTo ? { replyToLetterId: replyTo.id } : {}),
-        confidential: replyTo?.confidential ? true : confidential,
+        ...(selectedReplyTo ? { replyToLetterId: selectedReplyTo.id } : {}),
+        confidential: selectedReplyTo?.confidential ? true : confidential,
         ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
       });
       if (mainFile || attachments.length > 0) {
         setUploadingFiles(true);
-        if (mainFile) {
-          const fd = new FormData();
-          fd.append('role', 'main');
-          fd.append('files', mainFile, mainFile.name);
-          created = await apiUpload<LetterDetail>(`/letters/${created.id}/attachments`, fd, {
-            mswBypassIfLive: 'letters',
-          });
-        }
-        if (attachments.length > 0) {
-          const fd = new FormData();
-          fd.append('role', 'attachment');
-          for (const file of attachments) fd.append('files', file, file.name);
-          created = await apiUpload<LetterDetail>(`/letters/${created.id}/attachments`, fd, {
-            mswBypassIfLive: 'letters',
-          });
-        }
+        created = await uploadOutgoingDraftFiles(created, mainFile, attachments);
       }
       onOpenChange(false);
       onCreated(created);
@@ -273,12 +266,15 @@ export function OutgoingLetterDialog({
               onSignerChange={setSigner}
               projectId={projectId}
               onProjectChange={setProjectId}
+              replyTo={selectedReplyTo}
+              replyToLocked={Boolean(replyTo)}
+              onReplyToChange={setSelectedReplyTo}
               mainFile={mainFile}
               onMainFileChange={setMainFile}
               attachments={attachments}
               onAttachmentsChange={setAttachments}
               confidential={confidential}
-              lockedConfidential={Boolean(replyTo?.confidential)}
+              lockedConfidential={Boolean(selectedReplyTo?.confidential)}
               onConfidentialChange={setConfidential}
               customFields={customFields}
               onCustomFieldChange={(fieldId, next) => {

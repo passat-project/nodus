@@ -36,6 +36,11 @@ vi.mock('../../api/letters-queries.js', () => ({
   }),
 }));
 
+vi.mock('../../../../shared/api/letters-list.js', () => ({
+  useLettersInfinite: () => ({ data: undefined }),
+  letterRows: () => [],
+}));
+
 vi.mock('../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: [] }),
 }));

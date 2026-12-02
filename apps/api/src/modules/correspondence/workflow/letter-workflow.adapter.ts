@@ -22,6 +22,7 @@ import type {
   WorkflowEntityAdapter,
   WorkflowEntityStage,
   WorkflowFormApplied,
+  WorkflowFormMeta,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
 import {
@@ -187,6 +188,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     letterId: string,
     actor: WorkflowActor,
     input: TransitionFormInput,
+    meta?: WorkflowFormMeta,
   ): Promise<WorkflowFormApplied> {
     const fields = input.fields ?? {};
     // Задачные поля окно письма не применяет — ошибка настройки (422), а не
@@ -217,7 +219,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     if (hasChange) {
       const before = await this.letters.participants(letterId, tx);
       recordResolutionDiff(formFields, fresh, before, change);
-      await this.resolution.apply(tx, fresh, change, actor.id);
+      await this.resolution.apply(tx, fresh, change, actor.id, actor);
     }
     // Атрибуты окна — штатный писатель значений письма (#632, Р4): замок
     // строки, слияние по ключам и событие `letter_updated` с `cf.<id>`.
@@ -261,6 +263,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
         input,
         formFields,
         Object.keys(windowFields),
+        Boolean(meta?.pressCompletion),
       );
     }
     return { ...applied, fields: formFields };
@@ -342,17 +345,15 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     if (!letter) return;
     const next = { ...((letter.customFields ?? {}) as Record<string, unknown>), ...numbers };
     await this.letters.update(tx, letterId, { customFields: next as never });
+    const changes = Object.entries(numbers).map(([fieldId, display]) => ({
+      field: `cf.${fieldId}`,
+      from: null,
+      to: display,
+    }));
     await this.events.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-      {
-        letterId,
-        changes: Object.entries(numbers).map(([fieldId, display]) => ({
-          field: `cf.${fieldId}`,
-          from: null,
-          to: display,
-        })),
-      },
+      { letterId, changes },
       { actorId, aggregateType: 'letter', aggregateId: letterId },
     );
   }

@@ -8,6 +8,7 @@ import {
 import { toast } from 'sonner';
 
 import { buildExecuteBody } from '../../../shared/workflow/transition-window/build-execute-body.js';
+import { emptyDraft } from '../../../shared/workflow/transition-window/use-window-draft.js';
 import {
   missingLabel,
   sectionTitle,
@@ -58,19 +59,13 @@ describe('letterWindowContextOf и исходящие секции TransitionWin
     const ctx = letterWindowContextOf(makeOutgoing());
     const body = buildExecuteBody({
       sections: [
-        { kind: 'confirm_actor', origin: 'form', required: true },
-        { kind: 'delivery_mail', origin: 'form', required: true },
-        { kind: 'delivery_other', origin: 'form', required: true },
+        { kind: 'confirm_actor', origin: 'form' },
+        { kind: 'delivery_mail', origin: 'form' },
+        { kind: 'delivery_other', origin: 'form' },
       ],
       context: ctx,
       draft: {
-        fields: ctx.fields,
-        time: null,
-        resultText: '',
-        resultFiles: [],
-        resultMessages: [],
-        comment: '',
-        registration: null,
+        ...emptyDraft(ctx),
         confirmActor: { method: 'paper', actorUserId: 'u-dir' },
         deliveryMail: {
           to: ['client@example.by'],
@@ -87,13 +82,13 @@ describe('letterWindowContextOf и исходящие секции TransitionWin
   });
 
   it('window-labels возвращает заголовки и подписи пропусков для новых секций #464', () => {
-    expect(sectionTitle({ kind: 'delivery_mail', origin: 'form', required: true })).toBe(
+    expect(sectionTitle({ kind: 'delivery_mail', origin: 'form' })).toBe(
       ui.letters.outgoing.sendMailTitle,
     );
-    expect(sectionTitle({ kind: 'delivery_other', origin: 'form', required: true })).toBe(
+    expect(sectionTitle({ kind: 'delivery_other', origin: 'form' })).toBe(
       ui.letters.outgoing.sendMethodLabel,
     );
-    expect(sectionTitle({ kind: 'confirm_actor', origin: 'form', required: true })).toBe(
+    expect(sectionTitle({ kind: 'confirm_actor', origin: 'form' })).toBe(
       ui.letters.outgoing.signMethodLabel,
     );
     expect(missingLabel('delivery_mail')).toBe(ui.letters.outgoing.sendMailTitle);

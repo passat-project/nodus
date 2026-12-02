@@ -50,6 +50,7 @@ function makeTransport() {
       MAIL_SMTP_USER: 'u',
       MAIL_SMTP_PASSWORD: 'p',
       MAIL_FROM_ADDRESS: 'chancery@passat.by',
+      MAIL_SMTP_ALLOW_REAL: 'true',
     }),
     { run: async (cb: (tx: unknown) => Promise<void>) => cb({}) } as never,
     {
@@ -106,5 +107,21 @@ describe('SmtpOutboxTransport: повторы и провалы (#56, Р7)', () 
     const failed = events.find((event) => event.type === 'correspondence.letter_send_failed');
     expect(failed?.payload.letterId).toBe(JOB.letterId);
     expect(failed?.payload.error).toBe('reject');
+  });
+
+  it('MailReceptionConfig.useSafeStub (#464 security): в test/dev заглушка включена по умолчанию', () => {
+    expect(new MailReceptionConfig({ NODE_ENV: 'test' }).useSafeStub).toBe(true);
+    expect(new MailReceptionConfig({ NODE_ENV: 'development' }).useSafeStub).toBe(true);
+    expect(
+      new MailReceptionConfig({ NODE_ENV: 'test', MAIL_SMTP_ALLOW_REAL: 'true' }).useSafeStub,
+    ).toBe(false);
+    expect(
+      new MailReceptionConfig({ NODE_ENV: 'development', MAIL_TEST_REDIRECT: 'qa@passat.by' })
+        .useSafeStub,
+    ).toBe(false);
+    expect(new MailReceptionConfig({ NODE_ENV: 'production' }).useSafeStub).toBe(false);
+    expect(
+      new MailReceptionConfig({ NODE_ENV: 'production', MAIL_SMTP_MODE: 'stub' }).useSafeStub,
+    ).toBe(true);
   });
 });

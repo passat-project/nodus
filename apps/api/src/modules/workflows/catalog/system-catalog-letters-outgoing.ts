@@ -17,7 +17,6 @@ import {
   deliveryMailWindow,
   deliveryOtherWindow,
   fieldsWindow,
-  notifyField,
   notifyRoles,
   pressParticipant,
   registerPermission,
@@ -72,7 +71,7 @@ export const OUTGOING_WORKFLOW: CatalogWorkflow = {
           requireFields(SIGNERS_KEY),
         ],
       },
-      steps: [notifyField(SIGNERS_KEY, 'Исходящее на подпись')],
+      // Уведомление подписантам уходит при старте раунда `sign` (`LETTER_PRESS_STARTED`).
       form: fieldsWindow('project', SIGNERS_KEY),
     },
     {
@@ -88,7 +87,7 @@ export const OUTGOING_WORKFLOW: CatalogWorkflow = {
           requireFields(APPROVERS_KEY, SIGNERS_KEY),
         ],
       },
-      steps: [notifyField(APPROVERS_KEY, 'Согласуйте исходящее')],
+      // Уведомление согласующим уходит при старте раунда `approve` (`LETTER_PRESS_STARTED`).
       form: fieldsWindow('project', APPROVERS_KEY, SIGNERS_KEY),
     },
     {
@@ -114,7 +113,7 @@ export const OUTGOING_WORKFLOW: CatalogWorkflow = {
         order: 'parallel',
         excludeAuthor: false,
       },
-      steps: [notifyField(SIGNERS_KEY, 'Исходящее на подпись')],
+      // Уведомление подписантам уходит при старте раунда `sign` (`LETTER_PRESS_STARTED`).
       form: commentWindow('Комментарий', false),
     },
     {

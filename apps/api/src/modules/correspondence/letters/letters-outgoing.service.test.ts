@@ -49,7 +49,10 @@ function makeService() {
     activeRef: vi.fn().mockResolvedValue({ id: 'cp-1', name: 'ООО Заказчик' }),
     activeContact: vi.fn().mockResolvedValue({ id: 'ct-1', fullName: 'Иван' }),
   };
-  const projects = { assertProjectAttachable: vi.fn() };
+  const projects = {
+    assertProjectAttachable: vi.fn(),
+    assertTaskProjectVisible: vi.fn(),
+  };
   const customFields = {
     prepareCreate: vi.fn().mockImplementation(({ input }) => Promise.resolve(input)),
   };

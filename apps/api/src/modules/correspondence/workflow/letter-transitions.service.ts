@@ -123,6 +123,7 @@ export class LetterTransitionsService {
     body: ExecuteTransitionBody,
   ): Promise<ExecuteLetterTransitionResult> {
     await this.query.visibleRow(user, letterId);
+    let transitionRecordId: string | undefined;
     try {
       await this.txRunner.run(async (tx) => {
         const execution = await this.engine.execute(
@@ -138,16 +139,19 @@ export class LetterTransitionsService {
             confirmEmptyNumberParts: body.confirmEmptyNumberParts,
           },
         );
-        // Событие закрытия без регистрации дублируется сервисом (адаптер уже
-        // его шлёт) — здесь только аудит-след причины в журнале переходов.
-        void execution;
+        transitionRecordId = execution.recordId;
       });
     } catch (error) {
       throw await this.explain(user, letterId, body, error);
     }
     // После коммита перехода «Отправить по почте» ставим задание в BullMQ (#464).
     if (body.form?.deliveryMail && this.outgoingMail) {
-      await this.outgoingMail.enqueueForLetter(letterId, user.id, body.form.deliveryMail);
+      await this.outgoingMail.enqueueForLetter(
+        letterId,
+        user.id,
+        body.form.deliveryMail,
+        transitionRecordId,
+      );
     }
     const [letter, transitions] = await Promise.all([
       this.query.detail(user, letterId),

@@ -73,4 +73,46 @@ describe('OfficeCallbackService: редакторы-уволенные (#356)', 
     expect(h.mocks.filterActiveUserIds).not.toHaveBeenCalled();
     expect(h.mocks.saveVersion).toHaveBeenCalledTimes(1);
   });
+
+  it('неизменяемый файл (immutable=true, #464 security) отклоняет сохранение до скачивания и в гонке под замком', async () => {
+    const h = makeHarness(makeFile());
+    h.mocks.accessCheck.mockResolvedValueOnce({
+      canView: true,
+      canEdit: false,
+      immutable: true,
+    });
+
+    await h.service.handle(FILE_ID, {
+      status: 2,
+      key: `${FILE_ID}.v1`,
+      url: SAVE_URL,
+      users: ['u-1'],
+    });
+
+    expect(h.mocks.put).not.toHaveBeenCalled();
+    expect(h.mocks.saveVersion).not.toHaveBeenCalled();
+    expect(h.mocks.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'files.office_save_rejected',
+        entityId: FILE_ID,
+        details: expect.objectContaining({ reason: 'file_immutable' }),
+      }),
+    );
+
+    // Гонка: до скачивания файл был редактируемым, но под замком стал immutable.
+    vi.stubGlobal('fetch', mockFetchOk(2));
+    h.mocks.accessCheck
+      .mockResolvedValueOnce({ canView: true, canEdit: true, immutable: false })
+      .mockResolvedValueOnce({ canView: true, canEdit: false, immutable: true });
+
+    await h.service.handle(FILE_ID, {
+      status: 2,
+      key: `${FILE_ID}.v1`,
+      url: SAVE_URL,
+      users: ['u-1'],
+    });
+
+    expect(h.mocks.saveVersion).not.toHaveBeenCalled();
+    expect(h.mocks.remove).toHaveBeenCalledTimes(1);
+  });
 });

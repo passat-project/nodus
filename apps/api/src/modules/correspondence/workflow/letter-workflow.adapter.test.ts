@@ -252,6 +252,7 @@ describe('окно письма (#634, #463)', () => {
         readerIds: [ADDRESSEE],
       },
       ACTOR,
+      actor,
     );
     // Дифф полей — в журнал перехода (#380): только реальные изменения.
     expect(applied.fields).toEqual({

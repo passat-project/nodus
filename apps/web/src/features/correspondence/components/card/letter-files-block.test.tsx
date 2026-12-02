@@ -61,11 +61,11 @@ function makeLetter(overrides: Partial<LetterDetail> = {}): LetterDetail {
     ],
     access: {
       canEdit: true,
+      canDeleteSpam: false,
+      canJoin: false,
+      isParticipant: true,
       canEditFiles: true,
       canUploadSignedScan: false,
-      canManageParticipants: false,
-      canManageRelations: false,
-      canDeleteSpam: false,
       canReply: false,
     },
     ...overrides,
@@ -104,13 +104,13 @@ describe('LetterFilesBlock (#464)', () => {
           registeredAt: '2026-12-01T10:00:00.000Z',
           access: {
             canEdit: false,
+            canDeleteSpam: false,
+            canJoin: false,
+            isParticipant: false,
             canEditFiles: false,
             canUploadSignedScan: true,
-            canManageParticipants: false,
-            canManageRelations: false,
-            canDeleteSpam: false,
             canReply: false,
-          } as LetterDetail['access'],
+          },
         })}
         activeId={null}
         onOpen={vi.fn()}

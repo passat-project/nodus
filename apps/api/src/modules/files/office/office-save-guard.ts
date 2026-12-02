@@ -1,3 +1,5 @@
+import type { AuditRepository } from '../../../core/audit/audit.repository.js';
+import type { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { OfficeSessionsStore } from './office-sessions.store.js';
 
@@ -26,4 +28,35 @@ export async function registeredEditorsCheck(
   if (editors.length === 0) return { kind: 'ok', editors, allDeactivated: false };
   const active = await profiles.filterActiveUserIds(editors);
   return { kind: 'ok', editors, allDeactivated: active.length === 0 };
+}
+
+/**
+ * Проверяет через доменные контрибьюторы прав файлов (`FileAccessRegistry`),
+ * заморожен ли файл в своём контексте (`immutable === true`, #464).
+ */
+export async function isFileImmutable(
+  fileAccess: FileAccessRegistry | undefined,
+  fileId: string,
+  actorId: string,
+): Promise<boolean> {
+  for (const contributor of fileAccess?.contributors() ?? []) {
+    const decision = await contributor.check(fileId, actorId);
+    if (decision?.immutable) return true;
+  }
+  return false;
+}
+
+/** Записывает в журнал аудита отказ сохранения версии ONLYOFFICE. */
+export async function recordOfficeSaveRejected(
+  audit: AuditRepository,
+  fileId: string,
+  details: Record<string, unknown>,
+): Promise<void> {
+  await audit.append({
+    actorId: null,
+    action: 'files.office_save_rejected',
+    entityType: 'file',
+    entityId: fileId,
+    details,
+  });
 }

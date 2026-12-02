@@ -3,6 +3,7 @@ import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
   OUTGOING_FIELD_IDS,
+  Permission,
   type TransitionFormInput,
 } from '@nodus/contracts';
 
@@ -86,16 +87,54 @@ describe('LetterOutgoingFormApplier (#464)', () => {
     );
   });
 
-  it('confirmActor: отклоняет esign и неактивного подписанта, записывает бумажную подпись', async () => {
+  it('confirmActor: отклоняет esign, чужого подписанта без права регистрации и неактивного, записывает бумажную подпись', async () => {
     const ctx = makeApplier();
     const letter = makeLetter({ signMethod: null });
+    const regActor = { id: 'u-reg', permissions: [Permission.CORRESPONDENCE_REGISTER] };
 
     await expect(
       ctx.applier.apply(
         {} as never,
         letter,
-        { id: 'u-reg', permissions: [] },
+        regActor,
         { confirmActor: { method: 'esign' } } as TransitionFormInput,
+        {},
+        [],
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+
+    // Без права регистрации нельзя указать чужого подписанта (403, security #464).
+    await expect(
+      ctx.applier.apply(
+        {} as never,
+        letter,
+        { id: 'u-user', permissions: [] },
+        { confirmActor: { method: 'paper', actorUserId: 'u-dir' } },
+        {},
+        [],
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // При завершении раунда (pressCompletion) нельзя подменять подписанта даже с правом регистрации.
+    await expect(
+      ctx.applier.apply(
+        {} as never,
+        letter,
+        regActor,
+        { confirmActor: { method: 'paper', actorUserId: 'u-dir' } },
+        {},
+        [],
+        true,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // Вне pressCompletion (кнопка «Подписано на бумаге») actorUserId обязателен.
+    await expect(
+      ctx.applier.apply(
+        {} as never,
+        letter,
+        regActor,
+        { confirmActor: { method: 'paper' } },
         {},
         [],
       ),
@@ -106,7 +145,7 @@ describe('LetterOutgoingFormApplier (#464)', () => {
       ctx.applier.apply(
         {} as never,
         letter,
-        { id: 'u-reg', permissions: [] },
+        regActor,
         { confirmActor: { method: 'paper', actorUserId: 'u-gone' } },
         {},
         [],
@@ -117,7 +156,7 @@ describe('LetterOutgoingFormApplier (#464)', () => {
     await ctx.applier.apply(
       {} as never,
       letter,
-      { id: 'u-reg', permissions: [] },
+      regActor,
       { confirmActor: { method: 'paper', actorUserId: 'u-dir' } },
       fields as never,
       [],

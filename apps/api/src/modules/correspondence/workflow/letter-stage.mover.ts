@@ -86,8 +86,8 @@ export class LetterStageMover {
     const closedWithReason =
       target.systemState === 'closed' &&
       (target.code === 'not_registered' ||
-        target.outcome === 'cancelled' ||
-        target.outcome === 'annulled');
+        target.code === 'annulled' ||
+        target.outcome === 'cancelled');
     // Подстраховка записи подписи при входе исходящего в «На регистрацию»
     // (например, при завершении раунда кворума `any` без явного `confirmActor`).
     const implicitPaperSign =
@@ -124,6 +124,7 @@ export class LetterStageMover {
       letterId: letter.id,
       fromStageId: letter.stageId,
       toStageId: target.id,
+      toStageCode: target.code ?? null,
       toStageName: target.name,
       fromState: letter.systemState as LetterStageChangedPayload['fromState'],
       toState: target.systemState as LetterStageChangedPayload['toState'],
@@ -174,7 +175,22 @@ export class LetterStageMover {
         if (replyRef) {
           replyToLetterId = replyRef.id;
           const parent = await this.letters.findDetailById(replyRef.id, tx);
-          replyToResolverId = parent?.resolverId ?? null;
+          const candidateResolverId = parent?.resolverId ?? null;
+          if (candidateResolverId) {
+            if (!letter.confidential) {
+              replyToResolverId = candidateResolverId;
+            } else {
+              // Для конфиденциального исходящего не раскрываем факт и номер
+              // ответа расписавшему входящего, если он вне круга участников.
+              const members = await this.letters.participants(letter.id, tx);
+              const inCircle =
+                letter.createdBy === candidateResolverId ||
+                letter.signedById === candidateResolverId ||
+                actorId === candidateResolverId ||
+                members.some((m) => m.userId === candidateResolverId);
+              if (inCircle) replyToResolverId = candidateResolverId;
+            }
+          }
         }
       }
       await this.eventBus.emit(

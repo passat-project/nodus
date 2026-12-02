@@ -84,9 +84,13 @@ export function ConfirmActorSection({
 
   const defaults = letter.defaultSigners ?? [];
   const defaultIds = new Set(defaults.map((u) => u.id));
+  const q = search.trim().toLowerCase();
+  const matchingDefaults = q
+    ? defaults.filter((u) => u.displayName.toLowerCase().includes(q))
+    : defaults;
   const extraUsers = (foundUsers?.items ?? []).filter((u) => !defaultIds.has(u.id));
-  const candidates = search.trim()
-    ? [...defaults, ...extraUsers]
+  const candidates = q
+    ? [...matchingDefaults, ...extraUsers]
     : defaults.length > 0
       ? defaults
       : extraUsers;

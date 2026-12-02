@@ -10,24 +10,39 @@ import { canRegisterLetters, canViewConfidential } from '../access/letter-access
 
 /** Видимость незарегистрированных исходящих в реестре `box=outgoing` (#464):
  *  зарегистрированные видны всем (с учётом конфиденциальности), черновик —
- *  только автору и участникам, активное незарегистрированное — ещё и канцелярии. */
+ *  только автору и участникам, активное незарегистрированное — ещё и канцелярии
+ *  (для конфиденциального — только после подписи или с правом view_confidential). */
 export function outgoingVisibilityWhere(user: AuthUser) {
   const registrar = canRegisterLetters(user);
+  const confAll = canViewConfidential(user);
   return {
     OR: [
       { registeredAt: { not: null } },
       { createdBy: user.id },
       { signedById: user.id },
       { participants: { some: { userId: user.id } } },
-      ...(registrar ? [{ systemState: { not: 'backlog' } }] : []),
+      ...(registrar
+        ? [
+            confAll
+              ? { systemState: { not: 'backlog' } }
+              : {
+                  systemState: { not: 'backlog' },
+                  OR: [{ confidential: false }, { signedById: { not: null } }],
+                },
+          ]
+        : confAll
+          ? [{ systemState: { not: 'backlog' }, confidential: true }]
+          : []),
     ],
   };
 }
 
 /** Фильтр реестров: конфиденциальные — только участникам и держателям права
- *  (#461, #463, #464). У держателя права фильтра нет — видит всё. */
+ *  (#461, #463, #464). Канцелярия видит подписанные незарегистрированные
+ *  конфиденциальные исходящие (для регистрации). */
 export function confidentialityWhere(user: AuthUser) {
   if (canViewConfidential(user)) return {};
+  const registrar = canRegisterLetters(user);
   return {
     OR: [
       { confidential: false },
@@ -38,6 +53,16 @@ export function confidentialityWhere(user: AuthUser) {
       { createdBy: user.id, direction: 'outgoing' },
       { signedById: user.id },
       { participants: { some: { userId: user.id } } },
+      ...(registrar
+        ? [
+            {
+              direction: 'outgoing',
+              registeredAt: null,
+              systemState: { not: 'backlog' },
+              signedById: { not: null },
+            },
+          ]
+        : []),
     ],
   };
 }

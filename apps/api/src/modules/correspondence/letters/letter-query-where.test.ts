@@ -26,12 +26,20 @@ const CONF_VIEWER: AuthUser = {
 };
 
 describe('letter-query-where (#464)', () => {
-  it('outgoingVisibilityWhere открывает канцелярии только активные (не backlog) незарегистрированные', () => {
+  it('outgoingVisibilityWhere открывает канцелярии неконфиденциальные активные и подписанные конфиденциальные', () => {
     const employeeWhere = outgoingVisibilityWhere(USER);
-    expect(employeeWhere.OR).not.toContainEqual({ systemState: { not: 'backlog' } });
+    expect(employeeWhere.OR).not.toContainEqual(
+      expect.objectContaining({ systemState: { not: 'backlog' } }),
+    );
 
     const regWhere = outgoingVisibilityWhere(REGISTRAR);
-    expect(regWhere.OR).toContainEqual({ systemState: { not: 'backlog' } });
+    expect(regWhere.OR).toContainEqual({
+      systemState: { not: 'backlog' },
+      OR: [{ confidential: false }, { signedById: { not: null } }],
+    });
+
+    const confWhere = outgoingVisibilityWhere(CONF_VIEWER);
+    expect(confWhere.OR).toContainEqual({ systemState: { not: 'backlog' }, confidential: true });
   });
 
   it('confidentialityWhere пуст для держателя права view_confidential и включает createdBy для исходящих', () => {

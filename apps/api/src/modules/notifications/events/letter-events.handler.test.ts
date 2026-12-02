@@ -34,11 +34,12 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
     };
   }
 
-  it('уведомляет канцелярию при переходе исходящего на стадию «На регистрации»', async () => {
+  it('уведомляет канцелярию при переходе исходящего на стадию «На регистрации» по коду стадии', async () => {
     const { writer, handler } = makeHandler();
     await handler.handle(
       makeEvent('ev-1', CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED, 'u-dir', 'l-1', {
         letterId: 'l-1',
+        toStageCode: 'on_registration',
         toStageName: 'На регистрации',
       }),
     );
@@ -87,29 +88,59 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
       expect.objectContaining({ preview: 'Письмо Исх-2026/12 отправлено' }),
     );
 
+    const letterUuid = '11111111-1111-4111-8111-111111111111';
+    const u1 = '22222222-2222-4222-8222-222222222222';
+    const u2 = '33333333-3333-4333-8333-333333333333';
+    const uAuthor = '44444444-4444-4444-8444-444444444444';
+
     await handler.handle(
-      makeEvent('ev-4', CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED, 'u-author', 'l-out', {
-        letterId: 'l-out',
-        userIds: ['u-1', 'u-2'],
+      makeEvent('ev-4', CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED, uAuthor, letterUuid, {
+        letterId: letterUuid,
+        regNumber: null,
+        subject: 'Исходящее',
+        audience: [uAuthor, u1, u2],
+        broadcast: false,
+        participantIds: [u1, u2],
         transitionName: 'Согласовать',
       }),
     );
     expect(writer.writeToUsers).toHaveBeenLastCalledWith(
       expect.anything(),
-      ['u-1', 'u-2'],
-      expect.objectContaining({ kind: 'action.press' }),
+      [u1, u2],
+      expect.objectContaining({ kind: 'action.press', letterId: letterUuid }),
     );
 
+    // Broadcast-раунд («Все сотрудники») не шлёт персональных уведомлений (анти-спам).
+    const callsBeforeBroadcast = writer.writeToUsers.mock.calls.length;
     await handler.handle(
-      makeEvent('ev-5', CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED, 'u-1', 'l-out', {
-        letterId: 'l-out',
-        userIds: ['u-author'],
+      makeEvent('ev-4b', CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED, uAuthor, letterUuid, {
+        letterId: letterUuid,
+        regNumber: 'Вх-2026/1',
+        subject: 'Объявление',
+        audience: [uAuthor],
+        broadcast: true,
+        participantIds: [u1],
+        transitionName: 'Ознакомлен',
+      }),
+    );
+    expect(writer.writeToUsers).toHaveBeenCalledTimes(callsBeforeBroadcast);
+
+    await handler.handle(
+      makeEvent('ev-5', CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED, u1, letterUuid, {
+        letterId: letterUuid,
+        regNumber: null,
+        subject: 'Исходящее',
+        audience: [uAuthor, u1],
+        transitionName: 'Согласовать',
+        broadcast: false,
+        userIds: [uAuthor],
+        reason: 'Уточнить сумму',
       }),
     );
     expect(writer.writeToUsers).toHaveBeenLastCalledWith(
       expect.anything(),
-      ['u-author'],
-      expect.objectContaining({ kind: 'task.press_returned' }),
+      [uAuthor],
+      expect.objectContaining({ kind: 'task.press_returned', letterId: letterUuid }),
     );
   });
 });

@@ -126,7 +126,8 @@ export function LetterActionBar({
       onSelect: () => actionRunner.run(action),
     };
   };
-  const hasMenu = menu.length > 0 || letter.access.canDeleteSpam || letter.access.canEdit;
+  const canInvite = letter.access.canInvite ?? letter.access.canEdit;
+  const hasMenu = menu.length > 0 || letter.access.canDeleteSpam || canInvite;
 
   /** Регистрация из карточки-формы (редизайн #56): обязательное заполнено —
    *  ввод собирается из самого письма, окно не нужно. */
@@ -267,7 +268,7 @@ export function LetterActionBar({
                 {t.name}
               </DropdownMenuItem>
             ))}
-            {letter.access.canEdit ? (
+            {canInvite ? (
               <>
                 {menu.length > 0 ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem onSelect={onInvite}>
@@ -278,7 +279,7 @@ export function LetterActionBar({
             ) : null}
             {letter.access.canDeleteSpam ? (
               <>
-                {menu.length > 0 || letter.access.canEdit ? <DropdownMenuSeparator /> : null}
+                {menu.length > 0 || canInvite ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem variant="destructive" onSelect={onDeleteSpam}>
                   <Trash2 className="size-3.5" />
                   {ui.letters.pipeline.deleteSpam}

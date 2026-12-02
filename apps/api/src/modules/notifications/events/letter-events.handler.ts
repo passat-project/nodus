@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
+  letterPressReturnedPayloadSchema,
+  letterPressStartedPayloadSchema,
   NOTIFICATION_EVENTS,
   Permission,
   type DomainEvent,
@@ -120,7 +122,7 @@ export class LetterLifecycleNotifyHandler {
     if (!letterId) return;
 
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED) {
-      if (event.payload.toStageName === 'На регистрации') {
+      if (event.payload.toStageCode === 'on_registration') {
         const registrars = await this.writer.registrars();
         await this.writer.writeToUsers(event, registrars, {
           kind: 'step_notice',
@@ -167,28 +169,22 @@ export class LetterLifecycleNotifyHandler {
     }
 
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED) {
-      const recipients = Array.isArray(event.payload.userIds)
-        ? event.payload.userIds.filter((id): id is string => typeof id === 'string')
-        : [];
-      const transitionName =
-        typeof event.payload.transitionName === 'string'
-          ? event.payload.transitionName
-          : 'действие';
-      await this.writer.writeToUsers(event, recipients, {
+      const parsed = letterPressStartedPayloadSchema.safeParse(event.payload);
+      if (!parsed.success || parsed.data.broadcast) return;
+      await this.writer.writeToUsers(event, parsed.data.participantIds, {
         kind: 'action.press',
-        letterId,
-        preview: `Требуется ваше действие: «${transitionName}»`,
+        letterId: parsed.data.letterId,
+        preview: `Требуется ваше действие: «${parsed.data.transitionName}»`,
       });
       return;
     }
 
     if (event.type === CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED) {
-      const recipients = Array.isArray(event.payload.userIds)
-        ? event.payload.userIds.filter((id): id is string => typeof id === 'string')
-        : [];
-      await this.writer.writeToUsers(event, recipients, {
+      const parsed = letterPressReturnedPayloadSchema.safeParse(event.payload);
+      if (!parsed.success) return;
+      await this.writer.writeToUsers(event, parsed.data.userIds, {
         kind: 'task.press_returned',
-        letterId,
+        letterId: parsed.data.letterId,
         preview: 'Отметка по письму возвращена на доработку',
       });
     }

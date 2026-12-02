@@ -327,6 +327,19 @@ export class LettersMutationService {
     const added: string[] = [];
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
+      // Повторная проверка под замком (TOCTOU, #464): если черновик уже вышел
+      // из стадии `backlog`, автор без права регистрации не может приглашать.
+      const fresh = await this.repo.findDetailById(id, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      const freshDraftAuthor =
+        fresh.direction === 'outgoing' &&
+        fresh.systemState === 'backlog' &&
+        fresh.createdBy === user.id;
+      if (!canRegisterLetters(user) && !freshDraftAuthor) {
+        throw DomainException.forbidden('Letter registration permission required');
+      }
       for (const userId of userIds) {
         if (await this.repo.addParticipant(tx, id, userId)) added.push(userId);
       }
