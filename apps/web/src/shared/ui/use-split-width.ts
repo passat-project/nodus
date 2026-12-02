@@ -44,6 +44,8 @@ export function useSplitWidth(
   );
 
   // Окно сузили — сохранённая ширина не должна выдавить вторую зону.
+  // Проверяем и сразу при открытии (не только по событию resize): карточку
+  // могли открыть в узком окне, где память с широкого экрана не помещается.
   useEffect(() => {
     if (width === null) return;
     const onResize = () => {
@@ -54,6 +56,7 @@ export function useSplitWidth(
         localStorage.setItem(storeKey, String(next));
       }
     };
+    onResize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, [width, clamp, storeKey, containerW]);
