@@ -124,6 +124,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     batcher.push(chatKeys.conversations(), 'feed', { wide: true, force: true });
     if (conversationId) {
       if (removed) {
+        // Исключённому сразу гасим глобальный голосовой плеер и очередь этой беседы (security #1172).
+        useVoicePlayerStore.getState().stopIfConversation(conversationId);
         void queryClient.resetQueries({ queryKey: chatKeys.conversations() });
         for (const key of conversationKeys(conversationId)) {
           void queryClient.resetQueries({ queryKey: key });

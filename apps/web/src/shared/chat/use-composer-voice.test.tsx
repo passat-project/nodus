@@ -3,12 +3,15 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui, type MessageAttachment } from '@nodus/contracts';
 
-const { mockUploadVoice, mockFinish, mockSetUploading, mockToast } = vi.hoisted(() => ({
-  mockUploadVoice: vi.fn(),
-  mockFinish: vi.fn(),
-  mockSetUploading: vi.fn(),
-  mockToast: { error: vi.fn() },
-}));
+const { mockUploadVoice, mockPrepareFinish, mockDiscard, mockSetUploading, mockToast } = vi.hoisted(
+  () => ({
+    mockUploadVoice: vi.fn(),
+    mockPrepareFinish: vi.fn(),
+    mockDiscard: vi.fn(),
+    mockSetUploading: vi.fn(),
+    mockToast: { error: vi.fn() },
+  }),
+);
 
 vi.mock('sonner', () => ({ toast: mockToast }));
 vi.mock('./upload-attachment.js', () => ({
@@ -30,8 +33,9 @@ vi.mock('./voice/use-voice-recorder.js', () => ({
     start: vi.fn(),
     pause: vi.fn(),
     resume: vi.fn(),
-    discard: vi.fn(),
-    finish: mockFinish,
+    discard: mockDiscard,
+    prepareFinish: mockPrepareFinish,
+    finish: vi.fn(),
     setUploading: mockSetUploading,
   })),
 }));
@@ -62,7 +66,7 @@ const UPLOADED: MessageAttachment = {
 describe('useComposerVoice', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockFinish.mockResolvedValue({
+    mockPrepareFinish.mockResolvedValue({
       file: new File([new Uint8Array([1])], 'voice.webm', { type: 'audio/webm' }),
       durationMs: 4_000,
       waveform: [10, 50],
@@ -122,10 +126,10 @@ describe('useComposerVoice', () => {
       }),
     );
     expect(requestScrollEnd).toHaveBeenCalledTimes(1);
-    expect(mockSetUploading).toHaveBeenLastCalledWith(false);
+    expect(mockDiscard).toHaveBeenCalledTimes(1);
   });
 
-  it('при ошибке загрузки показывает тост и снимает флаг uploading', async () => {
+  it('при ошибке загрузки показывает тост и сохраняет черновик для повтора', async () => {
     mockUploadVoice.mockRejectedValueOnce(new Error('network'));
     const onSubmit = vi.fn();
 
@@ -144,6 +148,7 @@ describe('useComposerVoice', () => {
     });
 
     expect(onSubmit).not.toHaveBeenCalled();
+    expect(mockDiscard).not.toHaveBeenCalled();
     expect(mockToast.error).toHaveBeenCalledWith(ui.chat.uploadFailed);
     expect(mockSetUploading).toHaveBeenLastCalledWith(false);
   });

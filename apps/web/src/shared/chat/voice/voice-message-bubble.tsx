@@ -5,6 +5,7 @@ import { ui, type ChatMessage, type MessageAttachment, type Paginated } from '@n
 import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../api-client.js';
+import { useAuthStore } from '../../auth-store.js';
 import { shortPersonName } from '../../lib/format.js';
 import { chatKeys } from '../chat-keys.js';
 import { applyVoiceListenedEvent } from './ws-apply-voice.js';
@@ -84,16 +85,29 @@ export function VoiceMessageBubble({
 
   const markListenedIfNeeded = useCallback(
     (track: VoiceTrack) => {
-      // Находим сообщение в кэше (важно и для автоперехода к следующему голосовому!).
-      const feed = queryClient.getQueryData<Paginated<ChatMessage>>(
-        chatKeys.messages(track.conversationId),
-      );
+      // Находим сообщение в кэше треда (если автопереход идёт в треде) или ленты (#1172).
+      const primaryKey = track.threadRootId
+        ? chatKeys.thread(track.conversationId, track.threadRootId)
+        : chatKeys.messages(track.conversationId);
+      const primaryFeed = queryClient.getQueryData<Paginated<ChatMessage>>(primaryKey);
+      const fallbackFeed = track.threadRootId
+        ? queryClient.getQueryData<Paginated<ChatMessage>>(chatKeys.messages(track.conversationId))
+        : undefined;
       const targetMsg =
         track.messageId === message.id
           ? message
-          : feed?.items.find((item) => item.id === track.messageId);
+          : (primaryFeed?.items.find((item) => item.id === track.messageId) ??
+            fallbackFeed?.items.find((item) => item.id === track.messageId));
       const targetAtt = targetMsg?.attachments.find((a) => a.id === track.attachmentId);
       if (!targetMsg || !targetAtt || targetAtt.listened !== false) return;
+      // Своё голосовое не отправляем на /listened (в т.ч. при автопереходе по очереди).
+      const meId = useAuthStore.getState().user?.id ?? null;
+      if (
+        (targetMsg.id === message.id && mine) ||
+        (meId !== null && targetMsg.author.id === meId)
+      ) {
+        return;
+      }
 
       // Оптимистично гасим точку в кэше до ответа сервера (I4).
       applyVoiceListenedEvent(queryClient, {
@@ -105,7 +119,7 @@ export function VoiceMessageBubble({
         body: {},
       }).catch(() => undefined);
     },
-    [message, queryClient],
+    [message, mine, queryClient],
   );
 
   const handleToggle = useCallback(() => {

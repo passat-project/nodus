@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { registerSessionReset } from '../../session-reset.js';
 import { nextVoiceSpeed, VOICE_SPEEDS, type VoicePlaybackSpeed } from './voice-format.js';
 
 /**
@@ -50,8 +51,10 @@ interface VoicePlayerState {
   pause: () => void;
   /** Полностью закрыть плеер и остановить звук. */
   stop: () => void;
-  /** Остановить плеер, если удалили сообщение, которое сейчас играет. */
+  /** Остановить плеер и вычистить очередь, если удалили сообщение. */
   stopIfMessage: (messageId: string) => void;
+  /** Остановить плеер и вычистить очередь при исключении из беседы (security #1172). */
+  stopIfConversation: (conversationId: string) => void;
 }
 
 function readSavedSpeed(): VoicePlaybackSpeed {
@@ -294,11 +297,54 @@ export const useVoicePlayerStore = create<VoicePlayerState>((set, get) => ({
   },
 
   stopIfMessage(messageId) {
-    if (get().active?.messageId === messageId) {
+    const state = get();
+    const removedIds = new Set<string>();
+    if (state.active?.messageId === messageId) removedIds.add(state.active.attachmentId);
+    const nextQueue = state.queue.filter((item) => {
+      if (item.messageId === messageId) {
+        removedIds.add(item.attachmentId);
+        return false;
+      }
+      return true;
+    });
+    const nextPositions = { ...state.positions };
+    for (const id of removedIds) delete nextPositions[id];
+    if (state.active?.messageId === messageId) {
       get().stop();
+      set({ positions: nextPositions });
+    } else if (removedIds.size > 0) {
+      set({ queue: nextQueue, positions: nextPositions });
+    }
+  },
+
+  stopIfConversation(conversationId) {
+    const state = get();
+    const removedIds = new Set<string>();
+    if (state.active?.conversationId === conversationId) removedIds.add(state.active.attachmentId);
+    const nextQueue = state.queue.filter((item) => {
+      if (item.conversationId === conversationId) {
+        removedIds.add(item.attachmentId);
+        return false;
+      }
+      return true;
+    });
+    const nextPositions = { ...state.positions };
+    for (const id of removedIds) delete nextPositions[id];
+    if (state.active?.conversationId === conversationId) {
+      get().stop();
+      set({ positions: nextPositions });
+    } else if (removedIds.size > 0) {
+      set({ queue: nextQueue, positions: nextPositions });
     }
   },
 }));
+
+// Изоляция сессий на общем ПК (AUD-005, security #1172): выход или смена
+// пользователя немедленно останавливает звук, чистит очередь и позиции.
+registerSessionReset(() => {
+  useVoicePlayerStore.getState().stop();
+  useVoicePlayerStore.setState({ positions: {} });
+});
 
 /** Сброс синглтона HTMLAudioElement для изоляции unit-тестов. */
 export function resetVoiceAudioForTests(): void {

@@ -129,10 +129,18 @@ export class AttachmentsService {
     let row: AttachmentRow;
     try {
       // Для голосовых перепроверяем аудиопоток и реальную длительность через ffprobe,
-      // если бинарь доступен в окружении (#1172): битые/подменённые файлы отклоняются
-      // сразу с компенсацией объекта хранилища.
+      // а при отсутствии/невалидности клиентской волны вычисляем её через ffmpeg (#1172):
+      // битые/подменённые файлы отклоняются сразу с компенсацией объекта хранилища.
       if (isVoice && this.voiceProbe) {
-        const outcome = await this.voiceProbe.probeStoredFile(fileId);
+        const outcome = await this.voiceProbe.probeStoredFile(fileId, {
+          needWaveform: waveform === null,
+        });
+        if (outcome.status === 'busy') {
+          throw new DomainException(
+            ErrorCode.RATE_LIMITED,
+            'Too many concurrent voice uploads, please retry shortly',
+          );
+        }
         if (outcome.status === 'invalid') {
           throw new DomainException(
             ErrorCode.VALIDATION_FAILED,
@@ -141,8 +149,13 @@ export class AttachmentsService {
               : 'Uploaded file does not contain a valid audio stream',
           );
         }
-        if (outcome.status === 'ok' && outcome.probe.durationMs !== null) {
-          durationMs = outcome.probe.durationMs;
+        if (outcome.status === 'ok') {
+          if (outcome.probe.durationMs !== null) {
+            durationMs = outcome.probe.durationMs;
+          }
+          if (waveform === null && outcome.waveform !== null) {
+            waveform = outcome.waveform;
+          }
         }
       }
       // Лимит атомарно (аудит #317): лок владельца → перечёт → INSERT в одной

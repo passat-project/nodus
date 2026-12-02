@@ -11,6 +11,7 @@ const { mockToast, mockEngine } = vi.hoisted(() => ({
   mockEngine: {
     start: vi.fn(),
     pause: vi.fn(),
+    prepareFinished: vi.fn(),
     finish: vi.fn(),
     discard: vi.fn(),
   },
@@ -45,11 +46,16 @@ describe('useVoiceRecorder', () => {
     vi.clearAllMocks();
     mockEngine.start.mockResolvedValue(undefined);
     mockEngine.pause.mockResolvedValue(makeDraft());
-    mockEngine.finish.mockResolvedValue({
+    const finishedRecording = {
       file: new File([new Uint8Array([1, 2])], 'voice.webm', { type: 'audio/webm' }),
       durationMs: 3_400,
       waveform: [15, 60, 40],
+    };
+    mockEngine.prepareFinished.mockResolvedValue({
+      recording: finishedRecording,
+      draft: makeDraft(),
     });
+    mockEngine.finish.mockResolvedValue(finishedRecording);
   });
 
   afterEach(() => {
@@ -105,7 +111,7 @@ describe('useVoiceRecorder', () => {
     act(() => {
       result.current.setUploading(false);
     });
-    expect(result.current.mode).toBe('idle');
+    expect(result.current.mode).toBe('paused');
 
     const finished = await act(async () => result.current.finish());
     expect(finished?.durationMs).toBe(3_400);
@@ -114,6 +120,23 @@ describe('useVoiceRecorder', () => {
 
     unmount();
     expect(mockEngine.discard).toHaveBeenCalled();
+  });
+
+  it('сбрасывает состояние и черновик при смене resetKey без размонтирования', async () => {
+    const { result, rerender } = renderHook(({ key }) => useVoiceRecorder(key), {
+      initialProps: { key: 'conv-a' },
+    });
+    await act(async () => {
+      await result.current.start();
+      await result.current.pause();
+    });
+    expect(result.current.mode).toBe('paused');
+    expect(result.current.draft).not.toBeNull();
+
+    rerender({ key: 'conv-b' });
+    expect(result.current.mode).toBe('idle');
+    expect(result.current.draft).toBeNull();
+    expect(result.current.durationMs).toBe(0);
   });
 
   it('pause с пустым результатом сбрасывает черновик; ошибки микрофона показывают профильные тосты', async () => {
@@ -156,7 +179,7 @@ describe('useVoiceRecorder', () => {
     expect(result.current.mode).toBe('idle');
 
     // finish с too-short → info-тост и сброс
-    mockEngine.finish.mockRejectedValueOnce(new Error('too-short'));
+    mockEngine.prepareFinished.mockRejectedValueOnce(new Error('too-short'));
     const res = await act(async () => result.current.finish());
     expect(res).toBeNull();
     expect(mockToast.info).toHaveBeenCalledWith(ui.chat.voiceTooShort);

@@ -38,7 +38,8 @@ describe('VoiceMiniPlayer', () => {
   });
 
   it('скрыт без активного трека и показывает автора, Play/Pause, скорость, перемотку, прыжок и закрытие', () => {
-    const { container, rerender } = render(<VoiceMiniPlayer />);
+    const onJumpOutside = vi.fn();
+    const { container, rerender } = render(<VoiceMiniPlayer onJumpOutside={onJumpOutside} />);
     expect(container.firstChild).toBeNull();
 
     useVoicePlayerStore.setState({
@@ -49,7 +50,7 @@ describe('VoiceMiniPlayer', () => {
       durationMs: 12_000,
       playbackRate: 1,
     });
-    rerender(<VoiceMiniPlayer />);
+    rerender(<VoiceMiniPlayer onJumpOutside={onJumpOutside} />);
 
     expect(screen.getByText('Иван Петров')).toBeTruthy();
 
@@ -62,9 +63,10 @@ describe('VoiceMiniPlayer', () => {
     fireEvent.click(screen.getByRole('button', { name: /Скорость/i }));
     expect(useVoicePlayerStore.getState().playbackRate).toBe(1.5);
 
-    // Переход к исходному сообщению
+    // Переход к исходному сообщению (вне ChatHostProvider вызывает onJumpOutside + jump-store)
     const jumpSpy = vi.spyOn(useJumpStore.getState(), 'request');
     fireEvent.click(screen.getByTitle(ui.chat.voiceMiniPlayerJump));
+    expect(onJumpOutside).toHaveBeenCalledWith('conv-mini-1', 'msg-mini-1', null);
     expect(jumpSpy).toHaveBeenCalledWith('conv-mini-1', 'msg-mini-1', null);
 
     // Перемотка по нижней полосе прогресса

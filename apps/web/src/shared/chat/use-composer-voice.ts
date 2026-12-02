@@ -31,7 +31,9 @@ export function useComposerVoice({
 
   const sendVoice = useCallback(async (): Promise<void> => {
     if (recorder.mode === 'uploading') return;
-    const finished = await recorder.finish();
+    // Собираем файл без удаления черновика: при ошибке сети/сервера запись
+    // остаётся в композере и пользователь может повторить отправку (#1172).
+    const finished = await recorder.prepareFinish();
     if (!finished) return;
     recorder.setUploading(true);
     try {
@@ -57,10 +59,10 @@ export function useComposerVoice({
         edit: null,
         urgent: draft.urgent,
       });
+      recorder.discard();
       requestScrollEnd();
     } catch {
       toast.error(ui.chat.uploadFailed);
-    } finally {
       recorder.setUploading(false);
     }
   }, [draft.reply, draft.text, draft.urgent, draftMentions, onSubmit, recorder, requestScrollEnd]);

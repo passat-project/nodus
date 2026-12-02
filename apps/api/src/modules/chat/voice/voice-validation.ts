@@ -80,11 +80,45 @@ export function parseWaveformField(raw: string | undefined): number[] | null {
   return resampleWaveformPeaks(numeric, VOICE_WAVEFORM_BARS);
 }
 
-/** Проверяет, что длительность голосового укладывается в потолок 10 мин + допуск. */
+/**
+ * Проверяет, что длительность голосового укладывается в потолок 10 мин + допуск.
+ * Осознанный компромисс для WebM без EBML-элемента Duration (Chromium MediaRecorder,
+ * Chrome bug #642012): при `durationMs === null` разрешаем загрузку, опираясь на
+ * жёсткий серверный потолок размера `MAX_VOICE_BYTES = 25 МБ` и проверку аудиопотока
+ * через `ffprobe`. При наличии длительности потолок 10 мин применяется строго.
+ */
 export function isVoiceDurationAllowed(durationMs: number | null | undefined): boolean {
   if (durationMs === null || durationMs === undefined) return true;
   if (!Number.isFinite(durationMs) || durationMs < 0) return false;
   return durationMs <= MAX_VOICE_DURATION_MS + VOICE_DURATION_TOLERANCE_MS;
+}
+
+/**
+ * Вычисляет нормализованные пики звуковой волны (0..100) из сырого буфера
+ * mono 16-bit signed little-endian PCM (выход `ffmpeg -ac 1 -f s16le`).
+ * Используется на сервере, если клиент не прислал `waveform` или прислал битое поле (#1172).
+ */
+export function computeWaveformFromPcm16(
+  pcmBuffer: Buffer,
+  targetBars: number = VOICE_WAVEFORM_BARS,
+): number[] | null {
+  const sampleCount = Math.floor(pcmBuffer.byteLength / 2);
+  if (sampleCount === 0 || targetBars <= 0) return null;
+  const rawRms: number[] = [];
+  for (let i = 0; i < targetBars; i += 1) {
+    const start = Math.floor((i * sampleCount) / targetBars);
+    const end = Math.max(start + 1, Math.floor(((i + 1) * sampleCount) / targetBars));
+    let sumSq = 0;
+    let count = 0;
+    for (let j = start; j < end && j < sampleCount; j += 1) {
+      const sample = pcmBuffer.readInt16LE(j * 2) / 32_768;
+      sumSq += sample * sample;
+      count += 1;
+    }
+    rawRms.push(count > 0 ? Math.sqrt(sumSq / count) : 0);
+  }
+  const maxRms = Math.max(...rawRms, 0.01);
+  return rawRms.map((value) => Math.max(0, Math.min(100, Math.round((value / maxRms) * 100))));
 }
 
 interface RawAudioStream {

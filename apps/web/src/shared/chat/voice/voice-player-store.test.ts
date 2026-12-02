@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetSessionState } from '../../session-reset.js';
 import {
   resetVoiceAudioForTests,
   useVoicePlayerStore,
@@ -168,5 +169,32 @@ describe('useVoicePlayerStore (#1172)', () => {
     expect(useVoicePlayerStore.getState().playing).toBe(false);
     fakeAudio.emit('error');
     expect(useVoicePlayerStore.getState().error).toBe('load_failed');
+  });
+
+  it('чистит очередь и позиции при удалении сообщения, исключении из беседы и смене сессии (security)', async () => {
+    useVoicePlayerStore.getState().toggle(TRACK_1, [TRACK_1, TRACK_2]);
+    await Promise.resolve();
+    useVoicePlayerStore.getState().seek('att-2', 5_000);
+
+    // Удаление следующего в очереди сообщения вычищает его из queue и positions, не прерывая active.
+    useVoicePlayerStore.getState().stopIfMessage('msg-2');
+    expect(useVoicePlayerStore.getState().active?.attachmentId).toBe('att-1');
+    expect(useVoicePlayerStore.getState().queue).toHaveLength(1);
+    expect(useVoicePlayerStore.getState().positions['att-2']).toBeUndefined();
+
+    // Исключение из беседы останавливает активный трек этой беседы и чистит позиции.
+    useVoicePlayerStore.getState().stopIfConversation('conv-1');
+    expect(useVoicePlayerStore.getState().active).toBeNull();
+    expect(useVoicePlayerStore.getState().queue).toEqual([]);
+
+    // Сброс сессии (AUD-005): останавливает звук и очищает активный трек, очередь и позиции.
+    useVoicePlayerStore.getState().toggle(TRACK_1, [TRACK_1, TRACK_2]);
+    await Promise.resolve();
+    useVoicePlayerStore.getState().seek('att-1', 9_000);
+    resetSessionState();
+    expect(useVoicePlayerStore.getState().active).toBeNull();
+    expect(useVoicePlayerStore.getState().playing).toBe(false);
+    expect(useVoicePlayerStore.getState().queue).toEqual([]);
+    expect(useVoicePlayerStore.getState().positions).toEqual({});
   });
 });

@@ -170,8 +170,15 @@ export class VoiceRecorderEngine {
     return this.draft;
   }
 
-  /** Завершить запись (из живого состояния или из паузы) и вернуть File для отправки. */
-  async finish(): Promise<FinishedVoiceRecording> {
+  /**
+   * Собрать итоговый File для отправки БЕЗ удаления локального черновика (#1172):
+   * позволяет сохранить запись при ошибке сети и повторить отправку.
+   * Вызывающий обязан вызвать `discard()` после успешной загрузки.
+   */
+  async prepareFinished(): Promise<{
+    recording: FinishedVoiceRecording;
+    draft: VoiceRecordingDraft;
+  }> {
     const readyDraft =
       this.recorder && this.recorder.state !== 'inactive' ? await this.pause() : this.draft;
     if (!readyDraft || readyDraft.durationMs < MIN_VOICE_DURATION_MS) {
@@ -181,13 +188,21 @@ export class VoiceRecorderEngine {
     const file = new File([readyDraft.blob], `voice-${stamp}.${readyDraft.ext}`, {
       type: readyDraft.mime,
     });
-    const result: FinishedVoiceRecording = {
-      file,
-      durationMs: readyDraft.durationMs,
-      waveform: readyDraft.waveform,
+    return {
+      recording: {
+        file,
+        durationMs: readyDraft.durationMs,
+        waveform: readyDraft.waveform,
+      },
+      draft: readyDraft,
     };
+  }
+
+  /** Завершить запись (из живого состояния или из паузы), вернуть File и очистить черновик. */
+  async finish(): Promise<FinishedVoiceRecording> {
+    const { recording } = await this.prepareFinished();
     this.discard();
-    return result;
+    return recording;
   }
 
   /** Полностью сбросить запись, освободить микрофон и удалить локальный черновик. */

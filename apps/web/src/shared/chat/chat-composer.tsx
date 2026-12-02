@@ -259,6 +259,7 @@ export function ChatComposer({
   function onSubmitForm(event: FormEvent) {
     event.preventDefault();
     if (voice.hasDraft) {
+      if (limit.over) return;
       void voice.sendVoice();
       return;
     }
@@ -290,8 +291,11 @@ export function ChatComposer({
         dismiss: suggest.dismiss,
       },
       submit: () => {
-        if (voice.hasDraft) void voice.sendVoice();
-        else submit();
+        if (voice.hasDraft) {
+          if (!limit.over) void voice.sendVoice();
+        } else {
+          submit();
+        }
       },
       insertNewline,
       pendingForward: pending !== null,
@@ -522,7 +526,7 @@ export function ChatComposer({
                   </Button>
                 )}
                 <ComposerSendButton
-                  sendVisible={sendVisible || voice.hasDraft}
+                  sendVisible={sendVisible || (voice.hasDraft && !limit.over)}
                   editing={draft.edit !== null}
                   align={align}
                   running={running}

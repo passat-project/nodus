@@ -250,9 +250,11 @@ export class MessageDtoMapper {
       threadRootId: row.threadRootId,
       threadRepliesCount: 0,
       reactions: [],
+      // Общий broadcast-DTO события chat.message_sent не привязан к зрителю:
+      // отдаём listened: false (клиент нормализует для автора по author.id === meId, #1172).
       attachments: ctx.attachments.map((a) =>
         toAttachmentDto(a, this.signedUrls, {
-          listened: row.authorId === ctx.viewerId,
+          listened: false,
         }),
       ),
       editedAt: null,

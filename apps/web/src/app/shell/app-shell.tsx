@@ -15,8 +15,9 @@ import { registerCardBridge, registerReplaceTopMessenger } from '../../shared/li
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { startAttentionTracking } from '../../shared/attention/attention-store.js';
 import { startModalLayerTracking } from '../../shared/attention/modal-layers.js';
-import { stageMessengerThread } from '../../shared/chat/messenger-nav.js';
+import { chatMessageUrl, stageMessengerThread } from '../../shared/chat/messenger-nav.js';
 import { ChatDialogHosts } from '../../shared/chat/dialog-hosts.js';
+import { VoiceMiniPlayer } from '../../shared/chat/voice/voice-mini-player.js';
 import { TaskCreateHost } from '../../shared/tasks/task-create-host.js';
 import { ProjectCreateHost } from '../../features/projects/components/project-create-host.js';
 import { NumberConfirmHost } from '../../shared/custom-fields/number-confirm.js';
@@ -247,6 +248,13 @@ export function AppShell() {
                 data-soft-frame
               >
                 <TopBar />
+                {/* Глобальный мини-плеер голосовых (#1172): живёт на уровне
+                    оболочки — не пропадает при переходе в другой раздел портала. */}
+                <VoiceMiniPlayer
+                  onJumpOutside={(convId, msgId, threadRootId) =>
+                    void navigate({ href: chatMessageUrl(convId, msgId, { threadRootId }) })
+                  }
+                />
                 {/* Личные уведомления — колонка ПОД линией топбара (#1038):
                     absolute внутри рамы, якорится к реальному низу шапки
                     (3.5rem в том же rem-пространстве + ясный зазор), правый

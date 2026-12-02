@@ -14,7 +14,14 @@ import { useVoicePlayerStore } from './voice-player-store.js';
  * вводе текста или смене беседы). Показывает автора, интерактивный прогресс,
  * время, скорость 1×/1.5×/2×, клик перехода к исходному сообщению и закрытие.
  */
-export function VoiceMiniPlayer({ className }: { className?: string }) {
+export function VoiceMiniPlayer({
+  className,
+  onJumpOutside,
+}: {
+  className?: string;
+  /** Навигация к сообщению, когда плеер смонтирован вне ChatHostProvider (в AppShell). */
+  onJumpOutside?: (conversationId: string, messageId: string, threadRootId: string | null) => void;
+}) {
   const active = useVoicePlayerStore((s) => s.active);
   const playing = useVoicePlayerStore((s) => s.playing);
   const loading = useVoicePlayerStore((s) => s.loading);
@@ -35,7 +42,11 @@ export function VoiceMiniPlayer({ className }: { className?: string }) {
 
   function handleJump(): void {
     if (!active) return;
-    host?.openConversation(active.conversationId, active.threadRootId);
+    if (host) {
+      host.openConversation(active.conversationId, active.threadRootId);
+    } else if (onJumpOutside) {
+      onJumpOutside(active.conversationId, active.messageId, active.threadRootId);
+    }
     useJumpStore.getState().request(active.conversationId, active.messageId, active.threadRootId);
   }
 

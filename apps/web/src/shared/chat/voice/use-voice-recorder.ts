@@ -37,6 +37,8 @@ export interface UseVoiceRecorderResult {
   pause: () => Promise<void>;
   resume: () => Promise<void>;
   discard: () => void;
+  /** Собрать File без удаления черновика (для безопасного ретрая при сбое загрузки). */
+  prepareFinish: () => Promise<FinishedVoiceRecording | null>;
   finish: () => Promise<FinishedVoiceRecording | null>;
   setUploading: (value: boolean) => void;
 }
@@ -63,12 +65,18 @@ export function useVoiceRecorder(resetKey: string): UseVoiceRecorderResult {
     setDraft(null);
   }, []);
 
-  // Смена беседы или размонтирование — обязательно освобождаем микрофон и objectURL.
+  // Смена беседы (resetKey) или размонтирование — синхронно освобождаем микрофон,
+  // objectURL и сбрасываем React-состояние хука, чтобы UI не держал отозванный черновик.
+  const prevResetKeyRef = useRef(resetKey);
   useEffect(() => {
+    if (prevResetKeyRef.current !== resetKey) {
+      prevResetKeyRef.current = resetKey;
+      discard();
+    }
     return () => {
       engineRef.current?.discard();
     };
-  }, [resetKey]);
+  }, [discard, resetKey]);
 
   const startSegment = useCallback(async () => {
     // Ставим глобальный плеер на паузу, чтобы звук динамика не попадал в микрофон.
@@ -129,16 +137,16 @@ export function useVoiceRecorder(resetKey: string): UseVoiceRecorderResult {
     await startSegment();
   }, [startSegment]);
 
-  const finish = useCallback(async (): Promise<FinishedVoiceRecording | null> => {
+  const prepareFinish = useCallback(async (): Promise<FinishedVoiceRecording | null> => {
     const engine = engineRef.current;
     if (!engine) return null;
     try {
-      const finished = await engine.finish();
-      setDraft(null);
-      setDurationMs(0);
-      setLiveLevels([]);
-      setMode('idle');
-      return finished;
+      const { recording, draft: readyDraft } = await engine.prepareFinished();
+      // Сохраняем черновик в состоянии на время загрузки: при сбое сети запись не теряется.
+      setDraft(readyDraft);
+      setDurationMs(readyDraft.durationMs);
+      setMode('paused');
+      return recording;
     } catch (error) {
       const code = (error instanceof Error ? error.message : 'error') as VoiceRecorderErrorCode;
       showMicErrorToast(code);
@@ -149,8 +157,15 @@ export function useVoiceRecorder(resetKey: string): UseVoiceRecorderResult {
     }
   }, [discard]);
 
+  const finish = useCallback(async (): Promise<FinishedVoiceRecording | null> => {
+    const recording = await prepareFinish();
+    if (!recording) return null;
+    discard();
+    return recording;
+  }, [discard, prepareFinish]);
+
   const setUploading = useCallback((value: boolean) => {
-    setMode((prev) => (value ? 'uploading' : prev === 'uploading' ? 'idle' : prev));
+    setMode((prev) => (value ? 'uploading' : prev === 'uploading' ? 'paused' : prev));
   }, []);
 
   return {
@@ -162,6 +177,7 @@ export function useVoiceRecorder(resetKey: string): UseVoiceRecorderResult {
     pause,
     resume,
     discard,
+    prepareFinish,
     finish,
     setUploading,
   };

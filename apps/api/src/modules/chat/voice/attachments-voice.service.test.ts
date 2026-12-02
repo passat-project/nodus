@@ -13,8 +13,10 @@ function makeService(
     | {
         status: 'ok';
         probe: { durationMs: number | null; streamIndex: number; codecName: string | null };
+        waveform: number[] | null;
       }
     | { status: 'invalid'; reason: 'no_audio_stream' | 'too_long' }
+    | { status: 'busy' }
     | { status: 'unavailable' },
 ) {
   const storage = {
@@ -55,6 +57,7 @@ describe('AttachmentsService — голосовые сообщения (#1172)',
     const { service, repo } = makeService({
       status: 'ok',
       probe: { durationMs: 14_500, streamIndex: 0, codecName: 'opus' },
+      waveform: null,
     });
     const dto = await service.upload(
       OWNER,
@@ -125,5 +128,31 @@ describe('AttachmentsService — голосовые сообщения (#1172)',
     ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     expect(repo.insertAttachment).not.toHaveBeenCalled();
     expect(storage.remove).toHaveBeenCalledWith([FILE_ID]);
+  });
+
+  it('подставляет серверную волну при отсутствии клиентской и отклоняет busy с 429 RATE_LIMITED', async () => {
+    const serverWave = [10, 40, 80, 30];
+    const okCtx = makeService({
+      status: 'ok',
+      probe: { durationMs: 5_000, streamIndex: 0, codecName: 'opus' },
+      waveform: serverWave,
+    });
+    const dto = await okCtx.service.upload(
+      OWNER,
+      { name: 'voice.webm', mime: 'audio/webm', size: 1024, kind: 'voice' },
+      Readable.from([Buffer.from('audio')]),
+    );
+    expect(okCtx.voiceProbe?.probeStoredFile).toHaveBeenCalledWith(FILE_ID, { needWaveform: true });
+    expect(dto.waveform).toEqual(serverWave);
+
+    const busyCtx = makeService({ status: 'busy' });
+    await expect(
+      busyCtx.service.upload(
+        OWNER,
+        { name: 'voice.webm', mime: 'audio/webm', size: 1024, kind: 'voice' },
+        Readable.from([Buffer.from('audio')]),
+      ),
+    ).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(busyCtx.storage.remove).toHaveBeenCalledWith([FILE_ID]);
   });
 });
