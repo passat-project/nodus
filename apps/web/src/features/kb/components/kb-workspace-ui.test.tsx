@@ -115,10 +115,19 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     fireEvent.click(screen.getAllByRole('button', { name: ui.kb.toc })[0]!);
     const tocBtn = await screen.findByRole('button', { name: /Зачем нужен портал Nodus/i });
     fireEvent.click(tocBtn);
-    fireEvent.click(screen.getByRole('switch'));
 
-    // Серия быстрых двойных кликов подряд (detail 1→2→3→4) сворачивает и сразу разворачивает папку без паузы.
+    // Фильтр дерева внутри строки поиска (переключение «Показать архив») и ПКМ-меню по узлу дерева.
+    const filterBtn = screen.getByTitle(ui.kb.filterButton);
+    fireEvent.pointerDown(filterBtn, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText(ui.kb.showArchived));
+    // Дожидаемся перерисовки дерева после смены фильтра includeArchived.
+    await screen.findByRole('button', { name: 'Навигация и единый поиск' });
+
+    // ПКМ по узлу дерева открывает контекстное меню, а серия быстрых двойных кликов сворачивает и разворачивает папку.
     const folderBtn = screen.getAllByRole('button', { name: 'Начало работы' })[0]!;
+    fireEvent.contextMenu(folderBtn, { button: 2, clientX: 10, clientY: 10 });
+    expect(await screen.findByText(ui.kb.newChildPage)).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(folderBtn, { detail: 1 });
     fireEvent.click(folderBtn, { detail: 2 });
     await waitFor(() => {

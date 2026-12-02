@@ -1,5 +1,4 @@
-import type { ReactNode } from 'react';
-import { AlertTriangle, FilePlus2, FolderPlus, Pin, Settings2 } from 'lucide-react';
+import { AlertTriangle, FilePlus2, FolderPlus, Pin } from 'lucide-react';
 import { ui, type KbPageDetail, type KbSpaceDetail, type KbTreeItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -137,56 +136,6 @@ export function KbCreateNodeDialog({
         </form>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * Верхняя шапка пустой/обзорной базы знаний (`h-14`, 56px), совпадающая по линии
- * с шапкой `[Поиск… | +]` слева: гарантирует доступ к переключателю баз и настройкам,
- * даже когда в текущей базе ещё нет ни одной статьи.
- */
-export function KbSpaceEmptyHeader({
-  space,
-  spaceSwitcher,
-  headerExtra,
-  onOpenSettings,
-}: {
-  space: KbSpaceDetail | undefined;
-  spaceSwitcher?: ReactNode;
-  headerExtra?: ReactNode;
-  onOpenSettings: () => void;
-}) {
-  return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        {spaceSwitcher ? (
-          spaceSwitcher
-        ) : (
-          <span
-            title={space?.name}
-            className="min-w-0 truncate px-1 text-sm font-semibold text-foreground"
-          >
-            {space?.name ?? '…'}
-          </span>
-        )}
-      </div>
-      <div className="flex shrink-0 items-center gap-0.5">
-        {headerExtra}
-        {space?.access.canManage ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            title={t.editSpace}
-            aria-label={t.editSpace}
-            className="size-8"
-            onClick={onOpenSettings}
-          >
-            <Settings2 className="size-4" />
-          </Button>
-        ) : null}
-      </div>
-    </header>
   );
 }
 

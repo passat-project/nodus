@@ -23,7 +23,6 @@ import {
   KbCreateNodeDialog,
   KbPageReaderBody,
   KbReadOnlyBanner,
-  KbSpaceEmptyHeader,
   KbSpaceOverview,
   KbTreeSkeleton,
 } from './kb-space-overview.js';
@@ -194,13 +193,6 @@ export function KbSpaceWorkspace({
   const togglePin = (item: Pick<KbTreeItem, 'id' | 'isPinned'>) =>
     updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } });
   const resolvedSpaceSwitcher = renderSpaceSwitcher?.({ canManage, onOpenSettings: openSettings });
-  const emptyHeader = (
-    <KbSpaceEmptyHeader
-      space={space}
-      spaceSwitcher={resolvedSpaceSwitcher}
-      onOpenSettings={openSettings}
-    />
-  );
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
@@ -234,78 +226,83 @@ export function KbSpaceWorkspace({
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+          <KbArticleHeader
+            page={page ?? null}
+            spaceName={space?.name}
+            editing={editing}
+            rightOpen={rightOpen}
+            spaceSwitcher={resolvedSpaceSwitcher}
+            onSelectBreadcrumb={guardSelectPage}
+            onStartEdit={() => {
+              setConflict(null);
+              setEditing(true);
+            }}
+            onPublishToggle={() => {
+              if (!page) return;
+              updatePage.mutate({
+                pageId: page.id,
+                input: { status: page.status === 'published' ? 'draft' : 'published' },
+              });
+            }}
+            onTogglePin={() => {
+              if (page) togglePin(page);
+            }}
+            onToggleRightPanel={() => setRightOpen((prev) => !prev)}
+            onArchive={() => {
+              if (page) void handleArchiveItem(page);
+            }}
+            onRestore={() => {
+              if (page) lifecycle.restore.mutate(page.id);
+            }}
+            onDelete={() => {
+              if (page) void handleDeleteItem(page);
+            }}
+            onOpenSpaceSettings={openSettings}
+          />
+
           {!page ? (
-            <>
-              {emptyHeader}
-              {selectedPageId && pageLoading ? (
-                <KbArticleSkeleton />
+            selectedPageId && pageLoading ? (
+              <KbArticleSkeleton />
+            ) : (
+              <KbSpaceOverview
+                space={space}
+                treeItems={treeItems}
+                canEdit={canEdit}
+                onCreateNode={openCreate}
+                onSelectPage={guardSelectPage}
+              />
+            )
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+              {editing && page.access.canEdit && page.status !== 'archived' ? (
+                <KbEditor
+                  key={`${page.id}-v${page.version}`}
+                  initialTitle={page.title}
+                  initialMarkdown={page.contentMarkdown}
+                  attachments={page.attachments}
+                  saving={updatePage.isPending}
+                  conflict={conflict}
+                  onSave={handleSaveEditor}
+                  onCancel={() => {
+                    if (!dirty || window.confirm(t.unsavedConfirm)) resetEditor();
+                  }}
+                  onLoadFresh={() => {
+                    setConflict(null);
+                    setDirty(false);
+                    void refetchPage();
+                  }}
+                  onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
+                  onDirtyChange={setDirty}
+                />
               ) : (
-                <KbSpaceOverview
-                  space={space}
-                  treeItems={treeItems}
+                <KbPageReaderBody
+                  page={page}
                   canEdit={canEdit}
-                  onCreateNode={openCreate}
-                  onSelectPage={guardSelectPage}
+                  onCreateChild={openCreate}
+                  onNavigatePage={guardSelectPage}
                 />
               )}
-            </>
-          ) : (
-            <>
-              <KbArticleHeader
-                page={page}
-                editing={editing}
-                rightOpen={rightOpen}
-                spaceSwitcher={resolvedSpaceSwitcher}
-                onSelectBreadcrumb={guardSelectPage}
-                onStartEdit={() => {
-                  setConflict(null);
-                  setEditing(true);
-                }}
-                onPublishToggle={() =>
-                  updatePage.mutate({
-                    pageId: page.id,
-                    input: { status: page.status === 'published' ? 'draft' : 'published' },
-                  })
-                }
-                onTogglePin={() => togglePin(page)}
-                onToggleRightPanel={() => setRightOpen((prev) => !prev)}
-                onArchive={() => void handleArchiveItem(page)}
-                onRestore={() => lifecycle.restore.mutate(page.id)}
-                onDelete={() => void handleDeleteItem(page)}
-                onOpenSpaceSettings={openSettings}
-              />
-
-              <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                {editing && page.access.canEdit && page.status !== 'archived' ? (
-                  <KbEditor
-                    key={`${page.id}-v${page.version}`}
-                    initialTitle={page.title}
-                    initialMarkdown={page.contentMarkdown}
-                    attachments={page.attachments}
-                    saving={updatePage.isPending}
-                    conflict={conflict}
-                    onSave={handleSaveEditor}
-                    onCancel={() => {
-                      if (!dirty || window.confirm(t.unsavedConfirm)) resetEditor();
-                    }}
-                    onLoadFresh={() => {
-                      setConflict(null);
-                      setDirty(false);
-                      void refetchPage();
-                    }}
-                    onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
-                    onDirtyChange={setDirty}
-                  />
-                ) : (
-                  <KbPageReaderBody
-                    page={page}
-                    canEdit={canEdit}
-                    onCreateChild={openCreate}
-                    onNavigatePage={guardSelectPage}
-                  />
-                )}
-              </div>
-            </>
+            </div>
           )}
         </div>
 

@@ -30,7 +30,9 @@ const t = ui.kb;
 
 /** Параметры верхней панели карточки статьи/папки (`KbArticleHeader`). */
 export interface KbArticleHeaderProps {
-  page: KbPageDetail;
+  /** Текущая статья или `null`, когда статья грузится либо база пуста (шапка не перемонтируется). */
+  page: KbPageDetail | null;
+  spaceName?: string;
   editing: boolean;
   rightOpen: boolean;
   /** Кликабельный переключатель базы знаний — первый узел хлебных крошек шапки. */
@@ -47,12 +49,13 @@ export interface KbArticleHeaderProps {
 }
 
 /**
- * Верхняя панель карточки статьи/папки (#1208) с канонической высотой `h-14` (56px),
+ * Верхняя панель центральной зоны БЗ (#1208) с канонической высотой `h-14` (56px),
  * совпадающей по горизонтальному бордюру с шапкой `[Поиск… | +]` слева и правой панелью.
- * Первым узлом крошек выступает переключатель базы знаний, за ним — родительские разделы.
+ * Монтируется постоянно (в т.ч. во время загрузки статьи), чтобы выпадающий переключатель базы не закрывался.
  */
 export function KbArticleHeader({
   page,
+  spaceName,
   editing,
   rightOpen,
   spaceSwitcher,
@@ -66,13 +69,14 @@ export function KbArticleHeader({
   onDelete,
   onOpenSpaceSettings,
 }: KbArticleHeaderProps) {
-  const canEdit = page.access.canEdit && page.status !== 'archived';
-  const showArchivedDelete = page.access.canEdit && page.status === 'archived';
-  const showSpaceSettings = Boolean(page.access.canManage && onOpenSpaceSettings);
+  const canEdit = Boolean(page && page.access.canEdit && page.status !== 'archived');
+  const showArchivedDelete = Boolean(page && page.access.canEdit && page.status === 'archived');
+  const showSpaceSettings = Boolean(page?.access.canManage && onOpenSpaceSettings);
   const hasSecondaryActions = canEdit || showArchivedDelete || showSpaceSettings;
 
   /** Копирует постоянную ссылку на текущую статью в буфер обмена. */
   const copyLink = () => {
+    if (!page) return;
     const url = `${window.location.origin}/kb/pages/${page.id}`;
     void navigator.clipboard
       .writeText(url)
@@ -88,10 +92,10 @@ export function KbArticleHeader({
       >
         {spaceSwitcher ?? (
           <span className="truncate px-1 text-sm font-semibold text-foreground">
-            {page.spaceName}
+            {page?.spaceName ?? spaceName ?? '…'}
           </span>
         )}
-        {page.breadcrumbs.map((crumb) => (
+        {page?.breadcrumbs.map((crumb) => (
           <span key={crumb.id} className="flex min-w-0 items-center gap-1">
             <ChevronRight className="size-3.5 shrink-0 opacity-60" />
             <button
@@ -105,116 +109,120 @@ export function KbArticleHeader({
         ))}
       </nav>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        {page.status === 'draft' ? <NodeChip tone="warning">{t.status.draft}</NodeChip> : null}
-        {page.status === 'archived' ? <NodeChip tone="muted">{t.status.archived}</NodeChip> : null}
+      {page ? (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {page.status === 'draft' ? <NodeChip tone="warning">{t.status.draft}</NodeChip> : null}
+          {page.status === 'archived' ? (
+            <NodeChip tone="muted">{t.status.archived}</NodeChip>
+          ) : null}
 
-        {page.access.readOnlyReason === 'project_archived' ? (
-          <NodeChip tone="muted">{t.readOnlyBadge}</NodeChip>
-        ) : null}
+          {page.access.readOnlyReason === 'project_archived' ? (
+            <NodeChip tone="muted">{t.readOnlyBadge}</NodeChip>
+          ) : null}
 
-        {!editing && canEdit && page.kind === 'page' && page.status === 'draft' ? (
-          <Button type="button" variant="outline" size="sm" onClick={onPublishToggle}>
-            <Send className="mr-1.5 size-3.5" />
-            {t.publish}
-          </Button>
-        ) : null}
+          {!editing && canEdit && page.kind === 'page' && page.status === 'draft' ? (
+            <Button type="button" variant="outline" size="sm" onClick={onPublishToggle}>
+              <Send className="mr-1.5 size-3.5" />
+              {t.publish}
+            </Button>
+          ) : null}
 
-        {!editing && canEdit ? (
-          <Button type="button" size="sm" onClick={onStartEdit}>
-            <Pencil className="mr-1.5 size-3.5" />
-            {t.edit}
-          </Button>
-        ) : null}
+          {!editing && canEdit ? (
+            <Button type="button" size="sm" onClick={onStartEdit}>
+              <Pencil className="mr-1.5 size-3.5" />
+              {t.edit}
+            </Button>
+          ) : null}
 
-        {!editing && showArchivedDelete ? (
-          <Button type="button" variant="outline" size="sm" onClick={onRestore}>
-            <RotateCcw className="mr-1.5 size-3.5" />
-            {t.restorePage}
-          </Button>
-        ) : null}
+          {!editing && showArchivedDelete ? (
+            <Button type="button" variant="outline" size="sm" onClick={onRestore}>
+              <RotateCcw className="mr-1.5 size-3.5" />
+              {t.restorePage}
+            </Button>
+          ) : null}
 
-        {!editing ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          {!editing ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={ui.common.rowMenu}
+                  className="size-8"
+                >
+                  <MoreHorizontal className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem onSelect={copyLink}>
+                  <Copy className="size-4" />
+                  {t.copyLink}
+                </DropdownMenuItem>
+                {hasSecondaryActions ? <DropdownMenuSeparator /> : null}
+                {canEdit ? (
+                  <>
+                    <DropdownMenuItem onSelect={onTogglePin}>
+                      {page.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+                      {page.isPinned ? t.unpinPage : t.pinPage}
+                    </DropdownMenuItem>
+                    {page.kind === 'page' && page.status === 'published' ? (
+                      <DropdownMenuItem onSelect={onPublishToggle}>
+                        <FileText className="size-4" />
+                        {t.unpublish}
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={onArchive}>
+                      <Archive className="size-4" />
+                      {t.archivePage}
+                    </DropdownMenuItem>
+                    {page.status === 'draft' ? (
+                      <DropdownMenuItem className="text-danger" onSelect={onDelete}>
+                        <Trash2 className="size-4" />
+                        {t.deleteDraft}
+                      </DropdownMenuItem>
+                    ) : null}
+                  </>
+                ) : null}
+                {showArchivedDelete ? (
+                  <DropdownMenuItem className="text-danger" onSelect={onDelete}>
+                    <Trash2 className="size-4" />
+                    {t.deleteForever}
+                  </DropdownMenuItem>
+                ) : null}
+                {showSpaceSettings ? (
+                  <>
+                    {canEdit || showArchivedDelete ? <DropdownMenuSeparator /> : null}
+                    <DropdownMenuItem onSelect={onOpenSpaceSettings}>
+                      <Settings2 className="size-4" />
+                      {t.editSpace}
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+
+          {!editing && page.kind === 'page' ? (
+            <>
+              <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
               <Button
                 type="button"
-                variant="ghost"
+                variant={rightOpen ? 'secondary' : 'ghost'}
                 size="icon"
-                aria-label={ui.common.rowMenu}
+                title={t.articlePanel}
+                aria-label={t.articlePanel}
+                aria-pressed={rightOpen}
                 className="size-8"
+                onClick={onToggleRightPanel}
               >
-                <MoreHorizontal className="size-4" />
+                <PanelRight className="size-4" />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem onSelect={copyLink}>
-                <Copy className="size-4" />
-                {t.copyLink}
-              </DropdownMenuItem>
-              {hasSecondaryActions ? <DropdownMenuSeparator /> : null}
-              {canEdit ? (
-                <>
-                  <DropdownMenuItem onSelect={onTogglePin}>
-                    {page.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                    {page.isPinned ? t.unpinPage : t.pinPage}
-                  </DropdownMenuItem>
-                  {page.kind === 'page' && page.status === 'published' ? (
-                    <DropdownMenuItem onSelect={onPublishToggle}>
-                      <FileText className="size-4" />
-                      {t.unpublish}
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={onArchive}>
-                    <Archive className="size-4" />
-                    {t.archivePage}
-                  </DropdownMenuItem>
-                  {page.status === 'draft' ? (
-                    <DropdownMenuItem className="text-danger" onSelect={onDelete}>
-                      <Trash2 className="size-4" />
-                      {t.deleteDraft}
-                    </DropdownMenuItem>
-                  ) : null}
-                </>
-              ) : null}
-              {showArchivedDelete ? (
-                <DropdownMenuItem className="text-danger" onSelect={onDelete}>
-                  <Trash2 className="size-4" />
-                  {t.deleteForever}
-                </DropdownMenuItem>
-              ) : null}
-              {showSpaceSettings ? (
-                <>
-                  {canEdit || showArchivedDelete ? <DropdownMenuSeparator /> : null}
-                  <DropdownMenuItem onSelect={onOpenSpaceSettings}>
-                    <Settings2 className="size-4" />
-                    {t.editSpace}
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-
-        {!editing && page.kind === 'page' ? (
-          <>
-            <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
-            <Button
-              type="button"
-              variant={rightOpen ? 'secondary' : 'ghost'}
-              size="icon"
-              title={t.articlePanel}
-              aria-label={t.articlePanel}
-              aria-pressed={rightOpen}
-              className="size-8"
-              onClick={onToggleRightPanel}
-            >
-              <PanelRight className="size-4" />
-            </Button>
-          </>
-        ) : null}
-      </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </header>
   );
 }

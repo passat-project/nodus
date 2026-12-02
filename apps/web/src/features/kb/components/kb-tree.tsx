@@ -11,16 +11,16 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useKbSpaceSearch } from '../api/kb-queries.js';
-import { buildKbTree, collectKbAncestorIds } from '../lib/kb-tree-utils.js';
+import { buildKbTree, collectKbAncestorIds, filterKbTreeItems } from '../lib/kb-tree-utils.js';
 import {
   KB_TREE_ROOT_DROP_ID as ROOT_DROP_ID,
   KbTreeBranchView,
   KbTreeRootDropZone as RootDropZone,
 } from './kb-tree-branch.js';
+import { KbTreeFilterMenu } from './kb-tree-filter-menu.js';
 
 const t = ui.kb;
 
@@ -61,10 +61,16 @@ export function KbTree({
   onMove,
 }: KbTreeProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [draftsOnly, setDraftsOnly] = useState(false);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const { data: searchData, isFetching: searching } = useKbSpaceSearch(spaceId, searchQuery);
 
-  const branches = useMemo(() => buildKbTree(items), [items]);
+  const visibleItems = useMemo(
+    () => filterKbTreeItems(items, { draftsOnly, pinnedOnly }),
+    [draftsOnly, items, pinnedOnly],
+  );
+  const branches = useMemo(() => buildKbTree(visibleItems), [visibleItems]);
   const pinned = useMemo(
     () => items.filter((item) => item.isPinned && item.status !== 'archived'),
     [items],
@@ -123,18 +129,29 @@ export function KbTree({
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder={t.searchPlaceholder}
-            className="h-8 pr-7 pl-8 text-sm"
+            className={cn('h-8 pl-8 text-sm', searchQuery ? 'pr-14' : 'pr-8')}
           />
-          {searchQuery ? (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label={ui.common.close}
-              className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          ) : null}
+          <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5">
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label={ui.common.close}
+                className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+            <KbTreeFilterMenu
+              canEdit={canEdit}
+              pinnedOnly={pinnedOnly}
+              draftsOnly={draftsOnly}
+              includeArchived={includeArchived}
+              onPinnedOnlyChange={setPinnedOnly}
+              onDraftsOnlyChange={setDraftsOnly}
+              onIncludeArchivedChange={onToggleArchived}
+            />
+          </div>
         </div>
         {canEdit ? (
           <DropdownMenu>
@@ -199,7 +216,7 @@ export function KbTree({
           </div>
         ) : (
           <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-            {pinned.length > 0 ? (
+            {!draftsOnly && !pinnedOnly && pinned.length > 0 ? (
               <div className="mb-3">
                 <NodeLabel label={t.pinnedSection} className="mb-1 px-2" />
                 <div className="space-y-0.5">
@@ -234,7 +251,7 @@ export function KbTree({
 
             {branches.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-                {t.emptySpaceTitle}
+                {draftsOnly || pinnedOnly ? t.filterEmpty : t.emptySpaceTitle}
               </div>
             ) : (
               <div className="space-y-0.5">
@@ -259,13 +276,6 @@ export function KbTree({
           </DndContext>
         )}
       </div>
-
-      {canEdit ? (
-        <div className="flex items-center justify-between px-3 py-2.5 text-xs text-muted-foreground">
-          <span>{t.showArchived}</span>
-          <Switch checked={includeArchived} onCheckedChange={onToggleArchived} />
-        </div>
-      ) : null}
     </div>
   );
 }

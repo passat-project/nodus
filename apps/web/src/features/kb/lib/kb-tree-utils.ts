@@ -86,3 +86,26 @@ export function collectKbAncestorIds(
   }
   return ancestors;
 }
+
+/**
+ * Оставляет в дереве только записи, подходящие под активные фильтры (черновики / закреплённые),
+ * вместе с их родительскими папками для сохранения контекста иерархии.
+ */
+export function filterKbTreeItems(
+  items: readonly KbTreeItem[],
+  opts: { draftsOnly: boolean; pinnedOnly: boolean },
+): readonly KbTreeItem[] {
+  if (!opts.draftsOnly && !opts.pinnedOnly) return items;
+  const keepIds = new Set<string>();
+  for (const item of items) {
+    const matchDraft = !opts.draftsOnly || item.status === 'draft';
+    const matchPin = !opts.pinnedOnly || item.isPinned;
+    if (matchDraft && matchPin) {
+      keepIds.add(item.id);
+      for (const ancestorId of collectKbAncestorIds(items, item.id)) {
+        keepIds.add(ancestorId);
+      }
+    }
+  }
+  return items.filter((item) => keepIds.has(item.id));
+}
