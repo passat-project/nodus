@@ -16,6 +16,9 @@ import { PreviewControl, PreviewToggleRow } from './preview-control.js';
 
 const b = ui.forms.builder;
 const l = ui.forms.locks;
+/** Ограничение высоты поповера настроек по доступному пространству экрана. */
+const SETTINGS_POPOVER_CLASS =
+  'max-h-[min(75vh,var(--radix-popover-content-available-height))] w-80 overflow-y-auto';
 
 /** Поле в редакторе: превью как у сотрудника, настройки — поповером. */
 export function FieldPreview<X>({
@@ -136,7 +139,12 @@ export function FieldPreview<X>({
           )}
         </div>
       </PopoverAnchor>
-      <PopoverContent align="end" className="max-h-[70vh] w-80 overflow-y-auto">
+      <PopoverContent
+        side="right"
+        align="start"
+        collisionPadding={16}
+        className={SETTINGS_POPOVER_CLASS}
+      >
         <BuilderFieldSettings
           field={field}
           info={info}
@@ -226,7 +234,12 @@ export function BlockPreview<X>({
           </FormFieldShell>
         </div>
       </PopoverAnchor>
-      <PopoverContent align="end" className="max-h-[70vh] w-80 overflow-y-auto">
+      <PopoverContent
+        side="right"
+        align="start"
+        collisionPadding={16}
+        className={SETTINGS_POPOVER_CLASS}
+      >
         <BuilderBlockSettings
           block={block}
           info={info}

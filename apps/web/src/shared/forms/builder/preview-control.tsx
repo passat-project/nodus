@@ -19,14 +19,18 @@ const ICONS = {
   number: Hash,
 } as const;
 
-/** Мини-переключатель Switch в превью редактора форм (используется в одной строке с подписью). */
+/**
+ * Переключатель Switch в превью редактора форм — 1-в-1 канон `packages/ui/src/components/switch.tsx`
+ * (трек 28×16, кружок 12, контрастные токены `bg-input` + `bg-background`/`dark:bg-foreground`
+ * для обеих тем; `span`, чтобы можно было использовать внутри кнопок превью).
+ */
 export function PreviewSwitchPill() {
   return (
     <span
       aria-hidden
-      className="inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-input bg-muted/80 p-0.5"
+      className="inline-flex h-[0.8rem] w-[1.4rem] shrink-0 items-center rounded-full bg-input p-[0.1rem] dark:bg-input/80"
     >
-      <span className="size-3.5 rounded-full bg-background shadow-xs" />
+      <span className="block size-[0.6rem] rounded-full bg-background dark:bg-foreground" />
     </span>
   );
 }
