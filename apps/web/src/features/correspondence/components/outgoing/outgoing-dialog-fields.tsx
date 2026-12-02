@@ -135,9 +135,19 @@ export function OutgoingDialogFields({
               </span>
               <OutgoingReplyToField
                 value={replyTo}
+                counterpartyId={counterparty?.id ?? null}
+                projectId={projectId}
                 locked={replyToLocked}
                 disabled={submitting}
                 onChange={onReplyToChange}
+                onPickMeta={(picked) => {
+                  if (!counterparty && picked.counterparty) {
+                    onCounterpartyChange(picked.counterparty);
+                  }
+                  if (!projectId && picked.projectId) {
+                    onProjectChange(picked.projectId);
+                  }
+                }}
               />
             </div>
           );

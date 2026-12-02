@@ -74,6 +74,13 @@ export const ruCorrespondenceOutgoing = {
     sentQueuedToast: 'Письмо поставлено в очередь отправки',
     sentOtherToast: 'Отправка зафиксирована',
     scanUploadedToast: 'Скан подписанного письма приложен',
+    replyPickerTitle: 'Выбрать входящее письмо',
+    replyPickerPlaceholder: 'Выбрать входящее письмо…',
+    replyPickerSearch: 'Поиск по №, их №, теме или корреспонденту…',
+    replyPickerOnlyUnanswered: 'Не отвечено',
+    replyPickerOnlyCounterparty: 'Тот же корреспондент',
+    replyPickerOnlyProject: 'Тот же проект',
+    replyPickerLoadMore: 'Показать ещё',
   },
   /** Форма создания письма в общем редакторе окон (#464, решение 09.11). */
   createForm: {

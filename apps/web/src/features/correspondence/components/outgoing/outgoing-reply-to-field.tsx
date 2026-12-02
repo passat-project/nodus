@@ -1,14 +1,11 @@
 import { useState } from 'react';
 import { Reply, Search, X } from 'lucide-react';
-import type { LetterDetail, LetterListItem } from '@nodus/contracts';
+import type { LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
 
 import { apiUpload } from '../../../../shared/api-client.js';
-import { letterRows, useLettersInfinite } from '../../../../shared/api/letters-list.js';
-import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
-import { LetterPickRow } from '../card/letter-relation-pick.js';
+import { OutgoingReplyPicker, type PickedReplyLetter } from './outgoing-reply-picker.js';
 
 /** Собирает тему ответа по входящему: «На № … от … . <тема>». */
 export function replySubjectOf(replyTo: LetterDetail): string {
@@ -59,100 +56,95 @@ export interface ReplyToSelection {
 
 /**
  * Поле выбора письма «В ответ на» в форме создания исходящего (#464):
- * если письмо зафиксировано кнопкой «Ответить» (`locked = true`) — показывает
- * карточку без очистки; иначе даёт поиск по видимым зарегистрированным письмам.
+ * - если письмо зафиксировано кнопкой «Ответить» (`locked = true`) — показывает
+ *   карточку без очистки;
+ * - иначе открывает справа широкую выезжающую панель `OutgoingReplyPicker` с
+ *   серверным поиском, быстрыми фильтрами («Не отвечено», «Тот же корреспондент»,
+ *   «Тот же проект») и постраничной подгрузкой — рассчитано на тысячи писем.
  */
 export function OutgoingReplyToField({
   value,
+  counterpartyId,
+  projectId,
   locked,
   disabled,
   onChange,
+  onPickMeta,
 }: {
   value: ReplyToSelection | null;
+  /** Выбранный корреспондент формы — включает быстрый фильтр в панели выбора. */
+  counterpartyId?: string | null;
+  /** Выбранный проект формы — включает быстрый фильтр в панели выбора. */
+  projectId?: string | null;
   locked: boolean;
   disabled: boolean;
   onChange: (next: ReplyToSelection | null) => void;
+  /** Автоподстановка корреспондента и проекта, если в форме они ещё не выбраны. */
+  onPickMeta?: (picked: PickedReplyLetter) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [focused, setFocused] = useState(false);
-  const search = useDebouncedValue(query.trim(), 250);
-  const letters = useLettersInfinite(
-    null,
-    { search: search || undefined },
-    { enabled: !locked && !value && (focused || search.length > 0) },
-  );
-  const results = letterRows(letters.data)
-    .filter((item) => item.regNumber !== null)
-    .slice(0, 6);
-
-  if (value) {
-    return (
-      <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
-        <Reply className="size-3.5 shrink-0 text-primary" />
-        <span className="truncate font-medium text-foreground">
-          {value.regNumber ?? ui.letters.noNumber}
-        </span>
-        {value.subject ? (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">— {value.subject}</span>
-        ) : (
-          <span className="flex-1" />
-        )}
-        {!locked && !disabled ? (
-          <button
-            type="button"
-            aria-label={ui.common.close}
-            onClick={() => onChange(null)}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </button>
-        ) : null}
-      </div>
-    );
-  }
+  const [open, setOpen] = useState(false);
+  const handlePick = (picked: PickedReplyLetter) => {
+    onChange({
+      id: picked.id,
+      regNumber: picked.regNumber,
+      subject: picked.subject,
+      confidential: picked.confidential,
+    });
+    onPickMeta?.(picked);
+  };
 
   return (
-    <div className="flex flex-col gap-1">
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={query}
-          disabled={disabled}
-          onFocus={() => setFocused(true)}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={ui.letters.relations.targetPlaceholder}
-          className="h-8 pl-8 text-sm"
-        />
-      </div>
-      {focused || search.length > 0 ? (
-        <div className="flex max-h-40 flex-col gap-0.5 overflow-y-auto rounded-md border border-border p-1">
-          {results.map((item: LetterListItem) => (
+    <>
+      {value ? (
+        <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs">
+          <Reply className="size-3.5 shrink-0 text-primary" />
+          <button
+            type="button"
+            disabled={locked || disabled}
+            onClick={() => setOpen(true)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:cursor-default"
+          >
+            <span className="shrink-0 font-medium text-foreground">
+              {value.regNumber ?? ui.letters.noNumber}
+            </span>
+            {value.subject ? (
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                — {value.subject}
+              </span>
+            ) : null}
+          </button>
+          {!locked && !disabled ? (
             <button
-              key={item.id}
               type="button"
-              disabled={disabled}
-              onClick={() => {
-                onChange({
-                  id: item.id,
-                  regNumber: item.regNumber,
-                  subject: item.subject,
-                  confidential: item.confidential,
-                });
-                setQuery('');
-                setFocused(false);
-              }}
-              className="flex items-center gap-2 rounded px-2 py-1 text-left transition-colors hover:bg-accent"
+              aria-label={ui.common.close}
+              onClick={() => onChange(null)}
+              className="text-muted-foreground hover:text-foreground"
             >
-              <LetterPickRow letter={item} />
+              <X className="size-3.5" />
             </button>
-          ))}
-          {results.length === 0 ? (
-            <p className="px-2 py-2 text-center text-xs text-muted-foreground">
-              {ui.filters.notFound}
-            </p>
           ) : null}
         </div>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setOpen(true)}
+          className="flex h-8 w-full items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-left text-sm text-muted-foreground transition-colors hover:border-ring/60 hover:text-foreground disabled:opacity-50"
+        >
+          <Search className="size-3.5 shrink-0" />
+          <span className="truncate">{ui.letters.outgoing.replyPickerPlaceholder}</span>
+        </button>
+      )}
+      {!locked ? (
+        <OutgoingReplyPicker
+          open={open}
+          onOpenChange={setOpen}
+          counterpartyId={counterpartyId}
+          projectId={projectId}
+          selectedId={value?.id ?? null}
+          onPick={handlePick}
+        />
       ) : null}
-    </div>
+    </>
   );
 }
