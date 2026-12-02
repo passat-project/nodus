@@ -2885,3 +2885,28 @@ model AbsenceHistory {
   @@index([absenceId])
   @@map("absence_history")
 }
+
+/// Версионированный документ корпоративного дашборда (#1201, эпик #40, ADR-0058).
+/// Ключ `(scope, scopeId)` позволяет переиспользовать один движок для Главной
+/// (`home/default`), вкладки «Отчёт» проекта (`project/<projectId>`) и будущего
+/// раздела «Отчёты» (`report/<reportId>`). `updatedBy` — plain UUID без FK (I3).
+model Dashboard {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// Область: home | project | report (CHECK в миграции).
+  scope         String
+  /// Идентификатор области ('default' для Главной, UUID проекта/отчёта).
+  scopeId       String   @map("scope_id")
+  /// Версия формата JSON-документа для будущих миграций схемы.
+  schemaVersion Int      @default(1) @map("schema_version")
+  /// Монотонный счётчик правок для оптимистичной блокировки (409 при конфликте).
+  revision      Int      @default(1)
+  /// Конфигурация раскладки и виджетов (`dashboardDocumentSchema`).
+  document      Json
+  updatedBy     String?  @map("updated_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([scope, scopeId], map: "dashboards_scope_scope_id_key")
+  @@index([updatedBy])
+  @@map("dashboards")
+}

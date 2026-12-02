@@ -320,6 +320,9 @@ export const ErrorCode = {
   /** У сотрудника уже есть отсутствие без даты окончания (409;
    *  `details.absenceId`): сначала закройте его. */
   ABSENCE_OPEN_ENDED_CONFLICT: 'ABSENCE_OPEN_ENDED_CONFLICT',
+  /** Раскладку Главной успел сохранить другой редактор (409;
+   *  `details.currentRevision`): нужно обновить документ (#1201). */
+  HOME_DASHBOARD_REVISION_CONFLICT: 'HOME_DASHBOARD_REVISION_CONFLICT',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

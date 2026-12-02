@@ -217,6 +217,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.ABSENCE_PERIOD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]: HttpStatus.CONFLICT,
+  // Главная (#1201): раскладку обновил другой редактор — 409 Conflict.
+  [ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT]: HttpStatus.CONFLICT,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

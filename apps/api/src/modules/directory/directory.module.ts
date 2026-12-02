@@ -31,6 +31,7 @@ import { RolesService } from './roles.service.js';
 import { UsersController } from './users.controller.js';
 import { UsersRepository } from './users.repository.js';
 import { EmployeeSearchSourceProvider } from './users-search-source.provider.js';
+import { DirectoryDashboardProvider } from './dashboard/directory-dashboard.provider.js';
 import { UsersService } from './users.service.js';
 
 /**
@@ -59,6 +60,8 @@ import { UsersService } from './users.service.js';
     // Источник поисковой проекции «сотрудник» (#952): маркер
     // searchSourceType, сбор — DiscoveryService ядра search.
     EmployeeSearchSourceProvider,
+    // BI-источник Главной «сотрудники и дни рождения» (#1201, ADR-0058).
+    DirectoryDashboardProvider,
     // Уборка значений атрибутов сотрудников (#814): событие удаления
     // определения от custom-fields, колонка users.custom_fields — здесь (I3).
     EmployeeFieldValuesCleanupHandler,

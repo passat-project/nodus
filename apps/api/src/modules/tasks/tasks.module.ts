@@ -91,6 +91,7 @@ import { TaskPressController } from './press/press.controller.js';
 import { TaskPressUserDeactivatedHandler } from './press/task-press-user-deactivated.handler.js';
 import { WorkflowPublishedPressHandler } from './press/workflow-published-press.handler.js';
 import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
+import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js';
 
 /**
  * Модуль tasks (#37, эпик M4 #49; ADR-0008, ADR-0020, ADR-0024):
@@ -171,6 +172,8 @@ import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
     TaskDtoMapper,
     TasksQueryService,
     TasksService,
+    // BI-источник Главной «задачи, трудозатраты и переработки» (#1201, ADR-0058).
+    TasksDashboardProvider,
     TaskEditService,
     TaskFormulaService,
     TaskFormulaRecalcService,

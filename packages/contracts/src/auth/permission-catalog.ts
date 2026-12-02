@@ -78,6 +78,7 @@ const PERMISSION_MODULE = {
   'absence.manage_subordinates': 'directory',
   'settings.uiDefaults': 'settings',
   'portal.settings.manage': 'settings',
+  'home.manage': 'settings',
   'assistant.use': 'settings',
   'core.admin': 'core',
 } as const satisfies Record<Permission, AccessModule>;
