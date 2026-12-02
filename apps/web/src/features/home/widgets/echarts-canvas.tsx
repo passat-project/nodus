@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart, LineChart, PieChart } from 'echarts/charts';
-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
-import * as echarts from 'echarts/core';
-import { CanvasRenderer } from 'echarts/renderers';
+import type { ECharts } from 'echarts/core';
 import type { ECBasicOption } from 'echarts/types/dist/shared';
 
-// Регистрируем строго необходимые модули Apache ECharts (tree-shaken, ADR-0058).
-echarts.use([
-  BarChart,
-  LineChart,
-  PieChart,
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-  CanvasRenderer,
-]);
+type EChartsCoreModule = typeof import('echarts/core');
+
+let echartsModulePromise: Promise<EChartsCoreModule> | null = null;
+
+/**
+ * Ленивая однократная загрузка tree-shaken `Apache ECharts 6.1` (ADR-0058):
+ * выносит графический движок в отдельный чанк `echarts-runtime`, чтобы чанк Главной
+ * (`home-route`) открывался мгновенно, а ECharts подгружался параллельно с
+ * запросами данных виджетов.
+ */
+function loadEcharts(): Promise<EChartsCoreModule> {
+  echartsModulePromise ??= import('./echarts-runtime.js').then((mod) => mod.echarts);
+  return echartsModulePromise;
+}
 
 /** Палитра и семантические цвета темы «Инструмент», прочитанные из CSS-переменных. */
 export interface EChartsThemePalette {
@@ -104,11 +105,13 @@ interface EChartsCanvasProps {
  */
 export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const chartRef = useRef<echarts.ECharts | null>(null);
+  const chartRef = useRef<ECharts | null>(null);
+  const optionRef = useRef(option);
+  optionRef.current = option;
   const clickHandlerRef = useRef(onItemClick);
   clickHandlerRef.current = onItemClick;
 
-  // Инициализация экземпляра ECharts и подписка на ресайз контейнера.
+  // Инициализация экземпляра ECharts после ленивой загрузки чанка и подписка на ресайз.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -120,33 +123,43 @@ export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasP
       return;
     }
 
-    let instance: echarts.ECharts | null = null;
-    try {
-      instance = echarts.init(el, undefined, { renderer: 'canvas' });
-    } catch {
-      return;
-    }
-    chartRef.current = instance;
+    let disposed = false;
+    let instance: ECharts | null = null;
+    let resizeObserver: ResizeObserver | null = null;
 
-    instance.on('click', (params) => {
-      if (typeof params.dataIndex === 'number') {
-        const nativeEv = params.event?.event;
-        const multiSelect = Boolean(
-          nativeEv && 'ctrlKey' in nativeEv && (nativeEv.ctrlKey || nativeEv.metaKey),
-        );
-        clickHandlerRef.current?.(params.dataIndex, multiSelect);
+    void loadEcharts().then((echarts) => {
+      if (disposed || !containerRef.current) return;
+      try {
+        instance = echarts.init(containerRef.current, undefined, { renderer: 'canvas' });
+      } catch {
+        return;
       }
+      chartRef.current = instance;
+
+      instance.on('click', (params) => {
+        if (typeof params.dataIndex === 'number') {
+          const nativeEv = params.event?.event;
+          const multiSelect = Boolean(
+            nativeEv && 'ctrlKey' in nativeEv && (nativeEv.ctrlKey || nativeEv.metaKey),
+          );
+          clickHandlerRef.current?.(params.dataIndex, multiSelect);
+        }
+      });
+
+      // Сразу применяем актуальную конфигурацию (она могла обновиться пока грузился чанк).
+      instance.setOption(optionRef.current, { notMerge: true });
+
+      resizeObserver =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(() => {
+              instance?.resize();
+            })
+          : null;
+      resizeObserver?.observe(containerRef.current);
     });
 
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => {
-            instance?.resize();
-          })
-        : null;
-    resizeObserver?.observe(el);
-
     return () => {
+      disposed = true;
       resizeObserver?.disconnect();
       instance?.dispose();
       chartRef.current = null;
