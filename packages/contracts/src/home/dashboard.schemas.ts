@@ -250,28 +250,3 @@ export const saveDashboardBodySchema = z.object({
   document: dashboardDocumentSchema,
 });
 export type SaveDashboardBody = z.infer<typeof saveDashboardBodySchema>;
-
-export {
-  chartPointSchema,
-  dashboardAbsenceItemSchema,
-  dashboardMetricMetaSchema,
-  dashboardOpenChannelSchema,
-  dashboardSourcesResponseSchema,
-  leaderboardRowSchema,
-  newsFeedItemSchema,
-  widgetQueryBodySchema,
-  widgetQueryPayloadSchema,
-  widgetQueryResultSchema,
-  widgetQueryStatusSchema,
-  type ChartPoint,
-  type DashboardAbsenceItem,
-  type DashboardMetricMeta,
-  type DashboardOpenChannel,
-  type DashboardSourcesResponse,
-  type LeaderboardRow,
-  type NewsFeedItem,
-  type WidgetQueryBody,
-  type WidgetQueryPayload,
-  type WidgetQueryResult,
-  type WidgetQueryStatus,
-} from './dashboard-query.schemas.js';

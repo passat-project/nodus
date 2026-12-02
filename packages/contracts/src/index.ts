@@ -21,6 +21,7 @@ export * from './directory/user-ref.schema.js';
 export * from './directory/presence.schemas.js';
 export * from './home/home-summary.schemas.js';
 export * from './home/dashboard.schemas.js';
+export * from './home/dashboard-query.schemas.js';
 export * from './home/default-dashboard.js';
 export * from './events/home-events.js';
 export * from './tasks/task.schemas.js';

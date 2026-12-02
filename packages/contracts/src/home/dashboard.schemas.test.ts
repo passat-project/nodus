@@ -5,8 +5,8 @@ import {
   dashboardWidgetSchema,
   safeLinkUrlSchema,
   saveDashboardBodySchema,
-  widgetQueryBodySchema,
 } from './dashboard.schemas.js';
+import { widgetQueryBodySchema } from './dashboard-query.schemas.js';
 import { DASHBOARD_METRIC_CATALOG, defaultHomeDashboardDocument } from './default-dashboard.js';
 
 /**

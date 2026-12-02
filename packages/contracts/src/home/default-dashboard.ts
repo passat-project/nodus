@@ -1,4 +1,5 @@
-import type { DashboardDocument, DashboardMetricMeta } from './dashboard.schemas.js';
+import type { DashboardDocument } from './dashboard.schemas.js';
+import type { DashboardMetricMeta } from './dashboard-query.schemas.js';
 
 /**
  * Справочник поддерживаемых BI-метрик и стартовый корпоративный пресет
