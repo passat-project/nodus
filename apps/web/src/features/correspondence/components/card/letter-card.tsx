@@ -4,7 +4,6 @@ import type { LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { CardHeaderActionsPortal } from '../../../../app/shell/card-header-actions.js';
 import { useCloseCard } from '../../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../../shared/api/read-entity-notifications.js';
@@ -279,6 +278,18 @@ export function LetterCard({ letterId }: { letterId: string }) {
             onJoin={onJoin}
             onPanelToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
             hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
+            layoutButton={
+              <CardLayoutButton
+                groupCount={state.groups.length}
+                onSplit={() =>
+                  cardTabs.splitIntoTwo(
+                    splitActiveTab(state),
+                    solved.groupW.reduce((sum, width) => sum + width, 0),
+                  )
+                }
+                onMerge={() => cardTabs.setState(mergeAllGroups(state))}
+              />
+            }
           />
         </div>
 
@@ -294,19 +305,6 @@ export function LetterCard({ letterId }: { letterId: string }) {
           />
         ) : null}
       </div>
-
-      <CardHeaderActionsPortal>
-        <CardLayoutButton
-          groupCount={state.groups.length}
-          onSplit={() =>
-            cardTabs.splitIntoTwo(
-              splitActiveTab(state),
-              solved.groupW.reduce((sum, width) => sum + width, 0),
-            )
-          }
-          onMerge={() => cardTabs.setState(mergeAllGroups(state))}
-        />
-      </CardHeaderActionsPortal>
 
       <SpamConfirmDialog
         open={spamOpen}

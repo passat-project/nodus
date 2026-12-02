@@ -18,6 +18,6 @@ export function startNotificationsSession(): void {
   registerSessionReset(() => {
     useNotificationsToastStore.getState().clearPersonal();
     useNotificationsToastStore.getState().dismissActions();
-    useNotificationDetailStore.getState().close();
+    useNotificationDetailStore.getState().reset();
   });
 }

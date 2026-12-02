@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 
-import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
@@ -229,6 +228,18 @@ export function TaskCard({ taskId }: { taskId: string }) {
                 group.tabs.includes('chat') ? (solved.panelRendered ? 280 : 420) : 280
               }
               hintText={aboutOpen && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
+              layoutButton={
+                <CardLayoutButton
+                  groupCount={state.groups.length}
+                  onSplit={() =>
+                    cardTabs.splitIntoTwo(
+                      splitActiveTab(state),
+                      solved.groupW.reduce((sum, width) => sum + width, 0),
+                    )
+                  }
+                  onMerge={() => cardTabs.setState(mergeAllGroups(state))}
+                />
+              }
               onActivate={(tab: TaskTabId) => activateTab(tab)}
               onClose={closeFile}
               onToggleAbout={() => {
@@ -246,19 +257,6 @@ export function TaskCard({ taskId }: { taskId: string }) {
           </div>
         </div>
       </div>
-
-      <CardHeaderActionsPortal>
-        <CardLayoutButton
-          groupCount={state.groups.length}
-          onSplit={() =>
-            cardTabs.splitIntoTwo(
-              splitActiveTab(state),
-              solved.groupW.reduce((sum, width) => sum + width, 0),
-            )
-          }
-          onMerge={() => cardTabs.setState(mergeAllGroups(state))}
-        />
-      </CardHeaderActionsPortal>
     </ViewerHostProvider>
   );
 }

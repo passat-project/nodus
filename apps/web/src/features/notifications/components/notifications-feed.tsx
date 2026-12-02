@@ -1,50 +1,62 @@
-import { CheckCheck, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CheckCheck, Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { Notification } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from '@nodus/ui/components/context-menu';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { cn } from '@nodus/ui/lib/utils';
 import {
   groupNotifications,
   sortAttentionGroups,
   type NotificationGroup,
 } from '../model/group-notifications.js';
 import { useOpenNotification } from '../model/open-notification.js';
-import { ensureActiveTab, resolveTabs, type FeedTab } from '../model/feed-tabs.js';
+import { ensureActiveTab, resolveTabs } from '../model/feed-tabs.js';
 import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
-import type { SourceRect } from '../../../app/shell/slider-panel.js';
+import { FeedTabButton } from './feed-tab-button.js';
 import { NotificationRow } from './notification-row.js';
 import { TabsSettingsDialog } from './tabs-settings-dialog.js';
 
+/** Режим отображения журнала в Центре уведомлений (#1199). */
+export type NotificationsFeedMode = 'unread' | 'history';
+
 /**
- * Лента уведомлений — центральная колонка «Главной» (#189): вкладки-фильтры
- * (системные + кастомные, Slack-паттерн; «+» — окно настройки, ПКМ —
- * переименовать/удалить/скрыть, «Все» защищена) → группы по источнику
- * (срочно → высокий → средний) → свёрнутый журнал низкого приоритета. Клик
- * по строке — сразу к источнику (Битрикс24); срочное и безисточниковое —
- * ридер-панель. Строки поиска нет (фидбек тестировщиков 02.10: не влезает;
- * поиск уведомлений — будущий глобальный поиск топбара, #172).
+ * Лента Центра уведомлений (#189, #1199):
+ * - верхняя полоса вкладок-фильтров (системные «Все», «Важные», «Упоминания»
+ *   + кастомные вкладки пользователя по `kind` и `priority`; «+» — окно
+ *   настройки, ПКМ — переименовать/удалить/скрыть, «Все» защищена);
+ * - режим «Новые»: группировка по источнику (важное → высокий → средний) +
+ *   свёрнутый журнал низкого приоритета;
+ * - режим «История»: хронологический список всех записей (непрочитанные
+ *   контрастны, прочитанные спокойно-приглушены);
+ * - догрузка следующей страницы по курсору (`onLoadMore`).
+ * Чистая сводка со ссылками: клик сразу ведёт к источнику, тихой галочки
+ * прочтения нет.
  */
 export function NotificationsFeed({
+  mode,
   attentionItems,
   backgroundItems,
+  historyItems,
   backgroundTotal,
   loading,
+  searching,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }: {
+  mode: NotificationsFeedMode;
   attentionItems: Notification[];
   backgroundItems: Notification[];
+  historyItems: Notification[];
   backgroundTotal: number;
   loading: boolean;
+  searching: boolean;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
 }) {
   const custom = useNotificationTabsStore((s) => s.custom);
   const hiddenSystem = useNotificationTabsStore((s) => s.hiddenSystem);
@@ -54,48 +66,62 @@ export function NotificationsFeed({
   const [backgroundOpen, setBackgroundOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const openNotification = useOpenNotification();
+  const openNotification = useOpenNotification({ fromList: true });
 
   const tabs = useMemo(() => resolveTabs(custom, hiddenSystem), [custom, hiddenSystem]);
   const activeId = ensureActiveTab(tab, tabs);
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0]!;
-  const allUnread = useMemo(
+
+  const unreadSource = useMemo(
     () => [...attentionItems, ...backgroundItems],
     [attentionItems, backgroundItems],
   );
+  const baseItems = mode === 'unread' ? unreadSource : historyItems;
+
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const t of tabs) map.set(t.id, allUnread.filter((n) => t.match(n)).length);
+    for (const t of tabs) map.set(t.id, baseItems.filter((n) => t.match(n)).length);
     return map;
-  }, [tabs, allUnread]);
+  }, [tabs, baseItems]);
 
-  const tabFiltered = useMemo(() => {
-    const source = activeId === 'all' ? allUnread : allUnread.filter((n) => active.match(n));
-    const attention = source.filter((n) => n.priority !== 'low');
-    const background = source.filter((n) => n.priority === 'low');
-    return { attention, background };
-  }, [allUnread, active, activeId]);
+  const tabFilteredUnread = useMemo(() => {
+    const source = activeId === 'all' ? unreadSource : unreadSource.filter((n) => active.match(n));
+    return {
+      attention: source.filter((n) => n.priority !== 'low'),
+      background: source.filter((n) => n.priority === 'low'),
+    };
+  }, [unreadSource, active, activeId]);
 
   const attentionGroups = useMemo(
-    () => sortAttentionGroups(groupNotifications(tabFiltered.attention)),
-    [tabFiltered],
+    () => sortAttentionGroups(groupNotifications(tabFilteredUnread.attention)),
+    [tabFilteredUnread.attention],
   );
-  const backgroundGroups = useMemo(() => groupNotifications(tabFiltered.background), [tabFiltered]);
+  const backgroundGroups = useMemo(
+    () => groupNotifications(tabFilteredUnread.background),
+    [tabFilteredUnread.background],
+  );
 
-  const showOnboarding = !loading && attentionItems.length === 0 && backgroundItems.length === 0;
+  const filteredHistory = useMemo(
+    () => (activeId === 'all' ? historyItems : historyItems.filter((n) => active.match(n))),
+    [historyItems, active, activeId],
+  );
 
   function openSettings(editing: string | null): void {
     setEditingId(editing);
     setSettingsOpen(true);
   }
 
+  const isUnreadEmpty = attentionGroups.length === 0 && backgroundGroups.length === 0;
+  const isHistoryEmpty = filteredHistory.length === 0;
+
   return (
-    <div className="flex w-full min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Полоса вкладок-фильтров — фиксирована над прокручиваемым списком. */}
+      <div className="shrink-0 border-b border-border px-5 py-2.5">
         <div
           role="tablist"
-          aria-label={ui.notifications.feedTitle}
-          className="flex items-center gap-1.5"
+          aria-label={ui.notifications.centerTitle}
+          className="flex flex-wrap items-center gap-1.5"
         >
           {tabs.map((t) => (
             <FeedTabButton
@@ -111,9 +137,8 @@ export function NotificationsFeed({
               }
             />
           ))}
-          {/* «+» сразу за последней вкладкой (фидбек владельца 03.10:
-              прижат к вкладкам, не к правому краю широкоформатного экрана). */}
           <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground"
@@ -126,154 +151,151 @@ export function NotificationsFeed({
         </div>
       </div>
 
-      {loading ? (
-        <div className="flex flex-col gap-3">
-          <Skeleton className="h-16 w-full rounded-xl" />
-          <Skeleton className="h-16 w-full rounded-xl" />
-          <Skeleton className="h-16 w-full rounded-xl" />
-        </div>
-      ) : showOnboarding ? (
-        <OnboardingBlock />
-      ) : attentionGroups.length === 0 && backgroundGroups.length === 0 ? (
-        <Empty>
-          <EmptyMedia>
-            <CheckCheck className="size-5" strokeWidth={1.75} />
-          </EmptyMedia>
-          <EmptyHeader>
-            <EmptyTitle>
-              {activeId === 'all' ? ui.notifications.allClean : ui.notifications.tabNoResults}
-            </EmptyTitle>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <section className="flex flex-col gap-3" aria-label={ui.notifications.attentionSection}>
-          {attentionGroups.map((group) => (
-            <NotificationGroupRow key={group.key} group={group} onOpen={openNotification} />
-          ))}
-        </section>
-      )}
-
-      {backgroundGroups.length > 0 && (
-        <section className="flex flex-col gap-3" aria-label={ui.notifications.lowSection}>
-          {backgroundOpen ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setBackgroundOpen(false)}
-                className="flex items-center gap-2 text-left"
-              >
-                <NodeLabel label={ui.notifications.lowSection} chevron="down" />
-              </button>
-              {backgroundGroups.map((group) => (
-                <NotificationGroupRow key={group.key} group={group} onOpen={openNotification} />
-              ))}
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setBackgroundOpen(true)}
-              className="group flex items-center gap-2 text-left"
-            >
-              {/* Тот же примитив, что у раскрытого раздела: один регистр и
-                  кегль в обоих состояниях; счётчик — голым моно-числом. */}
-              <NodeLabel
-                label={ui.notifications.lowSection}
-                count={backgroundTotal}
-                chevron="right"
-                className="transition-colors group-hover:text-foreground"
+      {/* Тело списка занимает всю оставшуюся высоту окна (без прыжков). */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {loading ? (
+          <div className="flex flex-col gap-2.5">
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <Skeleton className="h-16 w-full rounded-xl" />
+          </div>
+        ) : mode === 'unread' ? (
+          <UnreadFeedBody
+            attentionGroups={attentionGroups}
+            backgroundGroups={backgroundGroups}
+            backgroundTotal={backgroundTotal}
+            backgroundOpen={backgroundOpen}
+            onToggleBackground={() => setBackgroundOpen((v) => !v)}
+            isEmpty={isUnreadEmpty}
+            emptyTitle={
+              searching || activeId !== 'all'
+                ? ui.notifications.tabNoResults
+                : ui.notifications.allClean
+            }
+            onOpen={openNotification}
+          />
+        ) : isHistoryEmpty ? (
+          <div className="flex h-full items-center justify-center">
+            <Empty>
+              <EmptyMedia>
+                <CheckCheck className="size-5" strokeWidth={1.75} />
+              </EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle>
+                  {searching || activeId !== 'all'
+                    ? ui.notifications.tabNoResults
+                    : ui.notifications.centerEmptyHistory}
+                </EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          </div>
+        ) : (
+          <section className="flex flex-col gap-2.5" aria-label={ui.notifications.modeHistory}>
+            {filteredHistory.map((item) => (
+              <NotificationRow
+                key={item.id}
+                group={{ key: item.id, latest: item, count: 1 }}
+                read={item.readAt !== null}
+                onOpen={openNotification}
               />
-            </button>
-          )}
-        </section>
-      )}
+            ))}
+          </section>
+        )}
 
-      {settingsOpen && (
+        {!loading && hasMore ? (
+          <div className="mt-4 flex justify-center">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+            >
+              {loadingMore ? ui.notifications.loadingMore : ui.notifications.loadMore}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {settingsOpen ? (
         <TabsSettingsDialog
           key={editingId ?? 'new'}
           open={settingsOpen}
           onOpenChange={setSettingsOpen}
           editing={custom.find((t) => t.id === editingId) ?? null}
+          nested
         />
-      )}
+      ) : null}
     </div>
   );
 }
 
-/** Вкладка ленты: «Все» — без ПКМ (защищена); системная — только «Скрыть»;
- *  кастомная — «Переименовать»/«Удалить» (#189). */
-function FeedTabButton({
-  tab,
-  active,
-  count,
-  onSelect,
-  onRename,
-  onDelete,
-  onHide,
-}: {
-  tab: FeedTab;
-  active: boolean;
-  count: number;
-  onSelect: () => void;
-  onRename?: () => void;
-  onDelete?: () => void;
-  onHide?: () => void;
-}) {
-  const button = (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={onSelect}
-      className={cn(
-        'h-7 rounded-4xl px-3 text-xs font-medium transition-colors',
-        active ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/60',
-      )}
-    >
-      {tab.label}
-      <span className="ml-1.5 font-mono tabular-nums opacity-70">{count}</span>
-    </button>
-  );
-  if (onRename === undefined && onHide === undefined) return button;
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-      <ContextMenuContent>
-        {onRename !== undefined && (
-          <ContextMenuItem onSelect={onRename}>
-            <Pencil />
-            {ui.notifications.tabsRename}
-          </ContextMenuItem>
-        )}
-        {onDelete !== undefined && (
-          <ContextMenuItem onSelect={onDelete} variant="destructive">
-            <Trash2 />
-            {ui.notifications.tabsDelete}
-          </ContextMenuItem>
-        )}
-        {onHide !== undefined && (
-          <ContextMenuItem onSelect={onHide}>{ui.notifications.tabsHide}</ContextMenuItem>
-        )}
-      </ContextMenuContent>
-    </ContextMenu>
-  );
-}
-
-function NotificationGroupRow({
-  group,
+/** Секции режима «Новые»: важные группы + свёрнутый журнал низкого приоритета. */
+function UnreadFeedBody({
+  attentionGroups,
+  backgroundGroups,
+  backgroundTotal,
+  backgroundOpen,
+  onToggleBackground,
+  isEmpty,
+  emptyTitle,
   onOpen,
 }: {
-  group: NotificationGroup;
-  onOpen: (item: Notification, sourceRect?: SourceRect) => void;
+  attentionGroups: NotificationGroup[];
+  backgroundGroups: NotificationGroup[];
+  backgroundTotal: number;
+  backgroundOpen: boolean;
+  onToggleBackground: () => void;
+  isEmpty: boolean;
+  emptyTitle: string;
+  onOpen: (item: Notification) => void;
 }) {
-  return <NotificationRow group={group} onOpen={onOpen} />;
-}
+  if (isEmpty) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Empty>
+          <EmptyMedia>
+            <CheckCheck className="size-5" strokeWidth={1.75} />
+          </EmptyMedia>
+          <EmptyHeader>
+            <EmptyTitle>{emptyTitle}</EmptyTitle>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    );
+  }
 
-/** Первый вход (нет уведомлений) — onboarding-подсказки (Linear-паттерн, E10). */
-function OnboardingBlock() {
   return (
-    <div className="node-panel flex flex-col gap-3 p-6">
-      <div className="text-base font-semibold">{ui.notifications.onboardingTitle}</div>
-      <p className="text-sm text-muted-foreground">{ui.notifications.onboardingBody}</p>
+    <div className="flex flex-col gap-4">
+      {attentionGroups.length > 0 ? (
+        <section className="flex flex-col gap-2.5" aria-label={ui.notifications.attentionSection}>
+          {attentionGroups.map((group) => (
+            <NotificationRow key={group.key} group={group} onOpen={onOpen} />
+          ))}
+        </section>
+      ) : null}
+
+      {backgroundGroups.length > 0 ? (
+        <section className="flex flex-col gap-2.5" aria-label={ui.notifications.lowSection}>
+          <button
+            type="button"
+            onClick={onToggleBackground}
+            className="group flex items-center gap-2 text-left"
+          >
+            <NodeLabel
+              label={ui.notifications.lowSection}
+              count={backgroundOpen ? undefined : backgroundTotal}
+              chevron={backgroundOpen ? 'down' : 'right'}
+              className="transition-colors group-hover:text-foreground"
+            />
+          </button>
+          {backgroundOpen
+            ? backgroundGroups.map((group) => (
+                <NotificationRow key={group.key} group={group} onOpen={onOpen} />
+              ))
+            : null}
+        </section>
+      ) : null}
     </div>
   );
 }

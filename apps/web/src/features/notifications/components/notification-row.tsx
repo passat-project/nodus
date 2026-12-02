@@ -2,6 +2,7 @@ import { BellRing, MessageSquare, MessageSquareReply, Zap } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import type { Notification, NotificationPriority } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
@@ -12,10 +13,10 @@ import type { SourceRect } from '../../../app/shell/slider-panel.js';
 
 /** Метка приоритета строки (E11: контраст в обеих темах — семантические токены). */
 const PRIORITY_CLASS: Record<NotificationPriority, string> = {
-  urgent: 'bg-danger/15 text-danger',
-  high: 'bg-info/15 text-info',
-  medium: 'bg-warning/15 text-warning-foreground text-warning',
-  low: 'bg-muted text-muted-foreground',
+  urgent: 'bg-danger',
+  high: 'bg-info',
+  medium: 'bg-warning',
+  low: 'bg-muted-foreground/50',
 };
 
 const PRIORITY_LABEL: Record<NotificationPriority, string> = {
@@ -25,11 +26,14 @@ const PRIORITY_LABEL: Record<NotificationPriority, string> = {
   low: ui.notifications.priorityLow,
 };
 
-function PriorityMark({ priority }: { priority: NotificationPriority }) {
+function PriorityMark({ priority, muted }: { priority: NotificationPriority; muted?: boolean }) {
   const label = PRIORITY_LABEL[priority];
   return (
     <span
-      className={`inline-flex h-1.5 w-1.5 shrink-0 rounded-full ${PRIORITY_CLASS[priority]}`}
+      className={cn(
+        'inline-flex h-1.5 w-1.5 shrink-0 rounded-full',
+        muted ? 'bg-muted-foreground/30' : PRIORITY_CLASS[priority],
+      )}
       title={label}
       aria-label={label}
     />
@@ -40,17 +44,22 @@ function kindTitle(kind: Notification['kind']): string {
   return ui.notifications.kindTitles[kind];
 }
 
-/** Строка ленты: кто (аватар) · что (выжимка) · где (источник) · когда
- *  (E3) + метка приоритета; клик — сразу к источнику (Битрикс24), срочное и
- *  безисточниковое — ридер-панель (стек ADR-0009). Третья строка — только
- *  НАЗВАНИЕ беседы/обсуждения: у личных источник = сам автор, дубль имени
- *  не показываем (фидбек владельца 01.10). */
+/**
+ * Строка Центра уведомлений (#100, #1199): кто (аватар) · что (выжимка) ·
+ * где (источник) · когда + метка приоритета. Чистая сводка со ссылками:
+ * клик сразу открывает карточку-источник (чат/задача/письмо), а срочное и
+ * безисточниковое — встроенный ридер внутри окна Центра. Прочитанные записи
+ * в режиме «История» (`read=true`) отображаются спокойно-приглушёнными.
+ */
 export function NotificationRow({
   group,
   onOpen,
+  read = false,
 }: {
   group: NotificationGroup;
   onOpen: (item: Notification, sourceRect?: SourceRect) => void;
+  /** true — запись уже прочитана (отображается в режиме «История»). */
+  read?: boolean;
 }) {
   const item = group.latest;
   function handleClick(e: MouseEvent<HTMLElement>) {
@@ -60,80 +69,66 @@ export function NotificationRow({
   const where = item.conversationTitle ?? '';
 
   return (
-    <article className="node-panel transition-colors hover:bg-accent/60">
-      <button type="button" onClick={handleClick} className="block w-full p-4 text-left">
+    <article
+      className={cn(
+        'node-panel transition-colors hover:bg-accent/60',
+        read && 'bg-card/60 opacity-75 hover:opacity-100',
+      )}
+    >
+      <button type="button" onClick={handleClick} className="block w-full px-3.5 py-3 text-left">
         <div className="flex items-start gap-3">
-          <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-9" />
+          <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-9 shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <PriorityMark priority={item.priority} />
-              <span className="truncate text-sm font-semibold">
+              <PriorityMark priority={item.priority} muted={read} />
+              <span
+                className={cn(
+                  'truncate text-sm',
+                  read ? 'font-medium text-foreground/80' : 'font-semibold text-foreground',
+                )}
+              >
                 {item.actor?.displayName ?? kindTitle(item.kind)}
               </span>
-              {group.count > 1 && (
+              {group.count > 1 ? (
                 <span className="font-mono text-xs text-muted-foreground tabular-nums">
                   +{formatCount(group.count - 1)}
                 </span>
-              )}
-              <span className="ml-auto shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground tabular-nums">
+              ) : null}
+              <span className="ml-auto shrink-0 font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                 {formatListTimestamp(item.createdAt)}
               </span>
             </div>
-            <div className="mt-0.5 truncate text-sm text-foreground/90">
+            <div
+              className={cn(
+                'mt-0.5 truncate text-sm',
+                read ? 'text-muted-foreground' : 'text-foreground/90',
+              )}
+            >
               {kindTitle(item.kind)}
               {item.preview ? ' · ' : ''}
               {item.preview ? <MentionSnippet text={item.preview} /> : null}
             </div>
-            {where.length > 0 && (
+            {where.length > 0 ? (
               <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
                 {item.kind === 'chat.thread_reply' ? (
-                  <MessageSquareReply className="size-3" strokeWidth={1.75} />
+                  <MessageSquareReply className="size-3 shrink-0" strokeWidth={1.75} />
                 ) : item.priority === 'urgent' ? (
-                  <Zap className="size-3" strokeWidth={1.75} fill="currentColor" />
+                  <Zap
+                    className="size-3 shrink-0 text-danger"
+                    strokeWidth={1.75}
+                    fill="currentColor"
+                  />
                 ) : item.priority === 'medium' ? (
-                  <BellRing className="size-3" strokeWidth={1.75} />
+                  <BellRing className="size-3 shrink-0" strokeWidth={1.75} />
                 ) : (
-                  <MessageSquare className="size-3" strokeWidth={1.75} />
+                  <MessageSquare className="size-3 shrink-0" strokeWidth={1.75} />
                 )}
                 <span className="truncate">{where}</span>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       </button>
     </article>
-  );
-}
-
-/** Строка в поповере колокольчика — плотнее, без источника. */
-export function NotificationRowCompact({
-  item,
-  onOpen,
-}: {
-  item: Notification;
-  onOpen: (item: Notification, sourceRect?: SourceRect) => void;
-}) {
-  function handleClick(e: MouseEvent<HTMLButtonElement>) {
-    onOpen(item, rowSourceRect(e));
-  }
-  return (
-    <button
-      type="button"
-      onClick={handleClick}
-      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/60"
-    >
-      <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-7" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">
-          {item.actor?.displayName ?? ui.notifications.bellLabel}
-        </span>
-        <span className="block truncate text-xs text-muted-foreground">
-          {ui.notifications.kindTitles[item.kind]}
-          {item.preview ? ' · ' : ''}
-          {item.preview ? <MentionSnippet text={item.preview} /> : null}
-        </span>
-      </span>
-      <PriorityMark priority={item.priority} />
-    </button>
   );
 }

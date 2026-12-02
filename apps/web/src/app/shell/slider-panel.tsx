@@ -13,9 +13,11 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { inputModality } from '../../shared/lib/input-modality.js';
 import { hasOpenPopperLayer } from '../../shared/lib/overlay-layers.js';
+import { isModalLayerOpen } from '../../shared/attention/modal-layers.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { shellPanelHeight } from '../../shared/desktop/desktop-bridge.js';
 import { CardHeaderActionsContext } from './card-header-actions.js';
+import { GlobalUtilities } from './global-utilities.js';
 import { useRailHidden } from './rail-visibility.js';
 import { EDGE_W_COLLAPSED } from './right-rail.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
@@ -261,7 +263,7 @@ export function SliderPanel({
       // этот слушатель на window видит то же событие ПОСЛЕ document-обработчиков
       // Radix (баблинг document → window), поэтому отфильтровываем обработанное.
       if (event.defaultPrevented) return;
-      if (hasOpenPopperLayer()) return;
+      if (hasOpenPopperLayer() || isModalLayerOpen()) return;
       requestCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
@@ -380,7 +382,11 @@ export function SliderPanel({
                 // cardTopbar: бордюра НЕТ — нижнюю линию хедера рисует контур
                 // (ось шины на headerRect.bottom, 0.32 opacity) ровно как в
                 // топбаре шелла: карточка-мессенджер выглядит как страница.
-                'flex h-12 shrink-0 items-center gap-2 px-3',
+                // Высота h-14 и правый padding px-4 выровнены с TopBar (#1199):
+                // единая правая группа глобальных утилит стоит на той же
+                // горизонтали, а внешние зазоры парящей карточки (inset-2 = 8px)
+                // сохраняются со всех сторон.
+                'flex h-14 shrink-0 items-center gap-2 pr-4 pl-3',
                 '*:transition-opacity *:duration-100',
                 !cardTopbar && 'border-b border-border',
                 sourceRect && !closing && 'content-fade',
@@ -404,9 +410,9 @@ export function SliderPanel({
               {/* Хлебные крошки убраны (вердикт владельца); вместо них — главное
               название сущности: на видном месте, один раз, в теле карточки
               не дублируется. Фулскрин-карточка мессенджера — вместо названия
-              вкладки-порты (headerContent). Кегль титула 18px/600 — по замеру
-              Битрикс24 (ambient-проба владельца 21.09.2026: титул задачи
-              21px/600; наш хедер плотнее (h-12) — та же роль в нашем масштабе). */}
+              вкладки-порты (headerContent). Локальные действия сущности (например,
+              карандаш и меню проекта) встают сразу после названия слева, чтобы
+              правый угол всегда принадлежал единой глобальной группе (#1199). */}
               {headerContent ??
                 (title ? (
                   <span
@@ -418,9 +424,12 @@ export function SliderPanel({
                 ) : null)}
               <div
                 ref={setHeaderActionsHost}
-                className="ml-auto flex min-w-0 shrink-0 items-center gap-1"
+                className="flex shrink-0 items-center gap-1 empty:hidden"
               >
                 {headerActions}
+              </div>
+              <div className="ml-auto flex shrink-0 items-center">
+                <GlobalUtilities surface="card" />
               </div>
             </header>
             <div

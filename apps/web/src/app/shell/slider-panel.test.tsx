@@ -8,6 +8,12 @@ import { SliderPanel } from './slider-panel.js';
 
 // Видимость полосы читает роутер — вне RouterProvider подменяем (не предмет теста).
 vi.mock('./rail-visibility.js', () => ({ useRailHidden: () => false }));
+// Глобальные утилиты шапки зависят от QueryClient/Router — проверяются в global-utilities.test.tsx.
+vi.mock('./global-utilities.js', () => ({
+  GlobalUtilities: ({ surface }: { surface: string }) => (
+    <div data-testid="global-utilities" data-surface={surface} />
+  ),
+}));
 
 /** Поддельная WAAPI-анимация: события отпускаются тестом вручную. */
 interface FakeAnimation {

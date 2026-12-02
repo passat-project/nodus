@@ -142,6 +142,18 @@ export function ProjectCard({ projectId }: { projectId: string }) {
             ) : null
           }
           hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
+          layoutButton={
+            <CardLayoutButton
+              groupCount={state.groups.length}
+              onSplit={() =>
+                cardTabs.splitIntoTwo(
+                  splitActiveTab(state),
+                  solved.groupW.reduce((sum, width) => sum + width, 0),
+                )
+              }
+              onMerge={() => cardTabs.setState(mergeAllGroups(state))}
+            />
+          }
           className="bg-card"
         />
       </div>
@@ -158,22 +170,10 @@ export function ProjectCard({ projectId }: { projectId: string }) {
         />
       ) : null}
 
+      {/* Действия проекта (✎ и ⋯) — рядом с названием слева (#1199);
+          кнопка разделения вкладок перенесена на полосу вкладок. */}
       <CardHeaderActionsPortal>
-        <ProjectHeaderActions
-          project={project}
-          layout={
-            <CardLayoutButton
-              groupCount={state.groups.length}
-              onSplit={() =>
-                cardTabs.splitIntoTwo(
-                  splitActiveTab(state),
-                  solved.groupW.reduce((sum, width) => sum + width, 0),
-                )
-              }
-              onMerge={() => cardTabs.setState(mergeAllGroups(state))}
-            />
-          }
-        />
+        <ProjectHeaderActions project={project} />
       </CardHeaderActionsPortal>
     </div>
   );

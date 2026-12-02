@@ -1,4 +1,4 @@
-import { ArrowLeft, PanelRight, X } from 'lucide-react';
+import { ArrowLeft, Info, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ConversationListItem, VaultItemType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -272,9 +272,9 @@ export function ChatSidePanel({
   );
 }
 
-/** Кнопка тоггла панели беседы — для шапки беседы СПРАВА ВВЕРХУ (канон
- *  кнопки «О задаче» в полосе карточки задачи). При открытой панели уезжает
- *  влево: панель занимает её место в баре (вердикт владельца 15.09.2026). */
+/** Кнопка тоггла панели беседы и вложений — кружок `Info` (#1199: визуально
+ *  отделена от кнопки разделения вкладок `SquareSplitHorizontal`). При открытой
+ *  панели уезжает влево: панель занимает её место в баре (вердикт 15.09.2026). */
 export function ChatPanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <button
@@ -287,7 +287,7 @@ export function ChatPanelToggle({ open, onToggle }: { open: boolean; onToggle: (
         open ? 'text-foreground' : 'text-muted-foreground',
       )}
     >
-      <PanelRight className="size-4" strokeWidth={1.75} />
+      <Info className="size-4" strokeWidth={1.75} />
     </button>
   );
 }

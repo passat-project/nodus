@@ -8,7 +8,7 @@ import {
   RotateCcw,
   UserCog,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -27,21 +27,13 @@ import { ProjectEditDialog } from './project-edit-dialog.js';
 import { ProjectTransferDialog } from './project-transfer-dialog.js';
 
 /**
- * Действия проекта в шапке карточки (#735, вердикт владельца 10.11.2026):
+ * Действия проекта рядом с названием в шапке карточки (#735, #1199):
  * нижнего бара в левой панели больше нет, «О проекте» — обычная вкладка.
- * Слева направо: тихая «Редактировать» (pencil, без primary-заливки),
- * кнопка раскладки вкладок (её передаёт карточка) и меню «⋯» (статусы,
- * передача руководства, присоединиться/покинуть). Права серверные (I8):
- * UI только не показывает недоступное.
+ * Слева направо: тихая «Редактировать» (pencil, без primary-заливки) и меню
+ * «⋯» (статусы, передача руководства, присоединиться/покинуть). Права серверные
+ * (I8): UI только не показывает недоступное.
  */
-export function ProjectHeaderActions({
-  project,
-  layout,
-}: {
-  project: ProjectDetail;
-  /** Кнопка «Разделить/Соединить области» из карточки (#746). */
-  layout?: ReactNode;
-}) {
+export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
   const status = useProjectStatus();
   const join = useJoinProject(project.id);
   const leave = useLeaveProject(project.id);
@@ -67,8 +59,6 @@ export function ProjectHeaderActions({
           <Pencil className="size-3.5" strokeWidth={1.75} />
         </Button>
       ) : null}
-
-      {layout}
 
       {hasMenu ? (
         <DropdownMenu>
