@@ -65,8 +65,10 @@ function renderCombobox() {
       <CounterpartyCombobox value={null} onChange={onChange} ariaLabel="Корреспондент" />
     </QueryClientProvider>,
   );
+  // Открываем поповер кликом по кнопке-триггеру (единый стандарт пикеров),
+  // затем вводим запрос в поле поиска внутри поповера.
+  fireEvent.click(screen.getByRole('button', { name: 'Корреспондент' }));
   const input = screen.getByRole('combobox', { name: 'Корреспондент' });
-  fireEvent.focus(input);
   fireEvent.change(input, { target: { value: 'Галургея' } });
   return { input, onChange };
 }
