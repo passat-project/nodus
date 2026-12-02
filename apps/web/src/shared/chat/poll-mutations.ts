@@ -7,6 +7,11 @@ import { api, apiBlob } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { mapMessage, restoreSnapshot, snapshotMessages } from './message-cache.js';
 
+/** Ключ кэша «кто голосовал» — один для аватаров карточки и окна (#1121). */
+function pollVotersKey(conversationId: string, messageId: string) {
+  return [...chatKeys.all, 'poll-voters', conversationId, messageId] as const;
+}
+
 /** Прогноз голоса (#1121): мгновенно пересчитать счётчики и «мой голос».
  *  Одиночный выбор — замена прежнего; множественный — разница наборов. */
 export function predictPollVote(message: ChatMessage, optionIds: string[]): ChatMessage {
@@ -69,8 +74,9 @@ export function usePollVote(conversationId: string) {
     onSuccess: (server, vars) => {
       mapMessage(qc, conversationId, vars.messageId, () => server);
     },
-    onSettled: () => {
+    onSettled: (_data, _error, vars) => {
       void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+      void qc.invalidateQueries({ queryKey: pollVotersKey(conversationId, vars.messageId) });
     },
   });
 }
@@ -145,8 +151,9 @@ export function usePollWithdraw(conversationId: string) {
     onSuccess: (server, vars) => {
       mapMessage(qc, conversationId, vars.messageId, () => server);
     },
-    onSettled: () => {
+    onSettled: (_data, _error, vars) => {
       void qc.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+      void qc.invalidateQueries({ queryKey: pollVotersKey(conversationId, vars.messageId) });
     },
   });
 }
@@ -218,7 +225,7 @@ export function usePollEdit(conversationId: string) {
 /** Кто голосовал — ленивый запрос при открытии окна. */
 export function usePollVoters(conversationId: string, messageId: string, enabled: boolean) {
   return useQuery({
-    queryKey: [...chatKeys.all, 'poll-voters', conversationId, messageId] as const,
+    queryKey: pollVotersKey(conversationId, messageId),
     queryFn: () =>
       api<PollVotersResult>(
         `/chat/conversations/${conversationId}/messages/${messageId}/poll/voters`,
