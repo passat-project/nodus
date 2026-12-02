@@ -213,4 +213,28 @@ describe('опрос: голос без переголосования (#1121)',
       ),
     );
   });
+
+  it('свой вариант: Enter отправляет, «Отмена» закрывает окно', async () => {
+    renderCard(pollView());
+
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOption }));
+    const input = await screen.findByLabelText(ui.chat.poll.addOptionPlaceholder);
+    fireEvent.change(input, { target: { value: 'Третий' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        expect.stringContaining('/poll/options'),
+        expect.objectContaining({ method: 'POST', body: { text: 'Третий' } }),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOption }));
+    await screen.findByLabelText(ui.chat.poll.addOptionPlaceholder);
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.cancel }));
+
+    await waitFor(() =>
+      expect(screen.queryByLabelText(ui.chat.poll.addOptionPlaceholder)).toBeNull(),
+    );
+  });
 });
