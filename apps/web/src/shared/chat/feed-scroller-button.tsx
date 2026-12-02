@@ -64,11 +64,9 @@ export function FeedScrollerButton({
       {unreadCount > 0 ? (
         <span
           data-slot="feed-unread-badge"
-          className="absolute left-1/2 top-0 z-10 flex h-[17px] min-w-[17px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-bubble-out px-[4px] font-mono text-[11px] leading-none font-semibold text-bubble-out-foreground tabular-nums"
+          className="absolute left-1/2 top-0 z-10 flex h-[17px] min-w-[17px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-bubble-out px-[4px] pt-px font-mono text-[11px] leading-none font-semibold text-bubble-out-foreground tabular-nums"
         >
-          <span data-slot="feed-unread-badge-digit" className="translate-y-[0.5px]">
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </span>
+          <span data-slot="feed-unread-badge-digit">{unreadCount > 99 ? '99+' : unreadCount}</span>
         </span>
       ) : null}
     </>

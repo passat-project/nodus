@@ -62,7 +62,7 @@ function PressStatusContent({
               ))}
               {participants.length > 5 ? (
                 <span
-                  className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-medium text-muted-foreground ring-2 ring-popover"
+                  className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-muted pt-px text-[9px] leading-none font-medium text-muted-foreground ring-2 ring-popover"
                   title={`${ui.tasks.press.moreParticipants} ${participants.length - 5}`}
                 >
                   +{participants.length - 5}

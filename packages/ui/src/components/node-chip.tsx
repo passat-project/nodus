@@ -29,7 +29,7 @@ function NodeChip({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-label-sm leading-none font-medium tabular-nums select-none',
+        'inline-flex items-center gap-1 rounded border px-1.5 pt-px pb-0.5 text-label-sm leading-none font-medium tabular-nums select-none',
         tones[tone],
         className,
       )}

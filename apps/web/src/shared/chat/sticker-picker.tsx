@@ -135,7 +135,7 @@ export function StickerPanel({
       <div
         role="tablist"
         aria-label={ui.chat.stickerTab}
-        className="flex shrink-0 items-center gap-1 overflow-x-auto overscroll-x-contain border-b border-border px-2 py-1.5"
+        className="flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain border-b border-border px-2 py-1.5"
       >
         <button
           type="button"

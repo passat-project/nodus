@@ -75,7 +75,7 @@ export function RailRowLink({
       {badge ? (
         <span
           className={cn(
-            'absolute top-0.5 right-0.5 rounded bg-secondary px-1 py-0.5 font-mono text-label-sm leading-none text-muted-foreground tabular-nums',
+            'absolute top-0.5 right-0.5 rounded bg-secondary px-1 pt-px pb-0.5 font-mono text-label-sm leading-none text-muted-foreground tabular-nums',
             'transition-opacity duration-300',
             collapsed ? 'opacity-100' : 'opacity-0',
           )}
