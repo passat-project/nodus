@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   effectiveCreationForm,
   ErrorCode,
@@ -25,6 +25,7 @@ import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { ParticipantsRepository } from './participants.repository.js';
 import {
   PROCESS_CATALOG_READER,
@@ -52,6 +53,7 @@ export class ParticipantsService {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   async add(user: AuthUser, taskId: string, body: TaskParticipantAddBody): Promise<TaskDetail> {
@@ -229,6 +231,7 @@ export class ParticipantsService {
   ): Promise<void> {
     const task = await this.tasksRepo.findWithParticipants(taskId, tx);
     await this.tasksRepo.touch(tx, taskId);
+    if (this.holders) await this.holders.recompute(tx, taskId);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PARTICIPANTS_CHANGED,

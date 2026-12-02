@@ -1,92 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  workflowDraftDocumentSchema,
-  type WorkflowDraftAction,
-  type WorkflowDraftDocument,
-  type WorkflowDraftStage,
-  type WorkflowDraftTransition,
-} from './workflow-document.schemas.js';
+import { workflowDraftDocumentSchema } from './workflow-document.schemas.js';
 import { checkWorkflowDocument } from './workflow-document-check.js';
-import type { WorkflowActorRole, WorkflowTransitionRules } from './workflow.schemas.js';
+import {
+  baseDocument,
+  codes,
+  mkAction,
+  mkTransition,
+  roles,
+} from './workflow-document-check-actions-fixtures.js';
 
 /** #633: действия — кнопки без смены статуса. Каркас совпадает с основным
  *  тестом проверки (#430), добавляем только `actions`. */
-const mkStage = (
-  id: string,
-  name: string,
-  systemState: WorkflowDraftStage['systemState'],
-  extra: Partial<WorkflowDraftStage> = {},
-): WorkflowDraftStage => ({
-  id,
-  code: null,
-  name,
-  color: 'neutral',
-  systemState,
-  outcome: systemState === 'closed' ? 'success' : null,
-  resultIssued: false,
-  isInitial: false,
-  sortOrder: 0,
-  ...extra,
-});
-
-const roles = (...list: WorkflowActorRole[]): WorkflowTransitionRules => ({
-  conditions: [{ kind: 'role_in', roles: [...list] }],
-  validators: [],
-  steps: [],
-});
-
-const mkTransition = (
-  id: string,
-  name: string,
-  from: string | null,
-  to: string,
-  extra: Partial<WorkflowDraftTransition> = {},
-): WorkflowDraftTransition => ({
-  id,
-  code: null,
-  name,
-  fromStageId: from,
-  toStageId: to,
-  display: 'button',
-  intent: 'action',
-  sortOrder: 0,
-  rules: roles('assignee'),
-  form: { enabled: false, sections: [] },
-  ...extra,
-});
-
-const mkAction = (id: string, name: string, extra: Partial<WorkflowDraftAction> = {}) => ({
-  id,
-  code: null,
-  name,
-  stageId: 's2',
-  display: 'button' as const,
-  sortOrder: 0,
-  rules: roles('assignee'),
-  form: {
-    enabled: true,
-    sections: [{ kind: 'comment' as const, label: 'Что уточнить', required: false }],
-  },
-  ...extra,
-});
-
-function baseDocument(actions: WorkflowDraftDocument['actions'] = []): WorkflowDraftDocument {
-  return {
-    stages: [
-      mkStage('s1', 'Ожидает', 'backlog', { isInitial: true }),
-      mkStage('s2', 'В работе', 'active'),
-      mkStage('s5', 'Завершена', 'closed', { outcome: 'success' }),
-    ],
-    transitions: [
-      mkTransition('t-start', 'Взять в работу', 's1', 's2', { display: 'primary' }),
-      mkTransition('t-complete', 'Завершить', 's2', 's5', { display: 'primary' }),
-    ],
-    actions,
-  };
-}
-
-const codes = (doc: WorkflowDraftDocument) => checkWorkflowDocument(doc).map((p) => p.code);
 
 describe('действия маршрута (#633)', () => {
   it('действие без окна и без шагов — ошибка публикации', () => {

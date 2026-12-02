@@ -1,14 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { CreationFieldKey, ProcessType } from '@nodus/contracts';
 import {
   DEFAULT_COMPANY_TIMEZONE,
   ErrorCode,
   companyDate,
   errorMessages,
-  pastDateCreateFields,
-  typeConfigOf,
-  typeCreationFormOf,
   ui,
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -16,7 +12,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { useAuthStore } from '../auth-store.js';
-import { defaultTaskType, useCreatableProcessTypes } from '../api/process-types-api.js';
+import { useCreatableProcessTypes } from '../api/process-types-api.js';
 import { useCreateTask } from '../api/task-create.js';
 import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
@@ -24,15 +20,10 @@ import { TaskChecklistSheet } from './task-checklist-sheet.js';
 import { TaskCreateChips } from './task-create-chips.js';
 import { TaskCreateHead } from './task-create-head.js';
 import {
-  applyFormulaPrefill,
-  draftBody,
   emptyDraft,
-  missingFor,
-  missingTextOf,
   withChecklist,
   withNode,
   withTitle,
-  withValue,
   type TaskCreateDraft,
   type TaskCreatePrefill,
 } from './task-create-draft.js';
@@ -43,15 +34,22 @@ import { TaskCreateFailure } from './task-create-secret-members.js';
 import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
 import { TaskCreateSourceLink } from './task-create-source-link.js';
 import { TaskCreateStructure, useTaskCreateStructure } from './task-create-structure.js';
-import { chooseTypeAtPlace, syncDraftPlace, typeAllowedAtPlace } from './task-create-scope.js';
+import { chooseTypeAtPlace } from './task-create-scope.js';
 import { TaskCreateTypeField } from './task-create-type-field.js';
 import { useProjectPlaces } from './use-project-places.js';
 import { taskCreateSubmit } from './task-create-submit.js';
 import { useCreationFormulaPrefill } from './use-creation-formula-prefill.js';
 import {
-  EMPTY_FORM,
   TITLE_KEY,
+  applyAuthorDepartmentDefaults,
+  applyManualFieldChange,
   authorDepartmentPrefill,
+  computeTaskCreateState,
+  createTrackingRefs,
+  handleCreateDialogEscape,
+  mergeFormulaPrefillIntoDraft,
+  resolveWindowTypeAndForm,
+  taskCreateSubmitLabel,
   wideWindow,
   withTitleSlot,
   type TaskCreatePreview,
@@ -106,16 +104,9 @@ export function TaskCreateWindow({
   // «Где создаётся» (#665): место решает, какие типы предлагать, и
   // подставляет единственный проект под тип.
   const projectPlaces = useProjectPlaces();
-  // След формульного префилла (Р12): какие слоты подставлены формулой и
-  // какие человек правил. Живёт в ref — ре-эвал не зависит от идентичности
-  // объектов; сбрасывается при каждом открытии окна (A8-4).
-  const autoFilledRef = useRef<Record<string, unknown>>({});
-  const touchedRef = useRef<Set<string>>(new Set());
-  /** Название, подставленное формулой (#496, Р7): ре-эвал заменяет только его. */
-  const autoTitleRef = useRef<string | null>(null);
-  /** Тип, выбранный системой (место/единственный проект, #665): не делает
-   *  окно «грязным» — шестерёнка не спрашивает про пустой ввод. */
-  const autoTypeRef = useRef<string | null>(null);
+  // След формульного префилла (Р12) и автоподстановок: сбрасывается при
+  // каждом открытии окна (A8-4).
+  const trackingRef = useRef(createTrackingRefs());
 
   // Чистое окно при каждом открытии и смене заполнения (плюсик другой
   // колонки) — рендер-тайм сброс, канон React (аудит #45). `seq` — сигнал
@@ -133,37 +124,24 @@ export function TaskCreateWindow({
       setInvalidKeys(new Set());
       setFailure(null);
       setChecklistOpen(false);
-      autoFilledRef.current = {};
-      touchedRef.current = new Set();
-      autoTitleRef.current = null;
-      autoTypeRef.current = null;
+      trackingRef.current = createTrackingRefs();
     }
   }
 
-  const candidates = preview ? [preview.type] : (creatable ?? []);
-  const nodeKindId = draft.nodeId
-    ? (structure.nodes.find((node) => node.id === draft.nodeId)?.kindId ?? null)
-    : null;
-  const projectTypeId = projectPlaces.find((item) => item.id === projectId)?.typeId ?? null;
   // Предпросмотр редактора показывает выбранный тип всегда: место ещё не
   // выбрано, фильтровать нечего (#665).
-  const types = preview
-    ? candidates
-    : candidates.filter((type) =>
-        typeAllowedAtPlace(type, { projectTypeId, nodeKindId }, projectPlaces),
-      );
-  const shownType: ProcessType | undefined =
-    preview?.type ?? types.find((type) => type.id === draft.typeId) ?? defaultTaskType(types);
-  // Текущий тип перестал быть допустимым (сменили проект) — черновик
-  // переезжает на первый доступный; единственный проект подставляется сам.
-  const synced = shownType ? syncDraftPlace(draft, shownType, projectId, projectPlaces) : null;
+  const { types, shownType, synced, form } = resolveWindowTypeAndForm({
+    creatable,
+    preview,
+    draft,
+    nodes: structure.nodes,
+    projectId,
+    projectPlaces,
+  });
   if (open && !preview && !resetPending && synced) {
-    autoTypeRef.current = synced.autoType;
+    trackingRef.current.autoType = synced.autoType;
     setDraft(synced.draft);
   }
-  // Форма — из типа (эффективная форма опубликованного маршрута, Р2), в
-  // предпросмотре — черновая форма редактора.
-  const form = preview?.form ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
   const typesLoading = !preview && isLoading;
   // Префилл формульных слотов (#632, Р12): считается при открытии и смене
   // места (проект/папка/родитель); значение остаётся редактируемым.
@@ -182,22 +160,9 @@ export function TaskCreateWindow({
   // подставляет, пока человек не тронул поле.
   useEffect(() => {
     if (formulaPrefill.version === 0) return;
-    const { title: formulaTitle, ...slotValues } = formulaPrefill.values;
-    setDraft((prev) => {
-      const applied = applyFormulaPrefill(prev, slotValues, {
-        auto: autoFilledRef.current,
-        touched: touchedRef.current,
-      });
-      autoFilledRef.current = applied.auto;
-      const titleUntouched =
-        !touchedRef.current.has(TITLE_KEY) &&
-        (prev.title === '' || prev.title === autoTitleRef.current);
-      if (typeof formulaTitle === 'string' && titleUntouched) {
-        autoTitleRef.current = formulaTitle;
-        return withTitle(applied.draft, formulaTitle);
-      }
-      return applied.draft;
-    });
+    setDraft((prev) =>
+      mergeFormulaPrefillIntoDraft(prev, formulaPrefill.values, trackingRef.current),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- версия и seq — сигналы применения
   }, [formulaPrefill.version, shownFor.seq]);
 
@@ -210,47 +175,25 @@ export function TaskCreateWindow({
   );
   useEffect(() => {
     if (!open || Object.keys(authorDeptDefaults).length === 0) return;
-    setDraft((prev) => {
-      let next = prev;
-      for (const [key, value] of Object.entries(authorDeptDefaults)) {
-        if (touchedRef.current.has(key) || next.values[key] !== undefined) continue;
-        next = withValue(next, key as CreationFieldKey, value);
-      }
-      return next;
-    });
+    setDraft((prev) =>
+      applyAuthorDepartmentDefaults(prev, authorDeptDefaults, trackingRef.current.touched),
+    );
   }, [open, shownFor.seq, authorDeptDefaults]);
 
-  const missing = shownType ? missingFor(form, draft) : [];
-  const pastDateKeys = useMemo(
-    () =>
-      shownType ? pastDateCreateFields(form, draftBody(draft), new Date(), companyTimezone) : [],
-    [shownType, form, draft, companyTimezone],
-  );
-  const shownInvalidKeys = useMemo(
-    () => (pastDateKeys.length > 0 ? new Set([...invalidKeys, ...pastDateKeys]) : invalidKeys),
-    [invalidKeys, pastDateKeys],
-  );
-  const missingStructure = structure.required && draft.nodeId === null;
-  const canSubmit =
-    !preview &&
-    draft.title.trim().length > 0 &&
-    missing.length === 0 &&
-    pastDateKeys.length === 0 &&
-    !missingStructure &&
-    !structure.loading &&
-    shownType !== undefined;
-  const roleLabels = shownType ? typeConfigOf(shownType).card.roleLabels : undefined;
-  const missingText = [
-    missingTextOf(missing, form, roleLabels, fieldDefs),
-    ...(missingStructure ? [ui.structure.taskNodeLabel] : []),
-  ]
-    .filter(Boolean)
-    .join(', ');
-  const missingCount = missing.length + (missingStructure ? 1 : 0);
-  const dirty =
-    JSON.stringify(
-      draft.typeId === autoTypeRef.current ? { ...draft, typeId: initial.typeId } : draft,
-    ) !== JSON.stringify(initial);
+  const { pastDateKeys, shownInvalidKeys, canSubmit, missingText, missingCount, dirty } =
+    computeTaskCreateState({
+      shownType,
+      form,
+      draft,
+      initial,
+      autoTypeId: trackingRef.current.autoType,
+      fieldDefs,
+      invalidKeys,
+      structureRequired: structure.required,
+      structureLoading: structure.loading,
+      preview: Boolean(preview),
+      companyTimezone,
+    });
 
   const { submit, retryCreate, editDraft } = taskCreateSubmit({
     create,
@@ -278,14 +221,9 @@ export function TaskCreateWindow({
         aria-describedby={undefined}
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
-        onEscapeKeyDown={(event) => {
-          if (checklistOpen) {
-            event.preventDefault();
-            setChecklistOpen(false);
-          } else if ((event.target as Element | null)?.closest?.('[data-esc-local]')) {
-            event.preventDefault();
-          }
-        }}
+        onEscapeKeyDown={(event) =>
+          handleCreateDialogEscape(event, checklistOpen, () => setChecklistOpen(false))
+        }
       >
         <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
         <form
@@ -296,7 +234,7 @@ export function TaskCreateWindow({
             <TaskCreateHead
               title={draft.title}
               onTitle={(title) => {
-                touchedRef.current.add(TITLE_KEY);
+                trackingRef.current.touched.add(TITLE_KEY);
                 editDraft(withTitle(draft, title));
               }}
               onClose={onClose}
@@ -314,7 +252,7 @@ export function TaskCreateWindow({
               showSettings={canManage && !preview}
               dirty={dirty}
               onChange={(typeId) => {
-                autoTypeRef.current = null;
+                trackingRef.current.autoType = null;
                 editDraft(chooseTypeAtPlace(draft, typeId, types, projectId, projectPlaces));
                 setInvalidKeys(new Set());
               }}
@@ -331,18 +269,9 @@ export function TaskCreateWindow({
                 definitions={fieldDefs}
                 invalidKeys={shownInvalidKeys}
                 companyToday={companyToday}
-                onChange={(key, value) => {
-                  // Правка человека — слот больше не формульный: ре-эвал его
-                  // не затирает, очистка тоже считается правкой (A8-3).
-                  touchedRef.current.add(key);
-                  delete autoFilledRef.current[key];
-                  const next = withValue(draft, key, value);
-                  editDraft(
-                    key === 'project' && value !== draft.values.project
-                      ? withNode(next, null)
-                      : next,
-                  );
-                }}
+                onChange={(key, value) =>
+                  editDraft(applyManualFieldChange(draft, key, value, trackingRef.current))
+                }
               />
             ) : (
               <p className="text-sm text-muted-foreground">{ui.taskCreate.noTypes}</p>
@@ -390,11 +319,7 @@ export function TaskCreateWindow({
               disabled={!canSubmit || create.isPending || fixing}
               aria-describedby={missingCount > 0 ? 'task-create-missing' : undefined}
             >
-              {fixing
-                ? ui.taskCreate.secretMembersAdding
-                : fixable
-                  ? ui.taskCreate.secretMembersAdd
-                  : ui.common.create}
+              {taskCreateSubmitLabel(fixing, fixable)}
             </Button>
           </div>
           {preview ? (

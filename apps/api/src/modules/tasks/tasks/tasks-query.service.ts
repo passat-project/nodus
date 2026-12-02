@@ -5,7 +5,6 @@ import type {
   ListTasksQuery,
   Paginated,
   TaskBranch,
-  TaskBranchNode,
   TaskChainNode,
   TaskDetail,
   TaskListItem,
@@ -31,7 +30,8 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
-import { selfChainNode, stageDto, TaskDtoMapper } from './task-dto.mapper.js';
+import { selfChainNode, TaskDtoMapper } from './task-dto.mapper.js';
+import { buildTaskBranch } from './task-branch.js';
 import { withFormulaState } from './task-formula-state.js';
 import { stagesCatalog } from './task-stages-catalog.js';
 import { TasksQueryRepository, type TaskOrder } from './tasks-query.repository.js';
@@ -299,41 +299,7 @@ export class TasksQueryService {
   async branch(user: AuthUser, id: string): Promise<TaskBranch> {
     await this.visibleRow(user, id);
     const viewer = await this.viewer(user);
-    let rootId = id;
-    for (let guard = 0; guard < 50; guard++) {
-      const parentId = await this.reads.parentIdOf(rootId);
-      if (!parentId) break;
-      rootId = parentId;
-    }
-    const ids = await this.reads.subtreeIds(rootId);
-    const [rows, visible] = await Promise.all([
-      this.reads.branchRows(ids),
-      this.reads.visibleIdsAmong(ids, visibleTasksWhere(viewer, 'all')),
-    ]);
-    const seen = new Set(visible);
-    const stages = new Map(
-      (await this.catalog.stagesByIds([...new Set(rows.map((r) => r.stageId))])).map((s) => [
-        s.id,
-        s,
-      ]),
-    );
-    const build = (nodeId: string): TaskBranchNode => {
-      const r = rows.find((x) => x.id === nodeId)!;
-      const visible = seen.has(r.id);
-      const stageRow = stages.get(r.stageId);
-      const stage = visible && stageRow ? stageDto(stageRow) : null;
-      return {
-        id: r.id,
-        number: r.number,
-        title: visible ? r.title : `ПП-${r.number}`,
-        hidden: !visible,
-        stageName: visible ? (stageRow?.name ?? null) : null,
-        stageColor: stage?.color ?? null,
-        systemState: stage?.systemState ?? null,
-        children: rows.filter((c) => c.parentId === r.id).map((c) => build(c.id)),
-      };
-    };
-    return { root: build(rootId) };
+    return buildTaskBranch(id, viewer, this.reads, this.catalog);
   }
 
   /** Каталог стадий со счётчиками (#378, #438): поддерживает режим экрана

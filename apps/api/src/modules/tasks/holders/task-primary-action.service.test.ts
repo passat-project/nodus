@@ -87,4 +87,28 @@ describe('selectPrimaryAction (#438)', () => {
       blockedReason: null,
     });
   });
+
+  it('формирует читаемую причину блокировки для всех типов гейтов и предпочитает незаблокированную среди равных', () => {
+    const reasons = [
+      { kind: 'no_open_subtasks', count: 1 },
+      { kind: 'fields_required', fields: ['deadline'] },
+      { kind: 'time_logged' },
+      { kind: 'result_present' },
+      { kind: 'result_files' },
+      { kind: 'records', title: 'Нет акта' },
+      { kind: 'formula', title: 'Лимит часов' },
+      { kind: 'decider_vacant' },
+      { kind: 'unknown_kind' },
+    ];
+    for (const r of reasons) {
+      const picked = selectPrimaryAction([transition({ blockedBy: [r as never] })], []);
+      expect(picked?.blockedReason).toBeTruthy();
+    }
+    const blocked = transition({
+      id: '11111111-1111-4111-8111-111111111121',
+      blockedBy: [{ kind: 'time_logged' } as never],
+    });
+    const free = transition({ id: '11111111-1111-4111-8111-111111111122', blockedBy: [] });
+    expect(selectPrimaryAction([blocked, free], [])?.id).toBe(free.id);
+  });
 });

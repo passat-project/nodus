@@ -8,12 +8,9 @@ import {
   type ExecuteTransitionResult,
   type TaskDetail,
   type TaskListItem,
-  type TaskStageWithCount,
   type WorkflowAction,
   type WorkflowTransition,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { api } from '../../../shared/api-client.js';
@@ -26,53 +23,15 @@ import {
   type MergedKanbanColumn,
 } from '../../../shared/lib/board/merged-columns.js';
 import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
-import {
-  TransitionWindow,
-  type TransitionWindowError,
-  type WindowSource,
-} from '../../../shared/workflow/transition-window/transition-window.js';
+import { type TransitionWindowError } from '../../../shared/workflow/transition-window/transition-window.js';
 import { routeTransition } from '../../../shared/workflow/transition-window/window-can-unblock.js';
 import { transitionWindowError } from '../api/transitions-api.js';
-import { windowContextOf } from './task-transition-dialog.js';
-
-interface MoveCallbacks {
-  onError: () => void;
-  onSettled: () => void;
-}
-
-type PendingWindowState =
-  | {
-      kind: 'transition';
-      task: TaskDetail;
-      transition: WorkflowTransition;
-      dnd?: MoveCallbacks;
-    }
-  | {
-      kind: 'action';
-      task: TaskDetail;
-      action: WorkflowAction;
-    };
-
-interface TargetPickerState {
-  task: TaskListItem;
-  stages: TaskStageWithCount[];
-  index: number;
-  dnd: MoveCallbacks;
-}
-
-/** Приводит действие без смены статуса к контракту `WindowSource` для `TransitionWindow`. */
-function actionWindowSource(action: WorkflowAction): WindowSource {
-  return {
-    id: action.id,
-    name: action.name,
-    form: action.form,
-    ...(action.formPrefill ? { formPrefill: action.formPrefill } : {}),
-    ...(action.stepInputs ? { stepInputs: action.stepInputs } : {}),
-    validators: action.validators,
-    blockedBy: action.blockedBy,
-    canOverride: false,
-  };
-}
+import {
+  KanbanActionOverlays,
+  type MoveCallbacks,
+  type PendingWindowState,
+  type TargetPickerState,
+} from './kanban-action-overlays.js';
 
 /**
  * Оркестратор быстрых действий канбана (#438):
@@ -332,69 +291,31 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     }
   };
 
-  const dialogs = (
-    <>
-      {windowState ? (
-        <TransitionWindow
-          open
-          mode="live"
-          transition={
-            windowState.kind === 'transition'
-              ? windowState.transition
-              : actionWindowSource(windowState.action)
-          }
-          context={windowContextOf(
-            windowState.task,
-            null,
-            definitions ?? [],
-            windowState.kind === 'transition' ? windowState.transition.toStageId : undefined,
-          )}
-          submitting={windowSubmitting}
-          error={windowError}
-          onCancel={closeWindow}
-          onSubmit={(body) => void submitWindow(body)}
-        />
-      ) : null}
+  const cancelTargetPicker = () => {
+    if (!targetPicker) return;
+    targetPicker.dnd.onError();
+    targetPicker.dnd.onSettled();
+    setTargetPicker(null);
+  };
 
-      <Dialog
-        open={targetPicker !== null}
-        onOpenChange={(open) => {
-          if (!open && targetPicker) {
-            targetPicker.dnd.onError();
-            targetPicker.dnd.onSettled();
-            setTargetPicker(null);
-          }
-        }}
-      >
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>{ui.tasks.dropPickTargetTitle}</DialogTitle>
-          </DialogHeader>
-          <div className="flex flex-col gap-1.5">
-            {targetPicker?.stages.map((stage) => (
-              <Button
-                key={stage.id}
-                variant="outline"
-                className="justify-start"
-                onClick={() => {
-                  const picked = targetPicker;
-                  setTargetPicker(null);
-                  void executeStageMove(picked.task, stage.id, picked.index, picked.dnd);
-                }}
-              >
-                {stage.name}
-              </Button>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
+  const pickTargetStage = (picked: TargetPickerState, stageId: string) => {
+    setTargetPicker(null);
+    void executeStageMove(picked.task, stageId, picked.index, picked.dnd);
+  };
+
+  const dialogs = (
+    <KanbanActionOverlays
+      windowState={windowState}
+      windowSubmitting={windowSubmitting}
+      windowError={windowError}
+      targetPicker={targetPicker}
+      definitions={definitions ?? []}
+      onCloseWindow={closeWindow}
+      onSubmitWindow={(body) => void submitWindow(body)}
+      onCancelTargetPicker={cancelTargetPicker}
+      onPickTargetStage={pickTargetStage}
+    />
   );
 
-  return {
-    busyTaskId,
-    handleBoardMove,
-    runPrimaryAction,
-    dialogs,
-  };
+  return { busyTaskId, handleBoardMove, runPrimaryAction, dialogs };
 }

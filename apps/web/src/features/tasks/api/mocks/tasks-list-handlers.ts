@@ -1,15 +1,13 @@
-import type { TaskListItem, TaskStage } from '@nodus/contracts';
+import type { TaskListItem } from '@nodus/contracts';
 import { ErrorCode, createTaskBodySchema, isOpenState } from '@nodus/contracts';
 
 import { http, HttpResponse } from 'msw';
 
 import {
   demoPersonalStages,
-  demoSubtasks,
   demoTasks,
   detailsExtra,
   firstPersonalStageOfState,
-  globalStageForPersonal,
 } from '../../../../shared/mocks/data/tasks.js';
 import { demoProjects } from '../../../../shared/mocks/data/project-views.js';
 import { findDemoNodeRow } from '../../../../shared/mocks/data/project-nodes.js';
@@ -19,9 +17,6 @@ import {
   stripCounterValues,
 } from '../../../../shared/mocks/data/numbering-create.js';
 import { numberingFailureResponse } from '../../../../shared/custom-fields/mocks/numbering-responses.js';
-import { demoStages } from '../../../../shared/mocks/data/task-stages.js';
-import { demoProcessTypes, demoWorkflowDetails } from '../../../../shared/mocks/data/workflows.js';
-import type { WorkflowDetail } from '@nodus/contracts';
 import { userRef } from '../../../../shared/mocks/data/users.js';
 import { demoCustomFieldDefinitions } from '../../../../shared/mocks/data/custom-fields.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
@@ -34,82 +29,14 @@ import {
 import { prepareCreateBody, resolveCreateType } from './task-create-policy.js';
 import { creationFormOf } from '../../../../shared/mocks/data/process-types-store.js';
 import { addTaskLocks } from '../../../../shared/mocks/data/task-locks.js';
-
-function notFound(message: string) {
-  return HttpResponse.json({ code: ErrorCode.NOT_FOUND, message }, { status: 404 });
-}
-
-/** workflowId живого типа (архивный каталог стадий не отдаёт). */
-function workflowIdOfType(typeId: string): string | null {
-  return demoProcessTypes.find((t) => t.id === typeId && !t.archivedAt)?.workflowId ?? null;
-}
-function typeNameOf(typeId: string): string | undefined {
-  return demoProcessTypes.find((t) => t.id === typeId)?.name;
-}
-const archivedTypeIds = new Set(
-  demoProcessTypes.filter((t) => t.archivedAt).map((t) => t.workflowId),
-);
-
-/** Мок-приближение к `TasksService.create`: API создаёт задачу в начальной
- *  стадии и в той же транзакции проводит переход в стадию колонки с проверкой
- *  условий и гейтов (#402); мок ставит стадию напрямую, без движка. */
-function initialStageFor(stageId: string | undefined, column: TaskStage | undefined) {
-  const starts = demoStages.filter((s) => isOpenState(s.systemState));
-  const initial = starts[0];
-  if (stageId) return starts.find((s) => s.id === stageId);
-  if (column && isOpenState(column.systemState)) {
-    return globalStageForPersonal(column, starts);
-  }
-  return initial;
-}
-
-/**
- * Фильтр демо-задач по режиму, роли и проекту (#438): используется и в
- * `GET /api/v1/tasks`, и в `GET /api/v1/tasks/stages`, чтобы списки задач и
- * счётчики колонок не расходились в моках.
- */
-function filterDemoTasksByScope(
-  tasks: readonly TaskListItem[],
-  params: {
-    mode: string | null;
-    role: string | null;
-    projectId: string | null;
-    actorId: string;
-  },
-): TaskListItem[] {
-  // Пресет «Ждут моего решения» (#433): в демо-мире источников решающих
-  // нет — честный пустой список, чтобы не показывать чужие задачи.
-  if (params.role === 'decider') return [];
-  let filtered = [...tasks];
-  if (params.mode === 'my_actions') {
-    filtered = filtered.filter(
-      (t) => t.stage.systemState !== 'closed' && t.assignee?.id === params.actorId,
-    );
-  } else if (params.mode === 'all_mine' && !params.role) {
-    filtered = filtered.filter(
-      (t) =>
-        t.assignee?.id === params.actorId ||
-        t.creator.id === params.actorId ||
-        t.participants.some((p) => p.id === params.actorId) ||
-        Boolean(detailsExtra[t.id]?.observers.some((o) => o.id === params.actorId)),
-    );
-  }
-  if (params.projectId) {
-    filtered = filtered.filter((t) => t.project?.id === params.projectId);
-  }
-  if (params.role === 'assignee') {
-    filtered = filtered.filter((t) => t.assignee?.id === params.actorId);
-  } else if (params.role === 'creator') {
-    filtered = filtered.filter((t) => t.creator.id === params.actorId);
-  } else if (params.role === 'coexecutor') {
-    filtered = filtered.filter((t) => t.participants.some((p) => p.id === params.actorId));
-  } else if (params.role === 'observer') {
-    filtered = filtered.filter((t) =>
-      detailsExtra[t.id]?.observers.some((o) => o.id === params.actorId),
-    );
-  }
-  return filtered;
-}
+import {
+  filterDemoTasksByScope,
+  findSubtask,
+  initialStageFor,
+  taskMockNotFound,
+  typeNameOf,
+  workflowDetailsForStages,
+} from './tasks-list-scope.js';
 
 /** Журнал/фиды колонок, счётчики, каталог стадий и создание задачи. */
 export const tasksListHandlers = [
@@ -209,10 +136,8 @@ export const tasksListHandlers = [
       projectId,
       actorId: actor.id,
     });
-    const sources = typeId
-      ? [demoWorkflowDetails[workflowIdOfType(typeId) ?? '']]
-      : Object.values(demoWorkflowDetails).filter((d) => !archivedTypeIds.has(d.id));
-    const stages = (sources.filter(Boolean) as WorkflowDetail[]).flatMap((detail) =>
+    const sources = workflowDetailsForStages(typeId);
+    const stages = sources.flatMap((detail) =>
       detail.document.stages.map((s) => ({
         id: s.id,
         name: s.name,
@@ -276,9 +201,9 @@ export const tasksListHandlers = [
     const personalColumn = body.personalStageId
       ? demoPersonalStages.find((s) => s.id === body.personalStageId)
       : undefined;
-    if (body.personalStageId && !personalColumn) return notFound('Stage not found');
+    if (body.personalStageId && !personalColumn) return taskMockNotFound('Stage not found');
     const stage = initialStageFor(body.stageId, personalColumn);
-    if (!stage) return notFound('Stage not found');
+    if (!stage) return taskMockNotFound('Stage not found');
     // Колонка — та, куда кликнули, если её состояние совпало со стадией
     // (закрытая колонка — задача встаёт в первую колонку начального
     // состояния, как placements.sync API).
@@ -385,10 +310,3 @@ export const tasksListHandlers = [
     return HttpResponse.json(task, { status: 201 });
   }),
 ];
-
-/** Подзадача по id (дети живут в demoSubtasks). */
-function findSubtask(id: string): TaskListItem | undefined {
-  return Object.values(demoSubtasks)
-    .flat()
-    .find((t) => t.id === id);
-}

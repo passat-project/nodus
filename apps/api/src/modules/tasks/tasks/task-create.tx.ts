@@ -13,6 +13,7 @@ import type { ProjectActor, ProjectReader } from '../../projects/ports/project-r
 import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.port.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
+import type { TaskHoldersService } from '../holders/task-holders.service.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
@@ -75,6 +76,8 @@ export interface TaskCreateDeps {
    * провайдеров, который forwardRef модулей не разрывает.
    */
   engine?: WorkflowEnginePort;
+  /** Синхронный пересчёт проекции «Мои действия» в той же транзакции (#438). */
+  holders?: TaskHoldersService;
   events: EventBus;
 }
 
@@ -191,6 +194,9 @@ export async function createTaskInTx(
     notify: true,
     actorId: plan.authorId,
   });
+  // Синхронное наполнение проекции «Мои действия» (#438): следующий GET
+  // счётчика и доски сразу видит созданную задачу без гонки с outbox.
+  if (deps.holders) await deps.holders.recompute(tx, task.id);
   await deps.events.emit(
     tx,
     TASK_EVENTS.CREATED,

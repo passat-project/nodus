@@ -251,10 +251,7 @@ export class TasksController {
     @GetUser() user: AuthUser,
     @Param('id', uuid) id: string,
     @Param('fieldId', uuid) fieldId: string,
-    @Body({
-      schema: taskFormulaBodySchema,
-      pipes: [new ZodValidationPipe(taskFormulaBodySchema)],
-    })
+    @Body({ schema: taskFormulaBodySchema, pipes: [new ZodValidationPipe(taskFormulaBodySchema)] })
     body: TaskFormulaBody,
   ): Promise<FormulaResponse> {
     return this.formulas.save(user, id, fieldId, body.ast, body.lockReason);
@@ -272,10 +269,7 @@ export class TasksController {
     @GetUser() user: AuthUser,
     @Param('id', uuid) id: string,
     @Param('fieldId', uuid) fieldId: string,
-    @Query({
-      schema: lockReasonQuerySchema,
-      pipes: [new ZodValidationPipe(lockReasonQuerySchema)],
-    })
+    @Query({ schema: lockReasonQuerySchema, pipes: [new ZodValidationPipe(lockReasonQuerySchema)] })
     q: LockReasonQuery,
   ): Promise<void> {
     return this.formulas.remove(user, id, fieldId, q.lockReason);

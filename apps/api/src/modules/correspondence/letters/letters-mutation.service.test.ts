@@ -195,11 +195,21 @@ describe('обсуждение незарегистрированного пис
   it('приглашение коллеги: активный — участник + событие, повтор — без события', async () => {
     const { service, repo, eventBus } = setup(row(null));
     await service.addParticipants(REGISTRAR, LETTER, [COLLEAGUE]);
-    expect(repo.addParticipant).toHaveBeenCalledWith(expect.anything(), LETTER, COLLEAGUE);
+    expect(repo.addParticipant).toHaveBeenCalledWith(
+      expect.anything(),
+      LETTER,
+      COLLEAGUE,
+      'participant',
+    );
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       'correspondence.letter_participants_changed',
-      { letterId: LETTER, added: [COLLEAGUE], removed: [] },
+      expect.objectContaining({
+        letterId: LETTER,
+        added: [COLLEAGUE],
+        removed: [],
+        role: 'participant',
+      }),
       expect.anything(),
     );
     repo.addParticipant.mockResolvedValue(false);

@@ -67,9 +67,7 @@ export async function prefetchTasksBoard(queryClient: QueryClient): Promise<void
     mode: 'my_actions' as const,
     recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
   };
-  const stages = await queryClient
-    .fetchQuery(taskStagesOptions(stageFilter))
-    .catch(() => []);
+  const stages = await queryClient.fetchQuery(taskStagesOptions(stageFilter)).catch(() => []);
   const columns = mergeKanbanColumns(stages, { hideEmpty: true });
   const board = tasksBoardKey({ mode: 'my_actions' });
   await Promise.all(

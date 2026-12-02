@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -25,17 +26,37 @@ type BoardProps = {
 };
 
 const { state } = vi.hoisted(() => ({
-  state: { captured: null as BoardProps | null },
+  state: {
+    captured: null as BoardProps | null,
+    stages: [] as unknown[],
+    ready: false,
+    items: [] as unknown[],
+  },
 }));
 
 vi.mock('../../../shared/ui/board/use-kanban-board.js', () => ({
   useKanbanBoard: (props: BoardProps) => {
     state.captured = props;
-    return { ready: false, items: [], stageList: [] };
+    return {
+      ready: state.ready,
+      items: state.items,
+      stageList: state.stages,
+      cursors: {},
+      loadingMore: {},
+      loadMore: vi.fn(),
+      sensors: [],
+      collision: vi.fn(),
+      measuring: {},
+      autoScroll: false,
+      dndHandlers: {},
+      numberById: new Map(),
+      active: null,
+      insertNewTask: vi.fn(),
+    };
   },
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({
-  useTaskStages: () => ({ data: [], isLoading: false }),
+  useTaskStages: () => ({ data: state.stages, isLoading: false }),
 }));
 vi.mock('./use-kanban-actions.js', () => ({
   useKanbanActions: () => ({
@@ -52,6 +73,9 @@ vi.mock('../../../shared/views/use-view-fields.js', () => ({
 }));
 vi.mock('../../../shared/views/use-list-toolbar.js', () => ({
   useFilteredList: (rows: unknown[]) => rows,
+}));
+vi.mock('../../../app/shell/use-card-stack.js', () => ({
+  useOpenCard: () => vi.fn(),
 }));
 
 afterEach(cleanup);
@@ -74,5 +98,75 @@ describe('TaskKanban — серверный поиск (#956, #438)', () => {
     expect(state.captured?.feedUrl('s-1', 'c-1', 50)).toBe(
       '/tasks?view=kanban&mode=my_actions&limit=50&stageId=s-1&cursor=c-1&includePrimaryAction=true',
     );
+  });
+
+  it('рендерит группы этапов, объединённые колонки и карточку задачи (#438)', () => {
+    state.stages = [
+      {
+        id: 's-1',
+        name: 'На согласовании',
+        order: 0,
+        systemState: 'backlog',
+        color: 'warning',
+        outcome: null,
+        typeId: 't-1',
+        count: 1,
+        overdueCount: 0,
+      },
+      {
+        id: 's-2',
+        name: 'Согласовано',
+        order: 1,
+        systemState: 'closed',
+        color: 'success',
+        outcome: 'success',
+        typeId: 't-1',
+        count: 1,
+        overdueCount: 0,
+      },
+    ];
+    state.ready = true;
+    state.items = [
+      {
+        id: 'task-1',
+        number: 7,
+        title: 'Переработка',
+        type: {
+          id: 't-1',
+          code: 'overtime',
+          name: 'Переработка',
+          icon: 'calendar-clock',
+          color: 'warning',
+        },
+        stage: {
+          id: 's-1',
+          name: 'На согласовании',
+          order: 0,
+          systemState: 'backlog',
+          color: 'warning',
+          outcome: null,
+        },
+        priority: 'normal',
+        deadline: null,
+        project: null,
+        assignee: { id: 'u-1', displayName: 'Иван', avatarUrl: null },
+        creator: { id: 'u-1', displayName: 'Иван', avatarUrl: null },
+        checklistDone: 0,
+        checklistTotal: 0,
+        commentsCount: 0,
+        spentMinutes: 0,
+      },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TaskKanban mode="my_actions" />
+      </QueryClientProvider>,
+    );
+    expect(container.textContent).toContain('На согласовании');
+    expect(container.textContent).toContain('Переработка');
+    state.stages = [];
+    state.ready = false;
+    state.items = [];
   });
 });

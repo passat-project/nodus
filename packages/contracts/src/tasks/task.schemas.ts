@@ -25,11 +25,36 @@ import { taskCardLayoutSchema } from '../workflows/process-type-config.js';
 import { workflowTransitionSchema } from '../workflows/workflow.schemas.js';
 import {
   stageColorSchema,
-  stageOutcomeSchema,
   taskSystemStateSchema,
-  type StageColor,
-  type TaskSystemState,
 } from '../workflows/workflow-primitives.schemas.js';
+import {
+  taskListModeSchema,
+  taskPrimaryActionSchema,
+  taskStageSchema,
+} from './task-board.schemas.js';
+
+export {
+  personalStageCreateBodySchema,
+  personalStageUpdateBodySchema,
+  taskBranchNodeSchema,
+  taskBranchSchema,
+  taskCountersSchema,
+  taskListModeSchema,
+  taskPrimaryActionSchema,
+  taskStagesQuerySchema,
+  taskStageSchema,
+  taskStageWithCountSchema,
+  type PersonalStageCreateBody,
+  type PersonalStageUpdateBody,
+  type TaskBranch,
+  type TaskBranchNode,
+  type TaskCounters,
+  type TaskListMode,
+  type TaskPrimaryAction,
+  type TaskStage,
+  type TaskStagesQuery,
+  type TaskStageWithCount,
+} from './task-board.schemas.js';
 
 /**
  * Контракты модуля задач (tasks.Task). Системное состояние — скрытое (I15),
@@ -46,59 +71,6 @@ export type TaskPriority = z.infer<typeof taskPrioritySchema>;
 
 export const taskSourceSchema = z.enum(['manual', 'chat_message', 'letter']);
 export type TaskSource = z.infer<typeof taskSourceSchema>;
-
-/** Стадия workflow-схемы = колонка канбана (ADR-0008: схемы двух масштабов —
- *  проектная и личная «Мой план»; у личной та же форма + привязка к
- *  системному состоянию для встроенного автоперемещения). */
-export const taskStageSchema = z.object({
-  id: z.uuid(),
-  name: z.string().min(1),
-  order: z.number().int().min(0),
-  systemState: taskSystemStateSchema,
-  color: stageColorSchema,
-  /** Итог этапа «Итог» (closed): выполнена/отменена — чип закрытой задачи
-   *  (#378); у открытых стадий отсутствует. */
-  outcome: stageOutcomeSchema.nullable().optional(),
-  /** Тип-владелец стадии: межтиповой каталог GET /tasks/stages без typeId
-   *  (#378); у запроса одного типа отсутствует. */
-  typeId: z.uuid().optional(),
-  typeName: z.string().min(1).optional(),
-});
-
-export type TaskStage = z.infer<typeof taskStageSchema>;
-
-/** Стадия + счётчики колонки канбана (шапки и сводка страницы; totals в
- * list-ответах запрещены каноном api-conventions — счётчики живут в каталоге). */
-export const taskStageWithCountSchema = taskStageSchema.extend({
-  count: z.number().int().min(0),
-  overdueCount: z.number().int().min(0),
-});
-
-export type TaskStageWithCount = z.infer<typeof taskStageWithCountSchema>;
-
-/** Счётчики раздела «Задачи» для бейджа в левой рейке (#438). */
-export const taskCountersSchema = z.object({
-  /** Количество видимых пользователю задач, требующих его действия сейчас. */
-  actionRequired: z.number().int().min(0),
-});
-export type TaskCounters = z.infer<typeof taskCountersSchema>;
-
-/** Режим экрана «Задачи» (#438): единый переключатель для канбана и списка. */
-export const taskListModeSchema = z.enum(['my_actions', 'all_mine', 'all']);
-export type TaskListMode = z.infer<typeof taskListModeSchema>;
-
-/** Главная кнопка-действие на карточке канбана (#438): батч-расчёт сервером без N+1. */
-export const taskPrimaryActionSchema = z.object({
-  kind: z.enum(['transition', 'action', 'press']),
-  id: z.uuid(),
-  name: z.string().min(1),
-  /** Требует открытия окна перед выполнением (форма кнопки, шаги или отметка сбора). */
-  needsForm: z.boolean(),
-  /** Кнопка видна, но заблокирована гейтами — карточка показывает тултип с причиной. */
-  blocked: z.boolean(),
-  blockedReason: z.string().nullable().optional(),
-});
-export type TaskPrimaryAction = z.infer<typeof taskPrimaryActionSchema>;
 
 /** Ссылка на задачу (для связей из других модулей — чат задачи и пр.). */
 export const taskRefSchema = z.object({
@@ -402,60 +374,6 @@ export const changeTaskTypeBodySchema = z.object({
 });
 export type ChangeTaskTypeBody = z.infer<typeof changeTaskTypeBodySchema>;
 
-/** CRUD личных стадий «Моего плана» (личная схема пользователя, ADR-0008).
- *  Удаление — DELETE /tasks/personal-stages/:id (последняя запрещена — 409);
- *  задачи удаляемой колонки переезжают в первую колонку того же состояния. */
-export const personalStageCreateBodySchema = z.object({
-  name: z.string().trim().min(1).max(60),
-  color: stageColorSchema,
-  systemState: taskSystemStateSchema,
-});
-
-export type PersonalStageCreateBody = z.infer<typeof personalStageCreateBodySchema>;
-
-export const personalStageUpdateBodySchema = z
-  .object({
-    name: z.string().trim().min(1).max(60).optional(),
-    color: stageColorSchema.optional(),
-    systemState: taskSystemStateSchema.optional(),
-    order: z.number().int().min(0).optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
-
-export type PersonalStageUpdateBody = z.infer<typeof personalStageUpdateBodySchema>;
-
-/** Ветка задачи для панели-навигатора: дерево от корневого предка,
- *  вложенность любой глубины; текущая задача резолвится на клиенте по id.
- *  Узел, который зрителю не виден (`hidden`), раскрывает только номер:
- *  ни названия, ни стадии (#343, канон владельца 19.10: не участник —
- *  задачу не видит). */
-export interface TaskBranchNode {
-  id: string;
-  number: number;
-  title: string;
-  hidden: boolean;
-  stageName: string | null;
-  stageColor: StageColor | null;
-  systemState: TaskSystemState | null;
-  children: TaskBranchNode[];
-}
-
-export const taskBranchNodeSchema: z.ZodType<TaskBranchNode> = z.lazy(() =>
-  z.object({
-    id: z.uuid(),
-    number: z.number().int().min(1),
-    title: z.string().min(1),
-    hidden: z.boolean(),
-    stageName: z.string().min(1).nullable(),
-    stageColor: stageColorSchema.nullable(),
-    systemState: taskSystemStateSchema.nullable(),
-    children: z.array(taskBranchNodeSchema),
-  }),
-);
-
-export const taskBranchSchema = z.object({ root: taskBranchNodeSchema });
-export type TaskBranch = z.infer<typeof taskBranchSchema>;
-
 /** Связь задачи (поле «Отношения», вкладка «Связи» навигатора ветки):
  *  relates — связана, blocks — блокирует, precedes — предшествует
  *  (finish-to-start, задел «порядка» ступени 2), duplicates — дублирует. */
@@ -484,19 +402,6 @@ const uuidListQueryParam = z.preprocess((raw) => {
   const parts = Array.isArray(raw) ? raw : String(raw).split(',');
   return parts.map((item) => String(item).trim()).filter(Boolean);
 }, z.array(z.uuid()).min(1).max(50).optional());
-
-/** Query-параметры каталога стадий `GET /tasks/stages` (#438). */
-export const taskStagesQuerySchema = z.object({
-  scope: z.enum(['mine', 'all']).default('mine'),
-  /** Режим экрана: при передаче имеет приоритет над `scope`. */
-  mode: taskListModeSchema.optional(),
-  role: z.enum(['assignee', 'creator', 'coexecutor', 'observer', 'decider']).optional(),
-  typeId: z.uuid().optional(),
-  projectId: z.uuid().optional(),
-  /** Срез колонки этапа «Итог» (дней с момента завершения, #438). */
-  recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
-});
-export type TaskStagesQuery = z.infer<typeof taskStagesQuerySchema>;
 
 export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** mine — задачи, где я постановщик/ответственный/соисполнитель/наблюдатель;

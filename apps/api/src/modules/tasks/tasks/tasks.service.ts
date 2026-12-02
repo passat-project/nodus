@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   buildCreationLocks,
   effectiveCreationForm,
@@ -54,6 +54,7 @@ import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js
 import { DuplicateTaskSourceError, TasksRepository } from './tasks.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 
 /**
  * Создание и удаление задач (правка и перенос — TaskEditService). Задача без
@@ -82,6 +83,7 @@ export class TasksService {
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   /** Подзадача/перепривязка: родителя правят только те, кто может править
@@ -191,6 +193,7 @@ export class TasksService {
       projects: this.projects,
       policy: this.policy,
       engine: this.engine,
+      ...(this.holders ? { holders: this.holders } : {}),
       events: this.eventBus,
     };
     const plan: TaskCreatePlan = {
@@ -245,6 +248,7 @@ export class TasksService {
       // Удалённая задача не держит открытый раунд сбора (#434): иначе он
       // навсегда блокировал бы публикацию своей кнопки.
       await this.press.cancelForRecord(tx, 'task', id);
+      if (this.holders) await this.holders.recompute(tx, id);
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.DELETED,

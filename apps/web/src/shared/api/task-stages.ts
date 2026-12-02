@@ -56,9 +56,6 @@ export function taskStagesOptions(input?: string | TaskStagesFilter) {
 }
 
 /** React Query хук каталога стадий со счётчиками. */
-export function useTaskStages(
-  input?: string | TaskStagesFilter,
-  options?: { enabled?: boolean },
-) {
+export function useTaskStages(input?: string | TaskStagesFilter, options?: { enabled?: boolean }) {
   return useQuery({ ...taskStagesOptions(input), enabled: options?.enabled ?? true });
 }

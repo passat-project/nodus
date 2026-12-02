@@ -135,4 +135,42 @@ describe('ProcessCatalogReader (#428)', () => {
       expect.objectContaining({ id: 's1', typeId: TYPE.id }),
     ]);
   });
+
+  it('taskVisibilityScope и isTypeVisibleFor учитывают restricted-тип и выбранные роли (#437)', async () => {
+    const ROLE_HR = '11111111-1111-4111-8111-111111111111';
+    const restrictedRow = {
+      ...TYPE,
+      id: '22222222-2222-4222-8222-222222222222',
+      code: 'custom-overtime',
+      config: {
+        access: {
+          view: [ROLE_HR],
+          create: null,
+          taskVisibility: 'restricted',
+          taskVisibilityRoles: [ROLE_HR],
+        },
+      },
+    };
+    const { reader, types, membership } = setup(restrictedRow);
+    types.list.mockResolvedValue([restrictedRow as never]);
+
+    // Без роли Кадры — тип попадает в restrictedTypeIds и невидим для isTypeVisibleFor.
+    await expect(reader.taskVisibilityScope('u-1')).resolves.toEqual({
+      restrictedTypeIds: [restrictedRow.id],
+      allowedRestrictedTypeIds: [],
+    });
+    await expect(reader.isTypeVisibleFor(restrictedRow.id, 'u-1')).resolves.toBe(false);
+
+    // С ролью Кадры — попадает в allowedRestrictedTypeIds и видим.
+    membership.effectiveRoles.mockResolvedValue([{ id: ROLE_HR, code: 'hr' }]);
+    await expect(reader.taskVisibilityScope('u-2')).resolves.toEqual({
+      restrictedTypeIds: [],
+      allowedRestrictedTypeIds: [restrictedRow.id],
+    });
+    await expect(reader.isTypeVisibleFor(restrictedRow.id, 'u-2')).resolves.toBe(true);
+
+    // Архивный тип — невидим.
+    types.findById.mockResolvedValueOnce({ ...restrictedRow, archivedAt: new Date() });
+    await expect(reader.isTypeVisibleFor(restrictedRow.id, 'u-2')).resolves.toBe(false);
+  });
 });
