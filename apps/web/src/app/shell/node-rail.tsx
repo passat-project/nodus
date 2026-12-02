@@ -17,6 +17,7 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useAuthStore } from '../../shared/auth-store.js';
@@ -65,6 +66,7 @@ export function NodeRail() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: notificationSummary } = useNotificationSummary();
   const { data: unreadSummary } = useChatUnreadSummary();
+  const { data: letterCounters } = useLetterCounters();
 
   const personal = useUiPrefsStore((s) => s.personal);
   const applyNav = useUiPrefsStore((s) => s.applyNav);
@@ -102,10 +104,12 @@ export function NodeRail() {
   }
 
   const badges = (m: NavModuleDef): number | undefined => {
-    // Бейджи задач/писем временно без источника: агрегат Главной похудел до
-    // витрины (#100), а живых модулей задач/писем в бэке ещё нет — счётчики
-    // вернутся с их собственными API.
-    if (m.badge === 'tasks' || m.badge === 'letters') return undefined;
+    if (m.badge === 'tasks') return undefined;
+    // Корреспонденция (#465): письма, требующие моего действия (единый SQL с пресетом).
+    if (m.badge === 'letters') {
+      const n = letterCounters?.actionRequired ?? 0;
+      return n || undefined;
+    }
     if (m.badge === 'chat') {
       // Точная сумма по всем беседам (#409), не по первой странице списка.
       const n = unreadSummary?.total ?? 0;

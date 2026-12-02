@@ -20,6 +20,7 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 import { useSearchStore } from '../../features/search/model/search-store.js';
+import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { TabUnreadBadge } from '../../shared/chat/tab-unread-badge.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
@@ -63,13 +64,15 @@ export function TopBar() {
   const toggleTheme = useShellStore((s) => s.toggleTheme);
   const openSearch = useSearchStore((s) => s.openSearch);
   const { data: unread } = useChatUnreadSummary();
+  const { data: letterCounters } = useLetterCounters();
   const permissions = useAuthStore((s) => s.user?.permissions ?? NO_PERMISSIONS);
   // Окно ассистента — оверлей внутри рамы: тоггл живёт в топбаре (#1021).
   const assistantOpen = useAssistantStore((s) => s.open);
   const setAssistantOpen = useAssistantStore((s) => s.setOpen);
   const assistantEnabled = useAssistantEnabled();
-  /** Счётчик вкладки (#409): только у мессенджера; «Настройка» — без числа. */
+  /** Счётчик вкладки: мессенджер (#409) и «Новые» корреспонденции (#465). */
   const tabCount = (moduleId: string | undefined, tabId: string): number => {
+    if (moduleId === 'letters' && tabId === 'new') return letterCounters?.newIncoming ?? 0;
     if (moduleId !== 'chat') return 0;
     if (tabId === 'chats') return unread?.chats ?? 0;
     if (tabId === 'tasks') return unread?.entities ?? 0;

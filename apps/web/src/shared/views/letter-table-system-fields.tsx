@@ -19,7 +19,14 @@ import { ProcessTypeGlyph } from '../workflow/process-type-icon.js';
 import { attributeColumnFields } from './attribute-fields.js';
 import type { DataTableField } from './data-table.js';
 
-import { dash, ResponseDeadline, theirReference } from './letter-table-cells.js';
+import {
+  dash,
+  RequiresActionDot,
+  ResponseDeadline,
+  theirReference,
+  UnreadChatDot,
+} from './letter-table-cells.js';
+import { makeLetterExtraFields } from './letter-table-extra-fields.js';
 
 /** Значок типа письма для строки журнала (#463): тип выбирает канцелярия,
  *  и по значку видно, какой это маршрут (обычное / информационное). */
@@ -33,13 +40,17 @@ export function makeLetterTableFields({
   box,
   definitions,
   typeGlyphs,
+  showClosedReason = false,
 }: {
   counterpartyVisible?: boolean;
   box?: LetterBox;
   definitions?: readonly CustomFieldDefinition[];
   typeGlyphs?: ReadonlyMap<string, LetterTypeGlyph>;
+  /** Показывать колонку «Причина закрытия» по умолчанию (для «Закрытых без регистрации», #465). */
+  showClosedReason?: boolean;
 } = {}): DataTableField<LetterListItem>[] {
   const fresh = box === 'new';
+  const outgoing = box === 'outgoing';
   const fields: DataTableField<LetterListItem>[] = [
     {
       id: 'regNumber',
@@ -129,9 +140,11 @@ export function makeLetterTableFields({
         // почтовому паттерну: необработанная строка читается весом, открытая
         // стихает до обычного medium.
         const unread = fresh && !letter.viewed;
+        const needsAction = !fresh && Boolean(letter.requiresMyAction);
         const glyph = typeGlyphs?.get(letter.typeId) ?? null;
         return (
           <span className="min-w-0 truncate text-sm" title={letter.subject ?? undefined}>
+            {needsAction ? <RequiresActionDot /> : null}
             {/* Тип письма — значком перед темой, как тип задачи в её списке. */}
             {glyph ? (
               <ProcessTypeGlyph
@@ -159,7 +172,7 @@ export function makeLetterTableFields({
               className={cn(
                 'truncate',
                 letter.subject
-                  ? unread
+                  ? unread || needsAction
                     ? 'font-semibold'
                     : 'font-medium'
                   : 'text-muted-foreground',
@@ -167,6 +180,7 @@ export function makeLetterTableFields({
             >
               {letter.subject ?? ui.letters.noSubject}
             </span>
+            {letter.hasUnreadChat ? <UnreadChatDot /> : null}
           </span>
         );
       },
@@ -175,7 +189,7 @@ export function makeLetterTableFields({
     {
       id: 'theirNumber',
       label: ui.letters.fields.theirNumberAndDate,
-      defaultVisible: !fresh,
+      defaultVisible: !fresh && !outgoing,
       defaultWidth: 188,
       minWidth: 128,
       maxWidth: 300,
@@ -194,7 +208,7 @@ export function makeLetterTableFields({
     {
       id: 'addressee',
       label: ui.letters.fields.addressee,
-      defaultVisible: !fresh,
+      defaultVisible: !fresh && !outgoing,
       defaultWidth: 184,
       minWidth: 120,
       render: (letter) => <PersonCell user={letter.addressee} />,
@@ -213,7 +227,7 @@ export function makeLetterTableFields({
     {
       id: 'responseDeadline',
       label: ui.letters.fields.responseDeadline,
-      defaultVisible: !fresh,
+      defaultVisible: !fresh && !outgoing,
       defaultWidth: 136,
       minWidth: 112,
       render: (letter) => (
@@ -289,12 +303,10 @@ export function makeLetterTableFields({
       sortValue: (letter) => letter.project?.code ?? null,
     });
   }
-  // Атрибутные колонки (#632, Р9) — после системных, скрыты по умолчанию:
-  // значение по грамматике типа, имена ссылок — из среза списка, формульное
-  // состояние — значком fx и бейджем ошибки (общая фабрика с задачами).
-  return [...fields, ...attributeColumnFields<LetterListItem>({ definitions, module: 'letter' })];
+  // Дополнительные системные колонки журналов (#464, #465) и атрибуты (#632).
+  return [
+    ...fields,
+    ...makeLetterExtraFields({ box, showClosedReason }),
+    ...attributeColumnFields<LetterListItem>({ definitions, module: 'letter' }),
+  ];
 }
-
-/** Реестр колонок списка писем с атрибутами портала (#632, Р9): определения
- *  грузятся один раз на операцию (кэш query), колонки — мемо-производная,
- *  поэтому реестр живёт вместе с реестром атрибутов. */

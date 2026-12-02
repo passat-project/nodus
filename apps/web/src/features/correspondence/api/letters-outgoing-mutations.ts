@@ -11,8 +11,10 @@ import { applyLetter, letterErrorText, listItemOf } from './letters-cache.js';
 /** Роль загружаемого файла исходящего письма (#464). */
 export type OutgoingAttachmentRole = 'main' | 'attachment' | 'signed_scan';
 
-const listsStale = (queryClient: ReturnType<typeof useQueryClient>) =>
+const listsStale = (queryClient: ReturnType<typeof useQueryClient>) => {
   void queryClient.invalidateQueries({ queryKey: lettersKeys.lists(), refetchType: 'none' });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.counters() });
+};
 
 /** Создание исходящего письма (черновик или ответ на входящее, #464). */
 export function useCreateOutgoingLetter() {

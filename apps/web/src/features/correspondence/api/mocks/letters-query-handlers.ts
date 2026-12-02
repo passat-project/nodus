@@ -132,6 +132,20 @@ export const lettersQueryHandlers = [
     });
   }),
 
+  /** Счётчики раздела «Корреспонденция» (#465): «требует моего действия» и «Новые». */
+  http.get('/api/v1/letters/counters', () => {
+    const actor = getMockActor();
+    const canReg = canRegisterLetters(actor);
+    const visible = demoLetters.filter((letter) => canSeeLetter(letter, actor));
+    const newIncoming = canReg ? visible.filter((letter) => boxOf(letter) === 'new').length : 0;
+    return HttpResponse.json({
+      actionRequired: newIncoming,
+      newIncoming,
+      incomingActionRequired: 0,
+      outgoingActionRequired: 0,
+    });
+  }),
+
   /** Держатели `correspondence.resolve` по алфавиту (Р13): группа
    *  «Принимают решения» в выборе адресата. */
   http.get('/api/v1/letters/resolvers', () => {

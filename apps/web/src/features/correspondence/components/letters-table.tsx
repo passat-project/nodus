@@ -1,15 +1,7 @@
-/* eslint-disable nodus-internal/max-lines-warn -- журнал писем: вкладка + ext-панель #435 (виды, CSV, атрибуты сервером) одним компонентом, как прежде */
 import { FilePlus2, Inbox, MailCheck, Send } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type {
-  LetterBox,
-  LetterListItem,
-  ListViewColumn,
-  SavedView,
-  ViewSort,
-} from '@nodus/contracts';
+import type { LetterBox, LetterListItem, ViewSort } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { toast } from 'sonner';
 import { Button } from '@nodus/ui/components/button';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
@@ -18,25 +10,14 @@ import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { DataTable } from '../../../shared/views/data-table.js';
-import {
-  letterBuiltinPresets,
-  useLetterFilterDefs,
-} from '../../../shared/views/letter-filter-fields.js';
 import { useLetterTableFields } from '../../../shared/views/letter-table-fields.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { useFilteredList, useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { letterRowValue } from '../../../shared/views/list-ext/list-field-values.js';
-import {
-  listFieldOfColumn,
-  type ListExtParams,
-} from '../../../shared/views/list-ext/list-ext-query.js';
-import {
-  sanitizeSavedViewExt,
-  splitAttributeFilter,
-} from '../../../shared/views/list-ext/list-ext-predicates.js';
-import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
+import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
+import { splitAttributeFilter } from '../../../shared/views/list-ext/list-ext-predicates.js';
 import {
   groupFieldOptions,
   numericFieldOptions,
@@ -44,16 +25,19 @@ import {
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
 import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
 import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
-import {
-  useCreateSavedView,
-  useDeleteSavedView,
-  useJournalSavedViews,
-} from '../../../shared/views/list-ext/saved-views-api.js';
-import { useViewStore } from '../../../shared/views/view-store.js';
 import { useGroupKeyLabeler } from '../../../shared/views/list-ext/use-list-lookups.js';
 import { useLetterTypes, usePrefetchLetter } from '../api/letters-queries.js';
+import { useLetterJournalFilterDefs } from '../lib/letter-journal-filters.js';
+import {
+  buildLetterGroupNames,
+  columnIdOfServerField,
+  extractServerLetterFilters,
+  letterJournalPresets,
+  letterListFieldOfColumn,
+  visibleLetterColumnsOf,
+} from '../lib/letter-journal-query.js';
 import { LettersEmpty, LettersLoadError } from './letters-empty.js';
-import { LettersHeader } from './letters-header.js';
+import { LettersHeader, NewBoxModeToggle } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
 import { OutgoingLetterDialog } from './outgoing/outgoing-letter-dialog.js';
 
@@ -80,53 +64,22 @@ const journal = {
 
 const letterKey = (letter: LetterListItem) => letter.id;
 
-/** Колонка журнала писем → поле списка сервера (id расходятся у корреспондента
- *  и адресата — термины контракта списков #435). */
-const LETTER_COLUMN_ALIASES: Record<string, string> = {
-  regNumber: 'regNumber',
-  counterparty: 'correspondent',
-  addressee: 'assignee',
-  stage: 'stage',
-  project: 'project',
-};
-
-function letterListFieldOfColumn(fieldId: string) {
-  const aliased = LETTER_COLUMN_ALIASES[fieldId] ?? fieldId;
-  return listFieldOfColumn(aliased, 'letter');
-}
-
-/** Колонки выгрузки/вида: видимые поля реестра, которые сервер знает. */
-function visibleColumnsOf(fields: readonly { id: string }[]): ListViewColumn[] {
-  return fields.flatMap((field) => {
-    const listField = letterListFieldOfColumn(field.id);
-    return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
-  });
-}
-
 /**
- * Список писем вкладки (#55, U6; редизайн #56 — и «Новые»): каноническая
- * таблица shared/views (свой viewKey на вкладку — своя память колонок и
- * фильтров), курсорная подгрузка sentinel-ом, СЕРВЕРНЫЙ поиск (№, тема,
- * их №, корреспондент; задержка 250 мс, прежние строки — до ответа), поля
- * фильтра и пресеты «Мне адресованы» / «Срок ответа истёк». #435: атрибуты
- * фильтрует сервер (предикаты общей выборки), сортировка по любой колонке
- * серверная, группировка и итоги — по всей выборке ящика, вид — «Сохранить
- * как вид» (личный), «Выгрузить CSV». Создание — только в «Новых» (бумажное
- * письмо; входящее из почты приходит само). Строка — карточка письма поверх
- * стека (префетч по ховеру); у «Новых» тема несёт личную точку «я ещё не
- * открывал» (`letter-table-fields`).
+ * Журнал писем вкладки (#55, #435, #464, #465): «Новые» (с переключением на
+ * «Закрытые без регистрации»), «Входящие» и «Исходящие». Все пресеты, фильтры,
+ * сортировка («мои сверху», № по моменту регистрации), группировка, итоги и
+ * CSV работают на сервере; выпадающего списка видов над журналом нет (13.11).
  */
 export function LettersTable({ box }: { box: LetterBox }) {
   const copy = journal[box];
-  const viewKey = `letters.${box}`;
-  const toolbar = useListToolbar(viewKey, box === 'new' ? [] : letterBuiltinPresets);
+  const [closedUnregistered, setClosedUnregistered] = useState(false);
+  const viewKey = box === 'new' && closedUnregistered ? 'letters.new.closed' : `letters.${box}`;
+  const builtinPresets = useMemo(() => letterJournalPresets(box), [box]);
+  const toolbar = useListToolbar(viewKey, builtinPresets);
   const ext = useListExt();
-  const [activeViewId, setActiveViewId] = useState<string | undefined>(undefined);
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const { data: definitions } = useCustomFieldDefinitions('letter');
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
-  // Реестр колонок — хук: атрибуты писем (#632) приходят с сервера.
-  // Значок типа письма в строке (#463): типы уже кэшируются карточкой.
   const { data: letterTypes } = useLetterTypes();
   const typeGlyphs = useMemo(
     () =>
@@ -135,76 +88,65 @@ export function LettersTable({ box }: { box: LetterBox }) {
       ),
     [letterTypes],
   );
-  const fields = useLetterTableFields({ box, typeGlyphs });
-  // Атрибутные фильтры — предикаты на сервер (#435); запрос уже применил их —
-  // локально только не переведённые поля.
+  const fields = useLetterTableFields({
+    box,
+    typeGlyphs,
+    showClosedReason: box === 'new' && closedUnregistered,
+  });
+
   const split = useMemo(
     () => splitAttributeFilter(toolbar.filters, definitionList),
     [toolbar.filters, definitionList],
+  );
+  const { server: journalFilters, serverFieldIds } = useMemo(
+    () => extractServerLetterFilters(toolbar.filters, box, closedUnregistered),
+    [toolbar.filters, box, closedUnregistered],
+  );
+  const serverFilters = useMemo(
+    () => ({ ...journalFilters, ...(search ? { search } : {}) }),
+    [journalFilters, search],
   );
   const extParams = useMemo<ListExtParams>(
     () => ({ ...ext.params, filter: split.predicates }),
     [ext.params, split.predicates],
   );
-  // Один хук: без активного ext список идёт прежним конвейером (тот же URL
-  // и ключ), с ext — серверным (#435).
-  const activeQuery = useLettersInfinite(box, { search: search || undefined }, { ext: extParams });
+
+  const activeQuery = useLettersInfinite(box, serverFilters, { ext: extParams });
   const serverRows = useMemo(() => letterRows(activeQuery.data), [activeQuery.data]);
-  const defs = useLetterFilterDefs(serverRows, { box });
+  const defs = useLetterJournalFilterDefs(box, serverRows);
   const clientDefs = useMemo(
-    () => defs.filter((def) => !split.serverFieldIds.has(def.id)),
-    [defs, split.serverFieldIds],
+    () => defs.filter((def) => !split.serverFieldIds.has(def.id) && !serverFieldIds.has(def.id)),
+    [defs, split.serverFieldIds, serverFieldIds],
   );
   const filter = useMemo<ActiveListFilter<LetterListItem>>(
     () => ({ defs: clientDefs, state: toolbar.filters, query: '' }),
     [clientDefs, toolbar.filters],
   );
   const rows = useFilteredList(serverRows, filter);
-  const labeler = useGroupKeyLabeler('letter', definitions);
+
+  const groupRowNames = useMemo(
+    () => buildLetterGroupNames(serverRows, letterTypes),
+    [serverRows, letterTypes],
+  );
+  const labeler = useGroupKeyLabeler('letter', definitions, { rowNames: groupRowNames });
   const openCard = useOpenCard();
   const prefetch = usePrefetchLetter();
   const [manualOpen, setManualOpen] = useState(false);
   const [outgoingOpen, setOutgoingOpen] = useState(false);
-
-  const savedViewsQuery = useJournalSavedViews('letter');
-  const createView = useCreateSavedView();
-  const deleteView = useDeleteSavedView();
   const exportCsv = useListExportAction();
-  const savedViews = useMemo(
-    () => (savedViewsQuery.data ?? []).map((view) => sanitizeSavedViewExt(view, definitionList)),
-    [savedViewsQuery.data, definitionList],
-  );
   const groupFields = useMemo(() => groupFieldOptions('letter', definitionList), [definitionList]);
   const numericFields = useMemo(
     () => numericFieldOptions('letter', definitionList),
     [definitionList],
   );
 
-  const applySavedView = (saved: SavedView) => {
-    toolbar.setFilters(predicatesToFilterState(saved.filter));
-    ext.applyViewExt(saved);
-    const visible = new Set<string>(saved.columns.map((column) => column.field));
-    const byId = new Map(fields.map((f) => [f.id, f] as const));
-    const ordered = [
-      ...saved.columns.flatMap((column) => byId.get(column.field) ?? []),
-      ...fields.filter((f) => !visible.has(f.id)),
-    ];
-    useViewStore.getState().applyOrder(
-      viewKey,
-      ordered.map((f) => ({ id: f.id, visible: visible.has(f.id) })),
-    );
-    setActiveViewId(saved.id);
-  };
-
   const serverSort: ViewSort | null = ext.sort[0]
-    ? {
-        field: columnIdOfServerField(ext.sort[0].field),
-        dir: ext.sort[0].dir,
-      }
+    ? { field: columnIdOfServerField(ext.sort[0].field), dir: ext.sort[0].dir }
     : null;
-
+  const hasActiveServerFilter =
+    Boolean(search) || Object.keys(journalFilters).length > 0 || split.predicates.length > 0;
   const failed = activeQuery.isError && !activeQuery.data;
-  const pristine = activeQuery.isSuccess && rows.length === 0 && !search;
+  const pristine = activeQuery.isSuccess && rows.length === 0 && !hasActiveServerFilter;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -217,7 +159,7 @@ export function LettersTable({ box }: { box: LetterBox }) {
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
           defs={defs}
-          builtinPresets={box === 'new' ? [] : letterBuiltinPresets}
+          builtinPresets={builtinPresets}
           searchPlaceholder={ui.letters.list.searchPlaceholder}
           ext={{
             sections: (
@@ -227,60 +169,33 @@ export function LettersTable({ box }: { box: LetterBox }) {
                 numericFields={numericFields}
               />
             ),
-            savedViews: {
-              views: savedViews,
-              activeViewId,
-              onApply: applySavedView,
-              onDelete: (saved) => {
-                deleteView.mutate(saved.id, {
-                  onSuccess: () => toast.success(ui.lists.panel.viewDeleted),
-                });
-              },
-            },
-            onSaveView: (name) =>
-              createView.mutate(
-                {
-                  name,
-                  entity: 'letter',
-                  scope: { kind: 'journal' },
-                  level: 'personal',
-                  filter: split.predicates,
-                  sort: ext.sort,
-                  group: ext.group,
-                  totals: ext.totals,
-                  columns: visibleColumnsOf(fields),
-                },
-                {
-                  onSuccess: (saved) => {
-                    setActiveViewId(saved.id);
-                    toast.success(ui.lists.panel.viewSaved);
-                  },
-                  onError: () => toast.error(ui.lists.panel.saveViewError),
-                },
-              ),
             onExportCsv: () =>
               void exportCsv({
                 entity: 'letter',
                 scope: { kind: 'journal' },
                 filter: split.predicates,
                 sort: ext.sort,
-                columns: visibleColumnsOf(fields),
+                columns: visibleLetterColumnsOf(fields),
+                letterJournal: { box, ...serverFilters },
               }),
             removedFieldIds: [...split.removedFieldIds],
             onReset: () => {
               ext.reset();
-              setActiveViewId(undefined);
+              setClosedUnregistered(false);
             },
           }}
-          // Закон кнопки создания (вердикт владельца 15.09.26): первый элемент
-          // строки инструментов, СЛЕВА от поиска; в «Новых» — бумажное входящее,
-          // в «Исходящих» (#464) — новое исходящее.
           left={
             box === 'new' ? (
-              <Button onClick={() => setManualOpen(true)} className="shrink-0">
-                <FilePlus2 data-icon="inline-start" />
-                {ui.common.create}
-              </Button>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button onClick={() => setManualOpen(true)} className="shrink-0">
+                  <FilePlus2 data-icon="inline-start" />
+                  {ui.common.create}
+                </Button>
+                <NewBoxModeToggle
+                  closedUnregistered={closedUnregistered}
+                  onChange={setClosedUnregistered}
+                />
+              </div>
             ) : box === 'outgoing' ? (
               <Button onClick={() => setOutgoingOpen(true)} className="shrink-0">
                 <FilePlus2 data-icon="inline-start" />
@@ -299,7 +214,6 @@ export function LettersTable({ box }: { box: LetterBox }) {
         ) : (
           <DataTable
             viewKey={viewKey}
-            /* Массовых действий у журнала писем нет — выбор строк не предлагаем (#962). */
             selectable={false}
             defs={fields}
             rows={rows}
@@ -355,10 +269,4 @@ export function LettersTable({ box }: { box: LetterBox }) {
       ) : null}
     </div>
   );
-}
-
-/** Колонка реестра по полю сервера (обратная карта алиасов). */
-function columnIdOfServerField(field: string): string {
-  const aliased = Object.entries(LETTER_COLUMN_ALIASES).find(([, server]) => server === field);
-  return aliased?.[0] ?? field;
 }

@@ -73,7 +73,8 @@ export function useGroupKeyLabeler(
         field === 'deadline' ||
         field === 'decidedAt' ||
         field === 'createdAt' ||
-        field === 'sentAt'
+        field === 'sentAt' ||
+        field === 'regDate'
       ) {
         return raw.slice(0, 10) || label;
       }

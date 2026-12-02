@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { ListGroupBucket, ListTotal, ListTotalValue } from '@nodus/contracts';
+import { formatSpentHours } from './letter-table-cells.js';
 import { formatTotalValue } from './list-ext/list-grouping.js';
 
 /**
@@ -65,7 +66,7 @@ export function GroupHeaderRow({
               key={`${total.fn}-${defField(totalsDefs[i])}`}
               className="font-mono text-label-xs whitespace-nowrap text-muted-foreground tabular-nums"
             >
-              {fnLabel(totalsDefs[i])} {formatTotalValue(total.value)}
+              {fnLabel(totalsDefs[i])} {formatTypedTotal(total.value, totalsDefs[i])}
             </span>
           ))}
         </span>
@@ -95,6 +96,14 @@ function defField(total: ListTotal | undefined): string {
   return total && total.fn !== 'count' ? total.field : '';
 }
 
+/** Форматирование значения итога: для `spentMinutes` показывает часы/минуты (#465). */
+function formatTypedTotal(value: ListTotalValue['value'], def: ListTotal | undefined): string {
+  if (def && def.fn !== 'count' && def.field === 'spentMinutes' && typeof value === 'number') {
+    return formatSpentHours(value) || '0 мин';
+  }
+  return formatTotalValue(value);
+}
+
 /** Строка итогов внизу таблицы: тихие цифры по всей видимой выборке. */
 export function TotalsRow({
   totals,
@@ -118,7 +127,7 @@ export function TotalsRow({
             key={`${total.fn}-${defField(totalsDefs[i]) || i}`}
             className="font-mono text-label-xs whitespace-nowrap text-foreground tabular-nums"
           >
-            {fnLabel(totalsDefs[i])}: {formatTotalValue(total.value)}
+            {fnLabel(totalsDefs[i])}: {formatTypedTotal(total.value, totalsDefs[i])}
           </span>
         ))}
       </span>

@@ -37,6 +37,9 @@ vi.mock('./profile-menu.js', () => ({ ProfileMenu: () => null }));
 vi.mock('../../shared/chat/chat-queries.js', () => ({
   useChatUnreadSummary: () => ({ data: undefined }),
 }));
+vi.mock('../../shared/api/letters-counters.js', () => ({
+  useLetterCounters: () => ({ data: undefined }),
+}));
 vi.mock('./download-app-button.js', () => ({
   DownloadAppButton: () => <div data-testid="download-app-button" />,
 }));

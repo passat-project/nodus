@@ -64,17 +64,39 @@ export const taskRowValue: ListRowValueExtractor<TaskListItem> = (task, field: s
   }
 };
 
-/** Письма: соответствие колонок контракта полям DTO писем. */
+/** Письма: соответствие всех 19 системных колонок контракта полям DTO писем (#435, #465). */
 export const letterRowValue: ListRowValueExtractor<LetterListItem> = (letter, field: string) => {
   switch (field) {
     case 'regNumber':
       return letter.regNumber;
+    case 'regDate':
+      return letter.regDate;
     case 'correspondent':
       return letter.counterparty?.id ?? null;
+    case 'subject':
+      return letter.subject;
     case 'sentAt':
-      return letter.theirDate;
+      return letter.sentAt ? letter.sentAt.slice(0, 10) : letter.theirDate;
+    case 'deadline':
+      return letter.responseDeadline;
     case 'assignee':
       return letter.addressee?.id ?? null;
+    case 'executor':
+      return letter.executor?.id ?? null;
+    case 'resolver':
+      return letter.resolver?.id ?? null;
+    case 'author':
+      return letter.author?.id ?? null;
+    case 'signedBy':
+      return letter.signedBy?.id ?? null;
+    case 'receiptMethod':
+      return letter.receiptMethod?.id ?? null;
+    case 'sendMethod':
+      return letter.sendMethod?.id ?? null;
+    case 'assignmentsCount':
+      return letter.assignmentsTotal ?? null;
+    case 'spentMinutes':
+      return letter.spentMinutes ?? null;
     case 'type':
       return letter.typeId;
     case 'project':

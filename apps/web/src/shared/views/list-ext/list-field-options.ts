@@ -38,7 +38,14 @@ export function numericFieldOptions(
   definitions: readonly CustomFieldDefinition[] | undefined,
 ): ListFieldOption[] {
   const system: ListFieldOption[] =
-    entity === 'task' ? [{ value: 'number', label: listSystemFieldLabel(entity, 'number') }] : [];
+    entity === 'task'
+      ? [{ value: 'number', label: listSystemFieldLabel(entity, 'number') }]
+      : entity === 'letter'
+        ? [
+            { value: 'assignmentsCount', label: listSystemFieldLabel(entity, 'assignmentsCount') },
+            { value: 'spentMinutes', label: listSystemFieldLabel(entity, 'spentMinutes') },
+          ]
+        : [];
   const attributes = (definitions ?? [])
     .filter(
       (definition) =>
