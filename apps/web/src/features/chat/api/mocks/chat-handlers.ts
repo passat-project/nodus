@@ -14,6 +14,7 @@ import { demoConversations, demoMessages } from '../../../../shared/mocks/data/c
 import { demoTasks } from '../../../../shared/mocks/data/tasks.js';
 import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
+import { decodeSeqCursor, encodeSeqCursor } from './chat-mock-cursor.js';
 import { chatMutationHandlers } from './chat-mutation-handlers.js';
 import { conversationMutationHandlers } from './conversation-mutation-handlers.js';
 import { classifyConversationSearchMatch } from './conversation-search-mock.js';
@@ -36,21 +37,6 @@ import {
   uploadedAttachments,
   watchThreadMock,
 } from './chat-mock-state.js';
-
-/** Курсор ленты мока — тот же вид, что серверный `{s: seq}` (base64 JSON). */
-function encodeSeqCursor(seq: number): string {
-  return btoa(JSON.stringify({ s: seq }));
-}
-
-function decodeSeqCursor(raw: string | null): number | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(atob(raw)) as { s?: unknown };
-    return typeof parsed.s === 'number' ? parsed.s : null;
-  } catch {
-    return null;
-  }
-}
 
 const conversationHandlers = [
   // Политика важных (#177): счётчик попапа молнии. Мок отдаёт полный лимит

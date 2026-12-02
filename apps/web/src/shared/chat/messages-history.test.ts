@@ -88,6 +88,41 @@ describe('ensureOlderPage (#307)', () => {
     expect(data?.nextCursor).toBeNull();
   });
 
+  it('тред с корнем первым и >1 страницей истории двигает курсор и держит корень первым (#1089)', async () => {
+    // Первая страница треда начинается с корня (seq=10), а ответы начинаются с 111.
+    // При 2+ страницах истории (nextCursor !== null) корень не должен
+    // подменять prevOldest и не должен уходить в середину массива после преппенда.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<HistoryPage>(chatKeys.thread(CONV, ROOT), {
+      items: [m(ROOT, 10), m('r91', 111), m('r170', 190)],
+      nextCursor: 'cur-111',
+    });
+    vi.mocked(api)
+      .mockResolvedValueOnce({ items: [m('r41', 61), m('r90', 110)], nextCursor: 'cur-61' })
+      .mockResolvedValueOnce({ items: [m('r1', 21), m('r40', 60)], nextCursor: null });
+
+    await expect(ensureOlderPage(client, CONV, ROOT)).resolves.toBe(true);
+    const afterFirst = client.getQueryData<HistoryPage>(chatKeys.thread(CONV, ROOT));
+    expect(afterFirst?.items.map((x) => x.id)).toEqual([ROOT, 'r41', 'r90', 'r91', 'r170']);
+    expect(afterFirst?.nextCursor).toBe('cur-61');
+    expect(afterFirst?.oldestLoadedSeq).toBe(61);
+
+    await expect(ensureOlderPage(client, CONV, ROOT)).resolves.toBe(true);
+    expect(vi.mocked(api).mock.calls[1]?.[0]).toContain('cursor=cur-61');
+    const afterSecond = client.getQueryData<HistoryPage>(chatKeys.thread(CONV, ROOT));
+    expect(afterSecond?.items.map((x) => x.id)).toEqual([
+      ROOT,
+      'r1',
+      'r40',
+      'r41',
+      'r90',
+      'r91',
+      'r170',
+    ]);
+    expect(afterSecond?.nextCursor).toBeNull();
+    expect(afterSecond?.oldestLoadedSeq).toBe(21);
+  });
+
   it('исчерпание (nextCursor=null) и пустой кэш — false без запроса', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData<HistoryPage>(chatKeys.messages(CONV), {
