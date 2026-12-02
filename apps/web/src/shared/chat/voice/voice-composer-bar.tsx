@@ -215,6 +215,7 @@ export function VoiceDraftBanner({
           onSeek={seekPreview}
           onTogglePlay={togglePreview}
           surface="draft"
+          autoFit
           heightClass="h-6"
           disabled={uploading}
         />

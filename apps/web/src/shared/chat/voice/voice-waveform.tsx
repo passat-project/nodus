@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -11,11 +11,12 @@ const MAX_AUTO_BARS = 220;
 
 /**
  * Интерактивная звуковая волна-скруббер голосового сообщения (#1172):
- * - адаптивная плотность штрихов по фактической ширине контейнера (ResizeObserver):
- *   одинаково плотная тонкая гребёнка (~2px штрих + 1.5px зазор) и в пузыре, и в
- *   широком черновике композера;
- * - клик и плавное перетаскивание мышкой/пальцем (pointer capture);
- * - клавиатурное управление: ←/→ ±5 с, Home/End — начало/конец, Space — пуск/пауза.
+ * - в пузыре ленты (`autoFit=false`, по умолчанию): фиксированные 60 плотных
+ *   штрихов по 2px с зазором 1.5px (~208px) без ResizeObserver — не дёргается
+ *   при отправке новых сообщений и перерисовке ленты;
+ * - в широком черновике композера (`autoFit=true`): адаптивная плотность по
+ *   фактической ширине через `useLayoutEffect` + `ResizeObserver`;
+ * - клик, перетаскивание (pointer capture) и клавиатура (←/→ ±5 с, Home/End, Space).
  */
 
 export function VoiceWaveform({
@@ -25,7 +26,8 @@ export function VoiceWaveform({
   onSeek,
   onTogglePlay,
   surface = 'incoming',
-  barsCount = 64,
+  barsCount = 60,
+  autoFit = false,
   heightClass = 'h-7',
   disabled = false,
 }: {
@@ -38,6 +40,8 @@ export function VoiceWaveform({
   /** Поверхность рендера: свой залитый пузырь, чужой пузырь или черновик в композере. */
   surface?: 'outgoing' | 'incoming' | 'draft';
   barsCount?: number;
+  /** Подстраивать число штрихов под ширину контейнера (для широкого черновика). */
+  autoFit?: boolean;
   heightClass?: string;
   disabled?: boolean;
 }) {
@@ -45,7 +49,8 @@ export function VoiceWaveform({
   const [draggingFraction, setDraggingFraction] = useState<number | null>(null);
   const [measuredBars, setMeasuredBars] = useState<number | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!autoFit) return;
     const el = trackRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const update = (width: number): void => {
@@ -63,9 +68,9 @@ export function VoiceWaveform({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [autoFit]);
 
-  const effectiveBars = measuredBars ?? barsCount;
+  const effectiveBars = autoFit && measuredBars !== null ? measuredBars : barsCount;
 
   const bars = useMemo(() => {
     if (peaks && peaks.length > 0) return resampleWaveform(peaks, effectiveBars);
@@ -170,7 +175,9 @@ export function VoiceWaveform({
             key={index}
             aria-hidden
             className={cn(
-              'min-w-[1.5px] max-w-[2.5px] flex-1 rounded-full transition-colors duration-75',
+              autoFit
+                ? 'min-w-[1.5px] max-w-[2.5px] flex-1 rounded-full transition-colors duration-75'
+                : 'w-[2px] shrink-0 rounded-full transition-colors duration-75',
               active ? playedColor : unplayedColor,
             )}
             style={{ height: `${pct}%` }}
