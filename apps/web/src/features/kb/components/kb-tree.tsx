@@ -257,23 +257,29 @@ export function KbTree({
               </div>
             ) : (
               <div className="space-y-0.5">
-                {branches.map((branch) => (
-                  <KbTreeBranchView
-                    key={branch.item.id}
-                    branch={branch}
-                    selectedPageId={selectedPageId}
-                    collapsed={collapsed}
-                    canEdit={canEdit}
-                    onToggleCollapse={toggleCollapse}
-                    onSelectPage={onSelectPage}
-                    onCreateNode={onCreateNode}
-                    onRename={onRename}
-                    onTogglePin={onTogglePin}
-                    onArchive={onArchive}
-                    onRestore={onRestore}
-                    onDelete={onDelete}
-                  />
-                ))}
+                {(() => {
+                  const hasRootBranch = branches.some(
+                    (b) => b.item.kind === 'folder' || b.children.length > 0,
+                  );
+                  return branches.map((branch) => (
+                    <KbTreeBranchView
+                      key={branch.item.id}
+                      branch={branch}
+                      reserveChevronSlot={hasRootBranch}
+                      selectedPageId={selectedPageId}
+                      collapsed={collapsed}
+                      canEdit={canEdit}
+                      onToggleCollapse={toggleCollapse}
+                      onSelectPage={onSelectPage}
+                      onCreateNode={onCreateNode}
+                      onRename={onRename}
+                      onTogglePin={onTogglePin}
+                      onArchive={onArchive}
+                      onRestore={onRestore}
+                      onDelete={onDelete}
+                    />
+                  ));
+                })()}
               </div>
             )}
           </DndContext>

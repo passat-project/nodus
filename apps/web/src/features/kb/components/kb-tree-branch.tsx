@@ -30,6 +30,12 @@ const t = ui.kb;
 
 /** Идентификатор зоны сброса DnD для возврата узла в корень базы знаний. */
 export const KB_TREE_ROOT_DROP_ID = 'kb-drop-root';
+/** Базовый левый отступ корневого уровня иерархического дерева в пикселях. */
+const TREE_BASE_PAD_PX = 6;
+/** Шаг горизонтального отступа каждого уровня вложенности (канон Primer / Fluent 2). */
+const TREE_INDENT_PX = 16;
+/** Смещение вертикальной линии ветки ровно к центру кнопки-шеврона (`size-4` = 16px). */
+const TREE_GUIDE_CENTER_OFFSET_PX = TREE_BASE_PAD_PX + 8;
 
 /** Зона сброса DnD для переноса узла обратно в корень базы знаний. */
 export function KbTreeRootDropZone() {
@@ -49,6 +55,8 @@ export function KbTreeRootDropZone() {
 
 export interface KbTreeBranchViewProps {
   branch: KbTreeBranch;
+  /** Резервировать ли слот под шеврон у листьев (true, если в дереве есть папки или вложенные ветки). */
+  reserveChevronSlot: boolean;
   selectedPageId: string | null;
   collapsed: ReadonlySet<string>;
   canEdit: boolean;
@@ -64,11 +72,13 @@ export interface KbTreeBranchViewProps {
 
 /**
  * Рекурсивный узел дерева папок и статей базы знаний с DnD, мгновенным раскрытием
- * папок-контейнеров по клику (модель Confluence/Obsidian) и ПКМ-меню (#1208).
+ * папок-контейнеров по клику (модель Confluence/Obsidian), вертикальной направляющей
+ * вложенности (канон Primer/Fluent 2) и ПКМ-меню (#1208).
  * Вынесен из `kb-tree.tsx` по правилу I5 (≤ 300 строк).
  */
 export function KbTreeBranchView({
   branch,
+  reserveChevronSlot,
   selectedPageId,
   collapsed,
   canEdit,
@@ -87,6 +97,15 @@ export function KbTreeBranchView({
   const isExpanded = !collapsed.has(item.id);
   const selected = !isFolder && selectedPageId === item.id;
   const draggableEnabled = canEdit && item.status !== 'archived';
+  /** Показывать ли пустой слот шеврона: на всех вложенных уровнях и на корне, если есть ветки. */
+  const showChevronSlot = hasChildren || depth > 0 || reserveChevronSlot;
+  /**
+   * Внешний и внутренний отступы строки: плашка дочернего узла (`depth > 0`) начинается
+   * с зазором `6px` правее вертикальной линии родителя (стиль Obsidian/Linear), не разрезая
+   * скруглённый фон выделения, а сумма `margin + padding` сохраняет шаг `+16px` на уровень.
+   */
+  const rowMarginLeft = depth > 0 ? depth * TREE_INDENT_PX + 4 : 0;
+  const rowPaddingLeft = depth > 0 ? 2 : showChevronSlot ? TREE_BASE_PAD_PX : 10;
 
   const {
     attributes,
@@ -110,7 +129,7 @@ export function KbTreeBranchView({
   const rowContent = (
     <div
       ref={setRowRef}
-      style={{ paddingLeft: `${depth * 12 + (hasChildren ? 6 : 10)}px` }}
+      style={{ marginLeft: `${rowMarginLeft}px`, paddingLeft: `${rowPaddingLeft}px` }}
       className={cn(
         'group flex items-start gap-1 rounded-lg pr-2 text-sm transition-colors',
         selected
@@ -126,7 +145,7 @@ export function KbTreeBranchView({
           type="button"
           onClick={() => onToggleCollapse(item.id)}
           aria-label={isExpanded ? ui.nav.collapse : ui.nav.expand}
-          className="mt-1.5 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+          className="mt-2 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
         >
           {isExpanded ? (
             <ChevronDown className="size-3.5" />
@@ -134,6 +153,8 @@ export function KbTreeBranchView({
             <ChevronRight className="size-3.5" />
           )}
         </button>
+      ) : showChevronSlot ? (
+        <span aria-hidden className="size-4 shrink-0" />
       ) : null}
 
       <button
@@ -237,11 +258,18 @@ export function KbTreeBranchView({
       )}
 
       {hasChildren && isExpanded && children.length > 0 ? (
-        <div className="mt-0.5 space-y-0.5">
+        <div className="relative mt-0.5 space-y-0.5">
+          {/* Тихая вертикальная направляющая от центра шеврона папки до её последнего ребёнка. */}
+          <span
+            aria-hidden
+            style={{ left: `${TREE_GUIDE_CENTER_OFFSET_PX + depth * TREE_INDENT_PX}px` }}
+            className="pointer-events-none absolute top-0.5 bottom-1.5 z-10 w-px bg-border/75"
+          />
           {children.map((child) => (
             <KbTreeBranchView
               key={child.item.id}
               branch={child}
+              reserveChevronSlot={reserveChevronSlot}
               selectedPageId={selectedPageId}
               collapsed={collapsed}
               canEdit={canEdit}
