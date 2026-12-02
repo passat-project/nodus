@@ -157,6 +157,36 @@ describe('sticker-media-cache — локальный кэш стикеров п�
     expect(fake.caches.delete).toHaveBeenCalledWith('nodus-sticker-media-v1');
   });
 
+  it('logout во время prune внутри warmStickerMedia отменяет прогрев и не пишет чужие стикеры', async () => {
+    let releaseKeys: (() => void) | null = null;
+    const keysGate = new Promise<void>((resolve) => {
+      releaseKeys = resolve;
+    });
+    const fake = createFakeCaches();
+    const baseOpen = fake.caches.open;
+    fake.caches.open = vi.fn(async (name: string) => {
+      const store = await baseOpen(name);
+      const origKeys = store.keys;
+      store.keys = vi.fn(async () => {
+        await keysGate;
+        return origKeys();
+      });
+      return store;
+    });
+    vi.stubGlobal('caches', fake.caches);
+    const fetchMock = vi.fn(async () => new Response(new Blob(['bytes']), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const warming = warmStickerMedia([makePack('p1', ['st-leak'])]);
+    // Пока prune ждёт cache.keys(), пользователь выходит из аккаунта.
+    resetSessionState('user-prev');
+    releaseKeys!();
+    await warming;
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getCachedStickerUrl('st-leak')).toBeNull();
+  });
+
   it('при недоступном Cache API или сетевой ошибке тихо откатывается на remoteUrl', async () => {
     vi.stubGlobal('caches', undefined);
     await expect(resolveStickerMediaUrl('st-x', '/fallback.webp')).resolves.toBe('/fallback.webp');

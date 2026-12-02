@@ -190,6 +190,9 @@ export async function warmStickerMedia(
   recentIds: readonly string[] = [],
 ): Promise<void> {
   if (!canUsePersistentCache()) return;
+  // Захватываем поколение ДО любых await (в т.ч. pruneStickerMediaCache), чтобы
+  // logout/смена аккаунта в полёте гарантированно прервали запись чужих паков.
+  const gen = generation;
   const byId = new Map<string, Sticker>();
   const orderedStickers: Sticker[] = [];
   for (const pack of packs) {
@@ -201,6 +204,7 @@ export async function warmStickerMedia(
     }
   }
   await pruneStickerMediaCache(new Set(byId.keys()));
+  if (gen !== generation) return;
 
   const priority: Sticker[] = [];
   const queued = new Set<string>();
@@ -218,7 +222,6 @@ export async function warmStickerMedia(
     .filter((sticker) => !queued.has(sticker.id))
     .slice(0, Math.max(0, MAX_WARM_STICKERS - priority.length));
 
-  const gen = generation;
   await runPool(priority, PRIORITY_CONCURRENCY, async (sticker) => {
     if (gen !== generation) return;
     await resolveStickerMediaUrl(sticker.id, sticker.url);

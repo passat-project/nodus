@@ -57,14 +57,18 @@ export function useStickerPacks(options?: { enabled?: boolean }) {
 const STICKER_PACKS_STALE_MS = 5 * 60_000;
 
 async function fetchStickerPacks(): Promise<StickerPackList> {
+  const actorId = useAuthStore.getState().user?.id ?? null;
   const data = await api<StickerPackList>('/chat/stickers/packs');
   // Фоновый прогрев медиафайлов в локальный Cache API + RAM blob-кэш (#1198):
   // не задерживает отдачу списка паков, а после перезагрузки поднимает стикеры
-  // с диска без сети.
-  void warmStickerMedia(
-    data.items,
-    recentStickers().map((entry) => entry.id),
-  );
+  // с диска без сети. Сверяем актёра до и после await, чтобы ответ прежней
+  // сессии не записал личные стикеры после logout или смены аккаунта.
+  if (actorId !== null && useAuthStore.getState().user?.id === actorId) {
+    void warmStickerMedia(
+      data.items,
+      recentStickers().map((entry) => entry.id),
+    );
+  }
   return data;
 }
 
