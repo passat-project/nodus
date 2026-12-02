@@ -9,6 +9,8 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { getCurrentUserId } from '../lib/current-user-id.js';
+
 /** Поле инспектора сущности: дескриптор (иконка + метка + рендер значения).
  *  Системные поля сущности описываются реестром в фиче; кастомные поля
  *  (атрибуты) живут отдельным блоком `CustomFieldsBlock` (#431) в той же
@@ -35,14 +37,17 @@ function readHidden(storageKey: string): string[] {
 }
 
 /** Видимость полей сущности: скрытые ключи в localStorage (свой ключ на
- *  сущность: nodus-<entity>-fields-v1), toggle пишет сразу. */
+ *  сущность и на пользователя: nodus-<entity>-fields-v1:<userId>). На общем
+ *  компьютере скрытые поля одного сотрудника не применяются другому
+ *  (AUD-005); ноги ключа без пользователя больше не читаются. */
 export function useFieldVisibility(storageKey: string) {
-  const [hiddenKeys, setHiddenKeys] = useState<string[]>(() => readHidden(storageKey));
+  const scopedKey = `${storageKey}:${getCurrentUserId() ?? 'anonymous'}`;
+  const [hiddenKeys, setHiddenKeys] = useState<string[]>(() => readHidden(scopedKey));
 
   function toggle(key: string) {
     setHiddenKeys((prev) => {
       const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
-      localStorage.setItem(storageKey, JSON.stringify(next));
+      localStorage.setItem(scopedKey, JSON.stringify(next));
       return next;
     });
   }
