@@ -30,9 +30,9 @@ import { KanbanSkeleton } from './kanban-skeleton.js';
  * доска, «Добавить стадию» и скелетон брали геометрию из ОДНОГО места.
  */
 
-/** Обвязка шелла в rem (app-shell): рейка w-60 15rem + зазор ml-2 0.5rem +
+/** Обвязка шелла в rem (app-shell): рейка w-64 16rem + зазор ml-2 0.5rem +
  *  правая полоса EDGE_W_COLLAPSED 2.5rem + её зазор mr-2 0.5rem. */
-const SHELL_CHROME_REM = 15 + 0.5 + 2.5 + 0.5;
+const SHELL_CHROME_REM = 16 + 0.5 + 2.5 + 0.5;
 
 /** `gap-2` → 0.5rem; `px-[0.8rem]` → 0.8rem (шаг spacing Tailwind — 0.25rem). */
 function gapRem(className: string): number {
