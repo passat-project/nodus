@@ -127,9 +127,10 @@ export class OfficeSessionService {
       // Абсолютный внутренний URL: документ скачивает КОНТЕЙНЕР DS, не браузер.
       // Текстовые форматы — c office=1: контент-эндпоинт отдаст UTF-8+BOM,
       // иначе DS повисает на невидимом диалоге выбора кодировки (29.09).
-      url: `${this.config.apiInternalUrl}${this.signedUrls.fileContentUrl(file.id)}${
-        isOfficeTextFormat(file.name) ? '&office=1' : ''
-      }`,
+      // Флаг входит в подпись ссылки (#1007): к обычной ссылке его не добавить.
+      url: `${this.config.apiInternalUrl}${this.signedUrls.fileContentUrl(file.id, {
+        office: isOfficeTextFormat(file.name),
+      })}`,
       permissions: { edit: effectiveMode === 'edit', download: true, print: true },
     };
     const editorConfig = {

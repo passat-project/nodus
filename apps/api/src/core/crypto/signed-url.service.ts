@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import { Injectable, Optional } from '@nestjs/common';
 
+import { contentResourceId } from './content-resource.js';
+
 const DEFAULT_TTL_SECONDS = 86_400; // 24 ч
 
 /** Бакет округления exp (#150): подпись детерминирована в пределах часа —
@@ -14,9 +16,10 @@ const EXP_BUCKET_SECONDS = 3_600;
 /**
  * Подпись ссылок отдачи файлов (ADR-0013): GET /files/:id/content открывается
  * из <img>/«скачать»/новой вкладки, которые не умеют Authorization-заголовок.
- * HMAC-SHA256(`${id}:${exp}`) c STORAGE_URL_SECRET — короткая виза на просмотр:
- * права проверены при выдаче ссылки (лента сообщений требует членства),
+ * HMAC-SHA256(`${resourceId}:${exp}`) c STORAGE_URL_SECRET — короткая виза на
+ * просмотр: права проверены при выдаче ссылки (лента сообщений требует членства),
  * подпись не является учётной записью и не даёт ничего, кроме этого файла.
+ * Ресурс подписи — id файла (± версия, флаг office), см. `contentResourceId`.
  * TTL 24 ч: кэш браузера живёт сутки, рефечи ленты перевыпускают ссылки.
  */
 @Injectable()
@@ -39,16 +42,19 @@ export class SignedUrlService {
     this.ttlSeconds = Number.isFinite(ttl) && ttl >= 60 ? ttl : DEFAULT_TTL_SECONDS;
   }
 
-  /** Относительный URL контента файла для DTO вложений (same-origin — без CORS). */
-  fileContentUrl(fileId: string): string {
-    const { exp, sig } = this.sign(fileId);
-    return `/api/v1/files/${fileId}/content?exp=${exp}&sig=${sig}`;
+  /** Относительный URL контента файла для DTO вложений (same-origin — без CORS).
+   *  `office: true` — ветка нормализации UTF-8+BOM для ONLYOFFICE: флаг входит
+   *  в подписываемый ресурс, поэтому к обычной ссылке его не добавить (#1007). */
+  fileContentUrl(fileId: string, options: { office?: boolean } = {}): string {
+    const { exp, sig } = this.sign(contentResourceId(fileId, { office: options.office }));
+    const office = options.office ? '&office=1' : '';
+    return `/api/v1/files/${fileId}/content?exp=${exp}&sig=${sig}${office}`;
   }
 
   /** URL КОНКРЕТНОЙ версии (history просмотрщика, #138): ресурс подписи —
    * `${fileId}:v{N}`, поэтому старые ссылки не открывают новый контент. */
   fileVersionUrl(fileId: string, version: number): string {
-    const { exp, sig } = this.sign(`${fileId}:v${version}`);
+    const { exp, sig } = this.sign(contentResourceId(fileId, { version }));
     return `/api/v1/files/${fileId}/content?v=${version}&exp=${exp}&sig=${sig}`;
   }
 
