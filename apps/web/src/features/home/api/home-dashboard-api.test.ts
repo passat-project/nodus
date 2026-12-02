@@ -17,6 +17,7 @@ describe('home-dashboard-api helpers (#1201)', () => {
       metric: 'tasks_active',
       period: 'inherit',
       tone: 'chart-1',
+      icon: 'tasks',
     };
     const chartFixed: DashboardWidget = {
       id: 'w2',

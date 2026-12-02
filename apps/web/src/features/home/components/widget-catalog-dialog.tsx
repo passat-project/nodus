@@ -87,7 +87,7 @@ export function WidgetCatalogDialog({ open, onOpenChange, onPick }: WidgetCatalo
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(78vh,600px)] max-w-2xl flex-col gap-4">
+      <DialogContent className="flex h-[min(78vh,600px)] flex-col gap-4 sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{ui.home.dashboard.catalog.title}</DialogTitle>
           <DialogDescription>{ui.home.dashboard.catalog.subtitle}</DialogDescription>

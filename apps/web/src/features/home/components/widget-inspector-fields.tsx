@@ -7,7 +7,7 @@ import {
   type ChartTone,
   type ChartType,
   type DashboardMetric,
-  type DashboardMetricCatalogItem,
+  type DashboardMetricMeta,
   type DashboardSourceKind,
   type DashboardWidget,
   type WidgetPeriod,
@@ -63,7 +63,7 @@ export function BiMetricInspectorFields({
   onChange,
 }: {
   widget: Extract<DashboardWidget, { kind: 'kpi' | 'chart' | 'leaderboard' }>;
-  metricsCatalog: readonly DashboardMetricCatalogItem[];
+  metricsCatalog: readonly DashboardMetricMeta[];
   onChange: (next: DashboardWidget) => void;
 }) {
   const kindMetrics = metricsCatalog.filter((m) => m.supportedKinds.includes(widget.kind));

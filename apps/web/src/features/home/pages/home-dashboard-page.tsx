@@ -203,6 +203,7 @@ export function HomeDashboardPage() {
               onChange={setPeriodOverride}
               ariaLabel={ui.home.dashboard.inspector.fieldPeriod}
               activeClassName={SEGMENTED_ACTIVE_TONAL}
+              layout="grid"
               size="sm"
             />
             {canEdit ? (
@@ -242,8 +243,6 @@ export function HomeDashboardPage() {
             onSelect={editor.setSelectedId}
             onDuplicate={editor.duplicateWidget}
             onRemove={editor.removeWidget}
-            onMoveStep={editor.moveStep}
-            onResizePreset={editor.resizePreset}
           />
         )}
 
@@ -251,6 +250,8 @@ export function HomeDashboardPage() {
           widget={editor.isEditing ? editor.selectedWidget : null}
           sources={sourcesQuery.data}
           onChange={(next) => editor.updateWidget(next.id, next)}
+          onResizePreset={editor.resizePreset}
+          onMoveStep={editor.moveStep}
           onClose={() => editor.setSelectedId(null)}
         />
       </div>

@@ -12,7 +12,6 @@ import {
 import type { DashboardPeriod, DashboardWidget } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
 import { WidgetFrame } from '../widgets/widget-frame.js';
 
 interface DashboardGridProps {
@@ -26,8 +25,6 @@ interface DashboardGridProps {
   onSelect: (id: string) => void;
   onDuplicate: (id: string) => void;
   onRemove: (id: string) => void;
-  onMoveStep: (id: string, dir: 'up' | 'down') => void;
-  onResizePreset: (id: string, preset: WidgetSizePreset) => void;
 }
 
 /**
@@ -46,12 +43,10 @@ export function DashboardGrid({
   onSelect,
   onDuplicate,
   onRemove,
-  onMoveStep,
-  onResizePreset,
 }: DashboardGridProps) {
   const { width, containerRef, mounted } = useContainerWidth({
     initialWidth: 1120,
-    debounceTimeout: 100,
+    debounceTimeout: 16,
   });
 
   const lgLayout: LayoutItem[] = useMemo(
@@ -88,7 +83,10 @@ export function DashboardGrid({
   return (
     <div
       ref={containerRef}
-      className={cn('nodus-dashboard-grid min-w-0 flex-1', isEditing && 'is-editing p-2')}
+      className={cn(
+        'nodus-dashboard-grid min-w-0 flex-1 overflow-hidden',
+        isEditing && 'is-editing p-2',
+      )}
     >
       {mounted ? (
         <Responsive
@@ -123,8 +121,6 @@ export function DashboardGrid({
                 onSelect={onSelect}
                 onDuplicate={onDuplicate}
                 onRemove={onRemove}
-                onMoveStep={onMoveStep}
-                onResizePreset={onResizePreset}
               />
             </div>
           ))}

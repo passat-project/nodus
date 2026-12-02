@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import {
   DASHBOARD_METRIC_CATALOG,
   ui,
@@ -10,6 +10,7 @@ import { Input } from '@nodus/ui/components/input';
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
+import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
 import {
   BiMetricInspectorFields,
   INSPECTOR_SELECT_CLASS,
@@ -17,10 +18,19 @@ import {
   TonePickerField,
 } from './widget-inspector-fields.js';
 
+const SIZE_PRESETS: readonly { preset: WidgetSizePreset; short: string; title: string }[] = [
+  { preset: 'sm', short: 'S (3)', title: ui.home.dashboard.widgetSizeSmall },
+  { preset: 'md', short: 'M (4)', title: ui.home.dashboard.widgetSizeMedium },
+  { preset: 'lg', short: 'L (6)', title: ui.home.dashboard.widgetSizeLarge },
+  { preset: 'full', short: '12', title: ui.home.dashboard.widgetSizeFull },
+];
+
 interface WidgetInspectorPanelProps {
   widget: DashboardWidget | null;
   sources: DashboardSourcesResponse | undefined;
   onChange: (next: DashboardWidget) => void;
+  onResizePreset?: (id: string, preset: WidgetSizePreset) => void;
+  onMoveStep?: (id: string, dir: 'up' | 'down') => void;
   onClose: () => void;
 }
 
@@ -33,6 +43,8 @@ export function WidgetInspectorPanel({
   widget,
   sources,
   onChange,
+  onResizePreset,
+  onMoveStep,
   onClose,
 }: WidgetInspectorPanelProps) {
   const open = widget !== null;
@@ -43,12 +55,12 @@ export function WidgetInspectorPanel({
     <aside
       aria-label={ui.home.dashboard.inspector.title}
       className={cn(
-        'shrink-0 overflow-hidden transition-[width,opacity] duration-200 ease-out',
+        'sticky top-2 z-20 shrink-0 overflow-hidden transition-[width,opacity] duration-200 ease-out',
         open ? 'w-[340px] opacity-100' : 'pointer-events-none w-0 opacity-0',
       )}
     >
       {widget ? (
-        <div className="node-panel flex h-full w-[340px] flex-col overflow-hidden">
+        <div className="node-panel flex max-h-[calc(100vh-140px)] w-[340px] flex-col overflow-hidden bg-card">
           <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
             <span className="text-sm font-semibold text-foreground">
               {ui.home.dashboard.inspector.title}
@@ -217,10 +229,49 @@ export function WidgetInspectorPanel({
               <QuickLinksInspectorFields widget={widget} onChange={onChange} />
             ) : null}
 
-            <div className="space-y-2 pt-2">
+            <div className="space-y-2.5 pt-2">
               <div className="text-label font-semibold tracking-[0.08em] uppercase text-muted-foreground">
                 {ui.home.dashboard.inspector.sizeSection}
               </div>
+              {onResizePreset ? (
+                <div className="grid grid-cols-4 gap-1.5">
+                  {SIZE_PRESETS.map((item) => (
+                    <Button
+                      key={item.preset}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      title={item.title}
+                      onClick={() => onResizePreset(widget.id, item.preset)}
+                      className="h-7 px-1.5 font-mono text-xs"
+                    >
+                      {item.short}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              {onMoveStep ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onMoveStep(widget.id, 'up')}
+                  >
+                    <ArrowUp className="mr-1.5 size-3.5" />
+                    {ui.home.dashboard.widgetMoveUp}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onMoveStep(widget.id, 'down')}
+                  >
+                    <ArrowDown className="mr-1.5 size-3.5" />
+                    {ui.home.dashboard.widgetMoveDown}
+                  </Button>
+                </div>
+              ) : null}
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <label className="text-xs text-muted-foreground">
