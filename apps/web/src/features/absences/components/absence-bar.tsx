@@ -214,8 +214,8 @@ export function AbsenceBar({
             className={cn(
               'hidden shrink-0 font-mono text-label-sm whitespace-nowrap tabular-nums opacity-80',
               longType
-                ? '@min-[10.2rem]:@max-[15.2rem]:inline'
-                : '@min-[7.5rem]:@max-[12.5rem]:inline',
+                ? '@min-[11rem]:@max-[15.2rem]:inline'
+                : '@min-[8.4rem]:@max-[12.5rem]:inline',
             )}
           >
             {periodSteps.compactRange}
