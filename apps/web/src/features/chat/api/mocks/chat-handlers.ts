@@ -37,6 +37,21 @@ import {
   watchThreadMock,
 } from './chat-mock-state.js';
 
+/** Курсор ленты мока — тот же вид, что серверный `{s: seq}` (base64 JSON). */
+function encodeSeqCursor(seq: number): string {
+  return btoa(JSON.stringify({ s: seq }));
+}
+
+function decodeSeqCursor(raw: string | null): number | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(atob(raw)) as { s?: unknown };
+    return typeof parsed.s === 'number' ? parsed.s : null;
+  } catch {
+    return null;
+  }
+}
+
 const conversationHandlers = [
   // Политика важных (#177): счётчик попапа молнии. Мок отдаёт полный лимит
   // (NOTIFY_URGENT_DAILY_LIMIT дефолт) — исчерпание демонстрирует живой стек.
@@ -228,15 +243,38 @@ const conversationHandlers = [
    *  watermark-модель #102 раунд 2: двигаются ТОЛЬКО квитанциями
    *  POST /read (applyReadReceipt), выдача ленты их не трогает. */
   http.get('/api/v1/chat/conversations/:id/messages', ({ params, request }) => {
-    const threadRootId = new URL(request.url).searchParams.get('threadRootId');
-    const all = demoMessages.filter((m) => m.conversationId === params.id);
-    const items = threadRootId
-      ? [
-          ...all.filter((m) => m.id === threadRootId),
-          ...all.filter((m) => m.threadRootId === threadRootId),
-        ]
-      : all;
-    return HttpResponse.json({ items, nextCursor: null });
+    const url = new URL(request.url);
+    const threadRootId = url.searchParams.get('threadRootId');
+    const limitRaw = Number(url.searchParams.get('limit') ?? 100);
+    const limit = Number.isFinite(limitRaw)
+      ? Math.min(Math.max(Math.trunc(limitRaw), 1), 100)
+      : 100;
+    const before = decodeSeqCursor(url.searchParams.get('cursor'));
+    const all = demoMessages
+      .filter((m) => m.conversationId === params.id)
+      .sort((a, b) => a.seq - b.seq);
+
+    if (threadRootId) {
+      const root = before === null ? all.find((m) => m.id === threadRootId) : undefined;
+      const replies = all.filter(
+        (m) => m.threadRootId === threadRootId && (before === null || m.seq < before),
+      );
+      const slice = replies.slice(-limit);
+      const oldest = slice[0];
+      return HttpResponse.json({
+        items: root ? [root, ...slice] : slice,
+        nextCursor: replies.length > slice.length && oldest ? encodeSeqCursor(oldest.seq) : null,
+      });
+    }
+
+    // Паритет серверу (#17): последняя страница ASC, курсор — seq её старейшей
+    // строки; без курсора — хвост ленты, с курсором — предыдущее окно.
+    const eligible = before === null ? all : all.filter((m) => m.seq < before);
+    const slice = eligible.slice(-limit);
+    return HttpResponse.json({
+      items: slice,
+      nextCursor: eligible.length > slice.length && slice[0] ? encodeSeqCursor(slice[0].seq) : null,
+    });
   }),
 
   /** Квитанция просмотров (#102 раунд 2; threadRootId — раунд 3): seq самой
@@ -315,6 +353,19 @@ const conversationHandlers = [
         { status: 422 },
       );
     const threadRootId = parsed.data.threadRootId ?? null;
+    const idempotencyKey = request.headers.get('Idempotency-Key');
+    const actorId = getMockActor().id;
+    // Паритет серверу (#13): повтор с тем же Idempotency-Key возвращает
+    // прежнюю строку (client_message_id), а не плодит дубль и ответы треда.
+    if (idempotencyKey) {
+      const existing = demoMessages.find(
+        (m) =>
+          m.conversationId === String(params.id) &&
+          m.clientMessageId === idempotencyKey &&
+          m.author.id === actorId,
+      );
+      if (existing) return HttpResponse.json(existing);
+    }
     if (threadRootId && !demoMessages.some((m) => m.id === threadRootId)) {
       return HttpResponse.json(
         { code: ErrorCode.NOT_FOUND, message: 'Thread root not found' },
@@ -374,7 +425,7 @@ const conversationHandlers = [
       seq,
       // Связка темпа с серверной записью (#243): ключ идемпотентности
       // запроса = clientMessageId (паритет живому серверу).
-      clientMessageId: request.headers.get('Idempotency-Key') ?? crypto.randomUUID(),
+      clientMessageId: idempotencyKey ?? crypto.randomUUID(),
       author: actorUserRef(),
       text: parsed.data.text,
       replyToId: parsed.data.replyToId ?? null,
@@ -406,7 +457,6 @@ const conversationHandlers = [
     }
     // @упоминания (#176): токены `@[текст](user:id)` → снапшот сообщения
     // + упомянутые — наблюдатели трэда этого сообщения (паритет серверу).
-    const actorId = getMockActor().id;
     const mentionIds = mockMentionTargets(parsed.data.text, actorId, (id) =>
       demoUserListItems.some((u) => u.id === id),
     );
