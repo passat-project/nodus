@@ -48,4 +48,21 @@ describe('CounterpartyEditor: сброс поиска при выборе', () =
     expect((screen.getByLabelText(ui.common.search) as HTMLInputElement).value).toBe('');
     expect(screen.getByText('ООО «Василёк»')).toBeTruthy();
   });
+
+  it('в форме список шириной по полю, не 22rem', () => {
+    render(
+      <CounterpartyEditor
+        definition={definition}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        onCommit={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
+    const panel = document.querySelector('[data-slot="popover-content"]');
+    expect(panel?.className).toContain('w-(--radix-popover-trigger-width)');
+    expect(panel?.className).not.toContain('w-[22rem]');
+  });
 });

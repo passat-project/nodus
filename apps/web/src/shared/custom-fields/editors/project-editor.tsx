@@ -44,7 +44,7 @@ export function ProjectEditor(props: EditorProps) {
         setOpen(next);
         if (!next) setQuery('');
       }}
-      width="inline"
+      width={props.variant === 'inline' ? 'inline' : 'field'}
       ariaLabel={props.definition.name}
       trigger={
         <EditorTrigger
