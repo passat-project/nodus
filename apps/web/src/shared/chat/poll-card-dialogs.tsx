@@ -26,7 +26,7 @@ export function PollMetaLink({ message, disabled }: { message: ChatMessage; disa
   const poll = message.poll;
   if (!poll) return null;
   return (
-    <span className="pointer-events-none absolute inset-x-0 bottom-[6px] flex justify-center">
+    <span className="pointer-events-none absolute inset-x-0 bottom-[6px] flex justify-center pr-6">
       <PollVotersLink
         conversationId={message.conversationId}
         messageId={message.id}
