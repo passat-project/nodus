@@ -153,9 +153,11 @@ export function OutgoingReplyPicker({
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
-            <Filter className="size-3.5" />
+            <Filter
+              className={cn('size-3.5', activeFilters > 0 && '-translate-x-0.5 -translate-y-0.5')}
+            />
             {activeFilters > 0 ? (
-              <span className="absolute right-0.5 bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] leading-none font-semibold text-primary-foreground tabular-nums">
+              <span className="absolute right-1 bottom-0.5 pt-px text-[10px] leading-none font-semibold tabular-nums">
                 {activeFilters}
               </span>
             ) : null}
