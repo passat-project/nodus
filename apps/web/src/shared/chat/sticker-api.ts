@@ -15,7 +15,8 @@ import { api, apiUpload } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { useSendChatMessage } from './send-message.js';
-import { pushRecentSticker } from './sticker-recent.js';
+import { warmStickerMedia } from './sticker-media-cache.js';
+import { pushRecentSticker, recentStickers } from './sticker-recent.js';
 
 /**
  * API-слой стикеров (#143, Ф1 — моки, Ф2 — живой REST): паки, установка,
@@ -55,13 +56,23 @@ export function useStickerPacks(options?: { enabled?: boolean }) {
  *  (#1094). */
 const STICKER_PACKS_STALE_MS = 5 * 60_000;
 
-function fetchStickerPacks(): Promise<StickerPackList> {
-  return api<StickerPackList>('/chat/stickers/packs');
+async function fetchStickerPacks(): Promise<StickerPackList> {
+  const data = await api<StickerPackList>('/chat/stickers/packs');
+  // Фоновый прогрев медиафайлов в локальный Cache API + RAM blob-кэш (#1198):
+  // не задерживает отдачу списка паков, а после перезагрузки поднимает стикеры
+  // с диска без сети.
+  void warmStickerMedia(
+    data.items,
+    recentStickers().map((entry) => entry.id),
+  );
+  return data;
 }
 
-/** Паки заранее (#1094): панель эмодзи открылась — к переходу на вкладку
- *  стикеров данные уже в кэше (модель Telegram: стикеры видны сразу). */
+/** Паки заранее (#1094, #1198): при входе в мессенджер и монтировании пикера
+ *  данные паков и локальный медиа-кэш уже готовы к моменту открытия вкладки. */
 export function prefetchStickerPacks(queryClient: ReturnType<typeof useQueryClient>): void {
+  // Без авторизованной сессии запрос не запускаем (гостевой рендер/тесты без auth).
+  if (!useAuthStore.getState().user) return;
   void queryClient
     .prefetchQuery({
       queryKey: stickerKeys.packs(),

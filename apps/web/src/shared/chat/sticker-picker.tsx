@@ -13,6 +13,7 @@ import {
 } from './sticker-api.js';
 import { PackCells, SectionTitle } from './sticker-pack-cells.js';
 import { LazyStickerGlyph } from './sticker-lazy-glyph.js';
+import { getCachedStickerUrl } from './sticker-media-cache.js';
 import { StickerPreviewOverlay, useStickerPreview } from './sticker-preview.js';
 import {
   pruneRecentStickers,
@@ -171,6 +172,7 @@ export function StickerPanel({
             >
               {cover ? (
                 <LazyStickerGlyph
+                  stickerId={cover.id}
                   url={cover.url}
                   mime={cover.mime}
                   alt={pack.title}
@@ -245,7 +247,7 @@ export function StickerPanel({
                       aria-label={entry.pack.title}
                       title={entry.pack.title}
                       {...preview.bind({
-                        url: entry.sticker.url,
+                        url: getCachedStickerUrl(entry.sticker.id) ?? entry.sticker.url,
                         mime: entry.sticker.mime,
                         emojis: entry.sticker.emojis,
                       })}
@@ -253,6 +255,7 @@ export function StickerPanel({
                       className="flex cursor-pointer items-center justify-center rounded-lg p-1 transition-colors hover:bg-accent"
                     >
                       <LazyStickerGlyph
+                        stickerId={entry.sticker.id}
                         url={entry.sticker.url}
                         mime={entry.sticker.mime}
                         alt={entry.pack.title}

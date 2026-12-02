@@ -49,4 +49,34 @@ describe('LazyStickerGlyph — стикер грузится и играет т�
     expect(img.getAttribute('src')).toBe('/s.webp');
     expect(img.getAttribute('decoding')).toBe('async');
   });
+
+  it('при переданном stickerId использует прогретый blob URL из кэша (#1198)', async () => {
+    const cache = await import('./sticker-media-cache.js');
+    vi.spyOn(cache, 'getCachedStickerUrl').mockReturnValue('blob:prewarmed-1');
+    const { LazyStickerGlyph } = await import('./sticker-lazy-glyph.js');
+    const { container } = render(
+      <LazyStickerGlyph stickerId="st-1" url="/remote-signed.webp" mime="image/webp" alt="🔥" />,
+    );
+    act(() => h.fire!(container.firstElementChild!, true));
+    const img = container.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('blob:prewarmed-1');
+    vi.restoreAllMocks();
+  });
+
+  it('при холодном кэше асинхронно резолвит blob URL через resolveStickerMediaUrl (#1198)', async () => {
+    const cache = await import('./sticker-media-cache.js');
+    vi.spyOn(cache, 'getCachedStickerUrl').mockReturnValue(null);
+    vi.spyOn(cache, 'resolveStickerMediaUrl').mockResolvedValue('blob:resolved-2');
+    const { LazyStickerGlyph } = await import('./sticker-lazy-glyph.js');
+    const { container } = render(
+      <LazyStickerGlyph stickerId="st-2" url="/remote-signed-2.webp" mime="image/webp" alt="✨" />,
+    );
+    await act(async () => {
+      h.fire!(container.firstElementChild!, true);
+      await Promise.resolve();
+    });
+    const img = container.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('blob:resolved-2');
+    vi.restoreAllMocks();
+  });
 });
