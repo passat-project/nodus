@@ -23,7 +23,7 @@ import { initialPreset } from '../../../model/creation-form.js';
 const b = ui.forms.builder;
 const c = ui.automation.creation;
 
-/** Виды полей стандартных слотов — тем же контролом, что у поля задачи. */
+/** Виды полей стандартных слотов задач и писем — тем же контролом, что у живой формы. */
 export const SYSTEM_PREVIEW: Readonly<Record<string, PreviewKind>> = {
   description: 'text',
   assignee: 'people',
@@ -32,6 +32,13 @@ export const SYSTEM_PREVIEW: Readonly<Record<string, PreviewKind>> = {
   deadline: 'date',
   priority: 'select',
   project: 'select',
+  // Системные слоты формы создания письма (#464).
+  counterparty: 'select',
+  signer: 'select',
+  replyTo: 'select',
+  mainDocument: 'file',
+  attachments: 'file',
+  confidential: 'toggle',
 };
 
 export const CHIP_LABEL: Readonly<Record<CreationChip, string>> = {
