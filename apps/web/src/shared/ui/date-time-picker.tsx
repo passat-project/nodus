@@ -90,9 +90,19 @@ function TimeSelect({
       >
         <SelectValue />
       </SelectTrigger>
-      <SelectContent position="popper" className="max-h-40">
+      {/* Ширина выпадашки строго по узкому триггеру (min-w-0 снимает базовый
+          min-w-36 из SelectContent, #1100). */}
+      <SelectContent
+        position="popper"
+        align="start"
+        className="max-h-40 w-(--radix-select-trigger-width) min-w-0"
+      >
         {options.map((item) => (
-          <SelectItem key={item} value={item} className="py-0.5 text-xs">
+          <SelectItem
+            key={item}
+            value={item}
+            className="py-0.5 pr-6 pl-2 text-xs tabular-nums [&>span:first-child]:right-1.5 [&>span:first-child_svg]:size-3"
+          >
             {item}
           </SelectItem>
         ))}

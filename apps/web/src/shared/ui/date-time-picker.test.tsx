@@ -85,6 +85,10 @@ describe('DateTimePicker: выбор года (#923)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Время начала' }));
     fireEvent.click(screen.getByRole('combobox', { name: 'Время: часы' }));
+    const listbox = screen.getByRole('listbox');
+    const content = listbox.closest('[data-slot="select-content"]');
+    expect(content?.className).toContain('min-w-0');
+    expect(content?.className).toContain('w-(--radix-select-trigger-width)');
     fireEvent.click(screen.getByRole('option', { name: '15' }));
     expect(onChange).toHaveBeenCalledTimes(1);
     const updatedHour = onChange.mock.calls[0]?.[0] as Date;
