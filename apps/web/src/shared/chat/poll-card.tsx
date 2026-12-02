@@ -128,7 +128,7 @@ function PollCardBody({
   return (
     <div
       className={cn(
-        'flex w-fit min-w-[min(100%,10cm)] max-w-[min(100%,17cm)] flex-col gap-1.5',
+        'flex w-fit min-w-[14cm] max-w-[17cm] flex-col gap-1.5',
         disabled && 'pointer-events-none',
       )}
       role="group"
