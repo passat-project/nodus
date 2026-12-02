@@ -293,7 +293,13 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               // Важное (#177, ревизия 05.10): pb-14px — резерв под чип на
               // кромке; min-w-28 — чип задаёт ширину ОДНО-СИМВОЛЬНОГО
               // пузыря (не вылезает влево за бордер, вердикт владельца).
-              message.urgent ? 'pb-[14px] min-w-28' : pollMetaLink ? 'pb-[32px]' : 'pb-[8px]',
+              message.poll
+                ? pollMetaLink
+                  ? 'pb-[32px]'
+                  : 'pb-[22px]'
+                : message.urgent
+                  ? 'pb-[14px] min-w-28'
+                  : 'pb-[8px]',
               tail && (atEnd ? 'rounded-br-none' : 'rounded-bl-none'),
             )}
             style={contentWidth ? { width: contentWidth, maxWidth: '100%' } : undefined}
