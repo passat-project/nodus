@@ -219,6 +219,14 @@ function PollCardBody({
         })}
       </div>
 
+      {canAddOption ? (
+        <PollAddOptionAction
+          conversationId={message.conversationId}
+          messageId={message.id}
+          disabled={disabled}
+        />
+      ) : null}
+
       {localPick && canVoteNow && !voted ? (
         <button
           type="button"
@@ -245,14 +253,6 @@ function PollCardBody({
             <span>{ui.chat.poll.closesAt(formatDateTimeShort(poll.closesAt))}</span>
           ) : null}
         </div>
-      ) : null}
-
-      {canAddOption ? (
-        <PollAddOptionAction
-          conversationId={message.conversationId}
-          messageId={message.id}
-          disabled={disabled}
-        />
       ) : null}
 
       {showInlineVoters ? (
