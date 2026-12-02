@@ -70,6 +70,8 @@ export function peoplePhrase(people: StepPeople, l: StepPhraseLookups): string {
       return ui.automation.deciders.projectRole[people.role].toLowerCase();
     case 'manager_of':
       return s.managerOf[people.of].toLowerCase();
+    case 'role':
+      return people.roles.map((role) => ui.automation.roles[role].toLowerCase()).join(', ');
   }
 }
 

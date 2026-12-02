@@ -97,6 +97,8 @@ function harness(selection: ConditionSelection = { records: [record('a')], overf
     { create: vi.fn(), openOrigins: vi.fn(async () => []) } as never,
     { findById: vi.fn(async () => null) } as never,
     { options: vi.fn(async () => []) } as never,
+    // Каталог типов (#463): форма создания типа шаблона.
+    { typeById: vi.fn(async () => null) } as never,
   );
   const transition = vi.fn(async () => undefined);
   const ctx: StepRunContext = { host: HOST, actor: ACTOR, owner: OWNER, depth: 0, transition };

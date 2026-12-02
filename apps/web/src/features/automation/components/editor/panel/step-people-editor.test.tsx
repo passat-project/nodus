@@ -104,6 +104,7 @@ describe('источник людей шага (#634)', () => {
     const kinds = optionsOf(s.rowRecipients);
     expect(kinds).toEqual([
       s.peopleKinds.record,
+      s.peopleKinds.role,
       s.peopleKinds.field,
       s.peopleKinds.project_role,
       s.peopleKinds.manager_of,
@@ -176,6 +177,7 @@ describe('источник людей шага (#634)', () => {
 
     expect(optionsOf(s.rowRecipients)).toEqual([
       s.peopleKinds.record,
+      s.peopleKinds.role,
       s.peopleKinds.field,
       s.peopleKinds.project_role,
       s.peopleKinds.users,

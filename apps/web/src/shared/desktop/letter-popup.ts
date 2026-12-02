@@ -27,3 +27,22 @@ export function notifyDesktopLetter(snapshot: NotificationSnapshot): void {
   });
   void desktopFlashTaskbar(false);
 }
+
+/** Попап шага «Уведомить» по письму (#463): заголовок — текст шага
+ *  («Поступило письмо на резолюцию»), ниже — кто нажал; клик открывает
+ *  карточку письма. Канал тот же, что «Поступило письмо» (#618). */
+export function notifyDesktopLetterNotice(snapshot: NotificationSnapshot): void {
+  if (!isDesktopShell()) return;
+  if (snapshot.kind !== 'step_notice' || snapshot.sourceType !== 'letter') return;
+  const meId = useAuthStore.getState().user?.id ?? null;
+  if (meId === null || snapshot.userId !== meId) return;
+  void desktopShowPopup({
+    id: snapshot.notificationId,
+    letterId: snapshot.sourceId,
+    title: (snapshot.preview || ui.notifications.kindTitles.step_notice).slice(0, 200),
+    preview: snapshot.actorName ?? '',
+    urgent: false,
+    canReply: false,
+  });
+  void desktopFlashTaskbar(false);
+}

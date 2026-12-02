@@ -116,7 +116,7 @@ describe('TaskActionBar: итог «Отклонена» (#430)', () => {
   it('закрытая задача с итогом rejected показывает отказ, а не успех', () => {
     render(<TaskActionBar task={task} showTime={false} />);
     expect(screen.getByText('Отклонена')).toBeTruthy();
-    expect(screen.getByText('Нет доступных действий')).toBeTruthy();
+    expect(screen.queryByText('Нет доступных действий')).toBeNull();
   });
 
   it('коллективная кнопка: нажатие без окна и статус после сдачи', () => {
@@ -197,7 +197,6 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     );
     // Стрелки слота нет: одна кнопка — без списка.
     expect(screen.queryByRole('button', { name: ui.tasks.actionsMenu })).toBeNull();
-    expect(screen.queryByText(ui.tasks.processNoActions)).toBeNull();
   });
 
   it('два действия — первая нажимается сразу, у стрелки — список остальных', async () => {

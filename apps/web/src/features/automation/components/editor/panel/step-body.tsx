@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import type { CatalogStep, ConditionSubjectKind, WorkflowNestedStep } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
@@ -278,6 +279,15 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
               category={category}
               readOnly={readOnly}
               onChange={(text) => onChange({ ...step, text })}
+            />
+          </PhraseRow>
+          <PhraseRow label={s.rowAttach}>
+            <SwitchRow
+              title={s.attachEventResult}
+              hint={s.attachEventResultHint}
+              checked={step.attach === 'event_result'}
+              disabled={readOnly}
+              onChange={(on) => onChange({ ...step, attach: on ? 'event_result' : 'none' })}
             />
           </PhraseRow>
         </>

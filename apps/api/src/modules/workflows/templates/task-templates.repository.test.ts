@@ -11,12 +11,14 @@ import { TaskTemplatesRepository, templateOf } from './task-templates.repository
 const TPL = '00000000-0000-4000-8000-0000000000a1';
 const TYPE = '00000000-0000-4000-8000-0000000000b1';
 const TITLE = { kind: 'literal', value: 'Поручение' };
+const DESCRIPTION = { kind: 'literal', value: 'Текст резолюции' };
 
 const row = (patch: Record<string, unknown> = {}) => ({
   id: TPL,
   typeId: TYPE,
   name: 'Поручение',
   title: TITLE,
+  description: null,
   fields: [],
   assignee: null,
   deadline: null,
@@ -45,6 +47,14 @@ describe('TaskTemplatesRepository — чтение шаблона (#436)', () =>
     await expect(repository.findById(TPL)).resolves.toMatchObject({ id: TPL, name: 'Поручение' });
     prisma.taskTemplate.findUnique.mockResolvedValue(null as never);
     await expect(repository.findById(TPL)).resolves.toBeNull();
+  });
+
+  it('описание шаблона читается из колонки (#463); null — описания нет', async () => {
+    const { prisma, repository } = harness();
+    await expect(repository.findById(TPL)).resolves.toMatchObject({ description: null });
+
+    prisma.taskTemplate.findUnique.mockResolvedValue(row({ description: DESCRIPTION }));
+    await expect(repository.findById(TPL)).resolves.toMatchObject({ description: DESCRIPTION });
   });
 
   it('внутри транзакции читает её клиента', async () => {
@@ -93,6 +103,7 @@ describe('TaskTemplatesRepository — правки шаблона (#436)', () =>
       typeId: TYPE,
       name: 'Поручение',
       title: TITLE,
+      description: null,
       fields: [],
       assignee: null,
       deadline: null,
@@ -103,6 +114,7 @@ describe('TaskTemplatesRepository — правки шаблона (#436)', () =>
         typeId: TYPE,
         name: 'Поручение',
         title: TITLE,
+        description: Prisma.DbNull,
         fields: [],
         assignee: Prisma.DbNull,
         deadline: Prisma.DbNull,
@@ -125,6 +137,18 @@ describe('TaskTemplatesRepository — правки шаблона (#436)', () =>
     expect(prisma.taskTemplate.update).toHaveBeenLastCalledWith({
       where: { id: TPL },
       data: { deadline: Prisma.DbNull },
+    });
+
+    // Описание шаблона (#463): формула пишется в колонку, null — снимается.
+    await repository.update(TPL, { description: DESCRIPTION });
+    expect(prisma.taskTemplate.update).toHaveBeenLastCalledWith({
+      where: { id: TPL },
+      data: { description: DESCRIPTION },
+    });
+    await repository.update(TPL, { description: null });
+    expect(prisma.taskTemplate.update).toHaveBeenLastCalledWith({
+      where: { id: TPL },
+      data: { description: Prisma.DbNull },
     });
   });
 

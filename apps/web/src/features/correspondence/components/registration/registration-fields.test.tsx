@@ -108,6 +108,8 @@ const LETTER: LetterDetail = {
   receiptMethod: null,
   project: null,
   addressee: null,
+  executor: null,
+  resolver: null,
   responseDeadline: null,
   replyTo: null,
   attachmentCount: 0,
@@ -133,6 +135,13 @@ const LETTER: LetterDetail = {
   attachedRefs: [],
   canManageRelations: false,
   access: { canEdit: true, canDeleteSpam: false, canJoin: false, isParticipant: false },
+  resolution: null,
+  resolvedAt: null,
+  observers: [],
+  readers: [],
+  awaiting: [],
+  press: null,
+  projectLocked: false,
 };
 
 function renderForm(props: Partial<Parameters<typeof RegistrationFields>[0]> = {}) {

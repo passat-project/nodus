@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   workflowStepSchema,
+  type CreationForm,
+  type ProcessType,
   type TaskTemplate,
   type WorkflowAction,
   type WorkflowStep,
@@ -18,7 +20,19 @@ import { StepInputs } from './step-inputs.service.js';
 
 const TX = { tx: true } as never;
 const TEMPLATE = '00000000-0000-4000-8000-0000000000b1';
+const TYPE_ID = '00000000-0000-4000-8000-0000000000a1';
 const ACTOR: WorkflowActor = { id: 'bob', permissions: [] };
+/** Форма создания типа шаблона (#463): окно рисует по ней. */
+const CREATION: CreationForm = {
+  fields: [{ key: 'description', label: null, required: true, preset: null }],
+  chips: [],
+};
+const TYPE = {
+  id: TYPE_ID,
+  category: 'task',
+  archivedAt: null,
+  creationForm: CREATION,
+} as unknown as ProcessType;
 /** Подразделения шага — галочки окна. */
 const DEPT_1 = '00000000-0000-4000-8000-0000000000e1';
 const DEPT_2 = '00000000-0000-4000-8000-0000000000e2';
@@ -40,7 +54,7 @@ const source = (extra: Partial<ConditionRecordData> = {}): ConditionRecordData =
 
 const template = (extra: Partial<TaskTemplate> = {}): TaskTemplate => ({
   id: TEMPLATE,
-  typeId: '00000000-0000-4000-8000-0000000000a1',
+  typeId: TYPE_ID,
   name: 'Задание сметчику',
   title: { kind: 'literal', value: 'Проверить смету' },
   fields: [],
@@ -72,6 +86,8 @@ function harness(
     source?: Partial<ConditionRecordData>;
     heads?: Map<string, string>;
     people?: string[];
+    /** Срок шаблона: значения шаблона считает `runner.values` (#463). */
+    deadline?: string;
   } = {},
 ) {
   const runtime = {
@@ -93,14 +109,18 @@ function harness(
     findById: vi.fn(async () => (opts.template === undefined ? template() : opts.template)),
   };
   const picks = {
-    options: vi.fn(
-      async () =>
+    options: vi.fn(async (...args: unknown[]) => {
+      // Источник `employees` списка не отдаёт (#463) — как и настоящий сервис.
+      const pick = args[2] as { kind: string };
+      if (pick.kind === 'employees') return [];
+      return (
         opts.options ?? [
           { value: DEPT_1, label: 'АР' },
           { value: DEPT_2, label: 'КЖ' },
           { value: DEPT_3, label: 'ВК' },
-        ],
-    ),
+        ]
+      );
+    }),
     headsOf: vi.fn(async () => opts.heads ?? new Map<string, string>()),
   };
   const targets = {
@@ -119,6 +139,17 @@ function harness(
       ids.map((id) => ({ id, displayName: `Сотрудник ${id}`, avatarUrl: null })),
     ),
   };
+  const catalog = {
+    typeById: vi.fn(async () => TYPE),
+  };
+  // Расчёт значений шаблона в окне формы (#463) — в отдельном наборе.
+  const runner = {
+    text: vi.fn(async () => 'Проверить смету'),
+    values: vi.fn(async () => ({
+      ...(opts.deadline ? { deadline: opts.deadline } : {}),
+      customFields: {},
+    })),
+  };
   const service = new StepInputs(
     conditions as never,
     workflows as never,
@@ -129,8 +160,21 @@ function harness(
     creator as never,
     tasks as never,
     profiles as never,
+    catalog as never,
+    runner as never,
   );
-  return { service, workflows, templates, picks, targets, creator, tasks, profiles };
+  return {
+    service,
+    workflows,
+    templates,
+    picks,
+    targets,
+    creator,
+    tasks,
+    profiles,
+    catalog,
+    runner,
+  };
 }
 
 const decorate = (
@@ -170,6 +214,10 @@ describe('StepInputs — галочки «уже выдано» (#436)', () => {
         defaultAssignee: null,
         folder: false,
         projectId: 'project-1',
+        pickPeople: false,
+        rows: false,
+        rowDefaults: null,
+        form: null,
       },
     ]);
   });
@@ -226,6 +274,10 @@ describe('StepInputs — какие шаги попадают в окно (#436)
         defaultAssignee: null,
         folder: false,
         projectId: 'project-1',
+        pickPeople: false,
+        rows: false,
+        rowDefaults: null,
+        form: null,
       },
     ]);
   });
@@ -315,6 +367,49 @@ describe('StepInputs — какие шаги попадают в окно (#436)
     const [transition] = (await decorate(service)).transitions;
 
     expect(transition?.stepInputs?.map((input) => input.stepId)).toEqual(['step-1', 'step-2']);
+  });
+});
+
+describe('StepInputs — строки поручений в окне (#463)', () => {
+  const rowsStep = () => step({ mode: { kind: 'rows' } });
+
+  it('режим rows: шаг в окне, rows=true, умолчание строки — срок шаблона', async () => {
+    const { service, runner } = harness({
+      steps: [rowsStep()],
+      deadline: '2026-12-01T00:00:00.000Z',
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs).toEqual([
+      {
+        stepId: 'step-1',
+        templateName: 'Задание сметчику',
+        // Строки заменяют галочки: значений источника у режима нет.
+        picks: null,
+        assignee: null,
+        defaultAssignee: null,
+        folder: false,
+        projectId: 'project-1',
+        pickPeople: false,
+        rows: true,
+        rowDefaults: { deadline: '2026-12-01T00:00:00.000Z' },
+        form: null,
+      },
+    ]);
+    // Срок строки — тот же расчёт значений шаблона, что на нажатии.
+    expect(runner.values).toHaveBeenCalled();
+  });
+
+  it('у остальных режимов строк нет: rows=false, rowDefaults=null', async () => {
+    const { service } = harness({
+      steps: [step({ place: { kind: 'window_folder' } })],
+      deadline: '2026-12-01T00:00:00.000Z',
+    });
+
+    const [transition] = (await decorate(service)).transitions;
+
+    expect(transition?.stepInputs?.[0]).toMatchObject({ rows: false, rowDefaults: null });
   });
 });
 

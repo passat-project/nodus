@@ -1,10 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type {
-  StepInputDescriptor,
-  StepPickOption,
-  StepPeople,
-  TaskTemplate,
-  WorkflowStep,
+import {
+  effectiveCreationForm,
+  type StepInputDescriptor,
+  type StepPickOption,
+  type StepPeople,
+  type StepTaskInput,
+  type TaskTemplate,
+  type WorkflowStep,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
@@ -20,6 +22,10 @@ import {
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
 import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../../../tasks/ports/task-ref-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../ports/process-catalog-reader.port.js';
 import type {
   WorkflowButtons,
   WorkflowStepInputsReader,
@@ -29,7 +35,9 @@ import { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
 import { WorkflowRepository } from '../workflow.repository.js';
 import { StepPickOptions, type PickOption } from './step-pick-options.service.js';
+import { StepRunner } from './step-runner.service.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
+import { runnerTemplateValues } from './step-template-values.js';
 
 type CreateTasksStep = Extract<WorkflowStep, { kind: 'create_tasks' }>;
 
@@ -57,6 +65,8 @@ export class StepInputs implements WorkflowStepInputsReader {
     @Inject(WORKFLOW_TASK_CREATOR) private readonly creator: WorkflowTaskCreator,
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+    private readonly runner: StepRunner,
   ) {}
 
   /** Дописать `stepInputs` кнопкам записи: маршрут типа записи читается
@@ -84,6 +94,7 @@ export class StepInputs implements WorkflowStepInputsReader {
             stepsById.get(button.id) ?? [],
             source,
             actor,
+            entity,
           );
           return stepInputs.length > 0 ? { ...button, stepInputs } : button;
         }),
@@ -95,6 +106,7 @@ export class StepInputs implements WorkflowStepInputsReader {
             stepsById.get(action.id) ?? [],
             source,
             actor,
+            entity,
           );
           return stepInputs.length > 0 ? { ...action, stepInputs } : action;
         }),
@@ -121,6 +133,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     steps: readonly WorkflowStep[],
     source: ConditionRecordData,
     actor: ProjectActor,
+    entity: { kind: 'task' | 'letter'; id: string },
   ): Promise<StepInputDescriptor[]> {
     const descriptors: StepInputDescriptor[] = [];
     for (const step of steps) {
@@ -147,11 +160,33 @@ export class StepInputs implements WorkflowStepInputsReader {
         step.mode.kind === 'per_value'
           ? await this.picksOf(tx, step, source, actor, options, defaults)
           : null;
+      // Галочки-сотрудники (#463): списка у окна нет — нажавший выбирает
+      // людей сам, поэтому такой шаг всегда попадает в окно.
+      const pickPeople = step.mode.kind === 'per_value' && step.mode.source.kind === 'employees';
+      // Строки поручений (#463, «Расписать сразу»): окно спрашивает название,
+      // исполнителя и срок на строку — такой шаг всегда попадает в окно.
+      // Умолчание новой строки — срок шаблона: тот же расчёт, что на нажатии.
+      const rows = step.mode.kind === 'rows';
+      const rowDefaults = rows
+        ? {
+            deadline: (
+              await runnerTemplateValues(this.runner, tx, entity, actor, template, step.id)
+            ).deadline,
+          }
+        : null;
       // Папку выбирают только в проекте: у записи без проекта папок нет, и
       // дерево окну показать нечего — шаг откажет на нажатии понятной
       // причиной (публикация проекта не знает).
       const folder = step.place.kind === 'window_folder' && source.projectId !== null;
-      if (picks === null && assignee === null && !folder) continue;
+      // Форма создания типа в окне (#463): только режим «одна задача» —
+      // публикация такую настройку без него не пропускает.
+      const form =
+        step.form === true && step.mode.kind === 'single'
+          ? await this.formOf(tx, entity, actor, template, defaults, step.id)
+          : null;
+      if (picks === null && assignee === null && !folder && !pickPeople && !rows && form === null) {
+        continue;
+      }
       descriptors.push({
         stepId: step.id,
         templateName: template.name,
@@ -160,9 +195,47 @@ export class StepInputs implements WorkflowStepInputsReader {
         defaultAssignee: step.mode.kind === 'single' ? (defaults.get('') ?? null) : null,
         folder,
         projectId: source.projectId,
+        pickPeople,
+        rows,
+        rowDefaults,
+        form,
       });
     }
     return descriptors;
+  }
+
+  /**
+   * Форма создания типа шаблона для окна (#463): форма типа и значения
+   * шаблона по записи-источнику — тот же расчёт, что на нажатии
+   * (`runnerTemplateValues`), поэтому предзаполнение не разъезжается с
+   * созданием. Тип, который шаг создать не может (архивный, чужая
+   * категория), форму не показывает: нажатие откажет 404.
+   */
+  private async formOf(
+    tx: TransactionClient,
+    entity: { kind: 'task' | 'letter'; id: string },
+    actor: WorkflowActor,
+    template: TaskTemplate,
+    defaults: ReadonlyMap<string, StepDefaultAssignee>,
+    stepId: string,
+  ): Promise<StepInputDescriptor['form']> {
+    const type = await this.catalog.typeById(template.typeId);
+    if (!type || type.archivedAt !== null || type.category !== 'task') return null;
+    const values = await runnerTemplateValues(this.runner, tx, entity, actor, template, stepId);
+    const assigneeId = defaults.get('')?.id;
+    return {
+      typeId: template.typeId,
+      creation: effectiveCreationForm(type.creationForm, type.category),
+      defaults: {
+        title: values.title,
+        ...(values.description ? { description: values.description } : {}),
+        ...(assigneeId ? { assigneeId } : {}),
+        ...(values.deadline ? { deadline: values.deadline } : {}),
+        ...(Object.keys(values.customFields).length > 0
+          ? { customFields: values.customFields as StepTaskInput['customFields'] }
+          : {}),
+      },
+    };
   }
 
   /**

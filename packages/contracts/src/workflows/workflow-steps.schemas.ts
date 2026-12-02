@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import { z } from 'zod';
 
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
@@ -12,6 +13,7 @@ import {
 } from './condition-query.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { docIdSchema, stageOutcomeSchema } from './workflow-primitives.schemas.js';
+import { workflowActorRoleSchema } from './workflow-roles.js';
 
 /**
  * Каталог шагов ядра (#634, ADR-0037 п.6, unified-model §7 «Шаги — одно
@@ -71,12 +73,36 @@ export type StepCondition = z.infer<typeof stepConditionSchema>;
 export const stepValueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('value'), value: customFieldValueSchema.nullable() }),
   z.object({ kind: z.literal('formula'), formula: formulaNodeSchema }),
+  /** Нажавший кнопку (у правила — его владелец), #463: «Расписавший =
+   *  нажавший». Только для полей-людей — проверяет публикация. */
+  z.object({ kind: z.literal('actor') }),
 ]);
 export type StepValue = z.infer<typeof stepValueSchema>;
 
 /** Системные поля, которые пишет шаг (кроме атрибутов `cf.<uuid>`): у
- *  задачи — срок и приоритет; ответственный и участники — отдельный шаг. */
-export const STEP_SYSTEM_FIELDS = ['deadline', 'priority'] as const;
+ *  задачи — срок и приоритет; ответственный и участники — отдельный шаг.
+ *  У письма (#463) — срок, реквизиты резолюции и люди письма. */
+export const STEP_SYSTEM_FIELDS = [
+  'deadline',
+  'priority',
+  'resolution',
+  'executor',
+  'resolver',
+  'addressee',
+] as const;
+export type StepSystemField = (typeof STEP_SYSTEM_FIELDS)[number];
+
+/** Системные поля шага по категории записи-цели (#463): чужое —
+ *  `step_field_not_in_category`. Поля-люди — те, куда можно писать «нажавший». */
+export const STEP_SYSTEM_FIELDS_BY_CATEGORY = {
+  task: ['deadline', 'priority'],
+  letter: ['deadline', 'resolution', 'executor', 'resolver', 'addressee'],
+} as const satisfies Record<'task' | 'letter', readonly StepSystemField[]>;
+export const STEP_PERSON_SYSTEM_FIELDS = [
+  'executor',
+  'resolver',
+  'addressee',
+] as const satisfies readonly StepSystemField[];
 export const stepFieldKeySchema = z.union([z.enum(STEP_SYSTEM_FIELDS), customFieldKeySchema]);
 export type StepFieldKey = z.infer<typeof stepFieldKeySchema>;
 
@@ -102,6 +128,9 @@ export const stepPeopleSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project_role'), role: projectRoleSchema }),
   /** Ближайший руководитель постановщика или ответственного. */
   z.object({ kind: z.literal('manager_of'), of: z.enum(['creator', 'assignee']) }),
+  /** Люди роли записи по словарю её категории (#463): у письма — адресат,
+   *  исполнитель письма, расписавший, наблюдатели, получатели ознакомления. */
+  z.object({ kind: z.literal('role'), roles: z.array(workflowActorRoleSchema).min(1).max(10) }),
 ]);
 export type StepPeople = z.infer<typeof stepPeopleSchema>;
 
@@ -192,6 +221,10 @@ const postMessageStep = z.object({
   ...stepBase,
   to: z.enum(['record_chat', 'project_channel']),
   text: stepTextSchema,
+  /** Приложить к сообщению итог «записи события» (#463): у правил на
+   *  «созданная задача получила итог» — блок «Задача «…»: итог» со ссылкой.
+   *  Без записи события — ошибка публикации `step_event_record_unavailable`. */
+  attach: z.enum(['none', 'event_result']).optional(),
 });
 
 /** Присвоить номер (#55 Р1/O8 → #630 Р4): письмо (без `fieldId`) берёт
@@ -252,12 +285,20 @@ export const createTasksPickSourceSchema = z.discriminatedUnion('kind', [
   /** Подразделения — те, что настройщик перечислил в шаге (смежники этой
    *  работы), а не вся оргструктура: корень и чужие ветки в окне не нужны. */
   z.object({ kind: z.literal('departments'), ids: z.array(z.uuid()).max(50) }),
+  /** Сотрудники, которых нажавший отмечает в окне (#463, «Расписать
+   *  сразу»): любой действующий сотрудник; значение — id сотрудника. Только
+   *  у кнопки с окном. */
+  z.object({ kind: z.literal('employees') }),
 ]);
 export type CreateTasksPickSource = z.infer<typeof createTasksPickSourceSchema>;
 
 export const createTasksModeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('single') }),
   z.object({ kind: z.literal('per_value'), source: createTasksPickSourceSchema }),
+  /** Строки в окне (#463, «Расписать сразу»): нажавший пишет поручения
+   *  строками — название, исполнитель, срок; по задаче на строку, значения
+   *  шаблона — умолчания. Только у кнопки с окном. */
+  z.object({ kind: z.literal('rows') }),
 ]);
 export type CreateTasksMode = z.infer<typeof createTasksModeSchema>;
 
@@ -273,6 +314,11 @@ const createTasksStep = z.object({
   place: createTasksPlaceSchema,
   mode: createTasksModeSchema,
   untilClosed: z.boolean().default(true),
+  /** Нажавший дозаполняет форму создания типа шаблона прямо в окне кнопки
+   *  (#463, «+ Поручение»): название, описание, исполнитель, соисполнители,
+   *  наблюдатели, срок, атрибуты — по форме типа, предзаполненной шаблоном.
+   *  Только режим «одна задача» у кнопки с окном. */
+  form: z.boolean().optional(),
 });
 
 /** Шаги, которые можно вложить в «для каждой записи»: хозяином вложенного

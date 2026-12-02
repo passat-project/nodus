@@ -16,6 +16,7 @@ import { LetterChatReaderProvider } from './ports/letter-chat-reader.provider.js
 import { LETTER_CHAT_READER } from './ports/letter-chat-reader.port.js';
 import { LetterFieldValuesProvider } from './ports/letter-field-values.provider.js';
 import { LETTER_FIELD_VALUES_READER } from './ports/letter-field-values.port.js';
+import { LetterRelationsRepository } from './letters/letter-relations.repository.js';
 import { LetterFormulaValuesProvider } from './ports/letter-formula-values.provider.js';
 import { LETTER_FORMULA_VALUES } from './ports/letter-formula-values.port.js';
 import { LetterRefReaderProvider } from './ports/letter-ref-reader.provider.js';
@@ -44,6 +45,8 @@ import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     LettersRepository,
+    // Ответы на письмо для выборки `replies` (#463).
+    LetterRelationsRepository,
     // Ext-выгрузка писем (#435): строки CSV — тот же ext-конвейер списков.
     LettersExtRepository,
     LetterListExportSource,

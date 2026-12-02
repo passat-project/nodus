@@ -34,6 +34,13 @@ export const workflowRuleEventSchema = z.discriminatedUnion('kind', [
   /** Достигнут статус с отметкой «результат выдан» (любой). */
   z.object({ kind: z.literal('result_issued') }),
   z.object({ kind: z.literal('field_changed'), field: customFieldKeySchema }),
+  /** Задача, созданная из этой записи шагом «Создать задачи по шаблону»
+   *  (#463), получила итог — вошла в итоговый статус с любым исходом. Запись
+   *  события («эта запись» шагов) — по-прежнему хозяин правила; созданная
+   *  задача доступна шагам как «запись события» (итог в чат). */
+  z.object({ kind: z.literal('created_closed') }),
+  /** Задача, созданная из этой записи, вернулась из итога в работу (#463). */
+  z.object({ kind: z.literal('created_reopened') }),
   z.object({ kind: z.literal('node_created'), kindId: z.uuid() }),
   z.object({
     kind: z.literal('node_field_changed'),
@@ -51,6 +58,14 @@ export const RECORD_RULE_EVENTS = [
   'stage_reached',
   'result_issued',
   'field_changed',
+  'created_closed',
+  'created_reopened',
+] as const satisfies readonly WorkflowRuleEventKind[];
+
+/** События правил, у которых есть «запись события» — созданная задача (#463). */
+export const CREATED_RECORD_RULE_EVENTS = [
+  'created_closed',
+  'created_reopened',
 ] as const satisfies readonly WorkflowRuleEventKind[];
 
 export const workflowRuleSchema = z.object({

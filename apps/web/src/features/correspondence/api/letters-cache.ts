@@ -47,6 +47,8 @@ export function listItemOf(letter: LetterDetail): LetterListItem {
     receiptMethod: letter.receiptMethod,
     project: letter.project,
     addressee: letter.addressee,
+    executor: letter.executor,
+    resolver: letter.resolver,
     responseDeadline: letter.responseDeadline,
     replyTo: letter.replyTo,
     attachmentCount: letter.attachmentCount,

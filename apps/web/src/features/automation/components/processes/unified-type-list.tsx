@@ -91,10 +91,27 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
       processTypes.filter((t) => t.category === 'task' && !t.archivedAt && nameMatches(t.name, q)),
     [processTypes, q],
   );
-  const aliveLetters = useMemo(
+  // Письма — двумя группами по направлению (#463): «Входящее» и
+  // «Информационное» — разные типы одной оси, а не разные сущности.
+  const aliveIncoming = useMemo(
     () =>
       processTypes.filter(
-        (t) => t.category === 'letter' && !t.archivedAt && nameMatches(t.name, q),
+        (t) =>
+          t.category === 'letter' &&
+          t.direction === 'incoming' &&
+          !t.archivedAt &&
+          nameMatches(t.name, q),
+      ),
+    [processTypes, q],
+  );
+  const aliveOutgoing = useMemo(
+    () =>
+      processTypes.filter(
+        (t) =>
+          t.category === 'letter' &&
+          t.direction === 'outgoing' &&
+          !t.archivedAt &&
+          nameMatches(t.name, q),
       ),
     [processTypes, q],
   );
@@ -198,10 +215,16 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
       rows: aliveTasks.map(processRow),
     },
     {
-      id: 'letter',
-      label: ui.automation.entry.groups.letter,
-      count: aliveLetters.length,
-      rows: aliveLetters.map(processRow),
+      id: 'letter-incoming',
+      label: ui.automation.entry.groups.letterIncoming,
+      count: aliveIncoming.length,
+      rows: aliveIncoming.map(processRow),
+    },
+    {
+      id: 'letter-outgoing',
+      label: ui.automation.entry.groups.letterOutgoing,
+      count: aliveOutgoing.length,
+      rows: aliveOutgoing.map(processRow),
     },
     ...(canSetup
       ? [

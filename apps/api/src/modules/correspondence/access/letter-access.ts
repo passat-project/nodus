@@ -10,9 +10,10 @@ import { Permission } from '@nodus/contracts';
  * только держатели `correspondence.register` («Новые» — рабочее место
  * канцелярии). Незарегистрированное письмо не имеет номера, поэтому его
  * утечка — утечка входящего документа до учёта. Конфиденциальное (#461)
- * сужает круг до участников (регистратор, адресат, участники обсуждения) и
- * держателей `correspondence.view_confidential` — ни администратор, ни
- * замещение канцелярии не видят его без отдельной выдачи права.
+ * сужает круг до участников (регистратор, адресат, исполнитель письма,
+ * расписавший, участники обсуждения) и держателей
+ * `correspondence.view_confidential` — ни администратор, ни замещение
+ * канцелярии не видят его без отдельной выдачи права.
  */
 
 /** Держатель права регистрации (канцелярия/администратор). */
@@ -31,6 +32,10 @@ export interface LetterVisibilityRow {
   confidential: boolean;
   registrarId: string | null;
   addresseeId: string | null;
+  /** Исполнитель письма (#463): круг резолюции — тоже круг видимости. */
+  executorId: string | null;
+  /** Расписавший (#463): наложивший резолюцию видит письмо всегда. */
+  resolverId: string | null;
 }
 
 const NOBODY: ReadonlySet<string> = new Set();
@@ -45,7 +50,13 @@ export function canViewLetter(
   if (row.registeredAt === null) return canRegisterLetters(user);
   if (!row.confidential) return true;
   if (canViewConfidential(user)) return true;
-  return row.registrarId === user.id || row.addresseeId === user.id || participants.has(user.id);
+  return (
+    row.registrarId === user.id ||
+    row.addresseeId === user.id ||
+    row.executorId === user.id ||
+    row.resolverId === user.id ||
+    participants.has(user.id)
+  );
 }
 
 /**

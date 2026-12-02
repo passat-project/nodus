@@ -9,6 +9,7 @@ import { Permission, SystemDictionary, listLettersQuerySchema } from '@nodus/con
 import { http, HttpResponse } from 'msw';
 
 import { itemsOf } from '../../../../shared/mocks/data/dictionaries.js';
+import { letterAssignmentsOf } from '../../../../shared/mocks/data/letter-assignments.js';
 import {
   boxOf,
   canRegisterLetters,
@@ -170,6 +171,14 @@ export const lettersQueryHandlers = [
     const tree = letterTreeOf(String(params.id), actor);
     if (!tree) return notFound();
     return HttpResponse.json(tree);
+  }),
+
+  /** Поручения письма (#463): задачи, созданные кнопками письма, и итог
+   *  блока; невидимое письмо — 404 без оракула (как карточка). */
+  http.get('/api/v1/letters/:id/assignments', ({ params }) => {
+    const letter = findLetter(String(params.id));
+    if (!letter || !canSeeLetter(letter, getMockActor())) return notFound();
+    return HttpResponse.json(letterAssignmentsOf(letter.id));
   }),
 
   http.get('/api/v1/letters/:id/history', ({ params, request }) => {

@@ -76,7 +76,7 @@ describe('ParticipantsService', () => {
     ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
     await service.add(user('alice'), 't1', { userId: 'alice', role: 'coexecutor' });
     expect(repo.assignRole).toHaveBeenCalledWith(TX, 't1', 'alice', 'coexecutor');
-    expect(press.syncAdded).toHaveBeenCalledWith(TX, 't1', 'alice');
+    expect(press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'alice');
   });
 
   it('ответственный участником — конфликт', async () => {
@@ -131,7 +131,7 @@ describe('ParticipantsService: обязательные участники (#432
   it('остались другие — снятие проходит', async () => {
     const { service, repo, press } = setup(1, { required: ['coexecutors'], left: 2 });
     await service.remove(user('alice'), 't1', 'dave');
-    expect(press.assertCanRemove).toHaveBeenCalledWith(TX, 't1', ['dave']);
+    expect(press.assertCanRemove).toHaveBeenCalledWith(TX, 'task', 't1', ['dave']);
     expect(repo.remove).toHaveBeenCalled();
   });
 

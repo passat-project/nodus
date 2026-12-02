@@ -32,6 +32,7 @@ const PLACES: readonly Place['kind'][] = [
 ];
 const PICK_TYPES = new Set(['user', 'users', 'enum', 'multienum', 'task', 'letter', 'node']);
 const DEPARTMENTS = '__departments__';
+const EMPLOYEES = '__employees__';
 
 /**
  * Строки шага «Создать задачи по шаблону» (#436): «Шаблон» (тип → его
@@ -170,19 +171,20 @@ export function CreateTasksRows({
       </PhraseRow>
 
       <PhraseRow label={t.step.rowMode}>
-        <ModeChoices<'single' | 'per_value'>
+        <ModeChoices<'single' | 'per_value' | 'rows'>
           value={step.mode.kind}
           disabled={readOnly}
           ariaLabel={t.step.rowMode}
           options={[
             { value: 'single', label: t.step.modes.single, hint: t.step.modeHints.single },
             { value: 'per_value', label: t.step.modes.per_value, hint: t.step.modeHints.per_value },
+            { value: 'rows', label: t.step.modes.rows, hint: t.step.modeHints.rows },
           ]}
           onChange={(kind) =>
             onChange({
               ...step,
               mode:
-                kind === 'single'
+                kind === 'single' || kind === 'rows'
                   ? { kind }
                   : {
                       kind,
@@ -195,7 +197,13 @@ export function CreateTasksRows({
         />
         {step.mode.kind === 'per_value' ? (
           <Select
-            value={step.mode.source.kind === 'departments' ? DEPARTMENTS : step.mode.source.field}
+            value={
+              step.mode.source.kind === 'departments'
+                ? DEPARTMENTS
+                : step.mode.source.kind === 'employees'
+                  ? EMPLOYEES
+                  : step.mode.source.field
+            }
             disabled={readOnly}
             onValueChange={(value) =>
               onChange({
@@ -205,7 +213,9 @@ export function CreateTasksRows({
                   source:
                     value === DEPARTMENTS
                       ? { kind: 'departments', ids: [] }
-                      : { kind: 'field', field: value as never },
+                      : value === EMPLOYEES
+                        ? { kind: 'employees' }
+                        : { kind: 'field', field: value as never },
                 },
               })
             }
@@ -215,6 +225,7 @@ export function CreateTasksRows({
             </SelectTrigger>
             <SelectContent position="popper" className="nokey">
               <SelectItem value={DEPARTMENTS}>{t.step.pickDepartments}</SelectItem>
+              <SelectItem value={EMPLOYEES}>{t.step.pickEmployees}</SelectItem>
               {pickFields.map((d) => (
                 <SelectItem key={d.id} value={customFieldKey(d.id)}>
                   {d.name}
@@ -235,6 +246,18 @@ export function CreateTasksRows({
                 mode: { kind: 'per_value', source: { kind: 'departments', ids } },
               })
             }
+          />
+        </PhraseRow>
+      ) : null}
+
+      {step.mode.kind === 'single' ? (
+        <PhraseRow label={t.step.rowForm}>
+          <SwitchRow
+            title={t.step.form}
+            hint={t.step.formHint}
+            checked={step.form === true}
+            disabled={readOnly}
+            onChange={(form) => onChange({ ...step, form })}
           />
         </PhraseRow>
       ) : null}

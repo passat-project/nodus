@@ -60,6 +60,9 @@ function scalarIds(value: CustomFieldValue): string[] {
  * Правила источников: сотрудники — действующие; варианты справочника —
  * действующие плюс те, что уже стоят в записи (архивный вариант не должен
  * молча исчезнуть из окна); ссылки на записи — существующие и видимые.
+ *
+ * Источник `employees` (#463) списка не отдаёт вовсе: сотрудников нажавший
+ * выбирает сам, поэтому проверяются присланные значения (`pickedOf`).
  */
 @Injectable()
 export class StepPickOptions {
@@ -91,12 +94,25 @@ export class StepPickOptions {
         return ref?.isActive ? [{ value: ref.id, label: ref.name }] : [];
       });
     }
+    // Сотрудников нажавший выбирает сам (#463): готового списка окну не
+    // отдаём — проверяются присланные значения (`pickedOf`).
+    if (pick.kind === 'employees') return [];
     const definition = await this.definitionOf(pick.field, tx);
     if (!definition) return [];
     const value = source.values[definition.id];
     if (value === undefined || value === null) return [];
     const ids = scalarIds(value);
     return (await this.labelsOf(definition, ids, actor, tx)).slice(0, PICK_OPTIONS_LIMIT);
+  }
+
+  /** Варианты источника по присланным значениям (#463, источник `employees`):
+   *  окно список не показывает, поэтому нажатие проверяет свои значения —
+   *  действующие сотрудники с именами, без дублей, в порядке присланных, не
+   *  больше потолка окна. Уволенный или неизвестный id в варианты не попадает:
+   *  шаг откажет `step_input_missing`, как на чужом значении. */
+  async pickedOf(tx: TransactionClient, values: readonly string[]): Promise<PickOption[]> {
+    const ids = [...new Set(values)].slice(0, PICK_OPTIONS_LIMIT);
+    return ids.length > 0 ? this.userOptions(ids, tx) : [];
   }
 
   /** Руководители подразделений пачкой (#436): исполнитель задачи «отмеченному

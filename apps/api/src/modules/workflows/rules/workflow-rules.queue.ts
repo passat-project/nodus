@@ -22,6 +22,9 @@ export interface RuleJobData {
   recordKind: 'task' | 'letter' | 'node';
   recordId: string;
   eventId: string;
+  /** «Запись события» (#463): задача, созданная из записи-хозяина, у правил
+   *  «созданная задача получила итог / вернулась в работу». */
+  eventRecord?: { kind: 'task'; id: string };
 }
 
 /** Ключ задания: повтор события (at-least-once outbox) не даёт второго

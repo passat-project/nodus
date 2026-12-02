@@ -84,15 +84,10 @@ import { TaskFormApplier } from './workflow/task-form.applier.js';
 import { TaskStepTarget } from './workflow/task-step-target.js';
 import { TaskTransitionsService } from './workflow/task-transitions.service.js';
 import { TaskWorkflowAdapter } from './workflow/task-workflow.adapter.js';
-import { PressRepository } from './press/press.repository.js';
-import { PressEvents } from './press/press-events.service.js';
-import { PressAdminService } from './press/press-admin.service.js';
-import { PressRoundsService } from './press/press-rounds.service.js';
-import { PressService } from './press/press.service.js';
-import { PressSourcesService } from './press/press-sources.service.js';
 import { TaskPressController } from './press/press.controller.js';
-import { TaskPressUserDeactivatedHandler } from './press/task-press-user-deactivated.handler.js';
-import { WorkflowPublishedPressHandler } from './press/workflow-published-press.handler.js';
+import { TaskPressEvents } from './press/task-press-events.js';
+import { TaskPressHost } from './press/task-press-host.js';
+import { TaskPressHostRepository } from './press/task-press-host.repository.js';
 import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
 
 /**
@@ -140,18 +135,12 @@ import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
     HistoryRepository,
     ViewerResolver,
     TaskProjectRights,
-    // Раунд сбора отметок (#434): таблицы press_rounds/press_entries,
-    // источники «кто жмёт» и чтение карточки.
-    PressRepository,
-    PressSourcesService,
-    PressRoundsService,
-    PressEvents,
-    PressService,
-    PressAdminService,
-    // Деактивация сотрудника (#434, В3): авто-снятие из открытых раундов.
-    TaskPressUserDeactivatedHandler,
-    // Публикация маршрута (#434, Б1): старт сбора для задач стадии.
-    WorkflowPublishedPressHandler,
+    // Сбор отметок (#434, #463): цикл раунда — движок «Процессы» (порт
+    // WORKFLOW_PRESS); здесь — хост категории `task` (блокировки, права,
+    // роли/видимость, личные эффекты сдачи) и события task.press_*.
+    TaskPressHostRepository,
+    TaskPressEvents,
+    TaskPressHost,
     // Решающие (#433): факты актора, вакансии, видимость и адресаты.
     TaskDecidersRepository,
     TaskDeciderRecipients,

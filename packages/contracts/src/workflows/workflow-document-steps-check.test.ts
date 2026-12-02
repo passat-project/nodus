@@ -147,14 +147,14 @@ describe('шаги кнопок — проверки публикации (#634)
     expect(codes).toContain('step_target_unsupported');
   });
 
-  it('системное поле deadline у письма — step_field_unsupported', () => {
+  it('системное поле priority у письма — step_field_unsupported', () => {
     const codes = stepCodes(
       document({
         transition: [
           {
             kind: 'set_fields',
             target: target({ kind: 'self' }),
-            writes: [{ field: 'deadline', value: { kind: 'value', value: null } }],
+            writes: [{ field: 'priority', value: { kind: 'value', value: null } }],
           },
         ],
       }),
@@ -412,12 +412,12 @@ describe('вложенные шаги «для каждой записи» — �
     expect(codes).toContain('step_people_not_in_category');
   });
 
-  it('выборка писем: срок у вложенного «Изменить поля» — step_field_unsupported', () => {
+  it('выборка писем: приоритет у вложенного «Изменить поля» — step_field_unsupported', () => {
     const codes = nestedCodes(REF_LETTER, [
       {
         kind: 'set_fields',
         target: target({ kind: 'self' }),
-        writes: [{ field: 'deadline', value: { kind: 'value', value: null } }],
+        writes: [{ field: 'priority', value: { kind: 'value', value: null } }],
       },
     ]);
     expect(codes).toContain('step_field_unsupported');
@@ -473,8 +473,8 @@ describe('вид записей цели шага — не только кате
     expect(letterNested([step])).toContain('step_target_unsupported');
   });
 
-  it('срок у «Изменить поля» по выборке писем — step_field_unsupported', () => {
-    const step = { kind: 'set_fields', target: refTarget(REF_LETTER), writes: [write('deadline')] };
+  it('приоритет у «Изменить поля» по выборке писем — step_field_unsupported', () => {
+    const step = { kind: 'set_fields', target: refTarget(REF_LETTER), writes: [write('priority')] };
     expect(topCodes([step])).toContain('step_field_unsupported');
   });
 

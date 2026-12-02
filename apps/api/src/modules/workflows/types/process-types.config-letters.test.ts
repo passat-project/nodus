@@ -11,9 +11,9 @@ const TX = { tx: true };
 const LETTER = {
   id: 'l1',
   name: 'Входящее',
-  code: 'letter-incoming',
+  code: 'letter-outgoing',
   category: 'letter',
-  direction: 'incoming',
+  direction: 'outgoing',
   config: {},
 };
 

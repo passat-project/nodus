@@ -30,6 +30,7 @@ export function emptyDraft(
   const fields: WindowFieldValues = {
     ...context.fields,
     customFields: { ...context.fields.customFields },
+    ...(context.fields.letter ? { letter: { ...context.fields.letter } } : {}),
   };
   // Префилл формульных слотов (#632, Р12): сервер посчитал значение при
   // открытии; поле остаётся редактируемым, в тело уйдёт значением.

@@ -48,24 +48,46 @@ export function ProcessTypeCreateDialog({
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<ProcessTypeIcon>('square-check');
   const [color, setColor] = useState<StageColor>('neutral');
+  // Категория и направление (#463): письмо — своя ось; «простой» маршрут
+  // есть только у задач, письмо начинается копией типа того же направления.
+  const [category, setCategory] = useState<'task' | 'letter'>('task');
+  const [direction, setDirection] = useState<'incoming' | 'outgoing'>('incoming');
   const [base, setBase] = useState<{ kind: 'copy'; typeId: string } | { kind: 'simple' }>(
     defaultBaseTypeId ? { kind: 'copy', typeId: defaultBaseTypeId } : { kind: 'simple' },
   );
 
-  const baseTypes = useMemo(() => (types ?? []).filter((t) => !t.archivedAt), [types]);
+  const baseTypes = useMemo(
+    () =>
+      (types ?? []).filter(
+        (t) =>
+          !t.archivedAt &&
+          (category === 'task' ? t.category === 'task' : t.direction === direction),
+      ),
+    [types, category, direction],
+  );
+  /** Основа письма: выбранная копия или первый тип направления. */
+  const letterBaseId = base.kind === 'copy' ? base.typeId : (baseTypes[0]?.id ?? null);
   const trimmed = name.trim();
   const taken = baseTypes.some((t) => t.name.toLowerCase() === trimmed.toLowerCase());
 
   const submit = () => {
     if (!trimmed || taken) return;
+    if (category === 'letter' && !letterBaseId) return;
     create.mutate(
       {
         name: trimmed,
-        // Категория на этом экране одна — задача (письма — #55).
-        category: 'task',
+        category,
+        ...(category === 'letter' ? { direction } : {}),
         icon,
         color,
-        base: base.kind === 'copy' && base.typeId ? base : { kind: 'simple' },
+        // Письмо начинается копией маршрута своего направления: «простой»
+        // маршрут письму не годится (нет регистрации, номеров и связи ответа).
+        base:
+          category === 'letter'
+            ? { kind: 'copy', typeId: letterBaseId ?? '' }
+            : base.kind === 'copy' && base.typeId
+              ? base
+              : { kind: 'simple' },
       },
       {
         onSuccess: (type) => {
@@ -108,6 +130,48 @@ export function ProcessTypeCreateDialog({
             />
             {taken ? <span className="text-xs text-danger">{ui.automation.nameTaken}</span> : null}
           </label>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-label text-muted-foreground">{ui.automation.fieldCategory}</span>
+            <div className="flex gap-2">
+              {(['task', 'letter'] as const).map((kind) => (
+                <Button
+                  key={kind}
+                  type="button"
+                  size="sm"
+                  variant={category === kind ? 'default' : 'outline'}
+                  onClick={() => {
+                    setCategory(kind);
+                    setBase({ kind: 'simple' });
+                  }}
+                >
+                  {kind === 'task' ? ui.automation.categoryTask : ui.automation.categoryLetter}
+                </Button>
+              ))}
+            </div>
+            {category === 'letter' ? (
+              <div className="flex items-center gap-2">
+                {(['incoming', 'outgoing'] as const).map((side) => (
+                  <Button
+                    key={side}
+                    type="button"
+                    size="sm"
+                    variant={direction === side ? 'secondary' : 'ghost'}
+                    disabled={side === 'outgoing'}
+                    title={side === 'outgoing' ? ui.automation.directionOutgoingLocked : undefined}
+                    onClick={() => {
+                      setDirection(side);
+                      setBase({ kind: 'simple' });
+                    }}
+                  >
+                    {side === 'incoming'
+                      ? ui.automation.directionIncoming
+                      : ui.automation.directionOutgoing}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+          </div>
 
           <div className="flex flex-col gap-1.5">
             <span className="text-label text-muted-foreground">{ui.automation.fieldIcon}</span>
@@ -153,8 +217,11 @@ export function ProcessTypeCreateDialog({
 
           <label className="flex flex-col gap-1.5">
             <span className="text-label text-muted-foreground">{ui.automation.fieldBase}</span>
+            {category === 'letter' ? (
+              <span className="text-xs text-muted-foreground">{ui.automation.letterBaseHint}</span>
+            ) : null}
             <Select
-              value={base.kind === 'copy' ? base.typeId : 'simple'}
+              value={letterBaseId ?? 'simple'}
               onValueChange={(value) =>
                 setBase(value === 'simple' ? { kind: 'simple' } : { kind: 'copy', typeId: value })
               }
@@ -163,7 +230,9 @@ export function ProcessTypeCreateDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
-                <SelectItem value="simple">{ui.automation.baseSimple}</SelectItem>
+                {category === 'letter' ? null : (
+                  <SelectItem value="simple">{ui.automation.baseSimple}</SelectItem>
+                )}
                 {baseTypes.map((t) => (
                   <SelectItem key={t.id} value={t.id}>
                     {ui.automation.baseCopy}: {t.name}

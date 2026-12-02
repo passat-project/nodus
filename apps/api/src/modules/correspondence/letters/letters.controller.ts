@@ -26,6 +26,7 @@ import {
   executeActionBodySchema,
   executeLetterTransitionResultSchema,
   executeTransitionBodySchema,
+  letterAssignmentsSchema,
   letterDetailSchema,
   letterHistoryEntrySchema,
   letterListItemSchema,
@@ -48,6 +49,7 @@ import {
   type WorkflowAction,
   type SetLetterMainDocumentBody,
   type UpdateLetterBody,
+  type LetterAssignments,
   type LetterDetail,
   type LetterHistoryEntry,
   type LetterListItem,
@@ -69,6 +71,7 @@ import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { ErrorCode } from '@nodus/contracts';
 import { LetterHistoryService } from '../history/letter-history.service.js';
+import { LetterAssignmentsService } from './letter-assignments.service.js';
 import { LettersMainDocumentService } from './letters-main-document.service.js';
 import { LettersManualCreateService } from './letters-manual-create.service.js';
 import { LettersMutationService } from './letters-mutation.service.js';
@@ -105,6 +108,7 @@ export class LettersController {
     private readonly mainDocument: LettersMainDocumentService,
     private readonly transitions: LetterTransitionsService,
     private readonly history: LetterHistoryService,
+    private readonly assignments: LetterAssignmentsService,
   ) {}
 
   @Get()
@@ -167,6 +171,17 @@ export class LettersController {
   @ApiErrors(400, 401, 404)
   detail(@GetUser() user: AuthUser, @Param('id', uuid) id: string): Promise<LetterDetail> {
     return this.query.detail(user, id);
+  }
+
+  @Get(':id/assignments')
+  @ApiOperation({ summary: 'Поручения письма (созданные из него задачи) и итог блока' })
+  @ApiOkResponse({ standardSchema: letterAssignmentsSchema })
+  @ApiErrors(400, 401, 404)
+  assignmentsOf(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+  ): Promise<LetterAssignments> {
+    return this.assignments.list(user, id);
   }
 
   @Patch(':id')

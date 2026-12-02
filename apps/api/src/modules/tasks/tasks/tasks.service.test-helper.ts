@@ -55,7 +55,7 @@ export interface TasksServiceFixture {
   catalog: { resolveType: Mock; liveStages: Mock };
   boards: { findColumn: Mock };
   engine: { execute: Mock };
-  press: { ensureForStage: Mock; cancelForTask: Mock };
+  press: { ensureForStage: Mock; cancelForRecord: Mock };
 }
 
 export function setup(): TasksServiceFixture {
@@ -132,7 +132,7 @@ export function setup(): TasksServiceFixture {
   const txRunner = { run: vi.fn((fn: (tx: unknown) => unknown) => fn(TX)) };
   const press = {
     ensureForStage: vi.fn(async () => void 0),
-    cancelForTask: vi.fn(async () => void 0),
+    cancelForRecord: vi.fn(async () => void 0),
   };
   const service = new TasksService(
     txRunner as never,

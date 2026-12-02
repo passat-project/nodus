@@ -1098,24 +1098,27 @@ model ProcessType {
 /// «Создать задачи по шаблону» (`rules.steps`). Удаление — архивация: на
 /// шаблон ссылаются кнопки и ветки маршрутов.
 model TaskTemplate {
-  id         String    @id @default(uuid()) @db.Uuid
-  typeId     String    @map("type_id") @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
+  typeId      String    @map("type_id") @db.Uuid
   /// Имя шаблона в разделе «Шаблоны» (не название создаваемой задачи).
-  name       String
+  name        String
   /// Название создаваемой задачи — формула с подстановками (FormulaNode,
   /// contracts `taskTemplateBodySchema`); считается по исходной записи.
-  title      Json
+  title       Json
+  /// Описание создаваемой задачи — текст/формула того же вида, что название
+  /// (#463); null — описания нет.
+  description Json?
   /// Поля шаблона (StepFieldWrite[]): срок, приоритет, значения атрибутов.
-  fields     Json      @default("[]")
+  fields      Json      @default("[]")
   /// Исполнитель (TaskTemplateAssignee) или null — постановщик.
-  assignee   Json?
+  assignee    Json?
   /// Срок (StepValue) или null — без срока.
-  deadline   Json?
-  sortOrder  Int       @default(0) @map("sort_order")
+  deadline    Json?
+  sortOrder   Int       @default(0) @map("sort_order")
   /// Архив шаблона: ссылки кнопок и веток переживают удаление.
-  archivedAt DateTime? @map("archived_at") @db.Timestamptz()
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   type ProcessType @relation(fields: [typeId], references: [id], onDelete: Cascade)
 
@@ -2297,6 +2300,15 @@ model Letter {
   projectId        String?   @map("project_id") @db.Uuid
   addresseeId      String?   @map("addressee_id") @db.Uuid
   responseDeadline DateTime? @map("response_deadline") @db.Date
+  /// Исполнитель письма (#463): кому руководитель поручил расписать поручения.
+  executorId       String?   @map("executor_id") @db.Uuid
+  /// Расписавший (#463): кто наложил резолюцию; закрывает письмо только он.
+  resolverId       String?   @map("resolver_id") @db.Uuid
+  /// Текст резолюции (#463): реквизит письма, а не комментарий перехода.
+  resolution       String?   @db.Text
+  /// Когда расписавший наложил резолюцию (#463) — подпись под её текстом;
+  /// null — резолюции нет. Обновляется при смене расписавшего и редакции текста.
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz()
   /// Кастомные поля (FieldDefinition области `letter`); GIN — в миграции.
   customFields     Json      @default("{}") @map("custom_fields")
 
@@ -2337,12 +2349,13 @@ model Letter {
   /// умолчанию флаг никому не выдаётся, даже администратору.
   confidential Boolean @default(false)
 
-  attachments  LetterAttachment[]
-  attachedRefs LetterAttachedRef[]
-  participants LetterParticipant[]
-  views        LetterView[]
-  relations    LetterRelation[]    @relation("LetterRelationsFrom")
-  replyToLink  LetterRelation[]    @relation("LetterRelationsTo")
+  attachments   LetterAttachment[]
+  attachedRefs  LetterAttachedRef[]
+  participants  LetterParticipant[]
+  views         LetterView[]
+  actionHolders LetterActionHolder[]
+  relations     LetterRelation[]    @relation("LetterRelationsFrom")
+  replyToLink   LetterRelation[]    @relation("LetterRelationsTo")
 
   @@unique([regSeriesId, regYear, regSeq])
   /// Очередь «Новые» и реестр зарегистрированных (keyset, id — tiebreak).
@@ -2350,6 +2363,8 @@ model Letter {
   @@index([registeredAt(sort: Desc), id])
   @@index([counterpartyId, registeredAt(sort: Desc), id])
   @@index([addresseeId, systemState])
+  @@index([executorId, systemState])
+  @@index([resolverId, systemState])
   @@index([stageId])
   @@index([typeId])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "letters_custom_fields_gin")
@@ -2384,19 +2399,22 @@ model LetterAttachment {
   @@map("letter_attachments")
 }
 
-/// Участник обсуждения письма («Присоединиться к обсуждению»). Состав чата —
-/// адресат + участники; регистратор в чат не входит (В2).
+/// Участник письма в одной из ролей (#463): состав чата — адресат, исполнитель,
+/// расписавший и все участники письма; регистратор в чат не входит (В2).
 model LetterParticipant {
   letterId  String   @map("letter_id") @db.Uuid
   userId    String   @map("user_id") @db.Uuid
-  /// participant (в #55 единственная роль; задел #461/#463).
+  /// participant — участник обсуждения, observer — наблюдатель, reader —
+  /// получатель ознакомления, task — участник поручения (производная строка:
+  /// модуль писем пересобирает её по событиям задач). CHECK — в миграции.
   role      String   @default("participant")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
 
-  @@id([letterId, userId])
+  @@id([letterId, userId, role])
   @@index([userId])
+  @@index([letterId, role])
   @@map("letter_participants")
 }
 
@@ -2414,6 +2432,23 @@ model LetterView {
   @@id([letterId, userId])
   @@index([userId])
   @@map("letter_views")
+}
+
+/// Держатель «требует моего действия» у письма (#463, ADR-0026 п.2): от кого
+/// сейчас ждут кнопку — люди ролей кнопок-переходов «действие» текущего статуса
+/// и ожидающие отметки сбора. Проекция движка «Процессы»: пересчитывается
+/// идемпотентно по событиям письма и публикации маршрута; в строке — только
+/// действующие сотрудники на момент пересчёта.
+model LetterActionHolder {
+  letterId  String   @map("letter_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@id([letterId, userId])
+  @@index([userId, letterId])
+  @@map("letter_action_holders")
 }
 
 /// Связь письма с письмом (#56, Р5; UI связей — #461): сейчас единственный

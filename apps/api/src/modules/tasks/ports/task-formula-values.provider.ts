@@ -435,5 +435,7 @@ function toConditionRecord(row: TaskRow): ConditionRecordData {
     projectId: row.projectId,
     parentId: row.parentId,
     nodeId: row.nodeId,
+    // Поручение из конфиденциального письма (#463) наследует видимость.
+    confidential: row.confidential,
   };
 }

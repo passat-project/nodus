@@ -12,12 +12,11 @@ import { TaskDeciderRecipients } from './access/task-decider-recipients.service.
 import { TaskDecidersRepository } from './access/task-deciders.repository.js';
 import { ViewerResolver } from './access/task-visibility.js';
 import { RelationsRepository } from './activity/relations.repository.js';
+import { ResultsRepository } from './activity/results.repository.js';
 import { ChecklistRepository } from './checklist/checklist.repository.js';
 import { Placements } from './personal/placements.js';
 import { PersonalBoardsRepository } from './personal/personal-boards.repository.js';
 import { PlacementsRepository } from './personal/placements.repository.js';
-import { PressRoundsService } from './press/press-rounds.service.js';
-import { PressSourcesService } from './press/press-sources.service.js';
 import { TaskCreatePolicy } from './tasks/task-create.policy.js';
 import { TaskCreationScope } from './tasks/task-creation-scope.service.js';
 import { TaskStepCreator } from './workflow/task-step-creator.js';
@@ -31,6 +30,8 @@ import { ProjectStaffingProvider } from './ports/project-staffing.provider.js';
 import { TaskProjectReaderProvider } from './ports/task-project-reader.provider.js';
 import { TASK_REF_READER } from './ports/task-ref-reader.port.js';
 import { TaskRefReaderProvider } from './ports/task-ref-reader.provider.js';
+import { TASK_ORIGIN_READER } from './ports/task-origin-reader.port.js';
+import { TaskOriginReaderProvider } from './ports/task-origin-reader.provider.js';
 import { TASK_VIEWER_READER } from './ports/task-viewer.port.js';
 import { TaskViewerProvider } from './ports/task-viewer.provider.js';
 import { TaskSearchSourceProvider } from './ports/task-search-source.provider.js';
@@ -43,7 +44,6 @@ import { TasksExtRepository } from './tasks/tasks-ext.repository.js';
 import { TasksQueryRepository } from './tasks/tasks-query.repository.js';
 import { TasksRepository } from './tasks/tasks.repository.js';
 import { TaskNumberHostProvider } from './ports/number-host.provider.js';
-import { PressRepository } from './press/press.repository.js';
 import { WORKFLOW_PRESS_ROUNDS_READER } from '../workflows/ports/workflow-press-rounds.port.js';
 import { WorkflowPressRoundsProvider } from './ports/workflow-press-rounds.provider.js';
 import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.port.js';
@@ -74,11 +74,8 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     ViewerResolver,
-    // Ветка видимости «Статусы участников» (#434): порт-модуль читает отметки
-    // открытого раунда; доменный PressService остаётся в TasksModule.
-    PressRepository,
-    // Публикация маршрута (#434): открытые раунды сбора блокируют правку
-    // коллективной кнопки; порт читает отметки через репозиторий задач.
+    // Публикация маршрута (#434, #463): открытые раунды сбора блокируют правку
+    // коллективной кнопки; раунды и записи читает хост категории `task`.
     WorkflowPressRoundsProvider,
     { provide: WORKFLOW_PRESS_ROUNDS_READER, useExisting: WorkflowPressRoundsProvider },
     TaskDecidersRepository,
@@ -102,6 +99,11 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     ProjectStaffingProvider,
     TaskRefReaderProvider,
     { provide: TASK_REF_READER, useExisting: TaskRefReaderProvider },
+    // Задачи, созданные из записи (#463): письмо читает связь «поручение ←
+    // письмо» из record_origins только портом (I3), видимость — та же, что у
+    // карточки/списков задач.
+    TaskOriginReaderProvider,
+    { provide: TASK_ORIGIN_READER, useExisting: TaskOriginReaderProvider },
     // Наборы видимости задач для pre-filter поиска (#952): те же ветви,
     // что visibleTasksWhere, без доступа search к таблицам задач.
     TaskViewerProvider,
@@ -122,10 +124,11 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     PersonalBoardsRepository,
     PlacementsRepository,
     Placements,
-    PressSourcesService,
-    PressRoundsService,
     RelationsRepository,
     RecordOriginsRepository,
+    // Текущий итог задачи (#463): снимок итога поручения для блока сообщения
+    // шага читается портом через репозиторий модуля (I5).
+    ResultsRepository,
     TaskCreatePolicy,
     TaskCreationScope,
     TaskStepCreator,
@@ -137,6 +140,7 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     CUSTOM_FIELD_VALUES_READER,
     TASK_PROJECT_READER,
     TASK_REF_READER,
+    TASK_ORIGIN_READER,
     TASK_VIEWER_READER,
     TASK_FORMULA_VALUES,
     WORKFLOW_PRESS_ROUNDS_READER,

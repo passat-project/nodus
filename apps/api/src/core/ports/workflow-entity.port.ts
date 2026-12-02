@@ -50,6 +50,11 @@ export interface WorkflowGateFacts {
   /** Все id атрибутов области, включая скрытые: скрытый в условии гейта
    *  допустим, а неизвестный/удалённый ключ перехода не блокирует. */
   activeCustomFieldIds: ReadonlySet<string>;
+  /** Заполненность полей категории сверх задачных (письмо, #463: текст
+   *  резолюции, исполнитель письма, проект, получатели, адресат). */
+  filledFields?: Readonly<
+    Partial<Record<'resolution' | 'executor' | 'project' | 'readers' | 'addressee', boolean>>
+  >;
 }
 
 /** Кто актор относительно сущности и что ему можно в маршруте. */
@@ -251,6 +256,17 @@ export interface WorkflowEntityAdapter {
   ): Promise<void>;
 
   /** Сколько сущностей в каждой из стадий (диалог публикации, мета списка). */
+  /** Люди ролей записи (#463): обратная сторона `subject().roles` —
+   *  держатели «требует моего действия» и источник сбора `role`. */
+  peopleOfRoles?(
+    tx: TransactionClient,
+    entityId: string,
+    roles: readonly string[],
+  ): Promise<string[]>;
+
+  /** Ожидающие отметки открытого сбора (по очереди — только чья очередь). */
+  pressWaiting?(tx: TransactionClient, entityId: string): Promise<string[]>;
+
   countByStages(
     stageIds: readonly string[],
     tx?: TransactionClient,

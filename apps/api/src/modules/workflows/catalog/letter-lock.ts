@@ -3,15 +3,16 @@ import { ErrorCode } from '@nodus/contracts';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 
 /**
- * Замок каталога писем (#55, Р4/O4): до #463 (входящие) и #464 (исходящие)
- * типы и маршруты писем — только просмотр. Правка поставила бы `customizedAt`
- * и навсегда отключила ревизии каталога: заготовка маршрута перестала бы
- * дополняться вместе с задачей резолюции.
+ * Замок каталога писем (#55, Р4/O4): пока направление заперто, его типы и
+ * маршруты — только просмотр. Правка поставила бы `customizedAt` и навсегда
+ * отключила ревизии каталога: заготовка маршрута перестала бы дополняться
+ * вместе с задачей резолюции.
  *
- * Снятие — удаление направления из множества в #463/#464 (не «флаг»):
- * открытие входящего не должно открывать исходящее.
+ * Входящие открыты в #463 (резолюция, поручения, ознакомление); исходящие
+ * остаются под замком до #464. Снятие — удаление направления из множества
+ * (не «флаг»): открытие одного не должно открывать другое.
  */
-export const LOCKED_LETTER_DIRECTIONS = new Set(['incoming', 'outgoing']);
+export const LOCKED_LETTER_DIRECTIONS = new Set(['outgoing']);
 
 /** Направление письма под замком (null/чужое направление — не письмо). */
 export function isLetterCatalogLocked(direction: string | null | undefined): boolean {
@@ -26,7 +27,7 @@ export function assertLetterCatalogEditable(type: {
   if (type.category === 'letter' && isLetterCatalogLocked(type.direction)) {
     throw new DomainException(
       ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED,
-      'Letter catalog is locked until resolution and outgoing issues',
+      'Letter catalog is locked until outgoing letters issue',
       { reason: 'letter_catalog', direction: type.direction },
     );
   }

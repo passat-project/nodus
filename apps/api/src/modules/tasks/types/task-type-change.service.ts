@@ -20,7 +20,7 @@ import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { StageMover } from '../workflow/stage-mover.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskCreationScope } from '../tasks/task-creation-scope.service.js';
 import {
   NUMBER_ISSUE,
@@ -47,7 +47,7 @@ export class TaskTypeChangeService {
     private readonly eventBus: EventBus,
     private readonly taskService: TasksService,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
   ) {}
 
@@ -122,7 +122,7 @@ export class TaskTypeChangeService {
       }
       // Смена типа могла сменить маршрут/стадию: старый раунд закрывается,
       // новый стартует по кнопке новой стадии (или не стартует — обычная).
-      await this.press.ensureForStage(tx, taskId, {
+      await this.press.ensureForStage(tx, 'task', taskId, {
         notify: true,
         actorId: user.id,
       });

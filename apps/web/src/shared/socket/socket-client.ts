@@ -7,6 +7,7 @@ import {
   type RealtimeEnvelope,
   CHAT_EVENTS,
   TASK_EVENTS,
+  CORRESPONDENCE_EVENTS,
   chatMessageSentPayloadSchema,
   CUSTOM_FIELD_CATALOG_EVENTS,
   CUSTOM_FIELD_EVENTS,
@@ -98,6 +99,11 @@ export const DOMAIN_EVENTS = [
   // Отсутствия (#1097): gateway рассылает всем в presence — значки «в
   // отпуске / на больничном» и график обновляются без перезагрузки.
   ...ABSENCE_BROADCAST_EVENTS,
+  // Живые письма (#463): весь каталог correspondence.* — карточка и журналы
+  // обновляются сами. Gateway рассылает события аудитории письма, но без
+  // строки здесь они до роутера инвалидаций не доходят и молча теряются
+  // (ловушка #311, проверка — `socket-client.test.ts`).
+  ...Object.values(CORRESPONDENCE_EVENTS),
 ] as const;
 
 let socket: Socket | null = null;

@@ -7,12 +7,11 @@ import {
   type CustomFieldValues,
   type LetterAccess,
   type LetterAttachment,
-  type LetterBody,
   type LetterCounterpartySuggestion,
   type LetterDetail,
   type LetterListItem,
-  type LetterMailInfo,
   type LetterRef,
+  type UserRef,
 } from '@nodus/contracts';
 
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
@@ -51,6 +50,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canRegisterLetters } from '../access/letter-access.js';
+import { bodyOf, mailInfoOf, peopleOfRole } from './letter-detail.parts.js';
 import { letterListAttributes } from './letter-list-attributes.js';
 import type {
   LetterAttachedRefRow,
@@ -98,7 +98,14 @@ export class LetterDtoMapper {
     const counterpartyIds = pick(rows.map((row) => row.counterpartyId));
     const receiptIds = pick(rows.map((row) => row.receiptMethodId));
     const projectIds = pick(rows.map((row) => row.projectId));
-    const userIds = pick([...rows.map((row) => row.addresseeId), ...(extra.users ?? [])]);
+    // Люди письма (#463): адресат, исполнитель письма и расписавший — ссылки
+    // строки; наблюдатели и получатели ознакомления приходят от сервиса.
+    const userIds = pick([
+      ...rows.map((row) => row.addresseeId),
+      ...rows.map((row) => row.executorId),
+      ...rows.map((row) => row.resolverId),
+      ...(extra.users ?? []),
+    ]);
     const [stages, types, counterparties, receipts, users, projects] = await Promise.all([
       this.catalog.stagesByIds(stageIds),
       this.catalog.typeRefs(typeIds),
@@ -160,6 +167,9 @@ export class LetterDtoMapper {
       // Проект письма — только видимый смотрящему; невидимый → null (#52 Р13).
       project: row.projectId ? (refs.projects.get(row.projectId) ?? null) : null,
       addressee: row.addresseeId ? (refs.users.get(row.addresseeId) ?? null) : null,
+      // Резолюция (#463): исполнитель письма и расписавший — ссылки, как адресат.
+      executor: row.executorId ? (refs.users.get(row.executorId) ?? null) : null,
+      resolver: row.resolverId ? (refs.users.get(row.resolverId) ?? null) : null,
       responseDeadline: dateOnly(row.responseDeadline),
       replyTo,
       attachmentCount,
@@ -205,7 +215,9 @@ export class LetterDtoMapper {
 
   /** Деталь: тип, подписант, регистратор, файлы, тело и атрибуты.
    *  Почтовые подсказки (#56) вычисляет сервис чтения (динамика: контакт
-   *  могут завести позже — Р6) и передаёт сюда готовыми. */
+   *  могут завести позже — Р6) и передаёт сюда готовыми. Участники и признак
+   *  «проект заперт поручениями» (#463) считает сервис: маппер не ходит в
+   *  порт задач. */
   async toDetail(
     row: LetterDetailRow,
     attachments: readonly LetterAttachmentRow[],
@@ -216,11 +228,22 @@ export class LetterDtoMapper {
       replySuggestion: LetterRef | null;
       counterpartySuggestion: LetterCounterpartySuggestion | null;
       attachedRefs: readonly LetterAttachedRefRow[];
+      /** Строки `letter_participants` (#463): наблюдатели и получатели. */
+      participants: readonly { userId: string; role: string }[];
+      /** Держатели «требует моего действия» (#463, ADR-0026 п.2) — сотрудники
+       *  из проекции `letter_action_holders`; имена гидрируются пачкой. */
+      awaiting: readonly string[];
+      /** Из письма уже созданы поручения — проект только для чтения. */
+      projectLocked: boolean;
     },
   ): Promise<LetterDetail> {
     const refs = await this.refsOf([row], {
       contacts: row.signerId ? [row.signerId] : [],
-      users: row.registrarId ? [row.registrarId] : [],
+      users: [
+        ...(row.registrarId ? [row.registrarId] : []),
+        ...extra.participants.map((participant) => participant.userId),
+        ...extra.awaiting,
+      ],
       actor,
     });
     const fileRefs = new Map(
@@ -298,29 +321,21 @@ export class LetterDtoMapper {
       })),
       canManageRelations: canRegisterLetters(actor),
       access,
+      // Резолюция (#463): текст — реквизит карточки; наблюдатели и получатели
+      // ознакомления — строки участников своих ролей.
+      resolution: row.resolution,
+      resolvedAt: row.resolvedAt?.toISOString() ?? null,
+      observers: peopleOfRole(refs.users, extra.participants, 'observer'),
+      readers: peopleOfRole(refs.users, extra.participants, 'reader'),
+      // «От кого ждут кнопку» (#463, ADR-0026 п.2): держатели проекции —
+      // ссылки сотрудников, как адресат. Раунд сбора (`press`) подмешивает
+      // сервис чтения (`LettersQueryService.detail`): маппер в порты движка
+      // не ходит.
+      awaiting: extra.awaiting
+        .map((userId) => refs.users.get(userId))
+        .filter((user): user is UserRef => user !== undefined),
+      press: null,
+      projectLocked: extra.projectLocked,
     };
   }
-}
-
-/** Конверт в DTO (#56): null — бумажное письмо, внесённое вручную. */
-function mailInfoOf(row: LetterDetailRow): LetterMailInfo | null {
-  if (!row.mailFromAddress && !row.mailMessageId) return null;
-  return {
-    fromAddress: row.mailFromAddress ?? '',
-    fromName: row.mailFromName,
-    messageId: row.mailMessageId,
-    parseIssue: row.mailParseIssue,
-    storageIncomplete: row.mailStorageIncomplete,
-    bodyPdfIssue: row.mailBodyPdfIssue,
-  };
-}
-
-/** Вкладка «Письмо» (Р8): документ во вьювере, иначе пусто — текст письма
- *  показывается ТОЛЬКО PDF-копией («Основной документ письма» #56, вердикт
- *  владельца 28.10). Главный де-факто — выбор канцелярии (main) или
- *  PDF-копия тела (body_pdf, системный кандидат по умолчанию). */
-export function bodyOf(files: readonly LetterAttachment[]): LetterBody {
-  const main = files.find((file) => file.role === 'main' || file.role === 'body_pdf');
-  if (main) return { kind: 'document', attachmentId: main.id };
-  return { kind: 'none' };
 }

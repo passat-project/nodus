@@ -174,7 +174,14 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
               await this.projects.conditionRecords(origin.kind, [origin.id], tx),
             );
         }
+        return capSelection([]);
       }
+      case 'replies':
+        // Зарегистрированные ответы на письмо (#463): связь «ответ на» знает
+        // модуль писем.
+        return host.kind === 'letter'
+          ? capSelection(await this.letters.conditionReplies(host.id, tx))
+          : capSelection([]);
     }
   }
 

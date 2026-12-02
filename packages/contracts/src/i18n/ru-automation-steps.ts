@@ -94,11 +94,17 @@ export const stepsStrings = {
       value: 'Значение',
       formula: 'Формулой',
       clear: 'Очистить',
+      actor: 'Нажавший',
+      actorHint: 'Сотрудник, нажавший кнопку (у правила — его владелец)',
     },
     clearedValue: 'Поле будет очищено',
     systemFields: {
       deadline: 'Срок',
       priority: 'Приоритет',
+      resolution: 'Текст резолюции',
+      executor: 'Исполнитель письма',
+      resolver: 'Расписавший',
+      addressee: 'Адресат',
     },
     priorities: {
       low: 'Низкий',
@@ -106,12 +112,17 @@ export const stepsStrings = {
       high: 'Высокий',
       urgent: 'Срочный',
     },
+    rowAttach: 'Приложить',
+    attachEventResult: 'Итог созданной задачи',
+    attachEventResultHint:
+      'Для правил «Созданная задача получила итог»: в чат уйдёт блок с номером, статусом и текстом итога задачи',
     peopleKinds: {
       users: 'Сотрудники',
       field: 'Из поля',
       record: 'Участник этой записи',
       project_role: 'Роль в проекте',
       manager_of: 'Руководитель',
+      role: 'Роль в записи',
     },
     peopleNone: 'Не менять',
     peopleKindPlaceholder: 'Откуда взять людей',
@@ -270,6 +281,10 @@ export const stepProblemStrings = {
   step_pick_field_invalid:
     'Галочки не из чего отметить: поля нет у записи или не выбраны подразделения',
   step_input_nested: 'Вложенный шаг не может спрашивать в окне — уберите галочки и папку из окна',
+  step_value_actor_invalid: '«Нажавший» можно записать только в поле-сотрудника',
+  step_event_record_unavailable:
+    'Итог записи события есть только у правила «Созданная задача получила итог» или «вернулась в работу»',
+  step_form_single_only: 'Форма создания в окне — только когда шаг создаёт одну задачу',
   step_picked_not_people: 'Исполнитель — отмеченный сотрудник, а галочки не из сотрудников',
   step_picked_not_departments:
     'Исполнитель — руководитель отмеченного подразделения, а галочки не из подразделений',

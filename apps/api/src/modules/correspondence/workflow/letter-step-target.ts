@@ -20,6 +20,8 @@ import type {
 } from '../../../core/ports/workflow-step-target.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { LetterFieldsWriter } from '../letters/letter-fields.writer.js';
+import { LetterResolutionWriter } from '../letters/letter-resolution.writer.js';
+import { letterRolePeople } from './letter-role-people.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 
 /**
@@ -43,6 +45,7 @@ export class LetterStepTarget implements WorkflowStepTarget {
   constructor(
     private readonly letters: LettersRepository,
     private readonly fields: LetterFieldsWriter,
+    private readonly resolution: LetterResolutionWriter,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
@@ -53,15 +56,35 @@ export class LetterStepTarget implements WorkflowStepTarget {
     values: StepFieldValues,
     by: StepExecutor,
   ): Promise<void> {
-    // Срока и приоритета у письма нет: шаг с таким полем — ошибка настройки,
-    // а не тихий пропуск (каталог шагов общий для задач и писем).
-    if (values.deadline !== undefined || values.priority !== undefined) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Letter has no deadline/priority');
+    // Приоритета у письма нет: шаг с таким полем — ошибка настройки, а не
+    // тихий пропуск (каталог шагов общий для задач и писем). Срок письма
+    // есть (#463) — он идёт писателем реквизитов резолюции.
+    if (values.priority !== undefined) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Letter has no priority');
     }
     const customFields = values.customFields ?? {};
-    if (Object.keys(customFields).length === 0) return;
+    const system = values.system ?? {};
+    const hasSystem = values.deadline !== undefined || Object.keys(system).length > 0;
+    if (Object.keys(customFields).length === 0 && !hasSystem) return;
     const letter = await this.letters.findDetailById(recordId, tx);
     if (!letter) throw DomainException.notFound('Letter not found');
+    // Системные поля письма (#463): текст резолюции, исполнитель письма,
+    // расписавший, адресат и срок — единым писателем реквизитов.
+    if (hasSystem) {
+      await this.resolution.apply(
+        tx,
+        letter,
+        {
+          ...(values.deadline !== undefined ? { deadline: values.deadline } : {}),
+          ...(system.resolution !== undefined ? { resolution: system.resolution } : {}),
+          ...(system.executor !== undefined ? { executorId: system.executor } : {}),
+          ...(system.resolver !== undefined ? { resolverId: system.resolver } : {}),
+          ...(system.addressee !== undefined ? { addresseeId: system.addressee } : {}),
+        },
+        by.actorId,
+      );
+    }
+    if (Object.keys(customFields).length === 0) return;
     // Формульная ячейка руками не пишется (решение владельца по #660): шаг
     // пишет от имени системы, но правило данных то же — 422 по РЕАЛЬНО
     // изменённым ключам (повтор того же значения ошибкой не становится).
@@ -117,6 +140,12 @@ export class LetterStepTarget implements WorkflowStepTarget {
       case 'manager_of':
         // Руководителя «постановщика/ответственного» у письма нет.
         return [];
+      case 'role': {
+        // Роли письма (#463): адресат, исполнитель письма, расписавший,
+        // наблюдатели, получатели ознакомления.
+        const participants = await this.letters.participants(recordId, tx);
+        return this.activeInOrder(letterRolePeople(letter, participants, source.roles), tx);
+      }
     }
   }
 

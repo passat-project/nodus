@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { formulaNodeSchema } from '../custom-fields/formula.js';
+import { creationFormSchema } from './creation-form.js';
+import { stepTaskInputSchema } from './transition-form.schemas.js';
 import {
   stepFieldWriteSchema,
   stepPeopleSchema,
@@ -43,6 +45,10 @@ export const taskTemplateBodySchema = z.object({
   name: z.string().trim().min(1).max(80),
   /** Название создаваемой задачи — формула с подстановками. */
   title: formulaNodeSchema,
+  /** Описание создаваемой задачи — текст/формула того же вида, что название
+   *  (#463): считается по исходной записи и обрезается до 5000; null — без
+   *  описания. */
+  description: formulaNodeSchema.nullable().optional(),
   fields: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
   assignee: taskTemplateAssigneeSchema.nullable().default(null),
   deadline: stepValueSchema.nullable().default(null),
@@ -107,5 +113,22 @@ export const stepInputDescriptorSchema = z.object({
   folder: z.boolean(),
   /** Проект исходной записи — дерево папок для выбора «папки из окна». */
   projectId: z.uuid().nullable(),
+  /** Галочки — сотрудники, которых нажавший выбирает сам (#463, источник
+   *  `employees`): окно показывает выбор людей вместо готового списка;
+   *  `picks` при этом пуст. */
+  pickPeople: z.boolean(),
+  /** Строки поручений в окне (#463, режим `rows`): название, исполнитель,
+   *  срок на строку; `rowDefaults` — значения шаблона для новой строки. */
+  rows: z.boolean(),
+  rowDefaults: z.object({ deadline: z.iso.datetime().nullable() }).nullable(),
+  /** Форма создания типа шаблона в окне (#463, шаг с `form: true`): форма
+   *  типа и значения шаблона по умолчанию, посчитанные по записи-источнику. */
+  form: z
+    .object({
+      typeId: z.uuid(),
+      creation: creationFormSchema,
+      defaults: stepTaskInputSchema,
+    })
+    .nullable(),
 });
 export type StepInputDescriptor = z.infer<typeof stepInputDescriptorSchema>;

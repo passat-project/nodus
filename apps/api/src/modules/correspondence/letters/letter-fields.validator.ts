@@ -297,8 +297,10 @@ export class LetterFieldsValidator {
    * «Где создаётся» (#665, ADR-0041 п.9): тип письма разрешён в проекте этого
    * типа проекта — та же связь, что у задач, показанная со стороны письма.
    * Письмо без проекта допустимо всегда (регистрация не требует договора).
+   * Публичная: тем же предикатом проверяет проект писатель реквизитов
+   * резолюции (#463) — одна проверка на все пути привязки.
    */
-  private async assertProjectAllowsType(typeId: string, projectId: string): Promise<void> {
+  async assertProjectAllowsType(typeId: string, projectId: string): Promise<void> {
     const type = await this.catalog.typeById(typeId);
     if (!type) return;
     const scope = normalizeTypeConfig(type.config).creation;

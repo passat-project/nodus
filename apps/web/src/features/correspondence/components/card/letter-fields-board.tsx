@@ -27,6 +27,7 @@ import { formatIsoDate } from '../../lib/letter-format.js';
 import { registrationReasonText } from '../../lib/registration-draft.js';
 import {
   AddresseeValue,
+  PeopleValue,
   CounterpartyValue,
   ProjectValue,
   SignerValue,
@@ -150,6 +151,29 @@ export const LetterFieldsBoard = memo(function LetterFieldsBoard({
         />
       ),
     },
+    // Исполнитель письма и наблюдатели (#463): поля письма, не часть
+    // резолюции (вердикт владельца 07.12). Назначает кнопка «На исполнение»,
+    // по месту не правятся.
+    ...(letter.executor
+      ? [
+          {
+            key: 'executor',
+            icon: <UserRound className="size-3.5" />,
+            label: ui.automation.requirableFields.executor,
+            render: () => <PeopleValue people={[letter.executor!]} />,
+          },
+        ]
+      : []),
+    ...(letter.observers.length > 0
+      ? [
+          {
+            key: 'observers',
+            icon: <UserRound className="size-3.5" />,
+            label: ui.automation.requirableFields.observers,
+            render: () => <PeopleValue people={letter.observers} />,
+          },
+        ]
+      : []),
     // «Конфиденциально» (#461, Р4, В3): флаг в карточке — канцелярия.
     // Включение закрывает письмо, чат, файлы и поручения до участников;
     // строка-подсказка объясняет последствие, пока флаг включён — В СТРОКЕ

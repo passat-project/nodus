@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import type { TransitionForm, WorkflowTransitionRules } from '@nodus/contracts';
+import type {
+  PressConfig,
+  TaskTemplateBody,
+  TransitionForm,
+  WorkflowRule,
+  WorkflowTransitionRules,
+} from '@nodus/contracts';
 
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { letterSeriesTemplate } from '../numbering/number-template.js';
 
@@ -29,16 +35,49 @@ export interface CatalogTransitionData {
   sortOrder: number;
   rules: WorkflowTransitionRules;
   form: TransitionForm;
+  /** Сбор отметок (#434) — часть документа маршрута; null — обычная кнопка. */
+  press: PressConfig | null;
 }
 
-/** Правила и форма перехода — JSONB (разобраны parseRules/parseForm —
- *  закрытые реестры contracts). */
-function json(data: CatalogTransitionData) {
+/** Действие маршрута (#633): та же строка `workflow_actions`, что пишет
+ *  публикация документа; `stageId: null` — «в любом статусе». */
+export interface CatalogActionData {
+  name: string;
+  stageId: string | null;
+  display: string;
+  sortOrder: number;
+  rules: WorkflowTransitionRules;
+  form: TransitionForm;
+}
+
+/** Шаблон задачи типа (#436): id детерминирован от кодов каталога. */
+export interface CatalogTemplateData {
+  id: string;
+  typeId: string;
+  sortOrder: number;
+  body: TaskTemplateBody;
+}
+
+/** Правила, форма и сбор перехода/действия — JSONB (разобраны
+ *  parseRules/parseForm/parsePress — закрытые реестры contracts); у кнопки без
+ *  сбора колонка `press` пишется `Prisma.DbNull` — как публикация документа
+ *  (`editor/publish.repository.ts`). */
+function json<
+  T extends {
+    rules: WorkflowTransitionRules;
+    form: TransitionForm;
+    press?: PressConfig | null;
+  },
+>(data: T) {
+  const { press, ...rest } = data;
   return {
-    ...data,
-    rules: data.rules as Prisma.InputJsonValue,
+    ...rest,
+    rules: rest.rules as Prisma.InputJsonValue,
     // AST формул слота (#632) несёт optional-поля — на границе БД это JSON.
-    form: data.form as unknown as Prisma.InputJsonValue,
+    form: rest.form as unknown as Prisma.InputJsonValue,
+    ...(press === undefined
+      ? {}
+      : { press: press === null ? Prisma.DbNull : (press as unknown as Prisma.InputJsonValue) }),
   };
 }
 
@@ -224,8 +263,11 @@ export class CatalogRepository {
     workflowId: string,
     code: string,
     data: CatalogTransitionData,
+    id: string,
   ): Promise<void> {
-    await tx.workflowTransition.create({ data: { workflowId, code, ...json(data) } });
+    // id новых кнопок детерминирован от кодов каталога: на него ссылаются
+    // шаги `@transition:` своего маршрута ещё до записи строки (#463).
+    await tx.workflowTransition.create({ data: { id, workflowId, code, ...json(data) } });
   }
 
   async updateTransition(
@@ -243,6 +285,89 @@ export class CatalogRepository {
     await tx.workflowTransition.update({
       where: { id: transitionId },
       data: { archivedAt: now },
+    });
+  }
+
+  /** Маршрут по коду каталога: нужен ссылкам `@transition:<workflowCode>/…`
+   *  на кнопку чужого маршрута (#463). */
+  async findWorkflowIdByCode(tx: TransactionClient, code: string): Promise<string | null> {
+    const row = await tx.workflow.findUnique({ where: { code }, select: { id: true } });
+    return row?.id ?? null;
+  }
+
+  findAction(tx: TransactionClient, workflowId: string, code: string) {
+    return tx.workflowAction.findUnique({ where: { workflowId_code: { workflowId, code } } });
+  }
+
+  /** Живые действия маршрута (для архивации некаталогных при посеве). */
+  liveActions(tx: TransactionClient, workflowId: string) {
+    return tx.workflowAction.findMany({
+      where: { workflowId, archivedAt: null },
+      select: { id: true, code: true },
+    });
+  }
+
+  async createAction(
+    tx: TransactionClient,
+    workflowId: string,
+    code: string,
+    data: CatalogActionData,
+  ): Promise<void> {
+    await tx.workflowAction.create({ data: { workflowId, code, ...json(data) } });
+  }
+
+  async updateAction(
+    tx: TransactionClient,
+    actionId: string,
+    data: CatalogActionData,
+  ): Promise<void> {
+    await tx.workflowAction.update({
+      where: { id: actionId },
+      data: { ...json(data), archivedAt: null },
+    });
+  }
+
+  async archiveAction(tx: TransactionClient, actionId: string, now: Date): Promise<void> {
+    await tx.workflowAction.update({ where: { id: actionId }, data: { archivedAt: now } });
+  }
+
+  /** Шаблон задачи по стабильному id (uuid v5 от кодов типа и шаблона):
+   *  колонки кода у `task_templates` нет — ключ каталога это id. Существующий
+   *  шаблон обновляется телом каталога (таблица не различает правку руками). */
+  async upsertTemplate(tx: TransactionClient, data: CatalogTemplateData): Promise<void> {
+    const { id, typeId, sortOrder, body } = data;
+    const row = {
+      typeId,
+      sortOrder,
+      name: body.name,
+      title: body.title as unknown as Prisma.InputJsonValue,
+      description:
+        body.description === null || body.description === undefined
+          ? Prisma.DbNull
+          : (body.description as unknown as Prisma.InputJsonValue),
+      fields: body.fields as unknown as Prisma.InputJsonValue,
+      assignee:
+        body.assignee === null
+          ? Prisma.DbNull
+          : (body.assignee as unknown as Prisma.InputJsonValue),
+      deadline:
+        body.deadline === null
+          ? Prisma.DbNull
+          : (body.deadline as unknown as Prisma.InputJsonValue),
+    };
+    await tx.taskTemplate.upsert({ where: { id }, update: row, create: { id, ...row } });
+  }
+
+  /** Правила процесса (#448) — раздел документа маршрута (`workflows.rules`),
+   *  пишется целиком, как публикация документа: правил вне каталога не остаётся. */
+  async saveRules(
+    tx: TransactionClient,
+    workflowId: string,
+    rules: readonly WorkflowRule[],
+  ): Promise<void> {
+    await tx.workflow.update({
+      where: { id: workflowId },
+      data: { rules: rules as unknown as Prisma.InputJsonValue },
     });
   }
 }

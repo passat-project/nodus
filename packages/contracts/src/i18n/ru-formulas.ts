@@ -79,6 +79,11 @@ export const formulasStrings = {
       correspondent: 'Корреспондент',
       theirNumber: 'Их номер',
       theirDate: 'Их дата',
+      resolution: 'Текст резолюции',
+      deadline: 'Срок письма',
+      addressee: 'Адресат письма',
+      executor: 'Исполнитель письма',
+      resolver: 'Расписавший',
     },
     project: {
       name: 'Название проекта',

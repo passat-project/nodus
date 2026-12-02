@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { TASK_EVENTS, type Paginated, type TaskListItem } from '@nodus/contracts';
 
 import { projectsKeys } from '../api/projects-list.js';
+import { lettersKeys } from '../api/letters-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { userRelationsKeys } from '../api/user-relations.js';
 import { stageIdOfColumnKey } from '../lib/board/kanban-column-key.js';
@@ -41,6 +42,19 @@ const STRUCTURE_EVENTS = new Set<string>([
   TASK_EVENTS.DELETED,
   TASK_EVENTS.TIME_LOGGED,
   TASK_EVENTS.TIMER_STOPPED,
+]);
+
+/** События задачи, меняющие блок «Поручения» открытой карточки письма (#463):
+ *  из события не видно, из какого письма создана задача, — перечитываются все
+ *  открытые блоки разом (активных запросов мало — дёшево). */
+const LETTER_ASSIGNMENT_EVENTS = new Set<string>([
+  TASK_EVENTS.CREATED,
+  TASK_EVENTS.UPDATED,
+  TASK_EVENTS.STAGE_CHANGED,
+  TASK_EVENTS.ASSIGNED,
+  TASK_EVENTS.PARTICIPANTS_CHANGED,
+  TASK_EVENTS.TIME_LOGGED,
+  TASK_EVENTS.DELETED,
 ]);
 
 const stringsOf = (...values: unknown[]): string[] =>
@@ -184,4 +198,7 @@ export function pushTaskKeys(
   // обновляют её строки и счётчик тем же событием, без перезахода.
   batcher.push(userRelationsKeys.tasksAll(), 'list');
   batcher.push(tasksKeys.branchAll(), 'list');
+  // Блок «Поручения» открытых карточек писем (#463): задача — это поручение,
+  // созданное из письма; письмо-источник событие не называет.
+  if (LETTER_ASSIGNMENT_EVENTS.has(type)) batcher.push(lettersKeys.assignmentsAll(), 'feed');
 }

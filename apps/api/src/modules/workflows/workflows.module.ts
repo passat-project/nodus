@@ -31,6 +31,8 @@ import { TaskTemplatesController } from './templates/task-templates.controller.j
 import { TaskTemplatesService } from './templates/task-templates.service.js';
 import { ProcessTypesController } from './types/process-types.controller.js';
 import { ProcessTypesService } from './types/process-types.service.js';
+import { WorkflowPublishedPressHandler } from './press/workflow-published-press.handler.js';
+import { UserDeactivatedPressHandler } from './press/user-deactivated-press.handler.js';
 import { WorkflowEditorController } from './workflow/editor/workflow-editor.controller.js';
 import { WorkflowEditorService } from './workflow/editor/publish.service.js';
 import { WorkflowPublishRepository } from './workflow/editor/publish.repository.js';
@@ -107,6 +109,11 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     ProjectTypeCopiedScopeHandler,
     // Свежий тип проекта стартует без подключённых типов задач (#857).
     ProjectTypeCreatedScopeHandler,
+    // Сбор отметок (#434, #463): старт раундов после публикации маршрута и
+    // снятие деактивированных из открытых раундов — хост выбирается по
+    // категории записи/раунда (задачные детали — в хосте задач).
+    WorkflowPublishedPressHandler,
+    UserDeactivatedPressHandler,
   ],
 })
 export class WorkflowsModule {}

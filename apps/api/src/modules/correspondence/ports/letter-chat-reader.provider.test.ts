@@ -7,34 +7,37 @@ const ADDRESSEE = '00000000-0000-4000-8000-000000000302';
 const REGISTRAR = '00000000-0000-4000-8000-000000000303';
 const COLLEAGUE = '00000000-0000-4000-8000-000000000304';
 const PROJECT = '00000000-0000-4000-8000-000000000305';
+const EXECUTOR = '00000000-0000-4000-8000-000000000306';
+const RESOLVER = '00000000-0000-4000-8000-000000000307';
 
 function setup(
-  row: { addresseeId: string | null; registeredAt: Date | null } | null,
+  row: {
+    addresseeId: string | null;
+    registeredAt: Date | null;
+    executorId?: string | null;
+    resolverId?: string | null;
+  } | null,
   detail: Record<string, unknown> | null = null,
   deletedAt: Date | null = null,
 ) {
   const letters = {
     // Prisma-строка всегда несёт deletedAt; надгробие спама чат не открывает.
-    chatRoster: vi.fn(async () => (row ? { ...row, deletedAt } : null)),
-    findDetailById: vi.fn(async () => (detail ? { ...detail, deletedAt } : null)),
-    participants: vi.fn(
-      async (): Promise<{ userId: string; role: string; createdAt: Date }[]> => [],
+    chatRoster: vi.fn(async () =>
+      row ? { executorId: null, resolverId: null, ...row, deletedAt } : null,
     ),
+    findDetailById: vi.fn(async () => (detail ? { ...detail, deletedAt } : null)),
+    participants: vi.fn(async (): Promise<{ userId: string; role: string }[]> => []),
   };
   const provider = new LetterChatReaderProvider(letters as never);
   return { provider, letters };
 }
 
-const participant = (userId: string, createdAt: Date) => ({
-  userId,
-  role: 'participant',
-  createdAt,
-});
+const participant = (userId: string, role = 'participant') => ({ userId, role });
 
 describe('состав беседы письма (#55, Р10; редизайн #56)', () => {
   it('зарегистрированное: адресат — владелец, участники — члены', async () => {
     const { provider, letters } = setup({ addresseeId: ADDRESSEE, registeredAt: new Date() });
-    letters.participants.mockResolvedValue([participant(REGISTRAR, new Date())]);
+    letters.participants.mockResolvedValue([participant(REGISTRAR)]);
     const roster = await provider.roster(LETTER);
     expect(roster).toEqual({
       ownerId: ADDRESSEE,
@@ -45,10 +48,7 @@ describe('состав беседы письма (#55, Р10; редизайн #5
   it('незарегистрированное с участниками: владелец — создатель (первый по времени)', async () => {
     const { provider, letters } = setup({ addresseeId: null, registeredAt: null });
     // Репозиторий отдаёт по createdAt asc — создатель обсуждения первый.
-    letters.participants.mockResolvedValue([
-      participant(REGISTRAR, new Date('2026-10-28T08:00:00Z')),
-      participant(COLLEAGUE, new Date('2026-10-28T09:00:00Z')),
-    ]);
+    letters.participants.mockResolvedValue([participant(REGISTRAR), participant(COLLEAGUE)]);
     const roster = await provider.roster(LETTER);
     expect(roster).toEqual({
       ownerId: REGISTRAR,
@@ -72,6 +72,50 @@ describe('состав беседы письма (#55, Р10; редизайн #5
   });
 });
 
+describe('состав беседы с резолюцией (#463)', () => {
+  it('исполнитель письма и расписавший входят в беседу; регистратор — нет', async () => {
+    const { provider, letters } = setup({
+      addresseeId: ADDRESSEE,
+      registeredAt: new Date(),
+      executorId: EXECUTOR,
+      resolverId: RESOLVER,
+    });
+    letters.participants.mockResolvedValue([participant(REGISTRAR)]);
+    const roster = await provider.roster(LETTER);
+    expect(roster).toEqual({
+      ownerId: ADDRESSEE,
+      members: [
+        { userId: EXECUTOR, muted: false },
+        { userId: RESOLVER, muted: false },
+        { userId: REGISTRAR, muted: false },
+      ],
+    });
+  });
+
+  it('все роли участников дают членство, дубли схлопываются', async () => {
+    const { provider, letters } = setup({
+      addresseeId: ADDRESSEE,
+      registeredAt: new Date(),
+      executorId: COLLEAGUE,
+      resolverId: RESOLVER,
+    });
+    // Один человек в нескольких ролях — в составе он один; исполнитель письма
+    // не дублируется своей же строкой участника.
+    letters.participants.mockResolvedValue([
+      participant(COLLEAGUE, 'participant'),
+      participant(COLLEAGUE, 'task'),
+      participant(REGISTRAR, 'reader'),
+      participant(RESOLVER, 'observer'),
+    ]);
+    const roster = await provider.roster(LETTER);
+    expect(roster?.members).toEqual([
+      { userId: COLLEAGUE, muted: false },
+      { userId: RESOLVER, muted: false },
+      { userId: REGISTRAR, muted: false },
+    ]);
+  });
+});
+
 describe('видимость чата письма (#461, Р4)', () => {
   it('конфиденциальное: участник обсуждения чат видит, посторонний — нет', async () => {
     const { provider, letters } = setup(null, {
@@ -80,7 +124,7 @@ describe('видимость чата письма (#461, Р4)', () => {
       registrarId: REGISTRAR,
       addresseeId: ADDRESSEE,
     });
-    letters.participants.mockResolvedValue([participant(COLLEAGUE, new Date())]);
+    letters.participants.mockResolvedValue([participant(COLLEAGUE)]);
     expect(await provider.canView(LETTER, { id: COLLEAGUE, permissions: [] })).toBe(true);
     expect(await provider.canView(LETTER, { id: 'stranger', permissions: [] })).toBe(false);
     expect(await provider.canView(LETTER, { id: REGISTRAR, permissions: [] })).toBe(true);

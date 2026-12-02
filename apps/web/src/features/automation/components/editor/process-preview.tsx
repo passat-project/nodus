@@ -81,7 +81,9 @@ export function ProcessPreview({
           </span>
         ) : null}
         {visible.length === 0 ? (
-          <span className="px-1 text-xs text-muted-foreground">{ui.tasks.processNoActions}</span>
+          <span className="px-1 text-xs text-muted-foreground">
+            {ui.automation.panel.noButtons}
+          </span>
         ) : null}
       </div>
       <p className="text-xs text-muted-foreground">{ui.automation.previewNote}</p>

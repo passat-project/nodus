@@ -4,7 +4,6 @@ import {
   ErrorCode,
   STEP_LIMITS,
   WORKFLOW_EVENTS,
-  customFieldIdOfKey,
   isCatalogStep,
   type AutomationVia,
   type CatalogStep,
@@ -39,9 +38,14 @@ import {
   type FormulaCells,
 } from '../../../custom-fields/ports/formula-cells.port.js';
 import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../ports/process-catalog-reader.port.js';
 import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
-import { formOf, isDeadline, isPriority } from './step-field-values.js';
+import { formOf } from './step-field-values.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
+import { stepWriteValues } from './step-write-values.js';
 import { detailOf, entry, reasonOf } from './step-runner.helpers.js';
 import {
   createTasksStep,
@@ -79,6 +83,9 @@ export interface StepRunContext {
   /** Глубина цепочки правил (#448): сколько правил подряд привело к
    *  изменению. У шагов кнопки её нет — у кнопок свой каскад (`depth`). */
   chain?: number;
+  /** «Запись события» правила (#463): задача, созданная из хозяина, у
+   *  событий «созданная задача получила итог / вернулась в работу». */
+  eventRecord?: { kind: 'task'; id: string };
   /** Окно дозаполнения шагов создания задач (#436) — только у нажатой кнопки. */
   inputs?: Readonly<Record<string, CreateTasksInput>>;
   transition: StepTransitionFn;
@@ -116,8 +123,11 @@ export class StepRunner {
     @Inject(WORKFLOW_TASK_CREATOR) creator: WorkflowTaskCreator,
     templates: TaskTemplatesRepository,
     picks: StepPickOptions,
+    // Каталог типов (#463): форма создания типа шаблона — фильтр ввода формы
+    // окна шага «Создать задачи по шаблону».
+    @Inject(PROCESS_CATALOG_READER) catalog: ProcessCatalogReader,
   ) {
-    this.deps436 = { creator, templates, picks };
+    this.deps436 = { creator, templates, picks, catalog };
   }
 
   private readonly deps436: CreateTasksServices;
@@ -394,6 +404,10 @@ export class StepRunner {
           authorId: ctx.actor.id,
           text,
           via,
+          // Итог «записи события» (#463): блок «Задача «…»: итог» в чате.
+          ...(step.attach === 'event_result' && ctx.eventRecord
+            ? { eventRecord: ctx.eventRecord }
+            : {}),
         },
         { actorId: ctx.actor.id, aggregateType: hostKind, aggregateId: ctx.host.id },
       );
@@ -422,51 +436,24 @@ export class StepRunner {
   }
 
   /** Значения полей шага: формулы считаются по записи-хозяину шага. */
-  /** @internal — общая обвязка шагов (create-tasks-step.ts). */
-  async values(
+  /** @internal — общая обвязка шагов (create-tasks-step.ts): `stepWriteValues`. */
+  values(
     tx: TransactionClient,
     writes: readonly StepFieldWrite[],
     path: string,
     kind: string,
-    ctx: StepRunContext,
+    ctx: Pick<StepRunContext, 'host' | 'actor'>,
   ): Promise<StepFieldValues> {
-    if (writes.length === 0) return {};
-    const definitions = new Map(
-      (await this.registry.definitions({}, tx)).map((definition) => [definition.id, definition]),
+    return stepWriteValues(
+      {
+        registry: this.registry,
+        cells: this.cells,
+        fail: (reason) => this.failure(tx, ctx, path, kind, reason, null),
+      },
+      tx,
+      writes,
+      ctx,
     );
-    const customFields: Record<string, unknown> = {};
-    const result: { deadline?: string | null; priority?: StepFieldValues['priority'] } = {};
-    for (const write of writes) {
-      const fieldId = customFieldIdOfKey(write.field);
-      const definition = fieldId !== null ? definitions.get(fieldId) : undefined;
-      let value: unknown;
-      if (write.value.kind === 'value') {
-        value = write.value.value;
-      } else {
-        const computed = await this.cells.evaluate(
-          ctx.host.kind,
-          ctx.host.id,
-          write.value.formula,
-          {
-            actor: ctx.actor,
-            tx,
-            ...(definition ? { fieldId: definition.id, fieldType: definition.type } : {}),
-          },
-        );
-        if (computed.error !== null) {
-          throw await this.failure(tx, ctx, path, kind, 'formula_error', null);
-        }
-        value = computed.value ?? null;
-      }
-      // Системные поля проверяются здесь: значение формулы могло не совпасть
-      // с типом (срок — ISO-момент, приоритет — словарь задачи), а писать
-      // негодное в окно/писатель нельзя (аудит безопасности #634).
-      if (fieldId !== null) customFields[fieldId] = value;
-      else if (write.field === 'deadline' && isDeadline(value)) result.deadline = value;
-      else if (write.field === 'priority' && isPriority(value)) result.priority = value;
-      else throw await this.failure(tx, ctx, path, kind, 'field_invalid', null);
-    }
-    return Object.keys(customFields).length > 0 ? { ...result, customFields } : result;
   }
 
   /** @internal — общая обвязка шагов (create-tasks-step.ts). */
@@ -475,7 +462,8 @@ export class StepRunner {
     text: StepText,
     path: string,
     kind: string,
-    ctx: StepRunContext,
+    ctx: Pick<StepRunContext, 'host' | 'actor'>,
+    limit: number = STEP_LIMITS.text,
   ): Promise<string> {
     if (text.kind === 'text') return text.text.trim();
     const computed = await this.cells.evaluate(ctx.host.kind, ctx.host.id, text.formula, {
@@ -486,9 +474,7 @@ export class StepRunner {
       throw await this.failure(tx, ctx, path, kind, 'formula_error', null);
     }
     const value = computed.value;
-    return (value === null || value === undefined ? '' : String(value))
-      .trim()
-      .slice(0, STEP_LIMITS.text);
+    return (value === null || value === undefined ? '' : String(value)).trim().slice(0, limit);
   }
 
   /** Люди источника — всегда через цель записи: «Сотрудники» тоже, иначе
@@ -543,7 +529,7 @@ export class StepRunner {
   /** @internal — общая обвязка шагов (create-tasks-step.ts). */
   async failure(
     tx: TransactionClient,
-    ctx: StepRunContext,
+    ctx: Pick<StepRunContext, 'host' | 'actor'>,
     path: string,
     kind: string,
     reason: StepFailureReason,

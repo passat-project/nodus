@@ -199,8 +199,9 @@ describe('шаг «Создать задачи по шаблону» (#436)', ()
 
   it('«Повтор»: защита от повтора переключается в форме шага', () => {
     const { onChange, current } = setup();
-    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('switch'));
+    const guard = screen.getAllByRole('switch').at(-1)!;
+    expect(guard.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(guard);
     expect(onChange).toHaveBeenCalledWith({ ...current, untilClosed: false });
   });
 

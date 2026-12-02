@@ -38,7 +38,7 @@ import { TasksRepository } from './tasks.repository.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
 import { ResultsRepository } from '../activity/results.repository.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 
 const keyCursor = z.object({ o: z.string(), id: z.uuid() });
 const numberCursor = z.object({ n: z.number().int() });
@@ -62,7 +62,7 @@ export class TasksQueryService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly txRunner: TransactionRunner,
   ) {}
 
@@ -263,7 +263,7 @@ export class TasksQueryService {
         (userId) => this.mapper.ref(refs, userId),
       ),
       access,
-      press: await this.press.viewForTask(full.id, full.stageId, user.id, access.canEdit),
+      press: await this.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
       createdAt: full.createdAt.toISOString(),
     };
   }

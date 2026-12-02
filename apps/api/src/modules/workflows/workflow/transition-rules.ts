@@ -116,12 +116,19 @@ export function passesConditions(
 }
 
 function missingFields(fields: WorkflowFieldKey[], facts: WorkflowGateFacts): WorkflowFieldKey[] {
+  // Поля письма (#463) приходят готовой заполненностью от адаптера категории.
+  const extra = facts.filledFields ?? {};
   const filled: Record<WorkflowRequirableField, boolean> = {
     description: facts.description.trim().length > 0,
     deadline: facts.deadline !== null,
     assignee: facts.assigneeId !== null,
     plannedMinutes: facts.plannedMinutes !== null,
     result: facts.hasResult,
+    resolution: extra.resolution ?? false,
+    executor: extra.executor ?? false,
+    project: extra.project ?? false,
+    readers: extra.readers ?? false,
+    addressee: extra.addressee ?? false,
   };
   return fields.filter((f) => {
     const fieldId = customFieldIdOfKey(f);

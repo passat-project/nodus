@@ -271,6 +271,12 @@ export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'letter', key: 'correspondent', type: 'ref' },
   { entity: 'letter', key: 'theirNumber', type: 'string' },
   { entity: 'letter', key: 'theirDate', type: 'date' },
+  // Реквизиты резолюции (#463): шаблон поручения берёт текст и срок письма.
+  { entity: 'letter', key: 'resolution', type: 'string' },
+  { entity: 'letter', key: 'deadline', type: 'date' },
+  { entity: 'letter', key: 'addressee', type: 'ref' },
+  { entity: 'letter', key: 'executor', type: 'ref' },
+  { entity: 'letter', key: 'resolver', type: 'ref' },
   { entity: 'project', key: 'name', type: 'string' },
   { entity: 'project', key: 'status', type: 'string' },
   { entity: 'project', key: 'startDate', type: 'date' },

@@ -76,7 +76,8 @@ const kind = (id: string, name: string, patch: Partial<NodeKind> = {}) =>
 const fixtures = {
   processTypes: [
     task('t1', 'Задание смежнику'),
-    task('t2', 'Смета', { category: 'letter' }),
+    task('t2', 'Смета', { category: 'letter', direction: 'incoming' }),
+    task('t3', 'Ответ на письмо', { category: 'letter', direction: 'outgoing' }),
     task('t-dead', 'Старый тип', { archivedAt: NOW }),
   ],
   projectTypes: [projectType('p1', 'Договор'), projectType('p2', 'Тема', { archivedAt: NOW })],
@@ -131,12 +132,13 @@ describe('единая колонка «Процессов» (#857)', () => {
     vi.clearAllMocks();
   });
 
-  it('четыре группы в строгом порядке, «Без проекта» — последняя строка «Проектов»', () => {
+  it('группы в строгом порядке: проекты, задачи, входящие, исходящие, папки', () => {
     setup();
     const labels = [
       ui.automation.entry.groups.project,
       ui.automation.entry.groups.task,
-      ui.automation.entry.groups.letter,
+      ui.automation.entry.groups.letterIncoming,
+      ui.automation.entry.groups.letterOutgoing,
       ui.automation.entry.groups.folder,
     ];
     const nodes = labels.map((label) => screen.getByText(label));
@@ -160,7 +162,8 @@ describe('единая колонка «Процессов» (#857)', () => {
     expect(screen.queryByText(ui.automation.entry.groups.project)).toBeNull();
     expect(screen.queryByText(ui.automation.entry.groups.folder)).toBeNull();
     expect(screen.getByText(ui.automation.entry.groups.task)).toBeTruthy();
-    expect(screen.getByText(ui.automation.entry.groups.letter)).toBeTruthy();
+    expect(screen.getByText(ui.automation.entry.groups.letterIncoming)).toBeTruthy();
+    expect(screen.getByText(ui.automation.entry.groups.letterOutgoing)).toBeTruthy();
     expect(screen.queryByText(ui.automation.entry.noProjectRow)).toBeNull();
   });
 
@@ -193,7 +196,7 @@ describe('единая колонка «Процессов» (#857)', () => {
   it('сворачивание и разворачивание группы кликом по заголовку', () => {
     setup();
     const header = screen.getByRole('button', {
-      name: new RegExp(ui.automation.entry.groups.letter),
+      name: new RegExp(ui.automation.entry.groups.letterIncoming),
     });
     fireEvent.click(header);
     expect(screen.queryByText('Смета')).toBeNull();
@@ -214,7 +217,11 @@ describe('единая колонка «Процессов» (#857)', () => {
   it('пустая группа — тихая заглушка; «+» шапки создаёт тип задачи без основы (#857, модель связей)', async () => {
     // Создание — единственная точка колонки: меню «+» справа от поиска.
     setup({
-      processTypes: [fixtures.processTypes[1]!, fixtures.processTypes[2]!],
+      processTypes: [
+        fixtures.processTypes[1]!,
+        fixtures.processTypes[2]!,
+        fixtures.processTypes[3]!,
+      ],
     });
     expect(screen.getByText(ui.automation.entry.emptyGroup)).toBeTruthy();
     // В заглушке НЕТ второй кнопки создания — только «+» шапки.

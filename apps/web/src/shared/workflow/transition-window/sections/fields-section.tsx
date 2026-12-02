@@ -3,10 +3,8 @@ import { customFieldIdOfKey, formFieldWidth, isFormDecor, ui } from '@nodus/cont
 import { Button } from '@nodus/ui/components/button';
 import { Textarea } from '@nodus/ui/components/textarea';
 
-import { useActiveUsersList } from '../../../api/users-list.js';
 import { CustomFieldEditor } from '../../../custom-fields/value-editor.js';
 import { DateTimePicker } from '../../../ui/date-time-picker.js';
-import { PeoplePicker } from '../../../ui/people-picker.js';
 import type { WindowDraft } from '../use-window-draft.js';
 import type { TransitionWindowContext, WindowFieldValues } from '../window-context.js';
 import {
@@ -16,6 +14,12 @@ import {
   type FormGridItem,
 } from '../../../forms/form-grid.js';
 import { WillLockNotice } from '../../../forms/lock-notice.js';
+import {
+  LETTER_WINDOW_KEYS,
+  LetterFieldEditor,
+  letterFieldLabel,
+} from './letter-fields-editors.js';
+import { AssigneeField } from './assignee-field.js';
 import { MinutesField } from './minutes-field.js';
 
 /**
@@ -81,10 +85,28 @@ export function FieldsSection({
             <FormFieldShell
               label={element.label ?? labelOf(key)}
               hint={element.hint}
-              height={key === 'description' ? (element.height ?? 'lines') : undefined}
+              height={
+                key === 'description' || key === 'resolution'
+                  ? (element.height ?? 'lines')
+                  : undefined
+              }
               notice={notice(key, hasFormula(key))}
             >
-              <FieldEditor field={key} value={draft.fields} editable={editable} onChange={patch} />
+              {LETTER_WINDOW_KEYS.has(key) && draft.fields.letter ? (
+                <LetterFieldEditor
+                  field={key}
+                  value={draft.fields.letter}
+                  editable={editable}
+                  onChange={(letter) => patch({ letter })}
+                />
+              ) : (
+                <FieldEditor
+                  field={key}
+                  value={draft.fields}
+                  editable={editable}
+                  onChange={patch}
+                />
+              )}
             </FormFieldShell>
           ),
         },
@@ -139,7 +161,7 @@ function labelOf(field: TransitionWindowFieldKey): string {
     case 'plannedMinutes':
       return ui.tasks.plannedTime;
     default:
-      return field;
+      return letterFieldLabel(field);
   }
 }
 
@@ -197,28 +219,4 @@ function FieldEditor({
     default:
       return null;
   }
-}
-
-function AssigneeField({
-  value,
-  editable,
-  onChange,
-}: {
-  value: string | null;
-  editable: boolean;
-  onChange: (next: Partial<WindowFieldValues>) => void;
-}) {
-  const { data } = useActiveUsersList();
-  const current = value ? data?.items.find((u) => u.id === value) : undefined;
-  return (
-    <PeoplePicker
-      selectedIds={value ? [value] : []}
-      onToggle={(userId) => onChange({ assigneeId: userId })}
-      ariaLabel={ui.tasks.assignee}
-    >
-      <Button type="button" variant="outline" disabled={!editable} className="justify-start">
-        {current ? current.displayName : ui.common.notSet}
-      </Button>
-    </PeoplePicker>
-  );
 }

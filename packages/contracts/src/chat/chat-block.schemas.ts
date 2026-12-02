@@ -104,6 +104,20 @@ export const stepMessageBlockSchema = z.object({
   buttonName: z.string().max(60),
   sourceKind: z.enum(['task', 'letter']),
   sourceId: z.uuid(),
+  /** Итог «записи события» (#463, шаг с `attach: 'event_result'`): задача,
+   *  созданная из записи, получила итог — блок «Задача «…»: итог» со
+   *  ссылкой. Снимок на момент события: участники чата записи-источника
+   *  видят итог её поручения (круг письма включает участников поручений). */
+  eventResult: z
+    .object({
+      taskId: z.uuid(),
+      number: z.number().int(),
+      title: z.string().min(1).max(200),
+      stageName: z.string().min(1).max(40),
+      outcome: z.enum(['success', 'cancelled', 'rejected']).nullable(),
+      text: z.string().max(5000),
+    })
+    .optional(),
 });
 export type StepMessageBlock = z.infer<typeof stepMessageBlockSchema>;
 

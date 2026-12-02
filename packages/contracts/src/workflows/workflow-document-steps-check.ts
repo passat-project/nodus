@@ -9,7 +9,11 @@ import type { ProcessCategory } from './process-type.schemas.js';
 import { checkQuery } from './workflow-document-condition-check.js';
 import type { WorkflowCheckOptions } from './workflow-document-check.js';
 import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
+import { WORKFLOW_ROLES_BY_CATEGORY } from './workflow-roles.js';
+import { CREATED_RECORD_RULE_EVENTS } from './workflow-rules.schemas.js';
 import {
+  STEP_PERSON_SYSTEM_FIELDS,
+  STEP_SYSTEM_FIELDS_BY_CATEGORY,
   TRANSITION_ONLY_STEP_KINDS,
   WORKFLOW_STEPS_BY_CATEGORY,
   isCatalogStep,
@@ -145,6 +149,9 @@ export function checkStepProblems(
       ref: { ruleId: rule.id },
       action: true,
       prefix: `${index + 1}.`,
+      // «Запись события» (#463): созданная задача у событий «созданная
+      // задача получила итог / вернулась в работу».
+      eventRecord: (CREATED_RECORD_RULE_EVENTS as readonly string[]).includes(rule.event.kind),
     })),
   ];
   for (const owner of owners) {
@@ -154,6 +161,7 @@ export function checkStepProblems(
       definitionsById,
       problems,
       ref: owner.ref,
+      eventRecord: 'eventRecord' in owner && owner.eventRecord === true,
     };
     owner.steps.forEach((step, index) => {
       // Путь шага — с номером правила у правил (#448). Окна у правила нет:
@@ -177,6 +185,8 @@ interface StepCheckContext {
   definitionsById: Map<string, Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>>;
   problems: WorkflowProblem[];
   ref: OwnerRef;
+  /** У владельца есть «запись события» (правило на созданную задачу). */
+  eventRecord: boolean;
 }
 
 /** Хозяин записей выборки: поле-ссылка на письмо даёт письма, остальные
@@ -292,6 +302,10 @@ function checkStep(
       return;
     case 'post_message':
       checkText(step.text, host, path, ctx);
+      // Итог записи события (#463) — только у правила, где эта запись есть.
+      if (step.attach === 'event_result' && !ctx.eventRecord) {
+        push(ctx, 'step_event_record_unavailable', path);
+      }
       return;
     case 'create_tasks':
       checkCreateTasks(step, host, path, nested, ctx);
@@ -350,10 +364,18 @@ function checkWrites(
       // Системные поля (срок, приоритет) есть только у задачи — у записей
       // цели шага, а не у кнопки; окно перевода приоритет не несёт: перевод
       // задаёт цель, а не разметку записи.
+      // Системные поля — словарь категории записи-цели (#463: у письма
+      // срок, реквизиты резолюции и люди письма).
+      const own: readonly string[] =
+        STEP_SYSTEM_FIELDS_BY_CATEGORY[targetKind === 'letter' ? 'letter' : 'task'];
       if (targetKind === 'letter') {
-        // Окно письма полей не несёт вовсе — о нём говорит проблема шага
-        // `step_window_fields_letter`, поштучно поля не повторяем.
-        if (kind !== 'transition') push(ctx, 'step_field_unsupported', path);
+        // Окно перевода письма полей шага не несёт — о нём говорит проблема
+        // шага `step_window_fields_letter`, поштучно поля не повторяем.
+        if (kind !== 'transition' && !own.includes(write.field)) {
+          push(ctx, 'step_field_unsupported', path);
+        }
+      } else if (!own.includes(write.field)) {
+        push(ctx, 'step_field_unsupported', path);
       } else if (kind === 'transition' && write.field === 'priority') {
         push(ctx, 'step_window_priority', path);
       }
@@ -361,7 +383,19 @@ function checkWrites(
       push(ctx, 'custom_field_unknown', path);
     }
     if (write.value.kind === 'formula') checkFormula(write.value.formula, host, path, ctx);
+    // «Нажавший» (#463) пишется только в поле-человека: системное поле людей
+    // письма или атрибут «Сотрудник».
+    if (write.value.kind === 'actor' && !actorWritable(write.field, ctx)) {
+      push(ctx, 'step_value_actor_invalid', path);
+    }
   }
+}
+
+function actorWritable(field: string, ctx: StepCheckContext): boolean {
+  const id = customFieldIdOfKey(field);
+  if (id === null) return (STEP_PERSON_SYSTEM_FIELDS as readonly string[]).includes(field);
+  const definition = ctx.definitionsById.get(id);
+  return definition === undefined || definition.type === 'user';
 }
 
 function checkPeople(
@@ -379,6 +413,14 @@ function checkPeople(
       (people.kind === 'record' && LETTER_RECORD_ROLES.has(people.role)))
   ) {
     push(ctx, 'step_people_not_in_category', path);
+  }
+  // Роли записи (#463) — из словаря категории хозяина шага.
+  if (people.kind === 'role') {
+    const own: readonly string[] =
+      WORKFLOW_ROLES_BY_CATEGORY[host === 'letter' ? 'letter' : 'task'];
+    if (people.roles.some((role) => !own.includes(role))) {
+      push(ctx, 'step_people_not_in_category', path);
+    }
   }
   if (people.kind !== 'field') return;
   const id = customFieldIdOfKey(people.field);
@@ -425,10 +467,17 @@ function checkCreateTasks(
   if (
     nested &&
     (step.mode.kind === 'per_value' ||
+      step.mode.kind === 'rows' ||
       step.place.kind === 'window_folder' ||
-      template?.assigneeKind === 'ask')
+      template?.assigneeKind === 'ask' ||
+      step.form === true)
   ) {
     push(ctx, 'step_input_nested', path);
+  }
+  // Форма создания в окне (#463) — у одной задачи: у режима «по каждому»
+  // у каждой галочки только исполнитель.
+  if (step.form === true && step.mode.kind !== 'single') {
+    push(ctx, 'step_form_single_only', path);
   }
   // Подзадача и «рядом, со связью» — места задачи: у письма нет ни
   // родителя-задачи, ни связей задач.
@@ -440,7 +489,7 @@ function checkCreateTasks(
   // а у одиночного режима отмеченного значения нет вовсе.
   if (
     template?.assigneeKind === 'picked' &&
-    (step.mode.kind === 'single' || !picksArePeople(step.mode.source, ctx))
+    (step.mode.kind !== 'per_value' || !picksArePeople(step.mode.source, ctx))
   ) {
     push(ctx, 'step_picked_not_people', path);
   }
@@ -456,7 +505,7 @@ function checkCreateTasks(
   // подразделениями — у сотрудника или варианта списка руководителя нет.
   if (
     template?.assigneeKind === 'picked_head' &&
-    (step.mode.kind === 'single' || step.mode.source.kind !== 'departments')
+    (step.mode.kind !== 'per_value' || step.mode.source.kind !== 'departments')
   ) {
     push(ctx, 'step_picked_not_departments', path);
   }
@@ -479,6 +528,7 @@ function checkCreateTasks(
  *  «Сотрудник»/«Сотрудники». Неизвестное поле (удалённое или справочник ещё
  *  не загружен) не называется здесь: о нём говорит `step_pick_field_invalid`. */
 function picksArePeople(source: CreateTasksPickSource, ctx: StepCheckContext): boolean {
+  if (source.kind === 'employees') return true;
   if (source.kind === 'departments') return false;
   const definition = definitionOf(source.field, ctx);
   return definition === undefined || USER_FIELD_TYPES.has(definition.type);

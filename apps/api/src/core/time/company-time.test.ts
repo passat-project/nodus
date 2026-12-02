@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   companyDate,
+  companyDayEnd,
   companyDateTimeRu,
   companyTimeZone,
   companyYear,
@@ -35,5 +36,14 @@ describe('company-time (#55, F7)', () => {
     expect(companyTimeZone({})).toBe(DEFAULT_COMPANY_TIMEZONE);
     expect(companyTimeZone({ COMPANY_TIMEZONE: ' ' })).toBe(DEFAULT_COMPANY_TIMEZONE);
     expect(companyTimeZone({ COMPANY_TIMEZONE: 'UTC' })).toBe('UTC');
+  });
+});
+
+describe('companyDayEnd (#463)', () => {
+  it('конец дня по Минску — 20:59:59.999 UTC', () => {
+    expect(companyDayEnd('2026-12-17', 'Europe/Minsk')).toBe('2026-12-17T20:59:59.999Z');
+  });
+  it('UTC — 23:59:59.999', () => {
+    expect(companyDayEnd('2026-12-17', 'UTC')).toBe('2026-12-17T23:59:59.999Z');
   });
 });

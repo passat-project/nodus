@@ -35,7 +35,7 @@ import { RelationsRepository } from '../activity/relations.repository.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { Placements } from '../personal/placements.js';
 import { PlacementsRepository } from '../personal/placements.repository.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { participantRows } from '../tasks/task-create.mapper.js';
 import { TaskCreatePolicy } from '../tasks/task-create.policy.js';
 import { TaskCreationScope } from '../tasks/task-creation-scope.service.js';
@@ -64,7 +64,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     private readonly checklist: ChecklistRepository,
     private readonly placements: Placements,
     private readonly placementsRepo: PlacementsRepository,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly relations: RelationsRepository,
     private readonly origins: RecordOriginsRepository,
     private readonly policy: TaskCreatePolicy,
@@ -86,11 +86,14 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     const type = await this.catalog.resolveType(input.typeId, { category: 'task' });
     const body: CreateTaskBody = {
       title: input.title,
+      ...(input.description ? { description: input.description } : {}),
       typeId: type.id,
       projectId: input.projectId ?? undefined,
       nodeId: input.nodeId ?? undefined,
       parentId: input.parentId ?? undefined,
       assigneeId: input.assigneeId ?? undefined,
+      ...(input.coexecutorIds ? { coexecutorIds: input.coexecutorIds } : {}),
+      ...(input.observerIds ? { observerIds: input.observerIds } : {}),
       priority: input.priority,
       deadline: input.deadline ?? undefined,
       customFields: input.customFields as CustomFieldValues,
@@ -98,8 +101,15 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     // Скрытые значения формы типа важнее шаблона (Р4): шаблон — такой же
     // «ввод», как тело запроса создания.
     const withPresets = await this.policy.withPresets(type, body);
+    // Форма создания в окне шага (#463): обязательность проверяет та же
+    // политика, что у `POST /tasks` (422 PROCESS_TYPE_FIELDS_REQUIRED).
     const assigneeId = withPresets.assigneeId ?? input.creatorId;
-    await this.assertActiveUser(assigneeId, tx);
+    // Участники — только действующие (как ответственный): шаг не назначает
+    // задачу уволенному ни исполнителем, ни соисполнителем/наблюдателем.
+    await this.assertActiveUsers(
+      [assigneeId, ...(withPresets.coexecutorIds ?? []), ...(withPresets.observerIds ?? [])],
+      tx,
+    );
     const participants = participantRows(withPresets, input.creatorId, assigneeId);
     // «Где создаётся» (#665): тип проекта, вид папки и «без проекта» — та же
     // проверка, что у двери создания; видимость и состав проекта проверит
@@ -149,6 +159,8 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       targetIsInitial,
       personalColumn: null,
       assertProjectVisible: false,
+      // Поручение из конфиденциального письма (#463) видно только участникам.
+      confidential: input.confidential,
     });
     await this.origins.insert(tx, {
       taskId: task.id,
@@ -215,13 +227,19 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     }
   }
 
-  /** Неактивный/неизвестный исполнитель — 422, как у обычного создания:
+  /** Неактивные/неизвестные участники — 422, как у обычного создания:
    *  шаг не назначает задачу уволенному. */
-  private async assertActiveUser(userId: string, tx: TransactionClient): Promise<void> {
-    const active = await this.profiles.filterActiveUserIds([userId], tx);
-    if (active.length === 1) return;
+  private async assertActiveUsers(
+    userIds: readonly string[],
+    tx: TransactionClient,
+  ): Promise<void> {
+    const ids = [...new Set(userIds)];
+    if (ids.length === 0) return;
+    const active = new Set(await this.profiles.filterActiveUserIds(ids, tx));
+    const inactive = ids.filter((id) => !active.has(id));
+    if (inactive.length === 0) return;
     throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unknown or inactive user', {
-      userIds: [userId],
+      userIds: inactive,
     });
   }
 }

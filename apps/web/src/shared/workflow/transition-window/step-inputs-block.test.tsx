@@ -56,6 +56,10 @@ const descriptor = (patch: Partial<StepInputDescriptor> = {}): StepInputDescript
   defaultAssignee: null,
   folder: false,
   projectId: null,
+  pickPeople: false,
+  rows: false,
+  rowDefaults: null,
+  form: null,
   ...patch,
 });
 

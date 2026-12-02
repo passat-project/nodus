@@ -47,6 +47,12 @@ export class TasksRepository {
     return tx.task.findUniqueOrThrow({ where: { id }, include: { participants: true } });
   }
 
+  /** Запись сбора отметок (#463): строка задачи или null, если её нет
+   *  (хост категории читает без исключения — раунд мог остаться от удалённой). */
+  findPressRecord(id: string, tx: TransactionClient) {
+    return tx.task.findUnique({ where: { id }, include: { participants: true } });
+  }
+
   /** Живая задача с составом (для событий по чужому триггеру); удалённая — null. */
   findLiveRoster(id: string, tx: TransactionClient) {
     return tx.task.findFirst({
@@ -292,5 +298,38 @@ export class TasksRepository {
         UNION SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id
       ) SELECT id FROM sub WHERE id = ${candidateId}::uuid LIMIT 1`);
     return rows.length > 0;
+  }
+
+  /** Своё время задачи + всех ЖИВЫХ подзадач на любую глубину (#463): один
+   *  рекурсивный CTE на пачку корней, суммы — по возвращённым строкам (без
+   *  N+1 на задачу). Мягко удалённые подзадачи в сумму не входят; `UNION`
+   *  (не `ALL`) защищает от зацикленного дерева. */
+  async spentWithSubtasks(
+    taskIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, number>> {
+    const ids = [...new Set(taskIds)];
+    if (ids.length === 0) return new Map();
+    const roots = Prisma.join(
+      ids.map((id) => Prisma.sql`${id}::uuid`),
+      ', ',
+    );
+    const rows = await (tx ?? this.prisma).$queryRaw<
+      { root_id: string; spent_minutes: number }[]
+    >(Prisma.sql`
+      WITH RECURSIVE tree AS (
+        SELECT t.id, t.parent_id, t.id AS root_id, t.spent_minutes
+          FROM tasks t
+         WHERE t.id = ANY(ARRAY[${roots}]::uuid[]) AND t.deleted_at IS NULL
+        UNION
+        SELECT c.id, c.parent_id, tree.root_id, c.spent_minutes
+          FROM tasks c JOIN tree ON c.parent_id = tree.id
+         WHERE c.deleted_at IS NULL
+      ) SELECT root_id, spent_minutes FROM tree`);
+    const totals = new Map<string, number>();
+    for (const row of rows) {
+      totals.set(row.root_id, (totals.get(row.root_id) ?? 0) + row.spent_minutes);
+    }
+    return totals;
   }
 }

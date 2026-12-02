@@ -15,7 +15,7 @@ import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.p
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
 import type { Placements } from '../personal/placements.js';
 import type { PlacementsRepository } from '../personal/placements.repository.js';
-import type { PressRoundsService } from '../press/press-rounds.service.js';
+import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
 import type { TaskCreatePolicy } from './task-create.policy.js';
@@ -60,6 +60,8 @@ export interface TaskCreatePlan {
   personalColumn: PersonalColumn | null;
   /** Проверять видимость проекта актёру (дверь создания); шаг — от имени системы. */
   assertProjectVisible: boolean;
+  /** Конфиденциальная задача (#463): поручение из конфиденциального письма. */
+  confidential?: boolean;
 }
 
 /** Сотрудники модуля задач, которыми ядро создаёт запись. */
@@ -70,7 +72,7 @@ export interface TaskCreateDeps {
   placementsRepo: PlacementsRepository;
   registry: CustomFieldRegistry;
   numbers: NumberIssue;
-  press: PressRoundsService;
+  press: WorkflowPress;
   projects: ProjectReader;
   policy: TaskCreatePolicy;
   /**
@@ -163,6 +165,7 @@ export async function createTaskInTx(
       participants: plan.participants,
       customFields,
       fieldLocks: plan.fieldLocks,
+      confidential: plan.confidential,
     }),
     tx,
   );
@@ -193,7 +196,7 @@ export async function createTaskInTx(
       fromStageName: plan.initial.name,
     });
   }
-  await deps.press.ensureForStage(tx, task.id, {
+  await deps.press.ensureForStage(tx, 'task', task.id, {
     notify: true,
     actorId: plan.authorId,
   });

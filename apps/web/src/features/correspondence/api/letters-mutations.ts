@@ -70,6 +70,10 @@ export function useExecuteLetterTransition() {
       attempts.current.delete(`${vars.letterId}:${vars.transition.id}`);
       applyLetter(queryClient, result.letter);
       queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
+      // Действия статуса (#633) и поручения (#463) зависят от новой стадии и
+      // ролей: «+ Поручение» появляется сразу после «На исполнение».
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
       listsStale(queryClient);
@@ -101,8 +105,37 @@ export function usePressLetterAction() {
       applyLetter(queryClient, result.letter);
       queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
       void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
+      listsStale(queryClient);
+    },
+    onError: (error) => {
+      letterPressErrorToast(error);
+    },
+  });
+}
+
+/** Отметка коллективной кнопки письма (#463, «Ознакомлен»): своя отметка
+ *  в сборе; при кворуме сервер переводит письмо. Ответ — письмо и кнопки. */
+export function useSubmitLetterPress() {
+  const queryClient = useQueryClient();
+  const attempts = useRef(new Map<string, string>());
+  return useMutation({
+    mutationFn: (vars: { letterId: string }) => {
+      const idempotencyKey = attempts.current.get(vars.letterId) ?? crypto.randomUUID();
+      attempts.current.set(vars.letterId, idempotencyKey);
+      return api<ExecuteLetterTransitionResult>(`/letters/${vars.letterId}/press/submit`, {
+        method: 'POST',
+        body: {},
+        idempotencyKey,
+      });
+    },
+    onSuccess: (result, vars) => {
+      attempts.current.delete(vars.letterId);
+      applyLetter(queryClient, result.letter);
+      queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
       listsStale(queryClient);
     },
     onError: (error) => {

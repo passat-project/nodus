@@ -22,6 +22,8 @@ const letterSelect = {
   counterpartyId: true,
   registrarId: true,
   addresseeId: true,
+  executorId: true,
+  resolverId: true,
   projectId: true,
   confidential: true,
   registeredAt: true,
@@ -115,9 +117,15 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
       authorId: row.registrarId,
       participantIds: [
         ...new Set(
-          [row.addresseeId, row.registrarId, ...row.participants.map((p) => p.userId)].filter(
-            (id): id is string => Boolean(id),
-          ),
+          [
+            row.addresseeId,
+            row.registrarId,
+            // Круг резолюции (#463): исполнитель и расписавший видят письмо
+            // так же, как участники; участники — любых ролей, без дублей.
+            row.executorId,
+            row.resolverId,
+            ...row.participants.map((p) => p.userId),
+          ].filter((id): id is string => Boolean(id)),
         ),
       ],
       confidential: row.confidential,

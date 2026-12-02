@@ -44,7 +44,9 @@ function setup(letter: LetterDetailRow | null, participants: string[] = []) {
     findDetailById: vi.fn(async () => letter),
     participants: vi.fn(async () => participants.map((userId) => ({ userId, role: 'member' }))),
   };
-  const provider = new LetterFormulaValuesProvider(letters as never);
+  // Ответы на письмо — выборка `replies` (#463); здесь не используется.
+  const relations = { registeredReplyIds: vi.fn(async () => [] as string[]) };
+  const provider = new LetterFormulaValuesProvider(letters as never, relations as never);
   return { provider, letters };
 }
 
@@ -72,6 +74,12 @@ describe('LetterFormulaValuesProvider (#632, Р11)', () => {
       correspondent: '63200000-0000-4000-8000-000000000007',
       theirNumber: '45/7',
       theirDate: '2026-11-01',
+      // Резолюция (#463): текст, срок и люди письма — системные поля формул.
+      resolution: undefined,
+      deadline: null,
+      addressee: ADDRESSEE,
+      executor: undefined,
+      resolver: undefined,
     });
   });
 

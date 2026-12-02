@@ -1,8 +1,10 @@
 import { CornerDownRight, Workflow, Zap } from 'lucide-react';
-import type { ChatMessage } from '@nodus/contracts';
+import type { ChatMessage, StepMessageBlock } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { openCardViaBridge } from '../lib/card-bridge.js';
 import { formatDateTime, shortPersonName } from '../lib/format.js';
 import { personTone } from '../ui/person-tone.js';
 import { StageChip } from '../ui/stage-chip.js';
@@ -64,6 +66,7 @@ export function TransitionBlock({
           <p className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
             <LinkifiedText text={block.text} />
           </p>
+          {block.eventResult ? <StepEventResult result={block.eventResult} /> : null}
         </div>
       </div>
     );
@@ -132,6 +135,36 @@ export function TransitionBlock({
           </p>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Итог «записи события» (#463): задача, созданная из записи-источника,
+ *  получила итог — компактная цитата под текстом шага: «Задача №N «…»»
+ *  (клик — карточка задачи, как у остальных ссылок на задачи в чате), чип
+ *  текущей стадии и текст итога (до 3 строк). Снимок на момент события. */
+function StepEventResult({ result }: { result: NonNullable<StepMessageBlock['eventResult']> }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-md border border-border bg-background/50 px-2 py-1.5">
+      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+        <button
+          type="button"
+          onClick={() => openCardViaBridge({ kind: 'task', id: result.taskId })}
+          aria-label={ui.chat.openTask}
+          title={ui.chat.openTask}
+          className="max-w-full min-w-0 truncate text-left font-medium text-foreground underline-offset-2 hover:underline"
+        >
+          {`${ui.tasks.task} ${ui.tasks.fieldNumber}${result.number} «${result.title}»`}
+        </button>
+        <NodeChip tone="muted" className="max-w-full">
+          <span className="truncate">{result.stageName}</span>
+        </NodeChip>
+      </p>
+      {result.text ? (
+        <p className="line-clamp-3 text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+          {result.text}
+        </p>
+      ) : null}
     </div>
   );
 }

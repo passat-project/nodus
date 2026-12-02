@@ -96,11 +96,12 @@ function harness(
     template: vi.fn(async () => (opts.template === undefined ? template() : opts.template)),
     source: source(),
     pickOptions: vi.fn(async () => PICK_LABELS),
-    title: vi.fn(async () => 'Проверить смету'),
-    fields: vi.fn(async () => ({ deadline: null, customFields: {} })),
+    text: vi.fn(async () => 'Проверить смету'),
+    fields: vi.fn(async () => ({})),
     people: vi.fn(async () => null),
     heads: vi.fn(async (ids: readonly string[]) => new Map(ids.map((id) => [id, `head:${id}`]))),
     refNode: vi.fn(async () => null),
+    creationForm: vi.fn(async () => ({ fields: [], chips: [] })),
     creatorId: ACTOR,
     origin: { ownerKind: 'button', ownerId: 'button-1', ownerName: 'Создать задания' },
     fail: async (reason: StepFailureReason, record?: { id: string; name: string } | null) =>
@@ -135,6 +136,8 @@ describe('runCreateTasks — одна задача (#436)', () => {
       assigneeId: null,
       deadline: null,
       customFields: {},
+      // Обычный источник — задача не конфиденциальная (#463).
+      confidential: false,
       creatorId: ACTOR,
       origin: {
         sourceKind: 'task',

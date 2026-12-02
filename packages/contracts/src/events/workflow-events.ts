@@ -99,6 +99,9 @@ export const workflowStepMessagePayloadSchema = z.object({
   authorId: z.uuid(),
   text: z.string().min(1),
   via: automationViaSchema,
+  /** «Запись события» правила (#463, `attach: 'event_result'`): задача,
+   *  созданная из записи, получила итог — чат пишет блок с её итогом. */
+  eventRecord: z.object({ kind: z.literal('task'), id: z.uuid() }).optional(),
 });
 export type WorkflowStepMessagePayload = z.infer<typeof workflowStepMessagePayloadSchema>;
 

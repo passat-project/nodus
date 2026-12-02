@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import { Inject, Injectable } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
@@ -13,6 +14,10 @@ import {
   type ConditionRecordsReader,
 } from '../../custom-fields/ports/condition-records.port.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
+import {
+  TASK_ORIGIN_READER,
+  type TaskOriginReader,
+} from '../../tasks/ports/task-origin-reader.port.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import { WorkflowRulesQueue, type RuleJobData } from './workflow-rules.queue.js';
 import { WorkflowRulesRepository } from './workflow-rules.repository.js';
@@ -27,6 +32,9 @@ interface RuleEventFacts {
   stageId: string | null;
   /** Изменённые ключи полей правки (`field_changed`): `cf.<id>`. */
   changedFields: ReadonlySet<string>;
+  /** Задача, созданная из этой записи, получила итог / вернулась в работу
+   *  (#463): хозяин правила — запись-источник, задача — «запись события». */
+  createdEvent?: { kind: 'created_closed' | 'created_reopened'; taskId: string };
 }
 
 /** Что событие outbox говорит о папке-хозяине правила (#448/#38). */
@@ -72,6 +80,7 @@ export class RuleEventWriter {
     private readonly types: ProcessTypesRepository,
     private readonly workflows: WorkflowRepository,
     @Inject(CONDITION_RECORDS_READER) private readonly records: ConditionRecordsReader,
+    @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(RuleEventWriter.name);
@@ -81,6 +90,7 @@ export class RuleEventWriter {
     const facts = factsOf(event);
     if (facts) {
       await this.writeRecord(event, facts);
+      await this.writeCreatedSource(event);
       return;
     }
     const node = nodeFactsOf(event);
@@ -127,8 +137,32 @@ export class RuleEventWriter {
       recordKind: facts.recordKind,
       recordId: facts.recordId,
       eventId: event.id,
+      ...(facts.createdEvent
+        ? { eventRecord: { kind: 'task' as const, id: facts.createdEvent.taskId } }
+        : {}),
     };
     await this.queue.enqueue(ruleIds.length === 0 ? [] : [job]);
+  }
+
+  /** Задача вошла в итог или вышла из него (#463): правила записи-источника,
+   *  из которой задача создана шагом (`record_origins`, читает владелец —
+   *  модуль задач). Одно задание на событие × источник: повтор события — тот
+   *  же ключ задания и дедуп журнала. */
+  private async writeCreatedSource(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (event.type !== TASK_EVENTS.STAGE_CHANGED) return;
+    const taskId = str(event.payload.taskId);
+    const kind = closedChangeOf(event.payload);
+    if (!taskId || !kind) return;
+    const origin = await this.origins.originOf(taskId);
+    if (!origin || (origin.kind !== 'letter' && origin.kind !== 'task')) return;
+    await this.writeRecord(event, {
+      recordKind: origin.kind,
+      recordId: origin.id,
+      created: false,
+      stageId: null,
+      changedFields: EMPTY_FIELDS,
+      createdEvent: { kind, taskId },
+    });
   }
 
   /** Событие папки: правила вида из документов всех опубликованных маршрутов,
@@ -210,6 +244,18 @@ function factsOf(event: DomainEvent<Record<string, unknown>>): RuleEventFacts | 
   }
 }
 
+/** Вход в итог / выход из итога по событию смены стадии задачи (#463):
+ *  итог — системное состояние `closed` (любой исход). */
+function closedChangeOf(
+  payload: Record<string, unknown>,
+): 'created_closed' | 'created_reopened' | null {
+  const from = str(payload.fromState);
+  const to = str(payload.toState);
+  if (to === 'closed' && from !== 'closed') return 'created_closed';
+  if (from === 'closed' && to !== 'closed') return 'created_reopened';
+  return null;
+}
+
 /** Изменённые ключи правки задачи: `fields` уже несёт `cf.<id>`, а значения
  *  атрибутов — ещё и `customFieldChanges` (страховка от старого эмиттера). */
 function taskFieldsOf(payload: Record<string, unknown>): ReadonlySet<string> {
@@ -279,6 +325,12 @@ async function matches(
   facts: RuleEventFacts,
   resultIssued: () => Promise<boolean>,
 ): Promise<boolean> {
+  // «Созданная задача получила итог / вернулась в работу» (#463) — только у
+  // события источника; обычные события записи эти правила не будят.
+  if (event.kind === 'created_closed' || event.kind === 'created_reopened') {
+    return facts.createdEvent?.kind === event.kind;
+  }
+  if (facts.createdEvent) return false;
   switch (event.kind) {
     case 'record_created':
       return facts.created;

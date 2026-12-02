@@ -42,6 +42,14 @@ export const automationStrings = {
   fieldIcon: 'Значок',
   fieldColor: 'Цвет',
   fieldDescription: 'Описание для сотрудников',
+  fieldCategory: 'Что это',
+  categoryTask: 'Задача',
+  categoryLetter: 'Письмо',
+  fieldDirection: 'Направление',
+  directionIncoming: 'Входящее',
+  directionOutgoing: 'Исходящее',
+  directionOutgoingLocked: 'Исходящие откроются вместе с исходящей корреспонденцией',
+  letterBaseHint: 'Новый тип письма начнётся с копии маршрута выбранного типа',
   fieldBase: 'Основа маршрута',
   baseCopy: 'Копия типа',
   baseSimple: 'Простой: Ожидает → В работе → Завершена',
@@ -139,7 +147,8 @@ export const automationStrings = {
     executor: 'Исполнитель письма',
     resolver: 'Расписавший',
     author: 'Автор',
-    participant: 'Участники',
+    participant: 'Участники обсуждения',
+    reader: 'Получатели ознакомления',
   },
   /** Решающие (#433): строки вынесены в ru-automation-deciders.ts. */
   ...deciderStrings,
@@ -170,6 +179,13 @@ export const automationStrings = {
     deadline: 'Срок',
     assignee: 'Исполнитель',
     plannedMinutes: 'Плановое время',
+    // Поля письма (#463).
+    resolution: 'Текст резолюции',
+    executor: 'Исполнитель письма',
+    project: 'Проект',
+    observers: 'Наблюдатели',
+    readers: 'Получатели ознакомления',
+    addressee: 'Адресат',
   },
   /** Раздел «Окно перехода» инспектора кнопки (#380). */
   window: {

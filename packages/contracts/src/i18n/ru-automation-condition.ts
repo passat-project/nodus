@@ -18,6 +18,7 @@ export const conditionStrings = {
       ref_field: 'Записи по ссылке из поля',
       created_from_this: 'Задачи, созданные из этой записи',
       created_source: 'Запись, из которой создана задача',
+      replies: 'Зарегистрированные ответы на это письмо',
     },
     subjectFolderType: 'Тип папки',
     subjectFolderTypeAny: 'Любой тип папки',

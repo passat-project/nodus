@@ -3,7 +3,14 @@
  *  (#665). Секция вынесена из ru-automation.ts (лимит строк, I5). */
 export const entryStrings = {
   /** Заголовки групп колонки в строгом порядке. */
-  groups: { project: 'Проекты', task: 'Задачи', letter: 'Письма', folder: 'Папки' },
+  groups: {
+    project: 'Проекты',
+    task: 'Задачи',
+    letter: 'Письма',
+    letterIncoming: 'Входящие письма',
+    letterOutgoing: 'Исходящие письма',
+    folder: 'Папки',
+  },
   /** Мета строки задачи/письма: где тип разрешён. */
   metaAllowedEverywhere: 'Разрешён везде',
   metaAllowedIn: 'Разрешён: {names}',

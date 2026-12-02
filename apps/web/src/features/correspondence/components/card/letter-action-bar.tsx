@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
+import type { LetterDetail, PressRoundView, WorkflowTransition } from '@nodus/contracts';
 import { ErrorCode, errorMessages, isFinalState, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -38,6 +38,9 @@ import { alreadyRegisteredNumber, registrationIssueOf } from '../../api/letters-
 import { useExecuteLetterTransition } from '../../api/letters-mutations.js';
 import { useLetterTransitions, useReceiptMethods } from '../../api/letters-queries.js';
 import { letterRegistrationInput } from '../../lib/registration-draft.js';
+import { PressRing } from '../../../../shared/ui/press-ring.js';
+import { useSubmitLetterPress } from '../../api/letters-mutations.js';
+import { isAssignmentAction } from '../../lib/assignment-action.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
 import { toastLetterTransition, useLetterTransitionRunner } from '../letter-transition-runner.js';
 
@@ -85,6 +88,7 @@ export function LetterActionBar({
   const { data: transitions } = useLetterTransitions(letter.id);
   const runner = useLetterTransitionRunner(letter);
   const actionRunner = useLetterActionRunner(letter);
+  const submitPress = useSubmitLetterPress();
   const execute = useExecuteLetterTransition();
   const { data: methods = [] } = useReceiptMethods();
   const queryClient = useQueryClient();
@@ -92,9 +96,11 @@ export function LetterActionBar({
   const closed = isFinalState(letter.stage.systemState);
   const { primary, visible, menu } = groupProcessButtons(transitions ?? []);
   // Действия (#633, аудит В1): обычные первыми, показ `menu` — в конце слота.
+  // «+ Поручение» (#463) живёт строкой блока «Поручения», не в баре.
+  const barActions = actionRunner.actions.filter((action) => !isAssignmentAction(action));
   const orderedActions = [
-    ...actionRunner.actions.filter((action) => action.display !== 'menu'),
-    ...actionRunner.actions.filter((action) => action.display === 'menu'),
+    ...barActions.filter((action) => action.display !== 'menu'),
+    ...barActions.filter((action) => action.display === 'menu'),
   ];
   const mainAction = !primary && visible.length === 0 ? (orderedActions[0] ?? null) : null;
   const slotActions = mainAction
@@ -153,7 +159,43 @@ export function LetterActionBar({
     );
   }
 
+  /** Коллективная кнопка (#463, «Ознакомлен»): кольцо «n из m», своя
+   *  отметка — `press/submit`; уже отметился — кнопка гаснет с подписью. */
+  const renderPress = (t: WorkflowTransition, round: PressRoundView, main: boolean) => {
+    const mine = round.myEntry?.state === 'pressed';
+    const canPress = round.canSubmit && !mine;
+    return (
+      <button
+        key={t.id}
+        type="button"
+        disabled={!canPress || submitPress.isPending}
+        aria-label={`${t.name}: ${round.pressed} / ${round.total}`}
+        title={`${t.name}: ${round.pressed} / ${round.total}`}
+        onClick={() => submitPress.mutate({ letterId: letter.id })}
+        className={cn(
+          btn,
+          main && canPress
+            ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
+            : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
+          !canPress && 'cursor-default hover:bg-transparent',
+        )}
+      >
+        {submitPress.isPending ? (
+          <Loader2 className="size-4 shrink-0 animate-spin" strokeWidth={1.75} />
+        ) : (
+          <PressRing pressed={round.pressed} total={round.total} />
+        )}
+        <span className="max-w-56 min-w-0 truncate">{t.name}</span>
+        <span className="font-mono text-label-sm tabular-nums opacity-80">
+          {round.pressed}/{round.total}
+        </span>
+      </button>
+    );
+  };
+
   const renderButton = (t: WorkflowTransition, main: boolean) => {
+    const round = letter.press?.transitionId === t.id ? letter.press : null;
+    if (round) return renderPress(t, round, main);
     const running = runner.runningId === t.id || directId === t.id;
     const Icon = running ? Loader2 : transitionIcon(t);
     return (
@@ -169,7 +211,7 @@ export function LetterActionBar({
           main
             ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
             : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
-          t.blockedBy.length > 0 && 'opacity-50',
+          dimmed(t) && 'opacity-50',
         )}
       >
         <Icon className={cn('size-4 shrink-0', running && 'animate-spin')} strokeWidth={1.75} />
@@ -263,12 +305,16 @@ export function LetterActionBar({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-      {transitions && transitions.length === 0 && !closed ? (
-        <span className="truncate px-1 text-sm text-muted-foreground">
-          {ui.letters.card.noActions}
-        </span>
-      ) : null}
       <span className="ml-auto" />
     </div>
   );
+}
+
+/** Кнопка тусклая, только если её не разблокирует её же окно (#463): «не
+ *  заполнены поля» окно дозаполняет — такие кнопки выглядят обычными
+ *  (вердикт владельца 07.12: тусклые кнопки читались как «не нажимать»). */
+function dimmed(t: WorkflowTransition): boolean {
+  if (t.blockedBy.length === 0) return false;
+  const windowFixes = t.form !== null && t.blockedBy.every((r) => r.kind === 'fields_required');
+  return !windowFixes;
 }

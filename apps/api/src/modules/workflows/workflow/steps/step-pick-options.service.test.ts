@@ -205,6 +205,37 @@ describe('StepPickOptions — ссылки на записи (#436)', () => {
   });
 });
 
+describe('StepPickOptions — сотрудники нажавшего (#463)', () => {
+  it('списка источник `employees` не отдаёт: людей окно выбирает само', async () => {
+    const { service, users } = harness();
+    await expect(service.options(TX, source(), { kind: 'employees' }, ACTOR)).resolves.toEqual([]);
+    expect(users.filterActiveUserIds).not.toHaveBeenCalled();
+  });
+
+  it('pickedOf: действующие сотрудники в порядке присланных, без дублей', async () => {
+    const { service, users } = harness();
+    await expect(service.pickedOf(TX, ['u2', 'gone', 'u1', 'u2'])).resolves.toEqual([
+      { value: 'u2', label: 'Сотрудник u2' },
+      { value: 'u1', label: 'Сотрудник u1' },
+    ]);
+    expect(users.filterActiveUserIds).toHaveBeenCalledWith(['u2', 'gone', 'u1'], TX);
+  });
+
+  it('pickedOf без значений — вариантов нет и порт не спрашивается', async () => {
+    const { service, users } = harness();
+    await expect(service.pickedOf(TX, [])).resolves.toEqual([]);
+    expect(users.filterActiveUserIds).not.toHaveBeenCalled();
+  });
+
+  it('pickedOf: больше потолка значений — обрезаем с сохранением порядка', async () => {
+    const { service } = harness();
+    const ids = Array.from({ length: PICK_OPTIONS_LIMIT + 5 }, (_row, index) => `u${index}`);
+    const options = await service.pickedOf(TX, ids);
+    expect(options).toHaveLength(PICK_OPTIONS_LIMIT);
+    expect(options[0]?.value).toBe('u0');
+  });
+});
+
 describe('StepPickOptions — пустой источник (#436)', () => {
   it('пустое поле — вариантов нет', async () => {
     const { service, users } = harness({ definition: definition('users') });

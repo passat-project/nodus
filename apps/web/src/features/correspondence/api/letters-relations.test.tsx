@@ -52,6 +52,8 @@ const listItem = (id: string): LetterListItem => ({
   receiptMethod: null,
   project: null,
   addressee: null,
+  executor: null,
+  resolver: null,
   responseDeadline: null,
   replyTo: null,
   attachmentCount: 0,

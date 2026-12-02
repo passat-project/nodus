@@ -30,6 +30,11 @@ export type StepFieldValues = Readonly<{
   deadline?: string | null;
   priority?: TaskPriority;
   customFields?: Readonly<Record<string, unknown>>;
+  /** Системные поля письма (#463): текст резолюции и люди письма (id
+   *  сотрудника; null — очистить). Чужой категории цель отказывает. */
+  system?: Readonly<
+    Partial<Record<'resolution' | 'executor' | 'resolver' | 'addressee', string | null>>
+  >;
 }>;
 
 export interface StepParticipantsChange {
@@ -78,15 +83,23 @@ export interface WorkflowStepTarget {
 export interface StepTaskCreateInput {
   typeId: string;
   title: string;
+  /** Описание задачи (форма создания в окне шага, #463). */
+  description?: string;
   projectId: string | null;
   nodeId: string | null;
   parentId: string | null;
   assigneeId: string | null;
+  /** Соисполнители и наблюдатели из формы окна (#463): только действующие
+   *  сотрудники — как ответственный, иначе 422. */
+  coexecutorIds?: string[];
+  observerIds?: string[];
   deadline: string | null;
   priority?: TaskPriority;
   customFields: Record<string, unknown>;
   /** Постановщик: нажавший; у правила — ответственный исходной записи. */
   creatorId: string;
+  /** Задача видна только участникам (поручение из конфиденциального письма, #463). */
+  confidential?: boolean;
   origin: RecordOrigin;
   /** Связь с исходной задачей (место «связанная задача»). */
   relation?: { kind: 'relates' | 'blocks' | 'precedes' | 'duplicates'; toTaskId: string };

@@ -44,10 +44,17 @@ const ICONS: Record<ProcessTypeIcon, LucideIcon> = {
 export function ProcessTypeGlyph({
   icon,
   className,
+  label,
 }: {
   icon: ProcessTypeIcon;
   className?: string;
+  /** Название типа для скринридера и подсказки (значок в строке журнала). */
+  label?: string;
 }) {
   const Icon = ICONS[icon];
-  return <Icon className={className} strokeWidth={1.75} aria-hidden />;
+  return (
+    <Icon className={className} strokeWidth={1.75} aria-hidden={label ? undefined : true}>
+      {label ? <title>{label}</title> : null}
+    </Icon>
+  );
 }
