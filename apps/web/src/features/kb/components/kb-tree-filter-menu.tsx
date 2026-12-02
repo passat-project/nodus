@@ -1,5 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { ui, type KbSpaceSearchHit } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -98,5 +98,48 @@ export function KbTreeFilterMenu({
         ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Список совпадений при живом поиске внутри открытой базы знаний. */
+export function KbTreeSearchResults({
+  searching,
+  hits,
+  selectedPageId,
+  onSelectPage,
+}: {
+  searching: boolean;
+  hits: readonly KbSpaceSearchHit[];
+  selectedPageId: string | null;
+  onSelectPage: (pageId: string) => void;
+}) {
+  return (
+    <div className="space-y-1">
+      {searching ? (
+        <p className="px-2 py-3 text-xs text-muted-foreground">{t.searchSearching}</p>
+      ) : hits.length > 0 ? (
+        hits.map((hit) => (
+          <button
+            key={hit.id}
+            type="button"
+            onClick={() => onSelectPage(hit.id)}
+            className={cn(
+              'flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors',
+              selectedPageId === hit.id ? 'bg-accent text-foreground' : 'hover:bg-accent/50',
+            )}
+          >
+            <span className="line-clamp-2 text-sm font-medium leading-snug">{hit.title}</span>
+            {hit.pathLabel ? (
+              <span className="truncate text-[11px] text-muted-foreground">{hit.pathLabel}</span>
+            ) : null}
+            {hit.snippet ? (
+              <span className="line-clamp-2 text-xs text-muted-foreground">{hit.snippet}</span>
+            ) : null}
+          </button>
+        ))
+      ) : (
+        <p className="px-2 py-3 text-xs text-muted-foreground">{t.searchEmpty}</p>
+      )}
+    </div>
   );
 }

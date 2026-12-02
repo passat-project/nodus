@@ -24,10 +24,9 @@ import {
   KbPageReaderBody,
   KbReadOnlyBanner,
   KbSpaceOverview,
-  KbTreeSkeleton,
   type KbNodeDialogState,
 } from './kb-space-overview.js';
-import { KbTree } from './kb-tree.js';
+import { KbTreePane } from './kb-tree-pane.js';
 
 const t = ui.kb;
 
@@ -220,32 +219,26 @@ export function KbSpaceWorkspace({
       <KbReadOnlyBanner reason={space?.access.readOnlyReason} />
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <div
-          className={`flex h-full shrink-0 flex-col border-r border-border bg-card ${embedded ? 'w-60' : 'w-68'}`}
-        >
-          {treeLoading ? (
-            <KbTreeSkeleton />
-          ) : (
-            <KbTree
-              spaceId={spaceId}
-              items={treeItems}
-              selectedPageId={selectedPageId}
-              canEdit={canEdit}
-              includeArchived={includeArchived}
-              onToggleArchived={setIncludeArchived}
-              onSelectPage={guardSelectPage}
-              onCreateNode={openCreate}
-              onRename={openRename}
-              onTogglePin={togglePin}
-              onArchive={(item) => void handleArchiveItem(item)}
-              onRestore={(item) => lifecycle.restore.mutate(item.id)}
-              onDelete={(item) => void handleDeleteItem(item)}
-              onMove={(pageId, parentId, position) =>
-                movePage.mutate({ pageId, input: { parentId, position } })
-              }
-            />
-          )}
-        </div>
+        <KbTreePane
+          embedded={embedded}
+          loading={treeLoading}
+          spaceId={spaceId}
+          items={treeItems}
+          selectedPageId={selectedPageId}
+          canEdit={canEdit}
+          includeArchived={includeArchived}
+          onToggleArchived={setIncludeArchived}
+          onSelectPage={guardSelectPage}
+          onCreateNode={openCreate}
+          onRename={openRename}
+          onTogglePin={togglePin}
+          onArchive={(item) => void handleArchiveItem(item)}
+          onRestore={(item) => lifecycle.restore.mutate(item.id)}
+          onDelete={(item) => void handleDeleteItem(item)}
+          onMove={(pageId, parentId, position) =>
+            movePage.mutate({ pageId, input: { parentId, position } })
+          }
+        />
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
           <KbArticleHeader

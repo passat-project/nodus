@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
-import { FilePlus2, FolderPlus, Pin, Plus, Search, X } from 'lucide-react';
+import {
+  DndContext,
+  DragOverlay,
+  pointerWithin,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { FilePlus2, FileText, Folder, FolderPlus, Pin, Plus, Search, X } from 'lucide-react';
 import { ui, type KbTreeItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -16,11 +25,13 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useKbSpaceSearch } from '../api/kb-queries.js';
 import { buildKbTree, collectKbAncestorIds, filterKbTreeItems } from '../lib/kb-tree-utils.js';
 import {
+  KB_TREE_ROOT_BOTTOM_DROP_ID as ROOT_BOTTOM_DROP_ID,
   KB_TREE_ROOT_DROP_ID as ROOT_DROP_ID,
+  KbTreeBottomRootDropZone as BottomRootDropZone,
   KbTreeBranchView,
   KbTreeRootDropZone as RootDropZone,
 } from './kb-tree-branch.js';
-import { KbTreeFilterMenu } from './kb-tree-filter-menu.js';
+import { KbTreeFilterMenu, KbTreeSearchResults } from './kb-tree-filter-menu.js';
 
 const t = ui.kb;
 
@@ -66,6 +77,8 @@ export function KbTree({
   const [draftsOnly, setDraftsOnly] = useState(false);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  /** ID узла, который пользователь сейчас перетаскивает по дереву (`DragOverlay` и подсветка корня). */
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const { data: searchData, isFetching: searching } = useKbSpaceSearch(spaceId, searchQuery);
 
   const visibleItems = useMemo(
@@ -102,12 +115,21 @@ export function KbTree({
     });
   };
 
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveDragId(String(event.active.id));
+  };
+
   const handleDragEnd = (event: DragEndEvent) => {
+    setActiveDragId(null);
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     const draggedId = String(active.id);
     const overId = String(over.id);
     if (overId === ROOT_DROP_ID) {
+      onMove(draggedId, null, 0);
+      return;
+    }
+    if (overId === ROOT_BOTTOM_DROP_ID) {
       const rootCount = items.filter((item) => item.parentId === null).length;
       onMove(draggedId, null, rootCount);
       return;
@@ -120,6 +142,10 @@ export function KbTree({
     onMove(draggedId, targetParentId, position);
   };
 
+  const activeDragItem = useMemo(
+    () => (activeDragId ? (items.find((item) => item.id === activeDragId) ?? null) : null),
+    [activeDragId, items],
+  );
   const searchActive = searchQuery.trim().length >= 2;
 
   return (
@@ -183,41 +209,22 @@ export function KbTree({
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-2.5">
         {searchActive ? (
-          <div className="space-y-1">
-            {searching ? (
-              <p className="px-2 py-3 text-xs text-muted-foreground">{t.searchSearching}</p>
-            ) : searchData && searchData.items.length > 0 ? (
-              searchData.items.map((hit) => (
-                <button
-                  key={hit.id}
-                  type="button"
-                  onClick={() => onSelectPage(hit.id)}
-                  className={cn(
-                    'flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors',
-                    selectedPageId === hit.id ? 'bg-accent text-foreground' : 'hover:bg-accent/50',
-                  )}
-                >
-                  <span className="line-clamp-2 text-sm font-medium leading-snug">{hit.title}</span>
-                  {hit.pathLabel ? (
-                    <span className="truncate text-[11px] text-muted-foreground">
-                      {hit.pathLabel}
-                    </span>
-                  ) : null}
-                  {hit.snippet ? (
-                    <span className="line-clamp-2 text-xs text-muted-foreground">
-                      {hit.snippet}
-                    </span>
-                  ) : null}
-                </button>
-              ))
-            ) : (
-              <p className="px-2 py-3 text-xs text-muted-foreground">{t.searchEmpty}</p>
-            )}
-          </div>
+          <KbTreeSearchResults
+            searching={searching}
+            hits={searchData?.items ?? []}
+            selectedPageId={selectedPageId}
+            onSelectPage={onSelectPage}
+          />
         ) : (
-          <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={pointerWithin}
+            onDragStart={handleDragStart}
+            onDragCancel={() => setActiveDragId(null)}
+            onDragEnd={handleDragEnd}
+          >
             {!draftsOnly && !pinnedOnly && pinned.length > 0 ? (
               <div className="mb-3">
                 <NodeLabel label={t.pinnedSection} className="mb-1 px-2" />
@@ -246,10 +253,7 @@ export function KbTree({
               </div>
             ) : null}
 
-            <div className="mb-1 flex items-center justify-between px-2">
-              <NodeLabel label={t.treeSection} />
-              {canEdit ? <RootDropZone /> : null}
-            </div>
+            <RootDropZone enabled={canEdit} dragging={Boolean(activeDragItem)} />
 
             {branches.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-muted-foreground">
@@ -282,6 +286,21 @@ export function KbTree({
                 })()}
               </div>
             )}
+
+            <BottomRootDropZone enabled={canEdit} dragging={Boolean(activeDragItem)} />
+
+            <DragOverlay dropAnimation={null}>
+              {activeDragItem ? (
+                <div className="pointer-events-none flex max-w-60 items-center gap-2 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-sm font-medium text-foreground shadow-sm">
+                  {activeDragItem.kind === 'folder' ? (
+                    <Folder className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <FileText className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="truncate">{activeDragItem.title}</span>
+                </div>
+              ) : null}
+            </DragOverlay>
           </DndContext>
         )}
       </div>

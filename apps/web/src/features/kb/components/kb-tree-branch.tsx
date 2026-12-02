@@ -22,14 +22,17 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
+import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { KbTreeBranch } from '../lib/kb-tree-utils.js';
 
 const t = ui.kb;
 
-/** Идентификатор зоны сброса DnD для возврата узла в корень базы знаний. */
+/** Идентификатор верхней зоны сброса DnD («Разделы и статьи» → начало корня БЗ). */
 export const KB_TREE_ROOT_DROP_ID = 'kb-drop-root';
+/** Идентификатор нижней зоны сброса DnD (пустая область под деревом → конец корня БЗ). */
+export const KB_TREE_ROOT_BOTTOM_DROP_ID = 'kb-drop-root-bottom';
 /** Базовый левый отступ корневого уровня иерархического дерева в пикселях. */
 const TREE_BASE_PAD_PX = 6;
 /** Шаг горизонтального отступа каждого уровня вложенности (канон Primer / Fluent 2). */
@@ -37,19 +40,60 @@ const TREE_INDENT_PX = 16;
 /** Смещение вертикальной линии ветки ровно к центру кнопки-шеврона (`size-4` = 16px). */
 const TREE_GUIDE_CENTER_OFFSET_PX = TREE_BASE_PAD_PX + 8;
 
-/** Зона сброса DnD для переноса узла обратно в корень базы знаний. */
-export function KbTreeRootDropZone() {
-  const { setNodeRef, isOver } = useDroppable({ id: KB_TREE_ROOT_DROP_ID });
+/**
+ * Полноширинный заголовок «Разделы и статьи», одновременно работающий как зона сброса DnD
+ * в начало корня базы знаний: при перетаскивании подсвечивается вся строка без промахов.
+ */
+export function KbTreeRootDropZone({ enabled, dragging }: { enabled: boolean; dragging: boolean }) {
+  const { setNodeRef, isOver } = useDroppable({ id: KB_TREE_ROOT_DROP_ID, disabled: !enabled });
   return (
-    <span
+    <div
       ref={setNodeRef}
       className={cn(
-        'rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors',
-        isOver && 'bg-primary/15 text-primary',
+        'mb-1 flex items-center justify-between gap-2 rounded-lg px-2 py-1 transition-colors',
+        dragging && 'border border-dashed border-border bg-muted/30',
+        isOver && 'border-primary bg-primary/12 text-primary ring-1 ring-primary/40',
       )}
     >
-      {isOver ? t.moveToRoot : ''}
-    </span>
+      <NodeLabel label={t.treeSection} className={cn(isOver && 'text-primary')} />
+      {dragging ? (
+        <span
+          className={cn(
+            'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors',
+            isOver ? 'bg-primary text-primary-foreground' : 'text-muted-foreground',
+          )}
+        >
+          {t.moveToRoot}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** Нижняя свободная область под деревом, принимающая сброс DnD в конец корня базы знаний. */
+export function KbTreeBottomRootDropZone({
+  enabled,
+  dragging,
+}: {
+  enabled: boolean;
+  dragging: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: KB_TREE_ROOT_BOTTOM_DROP_ID,
+    disabled: !enabled || !dragging,
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'mt-2 min-h-12 flex-1 rounded-lg transition-colors',
+        dragging &&
+          'flex items-start justify-center border border-dashed border-transparent pt-2.5 text-[11px] text-muted-foreground/70',
+        isOver && 'border-primary bg-primary/10 font-medium text-primary',
+      )}
+    >
+      {dragging && isOver ? t.moveToRoot : null}
+    </div>
   );
 }
 

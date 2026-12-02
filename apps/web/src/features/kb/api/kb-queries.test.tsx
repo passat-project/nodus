@@ -13,10 +13,13 @@ import { demoProjectRows } from '../../../shared/mocks/data/projects.js';
 import { kbSpaceIconComponent, kbSpaceToneColor } from '../lib/kb-icons.js';
 import {
   buildKbTree,
+  clampKbTreeWidth,
   collectKbAncestorIds,
   filterKbTreeItems,
   pickDefaultKbPageId,
   pickFirstKbPageInFolder,
+  readKbTreeWidth,
+  writeKbTreeWidth,
 } from '../lib/kb-tree-utils.js';
 import { kbKeys } from './kb-keys.js';
 import {
@@ -133,6 +136,12 @@ describe('Хуки API, оптимистичные мутации и утили�
     expect(
       filterKbTreeItems(items, { draftsOnly: false, pinnedOnly: true }).map((i) => i.id),
     ).toEqual(['f1', 'p2']);
+    expect(clampKbTreeWidth(120)).toBe(200);
+    expect(clampKbTreeWidth(999)).toBe(460);
+    writeKbTreeWidth(false, 340);
+    expect(readKbTreeWidth(false)).toBe(340);
+    window.localStorage.removeItem('nodus-kb-tree-width-v1');
+    expect(readKbTreeWidth(true)).toBe(240);
     expect(kbSpaceIconComponent('book-open')).toBeTruthy();
     expect(kbSpaceToneColor(1)).toContain('var(--');
     expect(kbSpaceToneColor(99)).toContain('var(--');
