@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DndContext, PointerSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { FilePlus2, FolderPlus, Pin, Plus, Search, X } from 'lucide-react';
 import { ui, type KbTreeItem } from '@nodus/contracts';
@@ -69,10 +69,19 @@ export function KbTree({
     () => items.filter((item) => item.isPinned && item.status !== 'archived'),
     [items],
   );
-  const activeAncestors = useMemo(
-    () => new Set(collectKbAncestorIds(items, selectedPageId)),
-    [items, selectedPageId],
-  );
+  // При внешней смене активной статьи автоматически раскрываем её родительские папки,
+  // сохраняя возможность вручную свернуть любую папку (в т.ч. активную) кликом или двойным кликом.
+  useEffect(() => {
+    if (!selectedPageId) return;
+    const ancestors = collectKbAncestorIds(items, selectedPageId);
+    if (ancestors.length === 0) return;
+    setCollapsed((prev) => {
+      if (!ancestors.some((id) => prev.has(id))) return prev;
+      const next = new Set(prev);
+      for (const id of ancestors) next.delete(id);
+      return next;
+    });
+  }, [items, selectedPageId]);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -235,7 +244,6 @@ export function KbTree({
                     branch={branch}
                     selectedPageId={selectedPageId}
                     collapsed={collapsed}
-                    activeAncestors={activeAncestors}
                     canEdit={canEdit}
                     onToggleCollapse={toggleCollapse}
                     onSelectPage={onSelectPage}

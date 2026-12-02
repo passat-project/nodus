@@ -51,7 +51,6 @@ export interface KbTreeBranchViewProps {
   branch: KbTreeBranch;
   selectedPageId: string | null;
   collapsed: ReadonlySet<string>;
-  activeAncestors: ReadonlySet<string>;
   canEdit: boolean;
   onToggleCollapse: (id: string) => void;
   onSelectPage: (pageId: string) => void;
@@ -63,14 +62,14 @@ export interface KbTreeBranchViewProps {
 }
 
 /**
- * Рекурсивный узел дерева папок и статей базы знаний с DnD и контекстным меню (#1208).
+ * Рекурсивный узел дерева папок и статей базы знаний с DnD, двойным кликом
+ * раскрытия веток и плавающим контекстным меню без сдвига текста (#1208).
  * Вынесен из `kb-tree.tsx` по правилу I5 (≤ 300 строк).
  */
 export function KbTreeBranchView({
   branch,
   selectedPageId,
   collapsed,
-  activeAncestors,
   canEdit,
   onToggleCollapse,
   onSelectPage,
@@ -82,7 +81,7 @@ export function KbTreeBranchView({
 }: KbTreeBranchViewProps) {
   const { item, children, depth } = branch;
   const hasChildren = children.length > 0 || item.kind === 'folder';
-  const isExpanded = !collapsed.has(item.id) || activeAncestors.has(item.id);
+  const isExpanded = !collapsed.has(item.id);
   const selected = selectedPageId === item.id;
   const draggableEnabled = canEdit && item.status !== 'archived';
 
@@ -111,7 +110,7 @@ export function KbTreeBranchView({
         ref={setRowRef}
         style={{ paddingLeft: `${depth * 12 + (hasChildren ? 6 : 10)}px` }}
         className={cn(
-          'group flex items-start gap-1 rounded-lg pr-1.5 text-sm transition-colors',
+          'group relative flex items-start gap-1 rounded-lg pr-2 text-sm transition-colors',
           selected
             ? 'bg-accent font-medium text-foreground'
             : 'text-foreground/85 hover:bg-accent/50',
@@ -140,6 +139,9 @@ export function KbTreeBranchView({
           {...attributes}
           {...listeners}
           onClick={() => onSelectPage(item.id)}
+          onDoubleClick={() => {
+            if (hasChildren) onToggleCollapse(item.id);
+          }}
           className="flex min-w-0 flex-1 items-start gap-2 py-1.5 text-left"
         >
           <span className="flex h-5 shrink-0 items-center text-muted-foreground">
@@ -167,7 +169,7 @@ export function KbTreeBranchView({
               <button
                 type="button"
                 aria-label={ui.common.rowMenu}
-                className="mt-1 hidden size-6 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:flex group-focus-within:flex data-[state=open]:flex hover:bg-accent hover:text-foreground"
+                className="pointer-events-none absolute top-1 right-1 flex size-6 items-center justify-center rounded-md bg-accent/95 text-muted-foreground opacity-0 shadow-xs transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 data-[state=open]:pointer-events-auto data-[state=open]:opacity-100 hover:text-foreground"
               >
                 <MoreHorizontal className="size-3.5" />
               </button>
@@ -224,7 +226,6 @@ export function KbTreeBranchView({
               branch={child}
               selectedPageId={selectedPageId}
               collapsed={collapsed}
-              activeAncestors={activeAncestors}
               canEdit={canEdit}
               onToggleCollapse={onToggleCollapse}
               onSelectPage={onSelectPage}

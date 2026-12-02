@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import {
   ui,
   type KbAccessLevel,
@@ -8,6 +8,13 @@ import {
   type KbProjectEditMode,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
 
 const t = ui.kb;
 
@@ -19,6 +26,7 @@ export interface DraftKbAccessRule {
   level: KbAccessLevel;
 }
 
+/** Параметры секции прав доступа базы знаний (`KbSpaceAccessSection`). */
 export interface KbSpaceAccessSectionProps {
   isProject: boolean;
   readMode: KbAccessMode;
@@ -38,7 +46,7 @@ export interface KbSpaceAccessSectionProps {
 /**
  * Секция настройки прав доступа базы знаний в диалоге `KbSpaceDialog` (#1208):
  * для проектной базы — выбор круга редакторов, для корпоративной — матрица ролей,
- * подразделений (включая подотделы) и отдельных сотрудников.
+ * подразделений (включая подотделы) и отдельных сотрудников через фирменные `Select`.
  */
 export function KbSpaceAccessSection({
   isProject,
@@ -66,6 +74,7 @@ export function KbSpaceAccessSection({
         ? departments.filter((d) => d.isActive).map((d) => ({ id: d.id, label: d.name }))
         : users.map((u) => ({ id: u.id, label: u.displayName }));
 
+  /** Добавляет выбранное правило доступа в черновик списка и очищает выбранный субъект. */
   const handleAdd = () => {
     if (!pickerSubjectId) return;
     const found = subjectOptions.find((o) => o.id === pickerSubjectId);
@@ -80,115 +89,155 @@ export function KbSpaceAccessSection({
   };
 
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5">
+    <div className="space-y-3.5 rounded-xl border border-border bg-muted/30 p-4">
       <div className="text-xs font-semibold text-foreground">{t.accessSectionTitle}</div>
 
       {isProject ? (
         <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">{t.projectAccessHint}</p>
-          <label className="block text-xs font-medium text-muted-foreground">
-            {t.projectEditModeLabel}
-          </label>
-          <select
-            value={projectEditMode}
-            onChange={(event) => onProjectEditModeChange(event.target.value as KbProjectEditMode)}
-            className="h-9 w-full rounded-lg border border-input bg-card px-2.5 text-sm"
-          >
-            <option value="participants">{t.projectEditParticipants}</option>
-            <option value="managers">{t.projectEditManagers}</option>
-          </select>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t.projectAccessHint}</p>
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-muted-foreground">
+              {t.projectEditModeLabel}
+            </span>
+            <Select
+              value={projectEditMode}
+              onValueChange={(value) => onProjectEditModeChange(value as KbProjectEditMode)}
+            >
+              <SelectTrigger aria-label={t.projectEditModeLabel} className="h-8 w-full bg-card">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value="participants">{t.projectEditParticipants}</SelectItem>
+                <SelectItem value="managers">{t.projectEditManagers}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3.5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">{t.readModeLabel}</label>
-              <select
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-muted-foreground">
+                {t.readModeLabel}
+              </span>
+              <Select
                 value={readMode}
-                onChange={(event) => onReadModeChange(event.target.value as KbAccessMode)}
-                className="h-9 w-full rounded-lg border border-input bg-card px-2 text-xs"
+                onValueChange={(value) => onReadModeChange(value as KbAccessMode)}
               >
-                <option value="all">{t.accessModeAll}</option>
-                <option value="restricted">{t.accessModeRestricted}</option>
-              </select>
+                <SelectTrigger aria-label={t.readModeLabel} className="h-8 w-full bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">{t.accessModeAll}</SelectItem>
+                  <SelectItem value="restricted">{t.accessModeRestricted}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-            <div className="space-y-1">
-              <label className="text-xs text-muted-foreground">{t.editModeLabel}</label>
-              <select
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-muted-foreground">
+                {t.editModeLabel}
+              </span>
+              <Select
                 value={editMode}
-                onChange={(event) => onEditModeChange(event.target.value as KbAccessMode)}
-                className="h-9 w-full rounded-lg border border-input bg-card px-2 text-xs"
+                onValueChange={(value) => onEditModeChange(value as KbAccessMode)}
               >
-                <option value="restricted">{t.accessModeRestricted}</option>
-                <option value="all">{t.accessModeAll}</option>
-              </select>
+                <SelectTrigger aria-label={t.editModeLabel} className="h-8 w-full bg-card">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="restricted">{t.accessModeRestricted}</SelectItem>
+                  <SelectItem value="all">{t.accessModeAll}</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
           {readMode === 'restricted' || editMode === 'restricted' ? (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[8.5rem_8.5rem_minmax(0,1fr)_auto]">
+                <Select
                   value={pickerLevel}
-                  onChange={(e) => setPickerLevel(e.target.value as KbAccessLevel)}
-                  className="h-8 rounded-lg border border-input bg-card px-2 text-xs"
+                  onValueChange={(value) => setPickerLevel(value as KbAccessLevel)}
                 >
-                  <option value="read">{t.accessRulesRead}</option>
-                  <option value="edit">{t.accessRulesEdit}</option>
-                </select>
-                <select
+                  <SelectTrigger aria-label={t.accessRulesRead} className="h-8 w-full bg-card">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value="read">{t.accessRulesRead}</SelectItem>
+                    <SelectItem value="edit">{t.accessRulesEdit}</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select
                   value={pickerKind}
-                  onChange={(e) => {
-                    setPickerKind(e.target.value as KbAccessSubjectKind);
+                  onValueChange={(value) => {
+                    setPickerKind(value as KbAccessSubjectKind);
                     setPickerSubjectId('');
                   }}
-                  className="h-8 rounded-lg border border-input bg-card px-2 text-xs"
                 >
-                  <option value="role">{t.addRuleRole}</option>
-                  <option value="department">{t.addRuleDepartment}</option>
-                  <option value="user">{t.addRuleUser}</option>
-                </select>
-                <select
+                  <SelectTrigger aria-label={t.addRuleRole} className="h-8 w-full bg-card">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value="role">{t.addRuleRole}</SelectItem>
+                    <SelectItem value="department">{t.addRuleDepartment}</SelectItem>
+                    <SelectItem value="user">{t.addRuleUser}</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select
                   value={pickerSubjectId}
-                  onChange={(e) => setPickerSubjectId(e.target.value)}
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-card px-2 text-xs"
+                  onValueChange={(value) => setPickerSubjectId(value)}
                 >
-                  <option value="">—</option>
-                  {subjectOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    aria-label={t.selectSubjectPlaceholder}
+                    className="h-8 w-full bg-card"
+                  >
+                    <SelectValue placeholder={t.selectSubjectPlaceholder} />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    {subjectOptions.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
                 <Button
                   type="button"
-                  size="sm"
+                  size="icon"
                   variant="secondary"
-                  className="h-8"
+                  aria-label={ui.common.add}
+                  title={ui.common.add}
+                  disabled={!pickerSubjectId}
+                  className="size-8 shrink-0"
                   onClick={handleAdd}
                 >
-                  +
+                  <Plus className="size-4" />
                 </Button>
               </div>
 
               {rules.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{t.accessRulesEmpty}</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t.accessRulesEmpty}
+                </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {rules.map((rule) => (
                     <span
                       key={`${rule.subjectKind}:${rule.subjectId}:${rule.level}`}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-0.5 text-xs"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs"
                     >
-                      <span className="text-[10px] text-muted-foreground">
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                         {rule.level === 'edit' ? t.accessRulesEdit : t.accessRulesRead}
                       </span>
-                      <span>{rule.subjectLabel}</span>
+                      <span className="font-medium text-foreground">{rule.subjectLabel}</span>
                       <button
                         type="button"
                         aria-label={ui.common.remove}
                         onClick={() => onRemoveRule(rule)}
-                        className="text-muted-foreground hover:text-danger"
+                        className="text-muted-foreground transition-colors hover:text-danger"
                       >
                         <Trash2 className="size-3" />
                       </button>

@@ -117,6 +117,17 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     fireEvent.click(tocBtn);
     fireEvent.click(screen.getByRole('switch'));
 
+    // Двойной клик по папке сворачивает и снова раскрывает вложенные статьи в дереве.
+    const folderBtn = screen.getAllByRole('button', { name: 'Начало работы' })[0]!;
+    fireEvent.doubleClick(folderBtn);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Навигация и единый поиск' })).toBeNull();
+    });
+    fireEvent.doubleClick(folderBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Навигация и единый поиск' })).toBeTruthy();
+    });
+
     // Открытие настроек базы знаний через кнопку шестерёнки.
     fireEvent.click(screen.getByTitle(ui.kb.editSpace));
     await waitFor(() => {

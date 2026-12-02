@@ -184,7 +184,7 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         onInteractOutside={(event) => event.preventDefault()}
-        className="max-h-[88vh] max-w-xl overflow-y-auto"
+        className="max-h-[88vh] overflow-y-auto p-5 sm:max-w-xl"
       >
         <DialogHeader>
           <DialogTitle>{isEdit ? t.spaceDialogEditTitle : t.spaceDialogCreateTitle}</DialogTitle>
@@ -241,7 +241,7 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
             onRemoveRule={handleRemoveRule}
           />
 
-          <DialogFooter className="flex-wrap items-center justify-between gap-2">
+          <DialogFooter className="flex flex-row items-center justify-between gap-2 pt-1 sm:justify-between">
             {space ? (
               <Button
                 type="button"
@@ -269,10 +269,10 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
             )}
 
             <div className="flex items-center gap-2">
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
                 {ui.common.cancel}
               </Button>
-              <Button type="submit" disabled={saving || !name.trim()}>
+              <Button type="submit" size="sm" disabled={saving || !name.trim()}>
                 {ui.common.save}
               </Button>
             </div>

@@ -145,7 +145,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
       )}
 
       <Dialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t.linkSpaceDialogTitle}</DialogTitle>
           </DialogHeader>

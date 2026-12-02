@@ -114,7 +114,7 @@ export function KbCreateNodeDialog({
 }) {
   return (
     <Dialog open={kind !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent onInteractOutside={(event) => event.preventDefault()} className="max-w-md">
+      <DialogContent onInteractOutside={(event) => event.preventDefault()} className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{kind === 'folder' ? t.newFolder : t.newPage}</DialogTitle>
         </DialogHeader>

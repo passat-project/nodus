@@ -54,7 +54,13 @@ function renderQ(node: React.ReactElement) {
 }
 
 describe('Диалог БЗ, вкладка проекта, тулбар/слэш-меню и Markdown-ссылки (#1208)', () => {
-  beforeAll(() => server.listen({ onUnhandledRequest: 'bypass' }));
+  beforeAll(() => {
+    // В jsdom отсутствует scrollIntoView, вызываемый Radix Select при открытии списка.
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = vi.fn();
+    }
+    server.listen({ onUnhandledRequest: 'bypass' });
+  });
   afterEach(() => {
     cleanup();
     server.resetHandlers();
@@ -76,15 +82,13 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     fireEvent.change(screen.getByPlaceholderText(ui.kb.fieldDescriptionPlaceholder), {
       target: { value: 'Правила оформления моделей' },
     });
-    // Выбираем акцентный цвет и добавляем правило доступа по роли.
+    // Выбираем акцентный цвет и добавляем правило доступа по роли через фирменный Select.
     fireEvent.click(screen.getByLabelText(`${ui.kb.fieldTone} 3`));
-    const selects = screen.getAllByRole('combobox');
-    // Последний комбобокс — выбор субъекта правила (роль).
-    fireEvent.change(selects[selects.length - 1]!, {
-      target: { value: '00000000-0000-4000-8000-00000000d001' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '+' }));
-    expect(screen.getAllByText('Инженер')).toHaveLength(2);
+    const subjectTrigger = screen.getByRole('combobox', { name: ui.kb.selectSubjectPlaceholder });
+    fireEvent.keyDown(subjectTrigger, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Инженер' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.add }));
+    expect(screen.getByLabelText(ui.common.remove)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());

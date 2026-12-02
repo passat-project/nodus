@@ -155,23 +155,8 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                   </div>
                 </div>
 
-                <div className="space-y-2 border-t border-border pt-4">
-                  <div className="flex items-center justify-between">
-                    <NodeLabel label={t.attachments} />
-                    {canEdit ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-1.5 text-xs"
-                        disabled={upload.isPending}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <Upload className="mr-1 size-3" />
-                        {t.uploadFile}
-                      </Button>
-                    ) : null}
-                  </div>
+                <div className="space-y-2.5 border-t border-border pt-4">
+                  <NodeLabel label={t.attachments} />
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -182,9 +167,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                       if (file) void handleFilePicked(file);
                     }}
                   />
-                  {page.attachments.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">—</p>
-                  ) : (
+                  {page.attachments.length > 0 ? (
                     <div className="space-y-1.5">
                       {page.attachments.map((att) => (
                         <div
@@ -221,7 +204,22 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                         </div>
                       ))}
                     </div>
-                  )}
+                  ) : !canEdit ? (
+                    <p className="text-xs text-muted-foreground">{t.attachmentsEmpty}</p>
+                  ) : null}
+                  {canEdit ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 w-full justify-center gap-1.5 text-xs"
+                      disabled={upload.isPending}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <Upload className="size-3.5" />
+                      {t.uploadFile}
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -254,8 +252,8 @@ function MetaPerson({
     <div className="space-y-1 text-xs">
       <div className="text-muted-foreground">{label}</div>
       <div className="flex items-start gap-2">
-        <PersonAvatar name={name} avatarUrl={avatarUrl} className="mt-0.5 size-5 shrink-0" />
-        <span className="min-w-0 flex-1 leading-snug font-medium text-foreground">{name}</span>
+        <PersonAvatar name={name} avatarUrl={avatarUrl} className="size-5 shrink-0" />
+        <span className="min-w-0 flex-1 pt-px leading-5 font-medium text-foreground">{name}</span>
       </div>
       {extra ? <div className="text-[11px] text-muted-foreground tabular-nums">{extra}</div> : null}
     </div>
