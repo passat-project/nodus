@@ -186,10 +186,13 @@ export function useHistoryLoader({
   );
 
   // Продолжение цепочки — после коммита СВОЕГО преппенда (геометрия свежая);
-  // чужой преппенд цепочку не продолжает.
+  // чужой преппенд цепочку не продолжает. В треде первым всегда идёт корень
+  // (#1089), поэтому сдвиг начала истории смотрим по первому ответу.
   useLayoutEffect(() => {
     const prev = prevItemsRef.current;
-    const prepended = prev !== items && items[0]?.id !== prev[0]?.id;
+    const firstHistoryId = (list: readonly ChatMessage[]): string | undefined =>
+      (threadRootId ? list.find((m) => m.id !== threadRootId) : list[0])?.id;
+    const prepended = prev !== items && firstHistoryId(items) !== firstHistoryId(prev);
     prevItemsRef.current = items;
     if (!prepended) return;
     const ownCommit = pendingCommitRef.current || loadingRef.current;
@@ -197,7 +200,7 @@ export function useHistoryLoader({
     if (!ownCommit) return;
     if (loadingRef.current) continueAfterFlightRef.current = true;
     else continueChainRef.current();
-  }, [items]);
+  }, [items, threadRootId]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;

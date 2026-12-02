@@ -43,22 +43,35 @@ export function hasOlderMessages(
  *  всегда остаются в хвосте после всех подтверждённых (`seq > 0`). */
 const seqOrder = (m: ChatMessage): number => (m.seq === 0 ? Number.POSITIVE_INFINITY : m.seq);
 
+/** Самый старый подтверждённый ответ/сообщение в кэше: в треде корень идёт
+ *  первым с seq старше всех ответов (#1089), поэтому его исключаем из расчёта
+ *  границы догрузки — иначе первая догрузка (nextCursor !== null) даёт
+ *  `olderArrived = false` и залипает на старом курсоре. */
+function oldestConfirmedSeq(
+  items: readonly ChatMessage[],
+  threadRootId: string | null,
+): number | undefined {
+  return items.find((m) => m.seq > 0 && m.id !== threadRootId)?.seq;
+}
+
 /** Преппендить собранные страницы (от самой старой к самой новой) в плоский
- *  кэш одним обновлением, сохранив все свежепришедшие по WS сообщения. */
+ *  кэш одним обновлением, сохранив все свежепришедшие по WS сообщения и
+ *  удержав корень треда первым блоком (возрастающий порядок seq, #1089). */
 function prependPages(
   queryClient: QueryClient,
   key: readonly unknown[],
   incoming: readonly ChatMessage[],
   nextCursor: string | null,
+  threadRootId: string | null,
 ): boolean {
   let progressed = false;
   queryClient.setQueryData<HistoryPage>(key, (old) => {
     if (!old) return { items: [...incoming], nextCursor };
     const known = new Set(old.items.map((m) => m.id));
-    const fresh = incoming.filter((m) => !known.has(m.id));
+    const fresh = incoming.filter((m) => !known.has(m.id) && m.id !== threadRootId);
     progressed = fresh.length > 0;
-    const oldestLoaded = incoming.find((m) => m.seq > 0)?.seq;
-    const prevOldest = old.oldestLoadedSeq ?? old.items.find((m) => m.seq > 0)?.seq;
+    const oldestLoaded = oldestConfirmedSeq(incoming, threadRootId);
+    const prevOldest = old.oldestLoadedSeq ?? oldestConfirmedSeq(old.items, threadRootId);
     const marker =
       oldestLoaded !== undefined
         ? Math.min(old.oldestLoadedSeq ?? Number.POSITIVE_INFINITY, oldestLoaded)
@@ -74,12 +87,15 @@ function prependPages(
         : nextCursor === null || olderArrived || incoming.length === 0
           ? nextCursor
           : old.nextCursor;
-    const mergedItems =
+    const root = threadRootId ? old.items.find((m) => m.id === threadRootId) : undefined;
+    const oldBody = root ? old.items.filter((m) => m.id !== root.id) : old.items;
+    const mergedBody =
       fresh.length === 0
-        ? old.items
+        ? oldBody
         : olderArrived || prevOldest === undefined
-          ? [...fresh, ...old.items]
-          : [...fresh, ...old.items].sort((a, b) => seqOrder(a) - seqOrder(b));
+          ? [...fresh, ...oldBody]
+          : [...fresh, ...oldBody].sort((a, b) => seqOrder(a) - seqOrder(b));
+    const mergedItems = root ? [root, ...mergedBody] : mergedBody;
     return {
       items: mergedItems,
       nextCursor: resolvedCursor,
@@ -120,7 +136,7 @@ export function ensureOlderPage(
     } catch {
       return false;
     }
-    return prependPages(queryClient, key, page.items, page.nextCursor);
+    return prependPages(queryClient, key, page.items, page.nextCursor, threadRootId);
   })();
   inflight.set(key.join('\u0000'), run);
   void run.finally(() => inflight.delete(key.join('\u0000')));
@@ -185,9 +201,9 @@ export function ensureHistoryUntil(
       for (let i = collectedPages.length - 1; i >= 0; i -= 1) {
         merged.push(...collectedPages[i]!);
       }
-      prependPages(queryClient, key, merged, lastCursor);
+      prependPages(queryClient, key, merged, lastCursor, threadRootId);
     } else if (lastCursor !== current.nextCursor) {
-      prependPages(queryClient, key, [], lastCursor);
+      prependPages(queryClient, key, [], lastCursor, threadRootId);
     }
     return found;
   })();

@@ -88,6 +88,8 @@ interface LoaderOptions {
   items: ChatMessage[];
   hasMore: boolean;
   onLoadMore: () => Promise<boolean>;
+  /** Идентификатор корня треда, если стенд имитирует ленту треда (#1089). */
+  threadRootId?: string | null;
 }
 
 interface StandProps {
@@ -114,6 +116,7 @@ function FeedStand({ blocks, layout, viewportRef, loader, pinBottom }: StandProp
   // даёт ленте только сентинел — как настоящая лента.
   const history = useHistoryLoader({
     conversationId: CONV,
+    threadRootId: loader?.threadRootId ?? null,
     viewportRef,
     hasMore: loader?.hasMore ?? false,
     items: loader?.items ?? NO_ITEMS,

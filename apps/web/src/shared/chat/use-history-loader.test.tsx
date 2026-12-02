@@ -178,4 +178,24 @@ describe('useHistoryLoader — непрерывная догрузка (#1125) �
     });
     expect(onLoadMore).toHaveBeenCalledTimes(2);
   });
+
+  it('тред с корнем первым: короткая догрузка продолжает цепочку по смене первого ответа (#1089)', async () => {
+    const layout = new FeedLayout();
+    const tail = Array.from({ length: 30 }, (_, i) => `f${i}`);
+    const onLoadMore = vi.fn(async () => true);
+    const loader = (items: string[], hasMore = true) => ({
+      items: items.map(m),
+      hasMore,
+      onLoadMore,
+      threadRootId: 'root',
+    });
+    const feed = mountFeed(layout, blocksOf('root', 'a', ...tail), loader(['root', 'a', ...tail]));
+    feed.scrollTo(400);
+
+    await trigger();
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    // Корень остаётся в items[0], новый ответ встаёт в items[1] — цепочка продолжается.
+    feed.renderBlocks(blocksOf('root', 'p1', 'a', ...tail), loader(['root', 'p1', 'a', ...tail]));
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+  });
 });
