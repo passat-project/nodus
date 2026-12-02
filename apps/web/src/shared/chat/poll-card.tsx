@@ -1,13 +1,13 @@
 import type { ChatMessage, PollVoter, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Check, Clock, Flag, ListChecks, Lock, Users } from 'lucide-react';
+import { Check, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatDateTimeShort } from '../lib/format.js';
 import { PollCardMenu } from './poll-card-menu.js';
 import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
 import { PollAddOptionAction } from './poll-add-option.js';
+import { PollHints } from './poll-hints.js';
 import { PollOptionResult } from './poll-option-result.js';
 import { PollVoterFaces } from './poll-voter-faces.js';
 import { usePollClose, usePollExport, usePollVoters, usePollVote } from './poll-mutations.js';
@@ -238,38 +238,7 @@ function PollCardBody({
         </button>
       ) : null}
 
-      {poll.anonymous || poll.multiple || closedNow || poll.closesAt ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-current/70">
-          {poll.anonymous ? (
-            <span className="inline-flex items-center" title={ui.chat.poll.anonymousNote}>
-              <Lock className="size-3.5" strokeWidth={2} aria-hidden />
-              <span className="sr-only">{ui.chat.poll.anonymousNote}</span>
-            </span>
-          ) : null}
-          {poll.multiple ? (
-            <span className="inline-flex items-center" title={ui.chat.poll.multipleNote}>
-              <ListChecks className="size-3.5" strokeWidth={2} aria-hidden />
-              <span className="sr-only">{ui.chat.poll.multipleNote}</span>
-            </span>
-          ) : null}
-          {closedNow ? (
-            <span className="inline-flex items-center" title={ui.chat.poll.closed}>
-              <Flag className="size-3.5" strokeWidth={2} aria-hidden />
-              <span className="sr-only">{ui.chat.poll.closed}</span>
-            </span>
-          ) : poll.closesAt ? (
-            <span
-              className="inline-flex items-center"
-              title={ui.chat.poll.closesAt(formatDateTimeShort(poll.closesAt))}
-            >
-              <Clock className="size-3.5" strokeWidth={2} aria-hidden />
-              <span className="sr-only">
-                {ui.chat.poll.closesAt(formatDateTimeShort(poll.closesAt))}
-              </span>
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      <PollHints poll={poll} closedNow={closedNow} />
 
       {showInlineVoters ? (
         <button
