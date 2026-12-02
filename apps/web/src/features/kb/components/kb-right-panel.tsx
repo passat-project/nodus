@@ -30,7 +30,7 @@ export interface KbRightPanelProps {
 
 /**
  * Выдвижная правая колонка статьи БЗ (#1208):
- * обёртка смонтирована постоянно (`w-0` / `w-64` для плавного раскрытия без рывка, канон `nodus-ui-style`),
+ * обёртка смонтирована постоянно (`w-0` / `w-56` для плавного раскрытия без рывка, канон `nodus-ui-style`),
  * содержит оглавление TOC, метаданные и вложения статьи, а также историю версий с восстановлением.
  */
 export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightPanelProps) {

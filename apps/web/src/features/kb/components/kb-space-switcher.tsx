@@ -216,14 +216,14 @@ export function KbProjectSpaceSwitcher({
 
         {linkedSpaces.length > 0 ? (
           <>
-            <DropdownMenuSeparator />
+            {ownSpace || canManage ? <DropdownMenuSeparator /> : null}
             <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
               {t.linkedSpacesTitle}
             </DropdownMenuLabel>
             {linkedSpaces.map((linked) => {
               const active = linked.id === activeSpaceId;
               return (
-                <div key={linked.id} className="flex items-center gap-0.5 pr-1">
+                <div key={linked.id} role="group" className="flex items-center gap-0.5 pr-1">
                   <DropdownMenuItem
                     onSelect={() => onSelectSpace(linked.id)}
                     className="min-w-0 flex-1 gap-2 py-1.5"
@@ -235,15 +235,14 @@ export function KbProjectSpaceSwitcher({
                     {active ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
                   </DropdownMenuItem>
                   {canManage ? (
-                    <button
-                      type="button"
+                    <DropdownMenuItem
+                      onSelect={() => onUnlinkSpace(linked.id)}
                       title={t.unlinkSpace}
-                      aria-label={t.unlinkSpace}
-                      onClick={() => onUnlinkSpace(linked.id)}
-                      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-danger"
+                      aria-label={`${t.unlinkSpace}: ${linked.name}`}
+                      className="flex size-7 shrink-0 items-center justify-center p-0 text-muted-foreground focus:text-danger"
                     >
                       <Unlink className="size-3.5" />
-                    </button>
+                    </DropdownMenuItem>
                   ) : null}
                 </div>
               );

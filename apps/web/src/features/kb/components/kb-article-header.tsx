@@ -87,7 +87,11 @@ export function KbArticleHeader({
           page.breadcrumbs.map((crumb, index) => (
             <span key={crumb.id} className="flex min-w-0 items-center gap-1.5">
               {index === 0 ? (
-                <Folder className="size-3.5 shrink-0 opacity-70" />
+                crumb.kind === 'folder' ? (
+                  <Folder className="size-3.5 shrink-0 opacity-70" />
+                ) : (
+                  <FileText className="size-3.5 shrink-0 opacity-70" />
+                )
               ) : (
                 <ChevronRight className="size-3.5 shrink-0 opacity-60" />
               )}

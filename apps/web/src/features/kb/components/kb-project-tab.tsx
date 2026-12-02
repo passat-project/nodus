@@ -66,6 +66,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
 
   /** Создаёт собственную базу знаний проекта 1-к-1 и сразу открывает её во вкладке. */
   const handleCreateOwnSpace = async () => {
+    if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
     const created = await createSpace.mutateAsync({
       kind: 'project',
       projectId,
@@ -76,6 +77,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
       editMode: 'restricted',
       projectEditMode: 'participants',
     });
+    setWorkspaceDirty(false);
     setActiveSpaceId(created.id);
     setSelectedPageId(null);
   };
@@ -157,7 +159,9 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
                   type="button"
                   disabled={link.isPending}
                   onClick={() => {
+                    if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
                     void link.mutateAsync(space.id).then(() => {
+                      setWorkspaceDirty(false);
                       setLinkDialogOpen(false);
                       setActiveSpaceId(space.id);
                       setSelectedPageId(null);
