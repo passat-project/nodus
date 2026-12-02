@@ -62,7 +62,7 @@ export function useCanvasView(viewportRef: RefObject<HTMLDivElement | null>) {
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement | null;
-    // События из порталов Radix (меню «⋯» карточки, диалоги, поповеры) React
+    // События из порталов Radix (меню «⋯» панели, диалоги, поповеры) React
     // всплывает по ДЕРЕВУ КОМПОНЕНТОВ — они приходят сюда, хотя в DOM живут в
     // body. Без этой проверки pointerdown на пункте меню начинал панораму и
     // забирал pointer capture: пункт не получал click, полотно ехало (#768).

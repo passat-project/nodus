@@ -247,13 +247,6 @@ export function EmployeesPage() {
             onCreateDepartment={() => setDeptDialog({ open: true, parentId: null, editing: null })}
             onSelect={selectDepartment}
             onCreateChild={(parentId) => setDeptDialog({ open: true, parentId, editing: null })}
-            onInvite={(node) => {
-              setInviteDepartmentId(node.id);
-              setInviteOpen(true);
-            }}
-            onEdit={(node) => setDeptDialog({ open: true, parentId: null, editing: node })}
-            onTransfer={setTransferNode}
-            onDelete={setDeleteNode}
             onLocateMe={meItem ? () => pickEmployee(meItem) : undefined}
           />
         )}

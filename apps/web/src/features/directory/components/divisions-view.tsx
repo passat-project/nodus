@@ -60,10 +60,6 @@ export function DivisionsView({
   statsById,
   onSelect,
   onCreateChild,
-  onInvite,
-  onEdit,
-  onTransfer,
-  onDelete,
   onLocateMe,
 }: {
   roots: DepartmentNode[];
@@ -78,14 +74,6 @@ export function DivisionsView({
   statsById: ReadonlyMap<string, DepartmentCardStats>;
   onSelect: (id: string) => void;
   onCreateChild: (parentId: string) => void;
-  /** «⋯» карточки: приглашение в Nodus с предвыбранным подразделением (#101). */
-  onInvite: (node: DepartmentNode) => void;
-  /** «⋯» карточки: правка подразделения. */
-  onEdit: (node: DepartmentNode) => void;
-  /** «⋯» карточки: перевод сотрудника в подразделение (#881). */
-  onTransfer: (node: DepartmentNode) => void;
-  /** «⋯» карточки: удаление с переносом (#881). */
-  onDelete: (node: DepartmentNode) => void;
   /** «Найти меня»: выбор себя через поиск (нет обработчика — нет кнопки). */
   onLocateMe?: () => void;
 }) {
@@ -244,10 +232,6 @@ export function DivisionsView({
                 onSelect={selectNode}
                 onToggle={toggleNode}
                 onCreateChild={onCreateChild}
-                onInvite={onInvite}
-                onEdit={onEdit}
-                onTransfer={onTransfer}
-                onDelete={onDelete}
               />
             ))}
           </div>

@@ -34,10 +34,6 @@ export function EmployeesStructureCanvas({
   onCreateDepartment,
   onSelect,
   onCreateChild,
-  onInvite,
-  onEdit,
-  onTransfer,
-  onDelete,
   onLocateMe,
 }: {
   loading: boolean;
@@ -53,10 +49,6 @@ export function EmployeesStructureCanvas({
   onCreateDepartment: () => void;
   onSelect: (id: string) => void;
   onCreateChild: (parentId: string) => void;
-  onInvite: (node: DepartmentNode) => void;
-  onEdit: (node: DepartmentNode) => void;
-  onTransfer: (node: DepartmentNode) => void;
-  onDelete: (node: DepartmentNode) => void;
   onLocateMe?: () => void;
 }) {
   if (loading) {
@@ -128,10 +120,6 @@ export function EmployeesStructureCanvas({
       statsById={statsById}
       onSelect={onSelect}
       onCreateChild={onCreateChild}
-      onInvite={onInvite}
-      onEdit={onEdit}
-      onTransfer={onTransfer}
-      onDelete={onDelete}
       onLocateMe={onLocateMe}
     />
   );
