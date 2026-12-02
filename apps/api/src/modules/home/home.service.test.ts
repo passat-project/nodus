@@ -46,6 +46,20 @@ describe('pickUpcomingBirthdays', () => {
     expect(got[0]!.isToday).toBe(false);
   });
 
+  it('«сегодня» — по поясу компании, а не по UTC сервера', () => {
+    // 02.10 00:30 в Минске, а в UTC ещё 01.10.
+    const at = new Date('2026-10-01T21:30:00.000Z');
+    const got = pickUpcomingBirthdays(
+      [U('today', '1990-10-02'), U('yesterday', '1990-10-01')],
+      at,
+      14,
+      8,
+      'Europe/Minsk',
+    );
+    expect(got.map((x) => x.user.id)).toEqual(['today']);
+    expect(got[0]!.isToday).toBe(true);
+  });
+
   it('29 февраля в невисокосный год не теряет человека (1 марта)', () => {
     const got = pickUpcomingBirthdays(
       [U('leap', '2000-02-29')],
