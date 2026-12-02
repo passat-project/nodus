@@ -2,7 +2,6 @@ import type { ChatMessage, PollVoter, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Check, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { PollCardMenu } from './poll-card-menu.js';
@@ -229,14 +228,14 @@ function PollCardBody({
       ) : null}
 
       {localPick && canVoteNow && !voted ? (
-        <Button
+        <button
           type="button"
           onClick={submitVote}
           disabled={selected.length === 0 || disabled || vote.isPending}
-          className="w-full"
+          className="h-8 w-full rounded-lg bg-current/15 text-sm font-medium text-current transition-colors hover:bg-current/20 disabled:cursor-default disabled:opacity-50"
         >
           {ui.chat.poll.vote}
-        </Button>
+        </button>
       ) : null}
 
       <PollHints poll={poll} closedNow={closedNow} />
