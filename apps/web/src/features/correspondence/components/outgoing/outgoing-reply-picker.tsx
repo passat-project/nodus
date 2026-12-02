@@ -153,10 +153,10 @@ export function OutgoingReplyPicker({
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
-            <span className="inline-flex items-end">
+            <span className="inline-flex translate-y-px items-end">
               <Filter className="size-3.5" />
               {activeFilters > 0 ? (
-                <span className="-ml-0.5 text-[10px] leading-none font-semibold tabular-nums">
+                <span className="-ml-0.5 translate-y-[1.5px] text-[9px] leading-none font-semibold tabular-nums">
                   {activeFilters}
                 </span>
               ) : null}
