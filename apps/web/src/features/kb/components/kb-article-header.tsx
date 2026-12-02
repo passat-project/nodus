@@ -98,13 +98,17 @@ export function KbArticleHeader({
         {page?.breadcrumbs.map((crumb) => (
           <span key={crumb.id} className="flex min-w-0 items-center gap-1">
             <ChevronRight className="size-3.5 shrink-0 opacity-60" />
-            <button
-              type="button"
-              onClick={() => onSelectBreadcrumb(crumb.id)}
-              className="truncate font-medium transition-colors hover:text-foreground hover:underline"
-            >
-              {crumb.title}
-            </button>
+            {crumb.kind === 'folder' ? (
+              <span className="truncate font-medium text-muted-foreground">{crumb.title}</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onSelectBreadcrumb(crumb.id)}
+                className="truncate font-medium transition-colors hover:text-foreground hover:underline"
+              >
+                {crumb.title}
+              </button>
+            )}
           </span>
         ))}
       </nav>

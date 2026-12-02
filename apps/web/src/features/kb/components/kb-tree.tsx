@@ -33,6 +33,7 @@ export interface KbTreeProps {
   onToggleArchived: (value: boolean) => void;
   onSelectPage: (pageId: string) => void;
   onCreateNode: (kind: 'folder' | 'page', parentId: string | null) => void;
+  onRename: (item: KbTreeItem) => void;
   onTogglePin: (item: KbTreeItem) => void;
   onArchive: (item: KbTreeItem) => void;
   onRestore: (item: KbTreeItem) => void;
@@ -54,6 +55,7 @@ export function KbTree({
   onToggleArchived,
   onSelectPage,
   onCreateNode,
+  onRename,
   onTogglePin,
   onArchive,
   onRestore,
@@ -265,6 +267,7 @@ export function KbTree({
                     onToggleCollapse={toggleCollapse}
                     onSelectPage={onSelectPage}
                     onCreateNode={onCreateNode}
+                    onRename={onRename}
                     onTogglePin={onTogglePin}
                     onArchive={onArchive}
                     onRestore={onRestore}

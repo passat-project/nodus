@@ -143,10 +143,16 @@ export function useUpdateKbPage(spaceId: string, options: { silentConflict?: boo
       }
       toastApiError(err);
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, { input }) => {
       qc.setQueryData<KbPageDetail>(kbKeys.page(updated.id), updated);
       void qc.invalidateQueries({ queryKey: kbKeys.revisions(updated.id) });
       void qc.invalidateQueries({ queryKey: kbKeys.spaces() });
+      // При смене заголовка обновляем оба варианта дерева и хлебные крошки вложенных статей.
+      if (input.title !== undefined) {
+        void qc.invalidateQueries({ queryKey: kbKeys.tree(spaceId, false) });
+        void qc.invalidateQueries({ queryKey: kbKeys.tree(spaceId, true) });
+        void qc.invalidateQueries({ queryKey: kbKeys.pages() });
+      }
     },
   });
 }

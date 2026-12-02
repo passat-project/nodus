@@ -14,7 +14,7 @@ import { KbPage } from '../pages/kb-page.js';
 
 /**
  * Поведенческие UI-тесты основного экрана `/kb` (`KbPage`, `KbSpaceWorkspace`, `KbTree`,
- * `KbArticleHeader`, `KbRightPanel`, `KbRevisionsPanel`, `KbCreateNodeDialog`) (#1208).
+ * `KbArticleHeader`, `KbRightPanel`, `KbRevisionsPanel`, `KbNodeTitleDialog`) (#1208).
  */
 const navMocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -123,21 +123,30 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     // Дожидаемся перерисовки дерева после смены фильтра includeArchived.
     await screen.findByRole('button', { name: 'Навигация и единый поиск' });
 
-    // ПКМ по узлу дерева открывает контекстное меню, а серия быстрых двойных кликов сворачивает и разворачивает папку.
+    // ПКМ по папке открывает контекстное меню (без «Закрепить») и переименовывает папку;
+    // одиночный клик сворачивает и снова разворачивает ветку без сброса открытой статьи справа.
     const folderBtn = screen.getAllByRole('button', { name: 'Начало работы' })[0]!;
     fireEvent.contextMenu(folderBtn, { button: 2, clientX: 10, clientY: 10 });
     expect(await screen.findByText(ui.kb.newChildPage)).toBeTruthy();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    fireEvent.click(folderBtn, { detail: 1 });
-    fireEvent.click(folderBtn, { detail: 2 });
+    expect(screen.queryByText(ui.kb.pinPage)).toBeNull();
+    fireEvent.click(screen.getByText(ui.kb.rename));
+    const renameInput = await screen.findByPlaceholderText(ui.kb.titlePlaceholder);
+    fireEvent.change(renameInput, { target: { value: 'Быстрый старт' } });
+    fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
+    const renamedFolderBtn = await screen.findByRole('button', { name: 'Быстрый старт' });
+
+    fireEvent.click(renamedFolderBtn);
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Навигация и единый поиск' })).toBeNull();
     });
-    fireEvent.click(folderBtn, { detail: 3 });
-    fireEvent.click(folderBtn, { detail: 4 });
+    fireEvent.click(renamedFolderBtn);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Навигация и единый поиск' })).toBeTruthy();
     });
+    // Открытая справа статья при кликах по папке не сбрасывается.
+    expect(
+      screen.getByRole('heading', { name: 'Добро пожаловать в Nodus (обновлено)' }),
+    ).toBeTruthy();
 
     // Открытие настроек базы знаний через выпадающий переключатель базы в хлебных крошках.
     const spaceSwitcher = screen.getByRole('button', { name: ui.kb.tabSpaces });
@@ -163,7 +172,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     });
   });
 
-  it('показывает заглушку для папки и экран обзора при выборе базы без открытой статьи', async () => {
+  it('перенаправляет прямую ссылку на папку на её первую статью и переключает базы знаний', async () => {
     useAuthStore.setState({
       user: {
         id: '00000000-0000-4000-8000-000000000001',
@@ -179,8 +188,14 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     };
 
     renderWithQuery(<KbPage />);
+    // Прямой URL папки автоматически переводит на первую неархивную статью внутри неё.
     await waitFor(() => {
-      expect(screen.getByText(ui.kb.folderEmptyBody)).toBeTruthy();
+      expect(navMocks.navigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: '/kb/pages/$pageId',
+          params: { pageId: '00000000-0000-4000-8000-00000000b102' },
+        }),
+      );
     });
 
     // Открываем переключатель баз знаний и создаём новую базу знаний из его меню.

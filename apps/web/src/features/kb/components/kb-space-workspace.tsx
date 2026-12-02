@@ -12,7 +12,7 @@ import {
   useMoveKbPage,
   useUpdateKbPage,
 } from '../api/kb-queries.js';
-import { pickDefaultKbPageId } from '../lib/kb-tree-utils.js';
+import { pickDefaultKbPageId, pickFirstKbPageInFolder } from '../lib/kb-tree-utils.js';
 import { KbArticleHeader } from './kb-article-header.js';
 import { parseKbVersionConflict } from './kb-editor-helpers.js';
 import { KbEditor, type KbVersionConflictInfo } from './kb-editor.js';
@@ -20,11 +20,12 @@ import { KbRightPanel } from './kb-right-panel.js';
 import { KbSpaceDialog } from './kb-space-dialog.js';
 import {
   KbArticleSkeleton,
-  KbCreateNodeDialog,
+  KbNodeTitleDialog,
   KbPageReaderBody,
   KbReadOnlyBanner,
   KbSpaceOverview,
   KbTreeSkeleton,
+  type KbNodeDialogState,
 } from './kb-space-overview.js';
 import { KbTree } from './kb-tree.js';
 
@@ -67,11 +68,9 @@ export function KbSpaceWorkspace({
   const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'toc' | 'revisions'>('toc');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [createDialog, setCreateDialog] = useState<{
-    kind: 'folder' | 'page';
-    parentId: string | null;
-  } | null>(null);
-  const [newNodeTitle, setNewNodeTitle] = useState('');
+  /** Состояние универсального диалога создания/переименования узла дерева БЗ. */
+  const [nodeDialog, setNodeDialog] = useState<KbNodeDialogState | null>(null);
+  const [nodeDialogTitle, setNodeDialogTitle] = useState('');
   /** ID только что созданной статьи, которую нужно открыть сразу в редакторе после смены `selectedPageId`. */
   const pendingEditPageIdRef = useRef<string | null>(null);
 
@@ -99,6 +98,13 @@ export function KbSpaceWorkspace({
     }
   }, [onSelectPage, selectedPageId, tree]);
 
+  // При прямом переходе по старой ссылке на папку открываем её первую неархивную статью (или обзор).
+  useEffect(() => {
+    if (page?.kind !== 'folder' || !tree) return;
+    const nextId = pickFirstKbPageInFolder(tree.items, page.id) ?? pickDefaultKbPageId(tree.items);
+    onSelectPage(nextId && nextId !== page.id ? nextId : null);
+  }, [onSelectPage, page?.id, page?.kind, tree]);
+
   // При внешней смене страницы (Ctrl+K, переключение базы) сбрасываем режим редактирования и грязный флаг.
   useEffect(() => {
     if (selectedPageId && pendingEditPageIdRef.current === selectedPageId) {
@@ -121,24 +127,33 @@ export function KbSpaceWorkspace({
     [dirty, editing, onSelectPage, resetEditor],
   );
 
-  const handleCreateSubmit = async (event: React.FormEvent) => {
+  /** Создаёт новый узел дерева БЗ либо переименовывает существующий по ПКМ-меню. */
+  const handleNodeDialogSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!createDialog || !newNodeTitle.trim()) return;
+    const trimmed = nodeDialogTitle.trim();
+    if (!nodeDialog || !trimmed) return;
+    if (nodeDialog.mode === 'rename') {
+      await updatePage.mutateAsync({ pageId: nodeDialog.id, input: { title: trimmed } });
+      setNodeDialog(null);
+      setNodeDialogTitle('');
+      return;
+    }
     const created = await createPage.mutateAsync({
-      kind: createDialog.kind,
-      parentId: createDialog.parentId,
-      title: newNodeTitle.trim(),
+      kind: nodeDialog.kind,
+      parentId: nodeDialog.parentId,
+      title: trimmed,
       contentMarkdown: '',
       status: 'published',
       isPinned: false,
     });
-    setCreateDialog(null);
-    setNewNodeTitle('');
+    setNodeDialog(null);
+    setNodeDialogTitle('');
+    // Новая папка остаётся контейнером слева без сброса открытой статьи; статью сразу открываем в редакторе.
     if (created.kind === 'page') {
       pendingEditPageIdRef.current = created.id;
       setEditing(true);
+      onSelectPage(created.id);
     }
-    onSelectPage(created.id);
   };
 
   const handleSaveEditor = async (payload: {
@@ -185,10 +200,16 @@ export function KbSpaceWorkspace({
   const canEdit = Boolean(space?.access.canEdit);
   const canManage = Boolean(space?.access.canManage);
   const treeItems = tree?.items ?? [];
+  /** Открытая статья (папки не отображаются справа и автоматически переводятся на первую дочернюю статью). */
+  const activePage = page?.kind === 'folder' ? null : (page ?? null);
   const openSettings = () => setSettingsOpen(true);
   const openCreate = (kind: 'folder' | 'page', parentId: string | null) => {
-    setCreateDialog({ kind, parentId });
-    setNewNodeTitle('');
+    setNodeDialog({ mode: 'create', kind, parentId });
+    setNodeDialogTitle('');
+  };
+  const openRename = (item: KbTreeItem) => {
+    setNodeDialog({ mode: 'rename', id: item.id });
+    setNodeDialogTitle(item.title);
   };
   const togglePin = (item: Pick<KbTreeItem, 'id' | 'isPinned'>) =>
     updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } });
@@ -214,6 +235,7 @@ export function KbSpaceWorkspace({
               onToggleArchived={setIncludeArchived}
               onSelectPage={guardSelectPage}
               onCreateNode={openCreate}
+              onRename={openRename}
               onTogglePin={togglePin}
               onArchive={(item) => void handleArchiveItem(item)}
               onRestore={(item) => lifecycle.restore.mutate(item.id)}
@@ -227,7 +249,7 @@ export function KbSpaceWorkspace({
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
           <KbArticleHeader
-            page={page ?? null}
+            page={activePage}
             spaceName={space?.name}
             editing={editing}
             rightOpen={rightOpen}
@@ -238,30 +260,22 @@ export function KbSpaceWorkspace({
               setEditing(true);
             }}
             onPublishToggle={() => {
-              if (!page) return;
+              if (!activePage) return;
               updatePage.mutate({
-                pageId: page.id,
-                input: { status: page.status === 'published' ? 'draft' : 'published' },
+                pageId: activePage.id,
+                input: { status: activePage.status === 'published' ? 'draft' : 'published' },
               });
             }}
-            onTogglePin={() => {
-              if (page) togglePin(page);
-            }}
+            onTogglePin={() => activePage && togglePin(activePage)}
             onToggleRightPanel={() => setRightOpen((prev) => !prev)}
-            onArchive={() => {
-              if (page) void handleArchiveItem(page);
-            }}
-            onRestore={() => {
-              if (page) lifecycle.restore.mutate(page.id);
-            }}
-            onDelete={() => {
-              if (page) void handleDeleteItem(page);
-            }}
+            onArchive={() => activePage && void handleArchiveItem(activePage)}
+            onRestore={() => activePage && lifecycle.restore.mutate(activePage.id)}
+            onDelete={() => activePage && void handleDeleteItem(activePage)}
             onOpenSpaceSettings={openSettings}
           />
 
-          {!page ? (
-            selectedPageId && pageLoading ? (
+          {!activePage ? (
+            selectedPageId && (pageLoading || page?.kind === 'folder') ? (
               <KbArticleSkeleton />
             ) : (
               <KbSpaceOverview
@@ -274,12 +288,12 @@ export function KbSpaceWorkspace({
             )
           ) : (
             <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-              {editing && page.access.canEdit && page.status !== 'archived' ? (
+              {editing && activePage.access.canEdit && activePage.status !== 'archived' ? (
                 <KbEditor
-                  key={`${page.id}-v${page.version}`}
-                  initialTitle={page.title}
-                  initialMarkdown={page.contentMarkdown}
-                  attachments={page.attachments}
+                  key={`${activePage.id}-v${activePage.version}`}
+                  initialTitle={activePage.title}
+                  initialMarkdown={activePage.contentMarkdown}
+                  attachments={activePage.attachments}
                   saving={updatePage.isPending}
                   conflict={conflict}
                   onSave={handleSaveEditor}
@@ -295,33 +309,28 @@ export function KbSpaceWorkspace({
                   onDirtyChange={setDirty}
                 />
               ) : (
-                <KbPageReaderBody
-                  page={page}
-                  canEdit={canEdit}
-                  onCreateChild={openCreate}
-                  onNavigatePage={guardSelectPage}
-                />
+                <KbPageReaderBody page={activePage} onNavigatePage={guardSelectPage} />
               )}
             </div>
           )}
         </div>
 
         <KbRightPanel
-          open={Boolean(page) && rightOpen && !editing && page?.kind === 'page'}
+          open={Boolean(activePage) && rightOpen && !editing}
           tab={rightTab}
-          page={page ?? null}
+          page={activePage}
           onTabChange={setRightTab}
           onClose={() => setRightOpen(false)}
         />
       </div>
 
-      <KbCreateNodeDialog
-        kind={createDialog?.kind ?? null}
-        title={newNodeTitle}
-        pending={createPage.isPending}
-        onTitleChange={setNewNodeTitle}
-        onClose={() => setCreateDialog(null)}
-        onSubmit={(e) => void handleCreateSubmit(e)}
+      <KbNodeTitleDialog
+        dialog={nodeDialog}
+        title={nodeDialogTitle}
+        pending={createPage.isPending || updatePage.isPending}
+        onTitleChange={setNodeDialogTitle}
+        onClose={() => setNodeDialog(null)}
+        onSubmit={(e) => void handleNodeDialogSubmit(e)}
       />
 
       {settingsOpen ? (

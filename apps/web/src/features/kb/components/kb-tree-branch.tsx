@@ -8,6 +8,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Pencil,
   Pin,
   PinOff,
   RotateCcw,
@@ -54,6 +55,7 @@ export interface KbTreeBranchViewProps {
   onToggleCollapse: (id: string) => void;
   onSelectPage: (pageId: string) => void;
   onCreateNode: (kind: 'folder' | 'page', parentId: string | null) => void;
+  onRename: (item: KbTreeItem) => void;
   onTogglePin: (item: KbTreeItem) => void;
   onArchive: (item: KbTreeItem) => void;
   onRestore: (item: KbTreeItem) => void;
@@ -61,8 +63,8 @@ export interface KbTreeBranchViewProps {
 }
 
 /**
- * Рекурсивный узел дерева папок и статей базы знаний с DnD, двойным кликом
- * раскрытия веток и контекстным меню по правому клику мыши без ховер-кнопок (#1208).
+ * Рекурсивный узел дерева папок и статей базы знаний с DnD, мгновенным раскрытием
+ * папок-контейнеров по клику (модель Confluence/Obsidian) и ПКМ-меню (#1208).
  * Вынесен из `kb-tree.tsx` по правилу I5 (≤ 300 строк).
  */
 export function KbTreeBranchView({
@@ -73,15 +75,17 @@ export function KbTreeBranchView({
   onToggleCollapse,
   onSelectPage,
   onCreateNode,
+  onRename,
   onTogglePin,
   onArchive,
   onRestore,
   onDelete,
 }: KbTreeBranchViewProps) {
   const { item, children, depth } = branch;
-  const hasChildren = children.length > 0 || item.kind === 'folder';
+  const isFolder = item.kind === 'folder';
+  const hasChildren = children.length > 0 || isFolder;
   const isExpanded = !collapsed.has(item.id);
-  const selected = selectedPageId === item.id;
+  const selected = !isFolder && selectedPageId === item.id;
   const draggableEnabled = canEdit && item.status !== 'archived';
 
   const {
@@ -136,16 +140,22 @@ export function KbTreeBranchView({
         type="button"
         {...attributes}
         {...listeners}
+        aria-expanded={isFolder ? isExpanded : undefined}
         onClick={(event) => {
+          // Папка — чистый контейнер (модель Confluence/Obsidian): клик раскрывает/сворачивает
+          // ветку без сброса открытой статьи справа. Статья открывается одиночным кликом,
+          // а её вложенные подстраницы переключаются двойным кликом (чётные detail).
+          if (isFolder) {
+            onToggleCollapse(item.id);
+            return;
+          }
           if (event.detail <= 1) onSelectPage(item.id);
-          // Нативный dblclick в браузере срабатывает только при detail === 2 и молчит на 4-м/6-м клике без паузы 500мс;
-          // обработка чётных кликов позволяет быстро сворачивать и разворачивать папку сериями без задержки.
           if (hasChildren && event.detail >= 2 && event.detail % 2 === 0) {
             onToggleCollapse(item.id);
           }
         }}
         onDoubleClick={(event) => {
-          if (hasChildren && event.detail === 0) onToggleCollapse(item.id);
+          if (!isFolder && hasChildren && event.detail === 0) onToggleCollapse(item.id);
         }}
         className="flex min-w-0 flex-1 items-start gap-2 py-1.5 text-left select-none"
       >
@@ -186,10 +196,16 @@ export function KbTreeBranchView({
                   <FolderPlus className="size-4" />
                   {t.newChildFolder}
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={() => onTogglePin(item)}>
-                  {item.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                  {item.isPinned ? t.unpinPage : t.pinPage}
+                <ContextMenuItem onSelect={() => onRename(item)}>
+                  <Pencil className="size-4" />
+                  {t.rename}
                 </ContextMenuItem>
+                {!isFolder ? (
+                  <ContextMenuItem onSelect={() => onTogglePin(item)}>
+                    {item.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+                    {item.isPinned ? t.unpinPage : t.pinPage}
+                  </ContextMenuItem>
+                ) : null}
                 <ContextMenuSeparator />
                 <ContextMenuItem onSelect={() => onArchive(item)}>
                   <Archive className="size-4" />
@@ -232,6 +248,7 @@ export function KbTreeBranchView({
               onToggleCollapse={onToggleCollapse}
               onSelectPage={onSelectPage}
               onCreateNode={onCreateNode}
+              onRename={onRename}
               onTogglePin={onTogglePin}
               onArchive={onArchive}
               onRestore={onRestore}

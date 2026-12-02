@@ -109,3 +109,30 @@ export function filterKbTreeItems(
   }
   return items.filter((item) => keepIds.has(item.id));
 }
+
+/** Находит первую неархивную статью внутри указанной папки (при переходе по прямой ссылке на папку). */
+export function pickFirstKbPageInFolder(
+  items: readonly KbTreeItem[],
+  folderId: string,
+): string | null {
+  const branches = buildKbTree(items);
+  const findBranch = (list: readonly KbTreeBranch[]): KbTreeBranch | null => {
+    for (const node of list) {
+      if (node.item.id === folderId) return node;
+      const found = findBranch(node.children);
+      if (found) return found;
+    }
+    return null;
+  };
+  const root = findBranch(branches);
+  if (!root) return null;
+  const stack = [...root.children];
+  while (stack.length > 0) {
+    const current = stack.shift()!;
+    if (current.item.kind === 'page' && current.item.status !== 'archived') {
+      return current.item.id;
+    }
+    stack.unshift(...current.children);
+  }
+  return null;
+}

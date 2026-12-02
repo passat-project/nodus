@@ -18,9 +18,15 @@ import { KbMarkdownView } from './kb-markdown-view.js';
 const t = ui.kb;
 
 /**
- * Экран обзора базы знаний (когда не выбрана статья) и модальный диалог создания узла (#1208).
+ * Экран обзора базы знаний (когда не выбрана статья), область чтения статьи
+ * и универсальный диалог создания/переименования узла (#1208).
  * Вынесены из `kb-space-workspace.tsx` по правилу I5 (≤ 300 строк).
  */
+
+/** Состояние диалога создания новой папки/статьи или переименования существующего узла БЗ. */
+export type KbNodeDialogState =
+  | { mode: 'create'; kind: 'folder' | 'page'; parentId: string | null }
+  | { mode: 'rename'; id: string };
 
 /** Стартовый экран пустой или обзорной базы знаний с быстрым созданием и списком недавних статей. */
 export function KbSpaceOverview({
@@ -95,27 +101,31 @@ export function KbSpaceOverview({
   );
 }
 
-/** Диалог создания новой папки или статьи в базе знаний. */
-export function KbCreateNodeDialog({
-  kind,
+/** Диалог создания новой папки/статьи или переименования существующего узла дерева БЗ. */
+export function KbNodeTitleDialog({
+  dialog,
   title,
   pending,
   onTitleChange,
   onClose,
   onSubmit,
 }: {
-  kind: 'folder' | 'page' | null;
+  dialog: KbNodeDialogState | null;
   title: string;
   pending: boolean;
   onTitleChange: (value: string) => void;
   onClose: () => void;
   onSubmit: (event: React.FormEvent) => void;
 }) {
+  /** Заголовок модального окна в зависимости от режима (создание или переименование). */
+  const heading =
+    dialog?.mode === 'rename' ? t.rename : dialog?.kind === 'folder' ? t.newFolder : t.newPage;
+
   return (
-    <Dialog open={kind !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={dialog !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent onInteractOutside={(event) => event.preventDefault()} className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{kind === 'folder' ? t.newFolder : t.newPage}</DialogTitle>
+          <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
         <form onSubmit={onSubmit} className="space-y-4">
           <Input
@@ -130,7 +140,7 @@ export function KbCreateNodeDialog({
               {ui.common.cancel}
             </Button>
             <Button type="submit" disabled={pending || !title.trim()}>
-              {ui.common.create}
+              {dialog?.mode === 'rename' ? ui.common.save : ui.common.create}
             </Button>
           </DialogFooter>
         </form>
@@ -139,60 +149,23 @@ export function KbCreateNodeDialog({
   );
 }
 
-/** Область чтения статьи или заглушки папки с быстрыми кнопками добавления вложенных узлов. */
+/** Область чтения статьи базы знаний (папки работают как чистые контейнеры в дереве слева). */
 export function KbPageReaderBody({
   page,
-  canEdit,
-  onCreateChild,
   onNavigatePage,
 }: {
   page: KbPageDetail;
-  canEdit: boolean;
-  onCreateChild: (kind: 'folder' | 'page', parentId: string) => void;
   onNavigatePage: (pageId: string) => void;
 }) {
   return (
     <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6">
       <div className="mx-auto max-w-3xl">
         <h1 className="mb-5 text-2xl font-semibold tracking-tight text-foreground">{page.title}</h1>
-        {page.kind === 'folder' ? (
-          <div className="space-y-5">
-            {page.contentMarkdown.trim() ? (
-              <KbMarkdownView
-                markdown={page.contentMarkdown}
-                attachments={page.attachments}
-                onNavigatePage={onNavigatePage}
-              />
-            ) : (
-              <div className="rounded-xl border border-border bg-muted/30 p-5 text-sm text-muted-foreground">
-                <p>{t.folderEmptyBody}</p>
-              </div>
-            )}
-            {canEdit ? (
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => onCreateChild('page', page.id)}>
-                  <FilePlus2 className="mr-1.5 size-4" />
-                  {t.newChildPage}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onCreateChild('folder', page.id)}
-                >
-                  <FolderPlus className="mr-1.5 size-4" />
-                  {t.newChildFolder}
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <KbMarkdownView
-            markdown={page.contentMarkdown}
-            attachments={page.attachments}
-            onNavigatePage={onNavigatePage}
-          />
-        )}
+        <KbMarkdownView
+          markdown={page.contentMarkdown}
+          attachments={page.attachments}
+          onNavigatePage={onNavigatePage}
+        />
       </div>
     </article>
   );

@@ -11,7 +11,13 @@ import '../../../shared/custom-fields/mocks/custom-fields-handlers.js';
 import { MOCK_KB_GUIDE_SPACE_ID, resetMockKbStore } from '../../../shared/mocks/data/kb.js';
 import { demoProjectRows } from '../../../shared/mocks/data/projects.js';
 import { kbSpaceIconComponent, kbSpaceToneColor } from '../lib/kb-icons.js';
-import { buildKbTree, collectKbAncestorIds, pickDefaultKbPageId } from '../lib/kb-tree-utils.js';
+import {
+  buildKbTree,
+  collectKbAncestorIds,
+  filterKbTreeItems,
+  pickDefaultKbPageId,
+  pickFirstKbPageInFolder,
+} from '../lib/kb-tree-utils.js';
 import { kbKeys } from './kb-keys.js';
 import {
   useCreateKbPage,
@@ -122,6 +128,11 @@ describe('Хуки API, оптимистичные мутации и утили�
     expect(collectKbAncestorIds(items, null)).toEqual([]);
     expect(pickDefaultKbPageId(items)).toBe('p2');
     expect(pickDefaultKbPageId([])).toBeNull();
+    expect(pickFirstKbPageInFolder(items, 'f1')).toBe('p1');
+    expect(pickFirstKbPageInFolder(items, 'missing')).toBeNull();
+    expect(
+      filterKbTreeItems(items, { draftsOnly: false, pinnedOnly: true }).map((i) => i.id),
+    ).toEqual(['f1', 'p2']);
     expect(kbSpaceIconComponent('book-open')).toBeTruthy();
     expect(kbSpaceToneColor(1)).toContain('var(--');
     expect(kbSpaceToneColor(99)).toContain('var(--');
