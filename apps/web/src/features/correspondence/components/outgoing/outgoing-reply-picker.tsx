@@ -147,14 +147,18 @@ export function OutgoingReplyPicker({
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
             className={cn(
-              'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors',
+              'relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors',
               filtersOpen || activeFilters > 0
                 ? 'bg-primary/10 text-primary hover:bg-primary/15'
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
             <Filter className="size-3.5" />
-            {activeFilters > 0 ? <span className="tabular-nums">{activeFilters}</span> : null}
+            {activeFilters > 0 ? (
+              <span className="absolute right-0.5 bottom-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] leading-none font-semibold text-primary-foreground tabular-nums">
+                {activeFilters}
+              </span>
+            ) : null}
           </button>
         </div>
 
