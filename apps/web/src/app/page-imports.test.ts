@@ -151,12 +151,13 @@ describe('page-imports: адрес раздела → его чанк (#1051)', 
     expect(failing).toHaveBeenCalledTimes(1);
   });
 
+  // Динамический импорт всех страниц (включая тяжёлые чанки PDF и Tiptap БЗ) под V8 coverage.
   it('каждый импорт таблицы разрешается модулем страницы', async () => {
     for (const [key, load] of Object.entries(PAGE_IMPORTS)) {
       const module = await load();
       expect(typeof module.default, key).toBe('function');
     }
-  });
+  }, 30_000);
 
   it('предзагрузка корня ничего не грузит', async () => {
     const anyLoad = vi.spyOn(PAGE_IMPORTS, 'home');

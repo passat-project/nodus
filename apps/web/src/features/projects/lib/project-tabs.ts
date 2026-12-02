@@ -3,13 +3,15 @@
  *  статичная левая панель. «Структура» — системный дефолт и первая у нового
  *  сотрудника; личный порядок (#746) её перекрывает. «Чат проекта» появится
  *  вместе с пространством проекта (#456). */
-export type ProjectTabId = 'structure' | 'tasks' | 'about' | 'channel' | 'members' | 'history';
+export type ProjectTabId =
+  'structure' | 'tasks' | 'about' | 'kb' | 'channel' | 'members' | 'history';
 
-/** Системный порядок вкладок; «О проекте» — после «Задач». */
+/** Системный порядок вкладок; «О проекте» — после «Задач», далее «База знаний» (#1208). */
 export const PROJECT_TAB_IDS: readonly ProjectTabId[] = [
   'structure',
   'tasks',
   'about',
+  'kb',
   'channel',
   'members',
   'history',

@@ -1,0 +1,263 @@
+import { useRef } from 'react';
+import { Download, History, ListTree, Paperclip, Trash2, Upload, X } from 'lucide-react';
+import {
+  ErrorCode,
+  errorMessages,
+  extractMarkdownToc,
+  KB_LIMITS,
+  ui,
+  type KbPageDetail,
+} from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { cn } from '@nodus/ui/lib/utils';
+import { toast } from 'sonner';
+
+import { formatListTimestamp } from '../../../shared/lib/format.js';
+import { NodeLabel } from '@nodus/ui/components/node-label';
+import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { useKbPageFiles } from '../api/kb-queries.js';
+import { KbRevisionsPanel } from './kb-revisions-panel.js';
+
+const t = ui.kb;
+
+export interface KbRightPanelProps {
+  open: boolean;
+  tab: 'toc' | 'revisions';
+  page: KbPageDetail | null;
+  onTabChange: (tab: 'toc' | 'revisions') => void;
+  onClose: () => void;
+}
+
+/**
+ * Выдвижная правая колонка статьи БЗ (#1208):
+ * обёртка смонтирована постоянно (`w-0` / `w-64` для плавного раскрытия без рывка, канон `nodus-ui-style`),
+ * содержит оглавление TOC, метаданные и вложения статьи, а также историю версий с восстановлением.
+ */
+export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const pageId = page?.id ?? null;
+  const { upload, remove } = useKbPageFiles(pageId ?? '');
+
+  const toc = page ? extractMarkdownToc(page.contentMarkdown) : [];
+  const canEdit = Boolean(page?.access.canEdit && page.status !== 'archived');
+
+  const scrollToHeading = (slug: string) => {
+    const el = document.getElementById(slug);
+    el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleFilePicked = async (file: File) => {
+    if (!pageId) return;
+    if (file.size > KB_LIMITS.fileMaxBytes) {
+      toast.error(errorMessages[ErrorCode.KB_FILE_TOO_LARGE]);
+      return;
+    }
+    await upload.mutateAsync({ file });
+    toast.success(t.fileUploaded);
+  };
+
+  return (
+    <aside
+      aria-hidden={!open}
+      className={cn(
+        'flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-card transition-[width,opacity] duration-200 ease-out',
+        open && page ? 'w-60 opacity-100' : 'w-0 border-l-0 opacity-0',
+      )}
+    >
+      {open && page ? (
+        <div className="flex h-full w-60 flex-col">
+          <div className="flex items-center justify-between border-b border-border px-2.5 py-2">
+            <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => onTabChange('toc')}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors',
+                  tab === 'toc'
+                    ? 'bg-segmented-active text-segmented-active-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <ListTree className="size-3.5" />
+                {t.toc}
+              </button>
+              <button
+                type="button"
+                onClick={() => onTabChange('revisions')}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors',
+                  tab === 'revisions'
+                    ? 'bg-segmented-active text-segmented-active-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                <History className="size-3.5" />
+                <span className="tabular-nums">v{page.version}</span>
+              </button>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={ui.common.close}
+              className="size-7"
+              onClick={onClose}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {tab === 'toc' ? (
+              <div className="space-y-5">
+                <div>
+                  <NodeLabel label={t.toc} className="mb-2" />
+                  {toc.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">{t.tocEmpty}</p>
+                  ) : (
+                    <nav className="space-y-1">
+                      {toc.map((entry) => (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => scrollToHeading(entry.id)}
+                          style={{ paddingLeft: `${(entry.level - 1) * 10}px` }}
+                          className="block w-full truncate py-0.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          {entry.title}
+                        </button>
+                      ))}
+                    </nav>
+                  )}
+                </div>
+
+                <div className="space-y-2.5 border-t border-border pt-4">
+                  <NodeLabel label={t.infoPanel} />
+                  {page.author ? (
+                    <MetaPerson
+                      label={t.author}
+                      name={page.author.displayName}
+                      avatarUrl={page.author.avatarUrl}
+                    />
+                  ) : null}
+                  {page.updatedBy ? (
+                    <MetaPerson
+                      label={t.updatedBy}
+                      name={page.updatedBy.displayName}
+                      avatarUrl={page.updatedBy.avatarUrl}
+                      extra={formatListTimestamp(page.updatedAt)}
+                    />
+                  ) : null}
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">{t.version}</span>
+                    <span className="font-mono tabular-nums">v{page.version}</span>
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-border pt-4">
+                  <div className="flex items-center justify-between">
+                    <NodeLabel label={t.attachments} />
+                    {canEdit ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-1.5 text-xs"
+                        disabled={upload.isPending}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Upload className="mr-1 size-3" />
+                        {t.uploadFile}
+                      </Button>
+                    ) : null}
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (file) void handleFilePicked(file);
+                    }}
+                  />
+                  {page.attachments.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">—</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {page.attachments.map((att) => (
+                        <div
+                          key={att.fileId}
+                          className="group flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2 py-1.5 text-xs"
+                        >
+                          <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+                          <a
+                            href={att.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-w-0 flex-1 truncate hover:underline"
+                          >
+                            {att.name}
+                          </a>
+                          <a
+                            href={att.url}
+                            download={att.name}
+                            aria-label={att.name}
+                            className="text-muted-foreground hover:text-foreground"
+                          >
+                            <Download className="size-3.5" />
+                          </a>
+                          {canEdit ? (
+                            <button
+                              type="button"
+                              aria-label={t.removeAttachment}
+                              onClick={() => remove.mutate(att.fileId)}
+                              className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-danger"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <KbRevisionsPanel
+                page={page}
+                active={open && tab === 'revisions'}
+                canEdit={canEdit}
+              />
+            )}
+          </div>
+        </div>
+      ) : null}
+    </aside>
+  );
+}
+
+/** Строка метаданных с аватаром сотрудника в правой панели. */
+function MetaPerson({
+  label,
+  name,
+  avatarUrl,
+  extra,
+}: {
+  label: string;
+  name: string;
+  avatarUrl: string | null;
+  extra?: string;
+}) {
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="text-muted-foreground">{label}</div>
+      <div className="flex items-center gap-2">
+        <PersonAvatar name={name} avatarUrl={avatarUrl} className="size-5" />
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{name}</span>
+      </div>
+      {extra ? <div className="text-[11px] text-muted-foreground tabular-nums">{extra}</div> : null}
+    </div>
+  );
+}

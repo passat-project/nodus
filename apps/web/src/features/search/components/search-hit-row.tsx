@@ -28,6 +28,8 @@ export function searchHitMeta(hit: SearchHit): string {
       return hit.meta.code ?? '';
     case 'employee':
       return [hit.meta.positionName, hit.meta.departmentName].filter(Boolean).join(' · ');
+    case 'kb_page':
+      return [hit.meta.spaceName, hit.meta.pathLabel].filter(Boolean).join(' · ');
   }
 }
 
@@ -37,6 +39,7 @@ export function searchHitDate(hit: SearchHit): string | null {
     case 'task':
     case 'letter':
     case 'project':
+    case 'kb_page':
       return formatListTimestamp(hit.sourceCreatedAt);
     case 'message':
       return formatListTimestamp(hit.meta.createdAt);

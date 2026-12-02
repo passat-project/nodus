@@ -1,4 +1,13 @@
-import { History, Info, ListTodo, ListTree, MessagesSquare, Plus, Users } from 'lucide-react';
+import {
+  BookOpen,
+  History,
+  Info,
+  ListTodo,
+  ListTree,
+  MessagesSquare,
+  Plus,
+  Users,
+} from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -16,6 +25,7 @@ const TAB_META: Record<ProjectTabId, { label: string; icon: LucideIcon }> = {
   structure: { label: ui.projects.tabStructure, icon: ListTree },
   tasks: { label: ui.projects.tabTasks, icon: ListTodo },
   about: { label: ui.projects.tabAbout, icon: Info },
+  kb: { label: ui.projects.tabKb, icon: BookOpen },
   channel: { label: ui.projects.tabChannel, icon: MessagesSquare },
   members: { label: ui.projects.tabMembers, icon: Users },
   history: { label: ui.projects.tabHistory, icon: History },
@@ -36,9 +46,11 @@ export const PROJECT_TAB_DEFS: CardTabDef[] = PROJECT_TAB_IDS.map((id) => {
  *  нельзя (рабочая зона не остаётся пустой). */
 export function ProjectTabsTrailing({
   visible,
+  availableIds = PROJECT_TAB_IDS,
   onToggle,
 }: {
   visible: readonly string[];
+  availableIds?: readonly ProjectTabId[];
   onToggle: (id: ProjectTabId) => void;
 }) {
   return (
@@ -56,7 +68,7 @@ export function ProjectTabsTrailing({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-52">
-        {PROJECT_TAB_IDS.map((id) => {
+        {availableIds.map((id) => {
           const checked = visible.includes(id);
           return (
             <DropdownMenuCheckboxItem
