@@ -35,7 +35,7 @@ export function TaskModeSwitch({
   const triggerLabel = !isAllAvailable && role ? ui.tasks.myRoles[role] : ui.tasks.modeAllMine;
 
   return (
-    <div className="flex h-8 shrink-0 items-center rounded-lg bg-muted/40 p-0.5">
+    <div className="flex h-8 w-[6.6rem] shrink-0 items-center rounded-lg bg-muted/40 p-0.5">
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -44,24 +44,24 @@ export function TaskModeSwitch({
             aria-label={`${ui.tasks.roleLabel}: ${triggerLabel}`}
             title={ui.tasks.modeAllMineHint}
             className={cn(
-              'flex h-7 items-center gap-1 rounded-md px-2.5 text-[13px] transition-colors',
+              'flex h-7 w-full items-center justify-between gap-1.5 rounded-md px-2.5 text-[13px] transition-colors',
               isAllAvailable
                 ? 'text-muted-foreground hover:text-foreground'
                 : 'bg-accent font-medium text-foreground hover:bg-accent/80',
             )}
           >
-            <span className="max-w-36 truncate leading-none pt-px">{triggerLabel}</span>
-            <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+            <span className="truncate leading-none pt-px">{triggerLabel}</span>
+            <ChevronDown className="size-[0.8rem] shrink-0" strokeWidth={1.75} aria-hidden />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
           sideOffset={6}
-          className="w-auto min-w-[7.2rem] rounded-lg p-1"
+          className="min-w-0 w-(--radix-dropdown-menu-trigger-width) rounded-lg p-1"
         >
           <DropdownMenuItem
             className={cn(
-              'h-7 gap-3 rounded-md px-2 text-[13px]',
+              'h-7 gap-2 rounded-md px-2 text-[13px]',
               !isAllAvailable && !role && 'bg-accent/55 font-medium',
             )}
             onSelect={() => {
@@ -69,7 +69,7 @@ export function TaskModeSwitch({
               onChangeRole(undefined);
             }}
           >
-            <span className="flex-1 leading-none pt-px">{ui.tasks.modeAllMine}</span>
+            <span className="flex-1 truncate leading-none pt-px">{ui.tasks.modeAllMine}</span>
             <span className="flex size-[0.8rem] shrink-0 items-center justify-center">
               {!isAllAvailable && !role ? <Check className="size-[0.8rem] text-primary" /> : null}
             </span>
@@ -80,7 +80,7 @@ export function TaskModeSwitch({
               <DropdownMenuItem
                 key={item}
                 className={cn(
-                  'h-7 gap-3 rounded-md px-2 text-[13px]',
+                  'h-7 gap-2 rounded-md px-2 text-[13px]',
                   active && 'bg-accent/55 font-medium',
                 )}
                 onSelect={() => {
@@ -88,7 +88,7 @@ export function TaskModeSwitch({
                   onChangeRole(item);
                 }}
               >
-                <span className="flex-1 leading-none pt-px">{ui.tasks.myRoles[item]}</span>
+                <span className="flex-1 truncate leading-none pt-px">{ui.tasks.myRoles[item]}</span>
                 <span className="flex size-[0.8rem] shrink-0 items-center justify-center">
                   {active ? <Check className="size-[0.8rem] text-primary" /> : null}
                 </span>
