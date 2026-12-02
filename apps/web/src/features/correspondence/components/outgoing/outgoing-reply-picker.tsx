@@ -147,20 +147,20 @@ export function OutgoingReplyPicker({
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
             className={cn(
-              'relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors',
+              'inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1.5 transition-colors',
               filtersOpen || activeFilters > 0
                 ? 'bg-primary/10 text-primary hover:bg-primary/15'
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
           >
-            <Filter
-              className={cn('size-3.5', activeFilters > 0 && '-translate-x-0.5 -translate-y-0.5')}
-            />
-            {activeFilters > 0 ? (
-              <span className="absolute right-1 bottom-0.5 pt-px text-[10px] leading-none font-semibold tabular-nums">
-                {activeFilters}
-              </span>
-            ) : null}
+            <span className="inline-flex items-end">
+              <Filter className="size-3.5" />
+              {activeFilters > 0 ? (
+                <span className="-ml-0.5 text-[10px] leading-none font-semibold tabular-nums">
+                  {activeFilters}
+                </span>
+              ) : null}
+            </span>
           </button>
         </div>
 
