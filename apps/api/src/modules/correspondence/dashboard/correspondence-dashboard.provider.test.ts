@@ -1,0 +1,155 @@
+import { describe, expect, it, vi } from 'vitest';
+import { Permission, type AuthUser } from '@nodus/contracts';
+
+import type { PrismaService } from '../../../core/database/prisma.service.js';
+import type { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
+import { CorrespondenceDashboardProvider } from './correspondence-dashboard.provider.js';
+
+const regularUser: AuthUser = {
+  id: '00000000-0000-4000-8000-000000000001',
+  email: 'user@nodus.local',
+  displayName: 'Сотрудник',
+  permissions: [],
+};
+
+const registrarUser: AuthUser = {
+  id: '00000000-0000-4000-8000-000000000002',
+  email: 'clerk@nodus.local',
+  displayName: 'Делопроизводитель',
+  permissions: [Permission.CORRESPONDENCE_REGISTER, Permission.CORRESPONDENCE_VIEW_CONFIDENTIAL],
+};
+
+/** Фабрика BI-провайдера корреспонденции с моками Prisma, флагов и каталога стадий. */
+function makeProvider(options?: {
+  enabled?: boolean;
+  count?: ReturnType<typeof vi.fn>;
+  groupBy?: ReturnType<typeof vi.fn>;
+  findMany?: ReturnType<typeof vi.fn>;
+  stages?: { id: string; name: string }[];
+}) {
+  const prisma = {
+    letter: {
+      count: options?.count ?? vi.fn().mockResolvedValue(0),
+      groupBy: options?.groupBy ?? vi.fn().mockResolvedValue([]),
+      findMany: options?.findMany ?? vi.fn().mockResolvedValue([]),
+    },
+  } as unknown as PrismaService;
+  const flags = {
+    isEnabled: vi.fn().mockResolvedValue(options?.enabled ?? true),
+  } as unknown as FeatureFlagService;
+  const catalog = {
+    stagesByIds: vi.fn().mockResolvedValue(options?.stages ?? []),
+  } as unknown as ProcessCatalogReader;
+  return { provider: new CorrespondenceDashboardProvider(prisma, flags, catalog), prisma };
+}
+
+/** Юнит-тесты BI-провайдера `correspondence` (#1201): 2 актёра (обычный vs регистратор/конфиденциальные), KPI, графики. */
+describe('CorrespondenceDashboardProvider (#1201)', () => {
+  it('возвращает module_disabled при отключённом флаге correspondence', async () => {
+    const { provider } = makeProvider({ enabled: false });
+    const res = await provider.execute(
+      { kind: 'kpi', source: 'correspondence', metric: 'letters_incoming', period: '30d' },
+      regularUser,
+    );
+    expect(res.status).toBe('module_disabled');
+  });
+
+  it('letters_new_queue возвращает 0 без обращения к БД для пользователя без correspondence.register (I8)', async () => {
+    const count = vi.fn().mockResolvedValue(9);
+    const { provider } = makeProvider({ count });
+
+    const forRegular = await provider.execute(
+      { kind: 'kpi', source: 'correspondence', metric: 'letters_new_queue', period: '30d' },
+      regularUser,
+    );
+    const forRegistrar = await provider.execute(
+      { kind: 'kpi', source: 'correspondence', metric: 'letters_new_queue', period: '30d' },
+      registrarUser,
+    );
+
+    expect(forRegular.data).toMatchObject({ kind: 'kpi', value: 0 });
+    expect(forRegistrar.data).toMatchObject({ kind: 'kpi', value: 9 });
+    expect(count).toHaveBeenCalledTimes(1);
+  });
+
+  it('фильтрует конфиденциальные письма для обычного сотрудника и считает дельту по входящим/исходящим', async () => {
+    const count = vi
+      .fn()
+      .mockResolvedValueOnce(20)
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(3);
+    const { provider } = makeProvider({ count });
+
+    const incoming = await provider.execute(
+      { kind: 'kpi', source: 'correspondence', metric: 'letters_incoming', period: '30d' },
+      regularUser,
+    );
+    const overdue = await provider.execute(
+      { kind: 'kpi', source: 'correspondence', metric: 'letters_overdue', period: '30d' },
+      registrarUser,
+    );
+
+    expect(incoming.data).toMatchObject({
+      kind: 'kpi',
+      value: 20,
+      previousValue: 10,
+      deltaPercent: 100,
+    });
+    // Для обычного сотрудника в запросе обязательно условие конфиденциальности.
+    expect(JSON.stringify(count.mock.calls[0]?.[0])).toContain('"confidential":false');
+    // Для пользователя с CORRESPONDENCE_VIEW_CONFIDENTIAL ограничения confidential нет.
+    expect(JSON.stringify(count.mock.calls[2]?.[0])).not.toContain('"confidential":false');
+    expect(overdue.data).toMatchObject({ kind: 'kpi', value: 3 });
+  });
+
+  it('строит графики по направлениям, стадиям (с объединением одноимённых) и динамике по неделям', async () => {
+    const groupBy = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { direction: 'incoming', _count: { _all: 15 } },
+        { direction: 'outgoing', _count: { _all: 9 } },
+      ])
+      .mockResolvedValueOnce([
+        { stageId: 's-1', _count: { _all: 5 } },
+        { stageId: 's-2', _count: { _all: 3 } },
+      ]);
+    const findMany = vi
+      .fn()
+      .mockResolvedValue([
+        { registeredAt: new Date('2026-11-18T10:00:00Z') },
+        { registeredAt: new Date('2026-11-19T10:00:00Z') },
+        { registeredAt: new Date('2026-11-26T10:00:00Z') },
+      ]);
+    const { provider } = makeProvider({
+      groupBy,
+      findMany,
+      stages: [
+        { id: 's-1', name: 'В работе' },
+        { id: 's-2', name: 'В работе' },
+      ],
+    });
+
+    const byDir = await provider.execute(
+      { kind: 'chart', source: 'correspondence', metric: 'letters_by_direction', period: '30d' },
+      registrarUser,
+    );
+    const byStage = await provider.execute(
+      { kind: 'chart', source: 'correspondence', metric: 'letters_by_stage', period: '30d' },
+      registrarUser,
+    );
+    const trend = await provider.execute(
+      { kind: 'chart', source: 'correspondence', metric: 'letters_trend', period: '30d' },
+      registrarUser,
+    );
+
+    expect(byDir.data).toMatchObject({ kind: 'chart', total: 24 });
+    expect(byStage.data).toMatchObject({
+      kind: 'chart',
+      total: 8,
+      points: [{ key: 'В работе', label: 'В работе', value: 8 }],
+    });
+    expect(trend.data).toMatchObject({ kind: 'chart', total: 3 });
+    expect((trend.data as { points: unknown[] }).points).toHaveLength(2);
+  });
+});

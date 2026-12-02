@@ -10,6 +10,7 @@ import { AbsencesController } from './absences.controller.js';
 import { AbsenceHistoryRepository } from './absence-history.repository.js';
 import { AbsencesRepository } from './absences.repository.js';
 import { AbsencesService } from './absences.service.js';
+import { AbsencesDashboardProvider } from './dashboard/absences-dashboard.provider.js';
 
 /**
  * Модуль «Отсутствия» (#1097, ADR-0057): график отсутствий сотрудников и
@@ -25,6 +26,8 @@ import { AbsencesService } from './absences.service.js';
     AbsenceAccessService,
     AbsencesQueryService,
     AbsencesService,
+    // BI-источник Главной «отсутствия сегодня» (#1201, ADR-0058).
+    AbsencesDashboardProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
     { provide: ORG_STRUCTURE_READER, useClass: OrgStructureProvider },
   ],

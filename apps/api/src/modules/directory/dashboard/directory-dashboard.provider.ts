@@ -1,0 +1,176 @@
+import { Injectable } from '@nestjs/common';
+import type {
+  AuthUser,
+  BirthdayEntry,
+  ChartPoint,
+  DashboardSourceKind,
+  LeaderboardRow,
+  WidgetQueryBody,
+  WidgetQueryResult,
+} from '@nodus/contracts';
+
+import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import { PrismaService } from '../../../core/database/prisma.service.js';
+import { companyTodayIso } from '../../../core/ports/dashboard-period.js';
+import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+
+/**
+ * BI-провайдер модуля `directory` (#1201, ADR-0058): активный штат, удалённые
+ * сотрудники, разбивка по управленческим подразделениям и ближайшие дни рождения.
+ * Модуль ядровой (без фичефлага, I10). Год рождения никогда не покидает сервер (#342).
+ */
+@Injectable()
+export class DirectoryDashboardProvider implements DashboardSourceProvider {
+  readonly dashboardSourceKind: DashboardSourceKind = 'directory';
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly signedUrls: SignedUrlService,
+  ) {}
+
+  async isAvailable(): Promise<boolean> {
+    return true;
+  }
+
+  async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    void actor;
+    const generatedAt = new Date().toISOString();
+    if (query.kind === 'birthdays') {
+      return this.queryBirthdays(query.daysAhead, query.limit, generatedAt);
+    }
+    if (query.kind === 'kpi') {
+      if (query.metric === 'employees_active') {
+        const count = await this.prisma.user.count({ where: { status: 'active' } });
+        return {
+          status: 'ok',
+          generatedAt,
+          data: { kind: 'kpi', value: count, previousValue: null, deltaPercent: null },
+        };
+      }
+      if (query.metric === 'employees_remote') {
+        const count = await this.prisma.user.count({
+          where: { status: 'active', isRemote: true },
+        });
+        return {
+          status: 'ok',
+          generatedAt,
+          data: { kind: 'kpi', value: count, previousValue: null, deltaPercent: null },
+        };
+      }
+    }
+    if (
+      (query.kind === 'chart' || query.kind === 'leaderboard') &&
+      query.metric === 'employees_by_department'
+    ) {
+      return this.queryByDepartment(
+        query.kind,
+        query.kind === 'leaderboard' ? query.limit : 12,
+        generatedAt,
+      );
+    }
+    return { status: 'empty', generatedAt, data: null };
+  }
+
+  /** Штат по управленческим подразделениям (только активные сотрудники). */
+  private async queryByDepartment(
+    kind: 'chart' | 'leaderboard',
+    limit: number,
+    generatedAt: string,
+  ): Promise<WidgetQueryResult> {
+    const grouped = await this.prisma.user.groupBy({
+      by: ['departmentId'],
+      where: { status: 'active' },
+      _count: { _all: true },
+    });
+    if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };
+    const deptIds = grouped
+      .map((row) => row.departmentId)
+      .filter((id): id is string => id !== null);
+    const depts =
+      deptIds.length > 0
+        ? await this.prisma.department.findMany({
+            where: { id: { in: deptIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+    const nameById = new Map(depts.map((d) => [d.id, d.name]));
+    const sorted = grouped
+      .map((row) => ({
+        id: row.departmentId ?? 'no-department',
+        label: row.departmentId
+          ? (nameById.get(row.departmentId) ?? 'Подразделение')
+          : 'Без подразделения',
+        value: row._count._all,
+      }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, limit);
+
+    if (kind === 'leaderboard') {
+      const rows: LeaderboardRow[] = sorted.map((item) => ({
+        id: item.id,
+        label: item.label,
+        value: item.value,
+        unit: 'чел.',
+        linkTo: '/employees?view=structure',
+      }));
+      return { status: 'ok', generatedAt, data: { kind: 'leaderboard', unit: 'чел.', rows } };
+    }
+    const points: ChartPoint[] = sorted.map((item) => ({
+      key: item.id,
+      label: item.label,
+      value: item.value,
+    }));
+    const total = sorted.reduce((acc, item) => acc + item.value, 0);
+    return { status: 'ok', generatedAt, data: { kind: 'chart', unit: 'чел.', points, total } };
+  }
+
+  /** Ближайшие дни рождения по поясу компании без раскрытия года рождения (#342). */
+  private async queryBirthdays(
+    daysAhead: number,
+    limit: number,
+    generatedAt: string,
+  ): Promise<WidgetQueryResult> {
+    const users = await this.prisma.user.findMany({
+      where: { status: 'active', birthDate: { not: null } },
+      select: { id: true, displayName: true, avatarFileId: true, birthDate: true },
+    });
+    const todayIso = companyTodayIso();
+    const [year = 2026, month = 1, day = 1] = todayIso.split('-').map(Number);
+    const todayUtc = Date.UTC(year, month - 1, day);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    const picked: { entry: BirthdayEntry; diffDays: number }[] = [];
+    for (const user of users) {
+      if (!user.birthDate) continue;
+      const bMonth = user.birthDate.getUTCMonth();
+      const bDay = user.birthDate.getUTCDate();
+      // 29 февраля в невисокосный год переносится на 1 марта (UTC).
+      let candidate = Date.UTC(year, bMonth, bDay);
+      if (candidate < todayUtc) candidate = Date.UTC(year + 1, bMonth, bDay);
+      const diffDays = Math.round((candidate - todayUtc) / DAY_MS);
+      if (diffDays < 0 || diffDays > daysAhead) continue;
+      const anniversary = new Date(candidate).toISOString().slice(0, 10);
+      picked.push({
+        diffDays,
+        entry: {
+          user: {
+            id: user.id,
+            displayName: user.displayName,
+            avatarUrl: user.avatarFileId ? this.signedUrls.fileContentUrl(user.avatarFileId) : null,
+          },
+          date: anniversary,
+          isToday: diffDays === 0,
+        },
+      });
+    }
+    picked.sort(
+      (a, b) =>
+        a.diffDays - b.diffDays ||
+        a.entry.user.displayName.localeCompare(b.entry.user.displayName, 'ru'),
+    );
+    const items = picked.slice(0, limit).map((p) => p.entry);
+    if (items.length === 0)
+      return { status: 'empty', generatedAt, data: { kind: 'birthdays', items: [] } };
+    return { status: 'ok', generatedAt, data: { kind: 'birthdays', items } };
+  }
+}

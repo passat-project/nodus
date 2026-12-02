@@ -79,6 +79,20 @@ export class UserProfileProvider implements UserProfileReader {
     return rows.map((row) => row.id);
   }
 
+  /** Ставки сотрудников (`workRate ?? 1`) для расчёта переработок (#1201). */
+  async findWorkRates(userIds: string[]): Promise<Map<string, number>> {
+    const rates = new Map<string, number>();
+    if (userIds.length === 0) return rates;
+    const rows = await this.prisma.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, workRate: true },
+    });
+    for (const row of rows) {
+      rates.set(row.id, row.workRate && row.workRate > 0 ? row.workRate : 1);
+    }
+    return rates;
+  }
+
   private toRef(row: UserRefRow): UserRef {
     return {
       id: row.id,

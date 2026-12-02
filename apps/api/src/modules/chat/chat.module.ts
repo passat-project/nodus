@@ -30,6 +30,7 @@ import { MessagesReactionsRepository } from './messages/messages-reactions.repos
 import { MessagesDeleteService } from './messages/messages-delete.service.js';
 import { MessagesService } from './messages/messages.service.js';
 import { MessageSearchSourceProvider } from './search/message-search-source.provider.js';
+import { ChatDashboardProvider } from './dashboard/chat-dashboard.provider.js';
 import { ThreadParticipantsRepository } from './messages/thread-participants.repository.js';
 import { ThreadReadsRepository } from './messages/thread-reads.repository.js';
 import { ThumbnailQueue } from './messages/thumbnail.queue.js';
@@ -145,6 +146,8 @@ import {
   providers: [
     // Источник поисковой проекции «сообщение» (#952): маркер searchSourceType.
     MessageSearchSourceProvider,
+    // BI-источник Главной «открытые каналы новостей» (#1201, ADR-0058).
+    ChatDashboardProvider,
     // Вложения задачи решающему вне задачи (#433): read-only, тот же маркер
     // контекста `chat`; реестр прав файлов объединяет решения по OR.
     TaskDeciderFileAccess,

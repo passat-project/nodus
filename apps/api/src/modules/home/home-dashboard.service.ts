@@ -1,0 +1,226 @@
+import { Injectable } from '@nestjs/common';
+import {
+  DASHBOARD_METRIC_CATALOG,
+  ErrorCode,
+  HOME_EVENTS,
+  dashboardDocumentSchema,
+  defaultHomeDashboardDocument,
+  type AuthUser,
+  type DashboardResponse,
+  type DashboardScope,
+  type DashboardSourceKind,
+  type DashboardSourcesResponse,
+  type SaveDashboardBody,
+  type WidgetQueryBody,
+  type WidgetQueryResult,
+} from '@nodus/contracts';
+
+import { Prisma } from '../../generated/prisma/client.js';
+import { TransactionRunner } from '../../core/database/transaction-runner.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
+import { EventBus } from '../../core/events/event-bus.js';
+import { DashboardSourceRegistry } from '../../core/ports/dashboard-source.registry.js';
+import { HomeDashboardRepository, type DashboardRow } from './home-dashboard.repository.js';
+
+const HOME_SCOPE: DashboardScope = 'home';
+const HOME_SCOPE_ID = 'default';
+
+/**
+ * Сервис корпоративного сайта-дашборда Главной (#1201, эпик #40, ADR-0058):
+ * чтение и сохранение версионированной раскладки с оптимистичной блокировкой
+ * (`expectedRevision` → `409 HOME_DASHBOARD_REVISION_CONFLICT`), сброс к
+ * системному пресету, метаданные источников и выполнение декларативных
+ * BI-запросов виджетов через `DashboardSourceRegistry`.
+ */
+@Injectable()
+export class HomeDashboardService {
+  constructor(
+    private readonly repo: HomeDashboardRepository,
+    private readonly txRunner: TransactionRunner,
+    private readonly eventBus: EventBus,
+    private readonly registry: DashboardSourceRegistry,
+  ) {}
+
+  /** Текущая Главная компании (если не сохранялась — системный пресет с `revision: 0`). */
+  async getHomeDashboard(): Promise<DashboardResponse> {
+    const row = await this.repo.findByScope(HOME_SCOPE, HOME_SCOPE_ID);
+    if (!row) {
+      return {
+        scope: HOME_SCOPE,
+        scopeId: HOME_SCOPE_ID,
+        revision: 0,
+        isDefault: true,
+        updatedAt: null,
+        document: defaultHomeDashboardDocument(),
+      };
+    }
+    return this.toResponse(row, false);
+  }
+
+  /**
+   * Сохранение раскладки Главной с оптимистичной проверкой ревизии и
+   * транзакционной публикацией `home.dashboard_updated` в outbox (I9).
+   */
+  async saveHomeDashboard(body: SaveDashboardBody, actor: AuthUser): Promise<DashboardResponse> {
+    try {
+      const saved = await this.txRunner.run(async (tx) => {
+        const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
+        const currentRevision = locked?.revision ?? 0;
+        if (currentRevision !== body.expectedRevision) {
+          throw new DomainException(
+            ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT,
+            'Dashboard revision conflict',
+            { currentRevision },
+          );
+        }
+        const docJson = body.document as unknown as Prisma.InputJsonValue;
+        const row = locked
+          ? await this.repo.update(
+              locked.id,
+              {
+                schemaVersion: body.document.schemaVersion,
+                revision: locked.revision + 1,
+                document: docJson,
+                updatedBy: actor.id,
+              },
+              tx,
+            )
+          : await this.repo.create(
+              {
+                scope: HOME_SCOPE,
+                scopeId: HOME_SCOPE_ID,
+                schemaVersion: body.document.schemaVersion,
+                document: docJson,
+                updatedBy: actor.id,
+              },
+              tx,
+            );
+        await this.eventBus.emit(
+          tx,
+          HOME_EVENTS.DASHBOARD_UPDATED,
+          { scope: HOME_SCOPE, scopeId: HOME_SCOPE_ID, revision: row.revision },
+          { actorId: actor.id, aggregateType: 'dashboard', aggregateId: row.id },
+        );
+        return row;
+      });
+      return this.toResponse(saved, false);
+    } catch (error) {
+      // Гонка первого сохранения (`expectedRevision === 0`): два редактора
+      // одновременно вставили первую строку — переводим P2002 в честный 409.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const latest = await this.repo.findByScope(HOME_SCOPE, HOME_SCOPE_ID);
+        throw new DomainException(
+          ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT,
+          'Dashboard revision conflict',
+          { currentRevision: latest?.revision ?? 1 },
+        );
+      }
+      throw error;
+    }
+  }
+
+  /** Сброс Главной к системному шаблону с инкрементом ревизии и WS-событием. */
+  async resetHomeDashboard(actor: AuthUser): Promise<DashboardResponse> {
+    const preset = defaultHomeDashboardDocument();
+    const saved = await this.txRunner.run(async (tx) => {
+      const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
+      const docJson = preset as unknown as Prisma.InputJsonValue;
+      const row = locked
+        ? await this.repo.update(
+            locked.id,
+            {
+              schemaVersion: preset.schemaVersion,
+              revision: locked.revision + 1,
+              document: docJson,
+              updatedBy: actor.id,
+            },
+            tx,
+          )
+        : await this.repo.create(
+            {
+              scope: HOME_SCOPE,
+              scopeId: HOME_SCOPE_ID,
+              schemaVersion: preset.schemaVersion,
+              document: docJson,
+              updatedBy: actor.id,
+            },
+            tx,
+          );
+      await this.eventBus.emit(
+        tx,
+        HOME_EVENTS.DASHBOARD_UPDATED,
+        { scope: HOME_SCOPE, scopeId: HOME_SCOPE_ID, revision: row.revision },
+        { actorId: actor.id, aggregateType: 'dashboard', aggregateId: row.id },
+      );
+      return row;
+    });
+    return this.toResponse(saved, true);
+  }
+
+  /** Каталог доступных BI-источников, метрик и открытых каналов новостей. */
+  async getSources(actor: AuthUser): Promise<DashboardSourcesResponse> {
+    const providers = this.registry.all();
+    const checks = await Promise.all(
+      providers.map(async (provider) => ({
+        kind: provider.dashboardSourceKind,
+        enabled: await provider.isAvailable(),
+      })),
+    );
+    const enabledSources = checks.filter((c) => c.enabled).map((c) => c.kind);
+    const enabledSet = new Set<DashboardSourceKind>(enabledSources);
+    const chatProvider = this.registry.get('chat');
+    const openChannels =
+      chatProvider && enabledSet.has('chat') && chatProvider.listOpenChannels
+        ? await chatProvider.listOpenChannels(actor)
+        : [];
+    return {
+      enabledSources,
+      metrics: DASHBOARD_METRIC_CATALOG.filter((m) => enabledSet.has(m.source)),
+      openChannels,
+    };
+  }
+
+  /** Выполнение декларативного BI-запроса виджета от имени `actor` (I8). */
+  async queryWidget(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
+    const sourceKind = resolveQuerySource(query);
+    const provider = this.registry.get(sourceKind);
+    if (!provider) {
+      return {
+        status: 'module_disabled',
+        generatedAt: new Date().toISOString(),
+        data: null,
+      };
+    }
+    return provider.execute(query, actor);
+  }
+
+  private toResponse(row: DashboardRow, isDefault: boolean): DashboardResponse {
+    // Толерантное чтение: если JSONB в БД повреждён, отдаём системный пресет,
+    // не роняя Главную страницу портала.
+    const parsed = dashboardDocumentSchema.safeParse(row.document);
+    return {
+      scope: HOME_SCOPE,
+      scopeId: row.scopeId,
+      revision: row.revision,
+      isDefault: isDefault || !parsed.success,
+      updatedAt: row.updatedAt.toISOString(),
+      document: parsed.success ? parsed.data : defaultHomeDashboardDocument(),
+    };
+  }
+}
+
+/** Определяет домен-источник по виду запроса виджета. */
+function resolveQuerySource(query: WidgetQueryBody): DashboardSourceKind {
+  switch (query.kind) {
+    case 'news_feed':
+      return 'chat';
+    case 'absences_today':
+      return 'absences';
+    case 'birthdays':
+      return 'directory';
+    case 'kpi':
+    case 'chart':
+    case 'leaderboard':
+      return query.source;
+  }
+}

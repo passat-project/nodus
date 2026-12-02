@@ -6,6 +6,7 @@ import {
   CUSTOM_FIELD_EVENTS,
   DICTIONARY_CATALOG_EVENTS,
   DIRECTORY_EVENTS,
+  HOME_BROADCAST_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
   WORKFLOW_CATALOG_EVENTS,
@@ -59,6 +60,10 @@ const PROJECT_CATALOG = new Set<string>(PROJECT_CATALOG_EVENTS);
  *  (ни причины, ни комментария): подробности клиент перечитывает через API,
  *  где сервер применяет права зрителя. */
 const ABSENCE_BROADCAST = new Set<string>(ABSENCE_BROADCAST_EVENTS);
+
+/** Главная (#1201): обновление корпоративной раскладки уходит всем клиентам
+ *  в presence-комнату; payload несёт только `{ scope, scopeId, revision }`. */
+const HOME_BROADCAST = new Set<string>(HOME_BROADCAST_EVENTS);
 
 /** Адресные события проекта (#646): только участникам, не в общий presence —
  *  имя/шифр секретного проекта не должны утекать всем. */
@@ -133,7 +138,8 @@ export async function routeEnvelope(
     WORKFLOW_CATALOG.has(envelope.type) ||
     CUSTOM_FIELD_CATALOG.has(envelope.type) ||
     PROJECT_CATALOG.has(envelope.type) ||
-    ABSENCE_BROADCAST.has(envelope.type)
+    ABSENCE_BROADCAST.has(envelope.type) ||
+    HOME_BROADCAST.has(envelope.type)
   ) {
     io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
     return;
