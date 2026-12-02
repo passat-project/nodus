@@ -57,30 +57,47 @@ export function TaskModeSwitch({
             <ChevronDown className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuContent
+          align="end"
+          sideOffset={6}
+          className="w-auto min-w-[7.2rem] rounded-lg p-1"
+        >
           <DropdownMenuItem
+            className={cn(
+              'h-7 gap-3 rounded-md px-2 text-[13px]',
+              !isAllAvailable && !role && 'bg-accent/55 font-medium',
+            )}
             onSelect={() => {
               onChangeMode('all_mine');
               onChangeRole(undefined);
             }}
           >
-            <span className="flex-1">{ui.tasks.modeAllMine}</span>
-            {!isAllAvailable && !role ? <Check className="size-3.5 text-primary" /> : null}
+            <span className="flex-1 leading-none pt-px">{ui.tasks.modeAllMine}</span>
+            <span className="flex size-[0.8rem] shrink-0 items-center justify-center">
+              {!isAllAvailable && !role ? <Check className="size-[0.8rem] text-primary" /> : null}
+            </span>
           </DropdownMenuItem>
-          {MY_ROLES.map((item) => (
-            <DropdownMenuItem
-              key={item}
-              onSelect={() => {
-                onChangeMode('all_mine');
-                onChangeRole(item);
-              }}
-            >
-              <span className="flex-1">{ui.tasks.myRoles[item]}</span>
-              {!isAllAvailable && role === item ? (
-                <Check className="size-3.5 text-primary" />
-              ) : null}
-            </DropdownMenuItem>
-          ))}
+          {MY_ROLES.map((item) => {
+            const active = !isAllAvailable && role === item;
+            return (
+              <DropdownMenuItem
+                key={item}
+                className={cn(
+                  'h-7 gap-3 rounded-md px-2 text-[13px]',
+                  active && 'bg-accent/55 font-medium',
+                )}
+                onSelect={() => {
+                  onChangeMode('all_mine');
+                  onChangeRole(item);
+                }}
+              >
+                <span className="flex-1 leading-none pt-px">{ui.tasks.myRoles[item]}</span>
+                <span className="flex size-[0.8rem] shrink-0 items-center justify-center">
+                  {active ? <Check className="size-[0.8rem] text-primary" /> : null}
+                </span>
+              </DropdownMenuItem>
+            );
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
