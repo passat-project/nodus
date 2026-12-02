@@ -198,11 +198,12 @@ export function CounterpartyCombobox({
       </PopoverAnchor>
       <PopoverContent
         align="start"
+        collisionPadding={8}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="max-h-72 w-(--radix-popover-anchor-width) overflow-y-auto p-1"
+        className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1"
       >
         <div ref={listRef} role="listbox" aria-label={ariaLabel}>
           {entries.map((entry, index) => {

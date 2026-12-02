@@ -177,6 +177,7 @@ export function AddresseeField({
       </PopoverAnchor>
       <PopoverContent
         align="start"
+        collisionPadding={8}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
