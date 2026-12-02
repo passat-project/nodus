@@ -77,23 +77,23 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
         </span>
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-xs">
+      <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
         {delta !== null ? (
           <span
             className={cn(
-              'inline-flex items-center gap-0.5 font-mono font-medium tabular-nums',
+              'inline-flex min-w-0 items-center gap-0.5 font-mono font-medium whitespace-nowrap tabular-nums',
               deltaPositive && 'text-success',
               deltaNegative && 'text-danger',
               !deltaPositive && !deltaNegative && 'text-muted-foreground',
             )}
           >
             {deltaPositive ? (
-              <ArrowUpRight className="size-3.5" />
+              <ArrowUpRight className="size-3.5 shrink-0" />
             ) : deltaNegative ? (
-              <ArrowDownRight className="size-3.5" />
+              <ArrowDownRight className="size-3.5 shrink-0" />
             ) : null}
-            {deltaPositive ? `+${delta}%` : `${delta}%`}
-            <span className="ml-1 font-sans font-normal text-muted-foreground">
+            <span className="shrink-0">{deltaPositive ? `+${delta}%` : `${delta}%`}</span>
+            <span className="ml-1 truncate font-sans font-normal text-muted-foreground">
               {ui.home.dashboard.vsPreviousPeriod}
             </span>
           </span>

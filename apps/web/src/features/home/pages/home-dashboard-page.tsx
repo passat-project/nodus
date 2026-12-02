@@ -1,47 +1,37 @@
-import { useState } from 'react';
-import { Pencil, Plus, Redo2, RotateCcw, Save, Undo2, X } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ErrorCode, Permission, ui, type DashboardPeriod } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nodus/ui/components/dialog';
-import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import {
   useHomeDashboard,
   useHomeSources,
   useResetHomeDashboard,
   useSaveHomeDashboard,
 } from '../api/home-dashboard-api.js';
+import { DashboardDialogs } from '../components/dashboard-dialogs.js';
 import { DashboardGrid } from '../components/dashboard-grid.js';
+import { DashboardToolbar } from '../components/dashboard-toolbar.js';
 import { WidgetCatalogDialog } from '../components/widget-catalog-dialog.js';
 import { WidgetInspectorPanel } from '../components/widget-inspector-panel.js';
+import {
+  removeCrossFilter,
+  toggleCrossFilters,
+  type ActiveCrossFilter,
+} from '../model/cross-filter.js';
 import { useDashboardEditor } from '../model/use-dashboard-editor.js';
-
-const PERIOD_OPTIONS: readonly { value: DashboardPeriod; label: string }[] = [
-  { value: '7d', label: ui.home.dashboard.periods['7d'] },
-  { value: '30d', label: ui.home.dashboard.periods['30d'] },
-  { value: '90d', label: ui.home.dashboard.periods['90d'] },
-  { value: '365d', label: ui.home.dashboard.periods['365d'] },
-];
 
 /**
  * Корпоративный сайт-дашборд и BI-конструктор Главной (`/home`, #1201,
  * эпик #40, ADR-0058):
  * - View-режим для всех: чистое полотно, переключение глобального периода,
- *   интерактивные графики и корпоративные блоки;
+ *   интерактивные графики ECharts с Power BI кросс-фильтрацией (`Ctrl + клик`);
  * - Edit-режим для держателей `Permission.HOME_MANAGE`: карандаш «Настроить»,
- *   12-колоночная сетка, каталог добавления, правый инспектор, Undo/Redo,
- *   сохранение с проверкой ревизии (`409` → диалог обновления) и сброс.
+ *   12-колоночная сетка со swap и FLIP-анимацией, каталог, правый инспектор,
+ *   Undo/Redo, сохранение с проверкой ревизии (`409` → диалог обновления) и сброс.
  */
 export function HomeDashboardPage() {
   const permissions = useAuthStore((s) => s.user?.permissions ?? []);
@@ -58,9 +48,14 @@ export function HomeDashboardPage() {
   const resetMutation = useResetHomeDashboard();
 
   const [periodOverride, setPeriodOverride] = useState<DashboardPeriod | null>(null);
+  const [crossFilters, setCrossFilters] = useState<ActiveCrossFilter[]>([]);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
+
+  const handleToggleCrossFilter = useCallback((next: ActiveCrossFilter, multiSelect: boolean) => {
+    setCrossFilters((prev) => toggleCrossFilters(prev, next, multiSelect));
+  }, []);
 
   const activeDoc = editor.isEditing && editor.draft ? editor.draft : serverDoc;
   const globalPeriod: DashboardPeriod = periodOverride ?? activeDoc?.defaults.period ?? '30d';
@@ -129,92 +124,29 @@ export function HomeDashboardPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-4 pb-8 pt-2">
-      {/* Верхняя полоса управления: View (период + карандаш) или Edit-тулбар */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {editor.isEditing ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              <NodeChip tone="active">{ui.home.dashboard.editBanner}</NodeChip>
-              {editor.hasRemoteUpdate ? (
-                <NodeChip tone="warning">{ui.home.dashboard.remoteUpdatedNotice}</NodeChip>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setCatalogOpen(true)}
-              >
-                <Plus className="mr-1.5 size-4" />
-                {ui.home.dashboard.addWidget}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={!editor.canUndo}
-                title={ui.home.dashboard.undo}
-                aria-label={ui.home.dashboard.undo}
-                onClick={editor.undo}
-              >
-                <Undo2 className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                disabled={!editor.canRedo}
-                title={ui.home.dashboard.redo}
-                aria-label={ui.home.dashboard.redo}
-                onClick={editor.redo}
-              >
-                <Redo2 className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setResetConfirmOpen(true)}
-              >
-                <RotateCcw className="mr-1.5 size-3.5" />
-                {ui.home.dashboard.reset}
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={editor.cancelEdit}>
-                <X className="mr-1.5 size-4" />
-                {ui.home.dashboard.cancel}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={saveMutation.isPending}
-                onClick={() => void handleSave()}
-              >
-                <Save className="mr-1.5 size-4" />
-                {saveMutation.isPending ? ui.home.dashboard.saving : ui.home.dashboard.save}
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <SegmentedControl
-              value={globalPeriod}
-              options={PERIOD_OPTIONS}
-              onChange={setPeriodOverride}
-              ariaLabel={ui.home.dashboard.inspector.fieldPeriod}
-              activeClassName={SEGMENTED_ACTIVE_TONAL}
-              layout="grid"
-              size="sm"
-            />
-            {canEdit ? (
-              <Button type="button" variant="ghost" size="sm" onClick={editor.enterEdit}>
-                <Pencil className="mr-1.5 size-3.5" />
-                {ui.home.dashboard.editButton}
-              </Button>
-            ) : null}
-          </>
-        )}
-      </div>
+      <DashboardToolbar
+        isEditing={editor.isEditing}
+        canEdit={canEdit}
+        hasRemoteUpdate={editor.hasRemoteUpdate}
+        canUndo={editor.canUndo}
+        canRedo={editor.canRedo}
+        saving={saveMutation.isPending}
+        globalPeriod={globalPeriod}
+        crossFilters={crossFilters}
+        onPeriodChange={setPeriodOverride}
+        onRemoveFilter={(dim) => setCrossFilters((prev) => removeCrossFilter(prev, dim))}
+        onClearAllFilters={() => setCrossFilters([])}
+        onEnterEdit={() => {
+          setCrossFilters([]);
+          editor.enterEdit();
+        }}
+        onAddWidget={() => setCatalogOpen(true)}
+        onUndo={editor.undo}
+        onRedo={editor.redo}
+        onReset={() => setResetConfirmOpen(true)}
+        onCancel={editor.cancelEdit}
+        onSave={() => void handleSave()}
+      />
 
       {/* Рабочая зона: 12-колоночная сетка + выдвижной инспектор */}
       <div className="flex min-w-0 items-start gap-4">
@@ -239,6 +171,8 @@ export function HomeDashboardPage() {
             globalPeriod={globalPeriod}
             isEditing={editor.isEditing}
             selectedId={editor.selectedId}
+            crossFilters={editor.isEditing ? [] : crossFilters}
+            onToggleCrossFilter={handleToggleCrossFilter}
             onLayoutChange={editor.applyLayout}
             onSelect={editor.setSelectedId}
             onDuplicate={editor.duplicateWidget}
@@ -256,60 +190,25 @@ export function HomeDashboardPage() {
         />
       </div>
 
-      {/* Каталог добавления виджетов */}
       <WidgetCatalogDialog
         open={catalogOpen}
         onOpenChange={setCatalogOpen}
         onPick={editor.addWidget}
       />
 
-      {/* Подтверждение сброса к системному пресету */}
-      <Dialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{ui.home.dashboard.resetConfirmTitle}</DialogTitle>
-            <DialogDescription>{ui.home.dashboard.resetConfirmBody}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setResetConfirmOpen(false)}>
-              {ui.home.dashboard.cancel}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={resetMutation.isPending}
-              onClick={() => void handleResetConfirm()}
-            >
-              {ui.home.dashboard.resetConfirmAction}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Конфликт ревизии 409 при параллельном сохранении */}
-      <Dialog open={conflictOpen} onOpenChange={setConflictOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{ui.home.dashboard.conflictTitle}</DialogTitle>
-            <DialogDescription>{ui.home.dashboard.conflictBody}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setConflictOpen(false)}>
-              {ui.home.dashboard.cancel}
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                setConflictOpen(false);
-                editor.cancelEdit();
-                void dashboardQuery.refetch();
-              }}
-            >
-              {ui.home.dashboard.conflictReload}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <DashboardDialogs
+        resetOpen={resetConfirmOpen}
+        onResetOpenChange={setResetConfirmOpen}
+        resetPending={resetMutation.isPending}
+        onResetConfirm={() => void handleResetConfirm()}
+        conflictOpen={conflictOpen}
+        onConflictOpenChange={setConflictOpen}
+        onConflictReload={() => {
+          setConflictOpen(false);
+          editor.cancelEdit();
+          void dashboardQuery.refetch();
+        }}
+      />
     </div>
   );
 }

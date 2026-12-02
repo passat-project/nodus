@@ -25,6 +25,13 @@ const PERIOD_DAYS: Record<Exclude<DashboardPeriod, 'all'>, number> = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Вычисляет 7-дневное окно для кросс-фильтра по неделе (`weekStart: YYYY-MM-DD`, #1201). */
+export function resolveWeekBounds(weekStart: string): PeriodBounds {
+  const from = new Date(`${weekStart}T00:00:00.000Z`);
+  const to = new Date(from.getTime() + 7 * DAY_MS - 1);
+  return { from, to, prevFrom: null, prevTo: null, days: 7 };
+}
+
 /** Вычисляет границы текущего и сравнительного периода относительно `now`. */
 export function resolvePeriodBounds(period: DashboardPeriod, now = new Date()): PeriodBounds {
   if (period === 'all') {

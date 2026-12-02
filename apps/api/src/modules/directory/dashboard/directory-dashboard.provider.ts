@@ -39,8 +39,19 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
       return this.queryBirthdays(query.daysAhead, query.limit, generatedAt);
     }
     if (query.kind === 'kpi') {
+      const filterWhere = {
+        ...(query.filters?.departmentId
+          ? {
+              departmentId:
+                query.filters.departmentId === 'no-department' ? null : query.filters.departmentId,
+            }
+          : {}),
+        ...(query.filters?.userId ? { id: query.filters.userId } : {}),
+      };
       if (query.metric === 'employees_active') {
-        const count = await this.prisma.user.count({ where: { status: 'active' } });
+        const count = await this.prisma.user.count({
+          where: { status: 'active', ...filterWhere },
+        });
         return {
           status: 'ok',
           generatedAt,
@@ -49,7 +60,7 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
       }
       if (query.metric === 'employees_remote') {
         const count = await this.prisma.user.count({
-          where: { status: 'active', isRemote: true },
+          where: { status: 'active', isRemote: true, ...filterWhere },
         });
         return {
           status: 'ok',
@@ -66,6 +77,7 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
         query.kind,
         query.kind === 'leaderboard' ? query.limit : 12,
         generatedAt,
+        query.filters?.departmentId,
       );
     }
     return { status: 'empty', generatedAt, data: null };
@@ -76,10 +88,16 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
     kind: 'chart' | 'leaderboard',
     limit: number,
     generatedAt: string,
+    departmentId?: string,
   ): Promise<WidgetQueryResult> {
     const grouped = await this.prisma.user.groupBy({
       by: ['departmentId'],
-      where: { status: 'active' },
+      where: {
+        status: 'active',
+        ...(departmentId
+          ? { departmentId: departmentId === 'no-department' ? null : departmentId }
+          : {}),
+      },
       _count: { _all: true },
     });
     if (grouped.length === 0) return { status: 'empty', generatedAt, data: null };

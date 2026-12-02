@@ -41,7 +41,7 @@ export const chartToneSchema = z.enum([
 ]);
 export type ChartTone = z.infer<typeof chartToneSchema>;
 
-/** Вид визуализации для BI-графиков Recharts. */
+/** Вид визуализации для BI-графиков Apache ECharts. */
 export const chartTypeSchema = z.enum(['bar', 'horizontal_bar', 'line', 'area', 'donut']);
 export type ChartType = z.infer<typeof chartTypeSchema>;
 
@@ -87,7 +87,7 @@ export const dashboardMetricSchema = z.enum([
 ]);
 export type DashboardMetric = z.infer<typeof dashboardMetricSchema>;
 
-/** Иконка быстрой ссылки или KPI-плитки (безопасный закрытый словарь). */
+/** Иконка KPI-плитки (безопасный закрытый словарь). */
 export const widgetIconSchema = z.enum([
   'users',
   'folder',
@@ -157,16 +157,6 @@ const baseWidgetFields = {
   layout: widgetLayoutSchema,
 };
 
-/** Быстрая ссылка внутри плитки ссылок/регламентов. */
-export const quickLinkItemSchema = z.object({
-  id: z.string().min(1).max(64),
-  label: z.string().trim().min(1).max(60),
-  description: z.string().trim().max(120).optional(),
-  url: safeLinkUrlSchema,
-  icon: widgetIconSchema,
-});
-export type QuickLinkItem = z.infer<typeof quickLinkItemSchema>;
-
 /** Конфигурация одного виджета на полотне (дискриминированный union по `kind`). */
 export const dashboardWidgetSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -215,12 +205,6 @@ export const dashboardWidgetSchema = z.discriminatedUnion('kind', [
     kind: z.literal('birthdays'),
     daysAhead: z.number().int().min(7).max(31),
     limit: z.number().int().min(3).max(20),
-  }),
-  z.object({
-    ...baseWidgetFields,
-    kind: z.literal('quick_links'),
-    columns: z.number().int().min(1).max(4),
-    items: z.array(quickLinkItemSchema).max(16),
   }),
   z.object({
     ...baseWidgetFields,

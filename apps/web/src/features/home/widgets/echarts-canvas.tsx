@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState } from 'react';
+import { BarChart, LineChart, PieChart } from 'echarts/charts';
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+import * as echarts from 'echarts/core';
+import { CanvasRenderer } from 'echarts/renderers';
+import type { ECBasicOption } from 'echarts/types/dist/shared';
+
+// Регистрируем строго необходимые модули Apache ECharts (tree-shaken, ADR-0058).
+echarts.use([
+  BarChart,
+  LineChart,
+  PieChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  CanvasRenderer,
+]);
+
+/** Палитра и семантические цвета темы «Инструмент», прочитанные из CSS-переменных. */
+export interface EChartsThemePalette {
+  readonly charts: readonly [string, string, string, string, string, string];
+  readonly foreground: string;
+  readonly mutedForeground: string;
+  readonly border: string;
+  readonly popover: string;
+  readonly popoverForeground: string;
+  readonly card: string;
+  readonly fontFamily: string;
+}
+
+const FALLBACK_PALETTE: EChartsThemePalette = {
+  charts: ['#4b57c8', '#2a8f6f', '#c98520', '#7e4eb3', '#2383a8', '#c65d3b'],
+  foreground: '#16233a',
+  mutedForeground: '#6b7280',
+  border: '#e5e7eb',
+  popover: '#fbfaf8',
+  popoverForeground: '#16233a',
+  card: '#fbfaf8',
+  fontFamily: "'Onest Variable', system-ui, sans-serif",
+};
+
+/** Читает актуальные вычисленные значения CSS-токенов для текущей темы (light/dark). */
+function readThemePalette(): EChartsThemePalette {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return FALLBACK_PALETTE;
+  }
+  const style = window.getComputedStyle(document.documentElement);
+  const pick = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
+  return {
+    charts: [
+      pick('--chart-1', FALLBACK_PALETTE.charts[0]),
+      pick('--chart-2', FALLBACK_PALETTE.charts[1]),
+      pick('--chart-3', FALLBACK_PALETTE.charts[2]),
+      pick('--chart-4', FALLBACK_PALETTE.charts[3]),
+      pick('--chart-5', FALLBACK_PALETTE.charts[4]),
+      pick('--chart-6', FALLBACK_PALETTE.charts[5]),
+    ],
+    foreground: pick('--foreground', FALLBACK_PALETTE.foreground),
+    mutedForeground: pick('--muted-foreground', FALLBACK_PALETTE.mutedForeground),
+    border: pick('--border', FALLBACK_PALETTE.border),
+    popover: pick('--popover', FALLBACK_PALETTE.popover),
+    popoverForeground: pick('--popover-foreground', FALLBACK_PALETTE.popoverForeground),
+    card: pick('--card', FALLBACK_PALETTE.card),
+    fontFamily: pick('--font-sans', FALLBACK_PALETTE.fontFamily),
+  };
+}
+
+/**
+ * Подписывается на переключение темы портала (`data-theme` на `<html>`) и
+ * возвращает актуальную палитру вычисленных цветов темы «Инструмент».
+ */
+export function useEChartsThemePalette(): EChartsThemePalette {
+  const [palette, setPalette] = useState<EChartsThemePalette>(() => readThemePalette());
+
+  useEffect(() => {
+    setPalette(readThemePalette());
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      setPalette(readThemePalette());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return palette;
+}
+
+interface EChartsCanvasProps {
+  option: ECBasicOption;
+  /** Интерактивный клик по сектору/столбцу/точке серии (`multiSelect = Ctrl/Cmd`). */
+  onItemClick?: (dataIndex: number, multiSelect: boolean) => void;
+  /** Доступная подпись графика для скринридеров и тестов. */
+  ariaLabel: string;
+}
+
+/**
+ * Тонкая React 19-обёртка над `Apache ECharts 6.1` (`echarts/core`, CanvasRenderer):
+ * - автоматически ресайзит канвас через `ResizeObserver` при изменении сетки;
+ * - не показывает браузерных прямоугольных focus-рамок (`outline-none`);
+ * - устойчива к jsdom-среде без 2D-контекста canvas (тесты не падают).
+ */
+export function EChartsCanvas({ option, onItemClick, ariaLabel }: EChartsCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<echarts.ECharts | null>(null);
+  const clickHandlerRef = useRef(onItemClick);
+  clickHandlerRef.current = onItemClick;
+
+  // Инициализация экземпляра ECharts и подписка на ресайз контейнера.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    // В jsdom-тестах у HTMLCanvasElement нет 2D-контекста — мягко пропускаем init.
+    try {
+      if (!document.createElement('canvas').getContext?.('2d')) return;
+    } catch {
+      return;
+    }
+
+    let instance: echarts.ECharts | null = null;
+    try {
+      instance = echarts.init(el, undefined, { renderer: 'canvas' });
+    } catch {
+      return;
+    }
+    chartRef.current = instance;
+
+    instance.on('click', (params) => {
+      if (typeof params.dataIndex === 'number') {
+        const nativeEv = params.event?.event;
+        const multiSelect = Boolean(
+          nativeEv && 'ctrlKey' in nativeEv && (nativeEv.ctrlKey || nativeEv.metaKey),
+        );
+        clickHandlerRef.current?.(params.dataIndex, multiSelect);
+      }
+    });
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            instance?.resize();
+          })
+        : null;
+    resizeObserver?.observe(el);
+
+    return () => {
+      resizeObserver?.disconnect();
+      instance?.dispose();
+      chartRef.current = null;
+    };
+  }, []);
+
+  // Атомарное обновление конфигурации при изменении данных, темы или активного фильтра.
+  // Явно снимаем остаточный hover/blur-статус (`downplay`), чтобы при сбросе фильтра «×»
+  // сектора круговой и столбцы диаграмм мгновенно возвращались к 100% яркости.
+  useEffect(() => {
+    const instance = chartRef.current;
+    if (!instance) return;
+    instance.dispatchAction({ type: 'downplay' });
+    instance.setOption(option, { notMerge: true });
+  }, [option]);
+
+  return (
+    <div
+      ref={containerRef}
+      role="img"
+      aria-label={ariaLabel}
+      className="h-full w-full min-h-[140px] outline-none select-none [&_canvas]:outline-none"
+    />
+  );
+}

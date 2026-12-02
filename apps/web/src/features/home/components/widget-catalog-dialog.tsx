@@ -3,7 +3,6 @@ import {
   Cake,
   CalendarOff,
   Gauge,
-  Link2,
   Megaphone,
   Newspaper,
   Trophy,
@@ -31,7 +30,6 @@ const CATALOG_ITEMS: readonly CatalogItem[] = [
   { kind: 'news_feed', icon: Newspaper, group: 'company' },
   { kind: 'absences_today', icon: CalendarOff, group: 'company' },
   { kind: 'birthdays', icon: Cake, group: 'company' },
-  { kind: 'quick_links', icon: Link2, group: 'company' },
   { kind: 'banner', icon: Megaphone, group: 'company' },
 ];
 

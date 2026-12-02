@@ -34,6 +34,10 @@ export interface UserProfileReader {
   /** Ставки сотрудников (`workRate`, по умолчанию 1.0) для расчёта переработок
    *  на Главной (#1201, ADR-0012): без прямого SELECT users из чужих модулей. */
   findWorkRates?(userIds: string[]): Promise<Map<string, number>>;
+
+  /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения)
+   *  для кросс-фильтрации BI-виджетов Главной по отделу (#1201, ADR-0012). */
+  findIdsByDepartment?(departmentId: string | null): Promise<string[]>;
 }
 
 export const USER_PROFILE_READER: InjectionToken = 'USER_PROFILE_READER';

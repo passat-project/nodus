@@ -17,13 +17,12 @@ const ALL_KINDS: readonly DashboardWidgetKind[] = [
   'news_feed',
   'absences_today',
   'birthdays',
-  'quick_links',
   'banner',
 ];
 
 /** Юнит-тесты модели редактора Главной (#1201): шаблоны, раскладка, Undo/Redo, WCAG-перемещение и remote-ревизия. */
 describe('useDashboardEditor & helpers (#1201)', () => {
-  it('createWidgetTemplate строит валидный шаблон для каждого из 8 типов виджетов в свободной строке', () => {
+  it('createWidgetTemplate строит валидный шаблон для каждого из 7 типов виджетов в свободной строке', () => {
     const base = defaultHomeDashboardDocument().widgets;
     for (const kind of ALL_KINDS) {
       const created = createWidgetTemplate(kind, base);

@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  DashboardCrossFilters,
   DashboardPeriod,
   DashboardResponse,
   DashboardSourcesResponse,
@@ -16,7 +17,10 @@ import { homeKeys } from '../../../shared/api/home-keys.js';
 export function buildWidgetQuery(
   widget: DashboardWidget,
   globalPeriod: DashboardPeriod,
+  filters?: DashboardCrossFilters,
 ): WidgetQueryBody | null {
+  const activeFilters =
+    filters && Object.values(filters).some((v) => v !== undefined) ? filters : undefined;
   switch (widget.kind) {
     case 'kpi':
       return {
@@ -24,6 +28,7 @@ export function buildWidgetQuery(
         source: widget.source,
         metric: widget.metric,
         period: widget.period === 'inherit' ? globalPeriod : widget.period,
+        ...(activeFilters ? { filters: activeFilters } : {}),
       };
     case 'chart':
       return {
@@ -31,6 +36,7 @@ export function buildWidgetQuery(
         source: widget.source,
         metric: widget.metric,
         period: widget.period === 'inherit' ? globalPeriod : widget.period,
+        ...(activeFilters ? { filters: activeFilters } : {}),
       };
     case 'leaderboard':
       return {
@@ -39,6 +45,7 @@ export function buildWidgetQuery(
         metric: widget.metric,
         period: widget.period === 'inherit' ? globalPeriod : widget.period,
         limit: widget.limit,
+        ...(activeFilters ? { filters: activeFilters } : {}),
       };
     case 'news_feed':
       return {
@@ -58,7 +65,6 @@ export function buildWidgetQuery(
         daysAhead: widget.daysAhead,
         limit: widget.limit,
       };
-    case 'quick_links':
     case 'banner':
       return null;
   }
@@ -96,8 +102,12 @@ export function useHomeSources(enabled: boolean) {
  * - отмена устаревших запросов через `AbortSignal`;
  * - изоляция ошибок на уровне одной карточки.
  */
-export function useWidgetQuery(widget: DashboardWidget, globalPeriod: DashboardPeriod) {
-  const body = buildWidgetQuery(widget, globalPeriod);
+export function useWidgetQuery(
+  widget: DashboardWidget,
+  globalPeriod: DashboardPeriod,
+  filters?: DashboardCrossFilters,
+) {
+  const body = buildWidgetQuery(widget, globalPeriod, filters);
   const key = body ? canonicalWidgetQueryKey(body) : 'static';
   return useQuery({
     queryKey: homeKeys.widgetQuery(key),

@@ -11,6 +11,34 @@ import {
 } from './dashboard.schemas.js';
 import { birthdayEntrySchema } from './home-summary.schemas.js';
 
+/** Измерение интерактивной кросс-фильтрации (Power BI click-to-filter, #1201). */
+export const dashboardFilterDimensionSchema = z.enum([
+  'projectId',
+  'taskStatus',
+  'taskPriority',
+  'taskTypeId',
+  'userId',
+  'departmentId',
+  'letterDirection',
+  'absenceType',
+  'weekStart',
+]);
+export type DashboardFilterDimension = z.infer<typeof dashboardFilterDimensionSchema>;
+
+/** Набор активных кросс-фильтров полотна, применяемых поверх RBAC-границ (I8). */
+export const dashboardCrossFiltersSchema = z.object({
+  projectId: z.string().min(1).max(64).optional(),
+  taskStatus: z.string().min(1).max(40).optional(),
+  taskPriority: z.string().min(1).max(40).optional(),
+  taskTypeId: z.string().min(1).max(64).optional(),
+  userId: z.string().min(1).max(64).optional(),
+  departmentId: z.string().min(1).max(64).optional(),
+  letterDirection: z.string().min(1).max(40).optional(),
+  absenceType: z.string().min(1).max(40).optional(),
+  weekStart: z.iso.date().optional(),
+});
+export type DashboardCrossFilters = z.infer<typeof dashboardCrossFiltersSchema>;
+
 /** Тело `POST /home/widgets/query` — декларативный запрос данных виджета (#1201). */
 export const widgetQueryBodySchema = z.discriminatedUnion('kind', [
   z.object({
@@ -18,12 +46,14 @@ export const widgetQueryBodySchema = z.discriminatedUnion('kind', [
     source: dashboardSourceKindSchema,
     metric: dashboardMetricSchema,
     period: dashboardPeriodSchema,
+    filters: dashboardCrossFiltersSchema.optional(),
   }),
   z.object({
     kind: z.literal('chart'),
     source: dashboardSourceKindSchema,
     metric: dashboardMetricSchema,
     period: dashboardPeriodSchema,
+    filters: dashboardCrossFiltersSchema.optional(),
   }),
   z.object({
     kind: z.literal('leaderboard'),
@@ -31,6 +61,7 @@ export const widgetQueryBodySchema = z.discriminatedUnion('kind', [
     metric: dashboardMetricSchema,
     period: dashboardPeriodSchema,
     limit: z.number().int().min(3).max(15),
+    filters: dashboardCrossFiltersSchema.optional(),
   }),
   z.object({
     kind: z.literal('news_feed'),
@@ -149,13 +180,14 @@ export const widgetQueryResultSchema = z.object({
 });
 export type WidgetQueryResult = z.infer<typeof widgetQueryResultSchema>;
 
-/** Описание доступной BI-метрики для инспектора редактора. */
+/** Описание доступной BI-метрики для инспектора редактора и кросс-фильтрации. */
 export const dashboardMetricMetaSchema = z.object({
   metric: dashboardMetricSchema,
   source: dashboardSourceKindSchema,
   supportedKinds: z.array(z.enum(['kpi', 'chart', 'leaderboard'])),
   defaultChartType: chartTypeSchema.optional(),
   unit: z.string().optional(),
+  filterDimension: dashboardFilterDimensionSchema.optional(),
 });
 export type DashboardMetricMeta = z.infer<typeof dashboardMetricMetaSchema>;
 

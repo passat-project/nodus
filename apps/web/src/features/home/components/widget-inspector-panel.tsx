@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import {
   DASHBOARD_METRIC_CATALOG,
   ui,
@@ -7,23 +7,21 @@ import {
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
-import {
-  BiMetricInspectorFields,
-  INSPECTOR_SELECT_CLASS,
-  QuickLinksInspectorFields,
-  TonePickerField,
-} from './widget-inspector-fields.js';
+import { BiMetricInspectorFields, TonePickerField } from './widget-inspector-fields.js';
+import { WidgetInspectorSize } from './widget-inspector-size.js';
 
-const SIZE_PRESETS: readonly { preset: WidgetSizePreset; short: string; title: string }[] = [
-  { preset: 'sm', short: 'S (3)', title: ui.home.dashboard.widgetSizeSmall },
-  { preset: 'md', short: 'M (4)', title: ui.home.dashboard.widgetSizeMedium },
-  { preset: 'lg', short: 'L (6)', title: ui.home.dashboard.widgetSizeLarge },
-  { preset: 'full', short: '12', title: ui.home.dashboard.widgetSizeFull },
-];
+const AUTO_CHANNEL_VALUE = '__auto__';
 
 interface WidgetInspectorPanelProps {
   widget: DashboardWidget | null;
@@ -113,20 +111,32 @@ export function WidgetInspectorPanel({
                   <label className="text-xs font-medium text-muted-foreground">
                     {ui.home.dashboard.inspector.fieldChannel}
                   </label>
-                  <select
-                    className={INSPECTOR_SELECT_CLASS}
-                    value={widget.channelId ?? ''}
-                    onChange={(e) =>
-                      onChange({ ...widget, channelId: e.target.value ? e.target.value : null })
+                  <Select
+                    value={widget.channelId ?? AUTO_CHANNEL_VALUE}
+                    onValueChange={(value) =>
+                      onChange({
+                        ...widget,
+                        channelId: value === AUTO_CHANNEL_VALUE ? null : value,
+                      })
                     }
                   >
-                    <option value="">{ui.home.dashboard.inspector.fieldChannelAuto}</option>
-                    {openChannels.map((ch) => (
-                      <option key={ch.id} value={ch.id}>
-                        {ch.title}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger
+                      className="w-full"
+                      aria-label={ui.home.dashboard.inspector.fieldChannel}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectItem value={AUTO_CHANNEL_VALUE}>
+                        {ui.home.dashboard.inspector.fieldChannelAuto}
+                      </SelectItem>
+                      {openChannels.map((ch) => (
+                        <SelectItem key={ch.id} value={ch.id}>
+                          {ch.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">
@@ -225,89 +235,12 @@ export function WidgetInspectorPanel({
               </>
             ) : null}
 
-            {widget.kind === 'quick_links' ? (
-              <QuickLinksInspectorFields widget={widget} onChange={onChange} />
-            ) : null}
-
-            <div className="space-y-2.5 pt-2">
-              <div className="text-label font-semibold tracking-[0.08em] uppercase text-muted-foreground">
-                {ui.home.dashboard.inspector.sizeSection}
-              </div>
-              {onResizePreset ? (
-                <div className="grid grid-cols-4 gap-1.5">
-                  {SIZE_PRESETS.map((item) => (
-                    <Button
-                      key={item.preset}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      title={item.title}
-                      onClick={() => onResizePreset(widget.id, item.preset)}
-                      className="h-7 px-1.5 font-mono text-xs"
-                    >
-                      {item.short}
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
-              {onMoveStep ? (
-                <div className="grid grid-cols-2 gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onMoveStep(widget.id, 'up')}
-                  >
-                    <ArrowUp className="mr-1.5 size-3.5" />
-                    {ui.home.dashboard.widgetMoveUp}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onMoveStep(widget.id, 'down')}
-                  >
-                    <ArrowDown className="mr-1.5 size-3.5" />
-                    {ui.home.dashboard.widgetMoveDown}
-                  </Button>
-                </div>
-              ) : null}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-xs text-muted-foreground">
-                    {ui.home.dashboard.inspector.widthCols}
-                  </label>
-                  <Input
-                    type="number"
-                    min={2}
-                    max={12}
-                    value={widget.layout.w}
-                    onChange={(e) => {
-                      const w = Math.max(2, Math.min(12, Number(e.target.value) || 4));
-                      onChange({
-                        ...widget,
-                        layout: { ...widget.layout, w, x: Math.min(widget.layout.x, 12 - w) },
-                      });
-                    }}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-muted-foreground">
-                    {ui.home.dashboard.inspector.heightRows}
-                  </label>
-                  <Input
-                    type="number"
-                    min={2}
-                    max={20}
-                    value={widget.layout.h}
-                    onChange={(e) => {
-                      const h = Math.max(2, Math.min(20, Number(e.target.value) || 4));
-                      onChange({ ...widget, layout: { ...widget.layout, h } });
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
+            <WidgetInspectorSize
+              widget={widget}
+              onChange={onChange}
+              onResizePreset={onResizePreset}
+              onMoveStep={onMoveStep}
+            />
           </div>
         </div>
       ) : null}

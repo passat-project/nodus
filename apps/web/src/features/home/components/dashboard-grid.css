@@ -1,34 +1,64 @@
-/* Тематизация сетки react-grid-layout строго через токены «Инструмента» (#1201). */
+/* Стили 12-колоночной CSS Grid сетки полотна строго через токены «Инструмента» (#1201). */
 
-.nodus-dashboard-grid .react-grid-item.react-grid-placeholder {
-  background-color: var(--primary);
-  opacity: 0.14;
-  border: 1px dashed var(--primary);
-  border-radius: var(--radius-xl);
-  transition-duration: 120ms;
-}
-
-.nodus-dashboard-grid .react-grid-item > .react-resizable-handle {
-  opacity: 0;
-  transition: opacity 150ms ease;
-}
-
-.nodus-dashboard-grid.is-editing .react-grid-item:hover > .react-resizable-handle,
-.nodus-dashboard-grid.is-editing .react-grid-item.resizing > .react-resizable-handle {
-  opacity: 1;
-}
-
-.nodus-dashboard-grid .react-grid-item > .react-resizable-handle::after {
-  border-right: 2px solid var(--primary);
-  border-bottom: 2px solid var(--primary);
-  right: 6px;
-  bottom: 6px;
-  width: 8px;
-  height: 8px;
+/* Глобальная блокировка выделения текста на время активного drag или resize. */
+body.nodus-grid-dragging,
+body.nodus-grid-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: grabbing !important;
 }
 
 .nodus-dashboard-grid.is-editing {
   background-image: radial-gradient(var(--border) 1px, transparent 1px);
   background-size: 20px 20px;
   border-radius: var(--radius-xl);
+}
+
+/* Зоны захвата для ресайза (правая кромка, нижняя кромка, правый-нижний уголок). */
+.nodus-resize-edge-e {
+  position: absolute;
+  top: 10px;
+  right: -4px;
+  bottom: 14px;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 10;
+}
+
+.nodus-resize-edge-s {
+  position: absolute;
+  right: 14px;
+  bottom: -4px;
+  left: 10px;
+  height: 8px;
+  cursor: ns-resize;
+  z-index: 10;
+}
+
+.nodus-resize-corner-se {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: se-resize;
+  z-index: 15;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.nodus-grid-item:hover .nodus-resize-corner-se {
+  opacity: 1;
+}
+
+.nodus-resize-corner-se::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--primary);
+  border-bottom: 2px solid var(--primary);
+  border-bottom-right-radius: 2px;
 }

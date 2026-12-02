@@ -61,7 +61,11 @@ export class ProjectsDashboardProvider implements DashboardSourceProvider {
       return { status: 'empty', generatedAt, data: null };
     }
 
-    const baseWhere = await this.visibleWhere(actor);
+    const visibleWhere = await this.visibleWhere(actor);
+    // Кросс-фильтр `projectId` накладывается строго поверх видимых проектов через AND (I8).
+    const baseWhere: Prisma.ProjectWhereInput = query.filters?.projectId
+      ? { AND: [visibleWhere, { id: query.filters.projectId }] }
+      : visibleWhere;
     const bounds = resolvePeriodBounds(query.period);
 
     if (query.kind === 'kpi') {

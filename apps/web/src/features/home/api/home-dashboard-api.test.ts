@@ -108,20 +108,6 @@ describe('home-dashboard-api helpers (#1201)', () => {
     expect(
       buildWidgetQuery(
         {
-          id: 'w7',
-          kind: 'quick_links',
-          title: 'Ссылки',
-          layout: baseLayout,
-          columns: 2,
-          items: [{ id: 'l1', label: 'Задачи', url: '/tasks', icon: 'tasks' }],
-        },
-        '30d',
-      ),
-    ).toBeNull();
-
-    expect(
-      buildWidgetQuery(
-        {
           id: 'w8',
           kind: 'banner',
           title: 'Баннер',
@@ -132,6 +118,33 @@ describe('home-dashboard-api helpers (#1201)', () => {
         '30d',
       ),
     ).toBeNull();
+  });
+
+  it('передаёт активные кросс-фильтры в запрос BI-виджета и игнорирует пустые', () => {
+    const kpi: DashboardWidget = {
+      id: 'w1',
+      kind: 'kpi',
+      title: 'KPI',
+      layout: baseLayout,
+      source: 'tasks',
+      metric: 'tasks_active',
+      period: 'inherit',
+      tone: 'chart-1',
+      icon: 'tasks',
+    };
+    expect(buildWidgetQuery(kpi, '30d', { taskStatus: 'active' })).toEqual({
+      kind: 'kpi',
+      source: 'tasks',
+      metric: 'tasks_active',
+      period: '30d',
+      filters: { taskStatus: 'active' },
+    });
+    expect(buildWidgetQuery(kpi, '30d', {})).toEqual({
+      kind: 'kpi',
+      source: 'tasks',
+      metric: 'tasks_active',
+      period: '30d',
+    });
   });
 
   it('canonicalWidgetQueryKey даёт одинаковый ключ независимо от порядка полей объекта', () => {

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   Permission,
   type AuthUser,
@@ -15,9 +15,14 @@ import {
   companyTodayIso,
   computeDeltaPercent,
   resolvePeriodBounds,
+  resolveWeekBounds,
   weekBucketStart,
 } from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -37,6 +42,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     private readonly prisma: PrismaService,
     private readonly flags: FeatureFlagService,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
 
   async isAvailable(): Promise<boolean> {
@@ -58,10 +64,31 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
     };
   }
 
-  /** Базовый фильтр видимых зарегистрированных писем. */
-  private registeredWhere(actor: AuthUser): Prisma.LetterWhereInput {
+  /** Базовый фильтр видимых зарегистрированных писем с учётом кросс-фильтров полотна (I8). */
+  private registeredWhere(
+    actor: AuthUser,
+    filters?: { projectId?: string; letterDirection?: string; userId?: string },
+    deptUserIds?: readonly string[],
+  ): Prisma.LetterWhereInput {
+    const extra: Prisma.LetterWhereInput[] = [];
+    if (filters?.projectId) extra.push({ projectId: filters.projectId });
+    if (filters?.letterDirection === 'incoming' || filters?.letterDirection === 'outgoing') {
+      extra.push({ direction: filters.letterDirection });
+    }
+    if (filters?.userId) {
+      extra.push({ OR: [{ addresseeId: filters.userId }, { registrarId: filters.userId }] });
+    }
+    if (deptUserIds !== undefined) {
+      extra.push({
+        OR: [{ addresseeId: { in: [...deptUserIds] } }, { registrarId: { in: [...deptUserIds] } }],
+      });
+    }
     return {
-      AND: [{ deletedAt: null, registeredAt: { not: null } }, this.confidentialityWhere(actor)],
+      AND: [
+        { deletedAt: null, registeredAt: { not: null } },
+        this.confidentialityWhere(actor),
+        ...extra,
+      ],
     };
   }
 
@@ -74,8 +101,16 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       return { status: 'empty', generatedAt, data: null };
     }
 
-    const bounds = resolvePeriodBounds(query.period);
-    const base = this.registeredWhere(actor);
+    const bounds = query.filters?.weekStart
+      ? resolveWeekBounds(query.filters.weekStart)
+      : resolvePeriodBounds(query.period);
+    const deptUserIds =
+      query.filters?.departmentId && this.profiles?.findIdsByDepartment
+        ? await this.profiles.findIdsByDepartment(
+            query.filters.departmentId === 'no-department' ? null : query.filters.departmentId,
+          )
+        : undefined;
+    const base = this.registeredWhere(actor, query.filters, deptUserIds);
 
     if (query.kind === 'kpi') {
       if (query.metric === 'letters_incoming' || query.metric === 'letters_outgoing') {

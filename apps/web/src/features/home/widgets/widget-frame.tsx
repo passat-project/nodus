@@ -6,13 +6,13 @@ import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useWidgetQuery } from '../api/home-dashboard-api.js';
+import { resolveWidgetFilters, type ActiveCrossFilter } from '../model/cross-filter.js';
 import { ChartWidget } from './chart-widget.js';
 import {
   AbsencesTodayWidget,
   BannerWidget,
   BirthdaysWidget,
   NewsFeedWidget,
-  QuickLinksWidget,
 } from './corporate-widgets.js';
 import { KpiWidget } from './kpi-widget.js';
 import { LeaderboardWidget } from './leaderboard-widget.js';
@@ -22,17 +22,21 @@ interface WidgetFrameProps {
   globalPeriod: DashboardPeriod;
   isEditing: boolean;
   isSelected: boolean;
+  crossFilters?: readonly ActiveCrossFilter[];
+  onToggleCrossFilter?: (next: ActiveCrossFilter, multiSelect: boolean) => void;
   onSelect: (id: string) => void;
   onDuplicate: (id: string) => void;
   onRemove: (id: string) => void;
+  /** Обработчик захвата всей шапки виджета для плавного перетаскивания по сетке. */
+  onDragHandlePointerDown?: (event: React.PointerEvent<HTMLElement>) => void;
 }
 
 /**
- * Универсальная рамка виджета полотна (#1201, обёрнута в `React.memo` для
- * производительности `react-grid-layout@2.3.0` #2240):
- * - в View-режиме — чистая карточка `node-panel` без элементов редактирования;
- * - в Edit-режиме — компактная шапка (ручка drag + заголовок + настройка/дублирование/удаление),
- *   а пресеты ширины и клавиатурное перемещение (WCAG 2.5.7) живут в правом инспекторе;
+ * Универсальная рамка виджета полотна (#1201, обёрнута в `React.memo`):
+ * - в View-режиме — чистая карточка `node-panel` без элементов редактирования,
+ *   поддерживает Power BI кросс-фильтрацию кликами (в т.ч. Ctrl + клик);
+ * - в Edit-режиме — вся шапка выступает удобной ручкой перетаскивания (drag),
+ *   справа — настройка/дублирование/удаление;
  * - изолирует состояния загрузки, пустоты, отключённого модуля и ошибки на уровне виджета.
  */
 export const WidgetFrame = memo(function WidgetFrame({
@@ -40,19 +44,20 @@ export const WidgetFrame = memo(function WidgetFrame({
   globalPeriod,
   isEditing,
   isSelected,
+  crossFilters = [],
+  onToggleCrossFilter,
   onSelect,
   onDuplicate,
   onRemove,
+  onDragHandlePointerDown,
 }: WidgetFrameProps) {
-  const query = useWidgetQuery(widget, globalPeriod);
+  const effectiveFilters = isEditing ? undefined : resolveWidgetFilters(widget, crossFilters);
+  const query = useWidgetQuery(widget, globalPeriod, effectiveFilters);
   const hasOverridePeriod =
     (widget.kind === 'kpi' || widget.kind === 'chart' || widget.kind === 'leaderboard') &&
     widget.period !== 'inherit';
 
   const renderContent = () => {
-    if (widget.kind === 'quick_links') {
-      return <QuickLinksWidget widget={widget} isEditing={isEditing} />;
-    }
     if (widget.kind === 'banner') {
       return <BannerWidget widget={widget} isEditing={isEditing} />;
     }
@@ -115,10 +120,26 @@ export const WidgetFrame = memo(function WidgetFrame({
       return <KpiWidget widget={widget} data={payload} isEditing={isEditing} />;
     }
     if (widget.kind === 'chart' && payload.kind === 'chart') {
-      return <ChartWidget widget={widget} data={payload} />;
+      return (
+        <ChartWidget
+          widget={widget}
+          data={payload}
+          isEditing={isEditing}
+          crossFilters={crossFilters}
+          onToggleCrossFilter={onToggleCrossFilter}
+        />
+      );
     }
     if (widget.kind === 'leaderboard' && payload.kind === 'leaderboard') {
-      return <LeaderboardWidget widget={widget} data={payload} isEditing={isEditing} />;
+      return (
+        <LeaderboardWidget
+          widget={widget}
+          data={payload}
+          isEditing={isEditing}
+          crossFilters={crossFilters}
+          onToggleCrossFilter={onToggleCrossFilter}
+        />
+      );
     }
     if (widget.kind === 'news_feed' && payload.kind === 'news_feed') {
       return <NewsFeedWidget data={payload} isEditing={isEditing} />;
@@ -146,17 +167,19 @@ export const WidgetFrame = memo(function WidgetFrame({
         query.isFetching && !query.isPending && 'opacity-90',
       )}
     >
-      {/* Шапка виджета */}
+      {/* Шапка виджета: в Edit-режиме вся шапка работает как ручка перетаскивания */}
       <header
+        onPointerDown={onDragHandlePointerDown}
         className={cn(
           'flex shrink-0 items-start justify-between gap-2',
           widget.kind === 'kpi' ? 'mb-1.5' : 'mb-3',
+          isEditing && 'dashboard-drag-handle cursor-grab active:cursor-grabbing',
         )}
       >
         <div className="flex min-w-0 items-start gap-1.5">
           {isEditing ? (
             <span
-              className="dashboard-drag-handle mt-0.5 flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
+              className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:text-foreground"
               title={ui.home.dashboard.widgetDragHint}
               aria-label={ui.home.dashboard.widgetDragHint}
             >
@@ -174,6 +197,13 @@ export const WidgetFrame = memo(function WidgetFrame({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {!isEditing &&
+          widget.kind === 'absences_today' &&
+          query.data?.data?.kind === 'absences_today' ? (
+            <NodeChip tone={query.data.data.todayCount > 0 ? 'warning' : 'success'}>
+              {ui.home.dashboard.todayLabel}: {query.data.data.todayCount}
+            </NodeChip>
+          ) : null}
           {!isEditing && hasOverridePeriod ? (
             <NodeChip tone="muted">{ui.home.dashboard.periods[widget.period]}</NodeChip>
           ) : null}

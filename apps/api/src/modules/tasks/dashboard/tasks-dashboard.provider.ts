@@ -11,7 +11,11 @@ import {
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
-import { computeDeltaPercent, resolvePeriodBounds } from '../../../core/ports/dashboard-period.js';
+import {
+  computeDeltaPercent,
+  resolvePeriodBounds,
+  resolveWeekBounds,
+} from '../../../core/ports/dashboard-period.js';
 import type { DashboardSourceProvider } from '../../../core/ports/dashboard-source.port.js';
 import {
   USER_PROFILE_READER,
@@ -27,6 +31,7 @@ import {
   executeProjectTopMetric,
   executeTaskChartMetric,
 } from './tasks-dashboard-charts.provider.js';
+import { applyTaskCrossFilters, buildClosedTimeWhere } from './tasks-dashboard-filters.js';
 import { executeLaborMetricQuery } from './tasks-dashboard-labor.provider.js';
 import { minutesToHours } from './tasks-dashboard-labor.js';
 
@@ -81,19 +86,6 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     return { where: { AND: [base, typeGate] }, typeNames };
   }
 
-  /** Фильтр закрытых записей `time_entries` (ручные + остановленные таймеры). */
-  private closedTimeWhere(
-    taskWhere: Prisma.TaskWhereInput,
-    from: Date | null,
-    to: Date,
-  ): Prisma.TimeEntryWhereInput {
-    return {
-      OR: [{ method: 'manual' }, { endedAt: { not: null } }],
-      ...(from ? { date: { gte: from, lte: to } } : {}),
-      task: taskWhere,
-    };
-  }
-
   async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
     const generatedAt = new Date().toISOString();
     if (!(await this.isAvailable())) {
@@ -103,14 +95,36 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       return { status: 'empty', generatedAt, data: null };
     }
 
-    const { where, typeNames } = await this.visibleWhere(actor);
-    const bounds = resolvePeriodBounds(query.period);
+    const { where: rbacWhere, typeNames } = await this.visibleWhere(actor);
+    const filters = query.filters;
+    const deptUserIds =
+      filters?.departmentId && this.profiles.findIdsByDepartment
+        ? await this.profiles.findIdsByDepartment(
+            filters.departmentId === 'no-department' ? null : filters.departmentId,
+          )
+        : undefined;
+    const where = applyTaskCrossFilters(rbacWhere, filters, deptUserIds);
+    // Для трудозатрат фильтры `userId` и `departmentId` применяются к автору списания.
+    const laborTaskWhere = applyTaskCrossFilters(
+      rbacWhere,
+      filters ? { ...filters, userId: undefined } : undefined,
+    );
+    const bounds = filters?.weekStart
+      ? resolveWeekBounds(filters.weekStart)
+      : resolvePeriodBounds(query.period);
 
     if (query.kind === 'kpi') {
-      return this.executeKpi(query.metric, where, bounds, generatedAt);
+      return this.executeKpi(
+        query.metric,
+        where,
+        laborTaskWhere,
+        filters?.userId,
+        deptUserIds,
+        bounds,
+        generatedAt,
+      );
     }
 
-    // Метрики трудозатрат и переработок
     if (
       query.metric === 'labor_hours_trend' ||
       query.metric === 'labor_by_user' ||
@@ -122,13 +136,12 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         query.metric,
         query.kind,
         query.kind === 'leaderboard' ? query.limit : 10,
-        (from, to) => this.closedTimeWhere(where, from, to),
+        (from, to) => buildClosedTimeWhere(laborTaskWhere, from, to, filters?.userId, deptUserIds),
         bounds,
         generatedAt,
       );
     }
 
-    // Топ проектов по задачам и часам требует включённого модуля projects (I10) и фильтрации refsFor (I8)
     if (query.metric === 'projects_top_tasks' || query.metric === 'projects_top_hours') {
       if (!(await this.flags.isEnabled('projects'))) {
         return { status: 'module_disabled', generatedAt, data: null };
@@ -140,7 +153,7 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
         query.kind,
         query.kind === 'leaderboard' ? query.limit : 10,
         where,
-        this.closedTimeWhere(where, bounds.from, bounds.to),
+        buildClosedTimeWhere(laborTaskWhere, bounds.from, bounds.to, filters?.userId, deptUserIds),
         actor,
         generatedAt,
       );
@@ -161,6 +174,9 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
   private async executeKpi(
     metric: string,
     where: Prisma.TaskWhereInput,
+    laborTaskWhere: Prisma.TaskWhereInput,
+    userId: string | undefined,
+    deptUserIds: readonly string[] | undefined,
     bounds: ReturnType<typeof resolvePeriodBounds>,
     generatedAt: string,
   ): Promise<WidgetQueryResult> {
@@ -239,14 +255,20 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     }
     if (metric === 'labor_hours_total') {
       const agg = await this.prisma.timeEntry.aggregate({
-        where: this.closedTimeWhere(where, bounds.from, bounds.to),
+        where: buildClosedTimeWhere(laborTaskWhere, bounds.from, bounds.to, userId, deptUserIds),
         _sum: { minutes: true },
       });
       const current = minutesToHours(agg._sum.minutes ?? 0);
       let previous: number | null = null;
       if (bounds.prevFrom && bounds.prevTo) {
         const prevAgg = await this.prisma.timeEntry.aggregate({
-          where: this.closedTimeWhere(where, bounds.prevFrom, bounds.prevTo),
+          where: buildClosedTimeWhere(
+            laborTaskWhere,
+            bounds.prevFrom,
+            bounds.prevTo,
+            userId,
+            deptUserIds,
+          ),
           _sum: { minutes: true },
         });
         previous = minutesToHours(prevAgg._sum.minutes ?? 0);

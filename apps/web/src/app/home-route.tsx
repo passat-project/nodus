@@ -10,7 +10,7 @@ import { NotificationReader } from '../features/notifications/components/notific
  */
 export function HomeRoute() {
   return (
-    <div className="relative min-h-full">
+    <div className="relative min-h-0 flex-1 overflow-y-auto">
       <HomeDashboardPage />
       <NotificationReader />
     </div>

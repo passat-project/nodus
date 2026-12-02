@@ -10,6 +10,14 @@ import {
 
 import { WidgetInspectorPanel } from './widget-inspector-panel.js';
 
+// Минимальные полифиллы для Radix UI Select в jsdom-среде.
+if (!HTMLElement.prototype.hasPointerCapture) {
+  HTMLElement.prototype.hasPointerCapture = () => false;
+}
+if (!HTMLElement.prototype.scrollIntoView) {
+  HTMLElement.prototype.scrollIntoView = () => {};
+}
+
 const mockSources: DashboardSourcesResponse = {
   enabledSources: ['tasks', 'projects', 'correspondence', 'directory', 'absences', 'chat'],
   metrics: [...DASHBOARD_METRIC_CATALOG],
@@ -22,9 +30,9 @@ const baseLayout = { x: 0, y: 0, w: 6, h: 6 };
 
 afterEach(cleanup);
 
-/** Юнит-тесты правого инспектора виджетов (#1201): BI-поля, каналы, ссылки, баннер и размеры. */
+/** Юнит-тесты правого инспектора виджетов (#1201): фирменный Select, тон, канал и баннер. */
 describe('WidgetInspectorPanel (#1201)', () => {
-  it('обновляет источник, метрику, тип графика, тон и геометрию для BI-графика', () => {
+  it('обновляет источник, тип графика, тон и закрывает инспектор для BI-графика', () => {
     const onChange = vi.fn();
     const onClose = vi.fn();
     const chart: DashboardWidget = {
@@ -49,13 +57,20 @@ describe('WidgetInspectorPanel (#1201)', () => {
       />,
     );
 
-    // Смена источника на correspondence автоматически выбирает первую метрику нового источника
-    const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[0]!, { target: { value: 'correspondence' } });
+    // Открываем фирменный Select «Источник данных» и выбираем «Письма»
+    const sourceTrigger = screen.getByRole('combobox', {
+      name: ui.home.dashboard.inspector.fieldSource,
+    });
+    fireEvent.click(sourceTrigger);
+    fireEvent.click(screen.getByRole('option', { name: ui.home.dashboard.sources.correspondence }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ source: 'correspondence' }));
 
-    // Смена типа графика
-    fireEvent.change(selects[2]!, { target: { value: 'bar' } });
+    // Смена типа графика через фирменный Select
+    const chartTypeTrigger = screen.getByRole('combobox', {
+      name: ui.home.dashboard.inspector.fieldChartType,
+    });
+    fireEvent.click(chartTypeTrigger);
+    fireEvent.click(screen.getByRole('option', { name: ui.home.dashboard.chartTypes.bar }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ chartType: 'bar' }));
 
     // Смена палитры
@@ -67,7 +82,7 @@ describe('WidgetInspectorPanel (#1201)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('позволяет выбрать открытый канал новостей и добавить/удалить быстрые ссылки', () => {
+  it('позволяет выбрать открытый канал новостей через Select и настроить текст баннера', () => {
     const onChange = vi.fn();
     const { rerender } = render(
       <WidgetInspectorPanel
@@ -85,9 +100,11 @@ describe('WidgetInspectorPanel (#1201)', () => {
       />,
     );
 
-    fireEvent.change(screen.getByRole('combobox'), {
-      target: { value: '00000000-0000-4000-8000-00000000c001' },
+    const channelTrigger = screen.getByRole('combobox', {
+      name: ui.home.dashboard.inspector.fieldChannel,
     });
+    fireEvent.click(channelTrigger);
+    fireEvent.click(screen.getByRole('option', { name: 'Новости компании' }));
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ channelId: '00000000-0000-4000-8000-00000000c001' }),
     );
@@ -95,12 +112,12 @@ describe('WidgetInspectorPanel (#1201)', () => {
     rerender(
       <WidgetInspectorPanel
         widget={{
-          id: 'w-q1',
-          kind: 'quick_links',
-          title: 'Ссылки',
+          id: 'w-b1',
+          kind: 'banner',
+          title: 'Объявление',
           layout: baseLayout,
-          columns: 2,
-          items: [{ id: 'i1', label: 'Задачи', url: '/tasks', icon: 'tasks' }],
+          body: 'Старый текст',
+          tone: 'chart-1',
         }}
         sources={mockSources}
         onChange={onChange}
@@ -108,14 +125,11 @@ describe('WidgetInspectorPanel (#1201)', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.inspector.addLink }));
+    fireEvent.change(screen.getByDisplayValue('Старый текст'), {
+      target: { value: 'Новый текст объявления' },
+    });
     expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({
-        items: expect.arrayContaining([expect.objectContaining({ label: 'Новая ссылка' })]),
-      }),
+      expect.objectContaining({ body: 'Новый текст объявления' }),
     );
-
-    fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.widgetDelete }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ items: [] }));
   });
 });

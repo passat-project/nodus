@@ -93,6 +93,15 @@ export class UserProfileProvider implements UserProfileReader {
     return rates;
   }
 
+  /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения, #1201). */
+  async findIdsByDepartment(departmentId: string | null): Promise<string[]> {
+    const rows = await this.prisma.user.findMany({
+      where: { status: 'active', departmentId },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
   private toRef(row: UserRefRow): UserRef {
     return {
       id: row.id,

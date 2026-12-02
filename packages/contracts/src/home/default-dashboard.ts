@@ -17,6 +17,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'directory',
     supportedKinds: ['chart', 'leaderboard'],
     defaultChartType: 'horizontal_bar',
+    filterDimension: 'departmentId',
   },
   // Проекты
   { metric: 'projects_total', source: 'projects', supportedKinds: ['kpi'] },
@@ -45,6 +46,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'tasks',
     supportedKinds: ['leaderboard', 'chart'],
     defaultChartType: 'horizontal_bar',
+    filterDimension: 'projectId',
   },
   {
     metric: 'projects_top_hours',
@@ -52,6 +54,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     supportedKinds: ['leaderboard', 'chart'],
     defaultChartType: 'horizontal_bar',
     unit: 'ч',
+    filterDimension: 'projectId',
   },
   // Задачи и трудозатраты
   { metric: 'tasks_total', source: 'tasks', supportedKinds: ['kpi'] },
@@ -63,24 +66,28 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'tasks',
     supportedKinds: ['chart'],
     defaultChartType: 'donut',
+    filterDimension: 'taskStatus',
   },
   {
     metric: 'tasks_by_priority',
     source: 'tasks',
     supportedKinds: ['chart'],
     defaultChartType: 'bar',
+    filterDimension: 'taskPriority',
   },
   {
     metric: 'tasks_by_type',
     source: 'tasks',
     supportedKinds: ['chart', 'leaderboard'],
     defaultChartType: 'horizontal_bar',
+    filterDimension: 'taskTypeId',
   },
   {
     metric: 'tasks_completed_trend',
     source: 'tasks',
     supportedKinds: ['chart'],
     defaultChartType: 'area',
+    filterDimension: 'weekStart',
   },
   { metric: 'labor_hours_total', source: 'tasks', supportedKinds: ['kpi'], unit: 'ч' },
   {
@@ -89,6 +96,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     supportedKinds: ['chart'],
     defaultChartType: 'bar',
     unit: 'ч',
+    filterDimension: 'weekStart',
   },
   {
     metric: 'labor_by_user',
@@ -96,6 +104,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     supportedKinds: ['leaderboard', 'chart'],
     defaultChartType: 'horizontal_bar',
     unit: 'ч',
+    filterDimension: 'userId',
   },
   {
     metric: 'overtime_by_user',
@@ -103,6 +112,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     supportedKinds: ['leaderboard', 'chart'],
     defaultChartType: 'horizontal_bar',
     unit: 'ч',
+    filterDimension: 'userId',
   },
   // Корреспонденция
   { metric: 'letters_incoming', source: 'correspondence', supportedKinds: ['kpi'] },
@@ -114,6 +124,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'correspondence',
     supportedKinds: ['chart'],
     defaultChartType: 'donut',
+    filterDimension: 'letterDirection',
   },
   {
     metric: 'letters_by_stage',
@@ -126,6 +137,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'correspondence',
     supportedKinds: ['chart'],
     defaultChartType: 'line',
+    filterDimension: 'weekStart',
   },
   // Отсутствия
   { metric: 'absences_today_count', source: 'absences', supportedKinds: ['kpi'] },
@@ -134,6 +146,7 @@ export const DASHBOARD_METRIC_CATALOG: readonly DashboardMetricMeta[] = [
     source: 'absences',
     supportedKinds: ['chart'],
     defaultChartType: 'donut',
+    filterDimension: 'absenceType',
   },
 ];
 
@@ -250,7 +263,7 @@ export function defaultHomeDashboardDocument(): DashboardDocument {
         kind: 'absences_today',
         title: 'Кого нет сегодня',
         subtitle: 'Текущие и ближайшие отсутствия',
-        layout: { x: 0, y: 17, w: 4, h: 6 },
+        layout: { x: 0, y: 17, w: 6, h: 6 },
         showUpcoming: true,
         limit: 8,
       },
@@ -259,47 +272,9 @@ export function defaultHomeDashboardDocument(): DashboardDocument {
         kind: 'birthdays',
         title: 'Ближайшие дни рождения',
         subtitle: 'Поздравьте коллег в ближайшие 14 дней',
-        layout: { x: 4, y: 17, w: 4, h: 6 },
+        layout: { x: 6, y: 17, w: 6, h: 6 },
         daysAhead: 14,
         limit: 8,
-      },
-      {
-        id: 'widget-quick-links',
-        kind: 'quick_links',
-        title: 'Быстрые переходы',
-        subtitle: 'Основные разделы портала',
-        layout: { x: 8, y: 17, w: 4, h: 6 },
-        columns: 2,
-        items: [
-          {
-            id: 'ql-tasks',
-            label: 'Мои задачи',
-            description: 'Канбан и список',
-            url: '/tasks',
-            icon: 'tasks',
-          },
-          {
-            id: 'ql-projects',
-            label: 'Проекты',
-            description: 'Реестр договоров',
-            url: '/projects',
-            icon: 'folder',
-          },
-          {
-            id: 'ql-letters',
-            label: 'Письма',
-            description: 'Входящие и исходящие',
-            url: '/letters',
-            icon: 'mail',
-          },
-          {
-            id: 'ql-employees',
-            label: 'Сотрудники',
-            description: 'Структура и контакты',
-            url: '/employees',
-            icon: 'users',
-          },
-        ],
       },
     ],
   };

@@ -9,7 +9,6 @@ import {
   BannerWidget,
   BirthdaysWidget,
   NewsFeedWidget,
-  QuickLinksWidget,
 } from './corporate-widgets.js';
 import { KpiWidget } from './kpi-widget.js';
 import { LeaderboardWidget } from './leaderboard-widget.js';
@@ -94,7 +93,8 @@ describe('Dashboard widgets (#1201)', () => {
     }
   });
 
-  it('LeaderboardWidget показывает строки, единицы измерения и клик по проекту', () => {
+  it('LeaderboardWidget поддерживает кросс-фильтрацию кликом и переход по стрелке', () => {
+    const onToggle = vi.fn();
     render(
       <LeaderboardWidget
         widget={{
@@ -122,15 +122,26 @@ describe('Dashboard widgets (#1201)', () => {
           ],
         }}
         isEditing={false}
+        onToggleCrossFilter={onToggle}
       />,
     );
     expect(screen.getByText('ЖК Северный')).toBeTruthy();
     expect(screen.getByText('42 ч')).toBeTruthy();
-    fireEvent.click(screen.getByText('ЖК Северный'));
+    fireEvent.click(screen.getByText('ЖК Северный'), { ctrlKey: true });
+    expect(onToggle).toHaveBeenCalledWith(
+      {
+        dimension: 'projectId',
+        value: 'p1',
+        label: 'ЖК Северный',
+        sourceWidgetId: 'l1',
+      },
+      true,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Открыть раздел' }));
     expect(mockNavigate).toHaveBeenCalledWith({ href: '/projects' });
   });
 
-  it('рендерит корпоративные виджеты: новости, отсутствия, дни рождения, быстрые ссылки и баннер', () => {
+  it('рендерит корпоративные виджеты: новости, отсутствия, дни рождения и баннер', () => {
     render(
       <div>
         <NewsFeedWidget
@@ -179,25 +190,6 @@ describe('Dashboard widgets (#1201)', () => {
             ],
           }}
         />
-        <QuickLinksWidget
-          isEditing={false}
-          widget={{
-            id: 'ql1',
-            kind: 'quick_links',
-            title: 'Ссылки',
-            layout: baseLayout,
-            columns: 2,
-            items: [
-              {
-                id: 'i1',
-                label: 'Регламенты',
-                description: 'База знаний',
-                url: '/projects',
-                icon: 'book',
-              },
-            ],
-          }}
-        />
         <BannerWidget
           isEditing={false}
           widget={{
@@ -217,7 +209,6 @@ describe('Dashboard widgets (#1201)', () => {
     expect(screen.getByText('Запущен дашборд')).toBeTruthy();
     expect(screen.getByText('Павел')).toBeTruthy();
     expect(screen.getByText('Ольга')).toBeTruthy();
-    expect(screen.getByText('Регламенты')).toBeTruthy();
     expect(screen.getByText('Общий сбор в пятницу в 15:00.')).toBeTruthy();
 
     fireEvent.click(screen.getByText('Запущен дашборд'));

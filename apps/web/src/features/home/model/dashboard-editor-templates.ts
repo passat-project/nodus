@@ -107,32 +107,9 @@ export function createWidgetTemplate(
         kind: 'birthdays',
         title: t.birthdays.title,
         subtitle: t.birthdays.subtitle,
-        layout: { x: 0, y, w: 4, h: 6 },
+        layout: { x: 0, y, w: 6, h: 6 },
         daysAhead: 14,
         limit: 8,
-      };
-    case 'quick_links':
-      return {
-        id,
-        kind: 'quick_links',
-        title: t.quick_links.title,
-        subtitle: t.quick_links.subtitle,
-        layout: { x: 0, y, w: 4, h: 6 },
-        columns: 2,
-        items: [
-          {
-            id: `ql-${crypto.randomUUID().slice(0, 6)}`,
-            label: t.quick_links.linkTasks,
-            url: '/tasks',
-            icon: 'tasks',
-          },
-          {
-            id: `ql-${crypto.randomUUID().slice(0, 6)}`,
-            label: t.quick_links.linkProjects,
-            url: '/projects',
-            icon: 'folder',
-          },
-        ],
       };
     case 'banner':
       return {
@@ -147,7 +124,7 @@ export function createWidgetTemplate(
   }
 }
 
-/** Применяет новые координаты из сетки `react-grid-layout` к документу. */
+/** Применяет новые координаты из 12-колоночной сетки к документу. */
 export function mergeGridLayouts(
   doc: DashboardDocument,
   items: readonly { i: string; x: number; y: number; w: number; h: number }[],

@@ -42,7 +42,22 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
       return { status: 'module_disabled', generatedAt, data: null };
     }
     const current = await this.queryService.current(actor);
-    const activeItems = current.items.filter((item) => item.state === 'active');
+    const filters = query.kind === 'kpi' || query.kind === 'chart' ? query.filters : undefined;
+    const deptSet =
+      filters?.departmentId && this.profiles.findIdsByDepartment
+        ? new Set(
+            await this.profiles.findIdsByDepartment(
+              filters.departmentId === 'no-department' ? null : filters.departmentId,
+            ),
+          )
+        : null;
+    const activeItems = current.items.filter(
+      (item) =>
+        item.state === 'active' &&
+        (!filters?.absenceType || item.type === filters.absenceType) &&
+        (!filters?.userId || item.userId === filters.userId) &&
+        (!deptSet || deptSet.has(item.userId)),
+    );
 
     if (query.kind === 'kpi' && query.metric === 'absences_today_count') {
       return {
