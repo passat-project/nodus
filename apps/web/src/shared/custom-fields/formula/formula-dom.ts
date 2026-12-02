@@ -1,5 +1,8 @@
+import type { FormulaNode } from '@nodus/contracts';
+
 import {
   aggregateChipLabel,
+  astToTokens,
   chipLabel,
   systemChipLabel,
   type FormulaChip,
@@ -177,4 +180,33 @@ export function removeWordBeforeCaret(root: HTMLElement, length: number): void {
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(after);
+}
+
+/**
+ * Заполняет contenteditable-строку редактора плашками и текстом из AST;
+ * если у узла поля нет `name`, подставляет человеческое имя из `fieldNames`.
+ * Возвращает число вставленных токенов.
+ */
+export function renderFormulaAstInto(
+  root: HTMLElement,
+  ast: FormulaNode | null,
+  chips: Map<string, FormulaChip>,
+  onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  fieldNames?: ReadonlyMap<number, string>,
+): number {
+  root.replaceChildren();
+  chips.clear();
+  const tokens = ast ? astToTokens(ast) : [];
+  for (const token of tokens) {
+    if (token.type === 'text') {
+      root.appendChild(document.createTextNode(token.text));
+      continue;
+    }
+    const named =
+      token.type === 'field' && !token.name && fieldNames?.has(token.number)
+        ? { ...token, name: fieldNames.get(token.number) }
+        : token;
+    root.appendChild(createChipElement(named, chips, onAggregateEdit));
+  }
+  return tokens.length;
 }

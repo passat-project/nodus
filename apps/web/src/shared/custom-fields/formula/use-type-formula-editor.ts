@@ -13,18 +13,17 @@ import { toast } from 'sonner';
 import { useNodeKinds } from '../../api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../queries.js';
 import {
-  createChipElement,
   insertChipAtCaret,
   insertTextAtCaret,
   readTokens,
   removeWordBeforeCaret,
+  renderFormulaAstInto,
   replaceChipElement,
   wordBeforeCaret,
 } from './formula-dom.js';
 import { tokensToAst } from './formula-parser.js';
 import { formulaSourceGroups, type SourceLeaf } from './formula-sources.js';
 import {
-  astToTokens,
   nextChipKey,
   type FormulaAggregateChip,
   type FormulaChip,
@@ -61,10 +60,25 @@ export function useTypeFormulaEditor({
   onClose: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  /** Появление contenteditable: Radix Dialog монтирует портал позже эффекта —
+   *  без callback-ref и `rootEpoch` при нажатии «Изменить формулу» строка
+   *  оставалась пустой (`rootRef.current` был `null` в первом эффекте). */
+  const [rootEpoch, setRootEpoch] = useState(0);
+  const setRootRef = useCallback((node: HTMLDivElement | null) => {
+    rootRef.current = node;
+    if (node) setRootEpoch((value) => value + 1);
+  }, []);
   const chipsRef = useRef(new Map<string, FormulaChip>());
   const loadedRef = useRef(false);
   const definitions = useCustomFieldDefinitions();
   const kinds = useNodeKinds();
+  /** Карта номеров атрибутов к их именам, чтобы плашки в AST без `name` показывались по-русски. */
+  const fieldNameByNumber = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const def of definitions.data ?? []) map.set(def.number, def.name);
+    for (const def of ownDefinitions) map.set(def.number, def.name);
+    return map;
+  }, [definitions.data, ownDefinitions]);
 
   const [parse, setParse] = useState<{ ast: FormulaNode | null; error: string | null }>({
     ast: initial,
@@ -116,21 +130,22 @@ export function useTypeFormulaEditor({
   );
 
   const setDom = useCallback(
-    (ast: FormulaNode | null) => {
+    (ast: FormulaNode | null): boolean => {
       const root = rootRef.current;
-      if (!root) return;
-      root.replaceChildren();
-      chipsRef.current.clear();
-      const tokens = ast ? astToTokens(ast) : [];
-      for (const token of tokens) {
-        if (token.type === 'text') root.appendChild(document.createTextNode(token.text));
-        else root.appendChild(createChipElement(token, chipsRef.current, openAggregateEditor));
-      }
+      if (!root) return false;
+      const count = renderFormulaAstInto(
+        root,
+        ast,
+        chipsRef.current,
+        openAggregateEditor,
+        fieldNameByNumber,
+      );
       setParse({ ast, error: null });
-      setEmpty(tokens.length === 0);
+      setEmpty(count === 0);
       setIssues([]);
+      return true;
     },
-    [openAggregateEditor],
+    [openAggregateEditor, fieldNameByNumber],
   );
 
   useEffect(() => {
@@ -139,9 +154,9 @@ export function useTypeFormulaEditor({
       return;
     }
     if (loadedRef.current) return;
+    if (!setDom(initial)) return;
     loadedRef.current = true;
-    setDom(initial);
-  }, [open, initial, setDom]);
+  }, [open, initial, setDom, rootEpoch]);
 
   useEffect(() => {
     if (!parse.ast) {
@@ -299,7 +314,7 @@ export function useTypeFormulaEditor({
   };
 
   return {
-    rootRef,
+    rootRef: setRootRef,
     definitions,
     kinds,
     groups,
