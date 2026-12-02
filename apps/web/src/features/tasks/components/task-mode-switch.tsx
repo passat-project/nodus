@@ -69,11 +69,11 @@ export function TaskModeSwitch({
         <DropdownMenuContent
           align="end"
           sideOffset={6}
-          className="min-w-0 w-(--radix-dropdown-menu-trigger-width) rounded-lg p-1"
+          className="min-w-(--radix-dropdown-menu-trigger-width) w-auto rounded-lg p-1"
         >
           <DropdownMenuItem
             className={cn(
-              'h-7 gap-1.5 rounded-md px-2 text-[13px]',
+              'h-7 gap-1.5 rounded-md px-1.5 text-[13px]',
               !isAllAvailable && !role && 'bg-accent/55 font-medium',
             )}
             onSelect={() => {
@@ -81,7 +81,9 @@ export function TaskModeSwitch({
               onChangeRole(undefined);
             }}
           >
-            <span className="flex-1 truncate leading-none pt-px">{ui.tasks.modeAllMine}</span>
+            <span className="flex-1 whitespace-nowrap leading-none pt-px">
+              {ui.tasks.modeAllMine}
+            </span>
             <span className="flex size-[0.8rem] shrink-0 items-center justify-center">
               {!isAllAvailable && !role ? <Check className="size-[0.8rem] text-primary" /> : null}
             </span>
@@ -92,7 +94,7 @@ export function TaskModeSwitch({
               <DropdownMenuItem
                 key={item}
                 className={cn(
-                  'h-7 gap-1.5 rounded-md px-2 text-[13px]',
+                  'h-7 gap-1.5 rounded-md px-1.5 text-[13px]',
                   active && 'bg-accent/55 font-medium',
                 )}
                 onSelect={() => {
@@ -100,7 +102,9 @@ export function TaskModeSwitch({
                   onChangeRole(item);
                 }}
               >
-                <span className="flex-1 truncate leading-none pt-px">{ui.tasks.myRoles[item]}</span>
+                <span className="flex-1 whitespace-nowrap leading-none pt-px">
+                  {ui.tasks.myRoles[item]}
+                </span>
                 <span className="flex size-[0.8rem] shrink-0 items-center justify-center">
                   {active ? <Check className="size-[0.8rem] text-primary" /> : null}
                 </span>
