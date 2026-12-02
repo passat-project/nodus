@@ -43,6 +43,18 @@ function fieldsFilled(
         return draft.fields.plannedMinutes !== null;
       case 'result':
         return draft.resultText.trim().length > 0;
+      // Поля резолюции письма (#463, #465): проверяем значения `draft.fields.letter`,
+      // чтобы окно «На исполнение» / «Ознакомить» не показывало ложную галочку при пустых полях.
+      case 'resolution':
+        return (draft.fields.letter?.resolution ?? '').trim().length > 0;
+      case 'executor':
+        return (draft.fields.letter?.executorId ?? null) !== null;
+      case 'addressee':
+        return (draft.fields.letter?.addresseeId ?? null) !== null;
+      case 'project':
+        return (draft.fields.letter?.projectId ?? null) !== null;
+      case 'readers':
+        return (draft.fields.letter?.readerIds.length ?? 0) > 0;
       default: {
         // Поле процесса (#431, Р7): неизвестный/архивный ключ не блокирует —
         // гейт на сервере тоже пропускает неактивное определение.

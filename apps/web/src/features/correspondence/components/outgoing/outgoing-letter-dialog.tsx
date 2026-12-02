@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Loader2, Reply } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import type {
   ContactRef,
   CounterpartyRef,
@@ -203,16 +203,6 @@ export function OutgoingLetterDialog({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-3">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
-            {replyTo ? (
-              <div className="flex items-center gap-2 rounded-[10px] border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                <Reply className="size-3.5 shrink-0 text-primary" />
-                <span className="truncate font-medium text-foreground">
-                  {replyTo.regNumber ?? ui.letters.noSubject}
-                </span>
-                {replyTo.subject ? <span className="truncate">— {replyTo.subject}</span> : null}
-              </div>
-            ) : null}
-
             {outgoingTypes.length > 1 ? (
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">

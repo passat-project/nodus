@@ -1,27 +1,8 @@
-import {
-  ArrowRight,
-  Check,
-  Loader2,
-  MoreHorizontal,
-  Reply,
-  Stamp,
-  Trash2,
-  UserPlus,
-  X,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react';
+import { ArrowRight, Check, Loader2, Reply, Stamp, X, Zap, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
 import { ErrorCode, errorMessages, isFinalState, ui } from '@nodus/contracts';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
@@ -43,7 +24,11 @@ import { isAssignmentAction } from '../../lib/assignment-action.js';
 import { letterRegistrationInput } from '../../lib/registration-draft.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
 import { toastLetterTransition, useLetterTransitionRunner } from '../letter-transition-runner.js';
-import { LetterActionModals, LetterPressButton } from './letter-action-modals.js';
+import {
+  LetterActionModals,
+  LetterActionMoreMenu,
+  LetterPressButton,
+} from './letter-action-modals.js';
 
 /* Кнопки бара — одной высоты h-8 (канон панели процесса задачи); важность —
  * заливкой: главная одна, видимые по порядку, «Ещё ⋯» — меню. */
@@ -127,7 +112,6 @@ export function LetterActionBar({
     };
   };
   const canInvite = letter.access.canInvite ?? letter.access.canEdit;
-  const hasMenu = menu.length > 0 || letter.access.canDeleteSpam || canInvite;
 
   /** Регистрация из карточки-формы (редизайн #56): обязательное заполнено —
    *  ввод собирается из самого письма, окно не нужно. */
@@ -193,21 +177,16 @@ export function LetterActionBar({
         className={cn(
           btn,
           main
-            ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
-            : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
+            ? 'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover'
+            : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground @max-[580px]:hidden',
           dimmed(t) && 'opacity-50',
         )}
       >
         <Icon className={cn('size-4 shrink-0', running && 'animate-spin')} strokeWidth={1.75} />
-        {/* Узкая левая зона: подписи сбрасываются по контейнеру ДО того, как
-            flex-ряд сожмёт кнопку в огрызок. Пороги — замер суммы ширин кнопок
-            бара: обе подписи влезают с ~780px контейнера, вторичная без
-            «обсуждения» — с ~560px. */}
         {/* max-w-56: «Закрыть без регистрации» (самая длинная подпись маршрута)
-            влезает целиком; уже — обрезка с title на самой кнопке. */}
-        <span className={cn('max-w-56 min-w-0 truncate', !main && '@max-[580px]:hidden')}>
-          {t.name}
-        </span>
+            влезает целиком; при узкой левой зоне (@max-[580px]) вторичные кнопки
+            переезжают в меню «⋯» с полными названиями вместо безымянных стрелок. */}
+        <span className="max-w-56 min-w-0 truncate">{t.name}</span>
       </button>
     );
   };
@@ -241,61 +220,36 @@ export function LetterActionBar({
         <ProcessButtonSlot items={[actionItem(mainAction)]} main slotLabel={mainAction.name} />
       ) : null}
       {slotActions.length > 0 ? (
-        <ProcessButtonSlot
-          items={slotActions.map(actionItem)}
-          slotLabel={processSlotLabels.actions}
-        />
+        <span className="inline-flex shrink-0 @max-[580px]:hidden">
+          <ProcessButtonSlot
+            items={slotActions.map(actionItem)}
+            slotLabel={processSlotLabels.actions}
+          />
+        </span>
       ) : null}
-      {hasMenu ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            aria-label={ui.letters.pipeline.more}
-            title={ui.letters.pipeline.more}
-            className={cn(
-              btn,
-              'px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground',
-            )}
-          >
-            <MoreHorizontal className="size-4" strokeWidth={1.75} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top" className="w-max min-w-44">
-            {menu.map((t) => (
-              <DropdownMenuItem
-                key={t.id}
-                title={t.toStageName}
-                onSelect={() => (isRegistration(t) ? runRegistration(t) : runner.run(t))}
-              >
-                {t.name}
-              </DropdownMenuItem>
-            ))}
-            {canInvite ? (
-              <>
-                {menu.length > 0 ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuItem onSelect={onInvite}>
-                  <UserPlus className="size-3.5" />
-                  {ui.letters.card.invite}
-                </DropdownMenuItem>
-              </>
-            ) : null}
-            {letter.access.canDeleteSpam ? (
-              <>
-                {menu.length > 0 || canInvite ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuItem variant="destructive" onSelect={onDeleteSpam}>
-                  <Trash2 className="size-3.5" />
-                  {ui.letters.pipeline.deleteSpam}
-                </DropdownMenuItem>
-              </>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : null}
+      <LetterActionMoreMenu
+        visible={visible}
+        slotActions={slotActions}
+        menu={menu}
+        canInvite={canInvite}
+        canDeleteSpam={letter.access.canDeleteSpam}
+        baseClassName={btn}
+        iconOf={transitionIcon}
+        onSelectTransition={(t) => (isRegistration(t) ? runRegistration(t) : runner.run(t))}
+        onSelectAction={(action) => actionRunner.run(action)}
+        onInvite={onInvite}
+        onDeleteSpam={onDeleteSpam}
+      />
       <span className="ml-auto" />
       {letter.access.canReply ? (
         <button
           type="button"
           onClick={() => setReplyOpen(true)}
           title={ui.letters.outgoing.replyButton}
-          className={cn(btn, 'border border-border text-foreground hover:bg-accent')}
+          className={cn(
+            btn,
+            'border border-border text-foreground hover:bg-accent @max-[580px]:px-2',
+          )}
         >
           <Reply className="size-4 shrink-0" strokeWidth={1.75} />
           <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>

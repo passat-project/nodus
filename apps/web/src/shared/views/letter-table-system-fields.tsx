@@ -56,8 +56,8 @@ export function makeLetterTableFields({
       id: 'regNumber',
       label: ui.letters.fields.regNumber,
       defaultVisible: !fresh,
-      defaultWidth: 124,
-      minWidth: 96,
+      defaultWidth: 108,
+      minWidth: 92,
       maxWidth: 200,
       render: (letter) => (
         <span className="truncate font-mono text-label-sm text-foreground tabular-nums">
@@ -70,8 +70,8 @@ export function makeLetterTableFields({
       id: 'regDate',
       label: ui.letters.fields.regDate,
       defaultVisible: !fresh,
-      defaultWidth: 140,
-      minWidth: 104,
+      defaultWidth: 106,
+      minWidth: 96,
       render: (letter) =>
         letter.regDate ? <span className={monoCell}>{formatIsoDate(letter.regDate)}</span> : dash,
       sortValue: (letter) => letter.registeredAt,
@@ -110,8 +110,8 @@ export function makeLetterTableFields({
       // две колонки канцелярия берёт шестерёнкой (иначе полезные уезжают за
       // горизонтальный скролл).
       defaultVisible: counterpartyVisible && !fresh,
-      defaultWidth: 220,
-      minWidth: 140,
+      defaultWidth: 170,
+      minWidth: 128,
       maxWidth: 420,
       render: (letter) =>
         letter.counterparty ? (
@@ -127,8 +127,8 @@ export function makeLetterTableFields({
       id: 'subject',
       label: ui.letters.fields.subject,
       defaultVisible: true,
-      defaultWidth: 360,
-      minWidth: 180,
+      defaultWidth: 270,
+      minWidth: 160,
       maxWidth: 640,
       locked: true,
       render: (letter) => {
@@ -187,11 +187,41 @@ export function makeLetterTableFields({
       sortValue: (letter) => letter.subject,
     },
     {
+      id: 'stage',
+      label: ui.letters.fields.stage,
+      defaultVisible: !fresh,
+      defaultWidth: 148,
+      minWidth: 112,
+      render: (letter) => <StageChip name={letter.stage.name} color={letter.stage.color} />,
+      // order стадии — по ходу маршрута, а не по алфавиту.
+      sortValue: (letter) => letter.stage.order,
+    },
+    {
+      id: 'responseDeadline',
+      label: ui.letters.fields.responseDeadline,
+      defaultVisible: !fresh && !outgoing,
+      defaultWidth: 116,
+      minWidth: 100,
+      render: (letter) => (
+        <ResponseDeadline deadline={letter.responseDeadline} state={letter.stage.systemState} />
+      ),
+      sortValue: (letter) => letter.responseDeadline,
+    },
+    {
+      id: 'addressee',
+      label: ui.letters.fields.addressee,
+      defaultVisible: !fresh && !outgoing,
+      defaultWidth: 168,
+      minWidth: 120,
+      render: (letter) => <PersonCell user={letter.addressee} />,
+      sortValue: (letter) => letter.addressee?.displayName ?? null,
+    },
+    {
       id: 'theirNumber',
       label: ui.letters.fields.theirNumberAndDate,
       defaultVisible: !fresh && !outgoing,
-      defaultWidth: 188,
-      minWidth: 128,
+      defaultWidth: 172,
+      minWidth: 120,
       maxWidth: 300,
       render: (letter) => {
         const reference = theirReference(letter);
@@ -204,36 +234,6 @@ export function makeLetterTableFields({
         );
       },
       sortValue: (letter) => letter.theirDate,
-    },
-    {
-      id: 'addressee',
-      label: ui.letters.fields.addressee,
-      defaultVisible: !fresh && !outgoing,
-      defaultWidth: 184,
-      minWidth: 120,
-      render: (letter) => <PersonCell user={letter.addressee} />,
-      sortValue: (letter) => letter.addressee?.displayName ?? null,
-    },
-    {
-      id: 'stage',
-      label: ui.letters.fields.stage,
-      defaultVisible: !fresh,
-      defaultWidth: 172,
-      minWidth: 120,
-      render: (letter) => <StageChip name={letter.stage.name} color={letter.stage.color} />,
-      // order стадии — по ходу маршрута, а не по алфавиту.
-      sortValue: (letter) => letter.stage.order,
-    },
-    {
-      id: 'responseDeadline',
-      label: ui.letters.fields.responseDeadline,
-      defaultVisible: !fresh && !outgoing,
-      defaultWidth: 136,
-      minWidth: 112,
-      render: (letter) => (
-        <ResponseDeadline deadline={letter.responseDeadline} state={letter.stage.systemState} />
-      ),
-      sortValue: (letter) => letter.responseDeadline,
     },
     {
       id: 'receiptMethod',
