@@ -91,8 +91,10 @@ export class ParticipantsService {
       }
       // Смена роли участника при открытом раунде — это снятие/добавление:
       // состав раунда синхронизируется с составом задачи, а не блокирует
-      // изменение карточки (#965).
+      // изменение карточки (#965). Повторное добавление в ту же роль — no-op
+      // без лишней записи истории и повторного уведомления (#440, security).
       const currentRole = fresh.participants.find((p) => p.userId === body.userId)?.role;
+      if (currentRole === body.role) return;
       // Замок записи (#496, Р4): закреплённые «Соисполнители»/«Наблюдатели»
       // меняет только постановщик (или task.edit_locked) с причиной.
       await this.assertParticipantLocked(tx, fresh, body.role, user, body.lockReason);

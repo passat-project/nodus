@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- адаптер задач движка маршрутов: субъект, факты и роли (#635) — одна точка версии задач для движка */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   Permission,
@@ -46,6 +46,10 @@ import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { StageMover } from './stage-mover.js';
 import { TaskFormApplier } from './task-form.applier.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { numberTaskTarget } from './task-numbering.js';
 
@@ -84,6 +88,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   lock = (tx: TransactionClient, taskId: string): Promise<void> => this.tasks.lock(tx, taskId);
@@ -287,7 +292,18 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
         ['manager', 'assistant'],
         tx,
       );
-      for (const userId of managers) ids.add(userId);
+      const restricted =
+        this.catalog?.restrictedTaskTypeIds &&
+        (await this.catalog.restrictedTaskTypeIds()).includes(task.typeId);
+      for (const userId of managers) {
+        // Security (#437): для задачи ограниченного типа руководитель проекта
+        // без роли допуска не попадает в task_action_holders и не получает WS-сигнал.
+        if (restricted && this.catalog?.taskVisibilityScope) {
+          const vis = await this.catalog.taskVisibilityScope(userId);
+          if (!vis.allowedRestrictedTypeIds.includes(task.typeId)) continue;
+        }
+        ids.add(userId);
+      }
     }
     if (ids.size === 0) return [];
     return this.profiles.filterActiveUserIds([...ids], tx);

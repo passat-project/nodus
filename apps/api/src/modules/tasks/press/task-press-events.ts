@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { TASK_EVENTS, type PressConfig, type PressEntryResult } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -9,6 +9,7 @@ import type {
   PressRoundRef,
 } from '../../../core/ports/workflow-press-host.port.js';
 import { audienceIds } from '../access/task-access.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 /**
@@ -25,6 +26,7 @@ export class TaskPressEvents implements PressHostEvents {
   constructor(
     private readonly tasks: TasksRepository,
     private readonly eventBus: EventBus,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   /** Прогресс в карточке перечитать (payload task.updated): обычные роли
@@ -54,6 +56,9 @@ export class TaskPressEvents implements PressHostEvents {
       },
       { actorId, aggregateType: 'task', aggregateId: task.id },
     );
+    // #438: синхронный пересчёт держателей после сдачи/отзыва/возврата/исключения
+    // отметки в сборе (до ответа клиенту, без ожидания тика outbox).
+    if (this.holders) await this.holders.recompute(tx, task.id);
   }
 
   /** Сдача отметки в чат малых раундов: «Иванов сдал результат». */
@@ -147,6 +152,9 @@ export class TaskPressEvents implements PressHostEvents {
       },
       { actorId, aggregateType: 'task', aggregateId: task.id },
     );
+    // #438: синхронный пересчёт держателей после сдачи/отзыва/возврата/исключения
+    // отметки в сборе (до ответа клиенту, без ожидания тика outbox).
+    if (this.holders) await this.holders.recompute(tx, task.id);
   }
 
   /** Старт адресного раунда: участникам «Нужно сдать результат». Для источника

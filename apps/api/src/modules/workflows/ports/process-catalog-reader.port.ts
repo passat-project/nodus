@@ -100,6 +100,11 @@ export interface ProcessCatalogReader {
    *  администратора (видит все неконфиденциальные задачи типа). */
   taskVisibilityScope?(userId: string): Promise<TaskTypeVisibilityScope>;
 
+  /** Все типы задач (включая архивные) с `taskVisibility: 'restricted'` (#437):
+   *  используется фоновыми агрегатами формул без актора, чтобы приватные задачи
+   *  не утекали в общие хранимые ячейки открытых проектов. */
+  restrictedTaskTypeIds?(): Promise<string[]>;
+
   /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
   isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
 }

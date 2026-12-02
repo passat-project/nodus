@@ -4,7 +4,7 @@ import { statesOfPhase } from '@nodus/contracts';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { ViewerResolver, visibleTasksSql } from '../access/task-visibility.js';
+import { ViewerResolver, visibleTasksSql, visibleTasksWhere } from '../access/task-visibility.js';
 import { ProjectStaffingProvider } from './project-staffing.provider.js';
 import type {
   ProjectTaskStaffing,
@@ -73,7 +73,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
 
   async staffingOf(
     projectId: string,
-    opts: { viewerId?: string; tx?: TransactionClient } = {},
+    opts: { viewer?: { id: string; permissions: readonly string[] }; tx?: TransactionClient } = {},
   ): Promise<ProjectTaskStaffing> {
     return this.staffing.staffingOf(projectId, opts);
   }
@@ -89,8 +89,9 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
   async roleTasksOf(
     projectId: string,
     userId: string,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<{ id: string; number: number; title: string }[]> {
-    return this.prisma.task.findMany({
+    const rows = await this.prisma.task.findMany({
       where: {
         projectId,
         deletedAt: null,
@@ -99,6 +100,21 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
       select: { id: true, number: true, title: true },
       orderBy: { number: 'asc' },
     });
+    if (!actor || !this.viewers || rows.length === 0) return rows;
+    // Security (#437): блокировку снятия участника сохраняем, но заголовки
+    // невидимых инициатору задач (приватных типов / конфиденциальных) маскируем.
+    const viewer = await this.viewers.resolve(actor);
+    const visible = await this.prisma.task.findMany({
+      where: {
+        id: { in: rows.map((row) => row.id) },
+        AND: [visibleTasksWhere(viewer, 'all')],
+      },
+      select: { id: true },
+    });
+    const visibleIds = new Set(visible.map((row) => row.id));
+    return rows.map((row) =>
+      visibleIds.has(row.id) ? row : { id: row.id, number: row.number, title: `#${row.number}` },
+    );
   }
 
   async projectIdOf(taskId: string): Promise<string | null> {
@@ -166,27 +182,31 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
   async taskIdsInNodes(
     projectId: string,
     nodeIds: readonly string[],
-    actorId?: string,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<string[]> {
     if (nodeIds.length === 0) return [];
+    // Единая видимость (#437): конфиденциальные задачи и задачи ограниченных
+    // типов не раскрываются в move-preview формул даже руководителю проекта.
+    const visibilityFilter =
+      actor && this.viewers
+        ? Prisma.sql`AND ${visibleTasksSql(await this.viewers.resolve(actor), 'all', 'tasks')}`
+        : actor
+          ? Prisma.sql`AND (
+              confidential = false
+              OR creator_id = ${actor.id}::uuid
+              OR assignee_id = ${actor.id}::uuid
+              OR EXISTS (
+                SELECT 1 FROM task_participants tp
+                WHERE tp.task_id = tasks.id AND tp.user_id = ${actor.id}::uuid
+              )
+            )`
+          : Prisma.empty;
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT id FROM tasks
       WHERE project_id = ${projectId}::uuid
         AND deleted_at IS NULL
         AND node_id IN (${Prisma.join(nodeIds.map((id) => Prisma.sql`${id}::uuid`))})
-        ${
-          actorId
-            ? Prisma.sql`AND (
-                confidential = false
-                OR creator_id = ${actorId}::uuid
-                OR assignee_id = ${actorId}::uuid
-                OR EXISTS (
-                  SELECT 1 FROM task_participants tp
-                  WHERE tp.task_id = tasks.id AND tp.user_id = ${actorId}::uuid
-                )
-              )`
-            : Prisma.empty
-        }
+        ${visibilityFilter}
     `;
     return rows.map((row) => row.id);
   }

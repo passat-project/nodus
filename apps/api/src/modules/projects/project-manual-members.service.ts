@@ -106,7 +106,7 @@ export class ProjectManualMembersService {
         kind === 'observer' &&
         targetRows.some((row) => row.source === 'member')
       ) {
-        await this.assertNoTaskRoles(projectId, targetId);
+        await this.assertNoTaskRoles(projectId, targetId, user);
       }
       const previousManual = targetRows.some((row) => row.source === 'member')
         ? ('member' as const)
@@ -165,7 +165,7 @@ export class ProjectManualMembersService {
       // задач (иначе заголовки секретных задач продолжают утекать). Причина —
       // доменный код, а не общая валидация формы (#714).
       if (locked.visibility === 'secret') {
-        await this.assertNoTaskRoles(projectId, targetId);
+        await this.assertNoTaskRoles(projectId, targetId, user);
       }
       const targetRows = rows.filter((row) => row.userId === targetId);
       const hasMember = targetRows.some((row) => row.source === 'member');
@@ -203,9 +203,14 @@ export class ProjectManualMembersService {
   }
 
   /** Решение владельца п.5 (#541): снятие держателя ролей задач невозможно —
-   *  в ошибке перечисляем задачи, которые его держат (номер и заголовок). */
-  private async assertNoTaskRoles(projectId: string, targetId: string): Promise<void> {
-    const tasks = await this.tasks.roleTasksOf(projectId, targetId);
+   *  в ошибке перечисляем задачи, которые его держат (номер и заголовок;
+   *  невидимые актору приватные задачи маскируются по заголовку, #437). */
+  private async assertNoTaskRoles(
+    projectId: string,
+    targetId: string,
+    actor: AuthUser,
+  ): Promise<void> {
+    const tasks = await this.tasks.roleTasksOf(projectId, targetId, actor);
     if (tasks.length === 0) return;
     throw new DomainException(
       ErrorCode.PROJECT_MEMBER_HAS_TASKS,

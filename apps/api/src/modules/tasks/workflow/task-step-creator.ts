@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   buildCreationLocks,
   effectiveCreationForm,
@@ -34,6 +34,7 @@ import { audienceIds } from '../access/task-access.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { participantRows } from '../tasks/task-create.mapper.js';
 import { TaskCreatePolicy } from '../tasks/task-create.policy.js';
 import { TaskCreationScope } from '../tasks/task-creation-scope.service.js';
@@ -71,6 +72,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(NUMBER_ISSUE) private readonly numberIssues: NumberIssue,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   async create(
@@ -133,6 +135,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       projects: this.projects,
       policy: this.policy,
       events: this.eventBus,
+      ...(this.holders ? { holders: this.holders } : {}),
     };
     const task = await createTaskInTx(deps, tx, {
       authorId: input.creatorId,

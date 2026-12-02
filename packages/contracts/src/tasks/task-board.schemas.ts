@@ -12,9 +12,7 @@ import {
  * Схемы доски, стадий, счётчиков и режимов раздела «Задачи» (#378, #438).
  */
 
-/** Стадия workflow-схемы = колонка канбана (ADR-0008: схемы двух масштабов —
- *  проектная и личная «Мой план»; у личной та же форма + привязка к
- *  системному состоянию для встроенного автоперемещения). */
+/** Стадия маршрута процесса = колонка канбана (#378, #438; ADR-0024). */
 export const taskStageSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1),
@@ -64,29 +62,6 @@ export const taskPrimaryActionSchema = z.object({
   blockedReason: z.string().nullable().optional(),
 });
 export type TaskPrimaryAction = z.infer<typeof taskPrimaryActionSchema>;
-
-/** CRUD личных стадий «Моего плана» (личная схема пользователя, ADR-0008).
- *  Удаление — DELETE /tasks/personal-stages/:id (последняя запрещена — 409);
- *  задачи удаляемой колонки переезжают в первую колонку того же состояния. */
-export const personalStageCreateBodySchema = z.object({
-  name: z.string().trim().min(1).max(60),
-  color: stageColorSchema,
-  systemState: taskSystemStateSchema,
-});
-
-export type PersonalStageCreateBody = z.infer<typeof personalStageCreateBodySchema>;
-
-/** Тело обновления личной стадии «Моего плана». */
-export const personalStageUpdateBodySchema = z
-  .object({
-    name: z.string().trim().min(1).max(60).optional(),
-    color: stageColorSchema.optional(),
-    systemState: taskSystemStateSchema.optional(),
-    order: z.number().int().min(0).optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
-
-export type PersonalStageUpdateBody = z.infer<typeof personalStageUpdateBodySchema>;
 
 /** Query-параметры каталога стадий `GET /tasks/stages` (#438). */
 export const taskStagesQuerySchema = z.object({

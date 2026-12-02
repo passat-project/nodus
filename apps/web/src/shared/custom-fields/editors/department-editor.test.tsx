@@ -16,14 +16,16 @@ const DEF: CustomFieldDefinition = {
   number: 1,
   name: 'Подразделение',
   type: 'department',
-  description: null,
+  hint: null,
   settings: {},
   defaultValue: { kind: 'author_department' },
+  defaultRefs: [],
+  reportIndexed: false,
+  isCompany: false,
+  companyValue: null,
   bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
   dictionary: null,
-  formula: null,
-  isCompany: false,
-  archivedAt: null,
+  sortOrder: 0,
   createdAt: '2026-12-01T00:00:00.000Z',
   updatedAt: '2026-12-01T00:00:00.000Z',
 };
@@ -37,8 +39,9 @@ describe('DepartmentEditor — отображение предзаполненн
         definition={DEF}
         value={DEPT_ID}
         refs={[]}
+        disabled={false}
         onCommit={vi.fn()}
-        variant="window"
+        variant="form"
       />,
     );
     expect(screen.getByText('Проектный отдел')).toBeTruthy();

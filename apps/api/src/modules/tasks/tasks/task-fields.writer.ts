@@ -26,6 +26,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import { assertPatchedDatesNotInPast } from './task-create.policy.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import { assertFieldLocks, lockValuesOf } from './task-field-locks.guard.js';
 import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
@@ -234,6 +235,23 @@ export class TaskFieldsWriter {
         }
       }
       if (prepared.changes.length > 0) data.customFields = prepared.next;
+    }
+    // Правило `minDate: 'today'` при ручной правке (#437, security): проверяем
+    // только фактически изменённые непустые даты (неизменённые не блокируются).
+    if (!opts.formulaWrite && (deadlineChanged || fieldChanges.length > 0)) {
+      const changedDates: Record<string, unknown> = {};
+      for (const change of fieldChanges) {
+        if (change.to !== null) changedDates[change.fieldId] = change.to;
+      }
+      if ((deadlineChanged && data.deadline) || Object.keys(changedDates).length > 0) {
+        const type = await this.catalog.typeById(row.typeId);
+        if (type) {
+          assertPatchedDatesNotInPast(type, {
+            ...(deadlineChanged && data.deadline ? { deadline: data.deadline.toISOString() } : {}),
+            ...(Object.keys(changedDates).length > 0 ? { customFields: changedDates } : {}),
+          });
+        }
+      }
     }
     // Формульная запись без фактических изменений не эмитит `task.updated`:
     // иначе пересчёт «значение не изменилось» запускал бы новую волну

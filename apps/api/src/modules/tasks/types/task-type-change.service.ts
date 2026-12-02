@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   TASK_EVENTS,
@@ -15,6 +15,7 @@ import {
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
@@ -47,6 +48,7 @@ export class TaskTypeChangeService {
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
@@ -145,6 +147,8 @@ export class TaskTypeChangeService {
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: task.id },
       );
+      // #438: пересчёт держателей после смены типа/маршрута до ответа клиенту.
+      if (this.holders) await this.holders.recompute(tx, taskId);
     });
     return this.taskService.listItem(user, taskId);
   }

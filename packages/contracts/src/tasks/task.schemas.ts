@@ -34,8 +34,6 @@ import {
 } from './task-board.schemas.js';
 
 export {
-  personalStageCreateBodySchema,
-  personalStageUpdateBodySchema,
   taskBranchNodeSchema,
   taskBranchSchema,
   taskCountersSchema,
@@ -44,8 +42,6 @@ export {
   taskStagesQuerySchema,
   taskStageSchema,
   taskStageWithCountSchema,
-  type PersonalStageCreateBody,
-  type PersonalStageUpdateBody,
   type TaskBranch,
   type TaskBranchNode,
   type TaskCounters,

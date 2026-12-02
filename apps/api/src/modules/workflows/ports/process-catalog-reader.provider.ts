@@ -221,6 +221,16 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return { restrictedTypeIds, allowedRestrictedTypeIds };
   }
 
+  /** Все типы задач (включая архивные) с ограниченной видимостью (#437). */
+  async restrictedTaskTypeIds(): Promise<string[]> {
+    const types = await this.types.list('include', 'task');
+    return types
+      .filter(
+        (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
+      )
+      .map((row) => row.id);
+  }
+
   /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
   async isTypeVisibleFor(typeId: string, userId: string): Promise<boolean> {
     const row = await this.types.findById(typeId);

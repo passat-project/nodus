@@ -20,7 +20,7 @@ export function DepartmentEditor(props: EditorProps) {
 
   /** Карта ссылок с добором названия подразделения из справочника при предзаполнении. */
   const resolvedRefs = useMemo(() => {
-    const map = refsById(props.refs);
+    const map = new Map(refsById(props.refs));
     if (typeof props.value === 'string' && !map.has(props.value)) {
       const matched = departments.find((department) => department.id === props.value);
       if (matched) {

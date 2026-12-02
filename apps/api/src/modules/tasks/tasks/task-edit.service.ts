@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   Permission,
@@ -26,6 +26,7 @@ import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 import { TaskFormulaService } from './task-formula.service.js';
 import { TasksQueryService } from './tasks-query.service.js';
@@ -68,6 +69,7 @@ export class TaskEditService {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   async update(user: AuthUser, id: string, body: TaskEditBody): Promise<TaskListItem> {
@@ -184,6 +186,9 @@ export class TaskEditService {
       if (body.stageId) await this.press.ensureForStage(tx, 'task', id);
       if (body.stageId)
         await this.moveGlobal(tx, user, fresh, body.stageId, body.index, access.canEdit);
+      // #438: синхронный пересчёт держателей «Моих действий» в транзакции правки
+      // (смена ответственного, кастомных полей решающего или стадии).
+      if (this.holders) await this.holders.recompute(tx, id);
     });
     return this.tasks.listItem(user, id);
   }

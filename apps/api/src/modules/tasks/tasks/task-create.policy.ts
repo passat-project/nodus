@@ -115,3 +115,36 @@ export class TaskCreatePolicy {
 function formOf(type: ProcessType): CreationForm {
   return effectiveCreationForm(type.creationForm, type.category);
 }
+
+/**
+ * Проверка правила `minDate: 'today'` при ручной правке задачи (#437, security):
+ * проверяются ТОЛЬКО фактически изменённые непустые даты — прежняя дата,
+ * введённая при создании, не мешает одобрению или правке других полей на
+ * следующий день, но сдвинуть поле даты в прошлое через `PATCH /tasks/:id`
+ * больше нельзя (I8).
+ */
+export function assertPatchedDatesNotInPast(
+  type: ProcessType,
+  changed: { deadline?: string | null; customFields?: Record<string, unknown> },
+  now: Date = new Date(),
+  timeZone: string = companyTimeZone(),
+): void {
+  const past = pastDateCreateFields(
+    formOf(type),
+    {
+      title: '',
+      ...(changed.deadline ? { deadline: changed.deadline } : {}),
+      ...(changed.customFields
+        ? { customFields: changed.customFields as CreateTaskBody['customFields'] }
+        : {}),
+    },
+    now,
+    timeZone,
+  );
+  if (past.length === 0) return;
+  throw new DomainException(
+    ErrorCode.PROCESS_TYPE_DATE_IN_PAST,
+    'Date fields cannot be earlier than company today',
+    { typeId: type.id, fields: past, minDate: companyDate(now, timeZone) },
+  );
+}
