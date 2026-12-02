@@ -45,6 +45,10 @@ interface VoicePlayerState {
   ) => void;
   /** Перемотать трек (работает на активном, на паузе и на неактивном треке). */
   seek: (attachmentId: string, timeMs: number) => void;
+  /** Переключить на предыдущее голосовое в очереди беседы. */
+  playPrev: () => void;
+  /** Переключить на следующее голосовое в очереди беседы. */
+  playNext: () => void;
   /** Переключить скорость по кругу: 1× → 1.5× → 2× → 1×. */
   cycleSpeed: () => void;
   /** Поставить текущее воспроизведение на паузу (например, перед записью). */
@@ -263,6 +267,14 @@ export const useVoicePlayerStore = create<VoicePlayerState>((set, get) => ({
     });
   },
 
+  playPrev() {
+    stepQueue(get(), -1);
+  },
+
+  playNext() {
+    stepQueue(get(), 1);
+  },
+
   cycleSpeed() {
     const next = nextVoiceSpeed(get().playbackRate);
     saveSpeed(next);
@@ -297,47 +309,46 @@ export const useVoicePlayerStore = create<VoicePlayerState>((set, get) => ({
   },
 
   stopIfMessage(messageId) {
-    const state = get();
-    const removedIds = new Set<string>();
-    if (state.active?.messageId === messageId) removedIds.add(state.active.attachmentId);
-    const nextQueue = state.queue.filter((item) => {
-      if (item.messageId === messageId) {
-        removedIds.add(item.attachmentId);
-        return false;
-      }
-      return true;
-    });
-    const nextPositions = { ...state.positions };
-    for (const id of removedIds) delete nextPositions[id];
-    if (state.active?.messageId === messageId) {
-      get().stop();
-      set({ positions: nextPositions });
-    } else if (removedIds.size > 0) {
-      set({ queue: nextQueue, positions: nextPositions });
-    }
+    pruneTracks(get(), set, (item) => item.messageId === messageId);
   },
 
   stopIfConversation(conversationId) {
-    const state = get();
-    const removedIds = new Set<string>();
-    if (state.active?.conversationId === conversationId) removedIds.add(state.active.attachmentId);
-    const nextQueue = state.queue.filter((item) => {
-      if (item.conversationId === conversationId) {
-        removedIds.add(item.attachmentId);
-        return false;
-      }
-      return true;
-    });
-    const nextPositions = { ...state.positions };
-    for (const id of removedIds) delete nextPositions[id];
-    if (state.active?.conversationId === conversationId) {
-      get().stop();
-      set({ positions: nextPositions });
-    } else if (removedIds.size > 0) {
-      set({ queue: nextQueue, positions: nextPositions });
-    }
+    pruneTracks(get(), set, (item) => item.conversationId === conversationId);
   },
 }));
+
+/** Переключение на соседний трек в очереди (кнопки «влево / вправо» в мини-плеере). */
+function stepQueue(state: VoicePlayerState, delta: -1 | 1): void {
+  if (!state.active) return;
+  const idx = state.queue.findIndex((item) => item.attachmentId === state.active?.attachmentId);
+  const target = idx >= 0 ? state.queue[idx + delta] : null;
+  if (target) state.toggle(target, state.queue, onTrackStartHook ?? undefined);
+}
+
+/** Очистка активного трека, очереди и позиций по предикату (удаление / исключение). */
+function pruneTracks(
+  state: VoicePlayerState,
+  set: (partial: Partial<VoicePlayerState>) => void,
+  match: (track: VoiceTrack) => boolean,
+): void {
+  const removedIds = new Set<string>();
+  const activeMatched = state.active !== null && match(state.active);
+  if (activeMatched && state.active) removedIds.add(state.active.attachmentId);
+  const nextQueue = state.queue.filter((item) => {
+    if (!match(item)) return true;
+    removedIds.add(item.attachmentId);
+    return false;
+  });
+  if (removedIds.size === 0) return;
+  const nextPositions = { ...state.positions };
+  for (const id of removedIds) delete nextPositions[id];
+  if (activeMatched) {
+    state.stop();
+    set({ positions: nextPositions });
+  } else {
+    set({ queue: nextQueue, positions: nextPositions });
+  }
+}
 
 // Изоляция сессий на общем ПК (AUD-005, security #1172): выход или смена
 // пользователя немедленно останавливает звук, чистит очередь и позиции.

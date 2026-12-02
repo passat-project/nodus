@@ -44,6 +44,15 @@ describe('VoiceMiniPlayer', () => {
 
     useVoicePlayerStore.setState({
       active: TRACK,
+      queue: [
+        TRACK,
+        {
+          ...TRACK,
+          attachmentId: 'att-mini-2',
+          messageId: 'msg-mini-2',
+          authorName: 'Мария Сидорова',
+        },
+      ],
       playing: true,
       loading: false,
       currentTimeMs: 3_000,
@@ -85,6 +94,15 @@ describe('VoiceMiniPlayer', () => {
     });
     fireEvent.click(bar, { clientX: 100 });
     expect(seekSpy).toHaveBeenCalledWith('att-mini-1', 6_000);
+
+    // Кнопка «Предыдущее» на первом треке отключена, «Следующее» переключает на второй трек.
+    const prevBtn = screen.getByRole('button', { name: ui.chat.voiceMiniPlayerPrev });
+    const nextBtn = screen.getByRole('button', { name: ui.chat.voiceMiniPlayerNext });
+    expect((prevBtn as HTMLButtonElement).disabled).toBe(true);
+    const nextSpy = vi.spyOn(useVoicePlayerStore.getState(), 'playNext');
+    fireEvent.click(nextBtn);
+    expect(nextSpy).toHaveBeenCalledTimes(1);
+    nextSpy.mockRestore();
 
     // Закрытие мини-плеера
     fireEvent.click(screen.getByRole('button', { name: ui.chat.voiceMiniPlayerClose }));

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Loader2, Mic, Pause, Play, X } from 'lucide-react';
+import { FastForward, Loader2, Mic, Pause, Play, Rewind, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -41,6 +41,7 @@ export function VoiceMiniPlayer({
   onJumpOutside?: (conversationId: string, messageId: string, threadRootId: string | null) => void;
 }) {
   const active = useVoicePlayerStore((s) => s.active);
+  const queue = useVoicePlayerStore((s) => s.queue);
   const playing = useVoicePlayerStore((s) => s.playing);
   const loading = useVoicePlayerStore((s) => s.loading);
   const currentTimeMs = useVoicePlayerStore((s) => s.currentTimeMs);
@@ -50,6 +51,10 @@ export function VoiceMiniPlayer({
 
   if (!active) return null;
 
+  const activeIndex = queue.findIndex((item) => item.attachmentId === active.attachmentId);
+  const showQueueNav = queue.length > 1 && activeIndex >= 0;
+  const hasPrev = activeIndex > 0;
+  const hasNext = activeIndex >= 0 && activeIndex < queue.length - 1;
   const totalMs = Math.max(durationMs, active.durationMs);
   const progress = totalMs > 0 ? Math.min(1, currentTimeMs / totalMs) : 0;
 
@@ -85,23 +90,55 @@ export function VoiceMiniPlayer({
         className,
       )}
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        onClick={handleToggle}
-        aria-label={playing ? ui.chat.voicePause : ui.chat.voicePlay}
-        title={playing ? ui.chat.voicePause : ui.chat.voicePlay}
-        className="shrink-0 text-info hover:text-info"
-      >
-        {loading ? (
-          <Loader2 className="size-3.5 animate-spin" strokeWidth={2} />
-        ) : playing ? (
-          <Pause className="size-3.5 fill-current" strokeWidth={1.75} />
-        ) : (
-          <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={1.75} />
-        )}
-      </Button>
+      <span className="flex shrink-0 items-center gap-0.5">
+        {showQueueNav ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            disabled={!hasPrev}
+            onClick={() => useVoicePlayerStore.getState().playPrev()}
+            aria-label={ui.chat.voiceMiniPlayerPrev}
+            title={ui.chat.voiceMiniPlayerPrev}
+            className="size-6 shrink-0 text-info hover:text-info disabled:text-muted-foreground disabled:opacity-35"
+          >
+            <Rewind className="size-3.5 fill-current" strokeWidth={1.5} />
+          </Button>
+        ) : null}
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={handleToggle}
+          aria-label={playing ? ui.chat.voicePause : ui.chat.voicePlay}
+          title={playing ? ui.chat.voicePause : ui.chat.voicePlay}
+          className="size-6 shrink-0 text-info hover:text-info"
+        >
+          {loading ? (
+            <Loader2 className="size-3.5 animate-spin" strokeWidth={2} />
+          ) : playing ? (
+            <Pause className="size-3.5 fill-current" strokeWidth={1.75} />
+          ) : (
+            <Play className="ml-0.5 size-3.5 fill-current" strokeWidth={1.75} />
+          )}
+        </Button>
+
+        {showQueueNav ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            disabled={!hasNext}
+            onClick={() => useVoicePlayerStore.getState().playNext()}
+            aria-label={ui.chat.voiceMiniPlayerNext}
+            title={ui.chat.voiceMiniPlayerNext}
+            className="size-6 shrink-0 text-info hover:text-info disabled:text-muted-foreground disabled:opacity-35"
+          >
+            <FastForward className="size-3.5 fill-current" strokeWidth={1.5} />
+          </Button>
+        ) : null}
+      </span>
 
       <button
         type="button"

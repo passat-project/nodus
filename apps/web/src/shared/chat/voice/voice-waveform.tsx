@@ -1,32 +1,33 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { fallbackWaveform, formatVoiceDuration, resampleWaveform } from './voice-format.js';
 
-/** Шаг одного штриха звуковой волны (2px палочка + 1.5px зазор, канон Telegram). */
-const BAR_PITCH_PX = 3.5;
-const MIN_AUTO_BARS = 36;
+/** Геометрия одного штриха в SVG-координатах (плотная сетка как в Telegram). */
+const SVG_HEIGHT = 24;
+const BAR_WIDTH = 2.2;
+const BAR_GAP = 1.6;
+const BAR_STEP = BAR_WIDTH + BAR_GAP;
+const MIN_AUTO_BARS = 40;
 const MAX_AUTO_BARS = 220;
 
 /**
  * Интерактивная звуковая волна-скруббер голосового сообщения (#1172):
- * - в пузыре ленты (`autoFit=false`, по умолчанию): фиксированные 60 плотных
- *   штрихов по 2px с зазором 1.5px (~208px) без ResizeObserver — не дёргается
- *   при отправке новых сообщений и перерисовке ленты;
- * - в широком черновике композера (`autoFit=true`): адаптивная плотность по
- *   фактической ширине через `useLayoutEffect` + `ResizeObserver`;
+ * - рендерится одним `<svg>` внутри `React.memo` — ноль flex-пересчётов 60+ DOM-узлов,
+ *   ноль субпиксельного дрожания при отправке сообщений и 100% заполнение ширины пузыря;
+ * - точное пиксельное окрашивание пройденной части через `<clipPath>`;
+ * - в широком черновике композера (`autoFit=true`) подбирает плотность под ширину;
  * - клик, перетаскивание (pointer capture) и клавиатура (←/→ ±5 с, Home/End, Space).
  */
-
-export function VoiceWaveform({
+export const VoiceWaveform = memo(function VoiceWaveform({
   peaks,
   progress,
   durationMs,
   onSeek,
   onTogglePlay,
   surface = 'incoming',
-  barsCount = 60,
+  barsCount = 64,
   autoFit = false,
   heightClass = 'h-7',
   disabled = false,
@@ -45,6 +46,7 @@ export function VoiceWaveform({
   heightClass?: string;
   disabled?: boolean;
 }) {
+  const clipId = useId();
   const trackRef = useRef<HTMLDivElement>(null);
   const [draggingFraction, setDraggingFraction] = useState<number | null>(null);
   const [measuredBars, setMeasuredBars] = useState<number | null>(null);
@@ -57,7 +59,7 @@ export function VoiceWaveform({
       if (width <= 0) return;
       const count = Math.max(
         MIN_AUTO_BARS,
-        Math.min(MAX_AUTO_BARS, Math.floor((width + 1.5) / BAR_PITCH_PX)),
+        Math.min(MAX_AUTO_BARS, Math.floor((width + BAR_GAP) / BAR_STEP)),
       );
       setMeasuredBars((prev) => (prev === count ? prev : count));
     };
@@ -78,6 +80,21 @@ export function VoiceWaveform({
   }, [peaks, effectiveBars]);
 
   const effectiveProgress = Math.max(0, Math.min(1, draggingFraction ?? progress));
+  const viewWidth = Math.max(BAR_WIDTH, bars.length * BAR_STEP - BAR_GAP);
+
+  const rects = useMemo(
+    () =>
+      bars.map((peak, index) => {
+        const pct = Math.max(14, Math.min(100, peak));
+        const h = Math.max(3, (pct / 100) * SVG_HEIGHT);
+        return {
+          x: index * BAR_STEP,
+          y: (SVG_HEIGHT - h) / 2,
+          h,
+        };
+      }),
+    [bars],
+  );
 
   function fractionFromClientX(clientX: number): number {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -131,13 +148,13 @@ export function VoiceWaveform({
     }
   }
 
-  const playedColor = surface === 'outgoing' ? 'bg-bubble-out-accent' : 'bg-info';
+  const playedColor = surface === 'outgoing' ? 'text-bubble-out-accent' : 'text-info';
   const unplayedColor =
     surface === 'outgoing'
-      ? 'bg-bubble-out-accent/30'
+      ? 'text-bubble-out-accent/30'
       : surface === 'draft'
-        ? 'bg-muted-foreground/30'
-        : 'bg-foreground/20';
+        ? 'text-muted-foreground/30'
+        : 'text-foreground/20';
 
   const currentMs = Math.round(effectiveProgress * Math.max(durationMs, 0));
   const valueText = `${formatVoiceDuration(currentMs)} / ${formatVoiceDuration(durationMs)}`;
@@ -159,31 +176,50 @@ export function VoiceWaveform({
       onPointerCancel={handlePointerUp}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative flex w-full min-w-0 select-none items-center gap-[1.5px] rounded-md py-1 outline-none',
+        'relative flex w-full min-w-0 select-none items-center rounded-md py-1 outline-none',
         'focus-visible:ring-1 focus-visible:ring-ring',
         disabled ? 'cursor-default opacity-60' : 'cursor-pointer',
         heightClass,
       )}
     >
-      {bars.map((peak, index) => {
-        const ratio = (index + 0.5) / bars.length;
-        const active = ratio <= effectiveProgress && effectiveProgress > 0;
-        // Минимальная высота 14% сохраняет аккуратную линию на тихих паузах речи.
-        const pct = Math.max(14, Math.min(100, peak));
-        return (
-          <span
-            key={index}
-            aria-hidden
-            className={cn(
-              autoFit
-                ? 'min-w-[1.5px] max-w-[2.5px] flex-1 rounded-full transition-colors duration-75'
-                : 'w-[2px] shrink-0 rounded-full transition-colors duration-75',
-              active ? playedColor : unplayedColor,
-            )}
-            style={{ height: `${pct}%` }}
-          />
-        );
-      })}
+      <svg
+        aria-hidden
+        viewBox={`0 0 ${viewWidth} ${SVG_HEIGHT}`}
+        preserveAspectRatio="none"
+        className="block h-full w-full overflow-visible"
+      >
+        <defs>
+          <clipPath id={clipId}>
+            <rect x={0} y={0} width={viewWidth * effectiveProgress} height={SVG_HEIGHT} />
+          </clipPath>
+        </defs>
+        <g className={unplayedColor} fill="currentColor">
+          {rects.map((bar, index) => (
+            <rect
+              key={index}
+              x={bar.x}
+              y={bar.y}
+              width={BAR_WIDTH}
+              height={bar.h}
+              rx={BAR_WIDTH / 2}
+            />
+          ))}
+        </g>
+        {effectiveProgress > 0 ? (
+          <g className={playedColor} fill="currentColor" clipPath={`url(#${clipId})`}>
+            {rects.map((bar, index) => (
+              <rect
+                key={index}
+                x={bar.x}
+                y={bar.y}
+                width={BAR_WIDTH}
+                height={bar.h}
+                rx={BAR_WIDTH / 2}
+              />
+            ))}
+          </g>
+        ) : null}
+      </svg>
     </div>
   );
-}
+});

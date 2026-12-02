@@ -149,7 +149,7 @@ export function VoiceMessageBubble({
     <div
       role="group"
       aria-label={ui.chat.voice}
-      className="flex w-full min-w-0 items-center gap-2.5 py-0.5"
+      className="flex w-full min-w-[232px] items-center gap-2.5 py-0.5"
     >
       <button
         type="button"

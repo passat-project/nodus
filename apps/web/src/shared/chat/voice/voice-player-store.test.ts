@@ -126,6 +126,14 @@ describe('useVoicePlayerStore (#1172)', () => {
     await Promise.resolve();
     expect(useVoicePlayerStore.getState().active?.attachmentId).toBe('att-2');
 
+    // Ручное переключение назад/вперёд по очереди.
+    useVoicePlayerStore.getState().playPrev();
+    await Promise.resolve();
+    expect(useVoicePlayerStore.getState().active?.attachmentId).toBe('att-1');
+    useVoicePlayerStore.getState().playNext();
+    await Promise.resolve();
+    expect(useVoicePlayerStore.getState().active?.attachmentId).toBe('att-2');
+
     // Удаление активного сообщения останавливает плеер.
     useVoicePlayerStore.getState().stopIfMessage('msg-2');
     expect(useVoicePlayerStore.getState().active).toBeNull();

@@ -190,6 +190,8 @@ export const chatStrings = {
   voiceMaxDuration: 'Достигнут лимит 10 минут — запись поставлена на паузу',
   voiceUploading: 'Отправляем голосовое…',
   voiceMiniPlayerLabel: 'Активное голосовое сообщение',
+  voiceMiniPlayerPrev: 'Предыдущее голосовое',
+  voiceMiniPlayerNext: 'Следующее голосовое',
   voiceMiniPlayerJump: 'Перейти к сообщению',
   voiceMiniPlayerClose: 'Закрыть плеер',
   quoteBubble: 'Цитировать выделенное',
