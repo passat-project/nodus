@@ -10,12 +10,10 @@ import { openProjectCreate } from '../projects/project-create-store.js';
 import { ProjectIdentityIcon } from './project-identity-icon.js';
 
 /**
- * Выбор проекта — МАСШТАБНОЕ окно, не «просто выпадающий список» (вердикт
- * владельца 15.09.2026, модель Битрикс24): названия проектов длинные —
- * окно шире поля, со своим поиском по коду/названию и строками на всю
- * ширину; внизу — «Создать проект» (НА БУДУЩЕЕ по прямому вердикту: окна
- * создания проекта пока нет — показана, действия нет). Потребитель:
- * экспресс-форма задачи (`shared/tasks`), далее — все формы с проектом.
+ * Выбор проекта (модель Битрикс24): со своим поиском по коду/названию и
+ * пунктом «Создать проект» внизу. При стандартном полноширинном триггере формы
+ * поповер совпадает по ширине с самим полем (`--radix-popover-trigger-width`),
+ * а при компактном инлайн-триггере (`children`) раскрывается на `22rem`.
  */
 export function ProjectPicker({
   value,
@@ -106,7 +104,10 @@ export function ProjectPicker({
           </button>
         )}
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[26rem] p-0">
+      <PopoverContent
+        align="start"
+        className={cn('p-0', children ? 'w-[22rem]' : 'w-[var(--radix-popover-trigger-width)]')}
+      >
         <div className="border-b border-border p-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />

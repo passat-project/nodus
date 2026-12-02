@@ -107,7 +107,7 @@ export const ui = {
     pickYear: 'Выбрать год',
     weekdaysShort: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
     of: 'из',
-    searchPlaceholder: 'Поиск…',
+    searchPlaceholder: 'Поиск',
     sizeB: 'Б',
     sizeKb: 'КБ',
     sizeMb: 'МБ',
