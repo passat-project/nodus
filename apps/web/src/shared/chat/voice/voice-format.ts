@@ -94,7 +94,11 @@ export function fallbackWaveform(bars: number = 48): number[] {
   });
 }
 
-/** Вычисление нормализованных пиков (0..100) напрямую из PCM-сэмплов AudioBuffer. */
+/**
+ * Вычисление нормализованных пиков (0..100) напрямую из PCM-сэмплов AudioBuffer.
+ * Нормировка по 92-му перцентилю + перцептивная степень 0.65 защищает волну от
+ * сплющивания из-за одиночного щелчка микрофона в начале/конце записи (#1172).
+ */
 export function waveformFromPcm(
   channelData: Float32Array,
   targetBars: number = VOICE_WAVEFORM_BARS,
@@ -102,7 +106,6 @@ export function waveformFromPcm(
   if (channelData.length === 0 || targetBars <= 0) return fallbackWaveform(targetBars);
   const rawPeaks: number[] = [];
   const blockSize = Math.max(1, Math.floor(channelData.length / targetBars));
-  let globalMax = 0;
   for (let i = 0; i < targetBars; i += 1) {
     const start = i * blockSize;
     const end = Math.min(channelData.length, start + blockSize);
@@ -113,12 +116,17 @@ export function waveformFromPcm(
       sumSq += s * s;
       count += 1;
     }
-    const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
-    if (rms > globalMax) globalMax = rms;
-    rawPeaks.push(rms);
+    rawPeaks.push(count > 0 ? Math.sqrt(sumSq / count) : 0);
   }
-  const scale = globalMax > 0.01 ? 1 / globalMax : 1;
-  return rawPeaks.map((rms) => Math.max(6, Math.min(100, Math.round(rms * scale * 100))));
+  const sorted = [...rawPeaks].sort((a, b) => a - b);
+  const p92 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.92))] ?? 0;
+  const maxVal = sorted[sorted.length - 1] ?? 0;
+  const ref = Math.max(p92 > 0.005 ? p92 : maxVal, 0.01);
+  return rawPeaks.map((rms) => {
+    const norm = Math.min(1, rms / ref);
+    const shaped = Math.pow(norm, 0.65);
+    return Math.max(8, Math.min(100, Math.round(shaped * 100)));
+  });
 }
 
 /**

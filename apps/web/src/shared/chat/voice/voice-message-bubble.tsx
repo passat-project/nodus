@@ -9,15 +9,15 @@ import { useAuthStore } from '../../auth-store.js';
 import { shortPersonName } from '../../lib/format.js';
 import { chatKeys } from '../chat-keys.js';
 import { applyVoiceListenedEvent } from './ws-apply-voice.js';
-import { formatVoiceDuration, formatVoiceSpeed } from './voice-format.js';
+import { formatVoiceDuration } from './voice-format.js';
 import { useVoicePlayerStore, type VoiceTrack } from './voice-player-store.js';
 import { VoiceWaveform } from './voice-waveform.js';
 
 /**
- * Плеер голосового вложения внутри пузыря сообщения (#1172):
- * кнопка Play/Pause, интерактивная звуковая волна-скруббер, таймер
- * `tabular-nums`, переключатель скорости 1×/1.5×/2×, точка «не прослушано»
- * на входящих голосовых и автоматическая очередь соседних голосовых беседы.
+ * Плеер голосового вложения внутри пузыря сообщения (#1172, канон Telegram):
+ * кнопка Play/Pause, плотная интерактивная волна-скруббер, таймер `tabular-nums`,
+ * точка «не прослушано» на входящих и автоматическая очередь соседних голосовых.
+ * Переключение скорости `1×/1.5×/2×` вынесено в мини-плеер под шапкой диалога.
  */
 
 function toVoiceTrack(message: ChatMessage, attachment: MessageAttachment): VoiceTrack | null {
@@ -76,7 +76,6 @@ export function VoiceMessageBubble({
     s.active?.attachmentId === attachment.id ? s.durationMs : 0,
   );
   const savedTimeMs = useVoicePlayerStore((s) => s.positions[attachment.id] ?? 0);
-  const playbackRate = useVoicePlayerStore((s) => s.playbackRate);
 
   const durationMs = Math.max(activeDurationMs, attachment.durationMs ?? 0);
   const currentTimeMs = isActive ? activeTimeMs : savedTimeMs;
@@ -140,11 +139,6 @@ export function VoiceMessageBubble({
     },
     [attachment.id, durationMs],
   );
-
-  const handleCycleSpeed = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation();
-    useVoicePlayerStore.getState().cycleSpeed();
-  }, []);
 
   const displayTime =
     isActive || currentTimeMs > 0
@@ -215,22 +209,6 @@ export function VoiceMessageBubble({
               </>
             )}
           </span>
-
-          <button
-            type="button"
-            onClick={handleCycleSpeed}
-            aria-label={`${ui.chat.voiceSpeed} ${formatVoiceSpeed(playbackRate)}`}
-            title={ui.chat.voiceSpeed}
-            className={cn(
-              'rounded-md px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium tabular-nums transition-colors',
-              'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-              mine
-                ? 'bg-bubble-out-accent/15 text-bubble-out-accent hover:bg-bubble-out-accent/25'
-                : 'bg-muted text-foreground/80 hover:bg-accent',
-            )}
-          >
-            {formatVoiceSpeed(playbackRate)}
-          </button>
         </div>
       </div>
     </div>

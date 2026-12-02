@@ -18,7 +18,7 @@ import { useVoicePlayerStore } from './voice-player-store.js';
 
 export type VoiceRecorderMode = 'idle' | 'recording' | 'paused' | 'uploading';
 
-const LIVE_BARS_LIMIT = 48;
+const LIVE_BARS_LIMIT = 180;
 
 function showMicErrorToast(code: VoiceRecorderErrorCode): void {
   if (code === 'denied') toast.error(ui.chat.voiceMicDenied);

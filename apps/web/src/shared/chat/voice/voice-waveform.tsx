@@ -1,15 +1,21 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { fallbackWaveform, formatVoiceDuration, resampleWaveform } from './voice-format.js';
 
+/** Шаг одного штриха звуковой волны (2px палочка + 1.5px зазор, канон Telegram). */
+const BAR_PITCH_PX = 3.5;
+const MIN_AUTO_BARS = 36;
+const MAX_AUTO_BARS = 220;
+
 /**
  * Интерактивная звуковая волна-скруббер голосового сообщения (#1172):
+ * - адаптивная плотность штрихов по фактической ширине контейнера (ResizeObserver):
+ *   одинаково плотная тонкая гребёнка (~2px штрих + 1.5px зазор) и в пузыре, и в
+ *   широком черновике композера;
  * - клик и плавное перетаскивание мышкой/пальцем (pointer capture);
- * - клавиатурное управление: ←/→ ±5 с, Home/End — начало/конец, Space — пуск/пауза;
- * - точное визуальное разделение пройденного и оставшегося фрагмента через
- *   токены активной темы (свой пузырь / чужой пузырь / черновик композера).
+ * - клавиатурное управление: ←/→ ±5 с, Home/End — начало/конец, Space — пуск/пауза.
  */
 
 export function VoiceWaveform({
@@ -19,7 +25,7 @@ export function VoiceWaveform({
   onSeek,
   onTogglePlay,
   surface = 'incoming',
-  barsCount = 44,
+  barsCount = 64,
   heightClass = 'h-7',
   disabled = false,
 }: {
@@ -37,11 +43,34 @@ export function VoiceWaveform({
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [draggingFraction, setDraggingFraction] = useState<number | null>(null);
+  const [measuredBars, setMeasuredBars] = useState<number | null>(null);
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = (width: number): void => {
+      if (width <= 0) return;
+      const count = Math.max(
+        MIN_AUTO_BARS,
+        Math.min(MAX_AUTO_BARS, Math.floor((width + 1.5) / BAR_PITCH_PX)),
+      );
+      setMeasuredBars((prev) => (prev === count ? prev : count));
+    };
+    update(el.clientWidth);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? el.clientWidth;
+      update(width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const effectiveBars = measuredBars ?? barsCount;
 
   const bars = useMemo(() => {
-    if (peaks && peaks.length > 0) return resampleWaveform(peaks, barsCount);
-    return fallbackWaveform(barsCount);
-  }, [peaks, barsCount]);
+    if (peaks && peaks.length > 0) return resampleWaveform(peaks, effectiveBars);
+    return fallbackWaveform(effectiveBars);
+  }, [peaks, effectiveBars]);
 
   const effectiveProgress = Math.max(0, Math.min(1, draggingFraction ?? progress));
 
@@ -125,7 +154,7 @@ export function VoiceWaveform({
       onPointerCancel={handlePointerUp}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative flex w-full min-w-0 select-none items-center justify-between gap-[2px] rounded-md py-1 outline-none',
+        'relative flex w-full min-w-0 select-none items-center gap-[1.5px] rounded-md py-1 outline-none',
         'focus-visible:ring-1 focus-visible:ring-ring',
         disabled ? 'cursor-default opacity-60' : 'cursor-pointer',
         heightClass,
@@ -134,14 +163,14 @@ export function VoiceWaveform({
       {bars.map((peak, index) => {
         const ratio = (index + 0.5) / bars.length;
         const active = ratio <= effectiveProgress && effectiveProgress > 0;
-        // Минимальная высота 16% сохраняет читаемость тихих пауз в речи.
-        const pct = Math.max(16, Math.min(100, peak));
+        // Минимальная высота 14% сохраняет аккуратную линию на тихих паузах речи.
+        const pct = Math.max(14, Math.min(100, peak));
         return (
           <span
             key={index}
             aria-hidden
             className={cn(
-              'min-w-[2px] max-w-[3px] flex-1 rounded-full transition-colors duration-75',
+              'min-w-[1.5px] max-w-[2.5px] flex-1 rounded-full transition-colors duration-75',
               active ? playedColor : unplayedColor,
             )}
             style={{ height: `${pct}%` }}

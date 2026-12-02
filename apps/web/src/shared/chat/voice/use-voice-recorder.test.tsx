@@ -77,14 +77,14 @@ describe('useVoiceRecorder', () => {
     expect(pausePlayerSpy).toHaveBeenCalledTimes(1);
     expect(result.current.mode).toBe('recording');
 
-    // Прогоняем > 48 тиков, чтобы проверить обрезку хвоста живой волны до LIVE_BARS_LIMIT.
+    // Прогоняем > 180 тиков, чтобы проверить обрезку хвоста живой волны до LIVE_BARS_LIMIT.
     act(() => {
-      for (let i = 0; i < 52; i += 1) {
+      for (let i = 0; i < 185; i += 1) {
         capturedCallbacks?.onTick(i * 100, (i % 10) * 10);
       }
     });
-    expect(result.current.liveLevels).toHaveLength(48);
-    expect(result.current.durationMs).toBe(5_100);
+    expect(result.current.liveLevels).toHaveLength(180);
+    expect(result.current.durationMs).toBe(18_400);
 
     await act(async () => {
       await result.current.pause();

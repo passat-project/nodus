@@ -66,7 +66,7 @@ describe('VoiceMessageBubble (#1172)', () => {
   afterEach(() => {
     cleanup();
   });
-  it('отображает длительность, точку «не прослушано», волну-слайдер и переключатель скорости', () => {
+  it('отображает длительность, точку «не прослушано» и плотную волну-слайдер без пилюли скорости', () => {
     const qc = new QueryClient();
     qc.setQueryData(chatKeys.messages(VOICE_MESSAGE.conversationId), {
       items: [VOICE_MESSAGE],
@@ -87,11 +87,7 @@ describe('VoiceMessageBubble (#1172)', () => {
     expect(screen.getByText('0:24')).toBeTruthy();
     expect(screen.getByLabelText('Не прослушано')).toBeTruthy();
     expect(screen.getByRole('slider', { name: 'Позиция воспроизведения' })).toBeTruthy();
-
-    const speedBtn = screen.getByRole('button', { name: /Скорость воспроизведения/ });
-    expect(speedBtn.textContent).toBe('1×');
-    fireEvent.click(speedBtn);
-    expect(speedBtn.textContent).toBe('1.5×');
+    expect(screen.queryByRole('button', { name: /Скорость воспроизведения/ })).toBeNull();
   });
 
   it('оптимистично гасит точку «не прослушано» и вызывает POST .../listened при старте', async () => {

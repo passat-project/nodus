@@ -57,16 +57,17 @@ export function VoiceRecordingRow({
         </span>
       </span>
 
-      {/* Живая скользящая волна громкости микрофона (чистый flex без канвы). */}
+      {/* Живая скользящая волна громкости микрофона (плотные штрихи без transition-[height],
+          чтобы при сдвиге окна палочки не дребезжали по высоте, #1172). */}
       <span
         aria-hidden
-        className="flex h-7 min-w-0 flex-1 items-center justify-end gap-[2px] overflow-hidden px-1"
+        className="flex h-7 min-w-0 flex-1 items-center justify-end gap-[1.5px] overflow-hidden px-1"
       >
         {bars.map((level, index) => (
           <span
             key={index}
-            className="w-[3px] shrink-0 rounded-full bg-info/80 transition-[height] duration-75"
-            style={{ height: `${Math.max(16, Math.min(100, level))}%` }}
+            className="w-[2px] shrink-0 rounded-full bg-info/80"
+            style={{ height: `${Math.max(14, Math.min(100, level))}%` }}
           />
         ))}
       </span>
@@ -214,7 +215,6 @@ export function VoiceDraftBanner({
           onSeek={seekPreview}
           onTogglePlay={togglePreview}
           surface="draft"
-          barsCount={64}
           heightClass="h-6"
           disabled={uploading}
         />
