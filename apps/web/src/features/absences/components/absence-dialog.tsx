@@ -43,15 +43,20 @@ export function AbsenceDialog({
   const absence = mode.kind === 'edit' ? mode.absence : null;
   const readOnly = absence !== null && !absence.canEdit;
   const person = absence ? (users.find((user) => user.id === absence.userId) ?? null) : null;
-  const name = person ? withoutPatronymic(person.displayName) : '';
-  const period = absence ? formatAbsencePeriod(absence.startDate, absence.endDate, today) : '';
+  const name = person ? withoutPatronymic(person.displayName) : ui.common.notSet;
+  const period = absence
+    ? formatAbsencePeriod(absence.startDate, absence.endDate, today, absence)
+    : '';
   const guarded = !readOnly && !confirmDelete;
+  const readOnlyHint =
+    absence?.type === 'absenteeism' ? ui.absences.readOnlyHintRestricted : ui.absences.readOnlyHint;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         className="max-w-lg gap-0 p-0 sm:max-w-lg"
         showCloseButton={false}
+        {...(guarded ? { 'aria-describedby': undefined } : {})}
         onInteractOutside={guarded ? (event) => event.preventDefault() : undefined}
       >
         {absence && confirmDelete ? (
@@ -95,10 +100,20 @@ export function AbsenceDialog({
                 <span className="font-mono text-body-xs text-muted-foreground tabular-nums">
                   {period}
                 </span>
+                {absence.status === 'planned' ? (
+                  <span className="rounded-md bg-muted px-1.5 py-0.5 text-label-sm text-muted-foreground">
+                    {ui.absences.planned}
+                  </span>
+                ) : null}
               </div>
               {absence.substitute ? (
                 <p className="text-secondary-foreground">
                   {ui.absences.substitute(withoutPatronymic(absence.substitute.displayName))}
+                </p>
+              ) : null}
+              {absence.comment ? (
+                <p className="rounded-lg bg-muted px-3 py-2 text-xs whitespace-pre-wrap text-secondary-foreground">
+                  {absence.comment}
                 </p>
               ) : null}
               {absence.createdBy ? (
@@ -107,7 +122,7 @@ export function AbsenceDialog({
                 </p>
               ) : null}
               <DialogDescription className="text-xs text-muted-foreground">
-                {ui.absences.readOnlyHint}
+                {readOnlyHint}
               </DialogDescription>
             </div>
             <div className={FOOTER}>

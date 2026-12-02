@@ -42,31 +42,94 @@ export interface AbsenceFormPrefill {
   status?: AbsenceStatus;
   startDate?: string;
   endDate?: string;
+  /** Часы частичного дня из протяжки в представлении «День». */
+  startTime?: string;
+  endTime?: string;
 }
+
+/** Рабочий день по умолчанию для однодневного отсутствия (до рабочих графиков #1099). */
+export const DEFAULT_WORK_START = '09:00';
+export const DEFAULT_WORK_END = '18:00';
 
 /** Причина приводит форму к допустимому виду: «по графику» бывает только
  *  планируемая причина, открытый период — только там, где он разрешён. */
 export function withType(form: AbsenceFormState, type: AbsenceType): AbsenceFormState {
   const meta = ABSENCE_TYPES[type];
+  const openEnd = meta.openEnded ? form.openEnd : false;
   return {
     ...form,
     type,
     status: meta.plannable ? form.status : 'confirmed',
-    openEnd: meta.openEnded ? form.openEnd : false,
+    openEnd,
+    ...(openEnd ? { startTime: '', endTime: '' } : {}),
     vacationAdjust: null,
   };
 }
 
+/** Смена даты начала: если начало ушло за конец, конец следует за ним; при переходе
+ *  на многодневный или открытый период время частичного дня автоматически очищается. */
+export function withStartDate(form: AbsenceFormState, startDate: string): AbsenceFormState {
+  const endDate = form.endDate < startDate ? startDate : form.endDate;
+  const multiOrOpen = form.openEnd || startDate !== endDate;
+  return {
+    ...form,
+    startDate,
+    endDate,
+    ...(multiOrOpen ? { startTime: '', endTime: '' } : {}),
+  };
+}
+
+/** Смена даты окончания: при переходе на многодневный период время очищается. */
+export function withEndDate(form: AbsenceFormState, endDate: string): AbsenceFormState {
+  const multiOrOpen = form.openEnd || form.startDate !== endDate;
+  return {
+    ...form,
+    endDate,
+    ...(multiOrOpen ? { startTime: '', endTime: '' } : {}),
+  };
+}
+
+/** Включение/выключение открытого периода: открытый период всегда без времени. */
+export function withOpenEnd(form: AbsenceFormState, openEnd: boolean): AbsenceFormState {
+  return {
+    ...form,
+    openEnd,
+    ...(openEnd ? { startTime: '', endTime: '' } : {}),
+  };
+}
+
+/**
+ * Смена времени в однодневной записи: парная граница берёт дефолт рабочего дня
+ * (`09:00`–`18:00`), а возврат к полному рабочему дню (`09:00`–`18:00`) очищает
+ * время (весь день). Для многодневного и открытого периода вызов игнорируется.
+ */
+export function withAbsenceTime(
+  form: AbsenceFormState,
+  edge: 'start' | 'end',
+  time: string,
+): AbsenceFormState {
+  if (form.openEnd || form.startDate !== form.endDate) return form;
+  const startTime = edge === 'start' ? time : form.startTime || DEFAULT_WORK_START;
+  const endTime = edge === 'end' ? time : form.endTime || DEFAULT_WORK_END;
+  if (startTime === DEFAULT_WORK_START && endTime === DEFAULT_WORK_END) {
+    return { ...form, startTime: '', endTime: '' };
+  }
+  return { ...form, startTime, endTime };
+}
+
 export function initialAbsenceForm(prefill: AbsenceFormPrefill, today: string): AbsenceFormState {
   const startDate = prefill.startDate ?? today;
+  const endDate = prefill.endDate ?? startDate;
+  const singleDay = startDate === endDate;
+  const hasTime = singleDay && Boolean(prefill.startTime && prefill.endTime);
   const base: AbsenceFormState = {
     userId: prefill.userId ?? null,
     type: 'vacation',
     status: prefill.status ?? 'confirmed',
     startDate,
-    endDate: prefill.endDate ?? startDate,
-    startTime: '',
-    endTime: '',
+    endDate,
+    startTime: hasTime ? (prefill.startTime ?? '') : '',
+    endTime: hasTime ? (prefill.endTime ?? '') : '',
     openEnd: false,
     substituteId: null,
     comment: '',
@@ -102,24 +165,21 @@ export function allowedAbsenceTypes(
   return ABSENCE_TYPE_ORDER.filter((type) => canAddAbsence(scope, userId, type));
 }
 
-const TIME_ISSUES = {
-  time_pair: ui.absences.errorTimePair,
-  time_range: ui.absences.errorTimeRange,
-  time_multi_day: ui.absences.errorTimeMultiDay,
-} as const;
-
 const PERIOD_ISSUES = {
   end_before_start: ui.absences.errorEndBeforeStart,
   too_long: ui.absences.errorTooLong,
   open_end_not_allowed: ui.absences.errorOpenEnd,
   status_not_allowed: ui.absences.errorStatus,
+  time_pair: ui.absences.errorTimePair,
+  time_range: ui.absences.errorTimeRange,
+  time_multi_day: ui.absences.errorTimeMultiDay,
 } as const;
 
 /**
  * Почему форму нельзя сохранить (строка для окна) или `null`. Те же правила,
- * что проверит сервер (`checkAbsencePeriod`, один открытый период на
- * сотрудника): окно закрывается сразу после «Сохранить», поэтому отказ
- * должен быть виден ДО отправки.
+ * что проверит сервер (`checkAbsencePeriod`, `checkAbsenceTime`, один открытый
+ * период на сотрудника): окно закрывается сразу после «Сохранить», поэтому
+ * отказ должен быть виден ДО отправки.
  */
 export function absenceFormIssue(
   form: AbsenceFormState,
@@ -135,7 +195,7 @@ export function absenceFormIssue(
     startTime: form.startTime || null,
     endTime: form.endTime || null,
   });
-  if (timeIssue) return TIME_ISSUES[timeIssue];
+  if (timeIssue) return PERIOD_ISSUES[timeIssue];
   if (form.substituteId && form.substituteId === form.userId) {
     return ui.absences.errorSubstituteSame;
   }
@@ -195,7 +255,7 @@ export function effectiveVacationAdjust(
   form: AbsenceFormState,
   overlap: SickVacationOverlap | null,
 ): VacationAdjust {
-  if (!overlap) return 'none';
+  if (!overlap || !overlap.canAdjust) return 'none';
   const fallback: VacationAdjust = form.openEnd ? 'none' : 'extend';
   const chosen = form.vacationAdjust ?? fallback;
   if (chosen === 'extend' && form.openEnd) return 'none';
@@ -209,14 +269,15 @@ export function toCreateBody(
 ): CreateAbsenceBody {
   const comment = form.comment.trim();
   const adjust = effectiveVacationAdjust(form, overlap);
+  const singleDay = !form.openEnd && form.startDate === form.endDate;
   return {
     userId: form.userId ?? '',
     type: form.type,
     status: form.status,
     startDate: form.startDate,
     endDate: endOf(form),
-    startTime: form.startTime || null,
-    endTime: form.endTime || null,
+    startTime: singleDay && form.startTime ? form.startTime : null,
+    endTime: singleDay && form.endTime ? form.endTime : null,
     ...(comment ? { comment } : {}),
     ...(form.substituteId ? { substituteId: form.substituteId } : {}),
     ...(adjust !== 'none' ? { vacationAdjust: adjust } : {}),
@@ -230,8 +291,9 @@ export function toUpdatePatch(form: AbsenceFormState, original: Absence): Update
   if (form.status !== original.status) patch.status = form.status;
   if (form.startDate !== original.startDate) patch.startDate = form.startDate;
   if (endOf(form) !== original.endDate) patch.endDate = endOf(form);
-  const startTime = form.startTime || null;
-  const endTime = form.endTime || null;
+  const singleDay = !form.openEnd && form.startDate === form.endDate;
+  const startTime = singleDay && form.startTime ? form.startTime : null;
+  const endTime = singleDay && form.endTime ? form.endTime : null;
   if (startTime !== (original.startTime ?? null)) patch.startTime = startTime;
   if (endTime !== (original.endTime ?? null)) patch.endTime = endTime;
   const comment = form.comment.trim() || null;

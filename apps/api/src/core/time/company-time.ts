@@ -80,3 +80,53 @@ export function companyDateTimeRu(at: Date, timeZone: string = companyTimeZone()
   }).format(at);
   return `${date}, ${time}`;
 }
+
+/** Смещение часового пояса в миллисекундах для конкретного момента `at`. */
+function timeZoneOffsetMs(at: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).formatToParts(at);
+  const num = (type: Intl.DateTimeFormatPartTypes): number =>
+    Number(parts.find((part) => part.type === type)?.value ?? 0);
+  const asUtc = Date.UTC(
+    num('year'),
+    num('month') - 1,
+    num('day'),
+    num('hour') % 24,
+    num('minute'),
+    num('second'),
+  );
+  // Округляем вход до секунды, чтобы миллисекунды не сдвигали разницу.
+  return asUtc - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** UTC-момент локальной полуночи `YYYY-MM-DD 00:00:00.000` в указанном поясе
+ *  (два прохода уточняют границу перевода часов для поясов с DST). */
+function companyMidnight(date: string, timeZone: string): Date {
+  const [year = 0, month = 1, day = 1] = date.split('-').map(Number);
+  const guess = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
+  const first = guess - timeZoneOffsetMs(new Date(guess), timeZone);
+  return new Date(guess - timeZoneOffsetMs(new Date(first), timeZone));
+}
+
+/** Границы диапазона календарных дней `[fromDate 00:00:00.000, toDate 23:59:59.999]`
+ *  по часовому поясу компании: события 00:00–03:00 по Минску остаются в своём дне. */
+export function companyDayBounds(
+  fromDate: string,
+  toDate: string,
+  timeZone: string = companyTimeZone(),
+): { from: Date; to: Date } {
+  const [year = 0, month = 1, day = 1] = toDate.split('-').map(Number);
+  const nextDay = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+  return {
+    from: companyMidnight(fromDate, timeZone),
+    to: new Date(companyMidnight(nextDay, timeZone).getTime() - 1),
+  };
+}

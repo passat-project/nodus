@@ -100,22 +100,20 @@ export const absencesStrings = {
   scaleDay: 'День',
   scaleWeek: 'Неделя',
   scaleMonth: 'Месяц',
-  scaleQuarter: 'Квартал',
   scaleYear: 'Год',
   today: 'Сегодня',
   prevPeriod: 'Предыдущий период',
   /** Подпись периода открывает календарь выбора любой даты. */
   pickPeriod: 'Перейти к дате',
   nextPeriod: 'Следующий период',
-  quarter: (n: number, year: number): string => `${n} квартал ${year}`,
+  prevYear: 'Предыдущий год',
+  nextYear: 'Следующий год',
   /** Подпись дня и недели в листалке периода. */
   weekRange: (from: string, to: string): string => `${from} – ${to}`,
   noDepartment: 'Без подразделения',
   /** Кнопка выбора подразделения в шапке (как «Портфели» в проектах). */
   departmentMenu: 'Подразделение',
   allDepartments: 'Все подразделения',
-  /** Подсказка счётчика у заголовка: сколько сотрудников нет сегодня. */
-  absentNow: (n: number): string => `Сейчас отсутствуют: ${n}`,
   // Фильтры строки инструментов (панель фильтра списка)
   filterPresence: 'В периоде',
   presenceHas: 'Есть отсутствия',
@@ -130,10 +128,11 @@ export const absencesStrings = {
   vacationPlanHint: 'Годовой план трудовых отпусков: запланированные и оформленные',
   vacationDays: (planned: number, used: number): string => `${used}/${planned}`,
   vacationDaysHint: (planned: number, used: number): string =>
-    `Отпуск за год: запланировано ${days(planned)}, оформлено ${days(used)}`,
+    `Отпуск за год: всего ${days(planned)}, из них оформлено ${days(used)}`,
   gridLabel: 'График отсутствий',
   legend: 'Причины отсутствий',
   empty: 'Сотрудники не найдены',
+  resetFilters: 'Сбросить фильтры',
   loadError: 'Не удалось загрузить график отсутствий',
   hintCreate: 'Проведите по строке сотрудника, чтобы добавить отсутствие',
   barLabel: (name: string, type: string, period: string): string => `${name}: ${type}, ${period}`,
@@ -194,10 +193,16 @@ export const absencesStrings = {
   changeTo: 'Станет',
   changeConfirm: 'Изменить',
   changeHint: 'Изменение увидят все: запись в графике и в карточке сотрудника обновится.',
+  changeTimeCleared:
+    'Время частичного дня сбросится — на несколько дней отсутствие идёт целыми днями.',
   deleteTitle: 'Удалить отсутствие?',
   deleteText: (name: string, type: string, period: string): string =>
     `${name}: ${type}, ${period}. Запись исчезнет из графика у всех сотрудников.`,
   readOnlyHint: 'Изменять эту запись могут руководитель сотрудника и отдел кадров',
+  readOnlyHintRestricted: 'Изменять эту запись может только отдел кадров',
+  historyAllAccessible: 'Все доступные',
+  historyPeriodTooWide: 'Выберите период не длиннее 400 дней',
+  periodWithTime: (period: string, from: string, to: string): string => `${period}, ${from}–${to}`,
   createdBy: (name: string): string => `Добавил: ${name}`,
   // Больничный поверх отпуска (ст. 171 ТК РБ)
   overlapTitle: 'Больничный приходится на отпуск',

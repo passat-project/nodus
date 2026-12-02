@@ -17,11 +17,21 @@ const WEEKDAY = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
  * - квартал — месяцы сверху, номера недель (понедельники) снизу;
  * - год — месяцы во всю высоту шапки, без пустой нижней половины.
  */
-export function TimelineHeader({ timeline, today }: { timeline: Timeline; today: string }) {
+export function TimelineHeader({
+  timeline,
+  today,
+  currentHour = null,
+}: {
+  timeline: Timeline;
+  today: string;
+  /** Текущий час (0..23) — подсвечивается в шапке масштаба «День», если открыт сегодня (#1171). */
+  currentHour?: number | null;
+}) {
   const { scale } = timeline;
   const dayWidth = 100 / timeline.dayCount;
   const showMonths = scale === 'year';
   const showDays = scale !== 'year';
+  const isTodayDay = scale === 'day' && timeline.days[0]?.date === today;
   return (
     <div
       className="flex flex-col border-y border-border bg-card"
@@ -40,7 +50,7 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
               className={cn(
                 'flex min-w-0 items-center justify-center border-l border-border px-1 first:border-l-0',
                 month.key === today.slice(0, 7)
-                  ? 'text-xs font-semibold text-primary'
+                  ? 'bg-primary/10 text-xs font-semibold text-primary'
                   : 'text-xs font-medium text-secondary-foreground',
               )}
             >
@@ -52,15 +62,23 @@ export function TimelineHeader({ timeline, today }: { timeline: Timeline; today:
       {showDays ? (
         <div className="flex" style={{ height: showMonths ? HEADER_DAY_HEIGHT : HEADER_HEIGHT }}>
           {scale === 'day'
-            ? DAY_HOUR_LABELS.map((hour) => (
-                <div
-                  key={hour}
-                  style={{ width: `${100 / DAY_HOURS}%` }}
-                  className="flex min-w-0 items-center justify-center border-l border-border font-mono text-label-sm text-muted-foreground tabular-nums first:border-l-0"
-                >
-                  {String(hour).padStart(2, '0')}
-                </div>
-              ))
+            ? DAY_HOUR_LABELS.map((hour) => {
+                const activeHour = isTodayDay && currentHour === hour;
+                return (
+                  <div
+                    key={hour}
+                    style={{ width: `${100 / DAY_HOURS}%` }}
+                    className={cn(
+                      'flex min-w-0 items-center justify-center border-l border-border font-mono text-label-sm tabular-nums first:border-l-0',
+                      activeHour
+                        ? 'bg-primary/10 font-semibold text-primary'
+                        : 'text-muted-foreground',
+                    )}
+                  >
+                    {String(hour).padStart(2, '0')}
+                  </div>
+                );
+              })
             : timeline.days.map((day) => (
                 <div
                   key={day.date}

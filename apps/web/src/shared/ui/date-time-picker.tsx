@@ -1,6 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- пикер даты и времени: календарь, годовой блок и время одним примитивом (#1100) */
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import {
@@ -165,6 +165,23 @@ export function DateTimePicker({
     setOpen(false);
   }
 
+  /** Смена времени в подвале сразу обновляет выбранную дату без повторного клика по дню. */
+  function applyTime(nextTimeStr: string) {
+    setTimeStr(nextTimeStr);
+    if (!withTime || !value) return;
+    const time = parseTime(nextTimeStr);
+    if (!time) return;
+    onChange(
+      new Date(value.getFullYear(), value.getMonth(), value.getDate(), time.hours, time.minutes),
+    );
+  }
+
+  const currentMinute = timeStr.slice(3, 5);
+  // Минуты, не кратные 5 (например, пришедшие из БД), подмешиваем в список, чтобы Select не пустовал.
+  const minuteOptions = MINUTE_OPTIONS.includes(currentMinute)
+    ? MINUTE_OPTIONS
+    : [...MINUTE_OPTIONS, currentMinute].sort();
+
   function shiftMonth(delta: number) {
     setView((v) => {
       const next = new Date(v.year, v.month + delta, 1);
@@ -177,9 +194,14 @@ export function DateTimePicker({
     setView((v) => ({ ...v, year: v.year + delta }));
   }
 
+  // Не перезаписываем собственный `aria-label` кастомного триггера,
+  // но если его нет — прокидываем обязательный `ariaLabel` пикера.
+  const childHasAriaLabel =
+    isValidElement<{ 'aria-label'?: string }>(children) && Boolean(children.props['aria-label']);
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild aria-label={children ? ariaLabel : undefined}>
+      <PopoverTrigger asChild aria-label={children && !childHasAriaLabel ? ariaLabel : undefined}>
         {children ?? (
           <button
             type="button"
@@ -222,7 +244,7 @@ export function DateTimePicker({
               <button
                 type="button"
                 onClick={() => (yearMode ? shiftYearBlock(-16) : shiftMonth(-1))}
-                aria-label="‹"
+                aria-label={yearMode ? ui.common.prevYears : ui.common.prevMonth}
                 className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <ChevronLeft className="size-4" strokeWidth={1.75} />
@@ -241,7 +263,7 @@ export function DateTimePicker({
               <button
                 type="button"
                 onClick={() => (yearMode ? shiftYearBlock(16) : shiftMonth(1))}
-                aria-label="›"
+                aria-label={yearMode ? ui.common.nextYears : ui.common.nextMonth}
                 className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <ChevronRight className="size-4" strokeWidth={1.75} />
@@ -287,6 +309,7 @@ export function DateTimePicker({
                     <button
                       key={cell.date.toISOString()}
                       type="button"
+                      aria-current={selected ? 'date' : undefined}
                       onClick={() => commit(cell.date)}
                       className={cn(
                         'flex h-7 items-center justify-center rounded-md text-sm tabular-nums transition-colors hover:bg-accent',
@@ -312,14 +335,14 @@ export function DateTimePicker({
                   value={timeStr.slice(0, 2)}
                   options={HOUR_OPTIONS}
                   label={`${ui.common.timeLabel}: ${ui.absences.hoursLabel}`}
-                  onChange={(hours) => setTimeStr(`${hours}:${timeStr.slice(3, 5)}`)}
+                  onChange={(hours) => applyTime(`${hours}:${timeStr.slice(3, 5)}`)}
                 />
                 <span className="text-muted-foreground">:</span>
                 <TimeSelect
-                  value={timeStr.slice(3, 5)}
-                  options={MINUTE_OPTIONS}
+                  value={currentMinute}
+                  options={minuteOptions}
                   label={`${ui.common.timeLabel}: ${ui.absences.minutesLabel}`}
-                  onChange={(minutes) => setTimeStr(`${timeStr.slice(0, 2)}:${minutes}`)}
+                  onChange={(minutes) => applyTime(`${timeStr.slice(0, 2)}:${minutes}`)}
                 />
               </div>
             ) : null}

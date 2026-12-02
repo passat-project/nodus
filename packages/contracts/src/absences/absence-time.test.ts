@@ -16,11 +16,19 @@ describe('checkAbsenceTime (#1097)', () => {
     expect(checkAbsenceTime({ ...day, startTime: '15:00', endTime: '15:00' })).toBe('time_range');
   });
 
-  it('частичный день — только для однодневного отсутствия', () => {
+  it('частичный день — только для однодневного отсутствия (многодневный и открытый период запрещены)', () => {
     expect(
       checkAbsenceTime({
         startDate: '2026-12-10',
         endDate: '2026-12-11',
+        startTime: '15:00',
+        endTime: '17:00',
+      }),
+    ).toBe('time_multi_day');
+    expect(
+      checkAbsenceTime({
+        startDate: '2026-12-10',
+        endDate: null,
         startTime: '15:00',
         endTime: '17:00',
       }),

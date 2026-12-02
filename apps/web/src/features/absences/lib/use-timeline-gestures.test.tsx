@@ -42,20 +42,89 @@ const pointer = (target: HTMLElement, clientX: number, patch: Record<string, unk
 afterEach(cleanup);
 
 describe('жесты графика отсутствий (#1097)', () => {
-  it('протяжка по пустой строке создаёт отсутствие на выбранные дни', () => {
+  it('протяжка по пустой строке создаёт отсутствие на выбранные дни, а одиночный клик и pointercancel — нет', () => {
     const onCreate = vi.fn();
     const { result } = renderHook(() =>
       useTimelineGestures({ timeline, onBarCommit: () => null, onCreate }),
     );
     const element = track();
+    // Одиночный клик без протяжки не открывает окно создания.
     act(() => result.current.startCreate('u1', pointer(element, 10)));
-    expect(result.current.gesture?.kind).toBe('create');
+    expect(result.current.gesture).toBeNull();
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 10 }));
+    });
+    expect(onCreate).not.toHaveBeenCalled();
+
+    // Протяжка с движением активирует фантом и открывает окно создания.
+    act(() => result.current.startCreate('u1', pointer(element, 10)));
     act(() => {
       window.dispatchEvent(new MouseEvent('pointermove', { clientX: 100 }));
+    });
+    expect(result.current.gesture?.kind).toBe('create');
+    act(() => {
       window.dispatchEvent(new MouseEvent('pointerup', { clientX: 100 }));
     });
     expect(onCreate).toHaveBeenCalledWith('u1', expect.any(String), expect.any(String));
     expect(result.current.gesture).toBeNull();
+
+    // pointercancel отменяет протяжку без вызова onCreate.
+    onCreate.mockClear();
+    act(() => result.current.startCreate('u1', pointer(element, 10)));
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 100 }));
+      window.dispatchEvent(new MouseEvent('pointercancel', { clientX: 100 }));
+    });
+    expect(onCreate).not.toHaveBeenCalled();
+    expect(result.current.gesture).toBeNull();
+  });
+
+  it('в масштабе «День» протяжка выбирает часы, а перетаскивание полосы передаёт unit="slot"', () => {
+    const onCreate = vi.fn();
+    const onBarCommit = vi.fn(() => ({
+      startDate: TODAY,
+      endDate: TODAY,
+      startTime: '14:00',
+      endTime: '16:00',
+    }));
+    const { result } = renderHook(() =>
+      useTimelineGestures({
+        timeline: buildTimeline('day', TODAY),
+        onBarCommit,
+        onCreate,
+      }),
+    );
+    const element = track();
+    // Ширина 310px, 24 слота (08:00–20:00): протяжка примерно от 1/4 до 1/2 ширины.
+    act(() => result.current.startCreate('u1', pointer(element, 78)));
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 155 }));
+    });
+    expect(result.current.gesture?.kind).toBe('create');
+    if (result.current.gesture?.kind === 'create') {
+      expect(result.current.gesture.startTime).toMatch(/^\d\d:\d\d$/);
+      expect(result.current.gesture.endTime).toMatch(/^\d\d:\d\d$/);
+    }
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 155 }));
+    });
+    expect(onCreate).toHaveBeenCalledWith(
+      'u1',
+      TODAY,
+      TODAY,
+      expect.objectContaining({
+        startTime: expect.stringMatching(/^\d\d:\d\d$/),
+        endTime: expect.stringMatching(/^\d\d:\d\d$/),
+      }),
+    );
+
+    // Перетаскивание полосы в дневном масштабе идёт в слотах.
+    act(() => result.current.startBarDrag('u1', 'a1', 'move', pointer(element, 100)));
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 160 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 160 }));
+    });
+    expect(onBarCommit).toHaveBeenCalledWith('a1', 'move', expect.any(Number), 'slot');
   });
 
   it('перетаскивание полосы отдаёт сдвиг на подтверждение и держит предпросмотр', () => {

@@ -61,8 +61,12 @@ export function absenceFilterDefs(
       label: ui.employees.department,
       type: 'select',
       options: departments.map((item) => ({ value: item.id, label: item.name })),
-      match: ({ user }, value) =>
-        typeof value === 'string' && !!user.departmentId && scopeOf(value).has(user.departmentId),
+      match: ({ user }, value) => {
+        if (typeof value !== 'string') return true;
+        // Если сохранённый отдел удалён/отсутствует в справочнике — не скрываем весь график.
+        if (departments.length > 0 && !departments.some((item) => item.id === value)) return true;
+        return !!user.departmentId && scopeOf(value).has(user.departmentId);
+      },
     },
     {
       id: 'position',
@@ -107,7 +111,9 @@ export function absenceFilterDefs(
       match: ({ absences }, value) => {
         if (value === 'has') return absences.length > 0;
         if (value === 'none') return absences.length === 0;
-        return !absences.some((absence) => absence.type === 'vacation');
+        if (value === 'no-vacation')
+          return !absences.some((absence) => absence.type === 'vacation');
+        return true;
       },
     },
   ];

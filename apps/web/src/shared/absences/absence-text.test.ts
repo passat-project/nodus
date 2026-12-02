@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  absenceStatusCompactText,
   absenceStatusFullText,
   absenceStatusText,
   formatAbsenceDay,
   formatAbsencePeriod,
+  formatAbsencePeriodSteps,
 } from './absence-text.js';
 
 const TODAY = '2026-12-10';
@@ -23,7 +25,39 @@ describe('formatAbsenceDay / formatAbsencePeriod (#1097)', () => {
     );
     expect(formatAbsencePeriod('2027-03-01', '2027-03-14', TODAY)).toBe('1–14 марта 2027');
     expect(formatAbsencePeriod('2026-12-12', '2026-12-12', TODAY)).toBe('12 декабря');
+    expect(
+      formatAbsencePeriod('2026-12-12', '2026-12-12', TODAY, {
+        startTime: '15:00',
+        endTime: '17:00',
+      }),
+    ).toBe('12 декабря, 15:00–17:00');
     expect(formatAbsencePeriod('2026-12-08', null, TODAY)).toBe('с 8 декабря');
+  });
+
+  it('formatAbsencePeriodSteps отдаёт 4 ступени от числа до полного диапазона (#1171)', () => {
+    expect(formatAbsencePeriodSteps('2026-04-20', '2026-05-03', TODAY)).toEqual({
+      day: '20',
+      shortStart: '20.04',
+      compactRange: '20.04–03.05',
+      full: '20 апреля – 3 мая',
+    });
+    expect(formatAbsencePeriodSteps('2026-04-05', null, TODAY)).toEqual({
+      day: '5',
+      shortStart: '05.04',
+      compactRange: 'с 05.04',
+      full: 'с 5 апреля',
+    });
+    expect(
+      formatAbsencePeriodSteps('2026-12-10', '2026-12-10', TODAY, {
+        startTime: '11:00',
+        endTime: '15:00',
+      }),
+    ).toEqual({
+      day: '10',
+      shortStart: '10.12',
+      compactRange: '11:00–15:00',
+      full: '10 декабря, 11:00–15:00',
+    });
   });
 });
 
@@ -39,10 +73,20 @@ describe('absenceStatusText: когда человек вернётся', () => 
     ).toBe('В командировке по 5 января 2027');
   });
 
-  it('последний день и открытый период', () => {
+  it('последний день, частичный день и открытый период', () => {
     expect(absenceStatusText({ ...active, type: 'day_off', endDate: TODAY }, TODAY)).toBe(
       'В отгуле сегодня',
     );
+    const partial = {
+      state: 'active' as const,
+      type: 'day_off' as const,
+      startDate: TODAY,
+      endDate: TODAY,
+      startTime: '15:00',
+      endTime: '17:00',
+    };
+    expect(absenceStatusText(partial, TODAY)).toBe('В отгуле сегодня, 15:00–17:00');
+    expect(absenceStatusCompactText(partial, TODAY)).toBe('15:00–17:00');
     expect(absenceStatusText({ ...active, type: 'sick', endDate: null }, TODAY)).toBe(
       'На больничном с 1 декабря',
     );

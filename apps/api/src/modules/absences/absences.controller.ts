@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -7,9 +18,11 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   Permission,
+  absenceHistoryEntrySchema,
   absenceHistoryQuerySchema,
   absenceListSchema,
   absenceManageScopeSchema,
@@ -20,18 +33,19 @@ import {
   listAbsencesQuerySchema,
   updateAbsenceBodySchema,
   type Absence,
+  type AbsenceHistoryEntry,
+  type AbsenceHistoryQuery,
   type AbsenceList,
   type AbsenceManageScope,
   type AuthUser,
   type CreateAbsenceBody,
   type CreateAbsenceResult,
   type CurrentAbsences,
-  type AbsenceHistoryEntry,
   type ListAbsencesQuery,
   type UpdateAbsenceBody,
 } from '@nodus/contracts';
 
-import { Audit } from '../../core/decorators/audit.decorator.js';
+import { Audit, AUDIT_SKIP_KEY } from '../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../core/decorators/require-feature.decorator.js';
 import { RequirePermissions } from '../../core/decorators/require-permissions.decorator.js';
@@ -78,8 +92,21 @@ export class AbsencesController {
   // Статический сегмент объявлен раньше `:id`: Fastify матчит его первым.
   /** История изменений (#1097): кто, когда и что менял в отсутствиях. */
   @Get('history')
-  history(@Query() query: unknown, @GetUser() actor: AuthUser): Promise<AbsenceHistoryEntry[]> {
-    return this.queries.history(absenceHistoryQuerySchema.parse(query), actor);
+  @RequirePermissions(Permission.DIRECTORY_READ)
+  @ApiOperation({
+    summary: 'История изменений отсутствий: снимки «до/после» по видимым сотрудникам',
+  })
+  @ApiOkResponse({ standardSchema: z.array(absenceHistoryEntrySchema) })
+  @ApiErrors(400, 401, 403)
+  history(
+    @Query({
+      schema: absenceHistoryQuerySchema,
+      pipes: [new ZodValidationPipe(absenceHistoryQuerySchema)],
+    })
+    query: AbsenceHistoryQuery,
+    @GetUser() actor: AuthUser,
+  ): Promise<AbsenceHistoryEntry[]> {
+    return this.queries.history(query, actor);
   }
 
   @Get('current')
@@ -136,8 +163,14 @@ export class AbsencesController {
     })
     dto: UpdateAbsenceBody,
     @GetUser() actor: AuthUser,
+    @Req() request: FastifyRequest,
   ): Promise<Absence> {
-    return this.absences.update(id, dto, actor);
+    return this.absences.update(id, dto, actor, {
+      onNoop: () => {
+        // Семантический no-op (поля не изменились) не должен писать ложную запись аудита.
+        (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
+      },
+    });
   }
 
   @Delete(':id')

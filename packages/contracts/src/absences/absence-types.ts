@@ -41,7 +41,7 @@ export interface AbsenceTypeMeta {
   readonly plannable: boolean;
   /** Сотрудник может поставить себе сам. */
   readonly selfService: boolean;
-  /** Причину видят только ведущие отсутствия; остальным — «Другое». */
+  /** Причину видят только сам сотрудник и ведущие его отсутствия; остальным — «Другое». */
   readonly restricted: boolean;
 }
 
@@ -85,6 +85,8 @@ export const ABSENCE_MAX_DAYS = 1100;
 export const ABSENCE_WINDOW_MAX_DAYS = 400;
 /** За сколько дней до начала отсутствие показывается как «скоро». */
 export const ABSENCE_UPCOMING_DAYS = 14;
+/** Максимальное число записей, возвращаемое журналом истории за один запрос. */
+export const ABSENCE_HISTORY_LIMIT = 300;
 
 /** Причина для зрителя: закрытая причина постороннему читается как «Другое». */
 export function publicAbsenceType(type: AbsenceType, canSeeRestricted: boolean): AbsenceType {
