@@ -3,22 +3,17 @@ import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 
 import {
   formatDateRu,
   monthGridCells,
+  normalizeTimeInput,
   parseTime,
   quickOptionDate,
   type QuickOptionId,
 } from './date-time-grid.js';
+import { TimeSelect } from './time-select.js';
 
 const dayMonthFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
 const monthYearFmt = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' });
@@ -46,37 +41,6 @@ function sameDay(a: Date, b: Date): boolean {
 
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
 const MINUTE_OPTIONS = Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0'));
-
-/** Компактный выбор часа или минуты в подвале пикера. */
-function TimeSelect({
-  value,
-  options,
-  label,
-  onChange,
-}: {
-  value: string;
-  options: readonly string[];
-  label: string;
-  onChange: (next: string) => void;
-}) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger
-        className="h-7 w-16 px-2 text-sm tabular-nums [&>svg]:size-3 [&>svg]:opacity-60"
-        aria-label={label}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent position="popper" className="max-h-40">
-        {options.map((item) => (
-          <SelectItem key={item} value={item} className="py-0.5 text-xs">
-            {item}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
 
 /** Время значения для подписи триггера: НЕ локальный ввод поповера (timeStr),
  *  иначе внешний префилл/повторный монтаж показывали бы дефолтные 17:00. */
@@ -165,12 +129,13 @@ export function DateTimePicker({
     setOpen(false);
   }
 
-  /** Смена времени в подвале сразу обновляет выбранную дату без повторного клика по дню. */
-  function applyTime(nextTimeStr: string) {
-    setTimeStr(nextTimeStr);
-    if (!withTime || !value) return;
-    const time = parseTime(nextTimeStr);
+  /** Смена времени в подвале: валидирует диапазон 00:00–23:59 и сразу
+   *  обновляет выбранную дату без повторного клика по дню (#1100). */
+  function applyTime(rawTimeStr: string) {
+    const time = normalizeTimeInput(rawTimeStr);
     if (!time) return;
+    setTimeStr(time.formatted);
+    if (!withTime || !value) return;
     onChange(
       new Date(value.getFullYear(), value.getMonth(), value.getDate(), time.hours, time.minutes),
     );
@@ -326,8 +291,16 @@ export function DateTimePicker({
               </div>
             )}
             {withTime ? (
-              // Время — двумя списками: ручной ввод «1700» ломал пикер (#1100).
-              <div className="mt-2 flex items-center gap-2">
+              // Время — двумя списками с колесом и валидируемой вставкой (#1100).
+              <div
+                className="mt-2 flex items-center gap-2"
+                onPaste={(event) => {
+                  const normalized = normalizeTimeInput(event.clipboardData.getData('text'));
+                  if (!normalized) return;
+                  event.preventDefault();
+                  applyTime(normalized.formatted);
+                }}
+              >
                 <span className="text-xs font-medium text-muted-foreground">
                   {ui.common.timeLabel}
                 </span>

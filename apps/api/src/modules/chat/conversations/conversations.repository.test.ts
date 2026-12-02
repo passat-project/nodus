@@ -59,4 +59,24 @@ describe('ConversationsRepository — поиск бесед по сущност�
     expect(empty.sql).not.toContain('c.task_id = ANY');
     expect(empty.sql).not.toContain('c.letter_id = ANY');
   });
+
+  it('разделяет поиск на direct и member, сортирует direct выше и исключает зрителя из чужих бесед (#1196)', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    const repository = new ConversationsRepository({ $queryRaw: queryRaw } as never);
+
+    await repository.listForUser('me-1', {
+      limit: 10,
+      searchTitle: 'Иванов',
+      searchUserIds: ['u-2'],
+      cursor: { at: '2026-12-01T10:00:00Z', id: 'conv-prev', rank: 0 },
+    });
+
+    const sql = queryRaw.mock.calls[0]?.[0] as unknown as { sql: string; values: unknown[] };
+    expect(sql.sql).toContain('AS search_match');
+    expect(sql.sql).toContain("c.type = 'direct'");
+    expect(sql.sql).toContain("c.type <> 'direct'");
+    expect(sql.sql).toContain('sm.user_id <>');
+    expect(sql.sql).toContain('ORDER BY');
+    expect(sql.sql).toContain('ASC,');
+  });
 });

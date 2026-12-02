@@ -7,6 +7,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useCanManageStickerPacks, useRemoveSticker } from './sticker-api.js';
 import { LazyStickerGlyph } from './sticker-lazy-glyph.js';
+import { getCachedStickerUrl } from './sticker-media-cache.js';
 import type { StickerPreviewBind } from './sticker-preview.js';
 
 /** Секция и ячейки пака вынесены из sticker-picker (#409, I5): пикер держит
@@ -60,7 +61,11 @@ export function PackCells({
                     ? `${sticker.emojis.join(' ')} · ${ui.chat.stickerRemoveHint}`
                     : sticker.emojis.join(' ')
                 }
-                {...preview?.({ url: sticker.url, mime: sticker.mime, emojis: sticker.emojis })}
+                {...preview?.({
+                  url: getCachedStickerUrl(sticker.id) ?? sticker.url,
+                  mime: sticker.mime,
+                  emojis: sticker.emojis,
+                })}
                 onClick={() => onPick(pack, sticker.id)}
                 onContextMenu={
                   manageable
@@ -73,6 +78,7 @@ export function PackCells({
                 className="flex cursor-pointer items-center justify-center rounded-lg p-1 transition-colors hover:bg-accent"
               >
                 <LazyStickerGlyph
+                  stickerId={sticker.id}
                   url={sticker.url}
                   mime={sticker.mime}
                   alt={sticker.emojis.join(' ')}

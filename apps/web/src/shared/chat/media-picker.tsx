@@ -92,6 +92,11 @@ export function MediaPickerButton({
 
   // Все переключения open — через обёртку с наружным зеркалом.
   const queryClient = useQueryClient();
+  // #1198: прогрев паков и локального медиа-кэша сразу при монтировании пикера
+  // (мессенджер, чаты задач/писем), чтобы первый клик по стикерам не ждал сети.
+  useEffect(() => {
+    prefetchStickerPacks(queryClient);
+  }, [queryClient]);
   const setOpenBoth = (open: boolean) => {
     // Закрытие гасит и отложенные hover-таймеры: наведение, случившееся до
     // Esc/клика мимо, не должно воскресить панель.

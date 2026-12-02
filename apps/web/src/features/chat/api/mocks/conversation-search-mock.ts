@@ -1,24 +1,53 @@
 import type { ConversationListItem } from '@nodus/contracts';
 
 /**
- * Паритет мока с `GET /chat/conversations?search=` (#956): сервер ищет по
- * названию беседы, именам участников и названию/номеру задачи или теме/номеру
- * письма. У чатов задач/писем `title` в БД null — название приходит из
- * владельца сущности, поэтому мок обязан складывать те же поля.
+ * Классификация совпадения беседы в моке `GET /chat/conversations?search=`
+ * (паритет с сервером, #956, #1196):
+ * - `'direct'` — личный чат с совпавшим сотрудником или совпадение по названию
+ *   беседы / названию или номеру задачи / теме или номеру письма;
+ * - `'member'` — группа, канал или обсуждение, найденные только по участию
+ *   совпавшего сотрудника (не самого зрителя);
+ * - `null` — совпадения нет.
  */
-export function matchesConversationSearch(conversation: ConversationListItem, raw: string) {
+export function classifyConversationSearchMatch(
+  conversation: ConversationListItem,
+  raw: string,
+  viewerId?: string,
+): 'direct' | 'member' | null {
   const query = raw.trim().toLowerCase();
-  if (query === '') return true;
-  const parts: string[] = [];
-  if (conversation.title) parts.push(conversation.title);
-  for (const member of conversation.membersPreview) parts.push(member.displayName);
+  if (query === '') return 'direct';
+
+  const directParts: string[] = [];
+  if (conversation.title) directParts.push(conversation.title);
   if (conversation.task) {
-    parts.push(conversation.task.title, String(conversation.task.number));
-    parts.push(`ПП-${conversation.task.number}`);
+    directParts.push(conversation.task.title, String(conversation.task.number));
+    directParts.push(`ПП-${conversation.task.number}`);
   }
   if (conversation.letter) {
-    if (conversation.letter.subject) parts.push(conversation.letter.subject);
-    if (conversation.letter.regNumber) parts.push(conversation.letter.regNumber);
+    if (conversation.letter.subject) directParts.push(conversation.letter.subject);
+    if (conversation.letter.regNumber) directParts.push(conversation.letter.regNumber);
   }
-  return parts.filter(Boolean).join(' ').toLowerCase().includes(query);
+  if (directParts.filter(Boolean).join(' ').toLowerCase().includes(query)) {
+    return 'direct';
+  }
+
+  const isNotes =
+    conversation.type === 'direct' &&
+    conversation.membersPreview.length === 1 &&
+    conversation.membersPreview[0]?.id === viewerId;
+  const memberMatches = conversation.membersPreview.some(
+    (member) =>
+      (isNotes || member.id !== viewerId) && member.displayName.toLowerCase().includes(query),
+  );
+  if (!memberMatches) return null;
+  return conversation.type === 'direct' ? 'direct' : 'member';
+}
+
+/** Паритет мока с `GET /chat/conversations?search=` (#956): булев предикат. */
+export function matchesConversationSearch(
+  conversation: ConversationListItem,
+  raw: string,
+  viewerId?: string,
+): boolean {
+  return classifyConversationSearchMatch(conversation, raw, viewerId) !== null;
 }

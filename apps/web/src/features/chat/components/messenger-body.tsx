@@ -1,5 +1,5 @@
 import { Megaphone, Plus, Search, SquarePen, Users, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -23,6 +23,7 @@ import {
 } from '../../../shared/chat/chat-queries.js';
 import { ChatHostNavigationContext } from '../../../shared/chat/chat-host.js';
 import { ConversationOpenResponder } from '../../../shared/chat/conversation-open-responder.js';
+import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
@@ -109,6 +110,11 @@ export function MessengerBody({
   // (личная беседа существует) — не дублируем строкой.
   const { data: usersData } = useActiveUsersList();
   const queryClient = useQueryClient();
+  // Прогрев стикер-паков и локального медиа-кэша сразу при входе в мессенджер
+  // (#1198, модель Telegram): к моменту клика по стикерам файлы уже в памяти.
+  useEffect(() => {
+    prefetchStickerPacks(queryClient);
+  }, [queryClient]);
   const directPeerIds = useMemo(() => {
     const ids = new Set<string>();
     for (const c of tabItems) {

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { getCachedStickerUrl, resolveStickerMediaUrl } from './sticker-media-cache.js';
+
 /**
  * Стикер в сетке панели (#1094, модель Telegram): медиа грузится, когда
  * ячейка подходит к видимой области (запас 200 px), анимация WebM играет
@@ -32,11 +34,15 @@ function observeVisibility(el: Element, onChange: (visible: boolean) => void): (
 }
 
 export function LazyStickerGlyph({
+  stickerId,
   url,
   mime,
   alt,
   className,
 }: {
+  /** Стабильный ID стикера (#1198): позволяет читать готовый `blob:` URL из
+   *  локального кэша без повторных запросов после перезагрузки/смены подписи. */
+  stickerId?: string;
   url: string;
   mime: string;
   alt?: string;
@@ -45,6 +51,8 @@ export function LazyStickerGlyph({
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [seen, setSeen] = useState(false);
+  const cachedNow = stickerId ? getCachedStickerUrl(stickerId) : null;
+  const [resolved, setResolved] = useState<{ id: string; url: string } | null>(null);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -53,13 +61,28 @@ export function LazyStickerGlyph({
       if (next) setSeen(true);
     });
   }, []);
+  useEffect(() => {
+    if (!seen || !stickerId || cachedNow) return;
+    let cancelled = false;
+    void resolveStickerMediaUrl(stickerId, url).then((nextUrl) => {
+      if (!cancelled) setResolved({ id: stickerId, url: nextUrl });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [seen, stickerId, url, cachedNow]);
+
+  const effectiveUrl = !stickerId
+    ? url
+    : (cachedNow ?? (resolved?.id === stickerId ? resolved.url : null));
+
   return (
     <span ref={ref} className={cn('inline-flex items-center justify-center', className)}>
-      {!seen ? null : mime === 'video/webm' ? (
-        <PausableVideo url={url} playing={visible} alt={alt} />
+      {!seen || !effectiveUrl ? null : mime === 'video/webm' ? (
+        <PausableVideo url={effectiveUrl} playing={visible} alt={alt} />
       ) : (
         <img
-          src={url}
+          src={effectiveUrl}
           alt={alt ?? ''}
           draggable={false}
           decoding="async"

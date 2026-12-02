@@ -1,4 +1,4 @@
-import { LogOut, UserRound } from 'lucide-react';
+import { CircleHelp, LogOut, UserRound } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -31,9 +31,9 @@ import { useOpenCard } from './use-card-stack.js';
  * #276) и в профиль не возвращаются: пункт «Настройки портала» здесь давал
  * второй, неочевидный вход и дублировал настройку портала.
  *
- * «Что нового» (#1038, модель владельца 25.11): истории обновлений здесь
- * место вместо кнопки топбара (обе поверхности); пункт ТЕКСТОВЫЙ, без
- * иконки — звёздочки/спарклы закреплены за ИИ-ассистентом; точка у
+ * «Что нового» (#1038, #1197): истории обновлений здесь место вместо кнопки
+ * топбара (обе поверхности); иконка справки `CircleHelp` выравнивает пункт в
+ * едином стиле с «Профиль» и «Выйти» (вердикт владельца 02.12.2026); точка у
  * правого края — последний выпуск ещё не просмотрен этим пользователем.
  */
 export function ProfileMenu() {
@@ -77,6 +77,7 @@ export function ProfileMenu() {
             <DropdownMenuItem
               onClick={() => showWhatsNew(user?.id, latestWhatsNew.version, 'manual')}
             >
+              <CircleHelp data-icon="inline-start" />
               {ui.whatsNew.title}
               {unseenWhatsNew && (
                 <span

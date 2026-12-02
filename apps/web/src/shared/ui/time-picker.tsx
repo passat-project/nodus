@@ -5,17 +5,27 @@ import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { parseTime, timeSlots } from './date-time-grid.js';
+import { normalizeTimeInput, parseTime, timeSlots } from './date-time-grid.js';
 
 /** Шаг сетки времени: 15 минут — рабочий день живёт получасами; точное
  *  значение вводится руками в поле над сеткой. */
 const SLOT_STEP = 15;
 const SLOTS = timeSlots(SLOT_STEP);
 
-/** Маска ввода «ЧЧ:ММ»: только цифры, двоеточие ставится само.
- *  «945» → «9:45», «0930» → «09:30» — набирать можно без ведущего нуля. */
+/** Маска ввода «ЧЧ:ММ»: сохраняет явное двоеточие («7:5») и расставляет его
+ *  при сплошном цифровом наборе («945» → «9:45», «1700» → «17:00», #1100). */
 function maskTime(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  const cleaned = raw.replace(/[^\d:]/g, '');
+  const colonIdx = cleaned.indexOf(':');
+  if (colonIdx !== -1) {
+    const hours = cleaned.slice(0, colonIdx).replace(/\D/g, '').slice(0, 2);
+    const minutes = cleaned
+      .slice(colonIdx + 1)
+      .replace(/\D/g, '')
+      .slice(0, 2);
+    return `${hours}:${minutes}`;
+  }
+  const digits = cleaned.slice(0, 4);
   if (digits.length <= 2) return digits;
   if (digits.length === 3) return `${digits[0]}:${digits.slice(1)}`;
   return `${digits.slice(0, 2)}:${digits.slice(2)}`;
@@ -59,17 +69,17 @@ export function TimePicker({
   const selected = useMemo(() => (value && parseTime(value) ? value : null), [value]);
 
   function commit(next: string) {
-    const parsed = parseTime(next);
+    const parsed = normalizeTimeInput(next);
     if (!parsed) return;
-    // Сервер принимает строго «HH:MM» (схема workdayStart): «9:45» из ручного
-    // ввода нормализуем в «09:45», иначе PATCH отваливается 400 (#923).
-    onChange(`${String(parsed.hours).padStart(2, '0')}:${String(parsed.minutes).padStart(2, '0')}`);
+    // Сервер принимает строго «HH:MM» (схема workdayStart): «17», «7:5»,
+    // «945», «1700» нормализуются в «HH:MM», иначе PATCH отвалится 400 (#923, #1100).
+    onChange(parsed.formatted);
     setOpen(false);
   }
 
   function commitDraft() {
-    const parsed = parseTime(draft);
-    if (parsed) commit(draft);
+    const parsed = normalizeTimeInput(draft);
+    if (parsed) commit(parsed.formatted);
     else setDraft(value ?? '');
   }
 
@@ -143,7 +153,7 @@ export function TimePicker({
               onClick={() => commit(slot)}
               className={cn(
                 'flex h-7 w-full items-center rounded-md px-2.5 text-left text-sm tabular-nums transition-colors hover:bg-accent',
-                slot === selected && 'bg-primary text-primary-foreground hover:bg-primary',
+                slot === selected && 'bg-accent font-medium text-accent-foreground',
               )}
             >
               {slot}

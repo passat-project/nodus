@@ -16,7 +16,7 @@ import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { chatMutationHandlers } from './chat-mutation-handlers.js';
 import { conversationMutationHandlers } from './conversation-mutation-handlers.js';
-import { matchesConversationSearch } from './conversation-search-mock.js';
+import { classifyConversationSearchMatch } from './conversation-search-mock.js';
 import { favoriteHandlers } from './favorite-handlers.js';
 import { letterConversationHandlers } from './letter-conversation-handlers.js';
 import { projectConversationHandlers } from './project-conversation-handlers.js';
@@ -51,19 +51,38 @@ const conversationHandlers = [
     const params = new URL(request.url).searchParams;
     const scope = params.get('scope') ?? 'all';
     const search = params.get('search') ?? '';
+    const trimmedSearch = search.trim();
+    const viewerId = getMockActor().id;
     const entity = (c: ConversationListItem) => c.type === 'task' || c.type === 'letter';
     const direct = (c: ConversationListItem) => c.type === 'direct';
     // Скрытые — только в поиске, с флагом (паритет с сервером, #1092).
+    // В поиске (#1196) каждой строке выставляется `searchMatch` ('direct' выше 'member').
+    const matched: ConversationListItem[] = [];
+    for (const c of demoConversations) {
+      if (trimmedSearch === '' && hiddenConversations.has(c.id)) continue;
+      const inScope =
+        scope === 'all' ||
+        (scope === 'entities' ? entity(c) : scope === 'direct' ? direct(c) : !entity(c));
+      if (!inScope) continue;
+      const match =
+        trimmedSearch === '' ? null : classifyConversationSearchMatch(c, trimmedSearch, viewerId);
+      if (trimmedSearch !== '' && match === null) continue;
+      const item: ConversationListItem = {
+        ...c,
+        ...(hiddenConversations.has(c.id) ? { hidden: true } : {}),
+        ...(match ? { searchMatch: match } : {}),
+      };
+      matched.push(item);
+    }
+    if (trimmedSearch !== '') {
+      matched.sort((a, b) => {
+        const ra = a.searchMatch === 'member' ? 1 : 0;
+        const rb = b.searchMatch === 'member' ? 1 : 0;
+        return ra - rb;
+      });
+    }
     return HttpResponse.json({
-      items: demoConversations
-        .filter(
-          (c) =>
-            (search !== '' || !hiddenConversations.has(c.id)) &&
-            matchesConversationSearch(c, search) &&
-            (scope === 'all' ||
-              (scope === 'entities' ? entity(c) : scope === 'direct' ? direct(c) : !entity(c))),
-        )
-        .map((c) => (hiddenConversations.has(c.id) ? { ...c, hidden: true } : c)),
+      items: matched,
       nextCursor: null,
     });
   }),
