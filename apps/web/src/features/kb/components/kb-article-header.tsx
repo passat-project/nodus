@@ -85,18 +85,19 @@ export function KbArticleHeader({
   };
 
   return (
-    <header className="flex h-14 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-card px-3">
+    <header className="@container flex h-14 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-card px-3">
       <nav
         aria-label={t.treeSection}
         className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-muted-foreground"
       >
         {spaceSwitcher ?? (
-          <span className="truncate px-1 text-sm font-semibold text-foreground">
+          <span className="min-w-0 truncate px-1 text-sm font-semibold text-foreground">
             {page?.spaceName ?? spaceName ?? '…'}
           </span>
         )}
+        {/* Второстепенная цепочка крошек скрывается при узкой шапке (например, 3 колонки на 1440px), чтобы не резать название базы. */}
         {page?.breadcrumbs.map((crumb) => (
-          <span key={crumb.id} className="flex min-w-0 items-center gap-1">
+          <span key={crumb.id} className="hidden min-w-0 items-center gap-1 @min-[540px]:flex">
             <ChevronRight className="size-3.5 shrink-0 opacity-60" />
             {crumb.kind === 'folder' ? (
               <span className="truncate font-medium text-muted-foreground">{crumb.title}</span>
