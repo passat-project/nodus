@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { LetterDetail } from '@nodus/contracts';
+import { ui, type LetterDetail } from '@nodus/contracts';
 
+import { LetterFieldAlerts, LetterReadOnlyHint } from './letter-fields-alerts.js';
 import { infoFieldDefs } from './letter-fields-info.js';
 
 afterEach(cleanup);
@@ -53,5 +54,31 @@ describe('infoFieldDefs для исходящего письма (#464)', () => 
     expect(screen.getByText('Пётр Директор')).toBeTruthy();
     expect(screen.getByText('client@example.by, copy@example.by')).toBeTruthy();
     expect(screen.getByText('Отправлено с общего ящика')).toBeTruthy();
+  });
+
+  it('LetterFieldAlerts и LetterReadOnlyHint рендерят ошибки отправки, флаги почты и подсказку чтения', () => {
+    const letter = {
+      id: 'l-err',
+      registeredAt: '2026-12-01T08:00:00.000Z',
+      stage: { systemState: 'active' },
+      sendError: 'SMTP 550 mailbox unavailable',
+      mail: {
+        parseIssue: true,
+        storageIncomplete: true,
+        bodyPdfIssue: true,
+      },
+    } as unknown as LetterDetail;
+
+    render(
+      <div>
+        <LetterFieldAlerts letter={letter} />
+        <LetterReadOnlyHint letter={letter} editable={false} />
+      </div>,
+    );
+    expect(screen.getByText('SMTP 550 mailbox unavailable')).toBeTruthy();
+    expect(screen.getByText(ui.letters.card.mailParseIssue)).toBeTruthy();
+    expect(screen.getByText(ui.letters.card.mailStorageIncomplete)).toBeTruthy();
+    expect(screen.getByText(ui.letters.card.mailBodyPdfIssue)).toBeTruthy();
+    expect(screen.getByText(ui.letters.card.readOnlyHint)).toBeTruthy();
   });
 });

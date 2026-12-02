@@ -140,4 +140,39 @@ describe('окно перехода на сервере (#380)', () => {
     const sections = sectionsOf({}, [{ kind: 'result_files', min: 1 }]);
     expect(sections.map((s) => s.kind)).toEqual(['result_files']);
   });
+
+  it('разделы исходящего письма (#464): delivery_mail, delivery_other, confirm_actor', () => {
+    const mailSections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'delivery_mail' }],
+    });
+    expect(checkFormInput(mailSections, {}).missing).toEqual(['delivery_mail']);
+    expect(
+      checkFormInput(mailSections, {
+        deliveryMail: { to: ['a@b.by'], subject: 'S', body: 'B', attachmentIds: [] },
+      }),
+    ).toEqual({ missing: [], unexpected: [] });
+
+    const otherSections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'delivery_other' }],
+    });
+    expect(checkFormInput(otherSections, {}).missing).toEqual(['delivery_other']);
+    expect(
+      checkFormInput(otherSections, {
+        deliveryOther: { sendMethodId: crypto.randomUUID(), sentAt: '2026-12-01' },
+      }),
+    ).toEqual({ missing: [], unexpected: [] });
+
+    const confirmSections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'confirm_actor' }],
+    });
+    expect(checkFormInput(confirmSections, {}).missing).toEqual(['confirm_actor']);
+    expect(
+      checkFormInput(confirmSections, {
+        confirmActor: { method: 'paper' },
+      }),
+    ).toEqual({ missing: [], unexpected: [] });
+  });
 });

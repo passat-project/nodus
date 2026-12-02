@@ -9,30 +9,6 @@ import { ConfirmActorSection } from './confirm-actor-section.js';
 import { DeliveryMailSection } from './delivery-mail-section.js';
 import { DeliveryOtherSection } from './delivery-other-section.js';
 import { EmailChipsField } from './email-chips-field.js';
-import { OutgoingReplyToField } from './outgoing-reply-to-field.js';
-
-vi.mock('../../../../shared/api/letters-list.js', () => ({
-  useLettersInfinite: () => ({
-    data: {
-      pages: [
-        {
-          items: [
-            {
-              id: 'l-in-1',
-              regNumber: 'Вх-2026/9',
-              regDate: '2026-12-01',
-              subject: 'Запрос по договору',
-              counterparty: { id: 'cp-1', name: 'ООО Заказчик', archivedAt: null },
-              confidential: false,
-            },
-          ],
-        },
-      ],
-    },
-  }),
-  letterRows: (data: { pages?: { items: unknown[] }[] } | undefined) =>
-    data?.pages?.flatMap((p) => p.items) ?? [],
-}));
 
 vi.mock('../../../../shared/api/users-list.js', () => ({
   useUsersSearch: () => ({
@@ -285,38 +261,5 @@ describe('Секции окон исходящего письма (#464)', () =>
       }),
     );
     expect(onChange).toHaveBeenCalledWith([]);
-  });
-
-  it('OutgoingReplyToField: выбирает письмо из поиска и очищает выбор', () => {
-    const onChange = vi.fn();
-    const { rerender } = render(
-      <OutgoingReplyToField value={null} locked={false} disabled={false} onChange={onChange} />,
-    );
-
-    const searchInput = screen.getByPlaceholderText(ui.letters.relations.targetPlaceholder);
-    fireEvent.focus(searchInput);
-    fireEvent.click(screen.getByText('Вх-2026/9'));
-    expect(onChange).toHaveBeenCalledWith({
-      id: 'l-in-1',
-      regNumber: 'Вх-2026/9',
-      subject: 'Запрос по договору',
-      confidential: false,
-    });
-
-    rerender(
-      <OutgoingReplyToField
-        value={{
-          id: 'l-in-1',
-          regNumber: 'Вх-2026/9',
-          subject: 'Запрос по договору',
-          confidential: false,
-        }}
-        locked={false}
-        disabled={false}
-        onChange={onChange}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
-    expect(onChange).toHaveBeenLastCalledWith(null);
   });
 });

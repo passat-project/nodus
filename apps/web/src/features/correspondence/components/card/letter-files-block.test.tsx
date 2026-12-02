@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { LetterDetail } from '@nodus/contracts';
+import type { LetterDetail, PressRoundView, WorkflowTransition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import { LetterPressButton } from './letter-action-modals.js';
 import { LetterFilesBlock } from './letter-files-block.js';
 
 const uploadMutate = vi.fn();
@@ -122,5 +123,63 @@ describe('LetterFilesBlock (#464)', () => {
     const scan = new File(['%PDF'], 'scan.pdf', { type: 'application/pdf' });
     fireEvent.change(scanInput, { target: { files: [scan] } });
     expect(uploadMutate).toHaveBeenCalledWith({ role: 'signed_scan', files: [scan] });
+  });
+
+  it('LetterPressButton (#464) вызывает мгновенную сдачу без формы и окно при наличии confirm_actor', () => {
+    const onImmediate = vi.fn();
+    const onOpen = vi.fn();
+    const round: PressRoundView = {
+      id: 'r-1',
+      transitionId: 'tr-1',
+      pressed: 1,
+      total: 2,
+      canSubmit: true,
+      canWithdraw: false,
+      canManage: false,
+      myEntry: null,
+      entries: [],
+      quorum: { kind: 'all' },
+      order: 'parallel',
+    } as unknown as PressRoundView;
+
+    const plainTransition = {
+      id: 'tr-1',
+      name: 'Ознакомлен',
+      form: null,
+      validators: [],
+    } as unknown as WorkflowTransition;
+    const { rerender } = render(
+      <LetterPressButton
+        transition={plainTransition}
+        round={round}
+        main
+        pending={false}
+        baseClassName="btn"
+        onPressImmediate={onImmediate}
+        onOpenWindow={onOpen}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Ознакомлен/ }));
+    expect(onImmediate).toHaveBeenCalledTimes(1);
+
+    const formTransition = {
+      id: 'tr-1',
+      name: 'Подписать',
+      form: { enabled: true, sections: [{ kind: 'confirm_actor' }] },
+      validators: [],
+    } as unknown as WorkflowTransition;
+    rerender(
+      <LetterPressButton
+        transition={formTransition}
+        round={round}
+        main={false}
+        pending={false}
+        baseClassName="btn"
+        onPressImmediate={onImmediate}
+        onOpenWindow={onOpen}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Подписать/ }));
+    expect(onOpen).toHaveBeenCalledWith(formTransition);
   });
 });

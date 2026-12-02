@@ -115,4 +115,30 @@ describe('OfficeCallbackService: редакторы-уволенные (#356)', 
     expect(h.mocks.saveVersion).not.toHaveBeenCalled();
     expect(h.mocks.remove).toHaveBeenCalledTimes(1);
   });
+
+  it('запрещённый в контексте файл (deny=true, #464 security) отклоняет сохранение до скачивания', async () => {
+    const h = makeHarness(makeFile());
+    h.mocks.accessCheck.mockResolvedValueOnce({
+      canView: false,
+      canEdit: false,
+      deny: true,
+    });
+
+    await h.service.handle(FILE_ID, {
+      status: 2,
+      key: `${FILE_ID}.v1`,
+      url: SAVE_URL,
+      users: ['u-1'],
+    });
+
+    expect(h.mocks.put).not.toHaveBeenCalled();
+    expect(h.mocks.saveVersion).not.toHaveBeenCalled();
+    expect(h.mocks.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'files.office_save_rejected',
+        entityId: FILE_ID,
+        details: expect.objectContaining({ reason: 'file_immutable' }),
+      }),
+    );
+  });
 });

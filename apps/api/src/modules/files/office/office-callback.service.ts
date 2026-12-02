@@ -1,12 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { createHash, randomUUID } from 'node:crypto';
-import { Readable } from 'node:stream';
-import { ErrorCode, FILE_EVENTS, type FileVersionCreatedPayload } from '@nodus/contracts';
-
-/** Потолок скачивания собранной копии из кэша DS (#182): с избытком покрывает
- * офисные документы (лимит загрузки вложений — 100 МБ), защищает память api. */
-const SAVE_DOWNLOAD_CAP_BYTES = 128 * 1024 * 1024;
+import { randomUUID } from 'node:crypto';
+import { FILE_EVENTS, type FileVersionCreatedPayload } from '@nodus/contracts';
 
 import { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -23,12 +18,13 @@ import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { OFFICE_CONFIG, type OfficeConfig } from './office.config.js';
 import { OfficeSessionsStore } from './office-sessions.store.js';
 import {
+  downloadOfficeSave,
   isFileImmutable,
   recordOfficeSaveRejected,
   registeredEditorsCheck,
+  toLastsaveMs,
 } from './office-save-guard.js';
 import { OfficeTokenService } from './office-token.service.js';
-import { parseHttpUrl } from './office-url.js';
 
 /** Тело колбэка документ-сервера (протокол DS, не наш контракт):
  *  api.onlyoffice.com/docs/docs-api/usage-api/callback-handler/. */
@@ -172,7 +168,7 @@ export class OfficeCallbackService {
       return;
     }
 
-    const incomingLastsave = this.toLastsaveMs(body.lastsave);
+    const incomingLastsave = toLastsaveMs(body.lastsave);
     const storedLastsave = latest?.sourceLastsave ?? null;
     if (
       latest?.sourceKey === body.key &&
@@ -201,7 +197,15 @@ export class OfficeCallbackService {
     // авторитетный номер версии вычисляется в транзакции (хранение в
     // file_versions.key — читатели берут ключ строки, не шаблон).
     const key = `files/${file.id}/v${nextVersion}-${randomUUID()}`;
-    const { bytes } = await this.downloadTo(body.url, key, file.mime, file.name);
+    const { bytes } = await downloadOfficeSave({
+      internalUrl: this.config.internalUrl,
+      url: body.url,
+      key,
+      mime: file.mime,
+      fileName: file.name,
+      driver: this.driver,
+      logger: this.logger,
+    });
 
     // Загрузка объекта остаётся ВНЕ транзакции (замок строки не держим на
     // время скачивания). Непривязанный объект снимается компенсацией.
@@ -341,92 +345,5 @@ export class OfficeCallbackService {
     } catch (error) {
       this.logger.warn({ key, err: error }, 'Failed to remove unclaimed office save object');
     }
-  }
-
-  /**
-   * Скачивание собранного файла из кэша DS. Хост в body.url строится DS от
-   * браузерского origin (X-Forwarded-Host) — из сети api он может не
-   * резолвиться, поэтому origin подменяется внутренним адресом DS
-   * (механизм: getBaseUrl у DS, DocumentServer#2162); путь и подпись
-   * md5+expires сохраняются.
-   *
-   * Заголовки ответа — сверки, не предусловия (#182): тело читается в буфер
-   * (потолок 128 МБ — собранные офисные копии заведомо меньше), хранилище
-   * получает ТОЧНЫЙ фактический размер: отсутствующий или расходящийся
-   * content-length (gzip-декодирование undici, chunked) не валит сохранение
-   * (minio-putObject падает на неверном declared — репро валидатора).
-   * Подпись md5 в url — внутренняя контрольная сумма кэша DS (формат не
-   * документирован): расхождение — предупреждение, не фатал.
-   */
-  private async downloadTo(
-    url: string,
-    key: string,
-    mime: string,
-    fileName: string,
-  ): Promise<{ bytes: number }> {
-    const internal = this.toInternalUrl(url);
-    const response = await fetch(internal);
-    if (!response.ok || !response.body) {
-      throw new Error(`Office save download failed (${response.status}) for ${fileName}`);
-    }
-    const declared = Number(response.headers.get('content-length') ?? -1);
-    const expectedMd5 = new URL(internal).searchParams.get('md5');
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of Readable.fromWeb(
-      response.body as Parameters<typeof Readable.fromWeb>[0],
-    )) {
-      total += (chunk as Buffer).length;
-      if (total > SAVE_DOWNLOAD_CAP_BYTES) {
-        throw new Error(`Office save exceeds download cap for ${fileName}`);
-      }
-      chunks.push(chunk as Buffer);
-    }
-    const body = Buffer.concat(chunks);
-    const { bytes } = await this.driver.put(key, body.length, mime, Readable.from([body]));
-    if (declared >= 0 && bytes !== declared) {
-      this.logger.warn(
-        { fileName, declared, bytes },
-        'Office save size differs from content-length; stored by actual bytes',
-      );
-    }
-    if (expectedMd5 && createHash('md5').update(body).digest('base64url') !== expectedMd5) {
-      this.logger.warn(
-        { fileName, expectedMd5 },
-        'Office save DS cache signature differs from body md5 (informational)',
-      );
-    }
-    return { bytes };
-  }
-
-  /**
-   * Fail-closed (SSRF): скачиваем ТОЛЬКО с внутреннего origin DS — от body.url
-   * берутся лишь путь и query. Невалидный url колбэка или кривой
-   * OFFICE_INTERNAL_URL — отказ, а не fetch сырого url (иначе подписанный
-   * колбэк уводил бы запрос api на произвольный хост).
-   */
-  private toInternalUrl(url: string): string {
-    const base = parseHttpUrl(this.config.internalUrl);
-    if (!base) {
-      // Ошибка конфигурации, не входа: 500 → DS повторит доставку после починки.
-      throw new Error('OFFICE_INTERNAL_URL is not a valid http(s) URL');
-    }
-    const parsed = parseHttpUrl(url);
-    if (!parsed) {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Document server callback url is not a valid http(s) URL',
-      );
-    }
-    return `${base.origin}${parsed.pathname}${parsed.search}`;
-  }
-
-  /** lastsave колбэка → мс (bigint для file_versions.source_lastsave);
-   *  null — отсутствует/мусор: без lastsave дедуп не делаем (риск потерять
-   *  реальные изменения важнее риска дубликата-версии). */
-  private toLastsaveMs(iso: string | undefined): bigint | null {
-    if (!iso) return null;
-    const ms = Date.parse(iso);
-    return Number.isFinite(ms) ? BigInt(ms) : null;
   }
 }

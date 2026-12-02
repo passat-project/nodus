@@ -1,7 +1,19 @@
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { ErrorCode } from '@nodus/contracts';
+import type { PinoLogger } from 'nestjs-pino';
+
 import type { AuditRepository } from '../../../core/audit/audit.repository.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
+import type { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import type { OfficeSessionsStore } from './office-sessions.store.js';
+import { parseHttpUrl } from './office-url.js';
+
+/** Потолок скачивания собранной копии из кэша DS (#182): с избытком покрывает
+ *  офисные документы (лимит загрузки вложений — 100 МБ), защищает память api. */
+const SAVE_DOWNLOAD_CAP_BYTES = 128 * 1024 * 1024;
 
 /** Итог проверки состава редакторов документа для колбэка сохранения. */
 export type OfficeEditorCheck =
@@ -32,7 +44,7 @@ export async function registeredEditorsCheck(
 
 /**
  * Проверяет через доменные контрибьюторы прав файлов (`FileAccessRegistry`),
- * заморожен ли файл в своём контексте (`immutable === true`, #464).
+ * заморожен ли файл или запрещён в своём контексте (`immutable` или `deny`, #464).
  */
 export async function isFileImmutable(
   fileAccess: FileAccessRegistry | undefined,
@@ -41,7 +53,7 @@ export async function isFileImmutable(
 ): Promise<boolean> {
   for (const contributor of fileAccess?.contributors() ?? []) {
     const decision = await contributor.check(fileId, actorId);
-    if (decision?.immutable) return true;
+    if (decision?.immutable || decision?.deny) return true;
   }
   return false;
 }
@@ -59,4 +71,79 @@ export async function recordOfficeSaveRejected(
     entityId: fileId,
     details,
   });
+}
+
+/**
+ * Fail-closed (SSRF): скачиваем ТОЛЬКО с внутреннего origin DS — от body.url
+ * берутся лишь путь и query. Невалидный url колбэка или кривой
+ * OFFICE_INTERNAL_URL — отказ, а не fetch сырого url.
+ */
+export function toInternalOfficeUrl(internalUrl: string, url: string): string {
+  const base = parseHttpUrl(internalUrl);
+  if (!base) {
+    throw new Error('OFFICE_INTERNAL_URL is not a valid http(s) URL');
+  }
+  const parsed = parseHttpUrl(url);
+  if (!parsed) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Document server callback url is not a valid http(s) URL',
+    );
+  }
+  return `${base.origin}${parsed.pathname}${parsed.search}`;
+}
+
+/**
+ * Скачивание собранного файла из кэша DS с подменой origin на внутренний адрес
+ * и проверкой потолка размера (#182).
+ */
+export async function downloadOfficeSave(opts: {
+  internalUrl: string;
+  url: string;
+  key: string;
+  mime: string;
+  fileName: string;
+  driver: MinioStorageDriver;
+  logger: PinoLogger;
+}): Promise<{ bytes: number }> {
+  const internal = toInternalOfficeUrl(opts.internalUrl, opts.url);
+  const response = await fetch(internal);
+  if (!response.ok || !response.body) {
+    throw new Error(`Office save download failed (${response.status}) for ${opts.fileName}`);
+  }
+  const declared = Number(response.headers.get('content-length') ?? -1);
+  const expectedMd5 = new URL(internal).searchParams.get('md5');
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of Readable.fromWeb(
+    response.body as Parameters<typeof Readable.fromWeb>[0],
+  )) {
+    total += (chunk as Buffer).length;
+    if (total > SAVE_DOWNLOAD_CAP_BYTES) {
+      throw new Error(`Office save exceeds download cap for ${opts.fileName}`);
+    }
+    chunks.push(chunk as Buffer);
+  }
+  const body = Buffer.concat(chunks);
+  const { bytes } = await opts.driver.put(opts.key, body.length, opts.mime, Readable.from([body]));
+  if (declared >= 0 && bytes !== declared) {
+    opts.logger.warn(
+      { fileName: opts.fileName, declared, bytes },
+      'Office save size differs from content-length; stored by actual bytes',
+    );
+  }
+  if (expectedMd5 && createHash('md5').update(body).digest('base64url') !== expectedMd5) {
+    opts.logger.warn(
+      { fileName: opts.fileName, expectedMd5 },
+      'Office save DS cache signature differs from body md5 (informational)',
+    );
+  }
+  return { bytes };
+}
+
+/** lastsave колбэка → мс (bigint для file_versions.source_lastsave). */
+export function toLastsaveMs(iso: string | undefined): bigint | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? BigInt(ms) : null;
 }
