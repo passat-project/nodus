@@ -1,5 +1,6 @@
 import {
   formulaNodeSchema,
+  type FormulaEntity,
   type FormulaNode,
   type FormulaOperator,
   type FormulaSource,
@@ -20,6 +21,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function formulaToText(
   ast: FormulaNode,
   labelOf: (number: number, fallback?: string) => string,
+  systemLabelOf?: (entity: FormulaEntity, key: string) => string | undefined,
 ): string {
   const sourcePrefix = (source: FormulaSource): string => {
     switch (source.kind) {
@@ -47,8 +49,10 @@ export function formulaToText(
         return typeof node.value === 'string' ? `"${node.value}"` : String(node.value);
       case 'field':
         return `${sourcePrefix(node.source)}{${labelOf(node.number, node.name)}}`;
-      case 'system':
-        return `${sourcePrefix(node.source)}{${node.entity}.${node.key}}`;
+      case 'system': {
+        const label = systemLabelOf?.(node.entity, node.key) ?? `${node.entity}.${node.key}`;
+        return `${sourcePrefix(node.source)}{${label}}`;
+      }
       case 'op': {
         const symbol: Record<FormulaOperator, string> = {
           add: '+',
