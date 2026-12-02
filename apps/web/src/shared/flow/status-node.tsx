@@ -1,4 +1,4 @@
-import { memo } from 'react';
+﻿import { memo } from 'react';
 import { Handle, useConnection, type NodeProps } from '@xyflow/react';
 import type { Node } from '@xyflow/react';
 import type { StageColor, StageOutcome, TaskSystemState } from '@nodus/contracts';
@@ -75,10 +75,7 @@ export const StatusNode = memo(function StatusNode({
       >
         <span aria-hidden className={cn('w-1 shrink-0', tone.dot)} />
         <span className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-3 py-2">
-          <span
-            className="truncate pt-[1px] text-[13px] leading-none font-medium"
-            title={data.name}
-          >
+          <span className="truncate pt-px text-[13px] leading-none font-medium" title={data.name}>
             {data.name}
           </span>
           <span className="truncate text-[10px] leading-none font-medium tracking-[0.08em] text-muted-foreground uppercase">

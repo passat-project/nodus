@@ -1,4 +1,4 @@
-import { memo } from 'react';
+﻿import { memo } from 'react';
 import { Handle, type Node, type NodeProps } from '@xyflow/react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -34,7 +34,7 @@ export const AnyNode = memo(function AnyNode({ selected, data }: NodeProps<AnyFl
       )}
       title={ui.automation.anyStatus}
     >
-      <span className="truncate pt-[1px] text-[11px] leading-none font-medium tracking-[0.06em] uppercase">
+      <span className="truncate pt-px text-[11px] leading-none font-medium tracking-[0.06em] uppercase">
         {ui.automation.anyStatus}
       </span>
       {(['t', 'r', 'b', 'l'] as const).map((side) => (

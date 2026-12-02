@@ -1,4 +1,4 @@
-import { memo } from 'react';
+﻿import { memo } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import type { Node, NodeProps } from '@xyflow/react';
 import { ui } from '@nodus/contracts';
@@ -43,7 +43,7 @@ export const StartNode = memo(function StartNode({ data }: NodeProps<StartFlowNo
       title={ui.automation.startNode}
     >
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-      <span className="truncate pt-[1px] text-[11px] leading-none font-medium tracking-[0.08em] uppercase">
+      <span className="truncate pt-px text-[11px] leading-none font-medium tracking-[0.08em] uppercase">
         {ui.automation.startNode}
       </span>
       <Handle

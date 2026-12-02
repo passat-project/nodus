@@ -200,7 +200,7 @@ export function StructureNode({
             </span>
             <span
               title={ui.employees.teamCount}
-              className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-label-sm text-muted-foreground tabular-nums"
+              className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/50 px-1.5 pt-px pb-0.5 font-mono text-label-sm text-muted-foreground tabular-nums"
             >
               <Users className="size-3" strokeWidth={1.75} aria-hidden />
               {teamCount}
