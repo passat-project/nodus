@@ -39,15 +39,15 @@ function fakeClient(): { client: QueryClient; calls: Call[] } {
 const keysOf = (calls: Call[]): string[] => calls.map((call) => call.key);
 
 describe('pushLetterKeys (#463): карточка и журналы писем живые', () => {
-  it('событие карточки: деталь, переходы, действия, история, ёлочка, поручения — и списки без перезапроса', () => {
-    for (const type of [
-      CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED,
-      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-    ]) {
+  it('событие карточки: деталь, переходы, действия, история, ёлочка, поручения, счётчики и списки (#463, #465)', () => {
+    const cases = [
+      { type: CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED, expectedRefetch: 'active' },
+      { type: CORRESPONDENCE_EVENTS.LETTER_HOLDERS_CHANGED, expectedRefetch: 'active' },
+      { type: CORRESPONDENCE_EVENTS.LETTER_UPDATED, expectedRefetch: 'none' },
+    ] as const;
+    for (const { type, expectedRefetch } of cases) {
       const { client, calls } = fakeClient();
       expect(pushLetterKeys(client, event(type, { letterId: LETTER })), type).toBe(true);
-      // Карточка письма собрана из нескольких запросов: событие несёт только
-      // letterId, поэтому перечитывается весь набор, а не патчится кэш.
       expect(keysOf(calls), type).toEqual([
         JSON.stringify(lettersKeys.detail(LETTER)),
         JSON.stringify(lettersKeys.transitions(LETTER)),
@@ -55,22 +55,22 @@ describe('pushLetterKeys (#463): карточка и журналы писем �
         JSON.stringify(lettersKeys.history(LETTER)),
         JSON.stringify(lettersKeys.tree(LETTER)),
         JSON.stringify(lettersKeys.assignments(LETTER)),
+        JSON.stringify(lettersKeys.counters()),
         JSON.stringify(lettersKeys.lists()),
       ]);
-      // Списки — как у мутаций писем (`listsStale`): только пометка «устарел»,
-      // открытая очередь «Новые» не дёргается на каждое событие.
-      expect(calls.at(-1)?.refetchType, type).toBe('none');
+      expect(calls.at(-1)?.refetchType, type).toBe(expectedRefetch);
     }
   });
 
-  it('letter_deleted: деталь выбрасывается из кэша, списки — устаревшие без перезапроса', () => {
+  it('letter_deleted: деталь выбрасывается из кэша, счётчики и списки обновляются', () => {
     const { client, calls } = fakeClient();
     expect(
       pushLetterKeys(client, event(CORRESPONDENCE_EVENTS.LETTER_DELETED, { letterId: LETTER })),
     ).toBe(true);
     expect(calls).toEqual([
       { kind: 'remove', key: JSON.stringify(lettersKeys.detail(LETTER)) },
-      { kind: 'invalidate', key: JSON.stringify(lettersKeys.lists()), refetchType: 'none' },
+      { kind: 'invalidate', key: JSON.stringify(lettersKeys.counters()), refetchType: undefined },
+      { kind: 'invalidate', key: JSON.stringify(lettersKeys.lists()), refetchType: 'active' },
     ]);
   });
 

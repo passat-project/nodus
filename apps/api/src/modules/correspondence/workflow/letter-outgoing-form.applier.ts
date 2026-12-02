@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   DELIVERY_METHOD_DICTIONARY_CODE,
@@ -28,6 +28,7 @@ import {
   DICTIONARY_READER,
   type DictionaryReader,
 } from '../../dictionaries/ports/dictionary-reader.port.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { roundParticipantIdsFromCustomFields } from '../letters/letters-outgoing.service.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
@@ -55,6 +56,7 @@ export class LetterOutgoingFormApplier {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(DICTIONARY_READER) private readonly dictionaries: DictionaryReader,
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   /** Применяет исходящие секции окна перехода в транзакции адаптера. */
@@ -80,10 +82,13 @@ export class LetterOutgoingFormApplier {
         roundParticipantIdsFromCustomFields(fresh.customFields as Record<string, unknown> | null),
       );
       if (diff.added.length > 0 || diff.removed.length > 0) {
+        const routing = this.audience
+          ? await this.audience.routingFor(fresh, tx, [...diff.added, ...diff.removed])
+          : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          { letterId: letter.id, added: diff.added, removed: diff.removed },
+          { letterId: letter.id, added: diff.added, removed: diff.removed, ...routing },
           { actorId: actor.id, aggregateType: 'letter', aggregateId: letter.id },
         );
       }

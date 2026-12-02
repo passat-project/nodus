@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   ErrorCode,
@@ -22,6 +22,7 @@ import {
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { companyDate } from '../../../core/time/company-time.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -35,7 +36,14 @@ import {
   type CounterpartyReader,
   COUNTERPARTY_READER,
 } from '../../crm/ports/counterparty-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
+import {
+  extractJournalStages,
+  journalFiltersSql,
+  presetSql,
+  requiresMyActionSql,
+} from './letter-journal-sql.js';
 import { letterListSqlContext, LettersExtRepository } from './letters-ext.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -48,11 +56,22 @@ const extCursor = z.object({
   id: z.uuid(),
 });
 
+/** Строгая схема курсора для сортировки по умолчанию («мои сверху» + ось даты, #465). */
+const defaultJournalCursor = z
+  .object({
+    o: z.tuple([z.number().int().min(0).max(1), z.iso.datetime()]),
+    id: z.uuid(),
+  })
+  .strict();
+
 /**
- * Список писем с расширением (#435): фильтр — предикаты общей выборки #635,
- * сортировка по любой колонке (включая атрибуты JSONB), группы и итоги по
- * всей выборке ящика. Видимость одна — SQL-эквивалент boxWhere +
- * confidentialityWhere (LettersExtRepository.frameSql).
+ * Список и журналы писем с расширением (#435, #465):
+ * - фильтр (предикаты общей выборки #635 + серверные фильтры журнала и пресеты);
+ * - сортировка по любой колонке (включая атрибуты JSONB; по умолчанию в
+ *   журналах «мои действия сверху», затем свежие);
+ * - группировка и итоги по всей видимой выборке;
+ * - видимость одна — SQL-эквивалент `boxWhere` + `outgoingVisibilityWhere` +
+ *   `confidentialityWhere` (`LettersExtRepository.frameSql`).
  */
 @Injectable()
 export class LettersExtService {
@@ -63,30 +82,46 @@ export class LettersExtService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(COUNTERPARTY_READER) private readonly counterparties: CounterpartyReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<ListResult<LetterListItem>> {
-    if (q.box === 'new' && !canRegisterLetters(user)) {
+    const canRegister = canRegisterLetters(user);
+    if (q.box === 'new' && !canRegister) {
       throw new DomainException(ErrorCode.FORBIDDEN, 'Letter registration permission required');
     }
     const ext = toListQueryExt(q);
-    const [defs, stageFlags] = await Promise.all([
+    const [defs, stageFlags, portfolioProjectIds, projectScope] = await Promise.all([
       this.customFields.definitions(),
       this.catalog.liveStageFlags('letter'),
+      q.portfolioId && this.projects?.visibleProjectIdsInPortfolio
+        ? this.projects.visibleProjectIdsInPortfolio(user, q.portfolioId)
+        : Promise.resolve(undefined),
+      this.projects?.viewScopeFor
+        ? this.projects.viewScopeFor(user)
+        : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
     ]);
-    const ctx = letterListSqlContext(new Map(defs.map((d) => [d.id, d])));
+    const hiddenProjectIds = projectScope.hiddenProjectIds;
+    const ctx = letterListSqlContext(new Map(defs.map((d) => [d.id, d])), hiddenProjectIds);
     this.assertFields(ext, ctx);
     const stages = buildStageFlagIndex(stageFlags);
+    const journalStages = extractJournalStages(stageFlags);
 
-    const parts: Prisma.Sql[] = this.ext.frameSql(
-      q,
-      user.id,
-      canViewConfidential(user),
-      canRegisterLetters(user),
-    );
-    // Рамка проекта вкладки-списка (#435): только письма этого проекта.
-    if (q.projectId) parts.push(Prisma.sql`l.project_id = ${q.projectId}::uuid`);
-    if (q.counterpartyId) parts.push(Prisma.sql`l.counterparty_id = ${q.counterpartyId}::uuid`);
+    const parts: Prisma.Sql[] = [
+      ...this.ext.frameSql(q, user.id, canViewConfidential(user), canRegister),
+      ...journalFiltersSql(q, portfolioProjectIds, hiddenProjectIds),
+    ];
+    if (q.preset) {
+      parts.push(
+        presetSql(q.preset, {
+          userId: user.id,
+          canRegister,
+          stages: journalStages,
+          box: q.box,
+          today: companyDate(new Date()),
+        }),
+      );
+    }
     if (q.search) {
       const counterpartyIds = await this.counterparties.searchIds(q.search, SEARCH_COUNTERPARTIES);
       parts.push(this.ext.searchSql(q.search, counterpartyIds));
@@ -94,13 +129,25 @@ export class LettersExtService {
     if (ext.filter.length > 0) parts.push(filterSql(ext.filter, ctx, stages));
     const where = Prisma.join(parts, ' AND ');
 
+    const useDefaultOrder = ext.sort.length === 0 && !ext.group;
+    const cursor = q.cursor
+      ? (decodeCursor(
+          q.cursor,
+          useDefaultOrder ? defaultJournalCursor : extCursor,
+        ) as ListExtCursor)
+      : undefined;
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
       : ext.sort;
-    const cursor = q.cursor ? (decodeCursor(q.cursor, extCursor) as ListExtCursor) : undefined;
+    const prioritySql =
+      useDefaultOrder && (q.box === 'incoming' || q.box === 'outgoing')
+        ? requiresMyActionSql(user.id, canRegister, journalStages.registrarStageIds)
+        : null;
 
     const [page, groupsRow, totalsRow] = await Promise.all([
-      this.ext.page(where, sorts, cursor, q.limit, ctx),
+      useDefaultOrder
+        ? this.ext.defaultJournalPage(where, prioritySql, cursor, q.limit)
+        : this.ext.page(where, sorts, cursor, q.limit, ctx),
       ext.group ? this.ext.groups(where, ext.group.field, ext.totals, ctx) : Promise.resolve(null),
       ext.totals.length > 0 ? this.ext.totals(where, ext.totals, ctx) : Promise.resolve(null),
     ]);
@@ -112,12 +159,14 @@ export class LettersExtService {
     const nextCursor =
       hasMore && last >= 0 ? encodeCursor({ o: values[last], id: ids[last]! }) : null;
 
-    // Гидратация — общий конвейер списка (счётчики, viewed, «ответ на …»).
+    // Гидратация — общий конвейер списка (счётчики, viewed, «ответ на …», requiresMyAction, hasUnreadChat).
     const byId = new Map((await this.repo.rowsByIds(ids)).map((row) => [row.id, row]));
     const rows = ids
       .map((id) => byId.get(id))
       .filter((row): row is NonNullable<typeof row> => row !== undefined);
-    const items = await this.reads.pageItems(user, rows);
+    const items = await this.reads.pageItems(user, rows, {
+      registrarStageIds: new Set(journalStages.registrarStageIds),
+    });
     const groups: ListGroupBucket[] | undefined = groupsRow
       ? groupsRow.map((bucket) => ({
           key: bucket.key,
@@ -157,6 +206,7 @@ export class LettersExtService {
       {} as ListLettersQuery,
       user.id,
       canViewConfidential(user),
+      canRegisterLetters(user),
     );
     if (scope.kind === 'project') {
       parts.push(Prisma.sql`l.project_id = ${scope.projectId}::uuid`);

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -19,6 +19,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -45,6 +46,7 @@ export class LettersManualCreateService {
     private readonly eventBus: EventBus,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async create(
@@ -114,6 +116,7 @@ export class LettersManualCreateService {
           receivedAt: new Date(),
           attachments: { create: attachments },
         });
+        const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
@@ -124,6 +127,7 @@ export class LettersManualCreateService {
             source: 'manual',
             subject: null,
             fileIds: attachments.map((attachment) => attachment.fileId),
+            ...routing,
           },
           { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
         );

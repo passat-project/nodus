@@ -166,6 +166,15 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // Витрина #211: новое сообщение могло принести вложения/ссылки.
           if (conversationId) batcher.push(vaultKeys.all, 'feed');
           if (conversationId) batcher.push(chatKeys.conversations(), 'list');
+          // Индикатор «Новое в чате» в журнале писем (#465): при чужом сообщении
+          // в беседе письма обновляем активный список (счётчик раздела не меняется).
+          if (
+            conversationId &&
+            !isOwnEvent(envelope.actorId ?? null) &&
+            cachedConversation(queryClient, conversationId)?.letter?.id
+          ) {
+            batcher.push(lettersKeys.lists(), 'list');
+          }
           return;
         }
         case 'chat.link_preview_ready': {
@@ -211,6 +220,15 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (!applied) {
             push(batcher, conversationId, 'messages');
             push(batcher, conversationId, 'states');
+          }
+          // Своё прочтение беседы письма гасит индикатор «Новое в чате» в журнале (#465).
+          if (
+            conversationId &&
+            typeof payload.userId === 'string' &&
+            payload.userId === useAuthStore.getState().user?.id &&
+            cachedConversation(queryClient, conversationId)?.letter?.id
+          ) {
+            batcher.push(lettersKeys.lists(), 'list');
           }
           return;
         }

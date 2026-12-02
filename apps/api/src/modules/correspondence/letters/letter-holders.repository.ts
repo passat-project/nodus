@@ -68,6 +68,25 @@ export class LetterHoldersRepository {
     return holders;
   }
 
+  /** Какие из переданных писем сейчас ждут действия указанного сотрудника (#465). */
+  async heldLetterIds(userId: string, letterIds: readonly string[]): Promise<Set<string>> {
+    if (letterIds.length === 0) return new Set();
+    const rows = await this.prisma.letterActionHolder.findMany({
+      where: { userId, letterId: { in: [...letterIds] } },
+      select: { letterId: true },
+    });
+    return new Set(rows.map((row) => row.letterId));
+  }
+
+  /** Письма, где сотрудник сейчас числится держателем действия (#465: пересчёт при увольнении). */
+  async letterIdsByUser(userId: string): Promise<string[]> {
+    const rows = await this.prisma.letterActionHolder.findMany({
+      where: { userId },
+      select: { letterId: true },
+    });
+    return rows.map((row) => row.letterId);
+  }
+
   /** Пачка живых писем маршрута для фонового пересчёта после публикации
    *  (keyset по id, как `byStagePage` у стадии): надгробия спама держателей
    *  не имеют и в перебор не входят. */

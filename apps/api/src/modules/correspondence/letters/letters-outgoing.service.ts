@@ -254,6 +254,8 @@ export class LettersOutgoingService {
           source: 'manual',
           subject,
           fileIds: [],
+          // Черновик исходящего виден только автору и выбранным участникам раунда (#465).
+          audience: [...new Set([user.id, ...roundUsers])],
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );

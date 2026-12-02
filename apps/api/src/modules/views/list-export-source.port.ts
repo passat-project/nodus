@@ -1,5 +1,12 @@
 import type { InjectionToken } from '@nestjs/common';
-import type { AuthUser, ListEntity, ListFilter, ListSort, ListViewScope } from '@nodus/contracts';
+import type {
+  AuthUser,
+  LetterJournalExportParams,
+  ListEntity,
+  ListFilter,
+  ListSort,
+  ListViewScope,
+} from '@nodus/contracts';
 
 /**
  * Порт источника строк выгрузки CSV (#435): модуль-владелец сущности
@@ -23,6 +30,8 @@ export interface ListExportQuery {
   scope: ListViewScope;
   filter: ListFilter;
   sort: ListSort[];
+  /** Параметры выборки журнала писем (#465): вкладка, пресет, поиск и фильтры. */
+  letterJournal?: LetterJournalExportParams;
 }
 
 /** Строка выгрузки: значения колонок по ключу поля (системный ключ или

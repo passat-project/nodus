@@ -28,6 +28,7 @@ import {
   executeLetterTransitionResultSchema,
   executeTransitionBodySchema,
   letterAssignmentsSchema,
+  letterCountersSchema,
   letterDetailSchema,
   letterHistoryEntrySchema,
   letterListItemSchema,
@@ -52,6 +53,7 @@ import {
   type SetLetterMainDocumentBody,
   type UpdateLetterBody,
   type LetterAssignments,
+  type LetterCounters,
   type LetterDetail,
   type LetterHistoryEntry,
   type LetterListItem,
@@ -74,6 +76,8 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { ErrorCode } from '@nodus/contracts';
 import { LetterHistoryService } from '../history/letter-history.service.js';
 import { LetterAssignmentsService } from './letter-assignments.service.js';
+import { LetterCountersService } from './letter-counters.service.js';
+import { hasJournalQueryParams } from './letter-journal-sql.js';
 import { LettersMainDocumentService } from './letters-main-document.service.js';
 import { LettersManualCreateService } from './letters-manual-create.service.js';
 import { LettersMutationService } from './letters-mutation.service.js';
@@ -119,12 +123,13 @@ export class LettersController {
     private readonly transitions: LetterTransitionsService,
     private readonly history: LetterHistoryService,
     private readonly assignments: LetterAssignmentsService,
+    private readonly countersService: LetterCountersService,
   ) {}
 
   @Get()
   @ApiOperation({
     summary:
-      'Список писем: box=new|incoming|outgoing, поиск, курсор; ?filter/&sort/&group/&totals (#435) — ext-конвейер',
+      'Список писем: box=new|incoming|outgoing, поиск, курсор; пресеты, фильтры #465 и ?filter/&sort/&group/&totals (#435) — ext-конвейер',
   })
   @ApiOkResponse({ standardSchema: listResultSchema(letterListItemSchema) })
   @ApiErrors(400, 401, 403, 422)
@@ -136,12 +141,22 @@ export class LettersController {
     })
     q: ListLettersQuery,
   ): Promise<ListResult<LetterListItem>> {
-    // Расширение (#435): любой из filter/sort/group/totals ИЛИ рамка проекта
-    // (projectId держится ext-конвейером и без прочих ext-параметров) —
-    // иначе старый путь молча стрипнул бы рамку.
-    return hasListExt(q) || q.projectId !== undefined
+    // Расширение (#435, #465): любые ext-параметры или параметры журнала
+    // (включая box/preset/фильтры) идут через ext-конвейер.
+    return hasListExt(q) || hasJournalQueryParams(q)
       ? this.ext.list(user, q)
       : this.query.list(user, q);
+  }
+
+  @Get('counters')
+  @ApiOperation({
+    summary:
+      'Счётчики раздела «Корреспонденция» (#465): «требует моего действия» и «Новые» (единый SQL с пресетом)',
+  })
+  @ApiOkResponse({ standardSchema: letterCountersSchema })
+  @ApiErrors(401)
+  counters(@GetUser() user: AuthUser): Promise<LetterCounters> {
+    return this.countersService.counters(user);
   }
 
   @Get('resolvers')

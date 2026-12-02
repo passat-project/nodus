@@ -1,7 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   LETTER_LIMITS,
-  OUTGOING_FIELD_IDS,
   Permission,
   type AuthUser,
   type CustomFieldValues,
@@ -26,6 +25,10 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import {
+  CHAT_MEMBERSHIP_READER,
+  type ChatMembershipReader,
+} from '../../chat/membership-reader.port.js';
+import {
   COUNTERPARTY_READER,
   type CounterpartyReader,
 } from '../../crm/ports/counterparty-reader.port.js';
@@ -47,7 +50,11 @@ import { LetterHoldersRepository } from './letter-holders.repository.js';
 import {
   boxWhere,
   buildSearchWhere,
+  collectRequiresMyAction,
   confidentialityWhere,
+  extractCompanySignerIds,
+  filterVisibleLetterIds,
+  orderUsersByIds,
   outgoingVisibilityWhere,
 } from './letter-query-where.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
@@ -92,6 +99,10 @@ export class LettersQueryService {
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
     // Готовность почтовой отправки для карточки исходящего (#464).
     @Optional() private readonly outgoingMail?: LetterOutgoingMailService,
+    // Непрочитанные сообщения в беседах писем для индикатора «Новое в чате» (#465).
+    @Optional()
+    @Inject(CHAT_MEMBERSHIP_READER)
+    private readonly chatMembership?: ChatMembershipReader,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
@@ -123,18 +134,33 @@ export class LettersQueryService {
     };
   }
 
-  /** DTO страницы писем (#435: общий конвейер гидратации списка и ext-пути):
-   * счётчики файлов, личный «я открывал», бейджи «Ответ на …» и «Ответ: Исх-…». */
-  async pageItems(user: AuthUser, rows: readonly LetterListRow[]): Promise<LetterListItem[]> {
+  /** DTO страницы писем (#435, #465: общий конвейер гидратации списка и ext-пути):
+   * счётчики файлов, личный «я открывал», бейджи «Ответ на …» / «Ответ: Исх-…»,
+   * признак «требует моего действия» и индикатор «Новое в чате». */
+  async pageItems(
+    user: AuthUser,
+    rows: readonly LetterListRow[],
+    opts?: { registrarStageIds?: ReadonlySet<string> },
+  ): Promise<LetterListItem[]> {
     const ids = rows.map((row) => row.id);
-    const [counts, viewed, replyTos, repliesByLetter] = await Promise.all([
+    const [counts, viewed, replyTos, repliesByLetter, held, unreadChat] = await Promise.all([
       this.repo.attachmentCounts(ids),
-      // Личный индикатор «я ещё не открывал» (редизайн #56).
       this.repo.viewedLetterIds(user.id, ids),
       this.visibleReplyTos(user, ids),
       this.visibleReplies(user, ids),
+      typeof this.holders.heldLetterIds === 'function'
+        ? this.holders.heldLetterIds(user.id, ids)
+        : Promise.resolve(new Set<string>()),
+      this.chatMembership?.unreadLetterIds
+        ? this.chatMembership.unreadLetterIds(user.id, ids)
+        : Promise.resolve(new Set<string>()),
     ]);
-    return this.mapper.toListItems(rows, counts, user, replyTos, viewed, { repliesByLetter });
+    const requiresMyAction = collectRequiresMyAction(user, rows, held, opts?.registrarStageIds);
+    return this.mapper.toListItems(rows, counts, user, replyTos, viewed, {
+      repliesByLetter,
+      requiresMyAction,
+      unreadChat,
+    });
   }
 
   /** Карточка: видимость → права → DTO (ссылки и файлы только видимому).
@@ -270,18 +296,12 @@ export class LettersQueryService {
   /** Подписанты по умолчанию из глобального атрибута компании `Подписанты исходящих` (#464). */
   private async companyDefaultSigners(): Promise<UserRef[]> {
     if (!this.customFields) return [];
-    const defs = await this.customFields.definitions();
-    const raw = defs.find((d) => d.id === OUTGOING_FIELD_IDS.companySigners)?.companyValue;
-    const ids = Array.isArray(raw)
-      ? raw.filter((item): item is string => typeof item === 'string')
-      : [];
+    const ids = extractCompanySignerIds(await this.customFields.definitions());
     if (ids.length === 0) return [];
     const active = new Set(await this.profiles.filterActiveUserIds(ids));
     const activeIds = ids.filter((id) => active.has(id));
     if (activeIds.length === 0) return [];
-    const refs = await this.profiles.findRefs(activeIds);
-    const byId = new Map(refs.map((ref) => [ref.id, ref]));
-    return activeIds.map((id) => byId.get(id)).filter((ref): ref is UserRef => ref !== undefined);
+    return orderUsersByIds(activeIds, await this.profiles.findRefs(activeIds));
   }
 
   /** Бейджи «Ответ на» страницы, отфильтрованные видимостью зрителя (#461). */
@@ -305,17 +325,7 @@ export class LettersQueryService {
       .filter((row) => row.confidential || row.direction === 'outgoing')
       .map((row) => row.id);
     const participants = await this.repo.participantsOf(needMembersIds);
-    const visible = new Set<string>();
-    for (const row of rows) {
-      if (row.deletedAt !== null) continue;
-      const members = new Set(
-        participants
-          .filter((participant) => participant.letterId === row.id)
-          .map((participant) => participant.userId),
-      );
-      if (canViewLetter(user, row, members)) visible.add(row.id);
-    }
-    return visible;
+    return filterVisibleLetterIds(user, rows, participants);
   }
 
   /** Подстановка по адресу отправителя (Р6, В2): ровно один активный

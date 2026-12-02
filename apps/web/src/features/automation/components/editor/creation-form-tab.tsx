@@ -70,7 +70,9 @@ export function CreationFormTab({
       lead={<BuilderLead title={host.title} note={builderLeadNote({ readOnly })} />}
       notice={
         doc.creation === null ? (
-          <PanelNote title={c.defaultForm}>{c.defaultFormHint}</PanelNote>
+          <PanelNote title={c.defaultForm}>
+            {type.category === 'letter' ? c.defaultLetterFormHint : c.defaultFormHint}
+          </PanelNote>
         ) : null
       }
       rail={

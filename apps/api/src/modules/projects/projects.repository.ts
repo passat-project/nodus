@@ -363,6 +363,15 @@ export class ProjectsRepository {
     });
   }
 
+  /** Id всех проектов указанного портфеля (#465). */
+  async idsByPortfolio(portfolioId: string): Promise<string[]> {
+    const rows = await this.prisma.project.findMany({
+      where: { portfolioId },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
   // ===== Портальные настройки =====
   // Настройка «видимость новых проектов» удалена (#738). Таблица
   // `portal_settings` живёт в модуле «Настройки портала» (#558): здесь её

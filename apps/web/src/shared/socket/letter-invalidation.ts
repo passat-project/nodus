@@ -3,20 +3,27 @@ import { CORRESPONDENCE_EVENTS, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { lettersKeys } from '../api/letters-keys.js';
 
+/** События писем, меняющие состав, статус, порядок или счётчик открытых журналов (#465). */
+const ACTIVE_LIST_REFRESH_EVENTS = new Set<string>([
+  CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
+  CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
+  CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED,
+  CORRESPONDENCE_EVENTS.LETTER_SENT,
+  CORRESPONDENCE_EVENTS.LETTER_CLOSED_UNREGISTERED,
+  CORRESPONDENCE_EVENTS.LETTER_DELETED,
+  CORRESPONDENCE_EVENTS.LETTER_HOLDERS_CHANGED,
+]);
+
 /**
- * Живые письма (#463): карточка и журналы корреспонденции обновляются сами.
- * Payload события минимальный — только `letterId` (подробности отдаёт
- * GET /letters/:id), поэтому кэш не патчится, а перечитывается карточка
- * письма: она собрана из нескольких запросов (деталь, переходы, действия,
- * история, «ёлочка», поручения).
- *
- * Списки писем помечаются устаревшими БЕЗ перезапроса — так же, как после
- * мутаций писем (`letters-mutations.ts`, `listsStale`): открытая очередь
- * «Новые» не дёргается на каждое событие, порядок и фильтры догоняют при
- * монтировании или фокусе окна.
- *
- * `letter_deleted` (удалён как спам, Р12) — деталь письма выбрасывается из
- * кэша: карточка удалённого письма не должна остаться на экране живой.
+ * Живые письма (#463, #465): карточка, журналы и счётчики корреспонденции
+ * обновляются сами по адресным WS-событиям `correspondence.*`.
+ * - Любое событие письма перечитывает `lettersKeys.counters()` (бейдж на
+ *   значке «Корреспонденция» и вкладке «Новые»).
+ * - Структурные события (приём, регистрация, смена стадии, отправка, закрытие,
+ *   удаление, смена держателей) обновляют активные списки/журналы сразу;
+ *   прочие (правка реквизитов, участники, прогресс раунда) помечают списки
+ *   устаревшими без лишнего рефетча.
+ * - `letter_deleted` выбрасывает карточку удалённого письма из кэша.
  *
  * true — событие наше (роутер дальше не пробует), false — не письмо.
  */
@@ -41,6 +48,10 @@ export function pushLetterKeys(queryClient: QueryClient, event: RealtimeEnvelope
       void queryClient.invalidateQueries({ queryKey: key });
     }
   }
-  void queryClient.invalidateQueries({ queryKey: lettersKeys.lists(), refetchType: 'none' });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.counters() });
+  void queryClient.invalidateQueries({
+    queryKey: lettersKeys.lists(),
+    refetchType: ACTIVE_LIST_REFRESH_EVENTS.has(event.type) ? 'active' : 'none',
+  });
   return true;
 }

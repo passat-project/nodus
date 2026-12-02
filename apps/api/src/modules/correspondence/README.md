@@ -367,3 +367,19 @@ ext-конвейер, что у задач — `LettersExtService`/`LettersExtRe
   поддержаны секции `confirm_actor`, `delivery_mail` и `delivery_other`. Вне `production` действует защита от отправки реальным контрагентам (`MAIL_SMTP_MODE=stub` / `MAIL_TEST_REDIRECT`). После успеха/провала SMTP воркер системно переводит письмо в «Отправлено» или возвращает в «Готово к отправке» с записью `sendError`.
 - **Уведомления (`modules/notifications/events/letter-events.handler.ts`)**:
   канцелярии на стадии «На регистрацию», расписавшему входящего при регистрации ответа (`Ответ: Исх-…`), автору при отправке и участникам сборов (`LETTER_PRESS_STARTED` / `LETTER_PRESS_RETURNED`).
+
+## Журналы писем и счётчики (#465)
+
+- **Счётчики `GET /letters/counters` (`LettersController` / `LetterCountersService` / `LetterCountersRepository`)**:
+  отдаёт `{ actionRequired, newIncoming, incomingActionRequired, outgoingActionRequired }` для текущего сотрудника по единому SQL-предикату `requiresMyActionSql` (`letter-journal-sql.ts`), который также используется пресетом `preset=action_required` и сортировкой по умолчанию «мои сверху» (`LettersExtRepository.defaultJournalPage`).
+  В `actionRequired` входят: (1) письма из `letter_action_holders` (кнопки ролей и активные сборы отметок); (2) неразобранные входящие (`newIncoming`) и исходящие в `on_registration`/`ready_to_send` для держателей `correspondence.register`.
+- **Пресеты, фильтры и видимость проектов (`letter-journal-sql.ts`, `letter-list-sql-context.ts`, `LettersExtService`)**:
+  7 серверных пресетов (`action_required`, `unanswered`, `awaiting_my_close`, `mine`, `overdue`, `confidential`, `closed_unregistered`), фильтр по портфелю `portfolioId` через порт `ProjectReader.visibleProjectIdsInPortfolio`, маскировка секретных проектов (`ProjectReader.viewScopeFor` -> `hiddenProjectIds`) в `projectId`, `group`/`totals` и `scope.project`, сортировка по `regNumber` через хронологию `COALESCE(registered_at, received_at)`, 19 системных полей + числовые итоги `sum` по `assignmentsCount` и `spentMinutes`.
+- **Денормализованные колонки поручений и увольнение (`LetterAssignmentStatsHandler`, `LetterHoldersUserDeactivatedHandler`)**:
+  события задач (`task.created/stage_changed/deleted/time_logged`) пересчитывают колонки `assignments_total`, `assignments_closed`, `assignments_spent_minutes` через порт `TaskOriginReader.statsForSource`/`rootLetterOriginOf`; при деактивации пользователя очищаются его строки `letter_action_holders` с событием `correspondence.letter_holders_changed`.
+- **Индикатор непрочитанного чата (`ChatMembershipReader.unreadLetterIds`)**:
+  строки журналов несут флаг `hasUnreadChat` (непрочитанные сообщения других авторов в беседе письма).
+- **Экспорт CSV журналов (`LetterListExportSource`, `ListExportService`)**:
+  выгрузка принимает `letterJournal` (`letterJournalExportParamsSchema`: `box`, `preset`, `search`, `counterpartyId`, `projectId`, `portfolioId`, `stageId`, `addresseeId`, `executorId`, `resolverId`, `authorId`, `receiptMethodId`, `sendMethodId`, `regDateFrom/To`, `deadlineFrom/To`, `confidential`) и выгружает ровно отфильтрованную выборку текущего журнала с учётом конфиденциальности и скрытых проектов.
+- **Адресный realtime (`LetterAudienceService`, `apps/gateway/src/route-envelope.ts`)**:
+  события писем не уходят неконтролируемым broadcast-ом: для конфиденциальных и дорегистрационных писем рассылается строго вычисленный `audience`; публичные события помечаются служебным `realtimeBroadcast: true` (не конфликтует с доменным `broadcast` раундов `letter_press_*`). Шлюз сужает клиентский payload всех `correspondence.*` строго до `{ letterId }`, исключая утечку доменных полей (`projectId`, `changes`, `replyToLetterId`) в `PRESENCE_ROOM`.

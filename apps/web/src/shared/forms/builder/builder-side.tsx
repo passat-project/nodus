@@ -6,6 +6,7 @@ import {
   Calendar,
   Hash,
   ListFilter,
+  Paperclip,
   Plus,
   SquareCheck,
   Type,
@@ -28,6 +29,7 @@ const PREVIEW_ICON: Record<PreviewKind, LucideIcon> = {
   date: Calendar,
   number: Hash,
   toggle: SquareCheck,
+  file: Paperclip,
 };
 
 /** Строка палитры (ревизия 27.11): элемент вертикального списка, как типы в

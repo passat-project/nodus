@@ -1,11 +1,20 @@
-import { Loader2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Loader2, MoreHorizontal, Trash2, UserPlus, Zap, type LucideIcon } from 'lucide-react';
 import type {
   ExecuteTransitionBody,
   LetterDetail,
   PressRoundView,
+  WorkflowAction,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS } from '@nodus/contracts';
+import { effectiveWindowSections, PRESS_WINDOW_SECTION_KINDS, ui } from '@nodus/contracts';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { PressRing } from '../../../../shared/ui/press-ring.js';
@@ -121,5 +130,127 @@ export function LetterActionModals({
         />
       ) : null}
     </>
+  );
+}
+
+/** Порог ширины бара карточки (px), ниже которого вторичные кнопки уходят в меню «⋯». */
+const NARROW_BAR_PX = 580;
+
+/**
+ * Меню «Ещё ⋯» нижнего бара карточки письма (#465):
+ * - всегда держит редкие пункты (`menu`), приглашение в обсуждение и удаление спама;
+ * - на узкой левой колонке (`< 580px`) дополнительно вмещает вторичные переходы
+ *   (`visible`) и действия (`slotActions`) с полными русскими подписями.
+ *   Ширина измеряется по родителю триггера при открытии, т.к. DropdownMenuContent
+ *   рендерится в портале `document.body` вне `@container`.
+ */
+export function LetterActionMoreMenu({
+  visible,
+  slotActions,
+  menu,
+  canInvite,
+  canDeleteSpam,
+  baseClassName,
+  iconOf,
+  onSelectTransition,
+  onSelectAction,
+  onInvite,
+  onDeleteSpam,
+}: {
+  visible: readonly WorkflowTransition[];
+  slotActions: readonly WorkflowAction[];
+  menu: readonly WorkflowTransition[];
+  canInvite: boolean;
+  canDeleteSpam: boolean;
+  baseClassName: string;
+  iconOf: (transition: WorkflowTransition) => LucideIcon;
+  onSelectTransition: (transition: WorkflowTransition) => void;
+  onSelectAction: (action: WorkflowAction) => void;
+  onInvite: () => void;
+  onDeleteSpam: () => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [isNarrow, setIsNarrow] = useState(false);
+  const hasAlwaysMenu = menu.length > 0 || canDeleteSpam || canInvite;
+  const hasOverflowMenu = visible.length > 0 || slotActions.length > 0;
+  if (!hasAlwaysMenu && !hasOverflowMenu) return null;
+
+  const showOverflow = isNarrow && hasOverflowMenu;
+
+  return (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) {
+          const width = triggerRef.current?.parentElement?.clientWidth ?? 0;
+          setIsNarrow(width > 0 && width < NARROW_BAR_PX);
+        }
+      }}
+    >
+      <DropdownMenuTrigger
+        ref={triggerRef}
+        aria-label={ui.letters.pipeline.more}
+        title={ui.letters.pipeline.more}
+        className={cn(
+          baseClassName,
+          'px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground',
+          !hasAlwaysMenu && '@min-[580px]:hidden',
+        )}
+      >
+        <MoreHorizontal className="size-4" strokeWidth={1.75} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="w-max min-w-44">
+        {showOverflow
+          ? visible.map((t) => {
+              const Icon = iconOf(t);
+              return (
+                <DropdownMenuItem
+                  key={`narrow-${t.id}`}
+                  title={t.toStageName}
+                  onSelect={() => onSelectTransition(t)}
+                >
+                  <Icon className="size-3.5" />
+                  {t.name}
+                </DropdownMenuItem>
+              );
+            })
+          : null}
+        {showOverflow
+          ? slotActions.map((action) => (
+              <DropdownMenuItem
+                key={`narrow-action-${action.id}`}
+                title={action.name}
+                onSelect={() => onSelectAction(action)}
+              >
+                <Zap className="size-3.5" />
+                {action.name}
+              </DropdownMenuItem>
+            ))
+          : null}
+        {showOverflow && hasAlwaysMenu ? <DropdownMenuSeparator /> : null}
+        {menu.map((t) => (
+          <DropdownMenuItem key={t.id} title={t.toStageName} onSelect={() => onSelectTransition(t)}>
+            {t.name}
+          </DropdownMenuItem>
+        ))}
+        {canInvite ? (
+          <>
+            {menu.length > 0 ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuItem onSelect={onInvite}>
+              <UserPlus className="size-3.5" />
+              {ui.letters.card.invite}
+            </DropdownMenuItem>
+          </>
+        ) : null}
+        {canDeleteSpam ? (
+          <>
+            {menu.length > 0 || canInvite ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuItem variant="destructive" onSelect={onDeleteSpam}>
+              <Trash2 className="size-3.5" />
+              {ui.letters.pipeline.deleteSpam}
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

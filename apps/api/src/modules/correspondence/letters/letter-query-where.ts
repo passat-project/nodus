@@ -1,7 +1,20 @@
-import type { AuthUser, ListLettersQuery } from '@nodus/contracts';
+import {
+  OUTGOING_FIELD_IDS,
+  type AuthUser,
+  type ListLettersQuery,
+  type UpdateLetterBody,
+  type UserRef,
+} from '@nodus/contracts';
 
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
-import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
+import {
+  canRegisterLetters,
+  canViewConfidential,
+  canViewLetter,
+  letterAccessOf,
+} from '../access/letter-access.js';
+import type { RegistrationValues } from './letter-fields.validator.js';
+import type { LetterDetailRow, LetterListRow } from './letter-row.js';
 
 /**
  * Чистые конструкторы Prisma `where`-условий для списков писем (#55, #461, #464):
@@ -74,8 +87,14 @@ export function boxWhere(q: ListLettersQuery) {
   switch (q.box) {
     case 'new':
       // «Новые» — только незарегистрированные ВХОДЯЩИЕ (#464: черновики
-      // исходящих живут во вкладке «Исходящие»).
-      return { ...alive, registeredAt: null, direction: 'incoming' };
+      // исходящих живут во вкладке «Исходящие»; #465: закрытые без регистрации
+      // показываются только в пресете `closed_unregistered`).
+      return {
+        ...alive,
+        registeredAt: null,
+        direction: 'incoming',
+        systemState: q.preset === 'closed_unregistered' ? 'closed' : { not: 'closed' },
+      };
     case 'incoming':
       return { ...alive, ...registered, direction: 'incoming' };
     case 'outgoing':
@@ -103,4 +122,94 @@ export function buildSearchWhere(search: string, counterpartyIds: readonly strin
       ],
     },
   ];
+}
+
+/** Вычисляет множество id писем страницы, требующих действия пользователя (#465):
+ *  держатели из `letter_action_holders` ∪ очередь канцелярии (новые входящие +
+ *  исходящие на регистрации/отправке). */
+export function collectRequiresMyAction(
+  user: AuthUser,
+  rows: readonly LetterListRow[],
+  held: ReadonlySet<string>,
+  registrarStageIds?: ReadonlySet<string>,
+): Set<string> {
+  const result = new Set<string>(held);
+  if (!canRegisterLetters(user)) return result;
+  for (const row of rows) {
+    if (
+      (row.direction === 'incoming' && row.registeredAt === null && row.systemState !== 'closed') ||
+      (row.direction === 'outgoing' && Boolean(registrarStageIds?.has(row.stageId)))
+    ) {
+      result.add(row.id);
+    }
+  }
+  return result;
+}
+
+/** Строка письма → значения регистрации для валидатора PATCH (#646). */
+export function registrationValuesOf(row: LetterDetailRow): RegistrationValues {
+  return {
+    counterpartyId: row.counterpartyId ?? '',
+    signerId: row.signerId,
+    theirNumber: row.theirNumber ?? '',
+    theirDate: row.theirDate ? row.theirDate.toISOString().slice(0, 10) : '',
+    subject: row.subject ?? '',
+    receiptMethodId: row.receiptMethodId ?? '',
+    projectId: row.projectId,
+    addresseeId: row.addresseeId ?? '',
+    responseDeadline: row.responseDeadline ? row.responseDeadline.toISOString().slice(0, 10) : null,
+    replyToLetterId: null,
+  };
+}
+
+/** Проверяет право пользователя на правку реквизитов письма с учётом роли участника. */
+export function canEditLetterRow(
+  user: AuthUser,
+  target: LetterDetailRow,
+  members: readonly { userId: string; role: string }[],
+): boolean {
+  const isParticipant = members.some((p) => p.userId === user.id) || target.addresseeId === user.id;
+  const isDiscussionMember = members.some((p) => p.userId === user.id && p.role === 'participant');
+  return letterAccessOf(user, target, isParticipant, isDiscussionMember).canEdit;
+}
+
+/** Признак, что PATCH содержит входящие поля, недоступные автору черновика без права регистрации. */
+export function hasIncomingOnlyFields(body: UpdateLetterBody): boolean {
+  return (
+    body.theirNumber !== undefined ||
+    body.theirDate !== undefined ||
+    body.receiptMethodId !== undefined ||
+    body.addresseeId !== undefined ||
+    body.responseDeadline !== undefined ||
+    body.attachedRefs !== undefined
+  );
+}
+
+/** Извлекает список UUID подписантов компании из определений атрибутов (#464). */
+export function extractCompanySignerIds(
+  defs: readonly { id: string; companyValue?: unknown }[],
+): string[] {
+  const raw = defs.find((d) => d.id === OUTGOING_FIELD_IDS.companySigners)?.companyValue;
+  return Array.isArray(raw) ? raw.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** Упорядочивает гидрированные профили сотрудников по исходному порядку UUID. */
+export function orderUsersByIds(ids: readonly string[], refs: readonly UserRef[]): UserRef[] {
+  const byId = new Map(refs.map((ref) => [ref.id, ref]));
+  return ids.map((id) => byId.get(id)).filter((ref): ref is UserRef => ref !== undefined);
+}
+
+/** Отбирает id писем, видимых пользователю с учётом участников и надгробий. */
+export function filterVisibleLetterIds(
+  user: AuthUser,
+  rows: readonly (Parameters<typeof canViewLetter>[1] & { id: string; deletedAt: Date | null })[],
+  participants: readonly { letterId: string; userId: string }[],
+): ReadonlySet<string> {
+  const visible = new Set<string>();
+  for (const row of rows) {
+    if (row.deletedAt !== null) continue;
+    const members = new Set(participants.filter((p) => p.letterId === row.id).map((p) => p.userId));
+    if (canViewLetter(user, row, members)) visible.add(row.id);
+  }
+  return visible;
 }

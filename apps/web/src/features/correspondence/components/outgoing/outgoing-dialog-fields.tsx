@@ -22,13 +22,13 @@ import { OutgoingReplyToField, type ReplyToSelection } from './outgoing-reply-to
 const t = ui.letters.outgoing;
 
 /**
- * Рендер слотов опубликованной формы создания исходящего письма (#464)
- * и дополнительных атрибутов типа, не вошедших явно в форму.
+ * Рендер слотов опубликованной формы создания исходящего письма (#464):
+ * показываются строго те системные поля и атрибуты, которые настроены
+ * в «Форме создания» типа письма в Автоматизации (без скрытых авто-добавок).
  */
 export function OutgoingDialogFields({
   visibleSlots,
   typeDefinitions,
-  extraDefinitions,
   defsById,
   counterparty,
   onCounterpartyChange,
@@ -52,7 +52,6 @@ export function OutgoingDialogFields({
 }: {
   visibleSlots: readonly ReturnType<typeof creationSlots>[number][];
   typeDefinitions: readonly CustomFieldDefinition[];
-  extraDefinitions: readonly CustomFieldDefinition[];
   defsById: ReadonlyMap<string, CustomFieldDefinition>;
   counterparty: CounterpartyRef | null;
   onCounterpartyChange: (next: CounterpartyRef | null) => void;
@@ -136,9 +135,19 @@ export function OutgoingDialogFields({
               </span>
               <OutgoingReplyToField
                 value={replyTo}
+                counterparty={counterparty}
+                projectId={projectId}
                 locked={replyToLocked}
                 disabled={submitting}
                 onChange={onReplyToChange}
+                onPickMeta={(picked) => {
+                  if (!counterparty && picked.counterparty) {
+                    onCounterpartyChange(picked.counterparty);
+                  }
+                  if (!projectId && picked.projectId) {
+                    onProjectChange(picked.projectId);
+                  }
+                }}
               />
             </div>
           );
@@ -269,23 +278,6 @@ export function OutgoingDialogFields({
         }
         return null;
       })}
-
-      {extraDefinitions.length > 0 ? (
-        <div className="mt-1 flex flex-col gap-2">
-          {extraDefinitions.map((definition) => (
-            <div key={definition.id} className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">{definition.name}</span>
-              <CustomFieldEditor
-                definition={definition}
-                value={customFields[definition.id]}
-                refs={[]}
-                variant="form"
-                onCommit={(next) => onCustomFieldChange(definition.id, next)}
-              />
-            </div>
-          ))}
-        </div>
-      ) : null}
     </>
   );
 }

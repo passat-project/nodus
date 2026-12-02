@@ -115,3 +115,26 @@ export const letterListPresetSchema = z.enum([
   'closed_unregistered',
 ]);
 export type LetterListPreset = z.infer<typeof letterListPresetSchema>;
+
+/** Параметры выборки журнала писем для выгрузки CSV (`POST /views/export`, #465). */
+export const letterJournalExportParamsSchema = z.object({
+  box: z.enum(['new', 'incoming', 'outgoing']).optional(),
+  preset: letterListPresetSchema.optional(),
+  search: z.string().trim().min(1).max(LETTER_LIMITS.search).optional(),
+  counterpartyId: z.uuid().optional(),
+  projectId: z.uuid().optional(),
+  portfolioId: z.uuid().optional(),
+  stageId: z.uuid().optional(),
+  addresseeId: z.uuid().optional(),
+  executorId: z.uuid().optional(),
+  resolverId: z.uuid().optional(),
+  authorId: z.uuid().optional(),
+  receiptMethodId: z.uuid().optional(),
+  sendMethodId: z.uuid().optional(),
+  regDateFrom: z.iso.date().optional(),
+  regDateTo: z.iso.date().optional(),
+  deadlineFrom: z.iso.date().optional(),
+  deadlineTo: z.iso.date().optional(),
+  confidential: z.boolean().optional(),
+});
+export type LetterJournalExportParams = z.infer<typeof letterJournalExportParamsSchema>;

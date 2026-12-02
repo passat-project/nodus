@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Loader2, Reply } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import type {
   ContactRef,
   CounterpartyRef,
@@ -116,20 +116,6 @@ export function OutgoingLetterDialog({
     [activeType, definitions],
   );
   const defsById = useMemo(() => new Map(typeDefinitions.map((d) => [d.id, d])), [typeDefinitions]);
-  // Атрибуты, которые уже явно размещены в форме создания (или зафиксированы пресетом),
-  // не дублируем в нижнем блоке.
-  const formCustomFieldIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const slot of creationSlots(form)) {
-      const cfId = customFieldIdOfKey(slot.key);
-      if (cfId) ids.add(cfId);
-    }
-    return ids;
-  }, [form]);
-  const extraDefinitions = useMemo(
-    () => typeDefinitions.filter((d) => !formCustomFieldIds.has(d.id)),
-    [formCustomFieldIds, typeDefinitions],
-  );
 
   const canSubmit = useMemo(() => {
     if (!subject.trim()) return false;
@@ -191,28 +177,23 @@ export function OutgoingLetterDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[90vh] max-w-[560px] flex-col gap-4 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]">
+      <DialogContent className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]">
         <DialogHeader className="shrink-0">
           <DialogTitle>{replyTo ? t.replyTitle : t.createTitle}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className={replyTo ? undefined : 'sr-only'}>
             {replyTo
               ? `${t.replyToLabel}: ${replyTo.regNumber ?? replyTo.subject ?? ''}`
               : t.subjectPlaceholder}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
-            {replyTo ? (
-              <div className="flex items-center gap-2 rounded-[10px] border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                <Reply className="size-3.5 shrink-0 text-primary" />
-                <span className="truncate font-medium text-foreground">
-                  {replyTo.regNumber ?? ui.letters.noSubject}
-                </span>
-                {replyTo.subject ? <span className="truncate">— {replyTo.subject}</span> : null}
-              </div>
-            ) : null}
-
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-3"
+        >
+          {/* pb-2.5 + px-1: поглощает хитбокс Switch (after:-inset-y-2/-inset-x-3),
+              чтобы не появлялся ложный скроллбар на несколько пикселей. */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-1 pt-0.5 pb-2.5">
             {outgoingTypes.length > 1 ? (
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">
@@ -255,7 +236,6 @@ export function OutgoingLetterDialog({
             <OutgoingDialogFields
               visibleSlots={visibleSlots}
               typeDefinitions={typeDefinitions}
-              extraDefinitions={extraDefinitions}
               defsById={defsById}
               counterparty={counterparty}
               onCounterpartyChange={(ref) => {

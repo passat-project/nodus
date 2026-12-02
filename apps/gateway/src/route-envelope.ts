@@ -163,6 +163,22 @@ export async function routeEnvelope(
     return;
   }
 
+  // Корреспонденция (#465): клиентский обработчик использует только `letterId`
+  // для инвалидации кэша; сужаем payload до `{ letterId }`, чтобы доменные поля
+  // (`projectId`, `changes`, `replyToLetterId`) не утекали в `PRESENCE_ROOM`.
+  if (envelope.type.startsWith('correspondence.')) {
+    const safeEnvelope: RealtimeEnvelope = {
+      ...envelope,
+      payload: typeof payload.letterId === 'string' ? { letterId: payload.letterId } : {},
+    };
+    if (payload.realtimeBroadcast === true) {
+      io.to(PRESENCE_ROOM).emit(envelope.type, safeEnvelope);
+    } else {
+      emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
+    }
+    return;
+  }
+
   if (envelope.type.startsWith('chat.sticker_')) {
     routeStickerEvent(io, envelope, payload);
     return;
@@ -263,7 +279,12 @@ function withoutAudience(
   envelope: RealtimeEnvelope,
   payload: Record<string, unknown>,
 ): RealtimeEnvelope {
-  if (!('audience' in payload) && !('deciderIds' in payload) && !('participantIds' in payload)) {
+  if (
+    !('audience' in payload) &&
+    !('deciderIds' in payload) &&
+    !('participantIds' in payload) &&
+    !('realtimeBroadcast' in payload)
+  ) {
     return envelope;
   }
   const visible = { ...payload };
@@ -271,6 +292,8 @@ function withoutAudience(
   delete visible.deciderIds;
   // #434: адресный список участников сбора — тот же служебный класс.
   delete visible.participantIds;
+  // #465: служебный флаг широковещательной рассылки корреспонденции.
+  delete visible.realtimeBroadcast;
   return { ...envelope, payload: visible };
 }
 

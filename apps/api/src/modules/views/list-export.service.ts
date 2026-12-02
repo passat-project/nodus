@@ -75,6 +75,7 @@ export class ListExportService {
       scope: body.scope,
       filter: body.filter,
       sort: body.sort,
+      ...(body.letterJournal ? { letterJournal: body.letterJournal } : {}),
     };
     // Уборка просроченных выгрузок (TTL) — фоном, заказ не блокирует и не
     // падает от её ошибки (файлы старых заказов не копятся бесконечно).
@@ -109,7 +110,9 @@ export class ListExportService {
     await this.repo.create({
       id: exportId,
       entity: body.entity,
-      scope: body.scope as object,
+      scope: body.letterJournal
+        ? { ...body.scope, __letterJournal: body.letterJournal }
+        : (body.scope as object),
       filter: body.filter as unknown[],
       sort: body.sort as unknown[],
       columns: body.columns as unknown[],
@@ -154,13 +157,18 @@ export class ListExportService {
       id: row.requestedBy,
       permissions: (row.actorJson ?? []) as string[],
     } as AuthUser;
+    const rawScope = (row.scopeJson ?? {}) as Record<string, unknown>;
+    const { __letterJournal, ...cleanScope } = rawScope;
     const { csv, rowCount } = await this.build(
       actor,
       {
         entity: row.entity as CreateListExportBody['entity'],
-        scope: row.scopeJson as CreateListExportBody['scope'],
+        scope: cleanScope as CreateListExportBody['scope'],
         filter: row.filterJson as CreateListExportBody['filter'],
         sort: row.sortJson as CreateListExportBody['sort'],
+        ...(__letterJournal
+          ? { letterJournal: __letterJournal as CreateListExportBody['letterJournal'] }
+          : {}),
       },
       row.columnsJson as CreateListExportBody['columns'],
     );

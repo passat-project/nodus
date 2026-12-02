@@ -23,7 +23,7 @@ import { initialPreset } from '../../../model/creation-form.js';
 const b = ui.forms.builder;
 const c = ui.automation.creation;
 
-/** Виды полей стандартных слотов — тем же контролом, что у поля задачи. */
+/** Виды полей стандартных слотов задач и писем — тем же контролом, что у живой формы. */
 export const SYSTEM_PREVIEW: Readonly<Record<string, PreviewKind>> = {
   description: 'text',
   assignee: 'people',
@@ -32,6 +32,13 @@ export const SYSTEM_PREVIEW: Readonly<Record<string, PreviewKind>> = {
   deadline: 'date',
   priority: 'select',
   project: 'select',
+  // Системные слоты формы создания письма (#464).
+  counterparty: 'select',
+  signer: 'select',
+  replyTo: 'select',
+  mainDocument: 'file',
+  attachments: 'file',
+  confidential: 'toggle',
 };
 
 export const CHIP_LABEL: Readonly<Record<CreationChip, string>> = {
@@ -171,11 +178,12 @@ export function CreationFixedRows({
   readOnly: boolean;
   onChange: (formula: FormulaNode | null) => void;
 }) {
+  const isLetter = hostKind === 'letter';
   return (
     <div className="flex min-w-0 flex-col gap-3 px-2" title={b.fixedRow}>
       <div className="flex min-w-0 items-center gap-1">
         <span className="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-input px-2.5 text-body-lg text-muted-foreground dark:bg-transparent">
-          {ui.taskCreate.titlePlaceholder}
+          {isLetter ? ui.letters.fields.subject : ui.taskCreate.titlePlaceholder}
         </span>
         <Popover>
           <PopoverTrigger asChild>
@@ -195,7 +203,7 @@ export function CreationFixedRows({
               <TypeFormulaControl
                 hostKind={hostKind}
                 targetType="text"
-                label={b.systemLabels.title}
+                label={isLetter ? ui.letters.fields.subject : b.systemLabels.title}
                 ownDefinitions={ownDefinitions}
                 value={titleFormula}
                 readOnly={readOnly}
@@ -207,7 +215,7 @@ export function CreationFixedRows({
         </Popover>
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
-        <NodeLabel label={ui.taskCreate.typeLabel} />
+        <NodeLabel label={isLetter ? ui.letters.fields.type : ui.taskCreate.typeLabel} />
         <span className="relative">
           <PreviewControl kind="select" />
           <span className="absolute inset-y-0 left-2.5 flex items-center truncate text-sm">

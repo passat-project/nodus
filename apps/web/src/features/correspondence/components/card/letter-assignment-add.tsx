@@ -89,82 +89,84 @@ export function LetterAssignmentAdd({
   }
 
   return (
-    <div className="-mx-2 flex min-h-9 items-center gap-2.5 rounded-md bg-accent/40 px-2 py-1">
-      <span className="flex w-10 shrink-0 items-center text-muted-foreground">
-        <Plus className="size-3.5" strokeWidth={1.75} />
-      </span>
-      <input
-        autoFocus
-        value={title}
-        maxLength={200}
-        disabled={press.isPending}
-        aria-label={t.addTitle}
-        placeholder={t.addTitle}
-        title={t.addHint}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            submit();
-          }
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            e.stopPropagation();
+    <div className="-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md bg-accent/40 px-2 py-1.5">
+      <div className="flex min-w-36 flex-1 items-center gap-2">
+        <Plus className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+        <input
+          autoFocus
+          value={title}
+          maxLength={200}
+          disabled={press.isPending}
+          aria-label={t.addTitle}
+          placeholder={t.addTitle}
+          title={t.addHint}
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              submit();
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              reset();
+              setEditing(false);
+            }
+          }}
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+      </div>
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <DateTimePicker
+          value={deadline}
+          onChange={setDeadline}
+          ariaLabel={t.addDeadline}
+          clearLabel={ui.tasks.removeDeadline}
+        >
+          <button
+            type="button"
+            title={t.addDeadline}
+            className="flex shrink-0 items-center gap-1 rounded px-1 py-0.5 font-mono text-label-sm text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
+          >
+            {deadline ? formatDate(deadline.toISOString()) : <CalendarDays className="size-3.5" />}
+          </button>
+        </DateTimePicker>
+        <PeoplePicker
+          selectedIds={assigneeId ? [assigneeId] : []}
+          onToggle={(id) => setAssigneeId(id)}
+          ariaLabel={t.addAssignee}
+        >
+          <button
+            type="button"
+            title={assignee ? withoutPatronymic(assignee.displayName) : t.addAssignee}
+            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            {assignee ? (
+              <PersonAvatar
+                name={assignee.displayName}
+                avatarUrl={assignee.avatarUrl}
+                className="size-5"
+              />
+            ) : (
+              <UserRound className="size-4" strokeWidth={1.75} />
+            )}
+          </button>
+        </PeoplePicker>
+        <button
+          type="button"
+          onClick={() => {
             reset();
             setEditing(false);
-          }
-        }}
-        className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-      />
-      <DateTimePicker
-        value={deadline}
-        onChange={setDeadline}
-        ariaLabel={t.addDeadline}
-        clearLabel={ui.tasks.removeDeadline}
-      >
-        <button
-          type="button"
-          title={t.addDeadline}
-          className="flex w-24 shrink-0 items-center justify-end gap-1 font-mono text-label-sm text-muted-foreground tabular-nums hover:text-foreground"
+            onFullForm();
+          }}
+          title={t.addFullForm}
+          aria-label={t.addFullForm}
+          className="flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-label-sm text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          {deadline ? formatDate(deadline.toISOString()) : <CalendarDays className="size-3.5" />}
+          <Maximize2 className="size-3.5" strokeWidth={1.75} />
+          <span className="@max-[420px]:hidden">{t.addFullForm}</span>
         </button>
-      </DateTimePicker>
-      <PeoplePicker
-        selectedIds={assigneeId ? [assigneeId] : []}
-        onToggle={(id) => setAssigneeId(id)}
-        ariaLabel={t.addAssignee}
-      >
-        <button
-          type="button"
-          title={assignee ? withoutPatronymic(assignee.displayName) : t.addAssignee}
-          className="flex w-5 shrink-0 justify-center text-muted-foreground hover:text-foreground"
-        >
-          {assignee ? (
-            <PersonAvatar
-              name={assignee.displayName}
-              avatarUrl={assignee.avatarUrl}
-              className="size-5"
-            />
-          ) : (
-            <UserRound className="size-4" strokeWidth={1.75} />
-          )}
-        </button>
-      </PeoplePicker>
-      <button
-        type="button"
-        onClick={() => {
-          reset();
-          setEditing(false);
-          onFullForm();
-        }}
-        title={t.addFullForm}
-        aria-label={t.addFullForm}
-        className="flex w-28 shrink-0 items-center justify-end gap-1 text-label-sm text-muted-foreground hover:text-foreground"
-      >
-        <Maximize2 className="size-3.5" strokeWidth={1.75} />
-        {t.addFullForm}
-      </button>
+      </div>
     </div>
   );
 }
