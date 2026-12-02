@@ -49,7 +49,7 @@ export function PollAddOptionAction({
         type="button"
         disabled={disabled}
         onClick={() => setOpen(true)}
-        className="inline-flex h-5 items-center gap-1 self-start text-xs text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
+        className="inline-flex h-5 items-center gap-1 self-center text-xs text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
       >
         <Plus className="size-3.5" strokeWidth={2} aria-hidden />
         {ui.chat.poll.addOption}
