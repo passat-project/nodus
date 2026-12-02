@@ -55,13 +55,18 @@ export interface ConversationListRow {
   lm_created_at: Date | null;
   /** Строка читателя без членства (#433): интерфейс прячет отправку. */
   readerAccess?: boolean;
+  /** Тип совпадения в поиске (#1196): 'direct' — личный диалог или совпадение
+   *  по названию/сущности; 'member' — найдена только по участию сотрудника. */
+  search_match?: 'direct' | 'member' | null;
 }
 
 /** Курсор списка бесед: keyset по (last_activity_at NULLS LAST, id) — та же
- *  ось, что отдаётся клиенту и по которой он сортирует (lastActivityAt). */
+ *  ось, что отдаётся клиенту и по которой он сортирует (lastActivityAt).
+ *  В поиске (#1196) добавляется rank (0 — прямое совпадение, 1 — по участнику). */
 export interface ConversationListCursor {
   at: string | null;
   id: string;
+  rank?: number;
 }
 
 /**
@@ -134,8 +139,72 @@ const LAST_MESSAGE_JOIN = Prisma.sql`
   ) lm ON true
 `;
 
-export const LIST_SELECT = (userId: string): Prisma.Sql => Prisma.sql`
-  ${LIST_COLUMNS(userId)}
+/** SQL-фрагменты поиска бесед (#956, #1196): разделение на прямые совпадения
+ *  ('direct': личный диалог с найденным сотрудником или совпадение названия /
+ *  задачи / письма) и общие беседы по участию сотрудника ('member'). */
+export function buildConversationSearchSql(
+  userId: string,
+  opts: {
+    searchTitle: string;
+    searchUserIds?: string[];
+    searchTaskIds?: string[];
+    searchLetterIds?: string[];
+  },
+): {
+  where: Prisma.Sql;
+  extraSelect: Prisma.Sql;
+  rankExpr: Prisma.Sql;
+} {
+  const like = `%${opts.searchTitle}%`;
+  const searchUserIds = opts.searchUserIds ?? [];
+  const searchTaskIds = opts.searchTaskIds ?? [];
+  const searchLetterIds = opts.searchLetterIds ?? [];
+  const directParts: Prisma.Sql[] = [Prisma.sql`c.title ILIKE ${like}`];
+  if (searchUserIds.length > 0) {
+    // В личном чате совпадение по имени собеседника — прямое; сам зритель
+    // исключён, чтобы поиск по своему имени не возвращал все чужие диалоги
+    // (кроме «Избранного» с собой, где user_min = user_max).
+    directParts.push(Prisma.sql`(
+      c.type = 'direct'
+      AND EXISTS (
+        SELECT 1 FROM conversation_members sm
+        WHERE sm.conversation_id = c.id
+          AND sm.user_id = ANY(${searchUserIds}::uuid[])
+          AND (sm.user_id <> ${userId}::uuid OR c.user_min = c.user_max)
+      )
+    )`);
+  }
+  if (searchTaskIds.length > 0) {
+    directParts.push(Prisma.sql`c.task_id = ANY(${searchTaskIds}::uuid[])`);
+  }
+  if (searchLetterIds.length > 0) {
+    directParts.push(Prisma.sql`c.letter_id = ANY(${searchLetterIds}::uuid[])`);
+  }
+  const directMatchExpr = Prisma.sql`(${Prisma.join(directParts, ' OR ')})`;
+  const memberMatchExpr =
+    searchUserIds.length > 0
+      ? Prisma.sql`(
+          c.type <> 'direct'
+          AND EXISTS (
+            SELECT 1 FROM conversation_members sm
+            WHERE sm.conversation_id = c.id
+              AND sm.user_id <> ${userId}::uuid
+              AND sm.user_id = ANY(${searchUserIds}::uuid[])
+          )
+        )`
+      : null;
+  return {
+    where: memberMatchExpr
+      ? Prisma.sql`(${directMatchExpr} OR ${memberMatchExpr})`
+      : directMatchExpr,
+    extraSelect: Prisma.sql`, CASE WHEN ${directMatchExpr} THEN 'direct' ELSE 'member' END AS search_match`,
+    rankExpr: Prisma.sql`(CASE WHEN ${directMatchExpr} THEN 0 ELSE 1 END)`,
+  };
+}
+
+export const LIST_SELECT = (userId: string, extraSelect: Prisma.Sql = Prisma.empty): Prisma.Sql =>
+  Prisma.sql`
+  ${LIST_COLUMNS(userId)}${extraSelect}
   FROM conversation_members cm
   JOIN conversations c ON c.id = cm.conversation_id
   LEFT JOIN conversation_drafts d ON d.conversation_id = c.id AND d.user_id = ${userId}::uuid

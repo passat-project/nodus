@@ -2,7 +2,12 @@
 
 Беседы (direct/group/project_channel/task/letter), сообщения, треды, реакции,
 закрепы, прочитанность, пересылка. REST-контур под готовый контракт UI
-(`packages/contracts/src/chat/chat.schemas.ts`). Realtime — WS-gateway (#104,
+(`packages/contracts/src/chat/chat.schemas.ts`). Поиск бесед (`GET /chat/conversations?search=`)
+классифицирует строки в `searchMatch` (`direct` — личный чат с найденным сотрудником
+или совпадение названия/задачи/письма; `member` — общие группы/каналы/обсуждения,
+найденные только по участию сотрудника, #1196), сортирует `direct` строго выше `member`
+с keyset-курсором по `(rank, last_activity_at, id)` и исключает самого зрителя из
+участников чужих бесед. Realtime — WS-gateway (#104,
 M13): ДОМЕННЫЕ события (все модули, #100) публикуются в Redis Stream
 `nodus:domain:events` издателем `core/events/redis-stream-publisher`
 (опрос outbox по монотонному `events.seq`, метка fanout_at); клиент применяет

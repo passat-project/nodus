@@ -210,6 +210,29 @@ describe('ConversationsService', () => {
       expect(page.nextCursor).toBe(encodeCursor({ at: '2026-09-24T09:00:00.000Z', id: 'c2' }));
     });
 
+    it('при поиске nextCursor включает rank совпадения (0 = direct, 1 = member, #1196)', async () => {
+      userProfiles.searchByDisplayName.mockResolvedValue([]);
+      repo.listForUser.mockResolvedValue([
+        makeListRow({ id: 'c1', search_match: 'direct' }),
+        makeListRow({
+          id: 'c2',
+          search_match: 'member',
+          last_message_at: new Date('2026-09-24T09:00:00Z'),
+          last_activity_at: new Date('2026-09-24T09:00:00Z'),
+        }),
+        makeListRow({ id: 'c3', search_match: 'member' }),
+      ]);
+
+      const page = await service.list('me-1', {
+        limit: 2,
+        search: 'Иванов',
+      } as ListConversationsQuery);
+
+      expect(page.nextCursor).toBe(
+        encodeCursor({ at: '2026-09-24T09:00:00.000Z', id: 'c2', rank: 1 }),
+      );
+    });
+
     it('nextCursor — по last_activity_at (ось сортировки), не last_message_at (#215)', async () => {
       // Arrange: «Избранное» — последняя звезда свежее последнего сообщения.
       repo.listForUser.mockResolvedValue([
