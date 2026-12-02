@@ -1,6 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- пикер даты и времени: календарь, годовой блок и время одним примитивом (#1100) */
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { isValidElement, useMemo, useState, type ReactNode } from 'react';
+import { isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import {
@@ -61,16 +61,32 @@ function TimeSelect({
   label: string;
   onChange: (next: string) => void;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const latestRef = useRef({ value, options, onChange });
+  latestRef.current = { value, options, onChange };
+
+  // Нативный слушатель с `{ passive: false }`: React 19 регистрирует проп
+  // `onWheel` пассивно, из-за чего `preventDefault()` игнорируется и прокрутка
+  // уходит на контейнер под поповером (#1100).
+  useEffect(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY === 0) return;
+      event.preventDefault();
+      const { value: cur, options: opts, onChange: emit } = latestRef.current;
+      emit(stepTimeOption(opts, cur, event.deltaY < 0 ? 1 : -1));
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, []);
+
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger
+        ref={triggerRef}
         className="h-7 w-16 px-2 text-sm tabular-nums [&>svg]:size-3 [&>svg]:opacity-60"
         aria-label={label}
-        onWheel={(event) => {
-          if (event.deltaY === 0) return;
-          event.preventDefault();
-          onChange(stepTimeOption(options, value, event.deltaY < 0 ? 1 : -1));
-        }}
       >
         <SelectValue />
       </SelectTrigger>

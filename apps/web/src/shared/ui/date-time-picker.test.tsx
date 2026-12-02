@@ -140,13 +140,17 @@ describe('DateTimePicker: пикер времени — колесо и вста
     fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
 
     const hoursTrigger = screen.getByRole('combobox', { name: 'Время: часы' });
-    fireEvent.wheel(hoursTrigger, { deltaY: -100 });
+    const hourWheel = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+    fireEvent(hoursTrigger, hourWheel);
+    expect(hourWheel.defaultPrevented).toBe(true);
     expect(onChange).toHaveBeenCalledTimes(1);
     expect((onChange.mock.calls[0]?.[0] as Date).getHours()).toBe(10);
     expect((onChange.mock.calls[0]?.[0] as Date).getMinutes()).toBe(10);
 
     const minutesTrigger = screen.getByRole('combobox', { name: 'Время: минуты' });
-    fireEvent.wheel(minutesTrigger, { deltaY: 100 });
+    const minWheel = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+    fireEvent(minutesTrigger, minWheel);
+    expect(minWheel.defaultPrevented).toBe(true);
     expect(onChange).toHaveBeenCalledTimes(2);
     expect((onChange.mock.calls[1]?.[0] as Date).getHours()).toBe(10);
     expect((onChange.mock.calls[1]?.[0] as Date).getMinutes()).toBe(5);
