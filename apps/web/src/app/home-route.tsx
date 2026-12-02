@@ -1,13 +1,18 @@
-import { useHomeSummary } from '../features/home/api/home-api.js';
 import { HomeDashboardPage } from '../features/home/pages/home-dashboard-page.js';
+import { NotificationReader } from '../features/notifications/components/notification-reader.js';
 
 /**
- * Маршрут «Главная» (`/home`, #1199): презентативная корпоративная витрина
- * на живом агрегате `GET /home/summary`. Лента уведомлений перенесена в
- * глобальное окно Центра уведомлений по колокольчику; `/home` освобождён
- * под будущий редактируемый корпоративный сайт-дашборд (эпик #40).
+ * Маршрут «Главная» (`/home`, #1201, эпик #40, ADR-0058):
+ * корпоративный сайт-дашборд и BI-конструктор виджетов.
+ * `<NotificationReader />` временно сохранён на маршруте до слияния #1199
+ * (перенос Центра уведомлений в глобальное окно колокольчика), чтобы клики
+ * по срочным уведомлениям из колокольчика и тостов продолжали открывать ридер.
  */
 export function HomeRoute() {
-  const home = useHomeSummary();
-  return <HomeDashboardPage data={home.data} />;
+  return (
+    <div className="relative min-h-full">
+      <HomeDashboardPage />
+      <NotificationReader />
+    </div>
+  );
 }

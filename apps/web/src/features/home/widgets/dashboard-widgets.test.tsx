@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { DashboardWidget, WidgetQueryPayload } from '@nodus/contracts';
+
+import { ChartWidget } from './chart-widget.js';
+import {
+  AbsencesTodayWidget,
+  BannerWidget,
+  BirthdaysWidget,
+  NewsFeedWidget,
+  QuickLinksWidget,
+} from './corporate-widgets.js';
+import { KpiWidget } from './kpi-widget.js';
+import { LeaderboardWidget } from './leaderboard-widget.js';
+
+const mockNavigate = vi.fn();
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => mockNavigate,
+}));
+
+// В jsdom у ResizeObserver нет реализации — подставляем минимальный стаб для Recharts.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver = ResizeObserverStub;
+
+afterEach(() => {
+  cleanup();
+  mockNavigate.mockReset();
+});
+
+const baseLayout = { x: 0, y: 0, w: 4, h: 4 };
+
+/** Юнит-тесты рендера всех BI- и корпоративных виджетов Главной (#1201). */
+describe('Dashboard widgets (#1201)', () => {
+  it('KpiWidget отображает число, дельту и переходит по внутренней ссылке в режиме просмотра', () => {
+    const widget: Extract<DashboardWidget, { kind: 'kpi' }> = {
+      id: 'k1',
+      kind: 'kpi',
+      title: 'Активные задачи',
+      layout: baseLayout,
+      source: 'tasks',
+      metric: 'tasks_active',
+      period: '30d',
+      tone: 'chart-1',
+      icon: 'tasks',
+      linkTo: '/tasks',
+    };
+    const data: Extract<WidgetQueryPayload, { kind: 'kpi' }> = {
+      kind: 'kpi',
+      value: 84,
+      unit: 'шт.',
+      previousValue: 70,
+      deltaPercent: 20,
+    };
+
+    render(<KpiWidget widget={widget} data={data} isEditing={false} />);
+    expect(screen.getByText('84')).toBeTruthy();
+    expect(screen.getByText('+20%')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button'));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' });
+  });
+
+  it('ChartWidget рендерит все 5 типов графиков без ошибок', () => {
+    const points = [
+      { key: 'a', label: 'В работе', value: 12 },
+      { key: 'b', label: 'Закрыты', value: 24 },
+    ];
+    for (const chartType of ['bar', 'horizontal_bar', 'line', 'area', 'donut'] as const) {
+      const { unmount } = render(
+        <ChartWidget
+          widget={{
+            id: `c-${chartType}`,
+            kind: 'chart',
+            title: 'График',
+            layout: baseLayout,
+            source: 'tasks',
+            metric: 'tasks_by_status',
+            chartType,
+            period: '30d',
+            tone: 'chart-2',
+            showLegend: true,
+          }}
+          data={{ kind: 'chart', points, total: 36 }}
+        />,
+      );
+      unmount();
+    }
+  });
+
+  it('LeaderboardWidget показывает строки, единицы измерения и клик по проекту', () => {
+    render(
+      <LeaderboardWidget
+        widget={{
+          id: 'l1',
+          kind: 'leaderboard',
+          title: 'Топ проектов',
+          layout: baseLayout,
+          source: 'tasks',
+          metric: 'projects_top_tasks',
+          period: '30d',
+          limit: 5,
+          tone: 'chart-3',
+        }}
+        data={{
+          kind: 'leaderboard',
+          unit: 'ч',
+          rows: [
+            { id: 'p1', label: 'ЖК Северный', value: 42, linkTo: '/projects' },
+            {
+              id: 'u1',
+              label: 'Иван Петров',
+              value: 12,
+              user: { id: 'u1', displayName: 'Иван Петров', avatarUrl: null },
+            },
+          ],
+        }}
+        isEditing={false}
+      />,
+    );
+    expect(screen.getByText('ЖК Северный')).toBeTruthy();
+    expect(screen.getByText('42 ч')).toBeTruthy();
+    fireEvent.click(screen.getByText('ЖК Северный'));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/projects' });
+  });
+
+  it('рендерит корпоративные виджеты: новости, отсутствия, дни рождения, быстрые ссылки и баннер', () => {
+    render(
+      <div>
+        <NewsFeedWidget
+          isEditing={false}
+          data={{
+            kind: 'news_feed',
+            channelId: 'c1',
+            channelTitle: 'Новости компании',
+            items: [
+              {
+                id: 'm1',
+                seq: 1,
+                text: 'Запущен дашборд',
+                author: { id: 'u1', displayName: 'Анна', avatarUrl: null },
+                createdAt: '2026-12-02T09:00:00.000Z',
+                attachmentCount: 1,
+              },
+            ],
+          }}
+        />
+        <AbsencesTodayWidget
+          isEditing={false}
+          data={{
+            kind: 'absences_today',
+            todayCount: 1,
+            items: [
+              {
+                user: { id: 'u2', displayName: 'Павел', avatarUrl: null },
+                type: 'vacation',
+                startDate: '2026-12-01',
+                endDate: '2026-12-10',
+                isCurrent: true,
+              },
+            ],
+          }}
+        />
+        <BirthdaysWidget
+          data={{
+            kind: 'birthdays',
+            items: [
+              {
+                user: { id: 'u3', displayName: 'Ольга', avatarUrl: null },
+                date: '2026-12-02',
+                isToday: true,
+              },
+            ],
+          }}
+        />
+        <QuickLinksWidget
+          isEditing={false}
+          widget={{
+            id: 'ql1',
+            kind: 'quick_links',
+            title: 'Ссылки',
+            layout: baseLayout,
+            columns: 2,
+            items: [
+              {
+                id: 'i1',
+                label: 'Регламенты',
+                description: 'База знаний',
+                url: '/projects',
+                icon: 'book',
+              },
+            ],
+          }}
+        />
+        <BannerWidget
+          isEditing={false}
+          widget={{
+            id: 'b1',
+            kind: 'banner',
+            title: 'Объявление',
+            layout: baseLayout,
+            body: 'Общий сбор в пятницу в 15:00.',
+            actionLabel: 'Открыть задачи',
+            actionUrl: '/tasks',
+            tone: 'chart-1',
+          }}
+        />
+      </div>,
+    );
+
+    expect(screen.getByText('Запущен дашборд')).toBeTruthy();
+    expect(screen.getByText('Павел')).toBeTruthy();
+    expect(screen.getByText('Ольга')).toBeTruthy();
+    expect(screen.getByText('Регламенты')).toBeTruthy();
+    expect(screen.getByText('Общий сбор в пятницу в 15:00.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Открыть задачи/ }));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' });
+  });
+});

@@ -1,0 +1,34 @@
+/* Тематизация сетки react-grid-layout строго через токены «Инструмента» (#1201). */
+
+.nodus-dashboard-grid .react-grid-item.react-grid-placeholder {
+  background-color: var(--primary);
+  opacity: 0.14;
+  border: 1px dashed var(--primary);
+  border-radius: var(--radius-xl);
+  transition-duration: 120ms;
+}
+
+.nodus-dashboard-grid .react-grid-item > .react-resizable-handle {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.nodus-dashboard-grid.is-editing .react-grid-item:hover > .react-resizable-handle,
+.nodus-dashboard-grid.is-editing .react-grid-item.resizing > .react-resizable-handle {
+  opacity: 1;
+}
+
+.nodus-dashboard-grid .react-grid-item > .react-resizable-handle::after {
+  border-right: 2px solid var(--primary);
+  border-bottom: 2px solid var(--primary);
+  right: 6px;
+  bottom: 6px;
+  width: 8px;
+  height: 8px;
+}
+
+.nodus-dashboard-grid.is-editing {
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 20px 20px;
+  border-radius: var(--radius-xl);
+}

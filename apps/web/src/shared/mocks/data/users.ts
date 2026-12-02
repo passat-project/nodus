@@ -291,6 +291,8 @@ export const currentAuthUser: AuthUser = {
     Permission.ASSISTANT_USE,
     // Отсутствия (#1097): демо-администратор ведёт график всех сотрудников.
     Permission.ABSENCE_MANAGE,
+    // Главная (#1201): право настройки корпоративного дашборда.
+    Permission.HOME_MANAGE,
   ],
 };
 
