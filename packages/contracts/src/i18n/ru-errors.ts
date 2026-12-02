@@ -160,4 +160,6 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты и время отсутствия',
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]:
     'У сотрудника уже есть отсутствие без даты окончания — сначала укажите, когда оно закончилось',
+  [ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT]:
+    'Главную страницу успел обновить другой редактор — загрузите свежую версию',
 };
