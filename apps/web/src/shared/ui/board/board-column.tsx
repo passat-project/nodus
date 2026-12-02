@@ -168,7 +168,7 @@ export function BoardColumn({
               }}
               onBlur={commitDraft}
               placeholder={quickAdd.placeholder}
-              className="h-7 shrink-0 rounded-lg border border-input bg-card px-2 text-xs outline-none focus:border-ring"
+              className="h-7 shrink-0 select-text rounded-lg border border-input bg-card px-2 text-xs outline-none focus:border-ring"
             />
           ) : null}
           {children}
