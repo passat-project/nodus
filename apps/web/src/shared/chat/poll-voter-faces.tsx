@@ -9,7 +9,7 @@ import { PersonAvatar } from '../ui/person-avatar.js';
  */
 export function PollVoterFaces({ voters }: { voters: PollVoter[] }) {
   return (
-    <span className="flex items-center -space-x-1.5">
+    <span className="flex items-center -space-x-1">
       {voters.map((voter, index) => (
         <span
           key={voter.user.id}
@@ -20,8 +20,8 @@ export function PollVoterFaces({ voters }: { voters: PollVoter[] }) {
             name={voter.user.displayName}
             avatarUrl={voter.user.avatarUrl}
             decorative
-            className="size-3.5 ring-1 ring-current/20"
-            fallbackClass="text-[7px]"
+            className="size-4 ring-1 ring-current/20"
+            fallbackClass="text-[8px]"
           />
         </span>
       ))}

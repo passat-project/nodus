@@ -62,7 +62,7 @@ export function PollOptionResult({
         >
           {option.votes}
         </span>
-        <span className="flex w-6 shrink-0 justify-end" aria-hidden>
+        <span className="flex w-7 shrink-0 justify-end" aria-hidden>
           <PollVoterFaces voters={avatars} />
         </span>
       </span>

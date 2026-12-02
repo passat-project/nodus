@@ -498,7 +498,6 @@ export const chatStrings = {
   },
   /** Опросы в чатах (#1121): окно создания, карточка, голосование, Excel. */
   poll: {
-    label: 'Опрос',
     createTitle: 'Новый опрос',
     editTitle: 'Изменить опрос',
     question: 'Вопрос',
@@ -551,6 +550,7 @@ export const chatStrings = {
     closesAt: (date: string): string => `До ${date}`,
     anonymousNote: 'Анонимный опрос',
     multipleNote: 'Можно выбрать несколько',
+    votedCount: (voted: number): string => `Проголосовали ${voted}`,
     votes: (count: number): string => `${count} ${ruPlural(count, ['голос', 'голоса', 'голосов'])}`,
     viewVotes: (count: number): string => `Посмотреть голоса (${count})`,
     votersHidden: 'Имена появятся после вашего голоса',

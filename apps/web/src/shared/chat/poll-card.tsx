@@ -2,6 +2,7 @@ import type { ChatMessage, PollVoter, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Check, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { PollCardMenu } from './poll-card-menu.js';
@@ -130,7 +131,7 @@ function PollCardBody({
   return (
     <div
       className={cn(
-        'flex w-fit min-w-[7cm] max-w-[17cm] flex-col gap-1.5',
+        'flex w-fit min-w-[11cm] max-w-[17cm] flex-col gap-1.5',
         disabled && 'pointer-events-none',
       )}
       role="group"
@@ -153,10 +154,10 @@ function PollCardBody({
 
       {showVoters ? (
         <div className="flex items-center gap-1.5 text-xs text-current/60">
-          <span>{ui.chat.poll.label}</span>
           <span aria-hidden>
             <PollVoterFaces voters={topVoters} />
           </span>
+          <span>{ui.chat.poll.votedCount(poll.totalVoters)}</span>
         </div>
       ) : null}
 
@@ -228,14 +229,14 @@ function PollCardBody({
       ) : null}
 
       {localPick && canVoteNow && !voted ? (
-        <button
+        <Button
           type="button"
           onClick={submitVote}
           disabled={selected.length === 0 || disabled || vote.isPending}
-          className="h-8 self-start rounded-lg bg-current/10 px-3 text-sm font-medium transition-colors hover:bg-current/15 disabled:cursor-default disabled:opacity-50"
+          className="w-full"
         >
           {ui.chat.poll.vote}
-        </button>
+        </Button>
       ) : null}
 
       <PollHints poll={poll} closedNow={closedNow} />

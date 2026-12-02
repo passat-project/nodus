@@ -49,9 +49,9 @@ export function PollAddOptionAction({
         type="button"
         disabled={disabled}
         onClick={() => setOpen(true)}
-        className="inline-flex h-5 items-center gap-1 self-center text-xs text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
+        className="flex w-full items-center gap-2 rounded-lg border border-dashed border-current/25 py-1.5 pr-2.5 text-left text-sm text-current/70 transition-colors hover:bg-current/5 hover:text-current disabled:cursor-default disabled:opacity-50"
       >
-        <Plus className="size-3.5" strokeWidth={2} aria-hidden />
+        <Plus className="size-4" strokeWidth={2} aria-hidden />
         {ui.chat.poll.addOption}
       </button>
       <Dialog
@@ -61,23 +61,38 @@ export function PollAddOptionAction({
           if (!next) setText('');
         }}
       >
-        <DialogContent className="sm:max-w-sm">
+        <DialogContent
+          className="sm:max-w-sm"
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
           <DialogHeader>
             <DialogTitle>{ui.chat.poll.addOption}</DialogTitle>
           </DialogHeader>
-          <Input
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            maxLength={100}
-            placeholder={ui.chat.poll.addOptionPlaceholder}
-            autoFocus
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                submit();
-              }
-            }}
-          />
+          <div className="grid gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="poll-add-option" className="text-xs text-muted-foreground">
+                {ui.chat.poll.addOptionPlaceholder}
+              </label>
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                {text.length}/100
+              </span>
+            </div>
+            <Input
+              id="poll-add-option"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              maxLength={100}
+              placeholder={ui.chat.poll.optionPlaceholder}
+              autoFocus
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  submit();
+                }
+              }}
+            />
+          </div>
           <DialogFooter>
             <button
               type="button"

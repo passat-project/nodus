@@ -184,7 +184,7 @@ describe('опрос: голос без переголосования (#1121)',
 
     const openVotes = screen.getByRole('button', { name: 'Посмотреть голоса (2)' });
     expect(openVotes.className).toContain('w-full');
-    expect(screen.queryByText('Проголосовали 2')).toBeNull();
+    expect(screen.getByText('Проголосовали 2')).toBeTruthy();
     expect((await screen.findAllByTitle('Борис Ночной')).length).toBeGreaterThan(0);
     expect(screen.getAllByTitle('Вера Ночная').length).toBeGreaterThan(0);
   });
@@ -202,7 +202,7 @@ describe('опрос: голос без переголосования (#1121)',
     renderCard(pollView());
 
     fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOption }));
-    const input = await screen.findByPlaceholderText(ui.chat.poll.addOptionPlaceholder);
+    const input = await screen.findByLabelText(ui.chat.poll.addOptionPlaceholder);
     fireEvent.change(input, { target: { value: 'Третий' } });
     fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOptionSubmit }));
 
