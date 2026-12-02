@@ -61,13 +61,13 @@ import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 
-/** Задачи (#438): единый двойной переключатель «Мои действия | Все мои ▾»
- *  + селект типа «Все типы ▾» (слева от поиска, как «Портфели» в проектах)
- *  + пресет «Все доступные» в строке поиска. По умолчанию — «Мои действия». */
+/** Задачи (#438): единый битриксовый селект роли «Все мои ▾» (Делаю / Поручил /
+ *  Помогаю / Наблюдаю) + селект типа «Все типы ▾» слева от поиска + пресеты
+ *  «Все доступные» и «Ждут моего решения» в строке поиска. */
 export function TasksPage() {
   const search = useSearch({ strict: false }) as { view?: string };
   const view = search.view === 'list' ? 'list' : 'kanban';
-  const [mode, setMode] = useState<TaskListMode>('my_actions');
+  const [mode, setMode] = useState<TaskListMode>('all_mine');
   const [role, setRole] = useState<MyTaskRole | undefined>(undefined);
 
   return (
@@ -112,6 +112,7 @@ function TasksSection({
   const toolbar = useListToolbar(viewKey, presets);
   // Серверный охват «Все доступные» и выбранный тип задачи (#438).
   const allAvailableActive = toolbar.filters.scope === 'all';
+  const deciderActive = toolbar.filters.role === 'decider';
   const effectiveMode: TaskListMode = allAvailableActive ? 'all' : mode;
   const filterTypeId =
     typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
@@ -122,7 +123,7 @@ function TasksSection({
   // в «Все типы» разделяет один ключ кэша с TaskKanban (0 лишних запросов).
   const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
-    role: effectiveMode === 'all_mine' ? role : undefined,
+    role: deciderActive ? 'decider' : effectiveMode === 'all_mine' ? role : undefined,
     recentClosedDays: view === 'kanban' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
   });
   const { countsByType, totalTypesCount, overdueTotal } = useMemo(() => {
@@ -151,7 +152,7 @@ function TasksSection({
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const defs = useTaskFilterDefs({
     projectVisible: projectsAvailable(),
-    deciderVisible: view === 'list',
+    deciderVisible: true,
   });
   const { data: definitions } = useCustomFieldDefinitions('task');
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
@@ -180,7 +181,6 @@ function TasksSection({
     [ext.params, split.predicates],
   );
   const overdueActive = toolbar.filters.overdue === 'yes';
-  const deciderActive = toolbar.filters.role === 'decider';
 
   // Сохранённые виды журнала (#435): личные, применение — как пресет (фильтры
   // в панель, сортировка/группировка/итоги/колонки — в свои механики).

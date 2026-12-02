@@ -59,17 +59,17 @@ export function tasksBoardFeedUrl(params: {
 }
 
 /**
- * Прогрев доски «Моих действий» в кэш заранее (#438/#1051): заменяет
+ * Прогрев стартовой доски «Все мои» в кэш заранее (#438/#1051): заменяет
  * снятый `prefetchPersonalBoard` (эндпоинты «Моего плана» больше не вызываются).
  */
 export async function prefetchTasksBoard(queryClient: QueryClient): Promise<void> {
   const stageFilter = {
-    mode: 'my_actions' as const,
+    mode: 'all_mine' as const,
     recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
   };
   const stages = await queryClient.fetchQuery(taskStagesOptions(stageFilter)).catch(() => []);
-  const columns = buildSystemStateColumns(stages, { hideEmptyClosed: true });
-  const board = tasksBoardKey({ mode: 'my_actions' });
+  const columns = buildSystemStateColumns(stages, { hideEmptyClosed: false });
+  const board = tasksBoardKey({ mode: 'all_mine' });
   await Promise.all(
     columns
       .filter((col) => col.stageIds.length > 0)
@@ -81,7 +81,7 @@ export async function prefetchTasksBoard(queryClient: QueryClient): Promise<void
               api<Paginated<TaskListItem>>(
                 tasksBoardFeedUrl({
                   stageIds: col.stageIds,
-                  mode: 'my_actions',
+                  mode: 'all_mine',
                   cursor: null,
                   limit: KANBAN_FEED_LIMIT,
                   recentClosedDays:

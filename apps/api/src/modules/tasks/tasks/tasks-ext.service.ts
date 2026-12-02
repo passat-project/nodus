@@ -72,15 +72,24 @@ export class TasksExtService {
     this.assertFields(ext, ctx);
 
     const stages = buildStageFlagIndex(stageFlags);
-    // Режим экрана (#438): my_actions = task_action_holders ∩ все видимые.
+    // Режим экрана (#438): my_actions = task_action_holders ∩ все видимые;
+    // all_mine без узкой роли включает также видимые задачи, где я держатель шага.
     const isMyActions = q.mode === 'my_actions';
+    const includeActionHoldersInMine = q.mode === 'all_mine' && !q.role;
     const scope: 'mine' | 'all' =
       isMyActions || q.mode === 'all' || q.role === 'decider'
         ? 'all'
         : q.mode === 'all_mine'
           ? 'mine'
           : q.scope;
-    const whereParts: Prisma.Sql[] = [visibleTasksSql(viewer, scope)];
+    const whereParts: Prisma.Sql[] = [
+      includeActionHoldersInMine
+        ? Prisma.sql`((${visibleTasksSql(viewer, 'mine')}) OR ((${visibleTasksSql(viewer, 'all')}) AND EXISTS (
+            SELECT 1 FROM task_action_holders h
+            WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid
+          )))`
+        : visibleTasksSql(viewer, scope),
+    ];
     if (isMyActions) {
       whereParts.push(
         Prisma.sql`EXISTS (

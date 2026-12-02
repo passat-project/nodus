@@ -55,16 +55,16 @@ const stages: TaskStageWithCount[] = [
 ];
 
 const stageFilter = {
-  mode: 'my_actions' as const,
+  mode: 'all_mine' as const,
   recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
 };
 
-/** Ключ кэша первой страницы колонки доски «Моих действий». */
+/** Ключ кэша первой страницы колонки доски «Все мои». */
 const columnKey = (stageId: string) =>
-  kanbanColumnKey(tasksBoardKey({ mode: 'my_actions' }), stageId);
+  kanbanColumnKey(tasksBoardKey({ mode: 'all_mine' }), stageId);
 const urls = () => mockedApi.mock.calls.map(([url]) => String(url));
 
-describe('предзагрузка канбана «Моих действий» (#438, #1051)', () => {
+describe('предзагрузка канбана «Все мои» (#438, #1051)', () => {
   afterEach(() => vi.clearAllMocks());
 
   it('каталог стадий и первая страница каждой колонки — под ключами доски, той же глубины', async () => {
@@ -79,14 +79,14 @@ describe('предзагрузка канбана «Моих действий» 
     expect(client.getQueryData(taskStagesOptions(stageFilter).queryKey)).toEqual(stages);
     const s1Url = tasksBoardFeedUrl({
       stageIds: ['s1'],
-      mode: 'my_actions',
+      mode: 'all_mine',
       cursor: null,
       limit: KANBAN_FEED_LIMIT,
       includePrimaryAction: true,
     });
     const s2Url = tasksBoardFeedUrl({
       stageIds: ['s2'],
-      mode: 'my_actions',
+      mode: 'all_mine',
       cursor: null,
       limit: KANBAN_FEED_LIMIT,
       includePrimaryAction: true,
@@ -95,9 +95,9 @@ describe('предзагрузка канбана «Моих действий» 
       client.getQueryData<{ items: { id: string }[] }>(columnKey('system:active'))?.items[0]?.id,
     ).toBe(s1Url);
     expect(client.getQueryData(columnKey('system:done'))).toBeDefined();
-    // Колонки грузятся после каталога стадий, с единым фильтром режима my_actions.
+    // Колонки грузятся после каталога стадий, с единым фильтром режима all_mine.
     expect(urls()).toEqual([
-      `/tasks/stages?mode=my_actions&recentClosedDays=${KANBAN_RECENT_CLOSED_DAYS}`,
+      `/tasks/stages?mode=all_mine&recentClosedDays=${KANBAN_RECENT_CLOSED_DAYS}`,
       s1Url,
       s2Url,
     ]);

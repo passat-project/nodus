@@ -34,6 +34,7 @@ import { selfChainNode, TaskDtoMapper } from './task-dto.mapper.js';
 import { buildTaskBranch } from './task-branch.js';
 import { withFormulaState } from './task-formula-state.js';
 import { stagesCatalog } from './task-stages-catalog.js';
+import { taskModeWhere } from './task-mode-where.js';
 import { TasksQueryRepository, type TaskOrder } from './tasks-query.repository.js';
 import { TasksRepository } from './tasks.repository.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
@@ -120,27 +121,13 @@ export class TasksQueryService {
     const viewer = await this.viewer(user);
     const me = user.id;
     const order = this.order(q);
-    // Режим экрана (#438): my_actions = держатель в task_action_holders ∩ все видимые;
-    // all_mine = scope 'mine'; all = scope 'all'. Без mode работает прежний scope/role.
-    const isMyActions = q.mode === 'my_actions';
-    const scope: 'mine' | 'all' =
-      isMyActions || q.mode === 'all' || q.role === 'decider'
-        ? 'all'
-        : q.mode === 'all_mine'
-          ? 'mine'
-          : q.scope;
-    const extraWhere: Prisma.TaskWhereInput[] = [];
-    if (isMyActions) extraWhere.push({ actionHolders: { some: { userId: me } } });
+    const modeWhere = taskModeWhere(viewer, me, q);
     if (q.role === 'decider') {
-      extraWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
+      modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
     }
     const { rows, sortKeys } = await this.reads.list(
       {
-        AND: [
-          visibleTasksWhere(viewer, scope),
-          ...extraWhere,
-          ...this.reads.feedFilters(q, me, new Date()),
-        ],
+        AND: [...modeWhere, ...this.reads.feedFilters(q, me, new Date())],
       },
       order,
       q.limit,
@@ -318,16 +305,8 @@ export class TasksQueryService {
    *  (`my_actions`/`all_mine`/`all`), уточнение роли, проект, тип и срез «Итог». */
   async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
-    const isMyActions = q.mode === 'my_actions';
-    const scope: 'mine' | 'all' =
-      isMyActions || q.mode === 'all' || q.role === 'decider'
-        ? 'all'
-        : q.mode === 'all_mine'
-          ? 'mine'
-          : q.scope;
     const now = new Date();
-    const and: Prisma.TaskWhereInput[] = [visibleTasksWhere(viewer, scope)];
-    if (isMyActions) and.push({ actionHolders: { some: { userId: user.id } } });
+    const and: Prisma.TaskWhereInput[] = taskModeWhere(viewer, user.id, q);
     if (q.role === 'decider') {
       and.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
     } else if (q.role === 'assignee') {

@@ -82,7 +82,7 @@ export function TaskKanban({
       : undefined);
   const isAllTypes = !filterTypeId;
   const effectiveRole =
-    mode === 'all_mine' ? role : filter?.state.role === 'decider' ? 'decider' : undefined;
+    filter?.state.role === 'decider' ? 'decider' : mode === 'all_mine' ? role : undefined;
 
   const { data: rawStages, isPlaceholderData: stagesPlaceholder } = useTaskStages({
     mode,

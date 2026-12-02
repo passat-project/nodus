@@ -31,6 +31,11 @@ export function isTaskOverdue(t: TaskListItem, now: number): boolean {
  *  быстрое применение кликом; «скрепка» — любой пресет по умолчанию. */
 export const taskBuiltinPresets: FilterPreset[] = [
   { id: 'all-available', name: ui.tasks.scopeAll, state: { scope: 'all' } },
+  {
+    id: 'mine-decisions',
+    name: ui.tasks.presetDecisions,
+    state: { role: 'decider' },
+  },
   { id: 'active', name: ui.tasks.stageStates.active, state: { systemState: 'active' } },
   { id: 'mine-assignee', name: ui.tasks.roles.assignee, state: { role: 'assignee' } },
   { id: 'mine-creator', name: ui.tasks.roles.creator, state: { role: 'creator' } },
@@ -46,17 +51,8 @@ export const taskBuiltinPresets: FilterPreset[] = [
   { id: 'done', name: ui.tasks.stageStates.closed, state: { systemState: 'closed' } },
 ];
 
-/** Пресеты СПИСКА задач: «Ждут моего решения» живёт только здесь (#433).
- *  В канбане («Мой план») и в журналах проектов/сотрудника его нет: личная
- *  доска и чужие фиды не серверный срез решающих. */
-export const taskListPresets: FilterPreset[] = [
-  ...taskBuiltinPresets,
-  {
-    id: 'mine-decisions',
-    name: ui.tasks.presetDecisions,
-    state: { role: 'decider' },
-  },
-];
+/** Пресеты СПИСКА задач: совпадают с общим набором (включая «Ждут моего решения»). */
+export const taskListPresets: FilterPreset[] = taskBuiltinPresets;
 
 /** Крайний срок в диапазоне дат: день — локальный, как в чипе срока
  *  (`formatDateTime`); UTC-срез терял сроки сразу после местной полуночи. */

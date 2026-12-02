@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+
+import type { Viewer } from '../access/task-visibility.js';
+import { taskModeWhere } from './task-mode-where.js';
+
+/** Unit-тесты среза режимов экрана «Задачи» (#438). */
+describe('taskModeWhere (#438)', () => {
+  const viewer: Viewer = {
+    id: 'u-1',
+    permissions: [],
+    subordinateIds: [],
+    visibleProjectIds: [],
+    hiddenProjectIds: [],
+    deciderTaskIds: [],
+    pressTaskIds: [],
+  };
+
+  it('all_mine без узкой роли объединяет моё участие с видимыми задачами из task_action_holders', () => {
+    const parts = taskModeWhere(viewer, 'u-1', { mode: 'all_mine', scope: 'mine' });
+    expect(parts).toHaveLength(1);
+    const root = parts[0] as { OR?: unknown[] };
+    expect(Array.isArray(root.OR)).toBe(true);
+    expect(root.OR).toHaveLength(2);
+    expect(JSON.stringify(root.OR![1])).toContain('actionHolders');
+  });
+
+  it('all_mine с уточнением роли (assignee) использует строгое scope=mine без широкого OR', () => {
+    const parts = taskModeWhere(viewer, 'u-1', {
+      mode: 'all_mine',
+      role: 'assignee',
+      scope: 'mine',
+    });
+    expect(parts).toHaveLength(1);
+    expect(JSON.stringify(parts[0])).not.toContain('actionHolders');
+  });
+
+  it('my_actions требует и видимость all, и запись в task_action_holders', () => {
+    const parts = taskModeWhere(viewer, 'u-1', { mode: 'my_actions', scope: 'mine' });
+    expect(parts).toHaveLength(2);
+    expect(parts[1]).toEqual({ actionHolders: { some: { userId: 'u-1' } } });
+  });
+});
