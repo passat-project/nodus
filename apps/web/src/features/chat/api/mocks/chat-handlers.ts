@@ -1,7 +1,5 @@
-import type { ChatMessage, ConversationListItem, MessageAttachment } from '@nodus/contracts';
+import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 import {
-  conversationUpdateBodySchema,
-  createConversationBodySchema,
   ErrorCode,
   readConversationBodySchema,
   saveConversationDraftBodySchema,
@@ -12,7 +10,7 @@ import { http, HttpResponse } from 'msw';
 
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import { demoTasks } from '../../../../shared/mocks/data/tasks.js';
-import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.js';
+import { demoUserListItems } from '../../../../shared/mocks/data/users.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { decodeSeqCursor, encodeSeqCursor } from './chat-mock-cursor.js';
 import { chatMutationHandlers } from './chat-mutation-handlers.js';
@@ -487,76 +485,6 @@ const conversationHandlers = [
         }
       : null;
     return HttpResponse.json(conversation.draft);
-  }),
-
-  /** Создание группового чата/канала (#91, реф окна Bitrix24): владелец —
-   *  первый участник, матрица прав — дефолты сервера, аватарка — цветная
-   *  заглушка из инициалов до старта MinIO (#57, право загрузки changeInfo). */
-  http.post('/api/v1/chat/conversations', async ({ request }) => {
-    const parsed = createConversationBodySchema.safeParse(await request.json());
-    if (!parsed.success)
-      return HttpResponse.json(
-        { code: ErrorCode.VALIDATION_FAILED, message: 'Invalid body' },
-        { status: 422 },
-      );
-    const members = (parsed.data.memberIds ?? [])
-      .filter((id) => demoUserListItems.some((u) => u.id === id))
-      .map((id) => userRef(id));
-    const conversation: ConversationListItem = {
-      id: crypto.randomUUID(),
-      type: parsed.data.type,
-      title: parsed.data.title,
-      avatarUrl: null,
-      myRole: 'owner',
-      permissions: {
-        changeInfo: 'admin',
-        addMembers: 'member',
-        removeMembers: 'admin',
-        post: 'member',
-        manageSettings: 'owner',
-      },
-      draft: null,
-      visibility: parsed.data.visibility ?? 'closed',
-      description: parsed.data.description ?? null,
-      project: null,
-      task: null,
-      letter: null,
-      membersPreview: [actorUserRef(), ...members],
-      membersCount: 1 + members.length,
-      lastMessage: null,
-      lastActivityAt: null,
-      unreadCount: 0,
-      myLastReadSeq: 0,
-      pinned: false,
-      muted: false,
-      snoozed: false,
-    };
-    demoConversations.unshift(conversation);
-    return HttpResponse.json(conversation, { status: 201 });
-  }),
-
-  /** Контекстное меню беседы (ПКМ, реф Битрикс24, вердикт 14.09.2026):
-   *  закрепить / звук / «посмотреть позже» / скрыть из списка. */
-  http.patch('/api/v1/chat/conversations/:id', async ({ params, request }) => {
-    const parsed = conversationUpdateBodySchema.safeParse(await request.json());
-    if (!parsed.success)
-      return HttpResponse.json(
-        { code: ErrorCode.VALIDATION_FAILED, message: 'Invalid body' },
-        { status: 422 },
-      );
-    const conversation = demoConversations.find((c) => c.id === params.id);
-    if (!conversation)
-      return HttpResponse.json(
-        { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
-        { status: 404 },
-      );
-    const { hidden, ...flags } = parsed.data;
-    Object.assign(conversation, flags);
-    if (hidden !== undefined) {
-      if (hidden) hiddenConversations.add(conversation.id);
-      else hiddenConversations.delete(conversation.id);
-    }
-    return HttpResponse.json(conversation);
   }),
 ];
 
