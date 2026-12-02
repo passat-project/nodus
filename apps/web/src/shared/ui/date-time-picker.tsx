@@ -1,15 +1,8 @@
 /* eslint-disable nodus-internal/max-lines-warn -- пикер даты и времени: календарь, годовой блок и время одним примитивом (#1100) */
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isValidElement, useMemo, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 
 import {
@@ -18,9 +11,9 @@ import {
   normalizeTimeInput,
   parseTime,
   quickOptionDate,
-  stepTimeOption,
   type QuickOptionId,
 } from './date-time-grid.js';
+import { TimeSelect } from './time-select.js';
 
 const dayMonthFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
 const monthYearFmt = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' });
@@ -48,69 +41,6 @@ function sameDay(a: Date, b: Date): boolean {
 
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
 const MINUTE_OPTIONS = Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0'));
-
-/** Компактный выбор часа или минуты в подвале пикера: клик, стрелки или колесо мыши (#1100). */
-function TimeSelect({
-  value,
-  options,
-  label,
-  onChange,
-}: {
-  value: string;
-  options: readonly string[];
-  label: string;
-  onChange: (next: string) => void;
-}) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const latestRef = useRef({ value, options, onChange });
-  latestRef.current = { value, options, onChange };
-
-  // Нативный слушатель с `{ passive: false }`: React 19 регистрирует проп
-  // `onWheel` пассивно, из-за чего `preventDefault()` игнорируется и прокрутка
-  // уходит на контейнер под поповером (#1100).
-  useEffect(() => {
-    const el = triggerRef.current;
-    if (!el) return;
-    const handleWheel = (event: WheelEvent) => {
-      if (event.deltaY === 0) return;
-      event.preventDefault();
-      const { value: cur, options: opts, onChange: emit } = latestRef.current;
-      emit(stepTimeOption(opts, cur, event.deltaY < 0 ? 1 : -1));
-    };
-    el.addEventListener('wheel', handleWheel, { passive: false });
-    return () => el.removeEventListener('wheel', handleWheel);
-  }, []);
-
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger
-        ref={triggerRef}
-        className="h-7 w-16 px-2 text-sm tabular-nums [&>svg]:size-3 [&>svg]:opacity-60"
-        aria-label={label}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      {/* Ширина выпадашки строго по узкому триггеру (min-w-0 снимает базовый
-          min-w-36 из SelectContent); галочка скрыта, единый размер шрифта
-          text-sm, текущий выбор подсвечен ховером (#1100). */}
-      <SelectContent
-        position="popper"
-        align="start"
-        className="max-h-40 w-(--radix-select-trigger-width) min-w-0"
-      >
-        {options.map((item) => (
-          <SelectItem
-            key={item}
-            value={item}
-            className="justify-center px-2 py-1 text-sm tabular-nums data-[state=checked]:bg-accent data-[state=checked]:font-medium data-[state=checked]:text-accent-foreground [&>span:first-child]:hidden"
-          >
-            {item}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
 
 /** Время значения для подписи триггера: НЕ локальный ввод поповера (timeStr),
  *  иначе внешний префилл/повторный монтаж показывали бы дефолтные 17:00. */

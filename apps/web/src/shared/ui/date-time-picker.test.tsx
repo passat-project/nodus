@@ -86,13 +86,17 @@ describe('DateTimePicker: выбор года (#923)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Время начала' }));
     fireEvent.click(screen.getByRole('combobox', { name: 'Время: часы' }));
     const listbox = screen.getByRole('listbox');
-    const content = listbox.closest('[data-slot="select-content"]');
+    const content = listbox.closest('[data-slot="time-select-content"]');
     expect(content?.className).toContain('min-w-0');
-    expect(content?.className).toContain('w-(--radix-select-trigger-width)');
+    expect(content?.className).toContain('w-(--radix-popover-trigger-width)');
+    // Обе компактные стрелки прокрутки (h-5) всегда в DOM — список не прыгает на краях.
+    expect(content?.querySelector('[data-slot="time-scroll-up"]')?.className).toContain('h-5');
+    expect(content?.querySelector('[data-slot="time-scroll-down"]')?.className).toContain('h-5');
+    const option09 = screen.getByRole('option', { name: '09' });
+    expect(option09.className).toContain('text-sm');
+    expect(option09.className).toContain('bg-accent');
+    expect(option09.querySelector('svg')).toBeNull();
     const option15 = screen.getByRole('option', { name: '15' });
-    expect(option15.className).toContain('text-sm');
-    expect(option15.className).toContain('[&>span:first-child]:hidden');
-    expect(option15.className).toContain('data-[state=checked]:bg-accent');
     fireEvent.click(option15);
     expect(onChange).toHaveBeenCalledTimes(1);
     const updatedHour = onChange.mock.calls[0]?.[0] as Date;
@@ -188,5 +192,41 @@ describe('DateTimePicker: пикер времени — колесо и вста
 
     fireEvent.paste(hoursTrigger, { clipboardData: { getData: () => '25:00' } });
     expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('стрелки клавиатуры меняют часы, а кнопки прокрутки сдвигают список без исчезновения', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 0)}
+        onChange={onChange}
+        ariaLabel="Крайний срок"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
+    const hoursTrigger = screen.getByRole('combobox', { name: 'Время: часы' });
+
+    fireEvent.keyDown(hoursTrigger, { key: 'ArrowDown' });
+    expect((onChange.mock.calls[0]?.[0] as Date).getHours()).toBe(10);
+    fireEvent.keyDown(hoursTrigger, { key: 'ArrowUp' });
+    expect((onChange.mock.calls[1]?.[0] as Date).getHours()).toBe(9);
+
+    fireEvent.click(hoursTrigger);
+    const listbox = screen.getByRole('listbox');
+    Object.defineProperty(listbox, 'clientHeight', { value: 144, configurable: true });
+    Object.defineProperty(listbox, 'scrollHeight', { value: 672, configurable: true });
+    listbox.scrollTop = 100;
+    fireEvent.scroll(listbox);
+
+    const content = listbox.closest('[data-slot="time-select-content"]')!;
+    const upBtn = content.querySelector('[data-slot="time-scroll-up"]') as HTMLButtonElement;
+    const downBtn = content.querySelector('[data-slot="time-scroll-down"]') as HTMLButtonElement;
+    expect(upBtn.disabled).toBe(false);
+    expect(downBtn.disabled).toBe(false);
+
+    fireEvent.click(downBtn);
+    expect(listbox.scrollTop).toBeGreaterThan(100);
+    fireEvent.click(upBtn);
+    expect(listbox.scrollTop).toBe(100);
   });
 });
