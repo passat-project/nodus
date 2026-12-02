@@ -62,7 +62,7 @@ export function KbEditorToolbar({
       editor.chain().focus().extendMarkRange('link').unsetLink().run();
       return;
     }
-    if (!/^(https?:\/\/|mailto:|\/|\?cards=|#)/i.test(trimmed)) return;
+    if (!/^(https?:\/\/|mailto:|\/(?!\/)|\?cards=|#)/i.test(trimmed)) return;
     editor.chain().focus().extendMarkRange('link').setLink({ href: trimmed }).run();
   };
 

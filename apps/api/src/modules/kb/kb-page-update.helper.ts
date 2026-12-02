@@ -42,8 +42,7 @@ export function buildKbPageUpdatePlan(
   actorId: string,
 ): KbPageUpdatePlan {
   const nextTitle = input.title ?? current.title;
-  const nextContent =
-    current.kind === 'folder' ? '' : (input.contentMarkdown ?? current.contentMarkdown);
+  const nextContent = input.contentMarkdown ?? current.contentMarkdown;
   const contentChanged = nextTitle !== current.title || nextContent !== current.contentMarkdown;
   const nextStatus = input.status ?? current.status;
   const nextVersion = contentChanged ? lockedVersion + 1 : lockedVersion;
@@ -51,9 +50,7 @@ export function buildKbPageUpdatePlan(
 
   const patch: KbPageUpdatePlan['patch'] = {
     ...(input.title !== undefined ? { title: nextTitle } : {}),
-    ...(input.contentMarkdown !== undefined && current.kind === 'page'
-      ? { contentMarkdown: nextContent }
-      : {}),
+    ...(input.contentMarkdown !== undefined ? { contentMarkdown: nextContent } : {}),
     ...(contentChanged
       ? {
           contentSha: computeKbContentSha(nextTitle, nextContent),

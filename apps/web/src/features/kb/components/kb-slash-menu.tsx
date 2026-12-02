@@ -139,6 +139,22 @@ export interface SlashMenuState {
   left: number;
 }
 
+/** Определяет активный триггер слэш-команды `/` перед курсором и вычисляет координаты попапа. */
+export function detectKbSlashState(editor: Editor): SlashMenuState | null {
+  const { from } = editor.state.selection;
+  const textBefore = editor.state.doc.textBetween(Math.max(0, from - 32), from, '\n');
+  const match = /(?:^|\s)(\/([^\s/]*))$/.exec(textBefore);
+  if (!match || !match[1]) return null;
+  const coords = editor.view.coordsAtPos(from);
+  return {
+    from: from - match[1].length,
+    to: from,
+    query: match[2] ?? '',
+    top: Math.min(window.innerHeight - 280, coords.bottom + 6),
+    left: Math.min(window.innerWidth - 270, coords.left),
+  };
+}
+
 /**
  * Слэш-меню вставки блоков `/` для визуального редактора Tiptap (#1208).
  */

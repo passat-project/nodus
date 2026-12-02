@@ -74,4 +74,21 @@ describe('markdown-sections (#1208)', () => {
     expect(text).not.toContain('---');
     expect(extractPlainTextFromMarkdown(md, 20).length).toBeLessThanOrEqual(20);
   });
+
+  it('работает за линейное время O(N) без ReDoS на adversarial-строках большого размера', () => {
+    const samples = [
+      `# ${'#'.repeat(200_000)}x`,
+      `${' '.repeat(200_000)}x`,
+      '![a]('.repeat(50_000),
+      '[a]('.repeat(50_000),
+      `${'['.repeat(100_000)}]`,
+    ];
+
+    const startedAt = Date.now();
+    for (const sample of samples) {
+      splitMarkdownIntoSections(sample);
+      extractPlainTextFromMarkdown(sample);
+    }
+    expect(Date.now() - startedAt).toBeLessThan(1_500);
+  });
 });

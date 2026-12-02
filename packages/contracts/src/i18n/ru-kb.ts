@@ -1,5 +1,5 @@
 /**
- * Русские UI-строки модуля «База знаний» (#1208, ADR-0058, I15).
+ * Русские UI-строки модуля «База знаний» (#1208, ADR-0059, I15).
  * Секция вынесена из `ru.ts` (лимит строк I5) и собирается в `ui.kb`.
  */
 export const kbStrings = {
@@ -87,6 +87,7 @@ export const kbStrings = {
   attachments: 'Вложения и изображения',
   uploadFile: 'Загрузить файл',
   uploadImage: 'Вставить изображение',
+  externalImageBlocked: 'Внешнее изображение скрыто',
   insertIntoText: 'Вставить в текст',
   removeAttachment: 'Отвязать файл',
   fileUploaded: 'Файл загружен',

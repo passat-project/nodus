@@ -44,13 +44,17 @@ describe('KbMarkdownView', () => {
     expect(imgs[0]?.getAttribute('alt')).toBe('Своя');
   });
 
-  it('вырезает опасные javascript:-ссылки и сырой HTML <script>', () => {
-    const md = `[Клик](javascript:alert(1))\n\n<script>window.__xss=1</script>\n\nОбычный текст`;
+  it('вырезает опасные javascript:-ссылки, protocol-relative // и сырой HTML <script>', () => {
+    const md = `[Клик](javascript:alert(1))\n\n[Фишинг](//evil.example/phish)\n\n<script>window.__xss=1</script>\n\nОбычный текст`;
     const { container } = render(<KbMarkdownView markdown={md} />);
 
     expect(container.querySelector('script')).toBeNull();
-    const link = container.querySelector('a');
-    expect(link?.getAttribute('href') ?? '').not.toContain('javascript:');
+    const links = Array.from(container.querySelectorAll('a')).map(
+      (a) => a.getAttribute('href') ?? '',
+    );
+    expect(links.every((href) => !href.includes('javascript:') && !href.startsWith('//'))).toBe(
+      true,
+    );
     expect(screen.getByText('Обычный текст')).toBeTruthy();
   });
 

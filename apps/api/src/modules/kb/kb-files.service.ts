@@ -108,15 +108,26 @@ export class KbFilesService {
     }
   }
 
-  /** Отвязывает файл от статьи; доступ через `KbFileAccessContributor` исчезает мгновенно. */
+  /**
+   * Отвязывает файл от статьи и физически удаляет объект из `FILE_STORAGE`, если он был
+   * привязан именно к этой статье (`deleted > 0`) и больше нигде в БЗ не используется.
+   * Это предотвращает возврат доступа бывшему автору через owner-фолбэк `OfficeSessionService`.
+   */
   async deleteFile(actor: KbActor, pageId: string, fileId: string): Promise<void> {
     const page = await this.repository.findById(pageId);
     if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
     const spaceAccess = await this.access.resolveSpaceAccess(page.space, actor, { fresh: true });
     this.access.assertSpaceWritable(spaceAccess);
 
-    await this.txRunner.run(async (tx) => {
-      await this.repository.detachFile(tx, pageId, fileId);
+    const shouldRemoveObject = await this.txRunner.run(async (tx) => {
+      const deleted = await this.repository.detachFile(tx, pageId, fileId);
+      if (deleted === 0) return false;
+      const remaining = await this.repository.countFileBindings(tx, fileId);
+      return remaining === 0;
     });
+
+    if (shouldRemoveObject) {
+      await this.storage.remove([fileId]).catch(() => undefined);
+    }
   }
 }

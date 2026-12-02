@@ -185,4 +185,23 @@ describe('KbAccessService', () => {
       true,
     );
   });
+
+  it('после смены куратора первоначальный создатель без правил доступа теряет доступ к закрытой БЗ', async () => {
+    const { service } = createHarness();
+    const space = baseCorporate({
+      createdById: actor.id,
+      curatorId: '00000000-0000-4000-8000-000000000099',
+      readMode: 'restricted',
+      editMode: 'restricted',
+      accessRules: [],
+    });
+
+    const access = await service.resolveSpaceAccess(space, actor);
+    expect(access).toEqual({
+      canRead: false,
+      canEdit: false,
+      canManage: false,
+      readOnlyReason: 'no_edit_access',
+    });
+  });
 });

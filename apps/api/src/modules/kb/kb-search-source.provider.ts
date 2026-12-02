@@ -50,11 +50,38 @@ type SearchPageRow = {
   };
 };
 
+/** Узел дерева БЗ со статусом для проверки цепочки опубликованных предков в поиске. */
+interface KbSearchTreeNode extends KbPathNode {
+  status: string;
+}
+
+/**
+ * Проверяет, что все предки узла `nodeId` в дереве базы знаний имеют статус `published`.
+ * Исключает индексацию статей под черновыми/архивными родителями и утечку их названий в `pathLabel`.
+ */
+function hasOnlyPublishedAncestors(
+  nodeId: string,
+  treeById: ReadonlyMap<string, KbSearchTreeNode> | undefined,
+): boolean {
+  if (!treeById) return true;
+  const visited = new Set<string>([nodeId]);
+  let current = treeById.get(nodeId);
+  while (current?.parentId) {
+    if (visited.has(current.parentId)) return false;
+    visited.add(current.parentId);
+    const parent = treeById.get(current.parentId);
+    if (!parent || parent.status !== 'published') return false;
+    current = parent;
+  }
+  return true;
+}
+
 /**
  * Источник поисковой проекции `search_documents` для статей модуля «База знаний» (#1208, ADR-0052).
  *
  * Индексирует ТОЛЬКО опубликованные статьи (`kind = 'page' AND status = 'published'`)
- * в активных (неархивных) базах знаний. Черновики, архивные статьи, папки и удалённые узлы
+ * в активных (неархивных) базах знаний, у которых все предки также `published`.
+ * Черновики, статьи под черновиками, архивные статьи, папки и удалённые узлы
  * отдаются как tombstone `deleted: true`.
  */
 @Injectable()
@@ -80,7 +107,8 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     const docs: SearchSourceDocument[] = [];
     for (const id of uniqueIds) {
       const row = byId.get(id);
-      if (!row || !this.isIndexable(row)) {
+      const tree = row ? trees.get(row.spaceId) : undefined;
+      if (!row || !this.isIndexable(row) || !hasOnlyPublishedAncestors(row.id, tree)) {
         docs.push({
           type: 'kb_page',
           id,
@@ -89,7 +117,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
         });
         continue;
       }
-      docs.push(this.toSearchRow(row, trees.get(row.spaceId)));
+      docs.push(this.toSearchRow(row, tree));
     }
     return docs;
   }
@@ -118,7 +146,9 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const trees = await this.loadTreesBySpaceIds(pageRows.map((row) => row.spaceId));
-    const docs = pageRows.map((row) => this.toSearchRow(row, trees.get(row.spaceId)));
+    const docs = pageRows
+      .filter((row) => hasOnlyPublishedAncestors(row.id, trees.get(row.spaceId)))
+      .map((row) => this.toSearchRow(row, trees.get(row.spaceId)));
     const last = pageRows[pageRows.length - 1];
 
     return {
@@ -138,7 +168,8 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     const trees = await this.loadTreesBySpaceIds(activeRows.length > 0 ? [spaceId] : []);
 
     return rows.map((row) => {
-      if (!this.isIndexable(row)) {
+      const tree = trees.get(row.spaceId);
+      if (!this.isIndexable(row) || !hasOnlyPublishedAncestors(row.id, tree)) {
         return {
           type: 'kb_page',
           id: row.id,
@@ -146,7 +177,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
           sourceUpdatedAt: row.updatedAt,
         };
       }
-      return this.toSearchRow(row, trees.get(row.spaceId));
+      return this.toSearchRow(row, tree);
     });
   }
 
@@ -196,17 +227,17 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Загружает плоские карты узлов дерева для пачки баз знаний (без N+1). */
+  /** Загружает плоские карты узлов дерева (включая статус) для пачки баз знаний (без N+1). */
   private async loadTreesBySpaceIds(
     spaceIds: readonly string[],
-  ): Promise<Map<string, Map<string, KbPathNode>>> {
+  ): Promise<Map<string, Map<string, KbSearchTreeNode>>> {
     const unique = [...new Set(spaceIds)];
-    const result = new Map<string, Map<string, KbPathNode>>();
+    const result = new Map<string, Map<string, KbSearchTreeNode>>();
     if (unique.length === 0) return result;
 
     const nodes = await this.prisma.kbPage.findMany({
       where: { spaceId: { in: unique } },
-      select: { id: true, spaceId: true, parentId: true, kind: true, title: true },
+      select: { id: true, spaceId: true, parentId: true, kind: true, title: true, status: true },
     });
     for (const node of nodes) {
       let byId = result.get(node.spaceId);

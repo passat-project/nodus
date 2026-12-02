@@ -7,7 +7,6 @@ import {
   type MoveKbPageInput,
   type UpdateKbPageInput,
 } from '@nodus/contracts';
-import { toast } from 'sonner';
 
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import {
@@ -242,7 +241,6 @@ export function useKbPageFiles(pageId: string) {
     },
     onError: (err) => {
       toastApiError(err);
-      toast.dismiss();
     },
   });
   const remove = useMutation({

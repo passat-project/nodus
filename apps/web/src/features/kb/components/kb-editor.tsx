@@ -4,11 +4,11 @@ import StarterKit from '@tiptap/starter-kit';
 import { Markdown } from '@tiptap/markdown';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
-import Image from '@tiptap/extension-image';
 import { Placeholder } from '@tiptap/extensions';
 import { ErrorCode, errorMessages, KB_LIMITS, ui, type KbPageAttachment } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { KbBubbleMenu } from './kb-bubble-menu.js';
 import { KbCallout } from './kb-callout-extension.js';
 import {
   hydrateKbFileUrls as hydrateFileUrls,
@@ -18,7 +18,8 @@ import {
   type KbVersionConflictInfo,
 } from './kb-editor-helpers.js';
 import { KbEditorToolbar } from './kb-editor-toolbar.js';
-import { KbSlashMenu, type SlashMenuState } from './kb-slash-menu.js';
+import { createKbSafeImageExtension } from './kb-safe-image-extension.js';
+import { detectKbSlashState, KbSlashMenu, type SlashMenuState } from './kb-slash-menu.js';
 import './kb-editor.css';
 
 export type { KbVersionConflictInfo } from './kb-editor-helpers.js';
@@ -71,6 +72,23 @@ export function KbEditor({
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const uploadedAttachmentsRef = useRef<KbPageAttachment[]>([]);
+  /** Проверяет, принадлежит ли URL изображения подтверждённым вложениям текущей статьи (ADR-0059). */
+  const isAllowedImageUrl = useCallback((src: string) => {
+    const trimmed = src.trim();
+    if (!trimmed) return false;
+    return (
+      attachmentsRef.current.some((a) => a.url === trimmed) ||
+      uploadedAttachmentsRef.current.some((a) => a.url === trimmed)
+    );
+  }, []);
+  const safeImageExtension = useMemo(
+    () =>
+      createKbSafeImageExtension(isAllowedImageUrl).configure({
+        inline: false,
+        allowBase64: false,
+      }),
+    [isAllowedImageUrl],
+  );
 
   const allAttachments = useMemo(
     () => [...attachments, ...uploadedAttachmentsRef.current],
@@ -110,6 +128,9 @@ export function KbEditor({
   );
 
   const editor = useEditor({
+    // Ререндер на транзакции обязателен в Tiptap v3 для актуального состояния тулбара,
+    // меню действий таблицы (строки/столбцы) и плавающей панели выделения.
+    shouldRerenderOnTransaction: true,
     extensions: [
       StarterKit.configure({
         link: {
@@ -126,7 +147,7 @@ export function KbEditor({
       TableCell,
       TaskList,
       TaskItem.configure({ nested: true }),
-      Image.configure({ inline: false, allowBase64: false }),
+      safeImageExtension,
       Placeholder.configure({ placeholder: t.editorPlaceholder }),
       KbCallout,
     ],
@@ -142,7 +163,7 @@ export function KbEditor({
         );
         if (files.length === 0) return false;
         event.preventDefault();
-        for (const file of files) void handleImageUpload(file, editor);
+        files.forEach((file) => void handleImageUpload(file, editor));
         return true;
       },
       handleDrop: (_view, event) => {
@@ -151,7 +172,7 @@ export function KbEditor({
         );
         if (files.length === 0) return false;
         event.preventDefault();
-        for (const file of files) void handleImageUpload(file, editor);
+        files.forEach((file) => void handleImageUpload(file, editor));
         return true;
       },
     },
@@ -162,23 +183,7 @@ export function KbEditor({
         ...uploadedAttachmentsRef.current,
       ]);
       setRawMarkdown(md);
-
-      // Отслеживание триггера слэш-меню `/` в начале слова/строки.
-      const { from } = current.state.selection;
-      const textBefore = current.state.doc.textBetween(Math.max(0, from - 32), from, '\n');
-      const match = /(?:^|\s)(\/([^\s/]*))$/.exec(textBefore);
-      if (match && match[1]) {
-        const coords = current.view.coordsAtPos(from);
-        setSlashState({
-          from: from - match[1].length,
-          to: from,
-          query: match[2] ?? '',
-          top: Math.min(window.innerHeight - 280, coords.bottom + 6),
-          left: Math.min(window.innerWidth - 270, coords.left),
-        });
-      } else {
-        setSlashState(null);
-      }
+      setSlashState(detectKbSlashState(current));
     },
   });
 
@@ -282,12 +287,15 @@ export function KbEditor({
             <div className="min-h-[22rem]">
               <EditorContent editor={editor} />
               {editor ? (
-                <KbSlashMenu
-                  editor={editor}
-                  state={slashState}
-                  onClose={() => setSlashState(null)}
-                  onPickImage={() => fileInputRef.current?.click()}
-                />
+                <>
+                  <KbBubbleMenu editor={editor} />
+                  <KbSlashMenu
+                    editor={editor}
+                    state={slashState}
+                    onClose={() => setSlashState(null)}
+                    onPickImage={() => fileInputRef.current?.click()}
+                  />
+                </>
               ) : null}
             </div>
           ) : (

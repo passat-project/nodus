@@ -122,7 +122,7 @@
 ## Дополнение (02.12.2026, #1208)
 
 - **Статьи базы знаний (`kb_page`)** подключены шестым источником поисковой
-  проекции (ADR-0058): добавлена nullable-колонка `search_documents.space_id` с
+  проекции (ADR-0059): добавлена nullable-колонка `search_documents.space_id` с
   индексом `search_documents_space_id_idx` и `acl_kind = 'kb'`.
 - Pre-filter видимости получает список доступных пользователю активных баз через
   read-порт `KB_VISIBILITY_READER` (`KbPortsModule` → `SearchModule`), при

@@ -47,7 +47,7 @@ const NO_ACCESS: KbSpaceAccessState = {
 };
 
 /**
- * Единая служба расчёта прав доступа модуля «База знаний» (#1208, ADR-0058).
+ * Единая служба расчёта прав доступа модуля «База знаний» (#1208, ADR-0059).
  *
  * Реализует два слоя прав:
  * 1) глобальные права модуля (`kb.space.create`, `kb.manage_all`);
@@ -297,10 +297,10 @@ export class KbAccessService {
     actor: KbActor,
     ctx: ResolvedActorContext,
   ): KbSpaceAccessState {
+    // Управляемый доступ: глобальное право `kb.manage_all` либо текущий куратор базы
+    // (при создании `curatorId` ставится на создателя, но при смене куратора доступ отзывается).
     const canManage =
-      actor.permissions.includes(Permission.KB_MANAGE_ALL) ||
-      space.curatorId === actor.id ||
-      space.createdById === actor.id;
+      actor.permissions.includes(Permission.KB_MANAGE_ALL) || space.curatorId === actor.id;
 
     if (space.archivedAt) {
       if (!canManage) return NO_ACCESS;

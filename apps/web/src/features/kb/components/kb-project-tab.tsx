@@ -31,6 +31,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
 
   const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+  const [workspaceDirty, setWorkspaceDirty] = useState(false);
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
 
   if (isLoading || !data) {
@@ -76,6 +77,9 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
             <button
               type="button"
               onClick={() => {
+                if (resolvedSpaceId === data.ownSpace!.id) return;
+                if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
+                setWorkspaceDirty(false);
                 setActiveSpaceId(data.ownSpace!.id);
                 setSelectedPageId(null);
               }}
@@ -104,6 +108,9 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
               <button
                 type="button"
                 onClick={() => {
+                  if (resolvedSpaceId === linked.id) return;
+                  if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
+                  setWorkspaceDirty(false);
                   setActiveSpaceId(linked.id);
                   setSelectedPageId(null);
                 }}
@@ -163,9 +170,11 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
       {resolvedSpaceId ? (
         <div className="min-h-0 flex-1">
           <KbSpaceWorkspace
+            key={resolvedSpaceId}
             spaceId={resolvedSpaceId}
             selectedPageId={selectedPageId}
             onSelectPage={setSelectedPageId}
+            onDirtyChange={setWorkspaceDirty}
             embedded
           />
         </div>

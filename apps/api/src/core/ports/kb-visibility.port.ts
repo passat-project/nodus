@@ -3,7 +3,7 @@ import type { AuthUser, KbSpaceKind } from '@nodus/contracts';
 
 /**
  * Краткие метаданные базы знаний для гидратации результатов глобального поиска
- * (#1208, ADR-0058/ADR-0052): переименование базы не требует переиндексации.
+ * (#1208, ADR-0059/ADR-0052): переименование базы не требует переиндексации.
  */
 export interface KbSpaceSearchMeta {
   id: string;

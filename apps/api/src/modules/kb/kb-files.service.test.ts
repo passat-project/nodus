@@ -14,7 +14,12 @@ describe('KbFilesService', () => {
   const fileId = '00000000-0000-4000-8000-000000000200';
   const writableAccess = { canRead: true, canEdit: true, canManage: false, readOnlyReason: null };
 
-  function makeService(overrides?: { pageFilesCount?: number; attachThrows?: boolean }) {
+  function makeService(overrides?: {
+    pageFilesCount?: number;
+    attachThrows?: boolean;
+    detachCount?: number;
+    remainingBindings?: number;
+  }) {
     const repo = {
       findById: vi.fn().mockResolvedValue({
         id: pageId,
@@ -26,7 +31,8 @@ describe('KbFilesService', () => {
       attachFile: overrides?.attachThrows
         ? vi.fn().mockRejectedValue(new Error('db write failed'))
         : vi.fn().mockResolvedValue({ createdAt: new Date('2026-12-02T10:00:00.000Z') }),
-      detachFile: vi.fn().mockResolvedValue(1),
+      detachFile: vi.fn().mockResolvedValue(overrides?.detachCount ?? 1),
+      countFileBindings: vi.fn().mockResolvedValue(overrides?.remainingBindings ?? 0),
     };
     const access = {
       resolveSpaceAccess: vi.fn().mockResolvedValue(writableAccess),
@@ -113,5 +119,21 @@ describe('KbFilesService', () => {
       ),
     ).rejects.toThrow('db write failed');
     expect(storage.remove).toHaveBeenCalledWith([fileId]);
+  });
+
+  it('deleteFile удаляет объект из FILE_STORAGE только при отвязке последней привязки (без IDOR)', async () => {
+    const orphan = makeService({ detachCount: 1, remainingBindings: 0 });
+    await orphan.service.deleteFile(actor, pageId, fileId);
+    expect(orphan.storage.remove).toHaveBeenCalledWith([fileId]);
+
+    // Чужой fileId (не привязан к этой странице) не трогает хранилище.
+    const foreign = makeService({ detachCount: 0, remainingBindings: 0 });
+    await foreign.service.deleteFile(actor, pageId, fileId);
+    expect(foreign.storage.remove).not.toHaveBeenCalled();
+
+    // Если файл ещё привязан к другой странице, объект сохраняется.
+    const shared = makeService({ detachCount: 1, remainingBindings: 1 });
+    await shared.service.deleteFile(actor, pageId, fileId);
+    expect(shared.storage.remove).not.toHaveBeenCalled();
   });
 });

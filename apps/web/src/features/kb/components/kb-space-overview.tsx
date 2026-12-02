@@ -11,6 +11,7 @@ import {
 } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
+import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { formatListTimestamp } from '../../../shared/lib/format.js';
 import { KbMarkdownView } from './kb-markdown-view.js';
@@ -198,10 +199,20 @@ export function KbPageReaderBody({
       <div className="mx-auto max-w-3xl">
         <h1 className="mb-5 text-2xl font-semibold tracking-tight text-foreground">{page.title}</h1>
         {page.kind === 'folder' ? (
-          <div className="rounded-xl border border-border bg-muted/30 p-5 text-sm text-muted-foreground">
-            <p>{t.folderEmptyBody}</p>
+          <div className="space-y-5">
+            {page.contentMarkdown.trim() ? (
+              <KbMarkdownView
+                markdown={page.contentMarkdown}
+                attachments={page.attachments}
+                onNavigatePage={onNavigatePage}
+              />
+            ) : (
+              <div className="rounded-xl border border-border bg-muted/30 p-5 text-sm text-muted-foreground">
+                <p>{t.folderEmptyBody}</p>
+              </div>
+            )}
             {canEdit ? (
-              <div className="mt-3 flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button type="button" size="sm" onClick={() => onCreateChild('page', page.id)}>
                   <FilePlus2 className="mr-1.5 size-4" />
                   {t.newChildPage}
@@ -243,6 +254,28 @@ export function KbReadOnlyBanner({ reason }: { reason: string | null | undefined
     <div className="flex items-center gap-2 border-b border-warning/40 bg-warning-soft px-4 py-2 text-xs text-foreground">
       <AlertTriangle className="size-3.5 shrink-0 text-warning" />
       <span>{message}</span>
+    </div>
+  );
+}
+
+/** Скелетон загрузки дерева разделов в левой панели БЗ. */
+export function KbTreeSkeleton() {
+  return (
+    <div className="space-y-2 p-3">
+      <Skeleton className="h-8 w-full" />
+      <Skeleton className="h-6 w-4/5" />
+      <Skeleton className="h-6 w-3/4" />
+    </div>
+  );
+}
+
+/** Скелетон загрузки текста статьи в центральной колонке БЗ. */
+export function KbArticleSkeleton() {
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-4 p-8">
+      <Skeleton className="h-8 w-2/3" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-5/6" />
     </div>
   );
 }

@@ -23,6 +23,7 @@ export function KbPage() {
   const navigate = useNavigate();
   const params = useParams({ strict: false }) as { spaceId?: string; pageId?: string };
   const [createOpen, setCreateOpen] = useState(false);
+  const [workspaceDirty, setWorkspaceDirty] = useState(false);
 
   const canCreateSpace = useAuthStore((s) =>
     Boolean(
@@ -49,6 +50,9 @@ export function KbPage() {
   const selectedPageId = params.pageId ?? null;
 
   const handleSelectSpace = (spaceId: string) => {
+    if (spaceId === activeSpaceId) return;
+    if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
+    setWorkspaceDirty(false);
     void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId } });
   };
 
@@ -99,9 +103,11 @@ export function KbPage() {
         </div>
       ) : activeSpaceId ? (
         <KbSpaceWorkspace
+          key={activeSpaceId}
           spaceId={activeSpaceId}
           selectedPageId={selectedPageId}
           onSelectPage={handleSelectPage}
+          onDirtyChange={setWorkspaceDirty}
           spaceSwitcher={
             <KbSpaceSwitcher
               spaces={spaces}

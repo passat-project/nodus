@@ -100,7 +100,16 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
         .mockResolvedValue([{ id: pageId, depthOffset: 0, status: 'published' }]),
       ancestorChain: vi.fn().mockImplementation(async (id: string) =>
         id === folderId
-          ? [{ id: folderId, parentId: null, kind: 'folder', title: 'Раздел', status: 'published' }]
+          ? [
+              {
+                id: folderId,
+                parentId: null,
+                kind: 'folder',
+                title: 'Раздел',
+                status: 'published',
+                authorId: actor.id,
+              },
+            ]
           : [
               {
                 id: pageId,
@@ -108,6 +117,7 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
                 kind: 'page',
                 title: 'Статья v1',
                 status: 'published',
+                authorId: actor.id,
               },
               {
                 id: folderId,
@@ -115,6 +125,7 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
                 kind: 'folder',
                 title: 'Раздел',
                 status: 'published',
+                authorId: actor.id,
               },
             ],
       ),
@@ -125,6 +136,8 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
         .fn()
         .mockResolvedValue(makePageRow({ version: 2, title: 'Статья v2' })),
       archiveMany: vi.fn().mockResolvedValue(undefined),
+      listPageFileIds: vi.fn().mockResolvedValue([fileId]),
+      findBoundFileIds: vi.fn().mockResolvedValue(new Set()),
       deleteById: vi.fn().mockResolvedValue(undefined),
       listRevisions: vi.fn().mockResolvedValue([revRow]),
       findRevision: vi.fn().mockResolvedValue(revRow),
@@ -162,6 +175,7 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
     const mapper = new KbPagesMapper(users as never, fileObjects as never, signedUrls as never);
     const txRunner = { run: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({})) };
     const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const storage = { remove: vi.fn().mockResolvedValue(undefined) };
 
     const pages = new KbPagesService(
       repo as never,
@@ -171,9 +185,11 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
       txRunner as never,
       eventBus as never,
       users as never,
+      storage as never,
     );
     const tree = new KbPagesTreeService(
       repo as never,
+      accessRepo as never,
       pages,
       access as never,
       mapper,
@@ -201,7 +217,7 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
   });
 
   it('getTree, getPage, createPage, updatePage, archivePage, restorePage, deletePage и searchInSpace', async () => {
-    const { pages, repo, eventBus } = buildFixture();
+    const { pages, tree: treeService, repo, eventBus } = buildFixture();
 
     const tree = await pages.getTree(actor, spaceId, false);
     expect(tree.items).toHaveLength(2);
@@ -268,7 +284,7 @@ describe('KbPagesService, KbPagesTreeService, KbPagesMapper и утилиты Б
     await pages.deletePage(actor, pageId);
     expect(repo.deleteById).toHaveBeenCalledWith(expect.anything(), pageId);
 
-    const found = await pages.searchInSpace(actor, spaceId, { q: 'портал', limit: 10 });
+    const found = await treeService.searchInSpace(actor, spaceId, { q: 'портал', limit: 10 });
     expect(found.items[0]?.pathLabel).toBe('Раздел');
   });
 

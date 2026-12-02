@@ -151,28 +151,42 @@ export class KbPagesRepository {
 
   /**
    * Рекурсивным CTE поднимается от `nodeId` вверх к корню базы знаний (включая сам `nodeId`).
-   * Используется для проверки циклов, глубины вставки и построения хлебных крошек.
+   * Используется для проверки циклов, глубины вставки, видимости предков и построения крошек.
    */
   async ancestorChain(
     nodeId: string,
     tx?: TransactionClient,
   ): Promise<
-    { id: string; parentId: string | null; kind: string; title: string; status: string }[]
+    {
+      id: string;
+      parentId: string | null;
+      kind: string;
+      title: string;
+      status: string;
+      authorId: string;
+    }[]
   > {
     return (tx ?? this.prisma).$queryRaw<
-      { id: string; parentId: string | null; kind: string; title: string; status: string }[]
+      {
+        id: string;
+        parentId: string | null;
+        kind: string;
+        title: string;
+        status: string;
+        authorId: string;
+      }[]
     >(Prisma.sql`
-      WITH RECURSIVE chain(id, parent_id, kind, title, status, depth, visited) AS (
-        SELECT p.id, p.parent_id, p.kind, p.title, p.status, 0, ARRAY[p.id]
+      WITH RECURSIVE chain(id, parent_id, kind, title, status, author_id, depth, visited) AS (
+        SELECT p.id, p.parent_id, p.kind, p.title, p.status, p.author_id, 0, ARRAY[p.id]
         FROM kb_pages p
         WHERE p.id = ${nodeId}::uuid
         UNION ALL
-        SELECT a.id, a.parent_id, a.kind, a.title, a.status, c.depth + 1, c.visited || a.id
+        SELECT a.id, a.parent_id, a.kind, a.title, a.status, a.author_id, c.depth + 1, c.visited || a.id
         FROM kb_pages a
         JOIN chain c ON a.id = c.parent_id
         WHERE c.depth < 32 AND NOT (a.id = ANY(c.visited))
       )
-      SELECT id, parent_id AS "parentId", kind, title, status
+      SELECT id, parent_id AS "parentId", kind, title, status, author_id AS "authorId"
       FROM chain
       ORDER BY depth ASC
     `);
@@ -290,9 +304,30 @@ export class KbPagesRepository {
     return res.count;
   }
 
+  /** Считает оставшиеся привязки файла в `kb_page_files` (для безопасного удаления из `FILE_STORAGE`). */
+  async countFileBindings(tx: TransactionClient, fileId: string): Promise<number> {
+    return tx.kbPageFile.count({ where: { fileId } });
+  }
+
+  /** Возвращает ID всех файлов, привязанных к странице (перед её физическим удалением). */
+  async listPageFileIds(tx: TransactionClient, pageId: string): Promise<string[]> {
+    const rows = await tx.kbPageFile.findMany({ where: { pageId }, select: { fileId: true } });
+    return rows.map((row) => row.fileId);
+  }
+
+  /** Возвращает множество `fileId` из `fileIds`, у которых остались привязки к другим страницам БЗ. */
+  async findBoundFileIds(tx: TransactionClient, fileIds: readonly string[]): Promise<Set<string>> {
+    if (fileIds.length === 0) return new Set();
+    const rows = await tx.kbPageFile.findMany({
+      where: { fileId: { in: [...fileIds] } },
+      select: { fileId: true },
+    });
+    return new Set(rows.map((row) => row.fileId));
+  }
+
   /**
    * Ищет статьи (`kind = 'page'`) внутри одной базы знаний с ранжированием:
-   * совпадение в заголовке идёт выше совпадения в теле. Спецсимволы LIKE экранированы.
+   * совпадение в заголовке идёт выше совпадения в теле. Спецсимволы LIKE экранированы (`ESCAPE '\\'`).
    */
   async searchInSpace(
     spaceId: string,
@@ -316,9 +351,9 @@ export class KbPagesRepository {
       WHERE space_id = ${spaceId}::uuid
         AND kind = 'page'
         AND ${statusFilter}
-        AND (title ILIKE ${pattern} ESCAPE '\' OR content_markdown ILIKE ${pattern} ESCAPE '\')
+        AND (title ILIKE ${pattern} ESCAPE '\\' OR content_markdown ILIKE ${pattern} ESCAPE '\\')
       ORDER BY
-        CASE WHEN title ILIKE ${pattern} ESCAPE '\' THEN 0 ELSE 1 END,
+        CASE WHEN title ILIKE ${pattern} ESCAPE '\\' THEN 0 ELSE 1 END,
         updated_at DESC,
         id DESC
       LIMIT ${limit}

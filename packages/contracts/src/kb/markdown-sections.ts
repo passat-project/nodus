@@ -1,7 +1,10 @@
 import { KB_FILE_TOKEN_PREFIX } from './kb-primitives.schemas.js';
 
 /**
- * Детерминированный разбор Markdown по главам и очистка текста (#1208, ADR-0058).
+ * Детерминированный линейный (`O(N)`) разбор Markdown по главам и очистка текста (#1208, ADR-0059).
+ *
+ * Все операции избегают нелинейных регулярных выражений с перекрывающимися квантификаторами
+ * (защита от ReDoS на документах до `KB_LIMITS.pageContentMax = 500_000` символов).
  *
  * Одна чистая реализация для трёх потребителей:
  * 1. Оглавление статьи (TOC) и якорные ссылки `#slug` на фронте (Фаза 1).
@@ -67,6 +70,12 @@ export interface KbTocItem {
   title: string;
 }
 
+/** Регулярное выражение для удаления внутренних токенов файлов `nodus-file://<uuid>`. */
+const FILE_TOKEN_RE = new RegExp(`${KB_FILE_TOKEN_PREFIX}[0-9a-f-]+`, 'giu');
+
+/** Названия служебных выносок GitHub Alerts в верхнем регистре. */
+const ALERT_TAGS = new Set(['[!NOTE]', '[!TIP]', '[!IMPORTANT]', '[!WARNING]']);
+
 /**
  * Транслитерирует произвольный заголовок или название базы в безопасный ASCII-slug.
  * Используется для якорей оглавления и базовых slug пространств.
@@ -77,22 +86,168 @@ export function slugifyKbText(input: string, maxLength = 80, fallback = 'section
   for (const ch of lowered) {
     transliterated += CYRILLIC_TO_LATIN[ch] ?? ch;
   }
-  const normalized = transliterated
-    .replace(/[^a-z0-9]+/gu, '-')
-    .replace(/^-+|-+$/gu, '')
-    .slice(0, maxLength)
-    .replace(/-+$/gu, '');
+  const normalized = trimDashes(
+    trimDashes(transliterated.replace(/[^a-z0-9]+/gu, '-')).slice(0, maxLength),
+  );
   return normalized || fallback;
 }
 
-/** Снимает встроенную Markdown-разметку со строки заголовка. */
+/** Срезает ведущие и хвостовые дефисы за линейное время. */
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '-') start += 1;
+  while (end > start && value[end - 1] === '-') end -= 1;
+  return value.slice(start, end);
+}
+
+/** Срезает хвостовые символы `#` и пробелы у ATX-заголовка Markdown за `O(L)`. */
+function trimTrailingHeadingHashes(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && (raw[end - 1] === ' ' || raw[end - 1] === '\t')) end -= 1;
+  const beforeHashes = end;
+  while (end > 0 && raw[end - 1] === '#') end -= 1;
+  // Закрывающие `#` считаются разметкой ATX-заголовка, только если они отделены пробелом или занимают всю строку.
+  if (end < beforeHashes && (end === 0 || raw[end - 1] === ' ' || raw[end - 1] === '\t')) {
+    while (end > 0 && (raw[end - 1] === ' ' || raw[end - 1] === '\t')) end -= 1;
+    return raw.slice(0, end);
+  }
+  return raw.slice(0, beforeHashes);
+}
+
+/**
+ * Линейный (`O(N)`) однопроходный разбор Markdown-картинок `![alt](url)` и ссылок `[label](url)`
+ * в пределах одной строки с монотонными указателями (исключает квадратичный backtracking).
+ */
+function stripMarkdownLinksInLine(line: string, imageSuffix = ''): string {
+  const n = line.length;
+  let out = '';
+  let i = 0;
+  let nextCloseBracket = -1;
+  let nextCloseParen = -1;
+
+  while (i < n) {
+    const isImage = line[i] === '!' && i + 1 < n && line[i + 1] === '[';
+    const isLink = line[i] === '[';
+    if (isImage || isLink) {
+      const openBracket = isImage ? i + 1 : i;
+      if (nextCloseBracket <= openBracket) {
+        const found = line.indexOf(']', openBracket + 1);
+        nextCloseBracket = found === -1 ? n + 1 : found;
+      }
+      if (nextCloseBracket < n && nextCloseBracket + 1 < n && line[nextCloseBracket + 1] === '(') {
+        if (nextCloseParen <= nextCloseBracket + 1) {
+          const found = line.indexOf(')', nextCloseBracket + 2);
+          nextCloseParen = found === -1 ? n + 1 : found;
+        }
+        if (nextCloseParen < n) {
+          const label = line.slice(openBracket + 1, nextCloseBracket);
+          if (isImage || label.length > 0) {
+            out += label;
+            if (isImage && imageSuffix) out += imageSuffix;
+            i = nextCloseParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += line[i]!;
+    i += 1;
+  }
+  return out;
+}
+
+/** Снимает встроенную Markdown-разметку со строки заголовка за линейное время. */
 function stripInlineFormatting(text: string): string {
-  return text
-    .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+  return stripMarkdownLinksInLine(text)
     .replace(/[`*_~]/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
+}
+
+/** Проверяет, является ли очищенная строка разделителем заголовка GFM-таблицы (`| --- | :---: |`). */
+function isTableDividerLine(trimmed: string): boolean {
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
+  let hasDashSegment = false;
+  let dashCount = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === '-') {
+      dashCount += 1;
+      hasDashSegment = true;
+    } else if (ch === '|' || ch === ':' || ch === ' ' || ch === '\t') {
+      dashCount = 0;
+    } else {
+      return false;
+    }
+  }
+  return hasDashSegment && dashCount >= 0;
+}
+
+/** Проверяет, является ли очищенная строка горизонтальной линией (`---`, `***`, `___`). */
+function isHorizontalRuleLine(trimmed: string): boolean {
+  if (trimmed.length < 3) return false;
+  const marker = trimmed[0]!;
+  if (marker !== '-' && marker !== '*' && marker !== '_') return false;
+  let count = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === marker) count += 1;
+    else if (ch !== ' ' && ch !== '\t') return false;
+  }
+  return count >= 3;
+}
+
+/** Снимает ведущие блочные префиксы Markdown со строки (цитаты, списки, чекбоксы, заголовки). */
+function stripLineBlockPrefix(trimmed: string): string {
+  if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) return '';
+  if (isTableDividerLine(trimmed) || isHorizontalRuleLine(trimmed)) return '';
+
+  let s = trimmed;
+  if (s.startsWith('>')) {
+    s = s.slice(1).trimStart();
+    if (ALERT_TAGS.has(s.toUpperCase())) return '';
+  }
+
+  // Заголовки `#..###### `.
+  let hashes = 0;
+  while (hashes < 6 && hashes < s.length && s[hashes] === '#') hashes += 1;
+  if (hashes > 0 && hashes < s.length && (s[hashes] === ' ' || s[hashes] === '\t')) {
+    return trimTrailingHeadingHashes(s.slice(hashes + 1).trimStart());
+  }
+
+  // Маркированные списки и чек-листы `- [x] `, `- `, `* `, `+ `.
+  if (
+    s.length >= 2 &&
+    (s[0] === '-' || s[0] === '*' || s[0] === '+') &&
+    (s[1] === ' ' || s[1] === '\t')
+  ) {
+    s = s.slice(2).trimStart();
+    if (
+      s.length >= 4 &&
+      s[0] === '[' &&
+      (s[1] === ' ' || s[1] === 'x' || s[1] === 'X') &&
+      s[2] === ']' &&
+      (s[3] === ' ' || s[3] === '\t')
+    ) {
+      return s.slice(4).trimStart();
+    }
+    return s;
+  }
+
+  // Нумерованные списки `1. `.
+  let digits = 0;
+  while (digits < s.length && s[digits]! >= '0' && s[digits]! <= '9') digits += 1;
+  if (
+    digits > 0 &&
+    digits + 1 < s.length &&
+    s[digits] === '.' &&
+    (s[digits + 1] === ' ' || s[digits + 1] === '\t')
+  ) {
+    return s.slice(digits + 2).trimStart();
+  }
+
+  return s;
 }
 
 /**
@@ -137,9 +292,9 @@ export function splitMarkdownIntoSections(markdown: string): KbMarkdownSection[]
   };
 
   for (const line of lines) {
-    const fenceMatch = /^\s*(```+|~~~+)/u.exec(line);
-    if (fenceMatch) {
-      const marker = fenceMatch[1]![0]!;
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      const marker = trimmed[0]!;
       if (!inFence) {
         inFence = true;
         fenceMarker = marker;
@@ -152,18 +307,22 @@ export function splitMarkdownIntoSections(markdown: string): KbMarkdownSection[]
     }
 
     if (!inFence) {
-      const headingMatch = /^(#{1,3})\s+(.+?)\s*#*$/u.exec(line);
-      if (headingMatch) {
-        flush();
-        const level = headingMatch[1]!.length as 1 | 2 | 3;
-        const cleanTitle = stripInlineFormatting(headingMatch[2]!);
-        headingStack.length = level - 1;
-        headingStack[level - 1] = cleanTitle;
-        currentLevel = level;
-        currentTitle = cleanTitle;
-        currentId = nextUniqueId(cleanTitle);
-        currentBreadcrumbs = headingStack.filter((item): item is string => Boolean(item));
-        continue;
+      let hashes = 0;
+      while (hashes < 3 && hashes < line.length && line[hashes] === '#') hashes += 1;
+      if (hashes > 0 && hashes < line.length && (line[hashes] === ' ' || line[hashes] === '\t')) {
+        const rawHeading = trimTrailingHeadingHashes(line.slice(hashes + 1).trimStart());
+        if (rawHeading.length > 0) {
+          flush();
+          const level = hashes as 1 | 2 | 3;
+          const cleanTitle = stripInlineFormatting(rawHeading);
+          headingStack.length = level - 1;
+          headingStack[level - 1] = cleanTitle;
+          currentLevel = level;
+          currentTitle = cleanTitle;
+          currentId = nextUniqueId(cleanTitle);
+          currentBreadcrumbs = headingStack.filter((item): item is string => Boolean(item));
+          continue;
+        }
       }
     }
     buffer.push(line);
@@ -185,34 +344,25 @@ export function extractMarkdownToc(markdown: string): KbTocItem[] {
 }
 
 /**
- * Очищает Markdown в читаемый plain-text для FTS-индексации и сниппетов:
+ * Очищает Markdown в читаемый plain-text для FTS-индексации и сниппетов за линейное время:
  * убирает маркеры разметки, `nodus-file://`-ссылки и служебные теги выносок.
  */
 export function extractPlainTextFromMarkdown(markdown: string, maxLength?: number): string {
-  const plain = markdown
-    .replace(/\r\n/gu, '\n')
-    // Убираем синтаксис картинок, оставляя alt-подпись.
-    .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1 ')
-    // Ссылки заменяем на их видимый текст.
-    .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
-    // Внутренние токены файлов не должны попадать в индекс и сниппеты.
-    .replace(new RegExp(`${KB_FILE_TOKEN_PREFIX}[0-9a-f-]+`, 'giu'), '')
-    // Служебные маркеры GitHub Alerts.
-    .replace(/^\s*>\s*\[!(NOTE|TIP|IMPORTANT|WARNING)\]\s*/gimu, '')
-    // Разделители таблиц и горизонтальные линии.
-    .replace(/^\s*\|?(\s*:?-+:?\s*\|)+\s*$/gmu, ' ')
-    .replace(/^\s*([-*_]){3,}\s*$/gmu, ' ')
-    // Ограждения кодовых блоков и маркеры заголовков/списков/цитат.
-    .replace(/```[^\n]*|~~~[^\n]*/gu, ' ')
-    .replace(/^\s*#{1,6}\s+/gmu, '')
-    .replace(/^\s*>\s?/gmu, '')
-    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/gmu, '')
-    .replace(/^\s*[-*+]\s+/gmu, '')
-    .replace(/^\s*\d+\.\s+/gmu, '')
-    .replace(/[|`*_~]/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim();
+  const lines = markdown.replace(/\r\n/gu, '\n').split('\n');
+  const parts: string[] = [];
 
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const withoutPrefix = stripLineBlockPrefix(trimmed);
+    if (!withoutPrefix) continue;
+    const stripped = stripMarkdownLinksInLine(withoutPrefix, ' ')
+      .replace(FILE_TOKEN_RE, '')
+      .replace(/[|`*_~]/gu, ' ');
+    if (stripped.trim()) parts.push(stripped);
+  }
+
+  const plain = parts.join(' ').replace(/\s+/gu, ' ').trim();
   if (maxLength !== undefined && plain.length > maxLength) {
     return plain.slice(0, maxLength).trimEnd();
   }

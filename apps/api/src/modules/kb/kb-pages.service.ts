@@ -7,26 +7,19 @@ import {
   type KbPageBreadcrumb,
   type KbPageDetail,
   type KbPageKind,
-  type KbPageStatus,
-  type KbSpaceSearchResponse,
+  type KbSpaceAccessState,
   type KbTreeResponse,
-  type SearchKbSpaceQuery,
   type UpdateKbPageInput,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import { KbAccessRepository } from './kb-access.repository.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
-import {
-  buildBreadcrumbsForNode,
-  buildKbSearchSnippet,
-  computeKbContentSha,
-  filterVisibleKbTree,
-  formatPathLabel,
-} from './kb-content.utils.js';
+import { computeKbContentSha, filterVisibleKbTree } from './kb-content.utils.js';
 import { buildKbPageUpdatePlan } from './kb-page-update.helper.js';
 import { KbPagesMapper } from './kb-pages.mapper.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
@@ -47,6 +40,7 @@ export class KbPagesService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
+    @Inject(FILE_STORAGE) private readonly storage: FileStorage,
   ) {}
 
   /** Возвращает отфильтрованное по правам дерево узлов базы знаний. */
@@ -67,7 +61,7 @@ export class KbPagesService {
     return { spaceId, items: visible.map((row) => this.mapper.toTreeItem(row)) };
   }
 
-  /** Возвращает полную карточку страницы/папки с крошками и подписанными файлами. */
+  /** Возвращает полную карточку страницы/папки с проверкой видимости всей цепочки предков. */
   async getPage(actor: KbActor, pageId: string): Promise<KbPageDetail> {
     const page = await this.repository.findById(pageId);
     if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
@@ -75,7 +69,7 @@ export class KbPagesService {
     if (!this.access.canReadPage(page, spaceAccess, actor.id)) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
     }
-    const breadcrumbs = await this.loadBreadcrumbs(page.id);
+    const breadcrumbs = await this.loadReadableBreadcrumbs(page.id, spaceAccess, actor.id);
     return this.mapper.toPageDetail(page, spaceAccess, breadcrumbs);
   }
 
@@ -118,7 +112,7 @@ export class KbPagesService {
       }
 
       const siblings = await this.repository.listSiblingIds(tx, spaceId, parentId);
-      const contentMarkdown = input.kind === 'folder' ? '' : input.contentMarkdown;
+      const contentMarkdown = input.contentMarkdown;
       const row = await this.repository.createWithRevision(tx, {
         spaceId,
         parentId,
@@ -191,7 +185,10 @@ export class KbPagesService {
       );
 
       let affectedPageIds = [row.id];
-      if (current.kind === 'folder' && plan.nextTitle !== current.title) {
+      const titleOrStatusChanged =
+        plan.nextTitle !== current.title ||
+        (input.status !== undefined && input.status !== current.status);
+      if (titleOrStatusChanged) {
         const subtree = await this.repository.subtreeWithDepth(tx, row.id);
         affectedPageIds = subtree.map((item) => item.id);
       }
@@ -266,7 +263,7 @@ export class KbPagesService {
     return this.mapper.toPageDetail(restored, spaceAccess, breadcrumbs);
   }
 
-  /** Удаляет пустой узел в статусе `draft` или `archived`. */
+  /** Удаляет пустой узел (`draft` или `archived`) и очищает его осиротевшие файлы в `FILE_STORAGE`. */
   async deletePage(actor: KbActor, pageId: string): Promise<void> {
     const { existing } = await this.loadWritablePage(actor, pageId);
 
@@ -277,52 +274,53 @@ export class KbPagesService {
       );
     }
 
-    await this.txRunner.run(async (tx) => {
+    const orphanedFileIds = await this.txRunner.run(async (tx) => {
       await this.repository.lockSpaceTree(tx, existing.spaceId);
       const children = await this.repository.countChildren(pageId, tx);
       if (children > 0) {
         throw new DomainException(ErrorCode.KB_PAGE_NOT_EMPTY, 'Cannot delete node with children');
       }
+      const pageFileIds = await this.repository.listPageFileIds(tx, pageId);
       await this.repository.deleteById(tx, pageId);
+      const stillBound = await this.repository.findBoundFileIds(tx, pageFileIds);
       await this.eventBus.emit(
         tx,
         KB_EVENTS.PAGE_DELETED,
         { pageId, spaceId: existing.spaceId, affectedPageIds: [pageId] },
         { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
       );
+      return pageFileIds.filter((id) => !stillBound.has(id));
     });
+
+    if (orphanedFileIds.length > 0) {
+      await this.storage.remove(orphanedFileIds).catch(() => undefined);
+    }
   }
 
-  /** Ищет статьи внутри одной базы знаний с соблюдением прав на черновики и путями крошек. */
-  async searchInSpace(
-    actor: KbActor,
-    spaceId: string,
-    query: SearchKbSpaceQuery,
-  ): Promise<KbSpaceSearchResponse> {
-    const space = await this.accessRepo.findSpaceForAccess(spaceId);
-    if (!space) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge base not found');
-    const spaceAccess = await this.access.resolveSpaceAccess(space, actor);
-    this.access.assertSpaceReadable(spaceAccess);
-
-    const [hits, treeRows] = await Promise.all([
-      this.repository.searchInSpace(spaceId, query.q, spaceAccess.canEdit, actor.id, query.limit),
-      this.repository.listTree(spaceId, true),
-    ]);
-    const byId = new Map(treeRows.map((row) => [row.id, row]));
-
-    return {
-      items: hits.map((hit) => ({
-        id: hit.id,
-        title: hit.title,
-        status: hit.status as KbPageStatus,
-        pathLabel: formatPathLabel(buildBreadcrumbsForNode(hit.id, byId)),
-        snippet: buildKbSearchSnippet(hit.contentMarkdown, query.q),
-        updatedAt: hit.updatedAt.toISOString(),
-      })),
-    };
+  /**
+   * Загружает хлебные крошки от корня до узла `pageId` и проверяет видимость КАЖДОГО предка
+   * (статья под скрытым чужим черновиком или архивным предком даёт 404).
+   */
+  async loadReadableBreadcrumbs(
+    pageId: string,
+    spaceAccess: KbSpaceAccessState,
+    actorId: string,
+  ): Promise<KbPageBreadcrumb[]> {
+    const chain = await this.repository.ancestorChain(pageId);
+    const ancestors = chain.slice(1);
+    for (const ancestor of ancestors) {
+      if (!this.access.canReadPage(ancestor, spaceAccess, actorId)) {
+        throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
+      }
+    }
+    return ancestors.reverse().map((item) => ({
+      id: item.id,
+      kind: item.kind as KbPageKind,
+      title: item.title,
+    }));
   }
 
-  /** Загружает цепочку хлебных крошек от корня до узла `pageId` (без него самого). */
+  /** Загружает цепочку хлебных крошек от корня до узла `pageId` (для write-операций редактора). */
   async loadBreadcrumbs(pageId: string): Promise<KbPageBreadcrumb[]> {
     const chain = await this.repository.ancestorChain(pageId);
     return chain

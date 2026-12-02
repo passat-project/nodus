@@ -44,8 +44,22 @@ describe('KbSearchSourceProvider', () => {
         },
       ])
       .mockResolvedValueOnce([
-        { id: folderId, spaceId, parentId: null, kind: 'folder', title: 'Стандарты' },
-        { id: publishedId, spaceId, parentId: folderId, kind: 'page', title: 'Регламент BIM' },
+        {
+          id: folderId,
+          spaceId,
+          parentId: null,
+          kind: 'folder',
+          title: 'Стандарты',
+          status: 'published',
+        },
+        {
+          id: publishedId,
+          spaceId,
+          parentId: folderId,
+          kind: 'page',
+          title: 'Регламент BIM',
+          status: 'published',
+        },
       ]);
 
     const prisma = { kbPage: { findMany } };
@@ -98,6 +112,49 @@ describe('KbSearchSourceProvider', () => {
     };
     const provider = new KbSearchSourceProvider(prisma as never);
     const docs = await provider.loadBySpace(spaceId);
+    expect(docs).toEqual([
+      { type: 'kb_page', id: publishedId, deleted: true, sourceUpdatedAt: now },
+    ]);
+  });
+
+  it('не индексирует опубликованную статью под черновым родителем (отдаёт tombstone без утечки)', async () => {
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: publishedId,
+          spaceId,
+          kind: 'page',
+          title: 'Дочерняя статья',
+          contentMarkdown: 'Контент',
+          status: 'published',
+          authorId: '00000000-0000-4000-8000-000000000010',
+          createdAt: now,
+          updatedAt: now,
+          space: { id: spaceId, kind: 'corporate', projectId: null, archivedAt: null },
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: draftId,
+          spaceId,
+          parentId: null,
+          kind: 'page',
+          title: 'Скрытый черновик',
+          status: 'draft',
+        },
+        {
+          id: publishedId,
+          spaceId,
+          parentId: draftId,
+          kind: 'page',
+          title: 'Дочерняя статья',
+          status: 'published',
+        },
+      ]);
+
+    const provider = new KbSearchSourceProvider({ kbPage: { findMany } } as never);
+    const docs = await provider.load([publishedId]);
     expect(docs).toEqual([
       { type: 'kb_page', id: publishedId, deleted: true, sourceUpdatedAt: now },
     ]);

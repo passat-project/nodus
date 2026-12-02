@@ -1,9 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ErrorCode, ui, type KbTreeItem } from '@nodus/contracts';
-import { Skeleton } from '@nodus/ui/components/skeleton';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ui, type KbTreeItem } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { ApiError } from '../../../shared/api-client.js';
 import {
   useCreateKbPage,
   useKbPage,
@@ -16,15 +14,18 @@ import {
 } from '../api/kb-queries.js';
 import { pickDefaultKbPageId } from '../lib/kb-tree-utils.js';
 import { KbArticleHeader } from './kb-article-header.js';
+import { parseKbVersionConflict } from './kb-editor-helpers.js';
 import { KbEditor, type KbVersionConflictInfo } from './kb-editor.js';
 import { KbRightPanel } from './kb-right-panel.js';
 import { KbSpaceDialog } from './kb-space-dialog.js';
 import {
+  KbArticleSkeleton,
   KbCreateNodeDialog,
   KbPageReaderBody,
   KbReadOnlyBanner,
   KbSpaceOverview,
   KbSpaceSidebarHeader,
+  KbTreeSkeleton,
 } from './kb-space-overview.js';
 import { KbTree } from './kb-tree.js';
 
@@ -39,6 +40,8 @@ export interface KbSpaceWorkspaceProps {
   /** Выпадающий переключатель баз знаний для шапки левой панели (на основном экране `/kb`). */
   spaceSwitcher?: React.ReactNode;
   headerExtra?: React.ReactNode;
+  /** Уведомляет контейнер о наличии несохранённых правок в редакторе (для подтверждения смены базы). */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /**
@@ -54,6 +57,7 @@ export function KbSpaceWorkspace({
   embedded = false,
   spaceSwitcher,
   headerExtra,
+  onDirtyChange,
 }: KbSpaceWorkspaceProps) {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -69,6 +73,14 @@ export function KbSpaceWorkspace({
     parentId: string | null;
   } | null>(null);
   const [newNodeTitle, setNewNodeTitle] = useState('');
+  /** ID только что созданной статьи, которую нужно открыть сразу в редакторе после смены `selectedPageId`. */
+  const pendingEditPageIdRef = useRef<string | null>(null);
+
+  const resetEditor = useCallback(() => {
+    setEditing(false);
+    setDirty(false);
+    setConflict(null);
+  }, []);
 
   const { data: space } = useKbSpace(spaceId);
   const { data: tree, isLoading: treeLoading } = useKbTree(spaceId, includeArchived);
@@ -88,15 +100,26 @@ export function KbSpaceWorkspace({
     }
   }, [onSelectPage, selectedPageId, tree]);
 
+  // При внешней смене страницы (Ctrl+K, переключение базы) сбрасываем режим редактирования и грязный флаг.
+  useEffect(() => {
+    if (selectedPageId && pendingEditPageIdRef.current === selectedPageId) {
+      pendingEditPageIdRef.current = null;
+      return;
+    }
+    resetEditor();
+  }, [resetEditor, selectedPageId, spaceId]);
+
+  useEffect(() => {
+    onDirtyChange?.(editing && dirty);
+  }, [dirty, editing, onDirtyChange]);
+
   const guardSelectPage = useCallback(
     (nextId: string | null) => {
       if (editing && dirty && !window.confirm(t.unsavedConfirm)) return;
-      setEditing(false);
-      setDirty(false);
-      setConflict(null);
+      resetEditor();
       onSelectPage(nextId);
     },
-    [dirty, editing, onSelectPage],
+    [dirty, editing, onSelectPage, resetEditor],
   );
 
   const handleCreateSubmit = async (event: React.FormEvent) => {
@@ -112,8 +135,11 @@ export function KbSpaceWorkspace({
     });
     setCreateDialog(null);
     setNewNodeTitle('');
+    if (created.kind === 'page') {
+      pendingEditPageIdRef.current = created.id;
+      setEditing(true);
+    }
     onSelectPage(created.id);
-    if (created.kind === 'page') setEditing(true);
   };
 
   const handleSaveEditor = async (payload: {
@@ -133,17 +159,11 @@ export function KbSpaceWorkspace({
           ...(payload.forceOverwrite ? {} : { expectedVersion: page.version }),
         },
       });
-      setConflict(null);
-      setDirty(false);
-      setEditing(false);
+      resetEditor();
       toast.success(t.saved);
     } catch (error) {
-      if (error instanceof ApiError && error.code === ErrorCode.KB_VERSION_CONFLICT) {
-        setConflict({
-          currentVersion: Number(error.details?.currentVersion ?? page.version + 1),
-          updatedBy: typeof error.details?.updatedBy === 'string' ? error.details.updatedBy : null,
-        });
-      }
+      const info = parseKbVersionConflict(error, page.version);
+      if (info) setConflict(info);
     }
   };
 
@@ -180,11 +200,7 @@ export function KbSpaceWorkspace({
 
         <div className="min-h-0 flex-1">
           {treeLoading ? (
-            <div className="space-y-2 p-3">
-              <Skeleton className="h-8 w-full" />
-              <Skeleton className="h-6 w-4/5" />
-              <Skeleton className="h-6 w-3/4" />
-            </div>
+            <KbTreeSkeleton />
           ) : (
             <KbTree
               spaceId={spaceId}
@@ -216,11 +232,7 @@ export function KbSpaceWorkspace({
         <KbReadOnlyBanner reason={space?.access.readOnlyReason} />
 
         {selectedPageId && pageLoading ? (
-          <div className="mx-auto w-full max-w-3xl space-y-4 p-8">
-            <Skeleton className="h-8 w-2/3" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-5/6" />
-          </div>
+          <KbArticleSkeleton />
         ) : page ? (
           <>
             <KbArticleHeader
@@ -257,7 +269,7 @@ export function KbSpaceWorkspace({
             />
 
             <div className="flex min-h-0 flex-1 overflow-hidden">
-              {editing ? (
+              {editing && page.access.canEdit && page.status !== 'archived' ? (
                 <KbEditor
                   key={`${page.id}-v${page.version}`}
                   initialTitle={page.title}
@@ -268,9 +280,7 @@ export function KbSpaceWorkspace({
                   onSave={handleSaveEditor}
                   onCancel={() => {
                     if (dirty && !window.confirm(t.unsavedConfirm)) return;
-                    setDirty(false);
-                    setConflict(null);
-                    setEditing(false);
+                    resetEditor();
                   }}
                   onLoadFresh={() => {
                     setConflict(null);

@@ -19,7 +19,7 @@ import { KbSpacesRepository } from './kb-spaces.repository.js';
 import { KbSpacesService } from './kb-spaces.service.js';
 
 /**
- * Модуль «База знаний» (`kb`, #1208, ADR-0058):
+ * Модуль «База знаний» (`kb`, #1208, ADR-0059):
  * корпоративные и проектные базы знаний, дерево папок и статей в GFM Markdown,
  * история версий, вложения через `FILE_STORAGE` и источник поисковой проекции `kb_page`.
  *

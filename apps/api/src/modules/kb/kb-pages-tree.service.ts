@@ -6,15 +6,25 @@ import {
   type KbPageDetail,
   type KbPageRevisionDetail,
   type KbPageRevisionList,
+  type KbPageStatus,
+  type KbSpaceSearchResponse,
   type KbTreeResponse,
   type MoveKbPageInput,
+  type SearchKbSpaceQuery,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import { KbAccessRepository } from './kb-access.repository.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
-import { computeKbContentSha } from './kb-content.utils.js';
+import {
+  buildBreadcrumbsForNode,
+  buildKbSearchSnippet,
+  computeKbContentSha,
+  filterVisibleKbTree,
+  formatPathLabel,
+} from './kb-content.utils.js';
 import { KbPagesMapper } from './kb-pages.mapper.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
 import { KbPagesService } from './kb-pages.service.js';
@@ -27,6 +37,7 @@ import { KbPagesService } from './kb-pages.service.js';
 export class KbPagesTreeService {
   constructor(
     private readonly repository: KbPagesRepository,
+    private readonly accessRepo: KbAccessRepository,
     private readonly pages: KbPagesService,
     private readonly access: KbAccessService,
     private readonly mapper: KbPagesMapper,
@@ -129,7 +140,7 @@ export class KbPagesTreeService {
     return this.pages.getTree(actor, existing.spaceId, false);
   }
 
-  /** Возвращает историю версий статьи (доступна всем, кто может читать статью). */
+  /** Возвращает историю версий статьи (читателю без прав правки скрыты чужие черновые ревизии). */
   async listRevisions(actor: KbActor, pageId: string): Promise<KbPageRevisionList> {
     const page = await this.repository.findById(pageId);
     if (!page) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
@@ -137,12 +148,16 @@ export class KbPagesTreeService {
     if (!this.access.canReadPage(page, spaceAccess, actor.id)) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
     }
+    await this.pages.loadReadableBreadcrumbs(page.id, spaceAccess, actor.id);
     const rows = await this.repository.listRevisions(pageId);
-    const items = await this.mapper.toRevisionSummaries(rows);
+    const visibleRows = spaceAccess.canEdit
+      ? rows
+      : rows.filter((row) => row.status === 'published' || row.authorId === actor.id);
+    const items = await this.mapper.toRevisionSummaries(visibleRows);
     return { items };
   }
 
-  /** Возвращает конкретную ревизию статьи для просмотра отличий. */
+  /** Возвращает конкретную ревизию статьи (чужие черновые ревизии скрыты для читателя — 404). */
   async getRevision(
     actor: KbActor,
     pageId: string,
@@ -154,8 +169,14 @@ export class KbPagesTreeService {
     if (!this.access.canReadPage(page, spaceAccess, actor.id)) {
       throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
     }
+    await this.pages.loadReadableBreadcrumbs(page.id, spaceAccess, actor.id);
     const revision = await this.repository.findRevision(pageId, version);
-    if (!revision) throw new DomainException(ErrorCode.NOT_FOUND, 'Revision not found');
+    if (
+      !revision ||
+      (!spaceAccess.canEdit && revision.status !== 'published' && revision.authorId !== actor.id)
+    ) {
+      throw new DomainException(ErrorCode.NOT_FOUND, 'Revision not found');
+    }
     return this.mapper.toRevisionDetail(revision);
   }
 
@@ -183,7 +204,7 @@ export class KbPagesTreeService {
       if (!locked) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge page not found');
 
       const nextVersion = locked.version + 1;
-      const contentMarkdown = existing.kind === 'folder' ? '' : revision.contentMarkdown;
+      const contentMarkdown = revision.contentMarkdown;
       const row = await this.repository.updateWithOptionalRevision(
         tx,
         pageId,
@@ -215,5 +236,39 @@ export class KbPagesTreeService {
 
     const breadcrumbs = await this.pages.loadBreadcrumbs(restored.id);
     return this.mapper.toPageDetail(restored, spaceAccess, breadcrumbs);
+  }
+
+  /** Ищет статьи внутри одной базы с проверкой видимости всей цепочки предков (без утечки черновиков). */
+  async searchInSpace(
+    actor: KbActor,
+    spaceId: string,
+    query: SearchKbSpaceQuery,
+  ): Promise<KbSpaceSearchResponse> {
+    const space = await this.accessRepo.findSpaceForAccess(spaceId);
+    if (!space) throw new DomainException(ErrorCode.NOT_FOUND, 'Knowledge base not found');
+    const spaceAccess = await this.access.resolveSpaceAccess(space, actor);
+    this.access.assertSpaceReadable(spaceAccess);
+
+    const [hits, treeRows] = await Promise.all([
+      this.repository.searchInSpace(spaceId, query.q, spaceAccess.canEdit, actor.id, query.limit),
+      this.repository.listTree(spaceId, spaceAccess.canEdit),
+    ]);
+    const visibleTree = filterVisibleKbTree(treeRows, (row) =>
+      this.access.canReadPage(row, spaceAccess, actor.id),
+    );
+    const visibleById = new Map(visibleTree.map((row) => [row.id, row]));
+
+    return {
+      items: hits
+        .filter((hit) => visibleById.has(hit.id))
+        .map((hit) => ({
+          id: hit.id,
+          title: hit.title,
+          status: hit.status as KbPageStatus,
+          pathLabel: formatPathLabel(buildBreadcrumbsForNode(hit.id, visibleById)),
+          snippet: buildKbSearchSnippet(hit.contentMarkdown, query.q),
+          updatedAt: hit.updatedAt.toISOString(),
+        })),
+    };
   }
 }

@@ -1,7 +1,15 @@
 import { AlertTriangle, Check, Save, X } from 'lucide-react';
-import { KB_FILE_TOKEN_PREFIX, KB_LIMITS, ui, type KbPageAttachment } from '@nodus/contracts';
+import {
+  ErrorCode,
+  KB_FILE_TOKEN_PREFIX,
+  KB_LIMITS,
+  ui,
+  type KbPageAttachment,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
+
+import { ApiError } from '../../../shared/api-client.js';
 
 const t = ui.kb;
 
@@ -126,4 +134,16 @@ export function KbEditorFooter({
       </div>
     </div>
   );
+}
+
+/** Извлекает данные конфликта версий (409 `KB_VERSION_CONFLICT`) из ошибки сохранения статьи. */
+export function parseKbVersionConflict(
+  error: unknown,
+  fallbackVersion: number,
+): KbVersionConflictInfo | null {
+  if (!(error instanceof ApiError) || error.code !== ErrorCode.KB_VERSION_CONFLICT) return null;
+  return {
+    currentVersion: Number(error.details?.currentVersion ?? fallbackVersion + 1),
+    updatedBy: typeof error.details?.updatedBy === 'string' ? error.details.updatedBy : null,
+  };
 }

@@ -1,4 +1,4 @@
--- Модуль «База знаний» (kb, #1208, ADR-0058):
+-- Модуль «База знаний» (kb, #1208, ADR-0059):
 -- таблицы kb_spaces, kb_space_access, kb_project_links, kb_pages,
 -- kb_page_revisions, kb_page_files; колонка space_id в search_documents;
 -- фичефлаг kb и выдача прав ролям admin/head.

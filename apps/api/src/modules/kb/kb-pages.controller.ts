@@ -80,7 +80,7 @@ export class KbPagesController {
     @Param('spaceId', new ZodValidationPipe(uuidSchema)) spaceId: string,
     @Query(new ZodValidationPipe(searchKbSpaceQuerySchema)) query: SearchKbSpaceQuery,
   ): Promise<KbSpaceSearchResponse> {
-    return this.pages.searchInSpace(user, spaceId, query);
+    return this.tree.searchInSpace(user, spaceId, query);
   }
 
   @Post('spaces/:spaceId/pages')

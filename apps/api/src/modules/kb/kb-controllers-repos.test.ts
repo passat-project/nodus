@@ -68,6 +68,7 @@ describe('Контроллеры и репозитории модуля kb', () 
       listRevisions: vi.fn().mockResolvedValue({ items: [] }),
       getRevision: vi.fn().mockResolvedValue({ version: 1 }),
       restoreRevision: vi.fn().mockResolvedValue({ id: pageId }),
+      searchInSpace: vi.fn().mockResolvedValue({ items: [] }),
     };
     const ctrl = new KbPagesController(pages as never, tree as never);
 
@@ -186,6 +187,7 @@ describe('Контроллеры и репозитории модуля kb', () 
       kbPageFile: {
         findMany: vi.fn().mockResolvedValue([
           {
+            fileId,
             page: { id: pageId, status: 'published', authorId: spaceId, space: { id: spaceId } },
           },
         ]),
@@ -270,7 +272,13 @@ describe('Контроллеры и репозитории модуля kb', () 
     await pagesRepo.countPageFiles(pageId);
     await pagesRepo.attachFile(tx as never, pageId, fileId, spaceId);
     await pagesRepo.detachFile(tx as never, pageId, fileId);
-    await pagesRepo.searchInSpace(spaceId, 'тест', false, spaceId, 10);
+    expect(await pagesRepo.countFileBindings(tx as never, fileId)).toBe(1);
+    expect(await pagesRepo.listPageFileIds(tx as never, pageId)).toEqual([fileId]);
+    expect((await pagesRepo.findBoundFileIds(tx as never, [fileId])).has(fileId)).toBe(true);
+    expect((await pagesRepo.findBoundFileIds(tx as never, [])).size).toBe(0);
+    await pagesRepo.searchInSpace(spaceId, '100%_тест', false, spaceId, 10);
+    const searchSql = tx.$queryRaw.mock.calls.at(-1)?.[0] as { strings?: string[] } | undefined;
+    expect((searchSql?.strings ?? []).join('')).toContain("ESCAPE '\\'");
 
     const accessRepo = new KbAccessRepository(tx as never);
     await accessRepo.findSpaceForAccess(spaceId);
