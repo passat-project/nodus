@@ -58,6 +58,7 @@ chat.sticker_pack_created / updated / deleted · chat.sticker_added / removed ·
 chat.attachment_updated  # мост file.version_created → беседы с этим вложением (#182)
 file.version_created     # новая версия файла (колбэк ONLYOFFICE, #138)
 notification.dispatch_requested / read  # dispatch — снимок для тоста; read — синхронизация вкладок
+home.dashboard_updated  # Главная (#1201, ADR-0058): {scope, scopeId, revision}, широковещательно в presence — клиенты обновляют корпоративный дашборд без F5
 notification.acked       # выпилено ревизией 05.10 (ack-механика удалена), не эмитится; имя зарезервировано
 
 # Задел (модуль ещё не реализован; имена зарезервированы — уточняются тем же PR, что вводит модуль)
