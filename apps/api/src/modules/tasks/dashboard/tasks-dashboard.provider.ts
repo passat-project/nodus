@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   Permission,
+  statesOfPhase,
   type AuthUser,
   type DashboardSourceKind,
   type WidgetQueryBody,
@@ -26,12 +27,8 @@ import {
   executeProjectTopMetric,
   executeTaskChartMetric,
 } from './tasks-dashboard-charts.provider.js';
-import {
-  buildLaborByUserResult,
-  buildLaborTrendResult,
-  buildOvertimeByUserResult,
-  minutesToHours,
-} from './tasks-dashboard-labor.js';
+import { executeLaborMetricQuery } from './tasks-dashboard-labor.provider.js';
+import { minutesToHours } from './tasks-dashboard-labor.js';
 
 /**
  * BI-провайдер модуля `tasks` (#1201, ADR-0058): задачи, динамика закрытия,
@@ -119,18 +116,23 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       query.metric === 'labor_by_user' ||
       query.metric === 'overtime_by_user'
     ) {
-      return this.executeLaborMetric(
+      return executeLaborMetricQuery(
+        this.prisma,
+        this.profiles,
         query.metric,
         query.kind,
         query.kind === 'leaderboard' ? query.limit : 10,
-        where,
+        (from, to) => this.closedTimeWhere(where, from, to),
         bounds,
         generatedAt,
       );
     }
 
-    // Топ проектов по задачам и часам (агрегация на стороне tasks, гидратация через PROJECT_READER)
+    // Топ проектов по задачам и часам требует включённого модуля projects (I10) и фильтрации refsFor (I8)
     if (query.metric === 'projects_top_tasks' || query.metric === 'projects_top_hours') {
+      if (!(await this.flags.isEnabled('projects'))) {
+        return { status: 'module_disabled', generatedAt, data: null };
+      }
       return executeProjectTopMetric(
         this.prisma,
         this.projectReader,
@@ -172,7 +174,12 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     }
     if (metric === 'tasks_active') {
       const value = await this.prisma.task.count({
-        where: { AND: [where, { systemState: { in: ['backlog', 'active', 'done'] } }] },
+        where: {
+          AND: [
+            where,
+            { systemState: { in: [...statesOfPhase('open'), ...statesOfPhase('review')] } },
+          ],
+        },
       });
       return {
         status: 'ok',
@@ -183,7 +190,10 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
     if (metric === 'tasks_overdue') {
       const value = await this.prisma.task.count({
         where: {
-          AND: [where, { systemState: { notIn: ['done', 'closed'] }, deadline: { lt: bounds.to } }],
+          AND: [
+            where,
+            { systemState: { in: [...statesOfPhase('open')] }, deadline: { lt: bounds.to } },
+          ],
         },
       });
       return {
@@ -254,34 +264,5 @@ export class TasksDashboardProvider implements DashboardSourceProvider {
       };
     }
     return { status: 'empty', generatedAt, data: null };
-  }
-
-  private async executeLaborMetric(
-    metric: 'labor_hours_trend' | 'labor_by_user' | 'overtime_by_user',
-    kind: 'chart' | 'leaderboard',
-    limit: number,
-    where: Prisma.TaskWhereInput,
-    bounds: ReturnType<typeof resolvePeriodBounds>,
-    generatedAt: string,
-  ): Promise<WidgetQueryResult> {
-    const entries = await this.prisma.timeEntry.findMany({
-      where: this.closedTimeWhere(where, bounds.from, bounds.to),
-      select: { userId: true, projectId: true, minutes: true, date: true },
-    });
-    if (metric === 'labor_hours_trend') {
-      return buildLaborTrendResult(entries, generatedAt);
-    }
-    const userIds = [...new Set(entries.map((e) => e.userId))];
-    const [refs, workRates] = await Promise.all([
-      this.profiles.findRefs(userIds),
-      metric === 'overtime_by_user'
-        ? (this.profiles.findWorkRates?.(userIds) ?? Promise.resolve(new Map<string, number>()))
-        : Promise.resolve(new Map<string, number>()),
-    ]);
-    const refMap = new Map(refs.map((r) => [r.id, r]));
-    if (metric === 'overtime_by_user') {
-      return buildOvertimeByUserResult(entries, workRates, refMap, kind, limit, generatedAt);
-    }
-    return buildLaborByUserResult(entries, refMap, kind, limit, generatedAt);
   }
 }

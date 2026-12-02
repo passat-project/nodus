@@ -1,7 +1,7 @@
 import 'react-grid-layout/css/styles.css';
 import './dashboard-grid.css';
 
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   Responsive,
   useContainerWidth,
@@ -48,6 +48,7 @@ export function DashboardGrid({
     initialWidth: 1120,
     debounceTimeout: 16,
   });
+  const activeColsRef = useRef(12);
 
   const lgLayout: LayoutItem[] = useMemo(
     () =>
@@ -65,10 +66,12 @@ export function DashboardGrid({
     [widgets],
   );
 
-  const layouts = useMemo(() => ({ lg: lgLayout, md: lgLayout }), [lgLayout]);
+  // Все рабочие ширины от 520px (в т.ч. 1280px/1440px при открытом 340px инспекторе)
+  // сохраняют 12-колоночную сетку, чтобы не сжимать и не портить 12-колоночный документ.
+  const layouts = useMemo(() => ({ lg: lgLayout }), [lgLayout]);
 
   const handleCommit = (nextLayout: Layout) => {
-    if (!isEditing) return;
+    if (!isEditing || activeColsRef.current !== 12) return;
     onLayoutChange(
       nextLayout.map((item) => ({
         i: item.i,
@@ -92,8 +95,11 @@ export function DashboardGrid({
         <Responsive
           width={width}
           layouts={layouts}
-          breakpoints={{ lg: 1024, md: 768, sm: 480, xs: 0 }}
-          cols={{ lg: 12, md: 12, sm: 6, xs: 4 }}
+          breakpoints={{ lg: 520, sm: 0 }}
+          cols={{ lg: 12, sm: 6 }}
+          onBreakpointChange={(_bp, cols) => {
+            activeColsRef.current = cols;
+          }}
           rowHeight={42}
           margin={[16, 16]}
           containerPadding={[0, 0]}

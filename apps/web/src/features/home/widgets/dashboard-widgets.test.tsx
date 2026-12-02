@@ -13,6 +13,7 @@ import {
 } from './corporate-widgets.js';
 import { KpiWidget } from './kpi-widget.js';
 import { LeaderboardWidget } from './leaderboard-widget.js';
+import { isInternalPortalPath, isSafeExternalHttpUrl } from './widget-icons.js';
 
 const mockNavigate = vi.fn();
 
@@ -63,7 +64,7 @@ describe('Dashboard widgets (#1201)', () => {
     expect(screen.getByText('+20%')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button'));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' });
+    expect(mockNavigate).toHaveBeenCalledWith({ href: '/tasks' });
   });
 
   it('ChartWidget рендерит все 5 типов графиков без ошибок', () => {
@@ -126,7 +127,7 @@ describe('Dashboard widgets (#1201)', () => {
     expect(screen.getByText('ЖК Северный')).toBeTruthy();
     expect(screen.getByText('42 ч')).toBeTruthy();
     fireEvent.click(screen.getByText('ЖК Северный'));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/projects' });
+    expect(mockNavigate).toHaveBeenCalledWith({ href: '/projects' });
   });
 
   it('рендерит корпоративные виджеты: новости, отсутствия, дни рождения, быстрые ссылки и баннер', () => {
@@ -219,7 +220,23 @@ describe('Dashboard widgets (#1201)', () => {
     expect(screen.getByText('Регламенты')).toBeTruthy();
     expect(screen.getByText('Общий сбор в пятницу в 15:00.')).toBeTruthy();
 
+    fireEvent.click(screen.getByText('Запущен дашборд'));
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: '/chat/$conversationId',
+      params: { conversationId: 'c1' },
+    });
+
     fireEvent.click(screen.getByRole('button', { name: /Открыть задачи/ }));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' });
+    expect(mockNavigate).toHaveBeenCalledWith({ href: '/tasks' });
+  });
+
+  it('защита URL на клиенте: режет /\\evil.com, //evil.com и javascript: (Sec-2)', () => {
+    expect(isInternalPortalPath('/projects?cards=project:p1')).toBe(true);
+    expect(isInternalPortalPath('/\\evil.com')).toBe(false);
+    expect(isInternalPortalPath('//evil.com')).toBe(false);
+    expect(isInternalPortalPath('/\tevil.com')).toBe(false);
+    expect(isSafeExternalHttpUrl('https://nodus.by')).toBe(true);
+    expect(isSafeExternalHttpUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeExternalHttpUrl('data:text/html,hi')).toBe(false);
   });
 });

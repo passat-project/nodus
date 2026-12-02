@@ -3,7 +3,12 @@ import { useNavigate } from '@tanstack/react-router';
 import { ui, type DashboardWidget, type WidgetQueryPayload } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { WIDGET_ICON_MAP, chartToneVar, isInternalPortalPath } from './widget-icons.js';
+import {
+  WIDGET_ICON_MAP,
+  chartToneVar,
+  isInternalPortalPath,
+  isSafeExternalHttpUrl,
+} from './widget-icons.js';
 
 const numberFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
 
@@ -28,8 +33,8 @@ export function KpiWidget({ widget, data, isEditing }: KpiWidgetProps) {
   const handleOpen = () => {
     if (!clickable || !widget.linkTo) return;
     if (isInternalPortalPath(widget.linkTo)) {
-      void navigate({ to: widget.linkTo });
-    } else {
+      void navigate({ href: widget.linkTo });
+    } else if (isSafeExternalHttpUrl(widget.linkTo)) {
       window.open(widget.linkTo, '_blank', 'noopener,noreferrer');
     }
   };

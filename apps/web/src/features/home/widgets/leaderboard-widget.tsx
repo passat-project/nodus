@@ -36,12 +36,12 @@ export function LeaderboardWidget({ data, isEditing }: LeaderboardWidgetProps) {
             role={clickable ? 'button' : undefined}
             tabIndex={clickable ? 0 : undefined}
             onClick={() => {
-              if (clickable && row.linkTo) void navigate({ to: row.linkTo });
+              if (clickable && row.linkTo) void navigate({ href: row.linkTo });
             }}
             onKeyDown={(e) => {
               if (clickable && row.linkTo && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
-                void navigate({ to: row.linkTo });
+                void navigate({ href: row.linkTo });
               }
             }}
             className={cn(

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StrictMode, createElement, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { defaultHomeDashboardDocument, type DashboardWidgetKind } from '@nodus/contracts';
@@ -98,5 +99,29 @@ describe('useDashboardEditor & helpers (#1201)', () => {
     expect(result.current.isEditing).toBe(false);
     expect(result.current.draft).toBeNull();
     expect(result.current.baseRevision).toBe(4);
+  });
+
+  it('корректно ведёт стек Undo/Redo под React StrictMode без дублирования шагов (#1201)', () => {
+    const serverDoc = defaultHomeDashboardDocument();
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(StrictMode, null, children);
+    const { result } = renderHook(() => useDashboardEditor(serverDoc, 1), { wrapper });
+
+    act(() => result.current.enterEdit());
+    const initialCount = result.current.draft!.widgets.length;
+
+    act(() => result.current.addWidget('banner'));
+    expect(result.current.draft!.widgets.length).toBe(initialCount + 1);
+
+    // Один Undo под StrictMode обязан сразу откатить добавленный виджет (без дублей в past).
+    act(() => result.current.undo());
+    expect(result.current.draft!.widgets.length).toBe(initialCount);
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(true);
+
+    // Один Redo обязан вернуть виджет обратно.
+    act(() => result.current.redo());
+    expect(result.current.draft!.widgets.length).toBe(initialCount + 1);
+    expect(result.current.canRedo).toBe(false);
   });
 });

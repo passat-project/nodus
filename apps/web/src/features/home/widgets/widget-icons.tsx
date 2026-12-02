@@ -50,7 +50,29 @@ export const CHART_PALETTE_VARS: readonly string[] = [
   'var(--chart-6)',
 ];
 
-/** Проверка: внутренняя ссылка портала (`/tasks`) или внешний URL (`http(s)://`). */
+/**
+ * Проверка: безопасная внутренняя ссылка портала (`/tasks`, `/projects?cards=...`)
+ * без protocol-relative `//`, обратных слэшей `/\evil.com` и управляющих символов.
+ */
 export function isInternalPortalPath(url: string): boolean {
-  return url.startsWith('/') && !url.startsWith('//');
+  // eslint-disable-next-line no-control-regex -- защита от управляющих символов в URL
+  if (/[\u0000-\u001f\u007f]/.test(url)) return false;
+  if (!url.startsWith('/') || url.startsWith('//') || url.includes('\\')) return false;
+  try {
+    return new URL(url, 'https://portal.invalid').origin === 'https://portal.invalid';
+  } catch {
+    return false;
+  }
+}
+
+/** Клиентская defence-in-depth проверка внешнего URL перед `window.open` (`http:` / `https:`). */
+export function isSafeExternalHttpUrl(url: string): boolean {
+  // eslint-disable-next-line no-control-regex -- защита от управляющих символов в URL
+  if (/[\u0000-\u001f\u007f]/.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }

@@ -26,13 +26,14 @@ const workflowAdmin: AuthUser = {
 /** Фабрика BI-провайдера задач с моками всех портов и Prisma. */
 function makeProvider(options?: {
   enabled?: boolean;
+  projectsEnabled?: boolean;
   taskCount?: ReturnType<typeof vi.fn>;
   taskGroupBy?: ReturnType<typeof vi.fn>;
   taskFindMany?: ReturnType<typeof vi.fn>;
   timeAggregate?: ReturnType<typeof vi.fn>;
-  timeFindMany?: ReturnType<typeof vi.fn>;
   timeGroupBy?: ReturnType<typeof vi.fn>;
   workRates?: Map<string, number>;
+  projectRefs?: { id: string; name: string; code: string | null }[];
 }) {
   const prisma = {
     task: {
@@ -42,12 +43,14 @@ function makeProvider(options?: {
     },
     timeEntry: {
       aggregate: options?.timeAggregate ?? vi.fn().mockResolvedValue({ _sum: { minutes: 0 } }),
-      findMany: options?.timeFindMany ?? vi.fn().mockResolvedValue([]),
       groupBy: options?.timeGroupBy ?? vi.fn().mockResolvedValue([]),
     },
   } as unknown as PrismaService;
   const flags = {
-    isEnabled: vi.fn().mockResolvedValue(options?.enabled ?? true),
+    isEnabled: vi.fn(async (flag: string) => {
+      if (flag === 'projects') return options?.projectsEnabled ?? true;
+      return options?.enabled ?? true;
+    }),
   } as unknown as FeatureFlagService;
   const viewerResolver = {
     resolve: vi.fn(async (actor: AuthUser) => ({
@@ -73,7 +76,9 @@ function makeProvider(options?: {
     findWorkRates: vi.fn().mockResolvedValue(options?.workRates ?? new Map([['u2', 0.5]])),
   } as unknown as UserProfileReader;
   const projectReader = {
-    refsFor: vi.fn().mockResolvedValue([{ id: 'p1', name: 'ЖК Северный', code: 'П-01' }]),
+    refsFor: vi
+      .fn()
+      .mockResolvedValue(options?.projectRefs ?? [{ id: 'p1', name: 'ЖК Северный', code: 'П-01' }]),
   } as unknown as ProjectReader;
 
   return {
@@ -89,7 +94,7 @@ function makeProvider(options?: {
   };
 }
 
-/** Юнит-тесты BI-провайдера `tasks` (#1201): 2 актёра, закрытые типы, ручные/таймерные часы, переработки `8ч×workRate`, топ проектов. */
+/** Юнит-тесты BI-провайдера `tasks` (#1201): 2 актёра, закрытые типы, `statesOfPhase`, SQL groupBy часов/переработок, защита секретных проектов. */
 describe('TasksDashboardProvider (#1201)', () => {
   it('возвращает module_disabled при выключенном флаге tasks', async () => {
     const { provider } = makeProvider({ enabled: false });
@@ -98,6 +103,22 @@ describe('TasksDashboardProvider (#1201)', () => {
       regularUser,
     );
     expect(res.status).toBe('module_disabled');
+  });
+
+  it('возвращает module_disabled для projects_top_* при выключенном флаге projects (I10/I8)', async () => {
+    const { provider } = makeProvider({ projectsEnabled: false });
+    const res = await provider.execute(
+      {
+        kind: 'leaderboard',
+        source: 'tasks',
+        metric: 'projects_top_tasks',
+        period: '30d',
+        limit: 5,
+      },
+      workflowAdmin,
+    );
+    expect(res.status).toBe('module_disabled');
+    expect(res.data).toBeNull();
   });
 
   it('добавляет фильтр видимых типов задач для обычного сотрудника и пропускает его для workflow.manage (В2/I8)', async () => {
@@ -117,7 +138,7 @@ describe('TasksDashboardProvider (#1201)', () => {
     expect(JSON.stringify(taskCount.mock.calls[1]?.[0])).not.toContain('"typeId"');
   });
 
-  it('считает KPI задач (active, overdue, completed с дельтой) и общие трудозатраты (ручные + закрытые таймеры)', async () => {
+  it('считает KPI задач (включая paused через statesOfPhase) и общие трудозатраты (ручные + закрытые таймеры)', async () => {
     const taskCount = vi
       .fn()
       .mockResolvedValueOnce(40)
@@ -148,6 +169,7 @@ describe('TasksDashboardProvider (#1201)', () => {
     );
 
     expect(active.data).toMatchObject({ kind: 'kpi', value: 40 });
+    expect(JSON.stringify(taskCount.mock.calls[0]?.[0])).toContain('"paused"');
     expect(overdue.data).toMatchObject({ kind: 'kpi', value: 3 });
     expect(completed.data).toMatchObject({
       kind: 'kpi',
@@ -162,20 +184,27 @@ describe('TasksDashboardProvider (#1201)', () => {
       previousValue: 5,
       deltaPercent: 100,
     });
-    // Закрытые трудозатраты включают и ручные (method='manual'), и остановленные таймеры (endedAt!=null).
     expect(JSON.stringify(timeAggregate.mock.calls[0]?.[0])).toContain('"method":"manual"');
   });
 
-  it('считает переработки сверх 8ч × workRate (с дефолтом 1.0 для null), тренд и списание по сотрудникам', async () => {
+  it('считает переработки сверх 8ч × workRate (groupBy), тренд и списание по сотрудникам', async () => {
     const day = new Date('2026-11-25T00:00:00.000Z');
-    const timeFindMany = vi.fn().mockResolvedValue([
-      // u1 (ставка по умолчанию 1.0 → норма 480 мин): 600 мин → +2 ч переработки
-      { userId: 'u1', projectId: 'p1', minutes: 360, date: day },
-      { userId: 'u1', projectId: 'p1', minutes: 240, date: day },
-      // u2 (ставка 0.5 → норма 240 мин): 360 мин → +2 ч переработки
-      { userId: 'u2', projectId: 'p1', minutes: 360, date: day },
-    ]);
-    const { provider } = makeProvider({ timeFindMany, workRates: new Map([['u2', 0.5]]) });
+    const timeGroupBy = vi
+      .fn()
+      // 1. overtime_by_user -> groupBy(['userId', 'date'])
+      .mockResolvedValueOnce([
+        { userId: 'u1', date: day, _sum: { minutes: 600 } }, // норма 480 -> +2 ч
+        { userId: 'u2', date: day, _sum: { minutes: 360 } }, // ставка 0.5, норма 240 -> +2 ч
+      ])
+      // 2. labor_by_user -> groupBy(['userId'])
+      .mockResolvedValueOnce([
+        { userId: 'u1', _sum: { minutes: 600 } },
+        { userId: 'u2', _sum: { minutes: 360 } },
+      ])
+      // 3. labor_hours_trend -> groupBy(['date'])
+      .mockResolvedValueOnce([{ date: day, _sum: { minutes: 960 } }]);
+
+    const { provider } = makeProvider({ timeGroupBy, workRates: new Map([['u2', 0.5]]) });
 
     const overtime = await provider.execute(
       { kind: 'leaderboard', source: 'tasks', metric: 'overtime_by_user', period: '30d', limit: 5 },
@@ -186,7 +215,7 @@ describe('TasksDashboardProvider (#1201)', () => {
       workflowAdmin,
     );
     const trend = await provider.execute(
-      { kind: 'chart', source: 'tasks', metric: 'labor_hours_trend', period: '30d' },
+      { kind: 'chart', source: 'tasks', metric: 'labor_hours_trend', period: 'all' },
       workflowAdmin,
     );
 
@@ -203,12 +232,19 @@ describe('TasksDashboardProvider (#1201)', () => {
     expect(trend.data).toMatchObject({ kind: 'chart', unit: 'ч', total: 16 });
   });
 
-  it('строит топ проектов по задачам/часам и графики статусов/приоритетов/типов/динамики', async () => {
+  it('строит топ проектов (отбрасывая скрытые в refsFor, ссылка ?cards=project:) и приоритеты включая normal', async () => {
     const taskGroupBy = vi
       .fn()
-      .mockResolvedValueOnce([{ projectId: 'p1', _count: { _all: 14 } }])
+      // projects_top_tasks: p-secret отсутствует в refsFor и должен быть отброшен до slice!
+      .mockResolvedValueOnce([
+        { projectId: 'p-secret', _count: { _all: 99 } },
+        { projectId: 'p1', _count: { _all: 14 } },
+      ])
       .mockResolvedValueOnce([{ systemState: 'active', _count: { _all: 22 } }])
-      .mockResolvedValueOnce([{ priority: 'high', _count: { _all: 7 } }])
+      .mockResolvedValueOnce([
+        { priority: 'normal', _count: { _all: 15 } },
+        { priority: 'high', _count: { _all: 7 } },
+      ])
       .mockResolvedValueOnce([{ typeId: 'type-open', _count: { _all: 11 } }]);
     const timeGroupBy = vi.fn().mockResolvedValue([{ projectId: 'p1', _sum: { minutes: 450 } }]);
     const taskFindMany = vi
@@ -249,15 +285,23 @@ describe('TasksDashboardProvider (#1201)', () => {
 
     expect(topTasks.data).toMatchObject({
       kind: 'leaderboard',
-      rows: [{ id: 'p1', label: 'ЖК Северный', value: 14, linkTo: '/projects?project=p1' }],
+      rows: [{ id: 'p1', label: 'ЖК Северный', value: 14, linkTo: '/projects?cards=project:p1' }],
     });
+    expect(JSON.stringify(topTasks)).not.toContain('p-secret');
     expect(topHours.data).toMatchObject({
       kind: 'chart',
       unit: 'ч',
       points: [{ key: 'p1', label: 'ЖК Северный', value: 7.5 }],
     });
     expect(byStatus.data).toMatchObject({ kind: 'chart', total: 22 });
-    expect(byPriority.data).toMatchObject({ kind: 'chart', total: 7 });
+    expect(byPriority.data).toMatchObject({
+      kind: 'chart',
+      total: 22,
+      points: [
+        { key: 'normal', label: 'Обычный', value: 15 },
+        { key: 'high', label: 'Высокий', value: 7 },
+      ],
+    });
     expect(byType.data).toMatchObject({
       kind: 'leaderboard',
       rows: [{ id: 'type-open', label: 'Поручение', value: 11 }],

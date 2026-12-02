@@ -1,4 +1,10 @@
-import type { AuthUser, ChartPoint, LeaderboardRow, WidgetQueryResult } from '@nodus/contracts';
+import {
+  ui,
+  type AuthUser,
+  type ChartPoint,
+  type LeaderboardRow,
+  type WidgetQueryResult,
+} from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
@@ -6,12 +12,8 @@ import { weekBucketStart, type resolvePeriodBounds } from '../../../core/ports/d
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { minutesToHours } from './tasks-dashboard-labor.js';
 
-const PRIORITY_LABELS: Record<string, string> = {
-  low: 'Низкий',
-  medium: 'Обычный',
-  high: 'Высокий',
-  urgent: 'Срочный',
-};
+/** Потолок сырых строк тренда при `period='all'` для защиты от OOM DoS. */
+const MAX_TREND_ROWS = 10_000;
 
 const STATE_LABELS: Record<string, string> = {
   backlog: 'Бэклог',
@@ -66,7 +68,7 @@ export async function executeTaskChartMetric(
     const points: ChartPoint[] = grouped
       .map((g) => ({
         key: g.priority,
-        label: PRIORITY_LABELS[g.priority] ?? g.priority,
+        label: ui.tasks.priority[g.priority as keyof typeof ui.tasks.priority] ?? g.priority,
         value: g._count._all,
       }))
       .sort((a, b) => b.value - a.value);
@@ -124,7 +126,8 @@ export async function executeTaskChartMetric(
         ],
       },
       select: { completedAt: true },
-      orderBy: { completedAt: 'asc' },
+      orderBy: { completedAt: 'desc' },
+      take: MAX_TREND_ROWS,
     });
     if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
     const buckets = new Map<string, { label: string; value: number }>();
@@ -150,8 +153,9 @@ export async function executeTaskChartMetric(
 
 /**
  * Топ проектов по числу задач или списанным часам (#1201): агрегация идёт
- * на стороне `tasks` поверх уже отфильтрованного `where`, а названия проектов
- * гидратируются через кросс-модульный порт `ProjectReader.refsFor` (I3/I8).
+ * на стороне `tasks` поверх уже отфильтрованного `where`, а доступность и
+ * названия проектов строго проверяются через `ProjectReader.refsFor(actor, ids)`
+ * ДО обрезки по `limit` — скрытые/секретные проекты никогда не утекают (I8).
  */
 export async function executeProjectTopMetric(
   prisma: PrismaService,
@@ -185,29 +189,35 @@ export async function executeProjectTopMetric(
       .map((g) => ({ projectId: g.projectId, value: minutesToHours(g._sum.minutes ?? 0) }))
       .filter((p) => p.value > 0);
   }
-  const sorted = pairs.sort((a, b) => b.value - a.value).slice(0, limit);
-  if (sorted.length === 0) return { status: 'empty', generatedAt, data: null };
+  if (pairs.length === 0) return { status: 'empty', generatedAt, data: null };
 
+  // Гидратация и строгая фильтрация по видимым актёру проектам ДО slice(0, limit).
   const refs = await projectReader.refsFor(
     actor,
-    sorted.map((s) => s.projectId),
+    pairs.map((p) => p.projectId),
   );
   const refMap = new Map(refs.map((r) => [r.id, r]));
+  const visible = pairs
+    .filter((p) => refMap.has(p.projectId))
+    .sort((a, b) => b.value - a.value)
+    .slice(0, limit);
+  if (visible.length === 0) return { status: 'empty', generatedAt, data: null };
+
   const unit = metric === 'projects_top_hours' ? 'ч' : undefined;
 
   if (kind === 'leaderboard') {
-    const rows: LeaderboardRow[] = sorted.map((s) => ({
+    const rows: LeaderboardRow[] = visible.map((s) => ({
       id: s.projectId,
-      label: refMap.get(s.projectId)?.name ?? 'Проект',
+      label: refMap.get(s.projectId)!.name,
       value: s.value,
       unit,
-      linkTo: `/projects?project=${s.projectId}`,
+      linkTo: `/projects?cards=project:${s.projectId}`,
     }));
     return { status: 'ok', generatedAt, data: { kind: 'leaderboard', unit, rows } };
   }
-  const points: ChartPoint[] = sorted.map((s) => ({
+  const points: ChartPoint[] = visible.map((s) => ({
     key: s.projectId,
-    label: refMap.get(s.projectId)?.name ?? 'Проект',
+    label: refMap.get(s.projectId)!.name,
     value: s.value,
   }));
   return {

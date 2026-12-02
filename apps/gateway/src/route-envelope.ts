@@ -138,10 +138,18 @@ export async function routeEnvelope(
     WORKFLOW_CATALOG.has(envelope.type) ||
     CUSTOM_FIELD_CATALOG.has(envelope.type) ||
     PROJECT_CATALOG.has(envelope.type) ||
-    ABSENCE_BROADCAST.has(envelope.type) ||
-    HOME_BROADCAST.has(envelope.type)
+    ABSENCE_BROADCAST.has(envelope.type)
   ) {
     io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
+    return;
+  }
+
+  // Главная (#1201): в общий presence уходит строго корпоративный scope === 'home';
+  // будущие scope 'project'/'report' не могут случайно утечь всем сотрудникам.
+  if (HOME_BROADCAST.has(envelope.type)) {
+    if (payload.scope === 'home') {
+      io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
+    }
     return;
   }
 

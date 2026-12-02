@@ -254,7 +254,7 @@ export function QuickLinksInspectorFields({
                 ...widget.items,
                 {
                   id: `ql-${crypto.randomUUID().slice(0, 6)}`,
-                  label: 'Новая ссылка',
+                  label: ui.home.dashboard.inspector.defaultLinkLabel,
                   url: '/tasks',
                   icon: 'link',
                 },

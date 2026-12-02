@@ -141,6 +141,20 @@ describe('HomeDashboardService (#1201)', () => {
     expect(eventBus.emit).toHaveBeenCalled();
   });
 
+  it('переводит гонку первой вставки P2002 при сбросе в 409 HOME_DASHBOARD_REVISION_CONFLICT', async () => {
+    const p2002 = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: '7.10.1',
+    });
+    const { service } = makeHarness({
+      create: vi.fn().mockRejectedValue(p2002),
+      findByScope: vi.fn().mockResolvedValue({ revision: 1 }),
+    });
+    await expect(service.resetHomeDashboard(actor)).rejects.toMatchObject({
+      code: ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT,
+    });
+  });
+
   it('возвращает module_disabled, если провайдер источника не зарегистрирован', async () => {
     const { service } = makeHarness({ providers: [] });
     const res = await service.queryWidget(
@@ -170,5 +184,23 @@ describe('HomeDashboardService (#1201)', () => {
     expect(sources.enabledSources).toEqual(['chat']);
     expect(sources.openChannels).toHaveLength(1);
     expect(sources.metrics.some((m) => m.source === 'tasks')).toBe(false);
+  });
+
+  it('getSources скрывает projects_top_* когда модуль projects выключен, даже если tasks включён (I10)', async () => {
+    const enabledTasks: DashboardSourceProvider = {
+      dashboardSourceKind: 'tasks',
+      isAvailable: async () => true,
+      execute: async () => ({ status: 'empty', generatedAt: '', data: null }),
+    };
+    const disabledProjects: DashboardSourceProvider = {
+      dashboardSourceKind: 'projects',
+      isAvailable: async () => false,
+      execute: async () => ({ status: 'module_disabled', generatedAt: '', data: null }),
+    };
+    const { service } = makeHarness({ providers: [enabledTasks, disabledProjects] });
+    const sources = await service.getSources(actor);
+    expect(sources.metrics.some((m) => m.metric === 'tasks_active')).toBe(true);
+    expect(sources.metrics.some((m) => m.metric === 'projects_top_tasks')).toBe(false);
+    expect(sources.metrics.some((m) => m.metric === 'projects_top_hours')).toBe(false);
   });
 });

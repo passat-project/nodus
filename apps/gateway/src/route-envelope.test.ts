@@ -98,13 +98,19 @@ describe('routeEnvelope', () => {
     expect(calls[0]?.type).toBe('project.node_kind_changed');
   });
 
-  it('обновление Главной (#1201): всем аутентифицированным (presence)', async () => {
+  it('обновление Главной (#1201): всем аутентифицированным (presence) строго для scope=home', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
     await routeEnvelope(
       io,
       store,
       envelope('home.dashboard_updated', { scope: 'home', scopeId: 'default', revision: 2 }),
+    );
+    // Не-home scope (например, секретный проект в будущем) не должен уходить в общий presence.
+    await routeEnvelope(
+      io,
+      store,
+      envelope('home.dashboard_updated', { scope: 'project', scopeId: 'secret-id', revision: 1 }),
     );
     expect(calls.map((c) => [c.room, c.type])).toEqual([['presence', 'home.dashboard_updated']]);
     expect(store.memberIds).not.toHaveBeenCalled();

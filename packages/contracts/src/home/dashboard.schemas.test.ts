@@ -36,6 +36,9 @@ describe('dashboard.schemas (#1201)', () => {
       false,
     );
     expect(safeLinkUrlSchema.safeParse('//evil.example/phish').success).toBe(false);
+    expect(safeLinkUrlSchema.safeParse('/\\evil.example/phish').success).toBe(false);
+    expect(safeLinkUrlSchema.safeParse('/\\/evil.example').success).toBe(false);
+    expect(safeLinkUrlSchema.safeParse('/\tevil.example').success).toBe(false);
     expect(safeLinkUrlSchema.safeParse('vbscript:msgbox(1)').success).toBe(false);
   });
 

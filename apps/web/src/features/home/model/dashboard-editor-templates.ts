@@ -1,5 +1,6 @@
 import {
   DASHBOARD_METRIC_CATALOG,
+  ui,
   type DashboardDocument,
   type DashboardWidget,
   type DashboardWidgetKind,
@@ -27,7 +28,7 @@ export function nextFreeY(widgets: readonly DashboardWidget[]): number {
   return maxBottom;
 }
 
-/** Создаёт новый виджет выбранного типа с осмысленными настройками по умолчанию. */
+/** Создаёт новый виджет выбранного типа со строками из i18n (`ui.home.dashboard.templates`, I15). */
 export function createWidgetTemplate(
   kind: DashboardWidgetKind,
   existing: readonly DashboardWidget[],
@@ -35,13 +36,14 @@ export function createWidgetTemplate(
 ): DashboardWidget {
   const id = explicitId ?? `w-${kind}-${crypto.randomUUID().slice(0, 8)}`;
   const y = nextFreeY(existing);
+  const t = ui.home.dashboard.templates;
   switch (kind) {
     case 'kpi':
       return {
         id,
         kind: 'kpi',
-        title: 'Новый показатель',
-        subtitle: 'Живые данные портала',
+        title: t.kpi.title,
+        subtitle: t.kpi.subtitle,
         layout: { x: 0, y, w: 3, h: 3 },
         source: 'tasks',
         metric: 'tasks_active',
@@ -55,8 +57,8 @@ export function createWidgetTemplate(
       return {
         id,
         kind: 'chart',
-        title: 'Динамика задач',
-        subtitle: 'Завершённые задачи по неделям',
+        title: t.chart.title,
+        subtitle: t.chart.subtitle,
         layout: { x: 0, y, w: 6, h: 7 },
         source: def?.source ?? 'tasks',
         metric: def?.metric ?? 'tasks_completed_trend',
@@ -70,8 +72,8 @@ export function createWidgetTemplate(
       return {
         id,
         kind: 'leaderboard',
-        title: 'Топ сотрудников по часам',
-        subtitle: 'Списанные трудозатраты за период',
+        title: t.leaderboard.title,
+        subtitle: t.leaderboard.subtitle,
         layout: { x: 0, y, w: 6, h: 7 },
         source: 'tasks',
         metric: 'labor_by_user',
@@ -83,8 +85,8 @@ export function createWidgetTemplate(
       return {
         id,
         kind: 'news_feed',
-        title: 'Новости компании',
-        subtitle: 'Последние публикации открытого канала',
+        title: t.news_feed.title,
+        subtitle: t.news_feed.subtitle,
         layout: { x: 0, y, w: 6, h: 7 },
         channelId: null,
         limit: 5,
@@ -93,8 +95,8 @@ export function createWidgetTemplate(
       return {
         id,
         kind: 'absences_today',
-        title: 'Кого нет сегодня',
-        subtitle: 'Отпуска, больничные и командировки',
+        title: t.absences_today.title,
+        subtitle: t.absences_today.subtitle,
         layout: { x: 0, y, w: 4, h: 6 },
         showUpcoming: true,
         limit: 8,
@@ -103,8 +105,8 @@ export function createWidgetTemplate(
       return {
         id,
         kind: 'birthdays',
-        title: 'Дни рождения',
-        subtitle: 'Ближайшие именинники',
+        title: t.birthdays.title,
+        subtitle: t.birthdays.subtitle,
         layout: { x: 0, y, w: 4, h: 6 },
         daysAhead: 14,
         limit: 8,
@@ -113,20 +115,20 @@ export function createWidgetTemplate(
       return {
         id,
         kind: 'quick_links',
-        title: 'Быстрые ссылки',
-        subtitle: 'Регламенты и разделы портала',
+        title: t.quick_links.title,
+        subtitle: t.quick_links.subtitle,
         layout: { x: 0, y, w: 4, h: 6 },
         columns: 2,
         items: [
           {
             id: `ql-${crypto.randomUUID().slice(0, 6)}`,
-            label: 'Задачи',
+            label: t.quick_links.linkTasks,
             url: '/tasks',
             icon: 'tasks',
           },
           {
             id: `ql-${crypto.randomUUID().slice(0, 6)}`,
-            label: 'Проекты',
+            label: t.quick_links.linkProjects,
             url: '/projects',
             icon: 'folder',
           },
@@ -136,10 +138,10 @@ export function createWidgetTemplate(
       return {
         id,
         kind: 'banner',
-        title: 'Важное объявление',
-        subtitle: 'Информация для сотрудников',
+        title: t.banner.title,
+        subtitle: t.banner.subtitle,
         layout: { x: 0, y, w: 12, h: 4 },
-        body: 'Добавьте текст корпоративного объявления, поздравления или важной новости компании.',
+        body: t.banner.body,
         tone: 'chart-1',
       };
   }

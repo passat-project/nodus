@@ -109,7 +109,9 @@ export type WidgetIcon = z.infer<typeof widgetIconSchema>;
 /**
  * Безопасный URL для быстрых ссылок и баннеров (anti-XSS): допускаются только
  * внутренние относительные пути портала (`/tasks`, `/projects`) или `http(s)://`.
- * Протоколы `javascript:`, `data:`, `vbscript:` и protocol-relative `//` режутся.
+ * Протоколы `javascript:`, `data:`, `vbscript:`, protocol-relative `//`,
+ * обратные слэши `/\evil.com` (WHATWG URL нормализует `\` в `/`) и управляющие
+ * символы режутся на уровне схемы (#1201).
  */
 export const safeLinkUrlSchema = z
   .string()
@@ -118,7 +120,16 @@ export const safeLinkUrlSchema = z
   .max(500)
   .refine(
     (value) => {
-      if (value.startsWith('/') && !value.startsWith('//')) return true;
+      // eslint-disable-next-line no-control-regex -- явная защита от управляющих символов в URL
+      if (/[\u0000-\u001f\u007f]/.test(value)) return false;
+      if (value.startsWith('/')) {
+        if (value.startsWith('//') || value.includes('\\')) return false;
+        try {
+          return new URL(value, 'https://portal.invalid').origin === 'https://portal.invalid';
+        } catch {
+          return false;
+        }
+      }
       try {
         const parsed = new URL(value);
         return parsed.protocol === 'http:' || parsed.protocol === 'https:';

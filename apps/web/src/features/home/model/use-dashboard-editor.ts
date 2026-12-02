@@ -17,9 +17,19 @@ export {
 
 const MAX_HISTORY = 30;
 
+/** Единое состояние черновика и стека Undo/Redo — без вложенных `setState` в React 19 StrictMode. */
+interface EditorHistoryState {
+  draft: DashboardDocument | null;
+  past: DashboardDocument[];
+  future: DashboardDocument[];
+}
+
+const EMPTY_HISTORY: EditorHistoryState = { draft: null, past: [], future: [] };
+
 /**
  * Состояние редактора Главной (#1201): строгий View/Edit, локальный черновик,
- * история Undo/Redo (до 30 шагов), отслеживание чужих обновлений ревизии по WS
+ * история Undo/Redo (до 30 шагов) на чистых переходах без сайд-эффектов в updater
+ * (безопасно для `<StrictMode>`), отслеживание чужих обновлений ревизии по WS
  * без затирания незавершённой работы редактора.
  */
 export function useDashboardEditor(
@@ -28,52 +38,46 @@ export function useDashboardEditor(
 ) {
   const [isEditing, setIsEditing] = useState(false);
   const [baseRevision, setBaseRevision] = useState(0);
-  const [draft, setDraft] = useState<DashboardDocument | null>(null);
-  const [past, setPast] = useState<DashboardDocument[]>([]);
-  const [future, setFuture] = useState<DashboardDocument[]>([]);
+  const [history, setHistory] = useState<EditorHistoryState>(EMPTY_HISTORY);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const commitDraft = useCallback((updater: (prev: DashboardDocument) => DashboardDocument) => {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      if (next === prev) return prev;
-      setPast((history) => [...history.slice(-(MAX_HISTORY - 1)), prev]);
-      setFuture([]);
-      return next;
+    setHistory((prev) => {
+      if (!prev.draft) return prev;
+      const next = updater(prev.draft);
+      if (next === prev.draft) return prev;
+      return {
+        draft: next,
+        past: [...prev.past.slice(-(MAX_HISTORY - 1)), prev.draft],
+        future: [],
+      };
     });
   }, []);
 
   const enterEdit = useCallback(() => {
     if (!serverDoc) return;
-    setDraft(structuredClone(serverDoc));
+    setHistory({ draft: structuredClone(serverDoc), past: [], future: [] });
     setBaseRevision(serverRevision);
-    setPast([]);
-    setFuture([]);
     setSelectedId(null);
     setIsEditing(true);
   }, [serverDoc, serverRevision]);
 
   const cancelEdit = useCallback(() => {
     setIsEditing(false);
-    setDraft(null);
-    setPast([]);
-    setFuture([]);
+    setHistory(EMPTY_HISTORY);
     setSelectedId(null);
   }, []);
 
   const finishEdit = useCallback((newRevision: number) => {
     setBaseRevision(newRevision);
     setIsEditing(false);
-    setDraft(null);
-    setPast([]);
-    setFuture([]);
+    setHistory(EMPTY_HISTORY);
     setSelectedId(null);
   }, []);
 
   const addWidget = useCallback(
     (kind: DashboardWidgetKind) => {
-      if (!draft || draft.widgets.length >= 40) return;
+      if (!history.draft || history.draft.widgets.length >= 40) return;
       const createdId = `w-${kind}-${crypto.randomUUID().slice(0, 8)}`;
       commitDraft((prev) => {
         if (prev.widgets.length >= 40) return prev;
@@ -82,7 +86,7 @@ export function useDashboardEditor(
       });
       setSelectedId(createdId);
     },
-    [commitDraft, draft],
+    [commitDraft, history.draft],
   );
 
   const updateWidget = useCallback(
@@ -97,8 +101,8 @@ export function useDashboardEditor(
 
   const duplicateWidget = useCallback(
     (id: string) => {
-      if (!draft || draft.widgets.length >= 40) return;
-      const source = draft.widgets.find((w) => w.id === id);
+      if (!history.draft || history.draft.widgets.length >= 40) return;
+      const source = history.draft.widgets.find((w) => w.id === id);
       if (!source) return;
       const cloneId = `w-${source.kind}-${crypto.randomUUID().slice(0, 8)}`;
       commitDraft((prev) => {
@@ -114,7 +118,7 @@ export function useDashboardEditor(
       });
       setSelectedId(cloneId);
     },
-    [commitDraft, draft],
+    [commitDraft, history.draft],
   );
 
   const removeWidget = useCallback(
@@ -166,47 +170,50 @@ export function useDashboardEditor(
   );
 
   const undo = useCallback(() => {
-    setPast((history) => {
-      if (history.length === 0) return history;
-      const previous = history[history.length - 1]!;
-      setDraft((curr) => {
-        if (curr) setFuture((f) => [curr, ...f.slice(0, MAX_HISTORY - 1)]);
-        return previous;
-      });
-      return history.slice(0, -1);
+    setHistory((prev) => {
+      if (!prev.draft || prev.past.length === 0) return prev;
+      const previous = prev.past[prev.past.length - 1]!;
+      return {
+        draft: previous,
+        past: prev.past.slice(0, -1),
+        future: [prev.draft, ...prev.future.slice(0, MAX_HISTORY - 1)],
+      };
     });
   }, []);
 
   const redo = useCallback(() => {
-    setFuture((nextList) => {
-      if (nextList.length === 0) return nextList;
-      const next = nextList[0]!;
-      setDraft((curr) => {
-        if (curr) setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), curr]);
-        return next;
-      });
-      return nextList.slice(1);
+    setHistory((prev) => {
+      if (!prev.draft || prev.future.length === 0) return prev;
+      const next = prev.future[0]!;
+      return {
+        draft: next,
+        past: [...prev.past.slice(-(MAX_HISTORY - 1)), prev.draft],
+        future: prev.future.slice(1),
+      };
     });
   }, []);
 
   const selectedWidget = useMemo(
-    () => (draft && selectedId ? (draft.widgets.find((w) => w.id === selectedId) ?? null) : null),
-    [draft, selectedId],
+    () =>
+      history.draft && selectedId
+        ? (history.draft.widgets.find((w) => w.id === selectedId) ?? null)
+        : null,
+    [history.draft, selectedId],
   );
 
   const hasRemoteUpdate = isEditing && serverRevision > baseRevision;
-  const dirty = isEditing && past.length > 0;
+  const dirty = isEditing && history.past.length > 0;
 
   return {
     isEditing,
     baseRevision,
-    draft,
+    draft: history.draft,
     dirty,
     hasRemoteUpdate,
     selectedId,
     selectedWidget,
-    canUndo: past.length > 0,
-    canRedo: future.length > 0,
+    canUndo: history.past.length > 0,
+    canRedo: history.future.length > 0,
     setSelectedId,
     enterEdit,
     cancelEdit,

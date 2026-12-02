@@ -122,39 +122,51 @@ export class HomeDashboardService {
   /** Сброс Главной к системному шаблону с инкрементом ревизии и WS-событием. */
   async resetHomeDashboard(actor: AuthUser): Promise<DashboardResponse> {
     const preset = defaultHomeDashboardDocument();
-    const saved = await this.txRunner.run(async (tx) => {
-      const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
-      const docJson = preset as unknown as Prisma.InputJsonValue;
-      const row = locked
-        ? await this.repo.update(
-            locked.id,
-            {
-              schemaVersion: preset.schemaVersion,
-              revision: locked.revision + 1,
-              document: docJson,
-              updatedBy: actor.id,
-            },
-            tx,
-          )
-        : await this.repo.create(
-            {
-              scope: HOME_SCOPE,
-              scopeId: HOME_SCOPE_ID,
-              schemaVersion: preset.schemaVersion,
-              document: docJson,
-              updatedBy: actor.id,
-            },
-            tx,
-          );
-      await this.eventBus.emit(
-        tx,
-        HOME_EVENTS.DASHBOARD_UPDATED,
-        { scope: HOME_SCOPE, scopeId: HOME_SCOPE_ID, revision: row.revision },
-        { actorId: actor.id, aggregateType: 'dashboard', aggregateId: row.id },
-      );
-      return row;
-    });
-    return this.toResponse(saved, true);
+    try {
+      const saved = await this.txRunner.run(async (tx) => {
+        const locked = await this.repo.lockRow(HOME_SCOPE, HOME_SCOPE_ID, tx);
+        const docJson = preset as unknown as Prisma.InputJsonValue;
+        const row = locked
+          ? await this.repo.update(
+              locked.id,
+              {
+                schemaVersion: preset.schemaVersion,
+                revision: locked.revision + 1,
+                document: docJson,
+                updatedBy: actor.id,
+              },
+              tx,
+            )
+          : await this.repo.create(
+              {
+                scope: HOME_SCOPE,
+                scopeId: HOME_SCOPE_ID,
+                schemaVersion: preset.schemaVersion,
+                document: docJson,
+                updatedBy: actor.id,
+              },
+              tx,
+            );
+        await this.eventBus.emit(
+          tx,
+          HOME_EVENTS.DASHBOARD_UPDATED,
+          { scope: HOME_SCOPE, scopeId: HOME_SCOPE_ID, revision: row.revision },
+          { actorId: actor.id, aggregateType: 'dashboard', aggregateId: row.id },
+        );
+        return row;
+      });
+      return this.toResponse(saved, true);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const latest = await this.repo.findByScope(HOME_SCOPE, HOME_SCOPE_ID);
+        throw new DomainException(
+          ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT,
+          'Главную успел обновить другой редактор',
+          { currentRevision: latest?.revision ?? 1 },
+        );
+      }
+      throw error;
+    }
   }
 
   /** Каталог доступных BI-источников, метрик и открытых каналов новостей. */
@@ -175,7 +187,17 @@ export class HomeDashboardService {
         : [];
     return {
       enabledSources,
-      metrics: DASHBOARD_METRIC_CATALOG.filter((m) => enabledSet.has(m.source)),
+      metrics: DASHBOARD_METRIC_CATALOG.filter((m) => {
+        if (!enabledSet.has(m.source)) return false;
+        // Метрики топа проектов требуют включённого модуля projects (I10).
+        if (
+          (m.metric === 'projects_top_tasks' || m.metric === 'projects_top_hours') &&
+          !enabledSet.has('projects')
+        ) {
+          return false;
+        }
+        return true;
+      }),
       openChannels,
     };
   }

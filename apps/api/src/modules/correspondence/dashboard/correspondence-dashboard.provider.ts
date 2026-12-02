@@ -200,6 +200,7 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
       }
 
       if (query.metric === 'letters_trend') {
+        // Ограничиваем объём сырой выгрузки при period='all' (защита от OOM DoS).
         const rows = await this.prisma.letter.findMany({
           where: {
             AND: [
@@ -208,7 +209,8 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
             ],
           },
           select: { registeredAt: true },
-          orderBy: { registeredAt: 'asc' },
+          orderBy: { registeredAt: 'desc' },
+          take: 10_000,
         });
         if (rows.length === 0) return { status: 'empty', generatedAt, data: null };
         const buckets = new Map<string, { label: string; value: number }>();
