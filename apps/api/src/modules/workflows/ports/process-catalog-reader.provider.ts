@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
+  hasUnrestrictedTaskTypeAccess,
+  isTypeVisible,
   normalizeTypeConfig,
+  taskVisibilityOf,
   typeAccessFor,
   type ProcessCategory,
   type ProcessType,
@@ -24,6 +27,7 @@ import type {
   CatalogStageFlag,
   CatalogStageWithType,
   ProcessCatalogReader,
+  TaskTypeVisibilityScope,
 } from './process-catalog-reader.port.js';
 
 /**
@@ -190,5 +194,41 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       outcome: s.outcome,
       resultIssued: s.resultIssued,
     }));
+  }
+
+  /** Срез видимости задач по типам (#437, ADR-0042 п.11): читаем все типы
+   *  категории `task` (включая архивные — архивация типа не должна раскрывать
+   *  старые приватные задачи посторонним). */
+  async taskVisibilityScope(userId: string): Promise<TaskTypeVisibilityScope> {
+    const types = await this.types.list('include', 'task');
+    const restricted = types.filter(
+      (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
+    );
+    if (restricted.length === 0) {
+      return { restrictedTypeIds: [], allowedRestrictedTypeIds: [] };
+    }
+    const subject = await typeSubjectOf(this.membership, userId);
+    const restrictedTypeIds: string[] = [];
+    const allowedRestrictedTypeIds: string[] = [];
+    for (const row of restricted) {
+      const config = normalizeTypeConfig(row.config);
+      if (hasUnrestrictedTaskTypeAccess({ config }, subject)) {
+        allowedRestrictedTypeIds.push(row.id);
+      } else {
+        restrictedTypeIds.push(row.id);
+      }
+    }
+    return { restrictedTypeIds, allowedRestrictedTypeIds };
+  }
+
+  /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
+  async isTypeVisibleFor(typeId: string, userId: string): Promise<boolean> {
+    const row = await this.types.findById(typeId);
+    if (!row || row.archivedAt) return false;
+    const subject = await typeSubjectOf(this.membership, userId);
+    return isTypeVisible(
+      { config: normalizeTypeConfig(row.config), creatable: row.creatable },
+      subject,
+    );
   }
 }

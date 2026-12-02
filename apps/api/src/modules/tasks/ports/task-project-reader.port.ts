@@ -85,7 +85,13 @@ export interface TaskProjectReader {
    *  часы и крайние сроки; завершённость — канон isCompletedState (closed &&
    *  outcome не cancelled/rejected, #430). Один GROUP BY, узлы без задач — нули (сервис
    *  дефолтит). */
-  nodeRollups(projectId: string): Promise<TaskNodeRollup[]>;
+  /** Агрегаты прямых задач узлов проекта (#467). При переданном `actor` (#437)
+   *  считаются только видимые пользователю задачи (приватные типы не утекают);
+   *  без `actor` (системная проверка удаления узла) — все живые задачи. */
+  nodeRollups(
+    projectId: string,
+    actor?: { id: string; permissions: readonly string[] },
+  ): Promise<TaskNodeRollup[]>;
 
   /** Есть ли в узлах проекта хотя бы одна живая задача (structureSummary
    *  карточки: сводка дерева, #467). */

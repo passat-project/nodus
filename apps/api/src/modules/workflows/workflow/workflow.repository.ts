@@ -35,6 +35,8 @@ export interface ActionDef {
   /** null — «в любом статусе». */
   stageId: string | null;
   display: TransitionDisplay;
+  /** Смысл действия (#438/#633): action (ждёт нажатия) | service. */
+  intent?: WorkflowTransitionIntent;
   sortOrder: number;
   rules: ReturnType<typeof parseRules>;
   form: ReturnType<typeof parseForm>;
@@ -88,6 +90,7 @@ export class WorkflowRepository {
         name: a.name,
         stageId: a.stageId,
         display: a.display as TransitionDisplay,
+        intent: (a.intent === 'action' ? 'action' : 'service') as WorkflowTransitionIntent,
         sortOrder: a.sortOrder,
         rules: parseRules(a.rules),
         form: parseForm(a.form),

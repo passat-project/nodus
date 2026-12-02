@@ -73,12 +73,18 @@ export class TasksExtService {
     // Как в TasksQueryService.list: роль решающего требует scope all.
     const scope = q.role === 'decider' ? 'all' : q.scope;
     const whereParts: Prisma.Sql[] = [visibleTasksSql(viewer, scope)];
-    if (q.role === 'decider' && viewer.deciderTaskIds && viewer.deciderTaskIds.length > 0) {
-      const ids = Prisma.join(
-        viewer.deciderTaskIds.map((id) => Prisma.sql`${id}::uuid`),
-        ', ',
-      );
-      whereParts.push(Prisma.sql`(t.id IN (${ids}))`);
+    if (q.role === 'decider') {
+      const deciderIds = viewer.deciderTaskIds ?? [];
+      if (deciderIds.length === 0) {
+        // Пустой набор решающих не должен превращаться в «все видимые задачи».
+        whereParts.push(Prisma.sql`FALSE`);
+      } else {
+        const ids = Prisma.join(
+          deciderIds.map((id) => Prisma.sql`${id}::uuid`),
+          ', ',
+        );
+        whereParts.push(Prisma.sql`(t.id IN (${ids}))`);
+      }
     }
     whereParts.push(...this.repo.feedFiltersSql(q, user.id, new Date()));
     if (ext.filter.length > 0) whereParts.push(filterSql(ext.filter, ctx, stages));

@@ -2,9 +2,10 @@ import type {
   CreationFieldKey,
   CreationFieldSlot,
   CreationForm,
+  CustomFieldDefinition,
   ProcessType,
 } from '@nodus/contracts';
-import { creationSlots, hasPairedRow, isFormDecor } from '@nodus/contracts';
+import { creationSlots, customFieldIdOfKey, hasPairedRow, isFormDecor } from '@nodus/contracts';
 
 /** Форма без типа (типы не загрузились): пустая — низ окна покажет заглушку. */
 export const EMPTY_FORM: CreationForm = { fields: [], chips: [] };
@@ -42,4 +43,29 @@ export function withTitleSlot(form: CreationForm): CreationFieldSlot[] {
 export interface TaskCreatePreview {
   type: ProcessType;
   form: CreationForm;
+}
+
+/**
+ * Значения по умолчанию «подразделение автора» для видимых слотов окна создания (#437):
+ * если у атрибута настроено `defaultValue.kind === 'author_department'` и у пользователя
+ * задано подразделение, поле предзаполняется сразу в окне (с возможностью поменять руками).
+ */
+export function authorDepartmentPrefill(
+  form: CreationForm,
+  definitions: readonly CustomFieldDefinition[],
+  departmentId: string | null | undefined,
+): Record<string, string> {
+  if (!departmentId) return {};
+  const byId = new Map(definitions.map((definition) => [definition.id, definition]));
+  const result: Record<string, string> = {};
+  for (const slot of creationSlots(form)) {
+    if (slot.preset !== null || slot.formula) continue;
+    const fieldId = customFieldIdOfKey(slot.key);
+    if (!fieldId) continue;
+    const definition = byId.get(fieldId);
+    if (definition?.defaultValue?.kind === 'author_department') {
+      result[slot.key] = departmentId;
+    }
+  }
+  return result;
 }

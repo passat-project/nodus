@@ -5,7 +5,7 @@ import type {
   CustomFieldType,
   FormulaNode,
 } from '@nodus/contracts';
-import { presetAllowed, requiredAllowed, ui } from '@nodus/contracts';
+import { minDateAllowed, presetAllowed, requiredAllowed, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
@@ -63,7 +63,7 @@ const SLOT_TYPES: Readonly<Record<string, CustomFieldType>> = {
 };
 
 /** Своё поля окна создания — в тех же настройках, что у блока и формулы:
- *  обязательность, скрытое значение с редактором, формула. */
+ *  обязательность, ограничение даты «не раньше сегодня», скрытое значение с редактором, формула. */
 export function CreationFieldSettings({
   field,
   definition,
@@ -74,6 +74,7 @@ export function CreationFieldSettings({
   requiredHint,
   onFormula,
   onRequired,
+  onMinDate,
   onPreset,
 }: {
   field: { key: string; extra: CreationExtra };
@@ -85,12 +86,14 @@ export function CreationFieldSettings({
   requiredHint: string;
   onFormula: (formula: FormulaNode | null) => void;
   onRequired: (required: boolean) => void;
+  onMinDate: (minDate: CreationExtra['minDate']) => void;
   onPreset: (preset: CreationExtra['preset']) => void;
 }) {
   const key = field.key as CreationFieldKey;
   const hidden = field.extra.preset !== null;
   const canHide = presetAllowed(key);
   const canRequire = requiredAllowed(key);
+  const canLimitDate = minDateAllowed(key, ownDefinitions);
   return (
     <>
       <SwitchRow
@@ -100,6 +103,15 @@ export function CreationFieldSettings({
         disabled={readOnly || hidden || !canRequire}
         onChange={onRequired}
       />
+      {canLimitDate ? (
+        <SwitchRow
+          title={c.minDateToday}
+          hint={c.minDateTodayHint}
+          checked={field.extra.minDate === 'today'}
+          disabled={readOnly || hidden}
+          onChange={(enabled) => onMinDate(enabled ? 'today' : undefined)}
+        />
+      ) : null}
       <SwitchRow
         title={c.hideTitle}
         hint={canHide ? c.hideHint : c.hideNotAllowed}

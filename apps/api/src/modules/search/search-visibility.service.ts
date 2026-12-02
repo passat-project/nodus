@@ -113,6 +113,18 @@ export class SearchVisibilityService {
         : Prisma.sql`(doc.project_id IS NULL OR doc.project_id <> ALL(${[...ctx.hiddenProjectIds]}::uuid[]))`;
     const me = Prisma.sql`ARRAY[${actor.id}]::uuid[]`;
     const task = ctx.taskScope;
+    const restrictedTypes = task?.restrictedTypeIds ?? [];
+    const allowedRestrictedTypes = task?.typeRoleAllowedTypeIds ?? [];
+    // Гейт «тип задачи не ограничен для смотрящего» (#437): совпадает с
+    // `visibleTasksSql` (NULL не режется — старые документы до бэкфилла).
+    const taskTypeNotRestricted =
+      restrictedTypes.length === 0
+        ? Prisma.sql`TRUE`
+        : Prisma.sql`((doc.payload->>'typeId') IS NULL OR (doc.payload->>'typeId') <> ALL(${[...restrictedTypes]}::text[]))`;
+    const taskTypeRoleAllowed =
+      allowedRestrictedTypes.length === 0
+        ? Prisma.sql`FALSE`
+        : Prisma.sql`((doc.payload->>'typeId') = ANY(${[...allowedRestrictedTypes]}::text[]))`;
     const taskBranches = task
       ? Prisma.sql`(
           (doc.participant_ids @> ${me} AND ${hiddenGate})
@@ -123,10 +135,11 @@ export class SearchVisibilityService {
               ${this.uuidIn('doc.source_id', task.deciderTaskIds)}
               OR ${this.uuidIn('doc.source_id', task.pressTaskIds)}
               OR ${this.uuidIn('doc.participant_ids', task.subordinateIds, '&&')}
-              ${task.viewAll ? Prisma.sql`OR TRUE` : Prisma.empty}
+              OR ${taskTypeRoleAllowed}
+              ${task.viewAll ? Prisma.sql`OR ${taskTypeNotRestricted}` : Prisma.empty}
             )
           )
-          OR (doc.confidential = false AND ${projectVisible})
+          OR (doc.confidential = false AND ${projectVisible} AND ${taskTypeNotRestricted})
         )`
       : Prisma.sql`FALSE`;
 

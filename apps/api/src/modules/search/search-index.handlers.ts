@@ -30,6 +30,7 @@ export class SearchIndexRunner {
       case TASK_EVENTS.UPDATED:
       case TASK_EVENTS.ASSIGNED:
       case TASK_EVENTS.PARTICIPANTS_CHANGED:
+      case TASK_EVENTS.TYPE_CHANGED:
       case TASK_EVENTS.DELETED:
         return this.one('task', text(payload['taskId']));
 
@@ -148,6 +149,7 @@ export const SearchIndexTaskHandler = handlerFor('SearchIndexTaskHandler', [
   TASK_EVENTS.UPDATED,
   TASK_EVENTS.ASSIGNED,
   TASK_EVENTS.PARTICIPANTS_CHANGED,
+  TASK_EVENTS.TYPE_CHANGED,
   TASK_EVENTS.DELETED,
 ]);
 

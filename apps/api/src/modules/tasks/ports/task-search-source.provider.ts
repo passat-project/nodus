@@ -12,6 +12,7 @@ import type {
 const taskSelect = {
   id: true,
   number: true,
+  typeId: true,
   title: true,
   description: true,
   projectId: true,
@@ -100,6 +101,7 @@ function toDocument(row: TaskRow): SearchSourceDocument {
     aclKind: 'task',
     payload: {
       number: row.number,
+      typeId: row.typeId,
       deadline: row.deadline?.toISOString() ?? null,
       projectId: row.projectId,
     },

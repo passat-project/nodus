@@ -92,7 +92,7 @@ export class ProjectStructureService {
     await this.projects.assertVisible(user, projectId);
     const [rows, rollups, kinds] = await Promise.all([
       this.nodes.listByProject(projectId),
-      this.taskReader.nodeRollups(projectId),
+      this.taskReader.nodeRollups(projectId, user),
       this.kinds.list(),
     ]);
     const byNode = new Map(rollups.map((rollup) => [rollup.nodeId, rollup]));

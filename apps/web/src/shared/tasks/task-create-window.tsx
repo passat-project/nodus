@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ProcessType } from '@nodus/contracts';
-import { typeConfigOf, typeCreationFormOf, ui } from '@nodus/contracts';
+import type { CreationFieldKey, ProcessType } from '@nodus/contracts';
+import {
+  DEFAULT_COMPANY_TIMEZONE,
+  ErrorCode,
+  companyDate,
+  errorMessages,
+  pastDateCreateFields,
+  typeConfigOf,
+  typeCreationFormOf,
+  ui,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 
+import { useAuthStore } from '../auth-store.js';
 import { defaultTaskType, useCreatableProcessTypes } from '../api/process-types-api.js';
 import { useCreateTask } from '../api/task-create.js';
 import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
@@ -15,6 +25,7 @@ import { TaskCreateChips } from './task-create-chips.js';
 import { TaskCreateHead } from './task-create-head.js';
 import {
   applyFormulaPrefill,
+  draftBody,
   emptyDraft,
   missingFor,
   missingTextOf,
@@ -40,6 +51,7 @@ import { useCreationFormulaPrefill } from './use-creation-formula-prefill.js';
 import {
   EMPTY_FORM,
   TITLE_KEY,
+  authorDepartmentPrefill,
   wideWindow,
   withTitleSlot,
   type TaskCreatePreview,
@@ -77,6 +89,9 @@ export function TaskCreateWindow({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const authUser = useAuthStore((state) => state.user);
+  const companyTimezone = authUser?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE;
+  const companyToday = companyDate(new Date(), companyTimezone);
   const canManage = useCanManageWorkflows();
   const create = useCreateTask();
   const { data: creatable, isLoading } = useCreatableProcessTypes();
@@ -186,16 +201,44 @@ export function TaskCreateWindow({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- версия и seq — сигналы применения
   }, [formulaPrefill.version, shownFor.seq]);
 
+  const fieldDefs = useMemo(() => definitions ?? [], [definitions]);
+  // Автоподстановка «подразделение автора» для атрибутов с этим умолчанием (#437):
+  // поле заполнено сразу в окне, человек видит значение и может его сменить.
+  const authorDeptDefaults = useMemo(
+    () => authorDepartmentPrefill(form, fieldDefs, authUser?.departmentId),
+    [form, fieldDefs, authUser?.departmentId],
+  );
+  useEffect(() => {
+    if (!open || Object.keys(authorDeptDefaults).length === 0) return;
+    setDraft((prev) => {
+      let next = prev;
+      for (const [key, value] of Object.entries(authorDeptDefaults)) {
+        if (touchedRef.current.has(key) || next.values[key] !== undefined) continue;
+        next = withValue(next, key as CreationFieldKey, value);
+      }
+      return next;
+    });
+  }, [open, shownFor.seq, authorDeptDefaults]);
+
   const missing = shownType ? missingFor(form, draft) : [];
+  const pastDateKeys = useMemo(
+    () =>
+      shownType ? pastDateCreateFields(form, draftBody(draft), new Date(), companyTimezone) : [],
+    [shownType, form, draft, companyTimezone],
+  );
+  const shownInvalidKeys = useMemo(
+    () => (pastDateKeys.length > 0 ? new Set([...invalidKeys, ...pastDateKeys]) : invalidKeys),
+    [invalidKeys, pastDateKeys],
+  );
   const missingStructure = structure.required && draft.nodeId === null;
   const canSubmit =
     !preview &&
     draft.title.trim().length > 0 &&
     missing.length === 0 &&
+    pastDateKeys.length === 0 &&
     !missingStructure &&
     !structure.loading &&
     shownType !== undefined;
-  const fieldDefs = useMemo(() => definitions ?? [], [definitions]);
   const roleLabels = shownType ? typeConfigOf(shownType).card.roleLabels : undefined;
   const missingText = [
     missingTextOf(missing, form, roleLabels, fieldDefs),
@@ -286,7 +329,8 @@ export function TaskCreateWindow({
                 form={form}
                 values={draft.values}
                 definitions={fieldDefs}
-                invalidKeys={invalidKeys}
+                invalidKeys={shownInvalidKeys}
+                companyToday={companyToday}
                 onChange={(key, value) => {
                   // Правка человека — слот больше не формульный: ре-эвал его
                   // не затирает, очистка тоже считается правкой (A8-3).
@@ -318,6 +362,11 @@ export function TaskCreateWindow({
             />
 
             {failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
+            {pastDateKeys.length > 0 ? (
+              <p id="task-create-past-date" className="text-xs text-danger" aria-live="polite">
+                {errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]}
+              </p>
+            ) : null}
             {missingCount > 0 ? (
               <p
                 id="task-create-missing"

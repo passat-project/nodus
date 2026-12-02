@@ -105,9 +105,11 @@ export async function createTaskInTx(
     },
     tx,
   );
-  // Обязательные поля — после умолчаний: если сервер заполнил значение
-  // сам, «не хватает» его не считает (Р5).
-  deps.policy.assertComplete(type, { ...body, customFields });
+  // Обязательные поля и правило «дата не раньше сегодня» (#437) — после
+  // умолчаний: если сервер заполнил значение сам, «не хватает» его не считает (Р5).
+  const mergedBody = { ...body, customFields };
+  deps.policy.assertComplete(type, mergedBody);
+  deps.policy.assertDatesNotInPast?.(type, mergedBody);
   // Счётчики «при создании» (#630): место записи и пустые вставки
   // проверяются ДО создания — отказ ничего не тратит; номера пишутся
   // в customFields после создания, той же транзакцией.

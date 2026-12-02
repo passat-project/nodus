@@ -43,6 +43,7 @@ export async function publishSnapshot(
       name: a.name,
       stageId: a.stageId,
       display: a.display,
+      intent: a.intent ?? 'service',
       sortOrder: a.sortOrder,
       rules: a.rules,
       form: a.form,

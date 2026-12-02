@@ -9,8 +9,11 @@ import {
   workflowTransitionRulesSchema,
   workflowValidatorDtoSchema,
 } from './workflow.schemas.js';
-import { docIdSchema } from './workflow-primitives.schemas.js';
-import { transitionDisplaySchema } from './workflow-primitives.schemas.js';
+import {
+  docIdSchema,
+  transitionDisplaySchema,
+  workflowTransitionIntentSchema,
+} from './workflow-primitives.schemas.js';
 
 /**
  * Действие — кнопка маршрута БЕЗ смены статуса (#633, ADR-0037 п.5):
@@ -30,6 +33,10 @@ export const workflowDraftActionSchema = z.object({
   /** null — «в любом статусе». */
   stageId: docIdSchema.nullable(),
   display: transitionDisplaySchema,
+  /** Смысл кнопки-действия (#438/#633): `service` (умолчание для действий
+   *  без смены статуса — нажимать не обязательно, например «+ Поручение») или
+   *  `action` («ждёт нажатия» — ставит задачу в «Мои действия»). */
+  intent: workflowTransitionIntentSchema.optional(),
   sortOrder: z.number().int().min(0),
   /** Кто видит и кто может нажать, проверки и шаги (#634): те же правила,
    *  что у перехода (#430/#433) — шаги живут в одном месте, `rules.steps`. */
@@ -53,9 +60,10 @@ export function isActionFormSectionKind(kind: string): kind is ActionFormSection
   return (ACTION_FORM_SECTION_KINDS as readonly string[]).includes(kind);
 }
 
-/** Граница публикации: имя обязательно, окно — строгая форма. */
+/** Граница публикации: имя обязательно, окно — строгая форма; смысл при отсутствии трактуется как `service`. */
 export const workflowDocActionSchema = workflowDraftActionSchema.extend({
   name: z.string().trim().min(1).max(40),
+  intent: workflowTransitionIntentSchema.optional(),
   form: transitionFormSchema.default({ enabled: false, sections: [] }),
 });
 export type WorkflowDocAction = z.infer<typeof workflowDocActionSchema>;
@@ -67,6 +75,8 @@ export const workflowActionSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1),
   display: transitionDisplaySchema,
+  /** Смысл действия (#438/#633): `action` (ждёт нажатия) или `service`. */
+  intent: workflowTransitionIntentSchema.optional(),
   /** Окно при нажатии: null — окно выключено (действие — просто запись). */
   form: transitionFormSchema.nullable(),
   /** Префилл формульных слотов окна (#632, Р12): сервер посчитал значения

@@ -165,9 +165,10 @@ describe('действия маршрута (#633)', () => {
     expect(codes(doc)).toContain('no_roles');
   });
 
-  it('действие только с правом — предупреждение, не ошибка', () => {
-    const doc = baseDocument([
+  it('действие «ждёт нажатия» только с правом — предупреждение; служебное — без предупреждения', () => {
+    const docAction = baseDocument([
       mkAction('a1', 'Замечание', {
+        intent: 'action',
         rules: {
           conditions: [{ kind: 'permission', permission: 'workflow.manage' }],
           validators: [],
@@ -175,11 +176,26 @@ describe('действия маршрута (#633)', () => {
         },
       }),
     ]);
-    const problem = checkWorkflowDocument(doc, { category: 'task' }).find(
+    const problem = checkWorkflowDocument(docAction, { category: 'task' }).find(
       (p) => p.code === 'action_without_visibility',
     );
     expect(problem?.severity).toBe('warning');
     expect(problem?.actionId).toBe('a1');
+
+    const docService = baseDocument([
+      mkAction('a2', 'Служебное', {
+        rules: {
+          conditions: [{ kind: 'permission', permission: 'workflow.manage' }],
+          validators: [],
+          steps: [],
+        },
+      }),
+    ]);
+    expect(
+      checkWorkflowDocument(docService, { category: 'task' }).some(
+        (p) => p.code === 'action_without_visibility',
+      ),
+    ).toBe(false);
   });
 
   it('действия не ломают запрет self_loop: петля-переход по-прежнему ошибка', () => {

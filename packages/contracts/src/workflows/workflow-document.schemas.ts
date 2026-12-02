@@ -263,6 +263,8 @@ export const workflowProblemCodeSchema = z.enum([
   'creation_preset_invalid',
   'creation_hidden_required',
   'creation_field_unavailable',
+  /** Ограничение «дата не раньше сегодня» на неподходящем или скрытом поле (#437). */
+  'creation_min_date_not_allowed',
   /** Словарь категории (#55, Р6): роль, раздел окна, гейт или пост-действие
    *  чужой категории (роль письма в маршруте задачи, задачный гейт у письма)
    *  — ошибки; присвоение номера без серии у типа — ошибка; регистрация без

@@ -99,6 +99,10 @@ export const creationFieldSlotSchema = z
     /** Формула-подстановка (#632, Р12): значение считается при открытии окна,
      *  человек может поправить; в тело создания едет значением. */
     formula: formulaNodeSchema.nullable().optional(),
+    /** Ограничение даты при создании (#437): `'today'` — не раньше «сегодня
+     *  компании» (`COMPANY_TIMEZONE`); разрешено только для атрибутов `date` /
+     *  `datetime` и системного поля `deadline` (без скрытого пресета). */
+    minDate: z.enum(['today']).nullable().optional(),
     /** Раскладка в окне (#496, Р1): подсказка, ширина, высота текста. */
     ...formFieldLayoutShape,
   })
@@ -209,6 +213,19 @@ export function presetAllowed(key: CreationFieldKey): boolean {
     key !== 'replyTo' &&
     key !== 'signer'
   );
+}
+
+/** Ограничение «не раньше сегодня» (#437): доступно только полям даты (`deadline`,
+ *  атрибуты типа `date` или `datetime`). */
+export function minDateAllowed(
+  key: CreationFieldKey,
+  definitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type'>[],
+): boolean {
+  if (key === 'deadline') return true;
+  const fieldId = customFieldIdOfKey(key);
+  if (fieldId === null) return false;
+  const def = definitions?.find((d) => d.id === fieldId);
+  return def ? def.type === 'date' || def.type === 'datetime' : false;
 }
 
 /** Роли, чьи названия переопределяются настройками типа (`config.card`). */
@@ -341,6 +358,18 @@ export function checkCreationForm(form: CreationForm, facts: CreationFormFacts):
       }
     } else if (slot.required && !requiredAllowed(key)) {
       problems.push(creationProblem('creation_required_not_allowed', key));
+    }
+
+    if (slot.minDate === 'today') {
+      const allowed =
+        slot.preset === null &&
+        (key === 'deadline' ||
+          (facts.definitions !== undefined
+            ? minDateAllowed(key, facts.definitions)
+            : fieldId !== null));
+      if (!allowed) {
+        problems.push(creationProblem('creation_min_date_not_allowed', key));
+      }
     }
   }
 

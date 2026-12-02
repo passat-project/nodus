@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { statesOfPhase } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { ViewerResolver, visibleTasksSql } from '../access/task-visibility.js';
 import { ProjectStaffingProvider } from './project-staffing.provider.js';
 import type {
   ProjectTaskStaffing,
@@ -32,6 +33,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
   constructor(
     private readonly prisma: PrismaService,
     private readonly staffing: ProjectStaffingProvider,
+    @Optional() private readonly viewers?: ViewerResolver,
   ) {}
 
   async membersOf(projectId: string): Promise<string[]> {
@@ -108,12 +110,17 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
     return rows[0]?.project_id ?? null;
   }
 
-  async nodeRollups(projectId: string): Promise<TaskNodeRollup[]> {
-    // Прямые задачи узлов проекта одним GROUP BY (#467). Завершённость —
-    // канон isCompletedState: закрытая стадия && outcome не cancelled/rejected
-    // (#430); исход стадии — в workflow_stages (tasks денормализуют только state).
-    // nearest — MIN(deadline) фазы open (backlog/active/paused — канон
-    // statesOfPhase('open')), latest — MAX(deadline) всех задач узла.
+  async nodeRollups(
+    projectId: string,
+    actor?: { id: string; permissions: readonly string[] },
+  ): Promise<TaskNodeRollup[]> {
+    // Прямые задачи узлов проекта одним GROUP BY (#467). При переданном `actor`
+    // (#437) учитываем единую видимость `visibleTasksSql`, чтобы приватные
+    // задачи не раскрывали даже счётчик на узле дерева постороннему.
+    const visibilityJoin =
+      actor && this.viewers
+        ? Prisma.sql` AND ${visibleTasksSql(await this.viewers.resolve(actor), 'all', 't')}`
+        : Prisma.empty;
     const rows = await this.prisma.$queryRaw<RollupRow[]>`
       SELECT n.id AS node_id,
              COUNT(t.id)::int AS task_count,
@@ -129,7 +136,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
              ) AS nearest_deadline,
              MAX(t.deadline) AS latest_deadline
       FROM project_nodes n
-      LEFT JOIN tasks t ON t.node_id = n.id AND t.deleted_at IS NULL
+      LEFT JOIN tasks t ON t.node_id = n.id AND t.deleted_at IS NULL${visibilityJoin}
       LEFT JOIN workflow_stages ws ON ws.id = t.stage_id
       WHERE n.project_id = ${projectId}::uuid
       GROUP BY n.id

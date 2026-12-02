@@ -130,6 +130,7 @@ export function useCreationHost(
       required: (field) => field.extra.required,
       badges: (field) => [
         ...(field.extra.preset !== null ? [b.badgeHidden] : []),
+        ...(field.extra.minDate === 'today' ? [c.summaryMinDateToday] : []),
         ...(field.extra.formula ? [b.badgeFormula] : []),
       ],
       settings: (field, patch) => (
@@ -143,11 +144,13 @@ export function useCreationHost(
           requiredHint={requiredHintOf(field)}
           onFormula={(formula) => patch({ extra: { formula: formula ?? undefined } })}
           onRequired={(required) => patch({ extra: { required } })}
+          onMinDate={(minDate) => patch({ extra: { minDate } })}
           onPreset={(preset) =>
-            // Скрытое значение снимает обязательность в ТОЙ ЖЕ правке: два
-            // отдельных patch из одного обработчика теряли первый (черновик
-            // редактора правится одним шагом).
-            patch({ extra: preset === null ? { preset } : { preset, required: false } })
+            // Скрытое значение снимает обязательность и ограничение даты в ТОЙ ЖЕ
+            // правке: два отдельных patch из одного обработчика теряли первый.
+            patch({
+              extra: preset === null ? { preset } : { preset, required: false, minDate: undefined },
+            })
           }
         />
       ),

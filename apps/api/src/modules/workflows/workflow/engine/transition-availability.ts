@@ -130,6 +130,7 @@ export function actionOptions(
       id: action.id,
       name: action.name,
       display: action.display,
+      intent: action.intent ?? 'service',
       form: action.form?.enabled ? action.form : null,
       // Гейты (#740): кнопка видна и объясняет причину до нажатия; вакансия
       // решающих — та же причина, что у перехода (#433/#634), и та же

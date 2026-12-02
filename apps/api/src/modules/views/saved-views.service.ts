@@ -80,7 +80,7 @@ export class SavedViewsService {
     const [shared, personal, typeDefaults] = await Promise.all([
       this.repo.projectOf(frame.projectId),
       this.repo.personalInProject(user.id, frame.projectId),
-      this.creatableTypeDefaults(frame.projectId),
+      this.creatableTypeDefaults(frame.projectId, user.id),
     ]);
     const all = [...shared, ...personal, ...typeDefaults].filter(
       (row) => !frame.entity || row.entity === frame.entity,
@@ -171,7 +171,7 @@ export class SavedViewsService {
   /** Списки типов по умолчанию, чьи типы создаются в проекте (#665
    * «где создаётся»): настройка появляется готовой вкладкой там, где тип
    * живёт; `withoutProject` и исключённые типы проектов — не подходят. */
-  private async creatableTypeDefaults(projectId: string) {
+  private async creatableTypeDefaults(projectId: string, userId: string) {
     const candidates = await this.repo.allTypeDefaults();
     const projectType = await this.projects.projectTypeOf(projectId);
     const allowed: typeof candidates = [];
@@ -179,6 +179,12 @@ export class SavedViewsService {
       if (row.typeId === null) continue;
       const type = await this.catalog.typeById(row.typeId);
       if (!type || type.archivedAt) continue;
+      if (
+        this.catalog.isTypeVisibleFor &&
+        !(await this.catalog.isTypeVisibleFor(type.id, userId))
+      ) {
+        continue;
+      }
       const creation = normalizeTypeConfig(type.config).creation;
       if (creation.withoutProject) continue;
       if (projectType && creation.excludedProjectTypeIds.includes(projectType.id)) continue;
