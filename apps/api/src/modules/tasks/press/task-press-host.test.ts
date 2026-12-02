@@ -59,7 +59,7 @@ function host(taskOverrides: Record<string, unknown> = {}) {
   const time = { addManualInTx: vi.fn(async () => ({ id: 'time1' })), removeInTx: vi.fn() };
   const messages = {
     taskMessages: vi.fn(async (_taskId: string, ids: string[]) =>
-      ids.map((id) => ({ messageId: id, attachmentCount: 0 })),
+      ids.map((id) => ({ messageId: id, attachmentCount: 0, attachmentIds: [] as string[] })),
     ),
   };
   const customFields = {
