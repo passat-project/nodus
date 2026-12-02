@@ -5,7 +5,7 @@
  */
 export const searchStrings = {
   title: 'Поиск',
-  placeholder: 'Поиск по порталу: задачи, письма, сообщения, проекты, сотрудники',
+  placeholder: 'Поиск по порталу: задачи, письма, сообщения, проекты, база знаний, сотрудники',
   close: 'Закрыть поиск',
   clear: 'Очистить запрос',
   recent: 'Недавние запросы',
@@ -16,6 +16,7 @@ export const searchStrings = {
     message: 'Сообщения',
     project: 'Проекты',
     employee: 'Сотрудники',
+    kb_page: 'База знаний',
   },
   matchSimilar: 'похоже на',
   filters: {

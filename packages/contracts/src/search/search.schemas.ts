@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { conversationTypeSchema } from '../chat/chat.schemas.js';
+import { kbSpaceKindSchema } from '../kb/kb-primitives.schemas.js';
 import { letterDirectionSchema } from '../workflows/process-type.schemas.js';
 
 /**
@@ -41,8 +42,15 @@ export const SEARCH_LIMITS = {
 export const SEARCH_SNIPPET_START = '\u0001';
 export const SEARCH_SNIPPET_END = '\u0002';
 
-/** Источники поиска первой версии (закрытое множество, #952 Р1). */
-export const searchSourceTypeSchema = z.enum(['task', 'letter', 'message', 'project', 'employee']);
+/** Источники единого поиска (закрытое множество, #952 Р1 + #1208 БЗ). */
+export const searchSourceTypeSchema = z.enum([
+  'task',
+  'letter',
+  'message',
+  'project',
+  'employee',
+  'kb_page',
+]);
 export type SearchSourceType = z.infer<typeof searchSourceTypeSchema>;
 
 /** Тип совпадения: точное/полнотекстовое или триграммное «похоже на». */
@@ -81,7 +89,7 @@ const searchTypesParam = z.preprocess(
   z
     .array(searchSourceTypeSchema)
     .min(1)
-    .max(5)
+    .max(6)
     // Дубли не расширяют фильтр, но ломают фасеты/подписи — массив уникален.
     .refine((types) => new Set(types).size === types.length, {
       message: 'types must be unique',
@@ -196,6 +204,21 @@ export const searchEmployeeHitSchema = z.object({
 });
 export type SearchEmployeeHit = z.infer<typeof searchEmployeeHitSchema>;
 
+/** Результат поиска — опубликованная статья базы знаний (#1208). */
+export const searchKbPageHitSchema = z.object({
+  ...searchHitBase,
+  type: z.literal('kb_page'),
+  meta: z.object({
+    spaceId: z.uuid(),
+    spaceName: z.string(),
+    spaceKind: kbSpaceKindSchema,
+    projectId: z.uuid().nullable(),
+    /** Хлебные крошки пути папок внутри базы знаний. */
+    pathLabel: z.string(),
+  }),
+});
+export type SearchKbPageHit = z.infer<typeof searchKbPageHitSchema>;
+
 /** Результат поиска — дискриминированный union по `type` (UI-ветки по типу). */
 export const searchHitSchema = z.discriminatedUnion('type', [
   searchTaskHitSchema,
@@ -203,6 +226,7 @@ export const searchHitSchema = z.discriminatedUnion('type', [
   searchMessageHitSchema,
   searchProjectHitSchema,
   searchEmployeeHitSchema,
+  searchKbPageHitSchema,
 ]);
 export type SearchHit = z.infer<typeof searchHitSchema>;
 

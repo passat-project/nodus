@@ -93,6 +93,12 @@ export const Permission = {
   /** Вести отсутствия своих подчинённых (#1097): руководитель подразделения
    *  и вышестоящие по оргструктуре. */
   ABSENCE_MANAGE_SUBORDINATES: 'absence.manage_subordinates',
+  /** Создавать корпоративные базы знаний (#1208, ADR-0058): по умолчанию у
+   *  администратора и руководителей; проектную базу создаёт руководство проекта. */
+  KB_SPACE_CREATE: 'kb.space.create',
+  /** Администрировать все корпоративные и открытые проектные базы знаний (#1208):
+   *  доступ к секретным проектам НЕ расширяет (инвариант ADR-0030). */
+  KB_MANAGE_ALL: 'kb.manage_all',
 } as const;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];
