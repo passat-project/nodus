@@ -99,7 +99,7 @@ function defField(total: ListTotal | undefined): string {
 /** Форматирование значения итога: для `spentMinutes` показывает часы/минуты (#465). */
 function formatTypedTotal(value: ListTotalValue['value'], def: ListTotal | undefined): string {
   if (def && def.fn !== 'count' && def.field === 'spentMinutes' && typeof value === 'number') {
-    return formatSpentHours(value) || '0 мин';
+    return formatSpentHours(value) || `0 ${ui.tasks.minutesShort}`;
   }
   return formatTotalValue(value);
 }

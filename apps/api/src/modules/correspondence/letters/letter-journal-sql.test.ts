@@ -269,4 +269,13 @@ describe('letter-query-where хелперы (#465)', () => {
     ).toEqual([U2, U1]);
     expect([...filterVisibleLetterIds(userOf(U2), [row], [])]).toEqual([ID1]);
   });
+
+  it('скрытые секретные проекты отдают FALSE в journalFiltersSql и маскируются в letterListSqlContext', () => {
+    const hidden = ['90000000-0000-4000-8000-000000000009'];
+    const filters = journalFiltersSql({ projectId: hidden[0], limit: 20 }, undefined, hidden);
+    expect(filters[0]?.sql).toBe('FALSE');
+
+    const ctx = letterListSqlContext(new Map(), hidden);
+    expect(ctx.systemExpr.project?.expr.sql).toContain('CASE WHEN l.project_id = ANY');
+  });
 });

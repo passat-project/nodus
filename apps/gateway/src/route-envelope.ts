@@ -163,14 +163,18 @@ export async function routeEnvelope(
     return;
   }
 
-  // Корреспонденция (#465): зарегистрированные НЕконфиденциальные письма
-  // уходят всем (`realtimeBroadcast: true`), конфиденциальные, незарегистрированные,
-  // раунды сбора и смены держателей счётчика — строго адресно (`payload.audience`).
+  // Корреспонденция (#465): клиентский обработчик использует только `letterId`
+  // для инвалидации кэша; сужаем payload до `{ letterId }`, чтобы доменные поля
+  // (`projectId`, `changes`, `replyToLetterId`) не утекали в `PRESENCE_ROOM`.
   if (envelope.type.startsWith('correspondence.')) {
+    const safeEnvelope: RealtimeEnvelope = {
+      ...envelope,
+      payload: typeof payload.letterId === 'string' ? { letterId: payload.letterId } : {},
+    };
     if (payload.realtimeBroadcast === true) {
-      io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
+      io.to(PRESENCE_ROOM).emit(envelope.type, safeEnvelope);
     } else {
-      emitToUsers(io, envelope, memberIdsOf(payload.audience));
+      emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
     }
     return;
   }

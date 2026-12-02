@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -17,6 +17,7 @@ import {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { canManageRelations, canViewLetter } from '../access/letter-access.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -50,6 +51,7 @@ export class LettersRelationService {
     private readonly tree: LettersTreeService,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   treeOf(user: AuthUser, letterId: string): Promise<LetterTreeResponse> {
@@ -101,10 +103,11 @@ export class LettersRelationService {
           source: 'manual',
         });
       }
+      const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
-        { letterId, relatedLetterId: target.id, kind: body.kind, action },
+        { letterId, relatedLetterId: target.id, kind: body.kind, action, ...routing },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
     });
@@ -131,6 +134,7 @@ export class LettersRelationService {
       const link = await this.relations.relationById(tx, letterId, relationId);
       if (!link) return;
       await this.relations.unlinkRelation(tx, relationId);
+      const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
@@ -139,6 +143,7 @@ export class LettersRelationService {
           relatedLetterId: link.relatedLetterId,
           kind: link.kind as LetterRelationKind,
           action: 'unlinked',
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );

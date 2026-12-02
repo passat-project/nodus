@@ -31,7 +31,7 @@ const env = (type: string, payload: Record<string, unknown>): RealtimeEnvelope =
 const emptyStore: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
 
 describe('routeEnvelope: correspondence.* (#465)', () => {
-  it('realtimeBroadcast=true отправляет в PRESENCE_ROOM и вырезает служебный флаг из payload', async () => {
+  it('realtimeBroadcast=true отправляет в PRESENCE_ROOM и сужает payload строго до letterId (без утечки projectId/changes)', async () => {
     const { io, calls } = fakeIo();
     await routeEnvelope(
       io,
@@ -39,15 +39,15 @@ describe('routeEnvelope: correspondence.* (#465)', () => {
       env('correspondence.letter_registered', {
         letterId: LETTER_ID,
         regNumber: 'Вх-1/2026',
+        projectId: '44444444-4444-4444-8444-444444444444',
+        replyToLetterId: '55555555-5555-4555-8555-555555555555',
+        changes: [{ field: 'projectId', from: null, to: '44444444-4444-4444-8444-444444444444' }],
         realtimeBroadcast: true,
       }),
     );
     expect(calls).toHaveLength(1);
     expect(calls[0]!.room).toBe('presence');
-    expect(calls[0]!.envelope.payload).toEqual({
-      letterId: LETTER_ID,
-      regNumber: 'Вх-1/2026',
-    });
+    expect(calls[0]!.envelope.payload).toEqual({ letterId: LETTER_ID });
   });
 
   it('конфиденциальные письма и смена держателей идут строго адресно по audience без утечки', async () => {

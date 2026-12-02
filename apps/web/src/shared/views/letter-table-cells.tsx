@@ -11,9 +11,9 @@ export const dash = <span className={monoCell}>—</span>;
 /** Форматирует списанные минуты по поручениям письма в читаемые часы/минуты (#465). */
 export function formatSpentHours(minutes: number): string {
   if (!Number.isFinite(minutes) || minutes <= 0) return '';
-  if (minutes < 60) return `${Math.round(minutes)} мин`;
+  if (minutes < 60) return `${Math.round(minutes)} ${ui.tasks.minutesShort}`;
   const hours = minutes / 60;
-  return `${hours.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ч`;
+  return `${hours.toLocaleString('ru-RU', { maximumFractionDigits: 1 })} ${ui.tasks.hoursShort}`;
 }
 
 /** Реквизиты документа корреспондента: «01-12/345 от 20.10.2026». */

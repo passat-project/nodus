@@ -1,9 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import type { ListField, ListLettersQuery, ListSort, ListTotal } from '@nodus/contracts';
+import {
+  ErrorCode,
+  type ListField,
+  type ListLettersQuery,
+  type ListSort,
+  type ListTotal,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   fieldSql,
   groupKeySql,
@@ -127,8 +134,17 @@ export class LettersExtRepository {
       : Prisma.sql`${axisExpr} DESC, l.id DESC`;
     let keyset: Prisma.Sql | null = null;
     if (cursor) {
-      const cPrio = Number(cursor.o[0] ?? 0);
-      const cAxis = String(cursor.o[1] ?? '');
+      const [rawPrio, rawAxis] = cursor.o;
+      if (
+        cursor.o.length !== 2 ||
+        (rawPrio !== 0 && rawPrio !== 1) ||
+        typeof rawAxis !== 'string' ||
+        Number.isNaN(Date.parse(rawAxis))
+      ) {
+        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
+      }
+      const cPrio = rawPrio;
+      const cAxis = rawAxis;
       keyset = prioritySql
         ? Prisma.sql`(
             ${prioExpr} > ${cPrio}::int

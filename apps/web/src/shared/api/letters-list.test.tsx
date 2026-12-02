@@ -53,10 +53,29 @@ describe('useLettersInfinite, useLetterCounters и letterRowValue (#465)', () =>
     expect(url).toContain('portfolioId=pf1');
     expect(url).toContain('confidential=true');
 
+    // При выключенном модуле `correspondence` (I10) запрос счётчиков не уходит.
+    apiMock.mockClear();
     useAuthStore.setState({
       status: 'authenticated',
       accessToken: 't',
-      user: { id: 'u1', email: 'a@b.c', displayName: 'А', permissions: [] } as never,
+      user: { id: 'u1', email: 'a@b.c', displayName: 'А', permissions: [], modules: [] } as never,
+    });
+    const disabledCounters = renderHook(() => useLetterCounters(), { wrapper });
+    expect(disabledCounters.result.current.fetchStatus).toBe('idle');
+    expect(apiMock).not.toHaveBeenCalled();
+    disabledCounters.unmount();
+
+    // При включённом модуле `correspondence` счётчики загружаются.
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 't',
+      user: {
+        id: 'u1',
+        email: 'a@b.c',
+        displayName: 'А',
+        permissions: [],
+        modules: ['correspondence'],
+      } as never,
     });
     apiMock.mockResolvedValueOnce({
       actionRequired: 4,

@@ -24,7 +24,13 @@ describe('LettersExtService + LettersExtRepository.defaultJournalPage (#465)', (
     const customFields = { definitions: vi.fn().mockResolvedValue([]) };
     const catalog = { liveStageFlags: vi.fn().mockResolvedValue([]) };
     const counterparties = { searchIds: vi.fn().mockResolvedValue([]) };
-    const projects = { visibleProjectIdsInPortfolio: vi.fn().mockResolvedValue([PRJ1]) };
+    const projects = {
+      visibleProjectIdsInPortfolio: vi.fn().mockResolvedValue([PRJ1]),
+      viewScopeFor: vi.fn().mockResolvedValue({
+        visibleProjectIds: [PRJ1],
+        hiddenProjectIds: ['40000000-0000-4000-8000-000000000001'],
+      }),
+    };
 
     const service = new LettersExtService(
       extRepo,
@@ -48,10 +54,20 @@ describe('LettersExtService + LettersExtRepository.defaultJournalPage (#465)', (
     expect(res.items).toHaveLength(1);
     expect(res.nextCursor).not.toBeNull();
     expect(projects.visibleProjectIdsInPortfolio).toHaveBeenCalledWith(user, PF1);
+    expect(projects.viewScopeFor).toHaveBeenCalledWith(user);
 
     // Проверка ветки box=new (без prioritySql, с курсором).
     await service.list(user, { box: 'new', cursor, limit: 1 });
     expect(queryRaw).toHaveBeenCalledTimes(2);
+
+    // Невалидный кортеж курсора в defaultJournalPage → VALIDATION_FAILED (400, без 500 PostgreSQL).
+    const badCursor = encodeCursor({ o: ['bad', 'not-a-date'], id: L1 });
+    await expect(
+      service.list(user, { box: 'incoming', cursor: badCursor, limit: 1 }),
+    ).rejects.toThrow(/cursor/i);
+    await expect(
+      extRepo.defaultJournalPage({} as never, null, { o: [2, 'not-a-date'], id: L1 }, 10),
+    ).rejects.toThrow(/Invalid cursor/i);
   });
 
   it('LetterHoldersRepository.heldLetterIds и letterIdsByUser возвращают держания без лишних запросов', async () => {

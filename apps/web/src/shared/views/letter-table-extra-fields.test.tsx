@@ -89,7 +89,7 @@ const baseLetter: LetterListItem = {
 describe('letter-table-cells и letter-table-extra-fields (#465)', () => {
   it('formatSpentHours форматирует 0, минуты и часы с десятыми', () => {
     expect(formatSpentHours(0)).toBe('');
-    expect(formatSpentHours(45)).toBe('45 мин');
+    expect(formatSpentHours(45)).toBe('45 м');
     expect(formatSpentHours(150)).toBe('2,5 ч');
     expect(formatSpentHours(120)).toBe('2 ч');
   });

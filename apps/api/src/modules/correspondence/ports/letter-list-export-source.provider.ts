@@ -120,15 +120,19 @@ export class LetterListExportSource implements ListExportSource {
     if (j?.box === 'new' && !canRegister) {
       throw new DomainException(ErrorCode.FORBIDDEN, 'Letter registration permission required');
     }
-    const [defs, stageFlags, portfolioProjectIds] = await Promise.all([
+    const [defs, stageFlags, portfolioProjectIds, projectScope] = await Promise.all([
       this.customFields.definitions(),
       this.catalog.liveStageFlags('letter'),
       j?.portfolioId && this.projects.visibleProjectIdsInPortfolio
         ? this.projects.visibleProjectIdsInPortfolio(actor, j.portfolioId)
         : Promise.resolve(undefined),
+      this.projects.viewScopeFor
+        ? this.projects.viewScopeFor(actor)
+        : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
     ]);
+    const hiddenProjectIds = projectScope.hiddenProjectIds;
     const defOf = new Map(defs.map((d) => [d.id, d]));
-    const ctx = letterListSqlContext(defOf);
+    const ctx = letterListSqlContext(defOf, hiddenProjectIds);
     const parts: Prisma.Sql[] = this.repo.frameSql(
       { box: j?.box, preset: j?.preset },
       actor.id,
@@ -136,7 +140,9 @@ export class LetterListExportSource implements ListExportSource {
       canRegister,
     );
     if (j) {
-      parts.push(...journalFiltersSql(j as ListLettersQuery, portfolioProjectIds));
+      parts.push(
+        ...journalFiltersSql(j as ListLettersQuery, portfolioProjectIds, hiddenProjectIds),
+      );
       if (j.preset) {
         parts.push(
           presetSql(j.preset, {
@@ -154,7 +160,11 @@ export class LetterListExportSource implements ListExportSource {
       }
     }
     if (query.scope.kind === 'project') {
-      parts.push(Prisma.sql`l.project_id = ${query.scope.projectId}::uuid`);
+      parts.push(
+        hiddenProjectIds.includes(query.scope.projectId)
+          ? Prisma.sql`FALSE`
+          : Prisma.sql`l.project_id = ${query.scope.projectId}::uuid`,
+      );
     }
     if (query.scope.kind === 'type_default') {
       parts.push(Prisma.sql`l.type_id = ${query.scope.typeId}::uuid`);

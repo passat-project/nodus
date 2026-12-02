@@ -1,16 +1,25 @@
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { ListSqlContext } from '../../../core/lists/list-ext-sql.js';
+import { uuidArraySql } from './letter-journal-sql.js';
 
 /**
  * SQL-контекст писем для билдеров `core/lists` (#435, #465):
  * все 19 системных полей `LIST_SYSTEM_FIELDS_BY_ENTITY.letter` + атрибуты `l.custom_fields`.
  * `regNumber` в фильтре/группировке — строка номера; для сортировки используется
  * `letterSortSqlContext`, где `regNumber` идёт по моменту регистрации (`COALESCE(registered_at, received_at)`).
+ * `hiddenProjectIds` маскирует секретные проекты в `group`/`totals`/`sort` (NULL вместо UUID).
  */
-export function letterListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
+export function letterListSqlContext(
+  defs: ListSqlContext['defs'],
+  hiddenProjectIds: readonly string[] = [],
+): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
   const num = (expr: Prisma.Sql) => ({ expr, cast: 'numeric' as const });
+  const projectExpr =
+    hiddenProjectIds.length > 0
+      ? Prisma.sql`CASE WHEN l.project_id = ANY(${uuidArraySql(hiddenProjectIds)}) THEN NULL ELSE l.project_id END`
+      : Prisma.sql`l.project_id`;
   return {
     entity: 'letter',
     defs,
@@ -32,7 +41,7 @@ export function letterListSqlContext(defs: ListSqlContext['defs']): ListSqlConte
       assignmentsCount: num(Prisma.sql`l.assignments_total`),
       spentMinutes: num(Prisma.sql`l.assignments_spent_minutes`),
       type: text(Prisma.sql`l.type_id`),
-      project: text(Prisma.sql`l.project_id`),
+      project: text(projectExpr),
       stage: text(Prisma.sql`l.stage_id`),
     },
     cfColumn: Prisma.sql`l.custom_fields`,

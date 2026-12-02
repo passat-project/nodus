@@ -14,6 +14,7 @@ import { LETTER_PRESET_LABELS } from './letter-journal-query.js';
 
 const letterProjectIdOf = (letter: LetterListItem) => letter.project?.id ?? null;
 
+/** Собирает уникальные стадии из загруженных строк журнала в порядке маршрута. */
 function uniqueStageOptions(rows: readonly LetterListItem[]): FilterOption[] {
   const byId = new Map<string, { name: string; order: number }>();
   for (const row of rows) {
@@ -26,6 +27,7 @@ function uniqueStageOptions(rows: readonly LetterListItem[]): FilterOption[] {
     .map(([id, s]) => ({ value: id, label: s.name }));
 }
 
+/** Собирает уникальных контрагентов из загруженных строк журнала по алфавиту. */
 function uniqueCounterpartyOptions(rows: readonly LetterListItem[]): FilterOption[] {
   const byId = new Map<string, string>();
   for (const row of rows) {
@@ -73,7 +75,7 @@ export function useLetterJournalFilterDefs(
       Object.entries(LETTER_PRESET_LABELS) as [LetterListPreset, string][]
     ).map(([value, label]) => ({
       value,
-      label: value === 'mine' && outgoing ? ui.tasks.roles.creator : label,
+      label: value === 'mine' && outgoing ? ui.letters.journals.presetMyOutgoing : label,
     }));
 
     const defs: FilterFieldDef<LetterListItem>[] = [];

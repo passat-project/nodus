@@ -72,6 +72,10 @@ describe('LetterListExportSource (#435, #465)', () => {
       {
         refsFor: vi.fn().mockResolvedValue([{ id: PRJ1, name: 'Проект А' }]),
         visibleProjectIdsInPortfolio: vi.fn().mockResolvedValue([PRJ1]),
+        viewScopeFor: vi.fn().mockResolvedValue({
+          visibleProjectIds: [PRJ1],
+          hiddenProjectIds: ['90000000-0000-4000-8000-000000000009'],
+        }),
       } as never,
       { itemRefs: vi.fn().mockResolvedValue([{ id: DICT1, name: 'Почта' }]) } as never,
     );
@@ -128,5 +132,18 @@ describe('LetterListExportSource (#435, #465)', () => {
         letterJournal: { box: 'new' },
       }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('маскирует секретный проект в scope.project и letterJournal.projectId (условие FALSE без оракула)', async () => {
+    const { source, repo } = setup();
+    const employee = { id: U_EMP, permissions: [] } as unknown as AuthUser;
+    const countSpy = vi.spyOn(repo, 'count');
+    await source.count(employee, {
+      entity: 'letter',
+      scope: { kind: 'project', projectId: '90000000-0000-4000-8000-000000000009' },
+      filter: [],
+      sort: [],
+    });
+    expect(countSpy.mock.calls[0]?.[0]?.sql).toContain('FALSE');
   });
 });

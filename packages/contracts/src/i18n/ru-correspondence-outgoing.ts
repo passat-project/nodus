@@ -96,6 +96,7 @@ export const ruCorrespondenceOutgoing = {
     presetActionRequired: 'Требует моего действия',
     presetUnanswered: 'Не отвечено',
     presetAwaitingMyClose: 'Ждёт моего закрытия',
+    presetMyOutgoing: 'Я — автор',
     presetConfidential: 'Конфиденциальные (мои)',
     filterActiveNew: 'Новые',
     filterClosedUnregistered: 'Закрытые без регистрации',

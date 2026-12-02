@@ -140,13 +140,21 @@ export function presetSql(
 /**
  * Серверные фильтры журнала писем из query-параметров (#465).
  * `portfolioProjectIds` — уже отфильтрованные по видимости id проектов портфеля (I3).
+ * `hiddenProjectIds` — секретные проекты без доступа актора (отдают пустую выборку без оракула).
  */
 export function journalFiltersSql(
   q: ListLettersQuery,
   portfolioProjectIds?: readonly string[],
+  hiddenProjectIds?: readonly string[],
 ): Prisma.Sql[] {
   const and: Prisma.Sql[] = [];
-  if (q.projectId) and.push(Prisma.sql`l.project_id = ${q.projectId}::uuid`);
+  if (q.projectId) {
+    if (hiddenProjectIds?.includes(q.projectId)) {
+      and.push(Prisma.sql`FALSE`);
+    } else {
+      and.push(Prisma.sql`l.project_id = ${q.projectId}::uuid`);
+    }
+  }
   if (q.counterpartyId) and.push(Prisma.sql`l.counterparty_id = ${q.counterpartyId}::uuid`);
   if (q.portfolioId) {
     if (!portfolioProjectIds || portfolioProjectIds.length === 0) {

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CORRESPONDENCE_EVENTS, ErrorCode } from '@nodus/contracts';
 
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -17,6 +17,7 @@ import {
 } from '../../tasks/ports/task-origin-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { canRegisterLetters } from '../access/letter-access.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterFieldsValidator, asDate } from './letter-fields.validator.js';
 import type { LetterDetailRow } from './letter-row.js';
 import { LettersRepository } from './letters.repository.js';
@@ -90,6 +91,7 @@ export class LetterResolutionWriter {
     // Открытый раунд сбора письма (#434, #463): снятый участник не должен
     // сохранить доступ через отметку — как у задач, снятие при сборе ждёт.
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async apply(
@@ -168,18 +170,32 @@ export class LetterResolutionWriter {
     }
     if (Object.keys(data).length > 0) {
       await this.letters.update(tx, letter.id, data);
+      const affectedPeople = [
+        letter.addresseeId,
+        letter.executorId,
+        letter.resolverId,
+        change.addresseeId,
+        change.executorId,
+        change.resolverId,
+      ].filter((id): id is string => typeof id === 'string');
+      const routing = this.audience
+        ? await this.audience.routingFor(letter, tx, affectedPeople)
+        : {};
       await this.events.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-        { letterId: letter.id, changes },
+        { letterId: letter.id, changes, ...routing },
         { actorId: actorId ?? undefined, aggregateType: 'letter', aggregateId: letter.id },
       );
     }
     if (added.length > 0 || removed.length > 0) {
+      const routing = this.audience
+        ? await this.audience.routingFor(letter, tx, [...added, ...removed])
+        : {};
       await this.events.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-        { letterId: letter.id, added, removed },
+        { letterId: letter.id, added, removed, ...routing },
         { actorId: actorId ?? undefined, aggregateType: 'letter', aggregateId: letter.id },
       );
     }

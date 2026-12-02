@@ -56,6 +56,14 @@ const extCursor = z.object({
   id: z.uuid(),
 });
 
+/** Строгая схема курсора для сортировки по умолчанию («мои сверху» + ось даты, #465). */
+const defaultJournalCursor = z
+  .object({
+    o: z.tuple([z.number().int().min(0).max(1), z.iso.datetime()]),
+    id: z.uuid(),
+  })
+  .strict();
+
 /**
  * Список и журналы писем с расширением (#435, #465):
  * - фильтр (предикаты общей выборки #635 + серверные фильтры журнала и пресеты);
@@ -83,21 +91,25 @@ export class LettersExtService {
       throw new DomainException(ErrorCode.FORBIDDEN, 'Letter registration permission required');
     }
     const ext = toListQueryExt(q);
-    const [defs, stageFlags, portfolioProjectIds] = await Promise.all([
+    const [defs, stageFlags, portfolioProjectIds, projectScope] = await Promise.all([
       this.customFields.definitions(),
       this.catalog.liveStageFlags('letter'),
       q.portfolioId && this.projects?.visibleProjectIdsInPortfolio
         ? this.projects.visibleProjectIdsInPortfolio(user, q.portfolioId)
         : Promise.resolve(undefined),
+      this.projects?.viewScopeFor
+        ? this.projects.viewScopeFor(user)
+        : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
     ]);
-    const ctx = letterListSqlContext(new Map(defs.map((d) => [d.id, d])));
+    const hiddenProjectIds = projectScope.hiddenProjectIds;
+    const ctx = letterListSqlContext(new Map(defs.map((d) => [d.id, d])), hiddenProjectIds);
     this.assertFields(ext, ctx);
     const stages = buildStageFlagIndex(stageFlags);
     const journalStages = extractJournalStages(stageFlags);
 
     const parts: Prisma.Sql[] = [
       ...this.ext.frameSql(q, user.id, canViewConfidential(user), canRegister),
-      ...journalFiltersSql(q, portfolioProjectIds),
+      ...journalFiltersSql(q, portfolioProjectIds, hiddenProjectIds),
     ];
     if (q.preset) {
       parts.push(
@@ -117,8 +129,13 @@ export class LettersExtService {
     if (ext.filter.length > 0) parts.push(filterSql(ext.filter, ctx, stages));
     const where = Prisma.join(parts, ' AND ');
 
-    const cursor = q.cursor ? (decodeCursor(q.cursor, extCursor) as ListExtCursor) : undefined;
     const useDefaultOrder = ext.sort.length === 0 && !ext.group;
+    const cursor = q.cursor
+      ? (decodeCursor(
+          q.cursor,
+          useDefaultOrder ? defaultJournalCursor : extCursor,
+        ) as ListExtCursor)
+      : undefined;
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
       : ext.sort;

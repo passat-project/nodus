@@ -77,7 +77,7 @@ export function letterJournalPresets(box: LetterBox): FilterPreset[] {
         name: LETTER_PRESET_LABELS.action_required,
         state: { preset: 'action_required' },
       },
-      { id: 'mine', name: ui.tasks.roles.creator, state: { preset: 'mine' } },
+      { id: 'mine', name: ui.letters.journals.presetMyOutgoing, state: { preset: 'mine' } },
       {
         id: 'confidential',
         name: LETTER_PRESET_LABELS.confidential,

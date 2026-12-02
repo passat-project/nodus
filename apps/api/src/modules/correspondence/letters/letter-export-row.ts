@@ -26,10 +26,12 @@ export interface LetterExportRow {
   customFields: unknown;
 }
 
+/** Приводит произвольное значение SQL-ячейки к строке или null. */
 function asStr(v: unknown): string | null {
   return v === null || v === undefined ? null : String(v);
 }
 
+/** Извлекает объект `Date` из SQL-ячейки или возвращает null. */
 function asDate(v: unknown): Date | null {
   return v instanceof Date ? v : null;
 }
