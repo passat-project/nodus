@@ -33,10 +33,10 @@ import { invitationHandlers } from './invitation-handlers.js';
 /**
  * MSW-слой справочника (ADR-0001): контракты — источник формы ответов.
  * Дерево отделов и их CRUD — `department-handlers.ts` (общий concept-state
- * `departmentState`/`userState`); фильтр людей по отделу — принадлежность в ТОЙ
- * структуре, к которой относится отдел (семантика
- * listUsersQuerySchema.departmentId, #84). Создание/правка справочников живут
- * в локальном сторе на время сессии (concept-state), zod-валидация тел —
+ * `departmentState`/`userState`); фильтр людей по отделу — управленческая
+ * принадлежность (семантика listUsersQuerySchema.departmentId, #84/#1060);
+ * юридический каталог в фильтре не участвует. Создание/правка справочников
+ * живут в локальном сторе на время сессии (concept-state), zod-валидация тел —
  * схемами contracts.
  */
 let departmentState = demoDepartments;
@@ -44,8 +44,8 @@ let positionState = demoPositions;
 let userState = demoUserListItems;
 
 export const directoryHandlers = [
-  // Должности (#441/#433/#768): справочник управленческих и юридических;
-  // удаление/переназначение — как на сервере (держатели, жёсткое удаление).
+  // Должности (#441/#433/#768): справочник должностей; юридические — legacy
+  // до contract-миграции. Удаление/переназначение — как на сервере.
   http.get('/api/v1/directory/positions', ({ request }) => {
     const url = new URL(request.url);
     const kind = url.searchParams.get('kind') === 'legal' ? 'legal' : 'management';
@@ -262,8 +262,6 @@ export const directoryHandlers = [
             displayName: card.displayName,
             departmentId: card.departmentId,
             positionId: card.positionId,
-            legalDepartmentId: card.legalDepartmentId,
-            legalPositionId: card.legalPositionId,
           }
         : user,
     );

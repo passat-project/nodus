@@ -4,6 +4,7 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
   ACTIVITY_EXPR,
+  buildConversationSearchSql,
   LIST_SELECT,
   LIST_SELECT_AS_READER,
   UNREAD_COUNT_EXPR,
@@ -69,25 +70,26 @@ export class ConversationsRepository {
 
   /** Страница бесед пользователя (hasMore = limit+1). Скрытые исключены из
    *  списка, но находятся поиском (#1092, модель Telegram «Архив» / Slack):
-   *  иначе скрытую группу или канал не вернуть, пока в ней не напишут. */
+   *  иначе скрытую группу или канал не вернуть, пока в ней не напишут.
+   *  В поиске (#1196) каждая строка получает классификацию `search_match`:
+   *  'direct' (личные чаты с найденным сотрудником + совпадения по названию,
+   *  задаче или письму) сортируется строго выше 'member' (группы/каналы/проекты,
+   *  найденные только по участию сотрудника). */
   async listForUser(userId: string, opts: ListOpts): Promise<ConversationListRow[]> {
     const conditions: Prisma.Sql[] = [Prisma.sql`cm.user_id = ${userId}::uuid`];
+    let searchExtraSelect: Prisma.Sql = Prisma.empty;
+    let searchRankExpr: Prisma.Sql | null = null;
     if (opts.searchTitle === undefined) conditions.push(Prisma.sql`cm.hidden = false`);
     if (opts.searchTitle !== undefined) {
-      const like = `%${opts.searchTitle}%`;
-      const searchUserIds = opts.searchUserIds ?? [];
-      const searchTaskIds = opts.searchTaskIds ?? [];
-      const searchLetterIds = opts.searchLetterIds ?? [];
-      conditions.push(Prisma.sql`(
-        c.title ILIKE ${like}
-        OR EXISTS (
-          SELECT 1 FROM conversation_members sm
-          WHERE sm.conversation_id = c.id
-            AND sm.user_id = ANY(${searchUserIds}::uuid[])
-        )
-        ${searchTaskIds.length > 0 ? Prisma.sql`OR c.task_id = ANY(${searchTaskIds}::uuid[])` : Prisma.empty}
-        ${searchLetterIds.length > 0 ? Prisma.sql`OR c.letter_id = ANY(${searchLetterIds}::uuid[])` : Prisma.empty}
-      )`);
+      const searchSql = buildConversationSearchSql(userId, {
+        searchTitle: opts.searchTitle,
+        searchUserIds: opts.searchUserIds,
+        searchTaskIds: opts.searchTaskIds,
+        searchLetterIds: opts.searchLetterIds,
+      });
+      conditions.push(searchSql.where);
+      searchRankExpr = searchSql.rankExpr;
+      searchExtraSelect = searchSql.extraSelect;
     }
     if (opts.scope === 'entities') {
       conditions.push(Prisma.sql`c.type IN ('task', 'letter')`);
@@ -102,24 +104,34 @@ export class ConversationsRepository {
     // и звёздами) — порядок/курсор совпадают с порядком клиента.
     const activity = ACTIVITY_EXPR(userId);
     if (opts.cursor) {
-      // Keyset под ORDER BY activity DESC NULLS LAST, id DESC: беседы без
-      // активности стоят в хвосте и идут ПОСЛЕ любого непустого курсора —
+      // Keyset под ORDER BY [rank ASC,] activity DESC NULLS LAST, id DESC: беседы
+      // без активности стоят в хвосте и идут ПОСЛЕ любого непустого курсора —
       // NULL-ветка явная (сентинел-сравнение строк их терял, ревью #317).
       const at = opts.cursor.at ?? null;
-      conditions.push(
+      const activityCursor =
         at === null
           ? Prisma.sql`(${activity} IS NULL AND c.id < ${opts.cursor.id}::uuid)`
           : Prisma.sql`(
               ${activity} IS NULL
               OR (${activity}, c.id) < (${at}::timestamptz, ${opts.cursor.id}::uuid)
-            )`,
-      );
+            )`;
+      if (searchRankExpr) {
+        const rank = opts.cursor.rank ?? 0;
+        conditions.push(
+          Prisma.sql`(${searchRankExpr} > ${rank} OR (${searchRankExpr} = ${rank} AND ${activityCursor}))`,
+        );
+      } else {
+        conditions.push(activityCursor);
+      }
     }
     const where = Prisma.join(conditions, ' AND ');
+    const orderBy = searchRankExpr
+      ? Prisma.sql`${searchRankExpr} ASC, ${activity} DESC NULLS LAST, c.id DESC`
+      : Prisma.sql`${activity} DESC NULLS LAST, c.id DESC`;
     const rows = await this.prisma.$queryRaw<ConversationListRow[]>(Prisma.sql`
-      ${LIST_SELECT(userId)}
+      ${LIST_SELECT(userId, searchExtraSelect)}
       WHERE ${where}
-      ORDER BY ${activity} DESC NULLS LAST, c.id DESC
+      ORDER BY ${orderBy}
       LIMIT ${opts.limit + 1}
     `);
     return rows;

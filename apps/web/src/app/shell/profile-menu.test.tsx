@@ -46,9 +46,7 @@ const person = (overrides: Partial<UserListItem> = {}): UserListItem => ({
   email: 'anna@nodus.local',
   managerId: null,
   departmentId: null,
-  legalDepartmentId: null,
   positionId: null,
-  legalPositionId: null,
   ...overrides,
 });
 
@@ -162,8 +160,9 @@ describe('ProfileMenu — «Что нового» в меню аватара (#1
     await openMenu();
 
     const whatsNew = screen.getByRole('menuitem', { name: ui.whatsNew.title });
-    // Пункт текстовый, без иконки-искорки (спарклы — только ИИ-ассистенту).
-    expect(whatsNew.querySelector('svg')).toBeNull();
+    // Иконка справки выравнивает пункт в едином стиле с «Профиль» и «Выйти» (#1197).
+    const icon = whatsNew.querySelector('svg[data-icon="inline-start"]');
+    expect(icon).not.toBeNull();
     fireEvent.click(whatsNew);
 
     const state = useWhatsNewStore.getState();

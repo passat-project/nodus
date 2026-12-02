@@ -18,7 +18,7 @@ const ERROR_DESCRIPTIONS: Record<ErrorStatus, string> = {
   404: 'Сущность не найдена или нет доступа (NOT_FOUND)',
   409: 'Конфликт состояния, в т.ч. идемпотентность с иным телом (CONFLICT)',
   410: 'Ресурс больше недоступен (файл в карантине, FILE_QUARANTINED)',
-  413: 'Файл больше лимита вложений (CHAT_ATTACHMENT_TOO_LARGE)',
+  413: 'Файл больше лимита (CHAT_ATTACHMENT_TOO_LARGE / FILE_OFFICE_TOO_LARGE)',
   415: 'Неподдерживаемый формат (FILE_TEXT_UNSUPPORTED, #922)',
   416: 'Запрошенный диапазон файла недоступен (FILE_RANGE_NOT_SATISFIABLE, #1005)',
   422: 'Документ семантически неверен или требуется выбор (WORKFLOW_*, #378)',

@@ -12,7 +12,8 @@ import { STRUCTURE_CARD_HEIGHT, StructureNode } from './structure-node.js';
 
 /** Карточка подразделения (#768, пакет 16.11.2026): композиция, данные
  *  руководителя/замов/подчинённых, чип команды, футер и шеврон, плюсик,
- *  контуры маршрута и выбранной, «⋯» правки и бейдж «Ваше подразделение». */
+ *  контуры маршрута и выбранной, название в две строки и бейдж
+ *  «Ваше подразделение». Действий на карточке нет (#1118). */
 
 const node = (
   id: string,
@@ -44,9 +45,7 @@ const person = (id: string, overrides: Partial<UserListItem> = {}): UserListItem
   email: `${id}@test.local`,
   managerId: null,
   departmentId: null,
-  legalDepartmentId: null,
   positionId: null,
-  legalPositionId: null,
   ...overrides,
 });
 
@@ -96,10 +95,6 @@ function mount(options: MountOptions) {
   const onSelect = vi.fn();
   const onToggle = vi.fn();
   const onCreateChild = vi.fn();
-  const onInvite = vi.fn();
-  const onEdit = vi.fn();
-  const onTransfer = vi.fn();
-  const onDelete = vi.fn();
   render(
     <StructureNode
       node={options.subject}
@@ -116,13 +111,9 @@ function mount(options: MountOptions) {
       onSelect={onSelect}
       onToggle={onToggle}
       onCreateChild={onCreateChild}
-      onInvite={onInvite}
-      onEdit={onEdit}
-      onTransfer={onTransfer}
-      onDelete={onDelete}
     />,
   );
-  return { stats, onSelect, onToggle, onCreateChild, onInvite, onEdit, onTransfer, onDelete };
+  return { stats, onSelect, onToggle, onCreateChild };
 }
 
 const card = () => document.querySelector('[data-tree-node]') as HTMLElement;
@@ -134,11 +125,33 @@ afterEach(() => {
 describe('StructureNode: композиция карточки (#768)', () => {
   const bim = node('bim', [node('lab')], { headId: 'h-bim', deputyIds: ['d-bim'] });
 
-  it('фиксированная высота H, руководитель с должностью под именем', () => {
+  it('фиксированная высота H с запасом под вторую строку названия, руководитель с должностью под именем', () => {
     mount({ subject: bim });
-    expect(card().style.height).toBe(STRUCTURE_CARD_HEIGHT);
+    expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 24px)');
+    expect(card().style.height).toContain('10.25rem');
+    expect(card().style.height).toContain('24px');
     expect(screen.getByText('Начальник Бим')).toBeTruthy();
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
+  });
+
+  it('название — ровно две строки с многоточием, полный текст в подсказке (#1118)', () => {
+    const name = 'Планово-экономический отдел перспективного развития';
+    mount({ subject: node('peo', [], { name }) });
+    const title = screen.getByText(name);
+    expect(title.className).toContain('line-clamp-2');
+    expect(title.className).toContain('break-words');
+    // Ровно две строки типографики: 2 × 24px — шапки карточек на одной линии.
+    expect(title.className).toContain('h-[48px]');
+    expect(title.getAttribute('title')).toBe(name);
+  });
+
+  it('кнопки действий на карточке нет ни у администратора, ни у пользователя (#1118)', () => {
+    mount({ subject: bim, canManage: true });
+    expect(screen.queryByRole('button', { name: ui.employees.departmentActions })).toBeNull();
+    cleanup();
+
+    mount({ subject: bim, canManage: false });
+    expect(screen.queryByRole('button', { name: ui.employees.departmentActions })).toBeNull();
   });
 
   it('руководителя нет — подпись-фолбэк', () => {
@@ -247,68 +260,6 @@ describe('StructureNode: композиция карточки (#768)', () => {
     mount({ subject: bim, selectedId: 'lab', routeIds: ['lab'] });
     expect(card().className).not.toContain('border-foreground');
     expect(card().className).not.toContain('shadow-');
-  });
-
-  it('«⋯» — администратору: правка, перевод, приглашение и удаление (#881)', async () => {
-    const { onEdit } = mount({ subject: bim, canManage: true });
-    expect(screen.queryByRole('menuitem')).toBeNull();
-    const trigger = screen.getByRole('button', { name: ui.employees.departmentActions });
-    // Radix-меню в jsdom: pointerdown + click (как в журналах).
-    fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(trigger);
-    fireEvent.click(
-      await screen.findByRole('menuitem', { name: new RegExp(ui.employees.editDepartmentAction) }),
-    );
-    expect(onEdit).toHaveBeenCalledWith(bim);
-    cleanup();
-
-    const next = mount({ subject: bim, canManage: true });
-    const inviteTrigger = screen.getByRole('button', { name: ui.employees.departmentActions });
-    fireEvent.pointerDown(inviteTrigger, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(inviteTrigger);
-    fireEvent.click(
-      await screen.findByRole('menuitem', { name: new RegExp(ui.employees.inviteToDepartment) }),
-    );
-    expect(next.onInvite).toHaveBeenCalledWith(bim);
-    cleanup();
-
-    const transfer = mount({ subject: bim, canManage: true });
-    const transferTrigger = screen.getByRole('button', { name: ui.employees.departmentActions });
-    fireEvent.pointerDown(transferTrigger, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(transferTrigger);
-    fireEvent.click(
-      await screen.findByRole('menuitem', {
-        name: new RegExp(ui.employees.transferFromDepartment),
-      }),
-    );
-    expect(transfer.onTransfer).toHaveBeenCalledWith(bim);
-    cleanup();
-
-    const remove = mount({ subject: bim, canManage: true });
-    const deleteTrigger = screen.getByRole('button', { name: ui.employees.departmentActions });
-    fireEvent.pointerDown(deleteTrigger, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(deleteTrigger);
-    fireEvent.click(
-      await screen.findByRole('menuitem', { name: new RegExp(ui.employees.deleteDepartment) }),
-    );
-    expect(remove.onDelete).toHaveBeenCalledWith(bim);
-    cleanup();
-
-    mount({ subject: bim, canManage: false });
-    expect(screen.queryByRole('button', { name: ui.employees.departmentActions })).toBeNull();
-  });
-
-  it('у главной карточки компании пункта удаления нет (#881)', async () => {
-    mount({ subject: bim, mainId: 'bim', canManage: true });
-    const trigger = screen.getByRole('button', { name: ui.employees.departmentActions });
-    fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(trigger);
-    expect(
-      await screen.findByRole('menuitem', { name: new RegExp(ui.employees.editDepartmentAction) }),
-    ).toBeTruthy();
-    expect(
-      screen.queryByRole('menuitem', { name: new RegExp(ui.employees.deleteDepartment) }),
-    ).toBeNull();
   });
 
   it('бейдж «Ваше подразделение» — только на моей карточке, верхним краем, нейтральным тоном', () => {

@@ -20,9 +20,7 @@ function user(overrides: Partial<UserListItem> & { id: string }): UserListItem {
     email: `${overrides.id}@nodus.by`,
     managerId: null,
     departmentId: null,
-    legalDepartmentId: null,
     positionId: null,
-    legalPositionId: null,
     ...overrides,
   };
 }

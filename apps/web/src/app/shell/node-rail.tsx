@@ -19,7 +19,6 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
-import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
 import { RAIL_MODULES, type NavModuleDef } from './nav-registry.js';
@@ -64,7 +63,6 @@ export function NodeRail() {
   const toggle = useShellStore((s) => s.toggleMenu);
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { data: notificationSummary } = useNotificationSummary();
   const { data: unreadSummary } = useChatUnreadSummary();
   const { data: letterCounters } = useLetterCounters();
 
@@ -113,12 +111,6 @@ export function NodeRail() {
     if (m.badge === 'chat') {
       // Точная сумма по всем беседам (#409), не по первой странице списка.
       const n = unreadSummary?.total ?? 0;
-      return n || undefined;
-    }
-    // Главная (#100): число важного (срочно+личное+действия) — индикация
-    // «число + точка»; тихая точка фона — badgeAttention dot в строке.
-    if (m.badge === 'notifications') {
-      const n = notificationSummary?.attention ?? 0;
       return n || undefined;
     }
     return undefined;

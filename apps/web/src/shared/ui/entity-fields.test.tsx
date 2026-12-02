@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { EntityFields, FieldRow } from './entity-fields.js';
+import { setCurrentUserId } from '../lib/current-user-id.js';
+import { EntityFields, FieldRow, useFieldVisibility } from './entity-fields.js';
 
 /**
  * Лестница строки поля (#814): базовая грамматика карточек задач/писем
@@ -11,7 +12,13 @@ import { EntityFields, FieldRow } from './entity-fields.js';
  * колонками и без раннего min-w-0.
  */
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setCurrentUserId(null);
+});
+beforeEach(() => {
+  localStorage.clear();
+});
 
 function rowOf(container: HTMLElement): HTMLElement {
   return container.firstElementChild as HTMLElement;
@@ -57,5 +64,22 @@ describe('FieldRow — лестница employee-профиля (#814)', () => {
     );
     const row = container.querySelector('.flex-nowrap') as HTMLElement | null;
     expect(row?.className).toContain('@max-[22rem]:flex-col');
+  });
+});
+
+describe('useFieldVisibility — ключ на пользователя (AUD-005)', () => {
+  it('скрытые поля одного сотрудника не применяются другому', () => {
+    setCurrentUserId('u1');
+    localStorage.setItem('nodus-test-fields:u1', JSON.stringify(['k']));
+    const first = renderHook(() => useFieldVisibility('nodus-test-fields'));
+    expect(first.result.current.hiddenKeys).toEqual(['k']);
+    first.unmount();
+
+    setCurrentUserId('u2');
+    const second = renderHook(() => useFieldVisibility('nodus-test-fields'));
+    expect(second.result.current.hiddenKeys).toEqual([]);
+    act(() => second.result.current.toggle('k'));
+    expect(JSON.parse(localStorage.getItem('nodus-test-fields:u2') ?? '[]')).toEqual(['k']);
+    expect(JSON.parse(localStorage.getItem('nodus-test-fields:u1') ?? '[]')).toEqual(['k']);
   });
 });

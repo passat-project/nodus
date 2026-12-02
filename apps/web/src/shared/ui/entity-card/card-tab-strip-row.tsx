@@ -18,6 +18,7 @@ export function CardTabStripRow({
   baseId,
   draggingTabId,
   actions,
+  layoutButton,
   trailing,
   hint,
   onCloseTab,
@@ -36,6 +37,8 @@ export function CardTabStripRow({
   baseId: string;
   draggingTabId: string | null;
   actions: (group: CardTabGroup, active: CardTabDef | undefined) => ReactNode;
+  /** Кнопка разделения/соединения областей — в правом слоте последней полосы (#1199). */
+  layoutButton?: ReactNode;
   trailing: (group: CardTabGroup) => ReactNode;
   /** Подсказка derived-состояния — в правом слоте ПОСЛЕДНЕЙ области (там же,
    *  где тоггл панели: подсказка объясняет исчезнувшую панель). */
@@ -72,7 +75,16 @@ export function CardTabStripRow({
             onActivate={(id) => onActivate(group.id, id)}
             onClose={onCloseTab}
             trailing={trailing(group)}
-            actions={actions(group, tabById.get(group.active))}
+            actions={
+              index === groups.length - 1 && layoutButton ? (
+                <>
+                  {layoutButton}
+                  {actions(group, tabById.get(group.active))}
+                </>
+              ) : (
+                actions(group, tabById.get(group.active))
+              )
+            }
             hint={index === groups.length - 1 ? hint : null}
             groupId={group.id}
             draggingTabId={draggingTabId}

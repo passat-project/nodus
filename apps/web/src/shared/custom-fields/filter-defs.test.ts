@@ -119,6 +119,22 @@ describe('фильтры кастомных полей (#431, Р8)', () => {
     expect(applyListFilters(data, [date!], state, '').map((r) => r.id)).toEqual(['x']);
   });
 
+  it('дата-время: день локальный, а не UTC-срез', () => {
+    // 00:30 местного — в UTC ещё предыдущий день.
+    const local = new Date(2026, 9, 25, 0, 30);
+    const data: Row[] = [{ id: 'x', customFields: { [FIELD]: local.toISOString() } }];
+    const [date] = customFieldFilterDef<Row>(
+      definition('datetime'),
+      (row) => row.customFields ?? {},
+      [],
+      [],
+      [],
+      [],
+    );
+    const state: FilterState = { [date!.id]: { from: '2026-10-25', to: '2026-10-25' } };
+    expect(applyListFilters(data, [date!], state, '').map((r) => r.id)).toEqual(['x']);
+  });
+
   it('список: выбор элемента; несколько — вхождение', () => {
     const single = customFieldFilterDef<Row>(
       definition('enum', { settings: { dictionaryId: 'dict' } }),

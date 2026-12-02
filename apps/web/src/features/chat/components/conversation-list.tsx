@@ -18,7 +18,12 @@ import { directPeer } from '../../../shared/chat/conversations.js';
 import { ReadTicks } from '../../../shared/chat/read-ticks.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
-import { conversationTitle, isNotesConversation, sortByActivity } from '../lib/conversations.js';
+import {
+  conversationTitle,
+  isNotesConversation,
+  sortByActivity,
+  splitSearchConversations,
+} from '../lib/conversations.js';
 import { ConversationMenu } from './conversation-menu.js';
 
 /**
@@ -126,8 +131,10 @@ export function ConversationList({
     );
   }
 
-  const sorted = sortByActivity(conversations, hasDraft);
-  if (sorted.length === 0) {
+  const hasMemberMatches = conversations.some((c) => c.searchMatch === 'member');
+  const searchSplit = hasMemberMatches ? splitSearchConversations(conversations, hasDraft) : null;
+  const sorted = searchSplit ? [] : sortByActivity(conversations, hasDraft);
+  if (conversations.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-3">
         <Empty>
@@ -307,39 +314,70 @@ export function ConversationList({
           внутренних зазоров при выделении»), скругление строки = внутренний
           радиус рамки. Строки внутри — на общем ритме текста списка, с мягким
           ховером и СЕПАРАТОРАМИ между строками, как в остальном списке. */}
-      {pinnedRows.length > 0 ? (
-        <div
-          data-slot="pinned-chats"
-          className="mx-1 mt-1 mb-2 flex flex-col rounded-xl border border-border"
-        >
-          {pinnedRows.map((conversation, index) => (
+      {searchSplit ? (
+        <>
+          {searchSplit.direct.map((conversation, index) => (
             <Fragment key={conversation.id}>
               {index > 0 ? (
-                <div
-                  aria-hidden
-                  data-sep
-                  className="mx-[calc(0.75rem-1px)] border-t border-border/60"
-                />
+                <div aria-hidden data-sep className="mx-4 border-t border-border/60" />
               ) : null}
-              {renderRow(conversation, true)}
+              {renderRow(conversation)}
             </Fragment>
           ))}
-        </div>
-      ) : null}
-      {/* Сепараторы между строками (реф Битрикс24, вердикт владельца
-          24.09.2026): hairline НЕ на всю ширину колонки — по бокам отступ
-          mx-4 (по началу текста строк), поэтому линии читаются разделителями
-          строк, а не границами колонки. При ховере строки СОСЕДНИЕ сепараторы
-          исчезают (data-row/data-sep + globals.css: подсветка «поглощает»
-          разделитель, как в Битриксе). */}
-      {sorted.slice(pinnedCount).map((conversation, index) => (
-        <Fragment key={conversation.id}>
-          {index > 0 ? (
-            <div aria-hidden data-sep className="mx-4 border-t border-border/60" />
+          {/* Секция общих бесед с найденным сотрудником (#1196): визуально
+              отделяет группы, каналы и проекты, найденные только по участию. */}
+          <div
+            data-slot="member-chats-section"
+            className="px-4 pt-3 pb-1 text-label-sm font-medium text-muted-foreground"
+          >
+            {ui.chat.searchMemberChatsSection}
+          </div>
+          {searchSplit.member.map((conversation, index) => (
+            <Fragment key={conversation.id}>
+              {index > 0 ? (
+                <div aria-hidden data-sep className="mx-4 border-t border-border/60" />
+              ) : null}
+              {renderRow(conversation)}
+            </Fragment>
+          ))}
+        </>
+      ) : (
+        <>
+          {pinnedRows.length > 0 ? (
+            <div
+              data-slot="pinned-chats"
+              className="mx-1 mt-1 mb-2 flex flex-col rounded-xl border border-border"
+            >
+              {pinnedRows.map((conversation, index) => (
+                <Fragment key={conversation.id}>
+                  {index > 0 ? (
+                    <div
+                      aria-hidden
+                      data-sep
+                      className="mx-[calc(0.75rem-1px)] border-t border-border/60"
+                    />
+                  ) : null}
+                  {renderRow(conversation, true)}
+                </Fragment>
+              ))}
+            </div>
           ) : null}
-          {renderRow(conversation)}
-        </Fragment>
-      ))}
+          {/* Сепараторы между строками (реф Битрикс24, вердикт владельца
+              24.09.2026): hairline НЕ на всю ширину колонки — по бокам отступ
+              mx-4 (по началу текста строк), поэтому линии читаются разделителями
+              строк, а не границами колонки. При ховере строки СОСЕДНИЕ сепараторы
+              исчезают (data-row/data-sep + globals.css: подсветка «поглощает»
+              разделитель, как в Битриксе). */}
+          {sorted.slice(pinnedCount).map((conversation, index) => (
+            <Fragment key={conversation.id}>
+              {index > 0 ? (
+                <div aria-hidden data-sep className="mx-4 border-t border-border/60" />
+              ) : null}
+              {renderRow(conversation)}
+            </Fragment>
+          ))}
+        </>
+      )}
       {hasNextPage ? <div ref={sentinelRef} aria-hidden className="h-px" /> : null}
     </div>
   );

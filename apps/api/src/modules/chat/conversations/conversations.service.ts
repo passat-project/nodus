@@ -47,6 +47,8 @@ const SEARCH_ENTITY_LIMIT = 200;
 const conversationCursorSchema = z.object({
   at: z.string().nullable(),
   id: z.string().uuid(),
+  /** Ранг совпадения в поиске (#1196): 0 — прямое, 1 — по участнику. */
+  rank: z.number().int().min(0).max(1).optional(),
 });
 
 /**
@@ -114,10 +116,16 @@ export class ConversationsService {
     const last = page.at(-1);
     return {
       items,
-      // Курсор — по оси сортировки репозитория (last_activity_at, #215).
+      // Курсор — по оси сортировки репозитория ([rank,] last_activity_at, #215, #1196).
       nextCursor:
         hasMore && last
-          ? encodeCursor({ at: last.last_activity_at?.toISOString() ?? null, id: last.id })
+          ? encodeCursor({
+              at: last.last_activity_at?.toISOString() ?? null,
+              id: last.id,
+              ...(query.search && last.search_match
+                ? { rank: last.search_match === 'member' ? 1 : 0 }
+                : {}),
+            })
           : null,
     };
   }

@@ -12,31 +12,33 @@ import {
 import { useNotificationDetailStore } from './detail-store.js';
 
 /**
- * Клик по уведомлению (фидбек владельца 01.10, паттерн Битрикс24): сразу
- * ОТКРЫТЬ источник — карточку сущности с выбранной беседой/задачей, где видно
- * оригинал изменения; чтение источника гасит уведомление (message_read на
- * сервере). Уведомление об ответе в трэде открывает беседу с раскрытым окном
- * этого трэда (#300); сообщение-причина получает прыжок с подсветкой (#1072)
- * — без него чат оставался на прежней позиции и счётчик не гасился.
- * Карточка просмотра — для срочных (лист ознакомления: текст +
- * «Ознакомлен») и записей без источника; она живёт на Главной поверх
- * колонки ленты, поэтому открытие из другого раздела сначала ведёт на Главную.
+ * Клик по уведомлению (#100, #1199): сразу открыть источник — карточку
+ * сущности (чат/задачу/письмо) поверх текущего экрана, не уводя со страницы;
+ * окно Центра уведомлений при этом закрывается. Чтение сообщения в чате
+ * гасит уведомление и счётчик чата на сервере (`chat.message_read`).
+ * Для важных (`urgent`) и записей без источника открывается встроенный ридер
+ * внутри окна Центра — без редиректа на Главную.
  */
-export function useOpenNotification(): (item: Notification, sourceRect?: SourceRect) => void {
+export function useOpenNotification(options?: {
+  /** true — клик пришёл из списка Центра (в ридере появится возврат к списку). */
+  fromList?: boolean;
+}): (item: Notification, sourceRect?: SourceRect) => void {
   const openCard = useOpenCard();
+  const fromList = options?.fromList ?? false;
   return (item, sourceRect) => {
     const card = item.priority === 'urgent' ? null : sourceCardOf(item);
     if (card) {
+      useNotificationDetailStore.getState().closeCenter();
       openSourceCard(openCard, card, item.threadRootId, sourceRect, item.messageId);
       return;
     }
-    openNotificationReader(item.id);
+    openNotificationReader(item.id, fromList, item);
   };
 }
 
-/** Открыть карточку мессенджер-источника; трэд уведомления пристаивается
- * к карточке (messenger-nav) и раскрывается окном трэда (#300); прыжок к
- * сообщению-причине — jump-резидентом ленты/треда (#1072). */
+/** Открыть карточку мессенджер-источника; тред уведомления пристаивается
+ *  к карточке (messenger-nav) и раскрывается окном треда (#300); прыжок к
+ *  сообщению-причине — jump-резидентом ленты/треда (#1072). */
 export function openSourceCard(
   openCard: (
     ref: { kind: 'messenger' | 'task' | 'letter'; id: string },
@@ -58,12 +60,15 @@ export function openSourceCard(
   openCard(card, sourceRect);
 }
 
-/** Открыть карточку просмотра на Главной (из любого раздела — с переходом). */
-export function openNotificationReader(id: string): void {
-  if (router.state.location.pathname !== '/home') {
-    void router.navigate({ to: '/home' });
-  }
-  useNotificationDetailStore.getState().open(id);
+/** Открыть встроенный ридер в глобальном окне Центра уведомлений (#1199):
+ *  текущая страница и стек карточек пользователя остаются нетронутыми.
+ *  Снимок `snapshot` сохраняет запись из поиска/пагинации вне первой страницы `all`. */
+export function openNotificationReader(
+  id: string,
+  fromList = false,
+  snapshot?: Notification,
+): void {
+  useNotificationDetailStore.getState().open(id, fromList, snapshot ?? null);
 }
 
 /** Раздел-источник уведомления, у которого нет карточки: маршрут процесса
@@ -81,7 +86,7 @@ export function openSourceSection(item: Pick<Notification, 'sourceType'>): void 
   void router.navigate({ to: section });
 }
 
-/** Карточка-источник уведомления; null — источника нет (карточка просмотра).
+/** Карточка-источник уведомления; null — источника нет (встроенный ридер).
  *  Принимает и полное уведомление, и снимок тоста: клиентские копии маппинга
  *  sourceType → карточка обязаны совпадать (иначе тост письма уводил в ридер). */
 export function sourceCardOf(

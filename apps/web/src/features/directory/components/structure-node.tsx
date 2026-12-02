@@ -7,21 +7,24 @@ import { plural, withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { DepartmentCardStats } from '../lib/department-card-stats.js';
 import { StructureNodeFooter } from './structure-node-footer.js';
-import { StructureNodeMenu } from './structure-node-menu.js';
 
 /** Высота карточки структуры (H) и одновременно вертикальный зазор до ряда
  *  детей: шаг уровней = 2H, высота соединения узла с детьми = H
  *  (#768, пакет 16.11.2026). Одна константа на оба места — не разъедутся.
  *  10.25rem — H вердикта 16.11.2026: столбцы стоят вплотную к руководителю
  *  (mt-2.5 = 12.5 px при UI-масштабе 1.25), остаток воздуха уходит вниз, к
- *  футеру; контент гарантированно не заезжает на футер (проверка живьём). */
-export const STRUCTURE_CARD_HEIGHT = '10.25rem';
+ *  футеру; контент гарантированно не заезжает на футер (проверка живьём).
+ *  +24px — вторая строка названия (#1118): типографика фиксирована в px
+ *  (line-height text-base = 24px), поэтому прибавка тоже в px, а не в rem —
+ *  при UI-масштабе 1.25 заголовок не растёт. */
+export const STRUCTURE_CARD_HEIGHT = 'calc(10.25rem + 24px)';
 
 /**
  * Карточка отдела на канвасе структуры (#768, пакет 16.11.2026):
- * шапка (название + бейдж главной) → руководитель (аватар, имя, должность под
- * именем) и чип команды → два столбца («Подчинённые» и «Заместители») →
- * футер с числом отделов и шевроном раскрытия.
+ * шапка (название в две строки с многоточием и полным текстом в подсказке,
+ * бейдж главной) → руководитель (аватар, имя, должность под именем) и чип
+ * команды → два столбца («Подчинённые» и «Заместители») → футер с числом
+ * отделов и шевроном раскрытия.
  *
  * Слот узла — ТОЛЬКО карточка фиксированной высоты `STRUCTURE_CARD_HEIGHT`;
  * ряд детей — абсолютный слой под родителем: раскрытие не меняет x карточек
@@ -30,8 +33,9 @@ export const STRUCTURE_CARD_HEIGHT = '10.25rem';
  * карточкой администратору — «плюс»: на линии при видимых детях, иначе
  * вплотную к низу. Выделение: предки — контур в тоне маршрута, выбранная —
  * толще плюс кольцо; габарит не меняется, соседи не двигаются. Бейдж
- * «Ваше подразделение» — на карточке моего отдела (вердикт 16.11.2026), «⋯» —
- * администратору в углу карточки (sibling кнопки-тела, чтобы клик не выбирал).
+ * «Ваше подразделение» — на карточке моего отдела (вердикт 16.11.2026).
+ * Действий на карточке нет (#1118): «⋯» отдела — только в шапке правой
+ * панели, у карточки остаются выбор и «плюс» создания подразделения.
  */
 export function StructureNode({
   node,
@@ -48,10 +52,6 @@ export function StructureNode({
   onSelect,
   onToggle,
   onCreateChild,
-  onInvite,
-  onEdit,
-  onTransfer,
-  onDelete,
 }: {
   node: DepartmentNode;
   /** Глубина в дереве — для порядка наложения рядов детей. */
@@ -73,14 +73,6 @@ export function StructureNode({
   /** Шеврон футера: свернуть ветку / раскрыть узел. */
   onToggle: (id: string) => void;
   onCreateChild: (parentId: string) => void;
-  /** «⋯» карточки: приглашение с предвыбранным подразделением (#101). */
-  onInvite: (node: DepartmentNode) => void;
-  /** «⋯» карточки: правка подразделения. */
-  onEdit: (node: DepartmentNode) => void;
-  /** «⋯» карточки: перевод сотрудника в это подразделение (#881). */
-  onTransfer: (node: DepartmentNode) => void;
-  /** «⋯» карточки: удаление с переносом (#881); у главной карточки скрыто. */
-  onDelete: (node: DepartmentNode) => void;
 }) {
   const isMain = node.id === mainId;
   const isMine = myDepartmentId !== null && node.id === myDepartmentId;
@@ -148,18 +140,25 @@ export function StructureNode({
           onClick={() => onSelect(node.id)}
           className="relative flex min-h-0 flex-1 flex-col px-3 pt-2.5 pb-2 text-left"
         >
-          {/* Место справа — под «⋯» (брат кнопки-тела): имя обрезается до неё. */}
-          <span className={cn('flex items-center gap-1.5', canManage && 'pr-7')}>
+          {/* Шапка выровнена по ПЕРВОЙ строке названия: иконка главной и
+              бейдж «Компания» стоят сверху, а не по центру двухстрочного
+              блока. Название занимает ровно две строки (48px = 2 × 24px
+              line-height text-base) даже однострочное — шапки, руководители
+              и статистика всех карточек стоят на одних линиях (#1118). */}
+          <span className="flex items-start gap-1.5">
             {isMain ? (
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-card">
+              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-card">
                 <Building2 className="size-3.5 text-muted-foreground" aria-hidden />
               </span>
             ) : null}
-            <span className="min-w-0 flex-1 truncate text-base font-semibold" title={node.name}>
+            <span
+              className="line-clamp-2 h-[48px] min-w-0 flex-1 break-words text-base font-semibold"
+              title={node.name}
+            >
               {node.name}
             </span>
             {isMain ? (
-              <span className="shrink-0 rounded border border-border/70 px-1 py-px text-label-xs tracking-wide text-muted-foreground uppercase">
+              <span className="mt-0.5 shrink-0 rounded border border-border/70 px-1 py-px text-label-xs tracking-wide text-muted-foreground uppercase">
                 {ui.employees.mainCompanyShort}
               </span>
             ) : null}
@@ -241,17 +240,6 @@ export function StructureNode({
           </span>
         </button>
 
-        {canManage && (
-          <StructureNodeMenu
-            node={node}
-            mainCard={isMain}
-            onInvite={onInvite}
-            onEdit={onEdit}
-            onTransfer={onTransfer}
-            onDelete={onDelete}
-          />
-        )}
-
         <StructureNodeFooter
           node={node}
           expanded={expanded}
@@ -305,10 +293,6 @@ export function StructureNode({
               onSelect={onSelect}
               onToggle={onToggle}
               onCreateChild={onCreateChild}
-              onInvite={onInvite}
-              onEdit={onEdit}
-              onTransfer={onTransfer}
-              onDelete={onDelete}
             />
           ))}
         </div>

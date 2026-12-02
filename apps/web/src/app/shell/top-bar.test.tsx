@@ -27,8 +27,8 @@ vi.mock('../../features/assistant/model/use-assistant-enabled.js', () => ({
 vi.mock('../../features/home/components/home-greeting.js', () => ({
   HomeGreeting: () => null,
 }));
-vi.mock('../../features/notifications/components/bell-popover.js', () => ({
-  BellPopover: () => null,
+vi.mock('../../features/notifications/components/bell-button.js', () => ({
+  NotificationsBellButton: () => null,
 }));
 vi.mock('../../features/tasks/components/running-timer-chip.js', () => ({
   RunningTimerChip: () => null,

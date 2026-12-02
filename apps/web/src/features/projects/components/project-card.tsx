@@ -52,8 +52,9 @@ function stableTabsOf(viewTabs: readonly SavedView[]): string[] {
  * Карточка проекта (#52, ADR-0009; раскладка — вердикт владельца 10.11.2026,
  * #735/#746): вся карточка — полотно областей вкладок. Статичной левой
  * панели «О проекте» и нижнего бара больше нет: «О проекте» — обычная
- * вкладка после «Задач»; кнопки правки/статусов — в шапке карточки
- * (`ProjectHeaderActions`), кнопка раскладки — `Columns2/Combine`.
+ * вкладка после «Задач»; кнопки правки/статусов — в шапке слева рядом с
+ * названием (`ProjectHeaderActions`), кнопка раскладки —
+ * `SquareSplitHorizontal/Combine` в правом слоте полосы вкладок (#1199).
  * Области (1–2), порядок, DnD и ширины — общий движок `CardTabAreas`;
  * «Структура» — системный первый дефолт, личный порядок перекрывает.
  * Вкладки монтируются при первом показе и живут скрытыми (`inert`):
@@ -196,6 +197,18 @@ export function ProjectCard({ projectId }: { projectId: string }) {
             ) : null
           }
           hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
+          layoutButton={
+            <CardLayoutButton
+              groupCount={state.groups.length}
+              onSplit={() =>
+                cardTabs.splitIntoTwo(
+                  splitActiveTab(state),
+                  solved.groupW.reduce((sum, width) => sum + width, 0),
+                )
+              }
+              onMerge={() => cardTabs.setState(mergeAllGroups(state))}
+            />
+          }
           className="bg-card"
         />
       </div>
@@ -228,22 +241,10 @@ export function ProjectCard({ projectId }: { projectId: string }) {
         />
       ) : null}
 
+      {/* Действия проекта (✎ и ⋯) — рядом с названием слева (#1199);
+          кнопка разделения вкладок перенесена на полосу вкладок. */}
       <CardHeaderActionsPortal>
-        <ProjectHeaderActions
-          project={project}
-          layout={
-            <CardLayoutButton
-              groupCount={state.groups.length}
-              onSplit={() =>
-                cardTabs.splitIntoTwo(
-                  splitActiveTab(state),
-                  solved.groupW.reduce((sum, width) => sum + width, 0),
-                )
-              }
-              onMerge={() => cardTabs.setState(mergeAllGroups(state))}
-            />
-          }
-        />
+        <ProjectHeaderActions project={project} />
       </CardHeaderActionsPortal>
     </div>
   );

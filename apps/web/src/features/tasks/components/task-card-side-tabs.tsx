@@ -1,4 +1,5 @@
-import { MessageSquare, PanelRight } from 'lucide-react';
+import { Info, MessageSquare } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type { ConversationListItem, TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -37,6 +38,7 @@ export function TaskCardSideTabs({
   onGroupWidthsChange,
   groupMin,
   hintText,
+  layoutButton,
   onActivate,
   onClose,
   onToggleAbout,
@@ -55,6 +57,8 @@ export function TaskCardSideTabs({
   groupMin?: (group: CardTabGroup) => number;
   /** Подсказка derived-состояния («О задаче» скрыта шириной) — хром полосы. */
   hintText?: string;
+  /** Кнопка разделения/соединения областей на полосе вкладок (#1199). */
+  layoutButton?: ReactNode;
   onActivate: (tab: TaskTabId) => void;
   onClose: (fileId: string) => void;
   onToggleAbout: () => void;
@@ -109,6 +113,7 @@ export function TaskCardSideTabs({
         onGroupWidthsChange={onGroupWidthsChange}
         groupMin={groupMin}
         hintText={hintText}
+        layoutButton={layoutButton}
         onCloseTab={(tabId) => {
           const fileId = fileIdOf(tabId as TaskTabId);
           if (fileId) onClose(fileId);
@@ -129,7 +134,7 @@ export function TaskCardSideTabs({
                     aboutOpen ? 'text-foreground' : 'text-muted-foreground',
                   )}
                 >
-                  <PanelRight className="size-4" strokeWidth={1.75} />
+                  <Info className="size-4" strokeWidth={1.75} />
                 </button>
               ) : null}
             </>

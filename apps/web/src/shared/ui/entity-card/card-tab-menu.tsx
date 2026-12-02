@@ -1,4 +1,12 @@
-import { ArrowLeft, ArrowRight, Columns2, Combine, EyeOff, MoveHorizontal, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Combine,
+  EyeOff,
+  MoveHorizontal,
+  SquareSplitHorizontal,
+  X,
+} from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
   DropdownMenu,
@@ -87,7 +95,7 @@ export function CardTabMenu({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={!actions.openBeside} onSelect={onOpenBeside}>
-          <Columns2 className="size-3.5" strokeWidth={1.75} />
+          <SquareSplitHorizontal className="size-3.5" strokeWidth={1.75} />
           {ui.cardTabs.openBeside}
         </DropdownMenuItem>
         <DropdownMenuItem disabled={!actions.mergeAreas} onSelect={onMergeAreas}>

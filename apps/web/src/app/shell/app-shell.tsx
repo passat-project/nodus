@@ -22,6 +22,7 @@ import { TypeSettingsHost } from '../automation-hosts.js';
 import { ProjectCreateHost } from '../../features/projects/components/project-create-host.js';
 import { NumberConfirmHost } from '../../shared/custom-fields/number-confirm.js';
 import { AttachmentViewer } from '../../shared/files/attachment-viewer.js';
+import { NotificationsCenterDialog } from '../../features/notifications/components/notifications-center-dialog.js';
 import { NotificationToasts } from '../../features/notifications/components/notification-toasts.js';
 import { useNotificationSink } from '../../features/notifications/model/use-notification-sink.js';
 import { usePortalUpdate } from '../../features/portal-update/model/use-portal-update.js';
@@ -280,6 +281,7 @@ export function AppShell() {
       {/* Диагностика попапов (#811): только ?wsdebug=1, журнал решений гейта. */}
       <PopupDebugBadge />
       <SearchCommand />
+      <NotificationsCenterDialog />
       <WhatsNewPanel />
       <ChatDialogHosts />
       {/* Единое окно создания задачи (#432): один хост на все входы. */}

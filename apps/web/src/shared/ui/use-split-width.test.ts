@@ -95,3 +95,34 @@ describe('useSplitWidth — перегородка карточки с памя�
     expect(result.current.width).toBe(500);
   });
 });
+
+/** Контейнер заданной ширины — для ширины, пришедшей из памяти. */
+function panelOf(width: number) {
+  return {
+    current: {
+      parentElement: { getBoundingClientRect: () => ({ width }) },
+    } as unknown as HTMLDivElement,
+  } as React.RefObject<HTMLDivElement | null>;
+}
+
+describe('useSplitWidth — ширина из памяти проверяется при открытии', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('в узком окне ужимается под контейнер и запоминается ужатой', () => {
+    localStorage.setItem(KEY, '900');
+    const { result } = renderHook(() =>
+      useSplitWidth(panelOf(400), { storeKey: KEY, min: 240, minOther: 320 }),
+    );
+    expect(result.current.width).toBe(240);
+    expect(localStorage.getItem(KEY)).toBe('240');
+  });
+
+  it('в широком окне сохранённая ширина остаётся', () => {
+    localStorage.setItem(KEY, '500');
+    const { result } = renderHook(() =>
+      useSplitWidth(panelOf(1400), { storeKey: KEY, min: 240, minOther: 320 }),
+    );
+    expect(result.current.width).toBe(500);
+  });
+});

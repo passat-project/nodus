@@ -57,7 +57,7 @@ export interface NavModuleDef {
    *  при обновлении страницы и в свободное время (`module-warmup.ts`). */
   page: PageImportKey;
   /** Источник счётчика-значка (считается в рейке по живым данным). */
-  badge?: 'tasks' | 'letters' | 'chat' | 'notifications';
+  badge?: 'tasks' | 'letters' | 'chat';
   /** Окно-сплит (мессенджер, Автоматизация): ось контура идёт до правого
    *  края рамы — она же верхняя граница окна (канон `references/circuit.md`). */
   splitWindow?: boolean;
@@ -87,7 +87,6 @@ export const NAV_MODULES: NavModuleDef[] = [
     label: ui.nav.home,
     icon: House,
     exact: true,
-    badge: 'notifications',
     tabs: [],
   },
   {

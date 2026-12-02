@@ -25,13 +25,14 @@ describe('startNotificationsSession: сброс на смену пользова
       ],
       actions: { count: 3, latest: { notificationId: 'n2' } as never },
     });
-    useNotificationDetailStore.setState({ notificationId: 'n1' });
+    useNotificationDetailStore.setState({ centerOpen: true, notificationId: 'n1' });
 
     resetSessionState('user-a');
 
     const toast = useNotificationsToastStore.getState();
     expect(toast.personal).toEqual([]);
     expect(toast.actions).toEqual({ count: 0, latest: null });
+    expect(useNotificationDetailStore.getState().centerOpen).toBe(false);
     expect(useNotificationDetailStore.getState().notificationId).toBeNull();
   });
 });

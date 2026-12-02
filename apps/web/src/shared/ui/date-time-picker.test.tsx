@@ -85,7 +85,19 @@ describe('DateTimePicker: выбор года (#923)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Время начала' }));
     fireEvent.click(screen.getByRole('combobox', { name: 'Время: часы' }));
-    fireEvent.click(screen.getByRole('option', { name: '15' }));
+    const listbox = screen.getByRole('listbox');
+    const content = listbox.closest('[data-slot="time-select-content"]');
+    expect(content?.className).toContain('min-w-0');
+    expect(content?.className).toContain('w-(--radix-popover-trigger-width)');
+    // Обе компактные стрелки прокрутки (h-5) всегда в DOM — список не прыгает на краях.
+    expect(content?.querySelector('[data-slot="time-scroll-up"]')?.className).toContain('h-5');
+    expect(content?.querySelector('[data-slot="time-scroll-down"]')?.className).toContain('h-5');
+    const option09 = screen.getByRole('option', { name: '09' });
+    expect(option09.className).toContain('text-sm');
+    expect(option09.className).toContain('bg-accent');
+    expect(option09.querySelector('svg')).toBeNull();
+    const option15 = screen.getByRole('option', { name: '15' });
+    fireEvent.click(option15);
     expect(onChange).toHaveBeenCalledTimes(1);
     const updatedHour = onChange.mock.calls[0]?.[0] as Date;
     expect(updatedHour.getHours()).toBe(15);
@@ -124,5 +136,97 @@ describe('DateTimePicker: выбор года (#923)', () => {
     );
     expect(screen.getByRole('button', { name: 'Период с' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Свой лейбл' })).toBeTruthy();
+  });
+});
+
+describe('DateTimePicker: пикер времени — колесо и вставка (#1100)', () => {
+  it('колесо мыши по часам и минутам меняет время без раскрытия списка', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 10)}
+        onChange={onChange}
+        ariaLabel="Крайний срок"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
+
+    const hoursTrigger = screen.getByRole('combobox', { name: 'Время: часы' });
+    const hourWheel = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+    fireEvent(hoursTrigger, hourWheel);
+    expect(hourWheel.defaultPrevented).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect((onChange.mock.calls[0]?.[0] as Date).getHours()).toBe(10);
+    expect((onChange.mock.calls[0]?.[0] as Date).getMinutes()).toBe(10);
+
+    const minutesTrigger = screen.getByRole('combobox', { name: 'Время: минуты' });
+    const minWheel = new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true });
+    fireEvent(minutesTrigger, minWheel);
+    expect(minWheel.defaultPrevented).toBe(true);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect((onChange.mock.calls[1]?.[0] as Date).getHours()).toBe(10);
+    expect((onChange.mock.calls[1]?.[0] as Date).getMinutes()).toBe(5);
+  });
+
+  it('вставка «1700» и «7:5» нормализует время, а «25:00» отклоняется', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 0)}
+        onChange={onChange}
+        ariaLabel="Крайний срок"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
+    const hoursTrigger = screen.getByRole('combobox', { name: 'Время: часы' });
+
+    fireEvent.paste(hoursTrigger, { clipboardData: { getData: () => '1700' } });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect((onChange.mock.calls[0]?.[0] as Date).getHours()).toBe(17);
+    expect((onChange.mock.calls[0]?.[0] as Date).getMinutes()).toBe(0);
+
+    fireEvent.paste(hoursTrigger, { clipboardData: { getData: () => '7:5' } });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect((onChange.mock.calls[1]?.[0] as Date).getHours()).toBe(7);
+    expect((onChange.mock.calls[1]?.[0] as Date).getMinutes()).toBe(5);
+
+    fireEvent.paste(hoursTrigger, { clipboardData: { getData: () => '25:00' } });
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('стрелки клавиатуры меняют часы, а кнопки прокрутки сдвигают список без исчезновения', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 9, 0)}
+        onChange={onChange}
+        ariaLabel="Крайний срок"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
+    const hoursTrigger = screen.getByRole('combobox', { name: 'Время: часы' });
+
+    fireEvent.keyDown(hoursTrigger, { key: 'ArrowDown' });
+    expect((onChange.mock.calls[0]?.[0] as Date).getHours()).toBe(10);
+    fireEvent.keyDown(hoursTrigger, { key: 'ArrowUp' });
+    expect((onChange.mock.calls[1]?.[0] as Date).getHours()).toBe(9);
+
+    fireEvent.click(hoursTrigger);
+    const listbox = screen.getByRole('listbox');
+    Object.defineProperty(listbox, 'clientHeight', { value: 144, configurable: true });
+    Object.defineProperty(listbox, 'scrollHeight', { value: 672, configurable: true });
+    listbox.scrollTop = 100;
+    fireEvent.scroll(listbox);
+
+    const content = listbox.closest('[data-slot="time-select-content"]')!;
+    const upBtn = content.querySelector('[data-slot="time-scroll-up"]') as HTMLButtonElement;
+    const downBtn = content.querySelector('[data-slot="time-scroll-down"]') as HTMLButtonElement;
+    expect(upBtn.disabled).toBe(false);
+    expect(downBtn.disabled).toBe(false);
+
+    fireEvent.click(downBtn);
+    expect(listbox.scrollTop).toBeGreaterThan(100);
+    fireEvent.click(upBtn);
+    expect(listbox.scrollTop).toBe(100);
   });
 });

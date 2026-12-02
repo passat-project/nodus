@@ -10,9 +10,10 @@ import {
 
 /**
  * Контракты справочника сотрудников (directory.User).
- * Модель — эпик M2 (#18): гибкие связи (managerId), двойная структура
- * (управленческая и юридическая пары должность/подразделение — справочники, I15),
- * контактный блок карточки сотрудника.
+ * Модель — эпик M2 (#18): гибкие связи (managerId), управленческая пара
+ * должность/подразделение (справочники, I15) и контактный блок карточки.
+ * Юридические поля сотрудника удалены (#1060): они не нужны ни в карточке,
+ * ни в фильтрах; исторические данные не переносятся.
  */
 
 export const userStatusSchema = z.enum(['active', 'deactivated', 'invited']);
@@ -33,10 +34,6 @@ export const userOrgSchema = z.object({
   departmentId: z.uuid().nullable(),
   /** Управленческая должность → positions (kind=management). */
   positionId: z.uuid().nullable(),
-  /** Юридическое подразделение (по трудовой) → departments (kind=legal). */
-  legalDepartmentId: z.uuid().nullable(),
-  /** Юридическая должность (по трудовой) → positions (kind=legal). */
-  legalPositionId: z.uuid().nullable(),
 });
 
 /** Контактный блок карточки (редактируется и самим сотрудником). */
@@ -104,12 +101,8 @@ export const userListItemSchema = z.object({
   managerId: z.uuid().nullable(),
   /** Управленческое подразделение (#84: вид «Подразделения», панель подразделения). */
   departmentId: z.uuid().nullable(),
-  /** Юридическое подразделение (по трудовой) — вид «Подразделения» в режиме legal. */
-  legalDepartmentId: z.uuid().nullable(),
   /** Должность управленческой структуры (#441: отчёт «должности без сотрудников»). */
   positionId: z.uuid().nullable(),
-  /** Юридическая должность (#441). */
-  legalPositionId: z.uuid().nullable(),
 });
 
 export type UserListItem = z.infer<typeof userListItemSchema>;
@@ -147,9 +140,7 @@ export type MyOrganization = z.infer<typeof myOrganizationSchema>;
 export const listUsersQuerySchema = cursorQuerySchema.extend({
   /** Поиск по ФИО и email (substring, case-insensitive). */
   search: z.string().trim().min(1).max(128).optional(),
-  /** Фильтр по подразделению: принадлежность в ТОЙ структуре, к которой относится
-   *  само подразделение (management → departmentId, legal → legalDepartmentId;
-   *  kind сервер берёт из подразделения) — семантика панели подразделения (#84). */
+  /** Фильтр по управленческому подразделению — семантика панели подразделения (#84). */
   departmentId: z.uuid().optional(),
   status: userStatusSchema.optional(),
 });
@@ -168,8 +159,6 @@ export const createUserSchema = z.object({
   middleName: z.string().trim().min(1).max(128).nullable().default(null),
   departmentId: z.uuid().nullable().default(null),
   positionId: z.uuid().nullable().default(null),
-  legalDepartmentId: z.uuid().nullable().default(null),
-  legalPositionId: z.uuid().nullable().default(null),
   roleIds: z.array(z.uuid()).default([]),
 });
 
@@ -180,8 +169,6 @@ export type CreateUserDto = z.infer<typeof createUserSchema>;
 const userOrgAdminShape = {
   departmentId: userOrgSchema.shape.departmentId,
   positionId: userOrgSchema.shape.positionId,
-  legalDepartmentId: userOrgSchema.shape.legalDepartmentId,
-  legalPositionId: userOrgSchema.shape.legalPositionId,
 };
 
 /** Обновление карточки администратором (directory.manage), всё опционально.

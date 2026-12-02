@@ -60,4 +60,24 @@ describe('SignedUrlService (#57, ADR-0013)', () => {
     expect(shortExp % 3_600).toBe(0);
     expect(shortExp).toBeGreaterThan(Math.floor(Date.now() / 1000));
   });
+
+  it('office=1 входит в подпись: обычная ссылка флаг не принимает (#1007)', () => {
+    const service = new SignedUrlService(ENV);
+    const parse = (url: string) => new URL(url, 'http://portal');
+
+    const plain = parse(service.fileContentUrl('file-1'));
+    expect(plain.searchParams.get('office')).toBeNull();
+    const plainExp = Number(plain.searchParams.get('exp'));
+    const plainSig = plain.searchParams.get('sig') ?? '';
+    expect(service.verify('file-1', plainExp, plainSig)).toBe(true);
+    // Добавить office=1 к обычной ссылке нельзя — подпись другого ресурса.
+    expect(service.verify('file-1:office', plainExp, plainSig)).toBe(false);
+
+    const office = parse(service.fileContentUrl('file-1', { office: true }));
+    expect(office.searchParams.get('office')).toBe('1');
+    const officeExp = Number(office.searchParams.get('exp'));
+    const officeSig = office.searchParams.get('sig') ?? '';
+    expect(service.verify('file-1:office', officeExp, officeSig)).toBe(true);
+    expect(service.verify('file-1', officeExp, officeSig)).toBe(false);
+  });
 });

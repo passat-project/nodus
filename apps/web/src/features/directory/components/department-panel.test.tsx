@@ -35,9 +35,7 @@ const person = (
   email: `${id}@test.local`,
   managerId: null,
   departmentId: null,
-  legalDepartmentId: null,
   positionId: null,
-  legalPositionId: null,
   ...overrides,
 });
 
@@ -156,6 +154,80 @@ describe('DepartmentPanel: группы и активные сотрудники
       screen.getByRole('menuitem', { name: new RegExp(ui.employees.inviteToDepartment) }),
     );
     expect(onInvite).toHaveBeenCalledWith(node.id);
+  });
+
+  it('меню панели: правка, перевод и удаление вызывают колбэки узла', async () => {
+    const onEdit = vi.fn();
+    const onTransfer = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <DepartmentPanel
+        mainCard={false}
+        node={node}
+        users={users}
+        activeDepartmentIds={activeIds}
+        highlightUserId={null}
+        topShift={0}
+        onInvite={vi.fn()}
+        onEdit={onEdit}
+        onTransfer={onTransfer}
+        onDelete={onDelete}
+        canManage
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: ui.employees.departmentActions });
+    const openMenu = async () => {
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+      fireEvent.click(trigger);
+      return screen.findByRole('menuitem', {
+        name: new RegExp(ui.employees.editDepartmentAction),
+      });
+    };
+
+    fireEvent.click(await openMenu());
+    expect(onEdit).toHaveBeenCalledWith(node);
+
+    await openMenu();
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: new RegExp(ui.employees.transferFromDepartment) }),
+    );
+    expect(onTransfer).toHaveBeenCalledWith(node);
+
+    await openMenu();
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: new RegExp(ui.employees.deleteDepartment) }),
+    );
+    expect(onDelete).toHaveBeenCalledWith(node);
+  });
+
+  it('у главной карточки компании в меню панели нет удаления (#881, #1118)', async () => {
+    render(
+      <DepartmentPanel
+        mainCard
+        node={node}
+        users={users}
+        activeDepartmentIds={activeIds}
+        highlightUserId={null}
+        topShift={0}
+        onInvite={vi.fn()}
+        onEdit={vi.fn()}
+        onTransfer={vi.fn()}
+        onDelete={vi.fn()}
+        canManage
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: ui.employees.departmentActions });
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(trigger);
+
+    expect(
+      await screen.findByRole('menuitem', { name: new RegExp(ui.employees.editDepartmentAction) }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('menuitem', { name: new RegExp(ui.employees.deleteDepartment) }),
+    ).toBeNull();
   });
 
   it('секции «Подчинённые руководителя» по managerId больше нет', () => {

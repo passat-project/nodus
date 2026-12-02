@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, X } from 'lucide-react';
 import type { Notification } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -9,7 +10,11 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { isModalLayerOpen } from '../../../shared/attention/modal-layers.js';
 import { hasOpenPopperLayer } from '../../../shared/lib/overlay-layers.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
-import { useNotifications, useReadNotification } from '../api/notifications-api.js';
+import {
+  findNotificationInCache,
+  useNotifications,
+  useReadNotification,
+} from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
 import {
   sourceCardOf,
@@ -19,86 +24,113 @@ import {
 } from '../model/open-notification.js';
 
 /**
- * Карточка просмотра уведомления (#100, фидбек владельца 01.10): открывается
- * РОВНО ПОВЕРХ колонки ленты уведомлений на Главной (не на весь экран):
- * метрики компании сверху и дни рождения справа остаются видимыми. Живёт в
- * колонке ленты (home-feed-page), fullscreen-панелью больше не является.
- * Просмотр = прочтение (#244, вердикт владельца 07.10): открытие карточки
- * сразу гасит уведомление — оптимистично, без отдельной кнопки; «Перейти к
- * источнику» — осознанный переход к оригиналу. Esc и крестик закрывают.
+ * Встроенная панель просмотра уведомления (#244, #1199): открывается
+ * внутри глобального окна Центра уведомлений (для важных `urgent` и записей
+ * без карточки-источника), не уводя пользователя со страницы на Главную.
+ *
+ * Источник записи: сначала живой кэш журнала (все страницы `attention`/`low`/
+ * `all`/поиска), затем снимок из стора (гарантирует открытие записей из
+ * догруженных страниц и поиска `?q=` вне первых 50 строк `filter=all`), и
+ * fallback на `useNotifications('all')` при входе по голому `id` (из тоста).
+ * Просмотр = прочтение (#244): открытие сразу гасит уведомление оптимистично.
  */
-export function NotificationReader() {
+export function NotificationReader({
+  /** true — рендер внутри `NotificationsCenterDialog` (Esc управляет сам Dialog). */
+  inline = false,
+}: {
+  inline?: boolean;
+}) {
+  const queryClient = useQueryClient();
   const notificationId = useNotificationDetailStore((s) => s.notificationId);
+  const snapshot = useNotificationDetailStore((s) => s.snapshot);
+  const backToList = useNotificationDetailStore((s) => s.backToList);
   const close = useNotificationDetailStore((s) => s.close);
+  const closeCenter = useNotificationDetailStore((s) => s.closeCenter);
   const { data, isLoading } = useNotifications('all');
 
-  // Guard: запись исчезла из журнала (ретеншн/пагинация) — карточка
-  // закрывается сама. Оптимистичное гашение не закрывает: кэш-история
-  // ('all') не фильтруется (applyGone).
+  const cachedItem = notificationId ? findNotificationInCache(queryClient, notificationId) : null;
+  const snapshotItem = snapshot && snapshot.id === notificationId ? snapshot : null;
+  const fallbackItem =
+    notificationId !== null ? (data?.items.find((n) => n.id === notificationId) ?? null) : null;
+  const item = fallbackItem ?? cachedItem ?? snapshotItem;
+
+  // Guard: запись исчезла и не найдена ни в снимке, ни в кэше, ни в fallback-ответе.
   useEffect(() => {
-    if (
-      notificationId !== null &&
-      !isLoading &&
-      data &&
-      !data.items.some((n) => n.id === notificationId)
-    ) {
+    if (notificationId !== null && !item && !isLoading && data) {
       close();
     }
-  }, [notificationId, data, isLoading, close]);
+  }, [notificationId, item, data, isLoading, close]);
 
+  // Автономный Esc-слушатель (вне Dialog — для тестов и изолированного монтажа).
   useEffect(() => {
-    if (notificationId === null) return;
+    if (inline || notificationId === null) return;
     function onKey(e: KeyboardEvent) {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      // #1161: Esc принадлежит верхнему слою (Ctrl+K, поповер, другое окно):
-      // ридер под ним не закрывается вторым «одним Escape».
+      // #1161: Esc принадлежит верхнему слою (Ctrl+K, поповер, другое окно).
       if (hasOpenPopperLayer() || isModalLayerOpen()) return;
       close();
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [notificationId, close]);
+  }, [inline, notificationId, close]);
 
   if (notificationId === null) return null;
 
-  const item = data?.items.find((n) => n.id === notificationId) ?? null;
-  return (
-    <div
-      role="dialog"
-      aria-label={ui.notifications.detailTitle}
-      className="slider-shadow absolute inset-0 z-30 flex animate-in fade-in zoom-in-95 flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground duration-150"
-    >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-        <span className="min-w-0 truncate text-lg font-semibold text-foreground">
+  const content = (
+    <>
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="gap-1.5 text-muted-foreground hover:text-foreground"
+          onClick={backToList}
+        >
+          <ArrowLeft className="size-4" strokeWidth={1.75} />
+          {ui.notifications.backToList}
+        </Button>
+        <span className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">
           {item ? ui.notifications.kindTitles[item.kind] : ui.notifications.detailTitle}
         </span>
         <Button
+          type="button"
           variant="ghost"
           size="icon-sm"
-          className="ml-auto"
           aria-label={ui.common.close}
-          onClick={close}
+          onClick={inline ? closeCenter : close}
         >
           <X className="size-4" strokeWidth={1.75} />
         </Button>
       </header>
       {item ? (
-        /* Лист ознакомления удалён вместе с ack-механикой (ревизия модели
-         * 05.10): важное — обычная карточка «Прочитать» + переход. */
-        <PlainBody item={item} onClose={close} />
+        <PlainBody item={item} onCloseAll={inline ? closeCenter : close} />
       ) : isLoading ? (
         <ReaderSkeleton />
       ) : null}
+    </>
+  );
+
+  if (inline) {
+    return <div className="flex min-h-0 flex-1 flex-col">{content}</div>;
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-label={ui.notifications.detailTitle}
+      className="slider-shadow flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground"
+    >
+      {content}
     </div>
   );
 }
 
 function ReaderSkeleton() {
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-8 py-8">
+    <div className="flex w-full flex-col gap-4 px-6 py-6">
       <Skeleton className="h-10 w-64 rounded-lg" />
       <Skeleton className="h-4 w-40 rounded-md" />
-      <Skeleton className="mt-4 h-32 w-full rounded-[10px]" />
+      <Skeleton className="mt-2 h-32 w-full rounded-[10px]" />
       <Skeleton className="h-4 w-3/4 rounded-md" />
     </div>
   );
@@ -121,17 +153,16 @@ function ReaderMeta({ item }: { item: Notification }) {
   );
 }
 
-/** Обычное уведомление: текст и переход к источнику. Открытие карточки —
- *  уже прочтение (#244): гашение уходит оптимистично без кнопки, карточка
- *  остаётся открытой (кэш-история 'all' держит запись). */
-function PlainBody({ item, onClose }: { item: Notification; onClose: () => void }) {
+/** Тело уведомления: полный текст (urgentText или preview) и переход к источнику.
+ *  Открытие карточки — уже прочтение (#244): гашение уходит оптимистично. */
+function PlainBody({ item, onCloseAll }: { item: Notification; onCloseAll: () => void }) {
   const read = useReadNotification();
   const openCard = useOpenCard();
   const source = sourceCardOf(item);
   // У источника без карточки (маршрут процесса, #448) ссылка ведёт в раздел.
   const section = sourceSectionOf(item);
 
-  // Один вызов на запись: ремаунты (StrictMode) и рефечи не дёргают повторно.
+  // Один вызов на запись: ремаунты (StrictMode) и рефетчи не дёргают повторно.
   const firedFor = useRef<string | null>(null);
   useEffect(() => {
     if (item.readAt !== null || firedFor.current === item.id) return;
@@ -139,26 +170,28 @@ function PlainBody({ item, onClose }: { item: Notification; onClose: () => void 
     read.mutate(item.id);
   }, [item.id, item.readAt, read]);
 
+  const bodyText = item.urgentText ?? item.preview ?? '';
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-8 py-6">
+      <div className="flex-1 overflow-y-auto px-6 py-5">
         <ReaderMeta item={item} />
-        <p className="mt-6 text-[15px] leading-relaxed whitespace-pre-wrap text-foreground/90">
-          {item.preview ?? ''}
+        <p className="mt-5 text-[15px] leading-relaxed whitespace-pre-wrap text-foreground/90">
+          {bodyText}
         </p>
       </div>
-      {(source || section) && (
-        <footer className="shrink-0 border-t border-border">
-          <div className="mx-auto flex w-full max-w-3xl items-center justify-end gap-2 px-8 py-3.5">
+      {source || section ? (
+        <footer className="shrink-0 border-t border-border px-6 py-3.5">
+          <div className="flex items-center justify-end gap-2">
             <Button
               size="sm"
               onClick={() => {
-                onClose();
+                onCloseAll();
                 if (!source) {
                   openSourceSection(item);
                   return;
                 }
-                // Уведомление об ответе в трэде — источник с окном трэда (#300).
+                // Уведомление об ответе в треде — источник с окном треда (#300).
                 openSourceCard(openCard, source, item.threadRootId, undefined, item.messageId);
               }}
             >
@@ -166,7 +199,7 @@ function PlainBody({ item, onClose }: { item: Notification; onClose: () => void 
             </Button>
           </div>
         </footer>
-      )}
+      ) : null}
     </div>
   );
 }

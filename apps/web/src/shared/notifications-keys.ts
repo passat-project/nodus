@@ -11,6 +11,11 @@ export const notificationsKeys = {
     q === undefined
       ? [...notificationsKeys.all, 'list', filter]
       : [...notificationsKeys.all, 'list', filter, q],
+  /** Бесконечная пагинация журнала по курсору (Центр уведомлений, #1199). */
+  infinite: (filter: NotificationFilter, q?: string) =>
+    q === undefined
+      ? [...notificationsKeys.all, 'infinite', filter]
+      : [...notificationsKeys.all, 'infinite', filter, q],
   summary: () => [...notificationsKeys.all, 'summary'],
   settings: () => [...notificationsKeys.all, 'settings'],
 };

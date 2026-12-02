@@ -142,6 +142,7 @@ export class ConversationItemMapper {
         muted: row.muted,
         snoozed: row.snoozed,
         hidden: row.hidden,
+        ...(row.search_match ? { searchMatch: row.search_match } : {}),
       });
     }
     return items;

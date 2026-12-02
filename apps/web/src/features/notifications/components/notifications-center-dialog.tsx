@@ -1,0 +1,192 @@
+import { Search, X } from 'lucide-react';
+import { useState } from 'react';
+import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
+import { Input } from '@nodus/ui/components/input';
+
+import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
+import {
+  flattenNotificationPages,
+  useInfiniteNotifications,
+  useNotificationSummary,
+} from '../api/notifications-api.js';
+import { useNotificationDetailStore } from '../model/detail-store.js';
+import { formatCount } from '../model/group-notifications.js';
+import { NotificationDndPopover } from './notification-dnd-popover.js';
+import { NotificationReader } from './notification-reader.js';
+import { NotificationsFeed, type NotificationsFeedMode } from './notifications-feed.js';
+
+const MODE_OPTIONS: ReadonlyArray<{ value: NotificationsFeedMode; label: string }> = [
+  { value: 'unread', label: ui.notifications.modeUnread },
+  { value: 'history', label: ui.notifications.modeHistory },
+];
+
+/**
+ * Глобальный Центр уведомлений (#1199): среднее парящее окно по центру экрана
+ * поверх любых страниц и открытых карточек сущностей (`z-[70]` через Radix
+ * Dialog). Фиксированная высота (`h-[min(78vh,640px)]`) исключает прыжки
+ * контейнера при переключении вкладок, поиске и входе во встроенный ридер.
+ *
+ * Открытие окна и просмотр списка ничего не гасят (чистая сводка со ссылками):
+ * клик по уведомлению со ссылкой закрывает Центр и открывает карточку-источник;
+ * для важных (`urgent`) и безисточниковых записей внутри этого же окна
+ * открывается `NotificationReader` со стрелкой «К списку».
+ */
+export function NotificationsCenterDialog() {
+  const open = useNotificationDetailStore((s) => s.centerOpen);
+  const notificationId = useNotificationDetailStore((s) => s.notificationId);
+  const openedFromList = useNotificationDetailStore((s) => s.openedFromList);
+  const backToList = useNotificationDetailStore((s) => s.backToList);
+  const closeCenter = useNotificationDetailStore((s) => s.closeCenter);
+
+  const [mode, setMode] = useState<NotificationsFeedMode>('unread');
+  const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query.trim(), 200);
+
+  const summary = useNotificationSummary();
+  const attention = useInfiniteNotifications(
+    'attention',
+    debouncedQuery,
+    open && mode === 'unread',
+  );
+  const low = useInfiniteNotifications('low', debouncedQuery, open && mode === 'unread');
+  const history = useInfiniteNotifications('all', debouncedQuery, open && mode === 'history');
+
+  const attentionItems = flattenNotificationPages(attention.data);
+  const backgroundItems = flattenNotificationPages(low.data);
+  const historyItems = flattenNotificationPages(history.data);
+
+  const degraded =
+    mode === 'unread'
+      ? attention.isError && attention.error != null
+      : history.isError && history.error != null;
+
+  const loading =
+    mode === 'unread' ? attention.isLoading && !attention.data : history.isLoading && !history.data;
+
+  const attentionCount = summary.data?.attention ?? 0;
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) closeCenter();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        onEscapeKeyDown={(event) => {
+          // Если пользователь открыл ридер из списка Центра, первый Esc
+          // возвращает к списку, а повторный закрывает окно.
+          if (notificationId !== null && openedFromList) {
+            event.preventDefault();
+            backToList();
+          }
+        }}
+        className="flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]"
+      >
+        <DialogTitle className="sr-only">{ui.notifications.centerTitle}</DialogTitle>
+
+        {notificationId !== null ? (
+          <NotificationReader inline />
+        ) : (
+          <>
+            {/* Шапка Центра: заголовок + счётчик + «Новые/История» + DND + закрыть. */}
+            <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5">
+              <div className="flex items-center gap-2">
+                <span className="text-base font-semibold text-foreground">
+                  {ui.notifications.centerTitle}
+                </span>
+                {attentionCount > 0 ? (
+                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-4xl bg-danger px-1.5 font-mono text-[11px] leading-none font-semibold text-danger-foreground tabular-nums">
+                    {formatCount(attentionCount)}
+                  </span>
+                ) : null}
+              </div>
+
+              <SegmentedControl
+                value={mode}
+                options={MODE_OPTIONS}
+                onChange={setMode}
+                size="sm"
+                layout="grid"
+                activeClassName={SEGMENTED_ACTIVE_TONAL}
+                ariaLabel={ui.notifications.centerTitle}
+              />
+
+              <div className="ml-auto flex items-center gap-1">
+                <NotificationDndPopover />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={ui.common.close}
+                  onClick={closeCenter}
+                >
+                  <X className="size-4" strokeWidth={1.75} />
+                </Button>
+              </div>
+            </header>
+
+            {/* Строка поиска по превью (серверный ?q= с debounce 200 мс):
+                без нижней линии — у поля своя рамка, объединено с полосой вкладок. */}
+            <div className="shrink-0 px-5 pt-3 pb-1">
+              <div className="relative flex items-center">
+                <Search
+                  className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
+                  strokeWidth={1.75}
+                />
+                <Input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={ui.notifications.searchPlaceholder}
+                  aria-label={ui.notifications.searchPlaceholder}
+                  className="h-9 pr-8 pl-9 text-sm"
+                />
+                {query.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={ui.notifications.searchClear}
+                    onClick={() => setQuery('')}
+                    className="absolute right-1 size-7 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" strokeWidth={1.75} />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            {degraded ? (
+              <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+                {ui.notifications.feedUnavailable}
+              </div>
+            ) : (
+              <NotificationsFeed
+                mode={mode}
+                attentionItems={attentionItems}
+                backgroundItems={backgroundItems}
+                historyItems={historyItems}
+                backgroundTotal={summary.data?.low ?? 0}
+                loading={loading}
+                searching={debouncedQuery.length > 0}
+                hasMoreAttention={Boolean(attention.hasNextPage)}
+                loadingMoreAttention={attention.isFetchingNextPage}
+                onLoadMoreAttention={() => void attention.fetchNextPage()}
+                hasMoreBackground={Boolean(low.hasNextPage)}
+                loadingMoreBackground={low.isFetchingNextPage}
+                onLoadMoreBackground={() => void low.fetchNextPage()}
+                hasMoreHistory={Boolean(history.hasNextPage)}
+                loadingMoreHistory={history.isFetchingNextPage}
+                onLoadMoreHistory={() => void history.fetchNextPage()}
+              />
+            )}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

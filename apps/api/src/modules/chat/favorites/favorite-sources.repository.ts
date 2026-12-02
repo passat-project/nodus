@@ -82,7 +82,9 @@ export class FavoriteSourcesRepository {
         ${favoriteAttachments(
           Prisma.sql`(a.kind = 'video' OR (a.kind = 'file' AND a.mime LIKE 'video/%'))`,
         )} AS video_count,
-        ${favoriteAttachments(Prisma.sql`a.kind = 'file' AND a.mime LIKE 'audio/%'`)} AS audio_count,
+        ${favoriteAttachments(
+          Prisma.sql`(a.kind = 'voice' OR (a.kind = 'file' AND a.mime LIKE 'audio/%'))`,
+        )} AS audio_count,
         ${favoriteAttachments(
           Prisma.sql`a.kind = 'file' AND a.mime NOT LIKE 'video/%' AND a.mime NOT LIKE 'audio/%'`,
         )} AS document_count,

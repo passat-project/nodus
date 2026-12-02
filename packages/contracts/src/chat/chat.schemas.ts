@@ -306,6 +306,11 @@ export const conversationListItemSchema = z.object({
   /** Скрыта из списка (#1092): такие строки приходят только в поиске —
    *  помечены «скрыт», открытие возвращает беседу в список. */
   hidden: z.boolean().optional(),
+  /** Тип совпадения в поиске бесед (#1196): 'direct' — личный диалог с
+   *  найденным сотрудником или совпадение по названию беседы / теме / номеру
+   *  задачи или письма; 'member' — группа, канал или обсуждение, найденные
+   *  только по участию совпавшего сотрудника. Отсутствует вне поиска. */
+  searchMatch: z.enum(['direct', 'member']).optional(),
 });
 
 export type ConversationListItem = z.infer<typeof conversationListItemSchema>;

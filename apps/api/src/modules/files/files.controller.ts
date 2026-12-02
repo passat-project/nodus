@@ -12,6 +12,7 @@ import {
 } from '@nodus/contracts';
 
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
+import { contentResourceId } from '../../core/crypto/content-resource.js';
 import { Audit } from '../../core/decorators/audit.decorator.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { GetUser } from '../../core/decorators/get-user.decorator.js';
@@ -24,7 +25,11 @@ import { FilesRepository } from './files.repository.js';
 import { DerivativesRepository } from './derivatives/derivatives.repository.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
 import { decideContentRange } from './content-range.js';
-import { needsTextNormalization, normalizeTextForOffice } from './office/text-normalizer.js';
+import {
+  MAX_NORMALIZE_BYTES,
+  needsTextNormalization,
+  normalizeTextForOffice,
+} from './office/text-normalizer.js';
 import { safeContentType } from './safe-content-type.js';
 import { safeFileName } from '../../core/http/safe-file-name.js';
 import { FileTextService } from './text/file-text.service.js';
@@ -62,6 +67,12 @@ const USER_CONTENT_CSP = "default-src 'none'; sandbox";
 @ApiTags('files')
 @Controller('files')
 export class FilesController {
+  /** Одновременные нормализации текста: каждая держит ~25–30 МБ (буфер,
+   *  конкатенация, JS-строка). Потолок одного запроса — 5 МиБ (#1007);
+   *  потолок процесса — этот счётчик, как у извлечения текста (#922). */
+  private static readonly MAX_CONCURRENT_NORMALIZE = 4;
+  private normalizing = 0;
+
   constructor(
     private readonly repository: FilesRepository,
     private readonly derivatives: DerivativesRepository,
@@ -110,7 +121,7 @@ export class FilesController {
     summary:
       'Контент файла по подписанной ссылке (inline для изображений/видео, Range/206 для перемотки медиа)',
   })
-  @ApiErrors(401, 404, 410, 416, 429)
+  @ApiErrors(401, 404, 410, 413, 416, 429)
   async content(
     @Param('id', new ZodValidationPipe(z.uuid())) id: string,
     @Query({
@@ -121,8 +132,12 @@ export class FilesController {
     @Req() request: FastifyRequest,
     @Res() reply: FastifyReply,
   ): Promise<void> {
-    // Ресурс подписи включает версию: ссылка на v2 не открывает v3.
-    const resourceId = query.v ? `${id}:v${query.v}` : id;
+    // Ресурс подписи включает версию и флаг office (#1007): обычная ссылка
+    // не даёт вызвать нормализацию, а ссылка на v2 не открывает v3.
+    const resourceId = contentResourceId(id, {
+      version: query.v,
+      office: query.office === '1',
+    });
     if (!this.signedUrls.verify(resourceId, query.exp, query.sig)) {
       throw DomainException.unauthenticated('File link is invalid or expired');
     }
@@ -156,23 +171,55 @@ export class FilesController {
     }
 
     // Контекст DS: текстовые форматы нормализуются (UTF-8+BOM) буфером —
-    // размер тела меняется, отдаём посчитанный.
-    if (query.office && needsTextNormalization(file.name, size)) {
-      const chunks: Buffer[] = [];
-      for await (const chunk of await this.driver.get(key)) {
-        chunks.push(chunk as Buffer);
+    // размер тела меняется, отдаём посчитанный. HEAD не буферизуем: DS его
+    // не шлёт, а HEAD-запрос с валидной office-ссылкой зря собирал бы файл
+    // в память (#1007).
+    if (query.office && request.method !== 'HEAD' && needsTextNormalization(file.name, size)) {
+      // Агрегатный потолок памяти (#1007, security-ревью): сама ссылка живёт
+      // до ~25 ч, поэтому легитимный держатель мог бы реплеить её параллельно.
+      if (this.normalizing >= FilesController.MAX_CONCURRENT_NORMALIZE) {
+        throw new DomainException(
+          ErrorCode.RATE_LIMITED,
+          'Too many concurrent text normalizations',
+          { max: FilesController.MAX_CONCURRENT_NORMALIZE },
+          429,
+        );
       }
-      const body = normalizeTextForOffice(Buffer.concat(chunks));
-      void reply
-        .header('Content-Type', 'text/plain; charset=utf-8')
-        .header('Content-Length', body.length)
-        .header(
-          'Content-Disposition',
-          `attachment; filename*=UTF-8''${encodeURIComponent(safeFileName(file.name))}`,
-        )
-        .header('X-Content-Type-Options', 'nosniff')
-        .header('ETag', etag)
-        .send(body);
+      this.normalizing += 1;
+      try {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        const stream = await this.driver.get(key);
+        for await (const chunk of stream) {
+          const bytes = chunk as Buffer;
+          total += bytes.length;
+          // Независимый потолок чтения (#1007): в БД size ≤ 5 МиБ, но если
+          // метаданные разойдутся с объектом — не читаем больше лимита.
+          if (total > MAX_NORMALIZE_BYTES) {
+            stream.destroy();
+            throw new DomainException(
+              ErrorCode.FILE_OFFICE_TOO_LARGE,
+              'File is too large for text normalization',
+              { maxBytes: MAX_NORMALIZE_BYTES, size: total },
+              413,
+            );
+          }
+          chunks.push(bytes);
+        }
+        const body = normalizeTextForOffice(Buffer.concat(chunks));
+        void reply
+          .header('Content-Type', 'text/plain; charset=utf-8')
+          .header('Content-Length', body.length)
+          .header(
+            'Content-Disposition',
+            `attachment; filename*=UTF-8''${encodeURIComponent(safeFileName(file.name))}`,
+          )
+          .header('X-Content-Type-Options', 'nosniff')
+          .header('ETag', etag)
+          .send(body);
+      } finally {
+        this.normalizing -= 1;
+      }
       return;
     }
 
