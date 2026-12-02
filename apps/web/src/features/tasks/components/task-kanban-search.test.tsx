@@ -22,7 +22,7 @@ globalThis.ResizeObserver ??= class {
 
 type BoardProps = {
   queryKey: readonly unknown[];
-  feedUrl: (stageId: string, cursor: string | null, limit: number) => string;
+  feedUrl: (stageId: string, cursor: string | null, limit: number) => string | null;
 };
 
 const { state } = vi.hoisted(() => ({
@@ -39,6 +39,7 @@ vi.mock('../../../shared/ui/board/use-kanban-board.js', () => ({
     state.captured = props;
     return {
       ready: state.ready,
+      synced: state.ready,
       items: state.items,
       stageList: state.stages,
       cursors: {},
@@ -56,7 +57,7 @@ vi.mock('../../../shared/ui/board/use-kanban-board.js', () => ({
   },
 }));
 vi.mock('../../../shared/api/task-stages.js', () => ({
-  useTaskStages: () => ({ data: state.stages, isLoading: false }),
+  useTaskStages: () => ({ data: state.stages, isLoading: false, isPlaceholderData: false }),
 }));
 vi.mock('./use-kanban-actions.js', () => ({
   useKanbanActions: () => ({
@@ -80,51 +81,62 @@ vi.mock('../../../app/shell/use-card-stack.js', () => ({
 
 afterEach(cleanup);
 
-describe('TaskKanban — серверный поиск (#956, #438)', () => {
+describe('TaskKanban — серверный поиск и режимы колонок (#956, #438)', () => {
+  const sampleStages = [
+    {
+      id: 's-1',
+      name: 'На согласовании',
+      order: 0,
+      systemState: 'backlog',
+      color: 'warning',
+      outcome: null,
+      typeId: 't-1',
+      count: 1,
+      overdueCount: 0,
+    },
+    {
+      id: 's-2',
+      name: 'Согласовано',
+      order: 1,
+      systemState: 'closed',
+      color: 'success',
+      outcome: 'success',
+      typeId: 't-1',
+      count: 1,
+      overdueCount: 0,
+    },
+  ];
+
+  afterEach(() => {
+    state.stages = [];
+    state.ready = false;
+    state.items = [];
+  });
+
   it('search уходит в фид колонки и в ветку ключа доски', () => {
+    state.stages = sampleStages;
     render(<TaskKanban mode="my_actions" search="Смета" />);
     expect(state.captured).not.toBeNull();
 
     expect(state.captured?.queryKey).toEqual(tasksKeys.kanban('board:my_actions', 'Смета'));
-    expect(state.captured?.feedUrl('s-1', null, 50)).toBe(
+    expect(state.captured?.feedUrl('system:backlog', null, 50)).toBe(
       '/tasks?view=kanban&mode=my_actions&limit=50&stageId=s-1&search=%D0%A1%D0%BC%D0%B5%D1%82%D0%B0&includePrimaryAction=true',
     );
   });
 
-  it('без поиска — канонический ключ и URL без search', () => {
+  it('без поиска — канонический ключ и URL без search; для пустой системной колонки возвращает null', () => {
+    state.stages = sampleStages;
     render(<TaskKanban mode="my_actions" />);
 
     expect(state.captured?.queryKey).toEqual(tasksKeys.kanban('board:my_actions'));
-    expect(state.captured?.feedUrl('s-1', 'c-1', 50)).toBe(
+    expect(state.captured?.feedUrl('system:backlog', 'c-1', 50)).toBe(
       '/tasks?view=kanban&mode=my_actions&limit=50&stageId=s-1&cursor=c-1&includePrimaryAction=true',
     );
+    expect(state.captured?.feedUrl('system:active', null, 50)).toBeNull();
   });
 
-  it('рендерит группы этапов, объединённые колонки и карточку задачи (#438)', () => {
-    state.stages = [
-      {
-        id: 's-1',
-        name: 'На согласовании',
-        order: 0,
-        systemState: 'backlog',
-        color: 'warning',
-        outcome: null,
-        typeId: 't-1',
-        count: 1,
-        overdueCount: 0,
-      },
-      {
-        id: 's-2',
-        name: 'Согласовано',
-        order: 1,
-        systemState: 'closed',
-        color: 'success',
-        outcome: 'success',
-        typeId: 't-1',
-        count: 1,
-        overdueCount: 0,
-      },
-    ];
+  it('в режиме «Все типы» рендерит системные колонки и бейдж реального статуса на карточке (#438)', () => {
+    state.stages = sampleStages;
     state.ready = true;
     state.items = [
       {
@@ -163,10 +175,56 @@ describe('TaskKanban — серверный поиск (#956, #438)', () => {
         <TaskKanban mode="my_actions" />
       </QueryClientProvider>,
     );
-    expect(container.textContent).toContain('На согласовании');
+    // Системная колонка «В ожидании», а реальный статус «На согласовании» — бейджем на карточке.
+    expect(container.textContent).toContain('В ожидании');
+    expect(container.querySelector('[data-card-stage-badge]')?.textContent).toContain(
+      'На согласовании',
+    );
     expect(container.textContent).toContain('Переработка');
-    state.stages = [];
-    state.ready = false;
-    state.items = [];
+  });
+
+  it('при выбранном типе показывает реальные колонки маршрута без дубля бейджа статуса', () => {
+    state.stages = sampleStages;
+    state.ready = true;
+    state.items = [
+      {
+        id: 'task-1',
+        number: 7,
+        title: 'Переработка',
+        type: {
+          id: 't-1',
+          code: 'overtime',
+          name: 'Переработка',
+          icon: 'calendar-clock',
+          color: 'warning',
+        },
+        stage: {
+          id: 's-1',
+          name: 'На согласовании',
+          order: 0,
+          systemState: 'backlog',
+          color: 'warning',
+          outcome: null,
+        },
+        priority: 'normal',
+        deadline: null,
+        project: null,
+        assignee: { id: 'u-1', displayName: 'Иван', avatarUrl: null },
+        creator: { id: 'u-1', displayName: 'Иван', avatarUrl: null },
+        checklistDone: 0,
+        checklistTotal: 0,
+        commentsCount: 0,
+        spentMinutes: 0,
+      },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TaskKanban mode="my_actions" typeId="t-1" />
+      </QueryClientProvider>,
+    );
+    expect(container.textContent).toContain('На согласовании');
+    expect(container.textContent).toContain('Согласовано');
+    expect(container.querySelector('[data-card-stage-badge]')).toBeNull();
   });
 });

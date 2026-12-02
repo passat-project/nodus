@@ -50,6 +50,7 @@ export function useTasksPages(
   role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider',
   search?: string,
   ext?: ListExtParams,
+  typeId?: string,
 ) {
   const query = search?.trim() ?? '';
   const extActive = ext !== undefined && hasListExtParams(ext);
@@ -61,11 +62,12 @@ export function useTasksPages(
   return useInfiniteQuery({
     queryKey: [
       ...tasksKeys.listPages(
-        mode || role || scope === 'all' || query
+        mode || role || scope === 'all' || query || typeId
           ? {
               ...(mode ? { mode } : {}),
               ...(scope === 'all' ? { scope: 'all' as const } : {}),
               ...(role ? { role } : {}),
+              ...(typeId ? { typeId } : {}),
               ...(query ? { search: query } : {}),
             }
           : undefined,
@@ -79,6 +81,7 @@ export function useTasksPages(
       else params.set('scope', role === 'decider' ? 'all' : scope);
       params.set('limit', '100');
       if (role) params.set('role', role);
+      if (typeId) params.set('typeId', typeId);
       if (query) params.set('search', query);
       if (pageParam) params.set('cursor', pageParam);
       if (extActive) applyExtParams(params, ext!);

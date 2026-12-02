@@ -14,11 +14,14 @@ export type MyTaskRole = 'assignee' | 'creator' | 'coexecutor' | 'observer';
 const MY_ROLES: readonly MyTaskRole[] = ['assignee', 'creator', 'coexecutor', 'observer'];
 
 /**
- * Единый переключатель режимов раздела «Задачи» (#438):
+ * Единый двойной переключатель личных режимов раздела «Задачи» (#438):
  * работает одинаково на «Канбане» и в «Списке».
  * - `Мои действия` (по умолчанию) — задачи, где система ждёт моего действия сейчас;
- * - `Все мои ▾` — все задачи с моим участием + компактное меню уточнения роли;
- * - `Все задачи` — все доступные пользователю задачи (отдел, открытые проекты).
+ * - `Все мои ▾` — все задачи с моим участием + компактное меню уточнения роли.
+ *
+ * Доступ ко всем доступным задачам (подчинённые, открытые проекты) живёт в
+ * пресете/фильтре строки поиска («Все доступные»): при его включении обе
+ * личные вкладки не подсвечены, а клик по любой сбрасывает охват обратно.
  */
 export function TaskModeSwitch({
   mode,
@@ -115,22 +118,6 @@ export function TaskModeSwitch({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-
-      <button
-        type="button"
-        role="radio"
-        aria-checked={mode === 'all'}
-        title={ui.tasks.modeAllHint}
-        onClick={() => onChangeMode('all')}
-        className={cn(
-          'flex h-7 items-center rounded-md px-2.5 text-[13px] transition-colors',
-          mode === 'all'
-            ? 'bg-accent font-medium text-foreground'
-            : 'text-muted-foreground hover:text-foreground',
-        )}
-      >
-        <span className="leading-none pt-px">{ui.tasks.modeAll}</span>
-      </button>
     </div>
   );
 }

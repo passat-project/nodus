@@ -82,7 +82,6 @@ describe('предзагрузка канбана «Моих действий» 
       mode: 'my_actions',
       cursor: null,
       limit: KANBAN_FEED_LIMIT,
-      recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
       includePrimaryAction: true,
     });
     const s2Url = tasksBoardFeedUrl({
@@ -90,13 +89,12 @@ describe('предзагрузка канбана «Моих действий» 
       mode: 'my_actions',
       cursor: null,
       limit: KANBAN_FEED_LIMIT,
-      recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
       includePrimaryAction: true,
     });
-    expect(client.getQueryData<{ items: { id: string }[] }>(columnKey('s1'))?.items[0]?.id).toBe(
-      s1Url,
-    );
-    expect(client.getQueryData(columnKey('s2'))).toBeDefined();
+    expect(
+      client.getQueryData<{ items: { id: string }[] }>(columnKey('system:active'))?.items[0]?.id,
+    ).toBe(s1Url);
+    expect(client.getQueryData(columnKey('system:done'))).toBeDefined();
     // Колонки грузятся после каталога стадий, с единым фильтром режима my_actions.
     expect(urls()).toEqual([
       `/tasks/stages?mode=my_actions&recentClosedDays=${KANBAN_RECENT_CLOSED_DAYS}`,

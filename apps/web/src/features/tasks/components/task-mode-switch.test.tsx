@@ -21,27 +21,29 @@ async function openRolesMenu() {
 }
 
 describe('TaskModeSwitch (#438)', () => {
-  it('переключает режимы my_actions / all_mine / all', () => {
+  it('переключает двойной тумблер my_actions / all_mine и снимает выделение в режиме all', () => {
     const onChangeMode = vi.fn();
     const onChangeRole = vi.fn();
 
-    render(
+    const { rerender } = render(
       <TaskModeSwitch mode="my_actions" onChangeMode={onChangeMode} onChangeRole={onChangeRole} />,
     );
 
     const myActionsRadio = screen.getByRole('radio', { name: ui.tasks.modeMyActions });
     const allMineRadio = screen.getByRole('radio', { name: ui.tasks.modeAllMine });
-    const allRadio = screen.getByRole('radio', { name: ui.tasks.modeAll });
+    // Третьей кнопки «Все задачи» в верхнем переключателе больше нет.
+    expect(screen.queryByRole('radio', { name: ui.tasks.modeAll })).toBeNull();
 
     expect(myActionsRadio.getAttribute('aria-checked')).toBe('true');
     expect(allMineRadio.getAttribute('aria-checked')).toBe('false');
-    expect(allRadio.getAttribute('aria-checked')).toBe('false');
 
     fireEvent.click(allMineRadio);
     expect(onChangeMode).toHaveBeenCalledWith('all_mine');
 
-    fireEvent.click(allRadio);
-    expect(onChangeMode).toHaveBeenCalledWith('all');
+    // Когда активен фильтр «Все доступные» (`mode='all'`), обе кнопки неактивны.
+    rerender(<TaskModeSwitch mode="all" onChangeMode={onChangeMode} onChangeRole={onChangeRole} />);
+    expect(myActionsRadio.getAttribute('aria-checked')).toBe('false');
+    expect(allMineRadio.getAttribute('aria-checked')).toBe('false');
 
     fireEvent.click(myActionsRadio);
     expect(onChangeMode).toHaveBeenCalledWith('my_actions');

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TaskStageWithCount } from '@nodus/contracts';
 
 import {
+  buildSystemStateColumns,
   groupColumnsByState,
   mergeKanbanColumns,
   mergedColumnAxis,
@@ -82,5 +83,53 @@ describe('mergeKanbanColumns (#438)', () => {
     expect(axis.keyOf(task)).toBe('s-new');
     const moved = axis.withStage(task, all[1]!);
     expect(moved.stage.id).toBe('s-work');
+  });
+
+  it('buildSystemStateColumns собирает системные колонки, скрывает пустую Паузу и пустой Итог в Моих действиях', () => {
+    const stages = [
+      mkStage({ id: 's-new-1', name: 'Новая', systemState: 'backlog', count: 2, typeId: 't-1' }),
+      mkStage({
+        id: 's-new-2',
+        name: 'На согласовании',
+        systemState: 'backlog',
+        count: 1,
+        typeId: 't-2',
+      }),
+      mkStage({ id: 's-work', name: 'В работе', systemState: 'active', count: 0, typeId: 't-1' }),
+      mkStage({ id: 's-pause', name: 'Отложена', systemState: 'paused', count: 0, typeId: 't-1' }),
+      mkStage({
+        id: 's-done',
+        name: 'На проверке',
+        systemState: 'done',
+        count: 1,
+        overdueCount: 0,
+        typeId: 't-1',
+      }),
+      mkStage({ id: 's-closed', name: 'Готово', systemState: 'closed', count: 0, typeId: 't-1' }),
+    ];
+
+    const myActionsCols = buildSystemStateColumns(stages, { hideEmptyClosed: true });
+    expect(myActionsCols.map((c) => c.id)).toEqual([
+      'system:backlog',
+      'system:active',
+      'system:done',
+    ]);
+    expect(myActionsCols[0]).toMatchObject({
+      count: 3,
+      stageIds: ['s-new-1', 's-new-2'],
+    });
+
+    const allMineCols = buildSystemStateColumns(stages, { hideEmptyClosed: false });
+    expect(allMineCols.map((c) => c.id)).toEqual([
+      'system:backlog',
+      'system:active',
+      'system:done',
+      'system:closed',
+    ]);
+
+    const axis = mergedColumnAxis(myActionsCols);
+    expect(axis.keyOf({ id: 'x', stage: { id: 'unknown', systemState: 'done' } } as never)).toBe(
+      'system:done',
+    );
   });
 });

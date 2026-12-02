@@ -1,4 +1,4 @@
-import { ArrowRight, CornerDownRight, Flag, Lock, Mail, MessageSquare } from 'lucide-react';
+import { CornerDownRight, Flag, Mail, MessageSquare } from 'lucide-react';
 import { memo, useMemo } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
 import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
@@ -17,6 +17,7 @@ import { PersonAvatar } from '../person-avatar.js';
 import { DeadlineChip } from '../deadline-chip.js';
 import { identityTone } from '../identity-tone.js';
 import { ProcessTypeGlyph } from '../../workflow/process-type-icon.js';
+import { BoardCardAction } from './board-card-action.js';
 import { stageTone } from './stage-tone.js';
 
 /** Карточка задачи канбан-доски (общая оболочка борда, второй потребитель —
@@ -40,6 +41,7 @@ function BoardTaskCardInner({
   fields,
   overlay = false,
   placeholder = false,
+  showStageBadge = false,
   onOpen,
   onHover,
   onRunPrimaryAction,
@@ -52,6 +54,8 @@ function BoardTaskCardInner({
   fields?: readonly FieldDef[];
   overlay?: boolean;
   placeholder?: boolean;
+  /** Компактный бейдж реального статуса процесса (режим «Все типы», #438). */
+  showStageBadge?: boolean;
   /** Клик по карточке: фича решает, куда открыть (слайдер) и прокидывает rect. */
   onOpen: (task: TaskListItem, rect: DOMRect) => void;
   /** Ховер: префетч детали/обсуждения (опционально). */
@@ -153,6 +157,21 @@ function BoardTaskCardInner({
         </span>
       ) : null}
       <span className="line-clamp-2 text-body-xs font-medium">{task.title}</span>
+      {showStageBadge ? (
+        <span
+          data-card-stage-badge=""
+          className={cn(
+            'inline-flex w-fit max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium',
+            stageTone[task.stage.color].chip,
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn('size-1.5 shrink-0 rounded-full', stageTone[task.stage.color].dot)}
+          />
+          <span className="truncate leading-none pt-px">{task.stage.name}</span>
+        </span>
+      ) : null}
       {isVisible('project') && task.project ? (
         <span className="flex min-w-0 items-center gap-1 text-label-sm text-info/80">
           <span
@@ -234,33 +253,12 @@ function BoardTaskCardInner({
         </span>
       ) : null}
       {primary ? (
-        <button
-          type="button"
-          data-card-primary-action=""
-          disabled={primaryActionPending}
-          title={
-            primary.blocked ? (primary.blockedReason ?? ui.tasks.transitionBlocked) : primary.name
-          }
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onRunPrimaryAction?.(task);
-          }}
-          className={cn(
-            'mt-0.5 flex h-7 w-full items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
-            primary.blocked
-              ? 'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70'
-              : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground',
-            primaryActionPending && 'opacity-60',
-          )}
-        >
-          {primary.blocked ? (
-            <Lock className="size-3 shrink-0" strokeWidth={2} />
-          ) : (
-            <ArrowRight className="size-3 shrink-0" strokeWidth={2} />
-          )}
-          <span className="truncate leading-none pt-px">{primary.name}</span>
-        </button>
+        <BoardCardAction
+          taskId={task.id}
+          primary={primary}
+          pending={primaryActionPending}
+          onRun={() => onRunPrimaryAction?.(task)}
+        />
       ) : null}
     </div>
   );
@@ -281,5 +279,6 @@ export const BoardTaskCard = memo(
     prev.fields === next.fields &&
     prev.overlay === next.overlay &&
     prev.placeholder === next.placeholder &&
+    prev.showStageBadge === next.showStageBadge &&
     prev.primaryActionPending === next.primaryActionPending,
 );

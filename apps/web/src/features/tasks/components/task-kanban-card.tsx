@@ -6,7 +6,8 @@ import type { FieldDef } from '../../../shared/views/use-view-fields.js';
 import { usePrefetchTask } from '../api/tasks-api.js';
 
 /** Карточка канбана задач (#438): общая презентационная `BoardTaskCard` +
- *  открытие карточки в стеке, префетч по ховеру и встроенная главная кнопка. */
+ *  открытие карточки в стеке, префетч по ховеру, бейдж статуса (в режиме
+ *  «Все типы») и встроенная главная кнопка с двухшаговым подтверждением. */
 export function TaskKanbanCard({
   task,
   parentNumber,
@@ -14,6 +15,7 @@ export function TaskKanbanCard({
   fields,
   overlay = false,
   placeholder = false,
+  showStageBadge = false,
   onRunPrimaryAction,
   primaryActionPending = false,
 }: {
@@ -23,6 +25,8 @@ export function TaskKanbanCard({
   fields?: readonly FieldDef[];
   overlay?: boolean;
   placeholder?: boolean;
+  /** Показывать компактный бейдж реального статуса процесса (режим «Все типы»). */
+  showStageBadge?: boolean;
   onRunPrimaryAction?: (task: TaskListItem) => void;
   primaryActionPending?: boolean;
 }) {
@@ -37,6 +41,7 @@ export function TaskKanbanCard({
       fields={fields}
       overlay={overlay}
       placeholder={placeholder}
+      showStageBadge={showStageBadge}
       onHover={(t) => prefetch(t.id)}
       onOpen={(t, rect) => openCard({ kind: 'task', id: t.id }, rect)}
       onRunPrimaryAction={onRunPrimaryAction}

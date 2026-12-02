@@ -1,5 +1,6 @@
 import {
   ui,
+  type StageColor,
   type TaskListItem,
   type TaskStage,
   type TaskStageWithCount,
@@ -16,6 +17,18 @@ export const KANBAN_STAGE_STATES: readonly TaskSystemState[] = [
   'done',
   'closed',
 ];
+
+/** Префикс id системной колонки в режиме «Все типы» (#438). */
+const SYSTEM_COLUMN_PREFIX = 'system:';
+
+/** Цвета системных колонок канбана в режиме «Все типы» (токены темы). */
+const SYSTEM_COLUMN_COLORS: Record<TaskSystemState, StageColor> = {
+  backlog: 'neutral',
+  active: 'info',
+  paused: 'warning',
+  done: 'violet',
+  closed: 'success',
+};
 
 /** Объединённая колонка канбана по реальным статусам маршрутов (#438):
  *  статусы с одинаковым именем внутри одного этапа складываются в одну колонку. */
@@ -125,20 +138,73 @@ export function groupColumnsByState(columns: readonly MergedKanbanColumn[]): Kan
   return groups;
 }
 
+/**
+ * Строит системные колонки канбана для режима «Все типы» (#438):
+ * Ожидание (`backlog`) | В работе (`active`) | Пауза (`paused`, скрыта если пуста) |
+ * На утверждении (`done`) | Итог (`closed`, скрыт в «Моих действиях» если пуст).
+ * Каждая колонка собирает `stageIds` всех стадий этого системного этапа.
+ */
+export function buildSystemStateColumns(
+  stages: readonly TaskStageWithCount[],
+  options: { hideEmptyPaused?: boolean; hideEmptyClosed?: boolean } = {},
+): MergedKanbanColumn[] {
+  const hideEmptyPaused = options.hideEmptyPaused ?? true;
+  const hideEmptyClosed = options.hideEmptyClosed ?? false;
+  const columns: MergedKanbanColumn[] = [];
+
+  KANBAN_STAGE_STATES.forEach((state, index) => {
+    const matched = stages.filter((s) => s.systemState === state);
+    const count = matched.reduce((sum, s) => sum + s.count, 0);
+    const overdueCount = matched.reduce((sum, s) => sum + s.overdueCount, 0);
+    if (state === 'paused' && hideEmptyPaused && count === 0) return;
+    if (state === 'closed' && hideEmptyClosed && count === 0) return;
+
+    const stagesByType: Record<string, TaskStageWithCount[]> = {};
+    for (const stage of matched) {
+      const typeKey = stage.typeId ?? '_single';
+      const byType = stagesByType[typeKey];
+      if (byType) byType.push(stage);
+      else stagesByType[typeKey] = [stage];
+    }
+
+    columns.push({
+      id: `${SYSTEM_COLUMN_PREFIX}${state}`,
+      name: ui.tasks.systemColumns[state],
+      order: index,
+      systemState: state,
+      color: SYSTEM_COLUMN_COLORS[state],
+      outcome: null,
+      count,
+      overdueCount,
+      stageIds: matched.map((s) => s.id),
+      stagesByType,
+    });
+  });
+
+  return columns;
+}
+
 /** Ось `BoardAxis` поверх объединённых колонок (#438): раскладывает задачи по
- *  id объединённой колонки и подбирает целевую стадию типа при оптимистичном DnD. */
+ *  id объединённой/системной колонки и подбирает целевую стадию типа при DnD. */
 export function mergedColumnAxis(columns: readonly MergedKanbanColumn[]): BoardAxis {
   const stageToColumn = new Map<string, MergedKanbanColumn>();
   const columnById = new Map<string, MergedKanbanColumn>();
+  const systemColumns = new Map<TaskSystemState, MergedKanbanColumn>();
   for (const col of columns) {
     columnById.set(col.id, col);
+    if (col.id.startsWith(SYSTEM_COLUMN_PREFIX)) {
+      systemColumns.set(col.systemState, col);
+    }
     for (const stageId of col.stageIds) {
       stageToColumn.set(stageId, col);
     }
   }
 
   return {
-    keyOf: (task: TaskListItem) => stageToColumn.get(task.stage.id)?.id ?? task.stage.id,
+    keyOf: (task: TaskListItem) =>
+      stageToColumn.get(task.stage.id)?.id ??
+      systemColumns.get(task.stage.systemState)?.id ??
+      task.stage.id,
     withStage: (task: TaskListItem, targetStage: TaskStage): TaskListItem => {
       const col = columnById.get(targetStage.id);
       const matched =

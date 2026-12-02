@@ -5,7 +5,7 @@ import { api } from '../../../shared/api-client.js';
 import { taskStagesOptions } from '../../../shared/api/task-stages.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { kanbanColumnKey } from '../../../shared/lib/board/kanban-column-key.js';
-import { mergeKanbanColumns } from '../../../shared/lib/board/merged-columns.js';
+import { buildSystemStateColumns } from '../../../shared/lib/board/merged-columns.js';
 import { KANBAN_FEED_LIMIT } from '../../../shared/ui/board/kanban-feed-limit.js';
 
 /** Срез этапа «Итог» на канбане (дней с момента завершения, #438). */
@@ -68,27 +68,30 @@ export async function prefetchTasksBoard(queryClient: QueryClient): Promise<void
     recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
   };
   const stages = await queryClient.fetchQuery(taskStagesOptions(stageFilter)).catch(() => []);
-  const columns = mergeKanbanColumns(stages, { hideEmpty: true });
+  const columns = buildSystemStateColumns(stages, { hideEmptyClosed: true });
   const board = tasksBoardKey({ mode: 'my_actions' });
   await Promise.all(
-    columns.map((col) =>
-      queryClient
-        .prefetchQuery({
-          queryKey: kanbanColumnKey(board, col.id),
-          queryFn: () =>
-            api<Paginated<TaskListItem>>(
-              tasksBoardFeedUrl({
-                stageIds: col.stageIds,
-                mode: 'my_actions',
-                cursor: null,
-                limit: KANBAN_FEED_LIMIT,
-                recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
-                includePrimaryAction: true,
-              }),
-            ),
-          staleTime: 30_000,
-        })
-        .catch(() => undefined),
-    ),
+    columns
+      .filter((col) => col.stageIds.length > 0)
+      .map((col) =>
+        queryClient
+          .prefetchQuery({
+            queryKey: kanbanColumnKey(board, col.id),
+            queryFn: () =>
+              api<Paginated<TaskListItem>>(
+                tasksBoardFeedUrl({
+                  stageIds: col.stageIds,
+                  mode: 'my_actions',
+                  cursor: null,
+                  limit: KANBAN_FEED_LIMIT,
+                  recentClosedDays:
+                    col.systemState === 'closed' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
+                  includePrimaryAction: true,
+                }),
+              ),
+            staleTime: 30_000,
+          })
+          .catch(() => undefined),
+      ),
   );
 }

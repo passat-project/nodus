@@ -27,8 +27,9 @@ interface UseKanbanFeedsParams {
   /** Ключ доски (см. UseKanbanBoardParams.queryKey); колонка — `kanbanColumnKey`. */
   queryKey: readonly unknown[];
   /** URL фида колонки: `limit` — сколько карточек запросить (первая страница
-   *  и перезапрос после WS-события — на всю загруженную глубину, #330). */
-  feedUrl: (stageId: string, cursor: string | null, limit: number) => string;
+   *  и перезапрос после WS-события — на всю загруженную глубину, #330).
+   *  Возврат `null` — пустая системная колонка без стадий (запрос не шлётся). */
+  feedUrl: (stageId: string, cursor: string | null, limit: number) => string | null;
   /** Размер страницы фида (sentinel-догрузка следующих страниц). */
   feedLimit: number;
   /** Доска занята — drag или перенос в полёте: свежие страницы не применяются. */
@@ -88,10 +89,15 @@ export function useKanbanFeeds({
   const axisRef = useRef(axis);
   axisRef.current = axis;
 
-  // Подпись набора колонок: CRUD колонок пересобирает борд целиком.
+  // Подпись доски: ключ запроса + набор колонок (смена режима в «Все типы»
+  // сохраняет id системных колонок, но меняет queryKey — оба должны быть в подписи).
   const stageSignature = stageList.map((s) => s.id).join('|');
+  const queryKeySignature = JSON.stringify(queryKey);
+  const boardSignature = `${queryKeySignature}::${stageSignature}`;
   const stageListRef = useRef(stageList);
   stageListRef.current = stageList;
+  /** Подпись доски, данные которой уже применены в `board` (для бесшовного перехода). */
+  const [committedSignature, setCommittedSignature] = useState<string | null>(null);
 
   const columns = useQueries({
     queries: stageList.map((s) => ({
@@ -103,7 +109,9 @@ export function useKanbanFeeds({
           (task) => axisRef.current.keyOf(task) === s.id,
         ).length;
         const limit = Math.min(Math.max(feedLimit, loaded), PAGINATION_MAX_LIMIT);
-        return api<Paginated<TaskListItem>>(feedUrlRef.current(s.id, null, limit));
+        const url = feedUrlRef.current(s.id, null, limit);
+        if (!url) return Promise.resolve<Paginated<TaskListItem>>({ items: [], nextCursor: null });
+        return api<Paginated<TaskListItem>>(url);
       },
       staleTime: 30_000,
     })),
@@ -113,7 +121,7 @@ export function useKanbanFeeds({
   // Момент получения страницы каждой колонки — триггер точечной пересборки.
   const updatedSignature = columns.map((c) => c.dataUpdatedAt).join('|');
 
-  /** Применённые версии колонок (dataUpdatedAt) и набор колонок борда. */
+  /** Применённые версии колонок (dataUpdatedAt) и подпись доски. */
   const appliedRef = useRef<{ signature: string; at: Record<string, number> }>({
     signature: '',
     at: {},
@@ -126,16 +134,14 @@ export function useKanbanFeeds({
     if (lockRef.current) return;
     const stages = stageListRef.current;
     const current = columnsRef.current;
-    // Борд показываем, когда у всех колонок есть первая страница (без
-    // поколоночного «мигания» при первой загрузке и смене набора колонок).
+    // Борд обновляем, когда у ВСЕХ колонок новой доски есть первая страница
+    // (без поколоночного мигания и пустых столбцов при смене режима/типа).
     if (stages.length === 0 || current.length !== stages.length) return;
     if (current.some((c) => !c.data)) return;
     const applied = appliedRef.current;
-    const full = applied.signature !== stageSignature;
-    // Первая сборка доски в этом монтировании: страницы из кэша — сразу, даже
-    // пока летит их перезапрос. Иначе возврат в раздел каждый раз показывал
-    // скелетон до ответа сервера, и предзагрузка данных (#1051) не помогала:
-    // свежая страница применится, когда придёт.
+    const full = applied.signature !== boardSignature;
+    // Первая сборка доски или смена режима/типа: страницы из кэша применяем
+    // сразу, даже пока летит фоновый refetch — повторное переключение мгновенно.
     const firstPaint = applied.signature === '';
     const settledAt = boardMoveSettledAt();
     const fresh = new Map<string, TaskListItem[]>();
@@ -147,11 +153,11 @@ export function useKanbanFeeds({
       const version = column.dataUpdatedAt;
       const appliedAt = applied.at[s.id];
       if (!full && appliedAt === version) return;
-      // Перезапрос колонки в полёте — применится его свежая страница.
-      if (column.isFetching && !firstPaint) return;
+      // Перезапрос колонки в полёте при том же наборе — ждём свежую страницу.
+      if (column.isFetching && !firstPaint && !full) return;
       // Страница пришла раньше ответа последнего переноса и ещё не
       // применялась: могла застать задачу в прежней колонке.
-      if (appliedAt !== undefined && version < settledAt) return;
+      if (!full && appliedAt !== undefined && version < settledAt) return;
       fresh.set(s.id, column.data.items);
       nextCursors[s.id] = column.data.nextCursor;
       applied.at[s.id] = version;
@@ -162,14 +168,17 @@ export function useKanbanFeeds({
       if (!column.isFetching) serverItems.push(...column.data.items);
     });
     if (fresh.size === 0) return;
-    applied.signature = stageSignature;
+    if (full)
+      applied.at = Object.fromEntries(stages.map((s, i) => [s.id, current[i]!.dataUpdatedAt]));
+    applied.signature = boardSignature;
     setBoard((prev) => mergeRefreshedColumns(full ? [] : (prev ?? []), fresh, axisRef.current));
     const cur = full ? nextCursors : { ...cursorsRef.current, ...nextCursors };
     setCursors(cur);
     cursorsRef.current = cur;
+    setCommittedSignature(boardSignature);
     // Строки из свежих страниц — серверные: записи оверлея доски больше не нужны.
     consumeTaskItems(serverItems.map((t) => t.id));
-  }, [updatedSignature, stageSignature, lockRef, lockTick, setBoard]);
+  }, [updatedSignature, boardSignature, lockRef, lockTick, setBoard]);
 
   /** Подгрузка следующей страницы колонки (sentinel в скролл-контейнере).
    *  Стабильная идентичность: уходит в колонки как проп, новая стрелка на
@@ -179,13 +188,15 @@ export function useKanbanFeeds({
       const cursor = cursorsRef.current[stageId];
       if (cursor === null || cursor === undefined || loadingMoreRef.current[stageId]) return;
       if (failedRef.current[stageId]) return;
+      const url = feedUrlRef.current(stageId, cursor, feedLimit);
+      if (!url) return;
       setLoadingMore((prev) => ({ ...prev, [stageId]: true }));
       loadingMoreRef.current = { ...loadingMoreRef.current, [stageId]: true };
       const settle = () => {
         setLoadingMore((prev) => ({ ...prev, [stageId]: false }));
         loadingMoreRef.current = { ...loadingMoreRef.current, [stageId]: false };
       };
-      api<Paginated<TaskListItem>>(feedUrlRef.current(stageId, cursor, feedLimit)).then(
+      api<Paginated<TaskListItem>>(url).then(
         (page) => {
           setBoard((prev) => [...(prev ?? []), ...page.items]);
           consumeTaskItems(page.items.map((t) => t.id));
@@ -209,5 +220,11 @@ export function useKanbanFeeds({
     [feedLimit, setBoard],
   );
 
-  return { cursors, loadingMore, loadMore };
+  return {
+    cursors,
+    loadingMore,
+    loadMore,
+    /** Текущий `board` соответствует актуальным `queryKey` и `stageList`. */
+    synced: stageList.length > 0 && committedSignature === boardSignature,
+  };
 }

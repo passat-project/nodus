@@ -397,7 +397,7 @@ const uuidListQueryParam = z.preprocess((raw) => {
   if (raw === undefined || raw === null || raw === '') return undefined;
   const parts = Array.isArray(raw) ? raw : String(raw).split(',');
   return parts.map((item) => String(item).trim()).filter(Boolean);
-}, z.array(z.uuid()).min(1).max(50).optional());
+}, z.array(z.uuid()).min(1).max(100).optional());
 
 export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** mine — задачи, где я постановщик/ответственный/соисполнитель/наблюдатель;

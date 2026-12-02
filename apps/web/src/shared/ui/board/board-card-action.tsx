@@ -1,0 +1,134 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, Lock, X } from 'lucide-react';
+import { ui, type TaskPrimaryAction } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+/** Время жизни шага подтверждения встроенной кнопки, мс. */
+const CONFIRM_TIMEOUT_MS = 4000;
+
+/**
+ * Встроенная главная кнопка-действие на карточке канбана (#438):
+ * - защищает от случайных нажатий: мгновенный переход/действие без окна
+ *   подтверждается в два шага прямо на кнопке («Название» → «Подтвердить?» +
+ *   крестик отмены; автосброс через 4 сек, по клику мимо или по Escape);
+ * - если переход открывает окно (`needsForm`), заблокирован (`blocked`) или
+ *   это сбор отметок (`press`), срабатывает сразу с 1 клика (само окно и есть
+ *   подтверждение);
+ * - высота строки всегда фиксирована (`h-7`), чтобы карточка не прыгала.
+ */
+export function BoardCardAction({
+  taskId,
+  primary,
+  pending = false,
+  onRun,
+}: {
+  taskId: string;
+  primary: TaskPrimaryAction;
+  pending?: boolean;
+  onRun: () => void;
+}) {
+  const needsTwoStep = !primary.needsForm && !primary.blocked && primary.kind !== 'press';
+  const [confirming, setConfirming] = useState(false);
+  const groupRef = useRef<HTMLDivElement>(null);
+
+  // Сброс подтверждения при смене задачи/кнопки или старте выполнения.
+  useEffect(() => {
+    setConfirming(false);
+  }, [taskId, primary.id, pending]);
+
+  // Автосброс через 4 секунды, при клике мимо или по Escape.
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setTimeout(() => setConfirming(false), CONFIRM_TIMEOUT_MS);
+    const onPointerDown = (event: PointerEvent) => {
+      if (groupRef.current && !groupRef.current.contains(event.target as Node)) {
+        setConfirming(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setConfirming(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [confirming]);
+
+  if (confirming && needsTwoStep) {
+    return (
+      <div
+        ref={groupRef}
+        data-card-primary-confirm=""
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        className="mt-0.5 flex h-7 w-full items-center gap-1"
+      >
+        <button
+          type="button"
+          data-card-primary-action=""
+          disabled={pending}
+          title={primary.name}
+          onClick={() => {
+            setConfirming(false);
+            onRun();
+          }}
+          className={cn(
+            'flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90',
+            pending && 'opacity-60',
+          )}
+        >
+          <Check className="size-3 shrink-0" strokeWidth={2.25} />
+          <span className="truncate leading-none pt-px">{ui.tasks.confirmAction}</span>
+        </button>
+        <button
+          type="button"
+          data-card-primary-cancel=""
+          aria-label={ui.tasks.cancelAction}
+          title={ui.tasks.cancelAction}
+          onClick={() => setConfirming(false)}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/50 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={2} />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-card-primary-action=""
+      disabled={pending}
+      title={primary.blocked ? (primary.blockedReason ?? ui.tasks.transitionBlocked) : primary.name}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (needsTwoStep) {
+          setConfirming(true);
+          return;
+        }
+        onRun();
+      }}
+      className={cn(
+        'mt-0.5 flex h-7 w-full items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+        primary.blocked
+          ? 'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70'
+          : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground',
+        pending && 'opacity-60',
+      )}
+    >
+      {primary.blocked ? (
+        <Lock className="size-3 shrink-0" strokeWidth={2} />
+      ) : (
+        <ArrowRight className="size-3 shrink-0" strokeWidth={2} />
+      )}
+      <span className="truncate leading-none pt-px">{primary.name}</span>
+    </button>
+  );
+}

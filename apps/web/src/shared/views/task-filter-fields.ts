@@ -30,6 +30,7 @@ export function isTaskOverdue(t: TaskListItem, now: number): boolean {
 /** Встроенные пресеты задач (левая колонка панели, модель Битрикс24):
  *  быстрое применение кликом; «скрепка» — любой пресет по умолчанию. */
 export const taskBuiltinPresets: FilterPreset[] = [
+  { id: 'all-available', name: ui.tasks.scopeAll, state: { scope: 'all' } },
   { id: 'active', name: ui.tasks.stageStates.active, state: { systemState: 'active' } },
   { id: 'mine-assignee', name: ui.tasks.roles.assignee, state: { role: 'assignee' } },
   { id: 'mine-creator', name: ui.tasks.roles.creator, state: { role: 'creator' } },
@@ -173,6 +174,25 @@ export function useTaskFilterDefs({
         hidden: true,
         options: [{ value: 'yes', label: ui.filters.yes }],
         match: (t, v) => v !== 'yes' || isTaskOverdue(t, Date.now()),
+      },
+      {
+        // Серверный охват «Все доступные» (#438): включается пресетом из строки
+        // поиска (вместо 3-й вкладки переключателя), чип виден и снимается крестиком.
+        id: 'scope',
+        label: ui.tasks.scopeField,
+        type: 'select',
+        options: [{ value: 'all', label: ui.tasks.scopeAll }],
+        match: () => true,
+      },
+      {
+        // Выбранный тип задачи (#438): живёт на кнопке `TaskTypePicker` слева
+        // от поиска (как «Портфели» в проектах), чип скрыт через `hiddenChips`.
+        id: 'type',
+        label: ui.tasks.fieldType,
+        type: 'select',
+        hidden: true,
+        options: [],
+        match: (t, v) => t.type.id === v,
       },
     ];
     if (assigneeVisible) {

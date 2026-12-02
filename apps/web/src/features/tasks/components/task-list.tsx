@@ -47,6 +47,7 @@ export function TaskList({
   scope = 'mine',
   mode,
   role,
+  typeId,
   search,
   extParams,
   serverSort,
@@ -60,6 +61,8 @@ export function TaskList({
   /** Режим экрана «Задачи» (#438): имеет приоритет над `scope`. */
   mode?: TaskListMode;
   role?: 'assignee' | 'creator' | 'coexecutor' | 'observer';
+  /** Серверный фильтр по типу задачи (кнопка «Все типы ▾», #438). */
+  typeId?: string;
   /** Серверный поиск (#956): приходит уже debounced из строки инструментов. */
   search?: string;
   /** Расширение #435: предикаты фильтра уходят на сервер (атрибуты). */
@@ -78,6 +81,7 @@ export function TaskList({
     effectiveRole,
     search,
     extParams,
+    typeId,
   );
   const openCard = useOpenCard();
   const prefetch = usePrefetchTask();

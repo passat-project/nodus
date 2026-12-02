@@ -20,6 +20,7 @@ export const tasksKeys = {
     scope?: 'all';
     mode?: TaskListMode;
     role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider';
+    typeId?: string;
     search?: string;
   }) =>
     params

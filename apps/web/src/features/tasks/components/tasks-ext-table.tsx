@@ -28,6 +28,7 @@ export function TasksExtTable({
   scope,
   mode,
   role,
+  typeId,
   search,
   extParams,
   ext,
@@ -36,6 +37,7 @@ export function TasksExtTable({
   scope?: 'mine' | 'all';
   mode?: TaskListMode;
   role?: 'assignee' | 'creator' | 'coexecutor' | 'observer';
+  typeId?: string;
   search?: string;
   extParams: ListExtParams;
   ext: ListExtState;
@@ -49,6 +51,7 @@ export function TasksExtTable({
     effectiveRole,
     search,
     extParams,
+    typeId,
   );
   const openCard = useOpenCard();
   const fields = useTaskTableFields({ projectVisible: projectsAvailable() });

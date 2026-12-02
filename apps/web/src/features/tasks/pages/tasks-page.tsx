@@ -54,29 +54,26 @@ import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useViewStore } from '../../../shared/views/view-store.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
 import { TaskKanban } from '../components/task-kanban.js';
+import { KANBAN_RECENT_CLOSED_DAYS } from '../api/tasks-board-prefetch.js';
 import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
+import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 
-/** Задачи (#438): единый переключатель режимов «Мои действия | Все мои ▾ | Все задачи»
- *  для обоих представлений («Канбан» по реальным статусам маршрутов и «Список»).
- *  По умолчанию открывается на «Моих действиях». */
+/** Задачи (#438): единый двойной переключатель «Мои действия | Все мои ▾»
+ *  + селект типа «Все типы ▾» (слева от поиска, как «Портфели» в проектах)
+ *  + пресет «Все доступные» в строке поиска. По умолчанию — «Мои действия». */
 export function TasksPage() {
   const search = useSearch({ strict: false }) as { view?: string };
   const view = search.view === 'list' ? 'list' : 'kanban';
   const [mode, setMode] = useState<TaskListMode>('my_actions');
   const [role, setRole] = useState<MyTaskRole | undefined>(undefined);
-  const { data: stages } = useTaskStages({
-    mode,
-    role: mode === 'all_mine' ? role : undefined,
-  });
-  const overdueTotal = stages?.reduce((sum, s) => sum + s.overdueCount, 0) ?? 0;
 
   return (
     <div className="relative flex h-full flex-col">
       {/* key по виду: у каждого представления — своя память фильтров (viewKey),
-          но выбранный режим («Мои действия / Все мои / Все задачи») общий. */}
+          но выбранный режим («Мои действия / Все мои») общий. */}
       <TasksSection
         key={view}
         view={view}
@@ -84,7 +81,6 @@ export function TasksPage() {
         role={role}
         onChangeMode={setMode}
         onChangeRole={setRole}
-        overdueTotal={overdueTotal}
       />
     </div>
   );
@@ -96,14 +92,12 @@ function TasksSection({
   role,
   onChangeMode,
   onChangeRole,
-  overdueTotal,
 }: {
   view: 'list' | 'kanban';
   mode: TaskListMode;
   role?: MyTaskRole;
   onChangeMode: (next: TaskListMode) => void;
   onChangeRole: (next: MyTaskRole | undefined) => void;
-  overdueTotal: number;
 }) {
   const viewKey = view === 'list' ? 'tasks.list' : 'tasks.kanban';
   const taskListFields = useTreeFields();
@@ -112,10 +106,31 @@ function TasksSection({
   const cardFields = useTaskCardFields();
   const ext = useListExt();
   const [activeViewId, setActiveViewId] = useState<string | undefined>(undefined);
-  // «Ждут моего решения» — только в списке (#433): канбан «Мой план» — личная
-  // доска, журналы проектов/сотрудника — чужие фиды, серверного среза там нет.
+  // «Ждут моего решения» — только в списке (#433): канбан — рабочая доска
+  // по статусам, а журналы проектов/сотрудника — чужие фиды.
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
   const toolbar = useListToolbar(viewKey, presets);
+  // Серверный охват «Все доступные» и выбранный тип задачи (#438).
+  const allAvailableActive = toolbar.filters.scope === 'all';
+  const effectiveMode: TaskListMode = allAvailableActive ? 'all' : mode;
+  const filterTypeId =
+    typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
+      ? toolbar.filters.type
+      : undefined;
+  const { data: stages } = useTaskStages({
+    mode: effectiveMode,
+    role: effectiveMode === 'all_mine' ? role : undefined,
+    typeId: filterTypeId,
+    // В виде канбана разделяем один ключ кэша с TaskKanban — без второго запроса.
+    recentClosedDays: view === 'kanban' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
+  });
+  const overdueTotal = stages?.reduce((sum, s) => sum + s.overdueCount, 0) ?? 0;
+
+  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные». */
+  const handleChangeMode = (next: TaskListMode) => {
+    if (allAvailableActive) toolbar.setFilter('scope', undefined);
+    onChangeMode(next);
+  };
   // Серверный поиск (#956): журнал и колонки пагинированы — клиентский
   // фильтр видел только загруженные строки. Debounce — 250 мс, как у писем.
   const search = useDebouncedValue(toolbar.query.trim(), 250);
@@ -233,6 +248,8 @@ function TasksSection({
           toolbar={toolbar}
           defs={defs}
           builtinPresets={presets}
+          // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
+          hiddenChips={['type']}
           ext={
             view === 'list'
               ? {
@@ -271,20 +288,27 @@ function TasksSection({
               : undefined
           }
           left={
-            // Закон кнопки создания (вердикт 15.09.2026): label всегда
-            // «Создать» (без уточнения — кнопка не раздувается), высота =
-            // поисковой строке (h-8, size default).
-            <Button onClick={() => openTaskCreate()}>
-              <Plus data-icon="inline-start" />
-              {ui.common.create}
-            </Button>
+            <>
+              {/* Закон кнопки создания (вердикт 15.09.2026): label всегда
+                  «Создать», высота = поисковой строке (h-8, size default). */}
+              <Button onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}>
+                <Plus data-icon="inline-start" />
+                {ui.common.create}
+              </Button>
+              {/* Селект типа задач — сразу после «Создать», слева от поиска
+                  (в стиле кнопки «Портфели» из модуля «Проекты», #438). */}
+              <TaskTypePicker
+                value={filterTypeId}
+                onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
+              />
+            </>
           }
           right={
             <>
               {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
                   когда в одном режиме просроченные есть, а в другом 0 (или идёт
-                  первая загрузка), тройной переключатель и шестерёнка вида
-                  остаются прибиты к правому краю и не прыгают под курсором. */}
+                  первая загрузка), переключатель и шестерёнка вида остаются
+                  прибиты к правому краю и не прыгают под курсором. */}
               {overdueTotal > 0 ? (
                 <button
                   type="button"
@@ -306,9 +330,9 @@ function TasksSection({
               ) : null}
               {!deciderActive ? (
                 <TaskModeSwitch
-                  mode={mode}
+                  mode={effectiveMode}
                   role={role}
-                  onChangeMode={onChangeMode}
+                  onChangeMode={handleChangeMode}
                   onChangeRole={onChangeRole}
                 />
               ) : null}
@@ -324,8 +348,9 @@ function TasksSection({
         {view === 'list' ? (
           grouped ? (
             <TasksExtTable
-              mode={mode}
+              mode={effectiveMode}
               role={role}
+              typeId={filterTypeId}
               search={search}
               extParams={extParams}
               ext={ext}
@@ -334,11 +359,12 @@ function TasksSection({
           ) : (
             <TaskList
               filter={filter}
-              mode={mode}
+              mode={effectiveMode}
               role={role}
+              typeId={filterTypeId}
               search={search}
-              onCreate={() => openTaskCreate()}
-              onShowAllMine={() => onChangeMode('all_mine')}
+              onCreate={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+              onShowAllMine={() => handleChangeMode('all_mine')}
               extParams={extParams}
               serverSort={serverSort}
               onServerSortCycle={(fieldId) =>
@@ -349,12 +375,13 @@ function TasksSection({
           )
         ) : (
           <TaskKanban
-            mode={mode}
+            mode={effectiveMode}
             role={role}
+            typeId={filterTypeId}
             filter={filter}
             search={search}
-            onCreate={() => openTaskCreate()}
-            onShowAllMine={() => onChangeMode('all_mine')}
+            onCreate={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+            onShowAllMine={() => handleChangeMode('all_mine')}
           />
         )}
       </div>

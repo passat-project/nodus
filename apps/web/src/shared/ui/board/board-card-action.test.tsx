@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ui, type TaskListItem } from '@nodus/contracts';
+
+import { BoardTaskCard } from './board-task-card.js';
+
+/**
+ * Тесты встроенной главной кнопки-действия и бейджа статуса на `BoardTaskCard`
+ * (#438): вынесено из `board-task-card.test.tsx` по лимиту строк (I5).
+ */
+
+afterEach(cleanup);
+
+function taskOf(extra: Partial<TaskListItem> = {}): TaskListItem {
+  return {
+    id: '20000000-0000-4000-8000-000000000001',
+    number: 1,
+    title: 'Проверить чертёж',
+    type: {
+      id: '20000000-0000-4000-8000-000000000900',
+      code: 'task',
+      name: 'Задача',
+      category: 'task',
+      icon: 'square-check',
+      color: 'info',
+    },
+    stage: {
+      id: '20000000-0000-4000-8000-000000000010',
+      name: 'На согласовании',
+      order: 0,
+      systemState: 'backlog',
+      color: 'warning',
+      outcome: null,
+    },
+    personalStageId: null,
+    priority: 'normal',
+    deadline: null,
+    creator: {
+      id: '30000000-0000-4000-8000-000000000001',
+      displayName: 'А. Смирнов',
+      avatarUrl: null,
+    },
+    assignee: null,
+    participants: [],
+    project: null,
+    parentId: null,
+    nodeId: null,
+    spentMinutes: 0,
+    plannedMinutes: null,
+    commentsCount: 0,
+    checklistDone: 0,
+    checklistTotal: 0,
+    source: 'manual',
+    customFields: {},
+    updatedAt: '2026-09-01T10:00:00.000Z',
+    ...extra,
+  };
+}
+
+const primary = (extra: Partial<NonNullable<TaskListItem['primaryAction']>> = {}) => ({
+  kind: 'transition' as const,
+  id: '41000000-0000-4000-8000-000000000001',
+  name: 'Взять в работу',
+  needsForm: false,
+  blocked: false,
+  blockedReason: null,
+  ...extra,
+});
+
+describe('BoardTaskCard: встроенная кнопка-действие и бейдж статуса (#438)', () => {
+  it('мгновенная кнопка требует двухшагового подтверждения и не открывает карточку', () => {
+    const onOpen = vi.fn();
+    const onRunPrimaryAction = vi.fn();
+    const task = taskOf({ primaryAction: primary() });
+    render(
+      <BoardTaskCard
+        task={task}
+        isVisible={() => true}
+        onOpen={onOpen}
+        onRunPrimaryAction={onRunPrimaryAction}
+      />,
+    );
+
+    // Первый клик переводит кнопку в режим подтверждения, действие ещё не вызвано.
+    fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }));
+    expect(onRunPrimaryAction).not.toHaveBeenCalled();
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // Кнопка отмены возвращает исходное состояние.
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.cancelAction }));
+    expect(screen.getByRole('button', { name: 'Взять в работу' })).toBeTruthy();
+
+    // Второй цикл: первый клик → подтверждение «Подтвердить?» выполняет переход.
+    fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.tasks.confirmAction }));
+    expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
+    expect(onRunPrimaryAction).toHaveBeenCalledWith(task);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('кнопка с окном перехода (needsForm) срабатывает с 1 клика; showStageBadge показывает статус', () => {
+    const onRunPrimaryAction = vi.fn();
+    const task = taskOf({ primaryAction: primary({ needsForm: true, name: 'Отклонить' }) });
+    render(
+      <BoardTaskCard
+        task={task}
+        isVisible={() => true}
+        showStageBadge
+        onOpen={vi.fn()}
+        onRunPrimaryAction={onRunPrimaryAction}
+      />,
+    );
+
+    expect(screen.getByText(task.stage.name)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Отклонить' }));
+    expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('при blocked: true показывает причину блокировки в title; при pending — disabled', () => {
+    const task = taskOf({
+      primaryAction: primary({
+        name: 'Согласовать',
+        blocked: true,
+        blockedReason: 'Заполните поле «Бюджет»',
+      }),
+    });
+    const { rerender } = render(
+      <BoardTaskCard
+        task={task}
+        isVisible={() => true}
+        onOpen={vi.fn()}
+        onRunPrimaryAction={vi.fn()}
+      />,
+    );
+    const blockedBtn = screen.getByRole('button', { name: 'Согласовать' }) as HTMLButtonElement;
+    expect(blockedBtn.getAttribute('title')).toBe('Заполните поле «Бюджет»');
+    expect(blockedBtn.className).toContain('text-muted-foreground');
+
+    rerender(
+      <BoardTaskCard
+        task={task}
+        isVisible={() => true}
+        onOpen={vi.fn()}
+        onRunPrimaryAction={vi.fn()}
+        primaryActionPending
+      />,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Согласовать' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+});
