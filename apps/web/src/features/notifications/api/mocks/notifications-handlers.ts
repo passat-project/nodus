@@ -174,7 +174,10 @@ export const notificationsHandlers = [
 
   http.post('/api/v1/notifications/:id/read', async ({ params, request }) => {
     const id = params.id as string;
-    const item = (await demoJournal(request)).main.find((n) => n.id === id);
+    const journal = await demoJournal(request);
+    // #37: низкоприоритетные записи живут в bulk — прочтение обязано их
+    // находить, иначе счётчик low и строка зависают навсегда.
+    const item = [...journal.main, ...journal.bulk].find((n) => n.id === id);
     // Гашение = уход из непрочитанных фильтров (readIds), как реальный API:
     // раньше менялся только readAt — строка зависала в списке навсегда.
     if (item) {
