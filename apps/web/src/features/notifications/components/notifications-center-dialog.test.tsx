@@ -231,4 +231,39 @@ describe('NotificationsBellButton и NotificationsCenterDialog (#1199)', () => {
       });
     });
   });
+
+  it('догрузка low не показывается при свёрнутой секции и появляется после раскрытия (#1199)', async () => {
+    const lowItem = makeNotification({
+      id: '77777777-7777-4777-8777-777777777777',
+      priority: 'low',
+      kind: 'chat.channel_post',
+      preview: 'Пост канала с курсором',
+    });
+
+    vi.mocked(api).mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.includes('/notifications/summary')) {
+        return { attention: 0, urgent: 0, high: 0, medium: 0, low: 60 };
+      }
+      if (path.includes('/notifications/settings')) {
+        return { dndEnabled: false, dndStart: '22:00', dndEnd: '08:00' };
+      }
+      if (path.includes('filter=low')) {
+        return { items: [lowItem], nextCursor: '40', lastSeq: 100 } satisfies NotificationPage;
+      }
+      return { items: [], nextCursor: null, lastSeq: 0 } satisfies NotificationPage;
+    });
+
+    useNotificationDetailStore.getState().openCenter();
+    renderWithQuery(<NotificationsCenterDialog />);
+
+    const lowToggle = await screen.findByText(ui.notifications.lowSection);
+    // Секция низкого приоритета свёрнута — кнопки «Показать ещё» нет.
+    expect(screen.queryByRole('button', { name: ui.notifications.loadMore })).toBeNull();
+
+    // Раскрываем секцию низкого приоритета — кнопка «Показать ещё» появляется внутри неё.
+    fireEvent.click(lowToggle);
+    await screen.findByText(/Пост канала с курсором/);
+    expect(screen.getByRole('button', { name: ui.notifications.loadMore })).toBeTruthy();
+  });
 });

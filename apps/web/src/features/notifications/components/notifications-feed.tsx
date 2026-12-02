@@ -5,17 +5,13 @@ import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import {
-  groupNotifications,
-  sortAttentionGroups,
-  type NotificationGroup,
-} from '../model/group-notifications.js';
+import { groupNotifications, sortAttentionGroups } from '../model/group-notifications.js';
 import { useOpenNotification } from '../model/open-notification.js';
 import { ensureActiveTab, resolveTabs } from '../model/feed-tabs.js';
 import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
 import { FeedTabButton } from './feed-tab-button.js';
+import { LoadMoreButton, UnreadFeedBody } from './notifications-feed-body.js';
 import { NotificationRow } from './notification-row.js';
 import { TabsSettingsDialog } from './tabs-settings-dialog.js';
 
@@ -43,9 +39,15 @@ export function NotificationsFeed({
   backgroundTotal,
   loading,
   searching,
-  hasMore,
-  loadingMore,
-  onLoadMore,
+  hasMoreAttention,
+  loadingMoreAttention,
+  onLoadMoreAttention,
+  hasMoreBackground,
+  loadingMoreBackground,
+  onLoadMoreBackground,
+  hasMoreHistory,
+  loadingMoreHistory,
+  onLoadMoreHistory,
 }: {
   mode: NotificationsFeedMode;
   attentionItems: Notification[];
@@ -54,9 +56,15 @@ export function NotificationsFeed({
   backgroundTotal: number;
   loading: boolean;
   searching: boolean;
-  hasMore: boolean;
-  loadingMore: boolean;
-  onLoadMore: () => void;
+  hasMoreAttention: boolean;
+  loadingMoreAttention: boolean;
+  onLoadMoreAttention: () => void;
+  hasMoreBackground: boolean;
+  loadingMoreBackground: boolean;
+  onLoadMoreBackground: () => void;
+  hasMoreHistory: boolean;
+  loadingMoreHistory: boolean;
+  onLoadMoreHistory: () => void;
 }) {
   const custom = useNotificationTabsStore((s) => s.custom);
   const hiddenSystem = useNotificationTabsStore((s) => s.hiddenSystem);
@@ -166,6 +174,12 @@ export function NotificationsFeed({
             backgroundTotal={backgroundTotal}
             backgroundOpen={backgroundOpen}
             onToggleBackground={() => setBackgroundOpen((v) => !v)}
+            hasMoreAttention={hasMoreAttention}
+            loadingMoreAttention={loadingMoreAttention}
+            onLoadMoreAttention={onLoadMoreAttention}
+            hasMoreBackground={hasMoreBackground}
+            loadingMoreBackground={loadingMoreBackground}
+            onLoadMoreBackground={onLoadMoreBackground}
             isEmpty={isUnreadEmpty}
             emptyTitle={
               searching || activeId !== 'all'
@@ -199,22 +213,11 @@ export function NotificationsFeed({
                 onOpen={openNotification}
               />
             ))}
+            {hasMoreHistory ? (
+              <LoadMoreButton loading={loadingMoreHistory} onClick={onLoadMoreHistory} />
+            ) : null}
           </section>
         )}
-
-        {!loading && hasMore ? (
-          <div className="mt-4 flex justify-center">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={loadingMore}
-              onClick={onLoadMore}
-            >
-              {loadingMore ? ui.notifications.loadingMore : ui.notifications.loadMore}
-            </Button>
-          </div>
-        ) : null}
       </div>
 
       {settingsOpen ? (
@@ -225,76 +228,6 @@ export function NotificationsFeed({
           editing={custom.find((t) => t.id === editingId) ?? null}
           nested
         />
-      ) : null}
-    </div>
-  );
-}
-
-/** Секции режима «Новые»: важные группы + свёрнутый журнал низкого приоритета. */
-function UnreadFeedBody({
-  attentionGroups,
-  backgroundGroups,
-  backgroundTotal,
-  backgroundOpen,
-  onToggleBackground,
-  isEmpty,
-  emptyTitle,
-  onOpen,
-}: {
-  attentionGroups: NotificationGroup[];
-  backgroundGroups: NotificationGroup[];
-  backgroundTotal: number;
-  backgroundOpen: boolean;
-  onToggleBackground: () => void;
-  isEmpty: boolean;
-  emptyTitle: string;
-  onOpen: (item: Notification) => void;
-}) {
-  if (isEmpty) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Empty>
-          <EmptyMedia>
-            <CheckCheck className="size-5" strokeWidth={1.75} />
-          </EmptyMedia>
-          <EmptyHeader>
-            <EmptyTitle>{emptyTitle}</EmptyTitle>
-          </EmptyHeader>
-        </Empty>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {attentionGroups.length > 0 ? (
-        <section className="flex flex-col gap-2.5" aria-label={ui.notifications.attentionSection}>
-          {attentionGroups.map((group) => (
-            <NotificationRow key={group.key} group={group} onOpen={onOpen} />
-          ))}
-        </section>
-      ) : null}
-
-      {backgroundGroups.length > 0 ? (
-        <section className="flex flex-col gap-2.5" aria-label={ui.notifications.lowSection}>
-          <button
-            type="button"
-            onClick={onToggleBackground}
-            className="group flex items-center gap-2 text-left"
-          >
-            <NodeLabel
-              label={ui.notifications.lowSection}
-              count={backgroundOpen ? undefined : backgroundTotal}
-              chevron={backgroundOpen ? 'down' : 'right'}
-              className="transition-colors group-hover:text-foreground"
-            />
-          </button>
-          {backgroundOpen
-            ? backgroundGroups.map((group) => (
-                <NotificationRow key={group.key} group={group} onOpen={onOpen} />
-              ))
-            : null}
-        </section>
       ) : null}
     </div>
   );

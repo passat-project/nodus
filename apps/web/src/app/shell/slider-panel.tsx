@@ -97,8 +97,8 @@ export function SliderPanel({
   /** Замена заголовка в хроме (полноэкранная карточка мессенджера: вкладки
    *  Чаты/Чаты задач/Настройка с портами `data-tab-port` вместо названия). */
   headerContent?: ReactNode;
-  /** Действия шапки справа (правка/меню/раскладка) — ReactNode для прямых
-   *  потребителей; карточки используют `CardHeaderActionsPortal`. */
+  /** Действия сущности рядом с названием слева (правка/меню) — ReactNode для
+   *  прямых потребителей; карточки используют `CardHeaderActionsPortal`. */
   headerActions?: ReactNode;
   /** true — хедер помечается `data-card-topbar`: контур измеряет его вместо
    *  топбара шелла (режим карточки, план messenger-fullscreen). */

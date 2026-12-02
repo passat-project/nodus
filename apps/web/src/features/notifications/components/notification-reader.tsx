@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, X } from 'lucide-react';
 import type { Notification } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -9,7 +10,11 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { isModalLayerOpen } from '../../../shared/attention/modal-layers.js';
 import { hasOpenPopperLayer } from '../../../shared/lib/overlay-layers.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
-import { useNotifications, useReadNotification } from '../api/notifications-api.js';
+import {
+  findNotificationInCache,
+  useNotifications,
+  useReadNotification,
+} from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
 import { sourceCardOf, openSourceCard } from '../model/open-notification.js';
 
@@ -17,8 +22,12 @@ import { sourceCardOf, openSourceCard } from '../model/open-notification.js';
  * Встроенная панель просмотра уведомления (#244, #1199): открывается
  * внутри глобального окна Центра уведомлений (для важных `urgent` и записей
  * без карточки-источника), не уводя пользователя со страницы на Главную.
- * Просмотр = прочтение (#244): открытие сразу гасит уведомление оптимистично;
- * «Перейти к источнику» закрывает окно Центра и открывает карточку-источник.
+ *
+ * Источник записи: сначала живой кэш журнала (все страницы `attention`/`low`/
+ * `all`/поиска), затем снимок из стора (гарантирует открытие записей из
+ * догруженных страниц и поиска `?q=` вне первых 50 строк `filter=all`), и
+ * fallback на `useNotifications('all')` при входе по голому `id` (из тоста).
+ * Просмотр = прочтение (#244): открытие сразу гасит уведомление оптимистично.
  */
 export function NotificationReader({
   /** true — рендер внутри `NotificationsCenterDialog` (Esc управляет сам Dialog). */
@@ -26,23 +35,26 @@ export function NotificationReader({
 }: {
   inline?: boolean;
 }) {
+  const queryClient = useQueryClient();
   const notificationId = useNotificationDetailStore((s) => s.notificationId);
+  const snapshot = useNotificationDetailStore((s) => s.snapshot);
   const backToList = useNotificationDetailStore((s) => s.backToList);
   const close = useNotificationDetailStore((s) => s.close);
   const closeCenter = useNotificationDetailStore((s) => s.closeCenter);
   const { data, isLoading } = useNotifications('all');
 
-  // Guard: запись исчезла из журнала (ретеншн/удаление) — возврат к списку/закрытие.
+  const cachedItem = notificationId ? findNotificationInCache(queryClient, notificationId) : null;
+  const snapshotItem = snapshot && snapshot.id === notificationId ? snapshot : null;
+  const fallbackItem =
+    notificationId !== null ? (data?.items.find((n) => n.id === notificationId) ?? null) : null;
+  const item = fallbackItem ?? cachedItem ?? snapshotItem;
+
+  // Guard: запись исчезла и не найдена ни в снимке, ни в кэше, ни в fallback-ответе.
   useEffect(() => {
-    if (
-      notificationId !== null &&
-      !isLoading &&
-      data &&
-      !data.items.some((n) => n.id === notificationId)
-    ) {
+    if (notificationId !== null && !item && !isLoading && data) {
       close();
     }
-  }, [notificationId, data, isLoading, close]);
+  }, [notificationId, item, data, isLoading, close]);
 
   // Автономный Esc-слушатель (вне Dialog — для тестов и изолированного монтажа).
   useEffect(() => {
@@ -59,7 +71,6 @@ export function NotificationReader({
 
   if (notificationId === null) return null;
 
-  const item = data?.items.find((n) => n.id === notificationId) ?? null;
   const content = (
     <>
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">

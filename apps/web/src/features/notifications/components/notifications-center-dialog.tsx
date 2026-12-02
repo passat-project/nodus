@@ -66,25 +66,6 @@ export function NotificationsCenterDialog() {
   const loading =
     mode === 'unread' ? attention.isLoading && !attention.data : history.isLoading && !history.data;
 
-  const hasMore =
-    mode === 'unread'
-      ? Boolean(attention.hasNextPage || low.hasNextPage)
-      : Boolean(history.hasNextPage);
-
-  const loadingMore =
-    mode === 'unread'
-      ? attention.isFetchingNextPage || low.isFetchingNextPage
-      : history.isFetchingNextPage;
-
-  function handleLoadMore(): void {
-    if (mode === 'history') {
-      if (history.hasNextPage) void history.fetchNextPage();
-      return;
-    }
-    if (attention.hasNextPage) void attention.fetchNextPage();
-    else if (low.hasNextPage) void low.fetchNextPage();
-  }
-
   const attentionCount = summary.data?.attention ?? 0;
 
   return (
@@ -192,9 +173,15 @@ export function NotificationsCenterDialog() {
                 backgroundTotal={summary.data?.low ?? 0}
                 loading={loading}
                 searching={debouncedQuery.length > 0}
-                hasMore={hasMore}
-                loadingMore={loadingMore}
-                onLoadMore={handleLoadMore}
+                hasMoreAttention={Boolean(attention.hasNextPage)}
+                loadingMoreAttention={attention.isFetchingNextPage}
+                onLoadMoreAttention={() => void attention.fetchNextPage()}
+                hasMoreBackground={Boolean(low.hasNextPage)}
+                loadingMoreBackground={low.isFetchingNextPage}
+                onLoadMoreBackground={() => void low.fetchNextPage()}
+                hasMoreHistory={Boolean(history.hasNextPage)}
+                loadingMoreHistory={history.isFetchingNextPage}
+                onLoadMoreHistory={() => void history.fetchNextPage()}
               />
             )}
           </>

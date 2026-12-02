@@ -31,7 +31,7 @@ export function useOpenNotification(options?: {
       openSourceCard(openCard, card, item.threadRootId, sourceRect, item.messageId);
       return;
     }
-    openNotificationReader(item.id, fromList);
+    openNotificationReader(item.id, fromList, item);
   };
 }
 
@@ -60,9 +60,14 @@ export function openSourceCard(
 }
 
 /** Открыть встроенный ридер в глобальном окне Центра уведомлений (#1199):
- *  текущая страница и стек карточек пользователя остаются нетронутыми. */
-export function openNotificationReader(id: string, fromList = false): void {
-  useNotificationDetailStore.getState().open(id, fromList);
+ *  текущая страница и стек карточек пользователя остаются нетронутыми.
+ *  Снимок `snapshot` сохраняет запись из поиска/пагинации вне первой страницы `all`. */
+export function openNotificationReader(
+  id: string,
+  fromList = false,
+  snapshot?: Notification,
+): void {
+  useNotificationDetailStore.getState().open(id, fromList, snapshot ?? null);
 }
 
 /** Карточка-источник уведомления; null — источника нет (встроенный ридер).

@@ -56,6 +56,25 @@ export function useInfiniteNotifications(filter: NotificationFilter, q?: string,
   });
 }
 
+/** Найти уведомление по id во всём кэше журнала (обычные и infinite-страницы). */
+export function findNotificationInCache(queryClient: QueryClient, id: string): Notification | null {
+  const lists = queryClient.getQueriesData<CachedListData>({
+    queryKey: notificationsKeys.all,
+  });
+  for (const [, data] of lists) {
+    if (isPageData(data)) {
+      const hit = data.items.find((n) => n.id === id);
+      if (hit) return hit;
+    } else if (isInfiniteData(data)) {
+      for (const page of data.pages) {
+        const hit = page.items.find((n) => n.id === id);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
+}
+
 /** Склеить страницы `useInfiniteNotifications` в плоский список без дублей. */
 export function flattenNotificationPages(
   data: InfiniteData<NotificationPage> | undefined,
