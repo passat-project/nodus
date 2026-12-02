@@ -232,7 +232,7 @@ function PollCardBody({
           type="button"
           onClick={submitVote}
           disabled={selected.length === 0 || disabled || vote.isPending}
-          className="h-8 w-full rounded-lg bg-primary/70 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80 disabled:cursor-default disabled:opacity-60"
+          className="h-8 w-full rounded-lg bg-primary/80 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-60"
         >
           {ui.chat.poll.vote}
         </button>
