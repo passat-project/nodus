@@ -22,9 +22,11 @@ export function PollMessageBody({
   );
 }
 
-/** Опрос шире обычного пузыря — до 17 см, но не больше ширины ленты. */
+/** Опрос шире обычного пузыря — 11–17 см, но не больше ширины ленты.
+ *  Минимум живёт на пузыре: процент в min-width ребёнка считался от
+ *  shrink-to-fit ширины пузыря и схлопывался (#1121). */
 export function pollBubbleClass(poll: PollView | null | undefined): string | undefined {
-  return poll ? 'max-w-[min(100%,17cm)]' : undefined;
+  return poll ? 'w-fit max-w-[min(100%,17cm)]' : undefined;
 }
 
 /** Нижний резерв пузыря: у опроса — строка ссылки/времени; у важного — чипы. */

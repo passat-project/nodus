@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import {
   CHAT_EVENTS,
+  cleanPollText,
   ErrorCode,
-  normalizePollOptionText,
+  pollTextDuplicateKey,
   type PollOptionAddBody,
 } from '@nodus/contracts';
 
@@ -50,6 +51,7 @@ export class PollOptionsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
+      if (poll.deletedAt) throw DomainException.notFound('Message not found');
       assertPollOpen(poll);
       const snapshot = await this.polls.snapshotForMessage(messageId, tx);
       if (!snapshot) throw DomainException.notFound('Poll not found');
@@ -64,24 +66,21 @@ export class PollOptionsService {
           'User already added the maximum number of options',
         );
       }
-      const text = normalizePollOptionText(body.text);
-      const normalized = text.toLocaleLowerCase('ru-RU');
-      if (
-        snapshot.options.some(
-          (option) =>
-            normalizePollOptionText(option.text).toLocaleLowerCase('ru-RU') === normalized,
-        )
-      ) {
+      const text = cleanPollText(body.text);
+      const normalized = pollTextDuplicateKey(text);
+      if (snapshot.options.some((option) => pollTextDuplicateKey(option.text) === normalized)) {
         throw new DomainException(
           ErrorCode.CHAT_POLL_OPTION_DUPLICATE,
           'Poll option already exists',
         );
       }
+      const sortOrder =
+        snapshot.options.reduce((max, option) => Math.max(max, option.sortOrder), -1) + 1;
       const option = {
         id: randomUUID(),
         pollId: poll.id,
         text,
-        sortOrder: snapshot.options.length,
+        sortOrder,
         createdById: userId,
       };
       await this.polls.appendOption(tx, option);

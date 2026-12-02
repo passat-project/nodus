@@ -1,6 +1,18 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Req,
+  Res,
+  StreamableFile,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   messageSchema,
@@ -15,7 +27,7 @@ import {
   type PollVotersResult,
 } from '@nodus/contracts';
 
-import { Audit } from '../../../core/decorators/audit.decorator.js';
+import { AUDIT_SKIP_KEY, Audit } from '../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../../core/decorators/require-feature.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
@@ -75,8 +87,12 @@ export class PollsController {
     @GetUser() user: { id: string },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+    @Req() request: FastifyRequest,
   ): Promise<ChatMessage> {
     const result = await this.polls.withdrawVote(user.id, conversationId, messageId);
+    if (result.noop) {
+      (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
+    }
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 
@@ -91,8 +107,12 @@ export class PollsController {
     @GetUser() user: { id: string },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+    @Req() request: FastifyRequest,
   ): Promise<ChatMessage> {
     const result = await this.polls.close(user.id, conversationId, messageId);
+    if (result.noop) {
+      (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
+    }
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 
@@ -158,18 +178,23 @@ export class PollsController {
     @GetUser() user: { id: string },
     @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
-    @Res() reply: FastifyReply,
-  ): Promise<void> {
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<StreamableFile> {
     const { buffer, fileName } = await this.polls.export(user.id, conversationId, messageId);
     reply.header(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
+    // ASCII fallback + RFC 5987: старые клиенты не ломаются на кириллице.
     reply.header(
       'Content-Disposition',
-      `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+      `attachment; filename="poll.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
     );
+    reply.header('Content-Length', buffer.byteLength);
+    reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Cache-Control', 'no-store');
-    reply.send(buffer);
+    // passthrough + StreamableFile: ответ уходит ПОСЛЕ цепочки интерсепторов,
+    // аудит `chat.poll_export` не теряется при быстром закрытии сокета.
+    return new StreamableFile(buffer);
   }
 }

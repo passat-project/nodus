@@ -94,6 +94,7 @@ export function selectionComposerProps(
     allMine: selection.allMine,
     deletable,
     favoritesEnabled,
+    forwardable: selectedMessages.every((message) => message.kind !== 'poll'),
     onForward: () => useForwardDialog.getState().open(conversationId, ids),
     onDelete: () => {
       if (ids.length > 0) useDeleteDialog.getState().ask(conversationId, ids);

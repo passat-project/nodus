@@ -69,6 +69,7 @@ describe('buildPollView (#1121)', () => {
     expect(view.canVote).toBe(true);
     expect(view.canClose).toBe(true);
     expect(view.canExport).toBe(true);
+    expect(view.canAddOption).toBe(true);
     // Голоса уже есть — правка вопроса закрыта.
     expect(view.canEdit).toBe(false);
   });
@@ -89,6 +90,8 @@ describe('buildPollView (#1121)', () => {
     expect(view.canVote).toBe(false);
     expect(view.canClose).toBe(false);
     expect(view.canExport).toBe(false);
+    // Свой вариант в открытом опросе доступен и проголосовавшему.
+    expect(view.canAddOption).toBe(true);
   });
 
   it('закрытый опрос: голосовать нельзя, результаты видны', () => {

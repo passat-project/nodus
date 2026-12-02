@@ -69,6 +69,8 @@ const LIST_EVENTS = new Set([
   'chat.message_sent',
   'chat.message_edited',
   'chat.message_deleted',
+  // Правка вопроса опроса — превью списка бесед (#1121).
+  'chat.poll_edited',
   // #186: название/аватар видны в списке у всех участников.
   'chat.conversation_updated',
 ]);

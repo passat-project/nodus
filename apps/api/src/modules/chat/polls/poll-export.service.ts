@@ -1,6 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ui, type PollView } from '@nodus/contracts';
-import writeExcelFile, { type Cell, type Sheet, type SheetData } from 'write-excel-file/node';
+import writeExcelFile, { type Sheet } from 'write-excel-file/node';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
@@ -13,28 +12,9 @@ import { companyTimeZone } from '../../../core/time/company-time.js';
 import { ConversationsRepository } from '../conversations/conversations.repository.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
 import { buildPollView } from './poll-dto.js';
-import {
-  TONE,
-  autoFilterFeature,
-  columnLetter,
-  formatDateTime,
-  headerCell,
-  labelCell,
-  markCell,
-  optionCountCell,
-  optionShareCell,
-  optionTextCell,
-  questionCell,
-  tableNumberCell,
-  tableTextCell,
-  textCell,
-  titleCell,
-  valueCell,
-} from './poll-export-format.js';
+import { autoFilterFeature, columnLetter } from './poll-export-format.js';
+import { S, groupVoters, nonVotersData, summaryData, votesData } from './poll-export-sheets.js';
 import { PollsRepository } from './polls.repository.js';
-import type { PollSnapshot } from './poll.types.js';
-
-const S = ui.chat.poll;
 
 /**
  * Excel-выгрузка результатов опроса (#1121): листы «Итоги», «Голоса» и
@@ -74,10 +54,20 @@ export class PollExportService {
 
     const members = await this.conversations.listMembers([conversationId]);
     const view = buildPollView(snapshot, userId, members);
-    const voters = await this.polls.voters(snapshot.row.id);
+    // Голоса — из того же снимка, что «Итоги»: два чтения могли разойтись.
+    const voters = groupVoters(snapshot.votes);
     const voterIds = new Set(voters.map((voter) => voter.userId));
-    const nonVoterIds = members.map((member) => member.userId).filter((id) => !voterIds.has(id));
-    const profileIds = [...new Set([...voterIds, ...nonVoterIds, snapshot.row.authorId, userId])];
+    // «Не голосовали» — только действующие: уволенные в знаменатель и список
+    // не попадают (войти не могут), а проголосовавшие выбывшие — попадают.
+    const activeIds = new Set(
+      await this.userProfiles.filterActiveUserIds(members.map((member) => member.userId)),
+    );
+    const nonVoterIds = [...activeIds].filter((id) => !voterIds.has(id));
+    const participantsCount = new Set([...voterIds, ...nonVoterIds]).size;
+    // Анонимный опрос не должен даже в память тянуть профили голосующих.
+    const profileIds = snapshot.row.anonymous
+      ? [...new Set([snapshot.row.authorId, userId])]
+      : [...new Set([...voterIds, ...nonVoterIds, snapshot.row.authorId, userId])];
     const profiles = await this.userProfiles.findExportProfiles(profileIds);
     const byId = new Map(profiles.map((profile) => [profile.id, profile]));
     // Реально выведенные строки «Не голосовали»: профиль мог быть удалён —
@@ -85,11 +75,20 @@ export class PollExportService {
     const nonVoterProfiles = nonVoterIds
       .map((id) => byId.get(id))
       .filter((profile): profile is UserExportProfile => profile !== undefined);
+    const exportedAt = new Date();
 
     const sheets: Array<Sheet<Buffer>> = [
       {
         sheet: S.exportSheetSummary,
-        data: summaryData(snapshot, view, members.length, voters.length, byId, userId),
+        data: summaryData(
+          snapshot,
+          view,
+          participantsCount,
+          voters.length,
+          byId,
+          userId,
+          exportedAt,
+        ),
         columns: [{ width: 46 }, { width: 18 }, { width: 12 }],
       },
     ];
@@ -118,16 +117,26 @@ export class PollExportService {
       );
     }
 
+    // Сводка — отчёт, а не таблица: автофильтра на ней нет (сортировка
+    // задевала бы подписи выгрузки). Таблицы голосов — только с данными.
     const buffer = await writeExcelFile(sheets, {
       fontFamily: 'Segoe UI',
       fontSize: 11,
       features: [
         autoFilterFeature([
-          `A11:C${11 + view.options.length}`,
-          snapshot.row.anonymous
-            ? null
-            : `A1:${columnLetter(6 + view.options.length)}${1 + voters.length}`,
-          snapshot.row.anonymous ? null : `A1:D${1 + nonVoterProfiles.length}`,
+          null,
+          voters.length > 0
+            ? {
+                sheetName: S.exportSheetVotes,
+                range: `A1:${columnLetter(6 + view.options.length)}${1 + voters.length}`,
+              }
+            : null,
+          nonVoterProfiles.length > 0
+            ? {
+                sheetName: S.exportSheetNonVoters,
+                range: `A1:D${1 + nonVoterProfiles.length}`,
+              }
+            : null,
         ]),
       ],
     }).toBuffer();
@@ -136,156 +145,14 @@ export class PollExportService {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
-    }).format(new Date());
-    const fileName = safeFileName(
-      `${S.exportFilePrefix} — ${snapshot.row.question.slice(0, 60).replace(/[\\/:*?"<>|]/g, '-')} — ${date}.xlsx`,
-    );
+    }).format(exportedAt);
+    // Переводы строк в имени файла ломают заголовок; режем по код-пойнтам,
+    // чтобы не разорвать суррогатную пару (эмодзи).
+    const shortQuestion = [...snapshot.row.question.replace(/\s+/g, ' ').trim()]
+      .slice(0, 60)
+      .join('')
+      .replace(/[\\/:*?"<>|]/g, '-');
+    const fileName = safeFileName(`${S.exportFilePrefix} — ${shortQuestion} — ${date}.xlsx`);
     return { buffer, fileName };
-  }
-}
-
-function summaryData(
-  snapshot: PollSnapshot,
-  view: PollView,
-  membersCount: number,
-  votersCount: number,
-  byId: Map<string, UserExportProfile>,
-  exporterId: string,
-): SheetData {
-  const author = byId.get(snapshot.row.authorId);
-  const exporter = byId.get(exporterId);
-  const typeLabel = view.multiple ? S.exportMultiple : S.exportSingle;
-  const modeLabel = view.anonymous ? S.exportAnonymous : S.exportOpenVotes;
-  const status = view.closed
-    ? S.exportClosed
-    : view.closesAt
-      ? `${S.exportOpen} · ${S.closesAt(formatDateTime(new Date(view.closesAt)))}`
-      : S.exportOpen;
-
-  const rows: SheetData = [
-    [titleCell(S.exportTitle), null, null],
-    [questionCell(view.question), null, null],
-    [],
-    [labelCell(S.exportChat), valueCell(conversationLabel(snapshot)), null],
-    [labelCell(S.exportAuthor), valueCell(author?.displayName ?? '—'), null],
-    [labelCell(S.exportCreated), valueCell(formatDateTime(snapshot.row.createdAt)), null],
-    [labelCell(S.exportStatus), valueCell(status), null],
-    [labelCell(S.exportType), valueCell(`${typeLabel} · ${modeLabel}`), null],
-    [labelCell(S.exportVoted), valueCell(`${votersCount} из ${membersCount}`, true), null],
-    [],
-    [headerCell(S.exportOption), headerCell(S.exportVotes), headerCell(S.exportShare)],
-    ...view.options.map((option): Cell[] => [
-      optionTextCell(option.text),
-      optionCountCell(option.votes),
-      optionShareCell(view.totalVoters > 0 ? option.votes / view.totalVoters : 0),
-    ]),
-    [],
-  ];
-
-  if (view.multiple) {
-    rows.push([
-      textCell(S.exportMultipleNote, undefined, { color: TONE.muted, italic: true }),
-      null,
-      null,
-    ]);
-  }
-  if (view.anonymous) {
-    rows.push([
-      textCell(S.exportAnonymousNote, undefined, { color: TONE.muted, italic: true }),
-      null,
-      null,
-    ]);
-  }
-  if (view.multiple || view.anonymous) rows.push([]);
-
-  rows.push(
-    [labelCell(S.exportExportedBy), valueCell(exporter?.displayName ?? '—'), null],
-    [labelCell(S.exportExportedAt), valueCell(formatDateTime(new Date())), null],
-  );
-  return rows;
-}
-
-function votesData(
-  snapshot: PollSnapshot,
-  view: PollView,
-  voters: Array<{ userId: string; optionIds: string[]; votedAt: Date }>,
-  byId: Map<string, UserExportProfile>,
-): SheetData {
-  const optionById = new Map(view.options.map((option) => [option.id, option]));
-  const rows: SheetData = [
-    [
-      headerCell(S.exportNumber),
-      headerCell(S.exportName),
-      headerCell(S.exportDepartment),
-      headerCell(S.exportPosition),
-      ...view.options.map((option) => headerCell(option.text)),
-      headerCell(S.exportChosen),
-      headerCell(S.exportTime),
-    ],
-  ];
-  const sorted = [...voters].sort((a, b) => {
-    const left = byId.get(a.userId)?.displayName ?? '';
-    const right = byId.get(b.userId)?.displayName ?? '';
-    return left.localeCompare(right, 'ru');
-  });
-  sorted.forEach((voter, index) => {
-    const profile = byId.get(voter.userId);
-    const chosen = voter.optionIds
-      .map((id) => optionById.get(id)?.text ?? '')
-      .filter(Boolean)
-      .join(', ');
-    rows.push([
-      tableNumberCell(index + 1),
-      tableTextCell(profile?.displayName ?? '—'),
-      tableTextCell(profile?.departmentName ?? '', { color: TONE.muted }),
-      tableTextCell(profile?.positionName ?? '', { color: TONE.muted }),
-      ...view.options.map((option) => markCell(voter.optionIds.includes(option.id))),
-      tableTextCell(chosen),
-      tableTextCell(formatDateTime(voter.votedAt), { color: TONE.muted }),
-    ]);
-  });
-  if (sorted.length === 0) {
-    rows.push([textCell(S.noVotes, undefined, { color: TONE.muted })]);
-  }
-  return rows;
-}
-
-function nonVotersData(profiles: UserExportProfile[]): SheetData {
-  const rows: SheetData = [
-    [
-      headerCell(S.exportNumber),
-      headerCell(S.exportName),
-      headerCell(S.exportDepartment),
-      headerCell(S.exportPosition),
-    ],
-  ];
-  const sorted = [...profiles].sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'));
-  sorted.forEach((profile, index) => {
-    rows.push([
-      tableNumberCell(index + 1),
-      tableTextCell(profile.displayName),
-      tableTextCell(profile.departmentName ?? '', { color: TONE.muted }),
-      tableTextCell(profile.positionName ?? '', { color: TONE.muted }),
-    ]);
-  });
-  if (sorted.length === 0) {
-    rows.push([textCell(S.exportAllVoted, undefined, { color: TONE.muted })]);
-  }
-  return rows;
-}
-
-function conversationLabel(snapshot: PollSnapshot): string {
-  if (snapshot.row.conversationTitle) return snapshot.row.conversationTitle;
-  switch (snapshot.row.conversationType) {
-    case 'direct':
-      return S.exportDirect;
-    case 'project_channel':
-      return S.exportProjectChannel;
-    case 'task':
-      return S.exportTask;
-    case 'letter':
-      return S.exportLetter;
-    default:
-      return S.exportGroup;
   }
 }

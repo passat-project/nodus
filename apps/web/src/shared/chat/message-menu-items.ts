@@ -46,6 +46,8 @@ const SOURCE_WINDOW_ITEMS = new Set(['copy', 'forward', 'select', 'delete']);
 
 export interface SelectionMenuInput {
   hideFavorite: boolean;
+  /** В выделении есть опрос: пересылка запрещена (опрос не пересылается). */
+  forwardable: boolean;
   /** В выделении есть летящие (#243): серверные команды серые. */
   selectionPending: boolean;
   onFavoriteSelected: () => void;
@@ -76,7 +78,7 @@ export function buildSelectionItems(input: SelectionMenuInput): MenuItem[] {
       id: 'forwardSelected',
       icon: Forward,
       label: ui.chat.forwardSelected,
-      disabled: selectionPending,
+      disabled: selectionPending || !input.forwardable,
       run: input.onForwardSelected,
     },
     {
@@ -275,7 +277,7 @@ export function buildMessageItems(input: MessageMenuInput): {
     items: items.filter((item) => {
       if (item.id === 'edit') return editable;
       if (item.id === 'copy') return !isSticker;
-      if (item.id === 'favorite') return !hideFavorite;
+      if (item.id === 'favorite') return !hideFavorite && message.kind !== 'poll';
       if (item.id === 'delete') return mine || canModerate;
       // Опрос (#1121): копия/пересылка/задача не имеют смысла — правка и
       // действия живут в карточке; в v1 опрос не пересылается.

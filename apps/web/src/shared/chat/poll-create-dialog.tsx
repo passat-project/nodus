@@ -1,5 +1,5 @@
 import type { PollCreateBody } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { cleanPollText, pollTextDuplicateKey, ui } from '@nodus/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
@@ -17,7 +17,7 @@ import { Textarea } from '@nodus/ui/components/textarea';
 
 import { cachedConversation } from './chat-queries.js';
 import { usePollDialog, type PollDialogRequest } from './dialog-stores.js';
-import { usePollEdit } from './poll-mutations.js';
+import { usePollEdit, pollErrorText } from './poll-mutations.js';
 import { useSendChatMessage } from './send-message.js';
 
 /**
@@ -108,7 +108,7 @@ function PollCreateDialog({
     if (trimmedOptions.length > 12) return ui.chat.poll.optionsLimit;
     if (trimmedOptions.some((option) => option.length > 100)) return ui.chat.poll.optionTooLong;
     if (
-      new Set(trimmedOptions.map((option) => option.toLocaleLowerCase('ru-RU'))).size !==
+      new Set(trimmedOptions.map((option) => pollTextDuplicateKey(option))).size !==
       trimmedOptions.length
     ) {
       return ui.chat.poll.optionDuplicate;
@@ -129,8 +129,8 @@ function PollCreateDialog({
       return;
     }
     const body: PollCreateBody = {
-      question: question.trim(),
-      options: options.map((option) => option.trim()),
+      question: cleanPollText(question),
+      options: options.map((option) => cleanPollText(option)),
       multiple,
       anonymous: isDirect ? false : anonymous,
       revote,
@@ -145,8 +145,10 @@ function PollCreateDialog({
         await send.mutateAsync({ text: body.question, poll: body });
       }
       onClose();
-    } catch {
-      setError(request.edit ? ui.chat.poll.editError : ui.chat.poll.createError);
+    } catch (submitError) {
+      // Создание: тост даёт общий путь отправки — второй раз в форме не
+      // дублируем. Правка: своего тоста нет, показываем причину здесь.
+      setError(request.edit ? pollErrorText(submitError, ui.chat.poll.editError) : null);
     } finally {
       setBusy(false);
     }

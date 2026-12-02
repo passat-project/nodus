@@ -117,6 +117,42 @@ describe('AuditInterceptor', () => {
     expect(logger.error).toHaveBeenCalledOnce();
   });
 
+  it('анонимный опрос: журнал без actorId, ip и user-agent (#1121)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_vote',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(
+      interceptor.intercept(
+        context,
+        createNext({ id: 'msg-1', poll: { anonymous: true, pollId: 'p1' } }),
+      ),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: null, ip: undefined, userAgent: undefined }),
+    );
+  });
+
+  it('открытый опрос: актор и сетевые данные остаются в журнале (#1121)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_vote',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(
+      interceptor.intercept(
+        context,
+        createNext({ id: 'msg-1', poll: { anonymous: false, pollId: 'p1' } }),
+      ),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: 'u1', ip: '10.0.0.1', userAgent: 'Mozilla/5.0' }),
+    );
+  });
+
   it('флаг AUDIT_SKIP_KEY на запросе гасит запись — семантический no-op без аудита (#1049)', async () => {
     const { interceptor, audit } = createInterceptor(METADATA);
     const result = await lastValueFrom(

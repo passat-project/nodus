@@ -30,6 +30,7 @@ function poll(overrides: Partial<PollView> = {}): PollView {
     canClose: false,
     canEdit: false,
     canExport: false,
+    canAddOption: true,
     ...overrides,
   };
 }

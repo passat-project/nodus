@@ -35,6 +35,29 @@ describe('pollCreateSchema (#1121)', () => {
     const options = Array.from({ length: 13 }, (_, index) => `Вариант ${index + 1}`);
     expect(pollCreateSchema.safeParse({ question: 'Да?', options }).success).toBe(false);
   });
+
+  it('сохраняет «№», дроби и составные эмодзи, удаляя только невидимые символы', () => {
+    const parsed = pollCreateSchema.parse({
+      question: 'Корпус № 1',
+      options: ['½ ставки', '👨‍💻 Разработка', '❤️ Да', 'Да\u200B'],
+    });
+    expect(parsed.question).toBe('Корпус № 1');
+    expect(parsed.options).toEqual(['½ ставки', '👨‍💻 Разработка', '❤️ Да', 'Да']);
+  });
+
+  it('вопрос из невидимых символов — пустой; дубли ловятся через NFKC и ZWSP', () => {
+    expect(
+      pollCreateSchema.safeParse({ question: '\u200B\u200B', options: ['Да', 'Нет'] }).success,
+    ).toBe(false);
+    // NFKC: «Ⅻ» и «XII» — один и тот же вариант.
+    expect(pollCreateSchema.safeParse({ question: 'Да?', options: ['Ⅻ', 'XII'] }).success).toBe(
+      false,
+    );
+    // Невидимый пробел внутри не делает вариант уникальным.
+    expect(
+      pollCreateSchema.safeParse({ question: 'Да?', options: ['Да', 'Д\u200Bа'] }).success,
+    ).toBe(false);
+  });
 });
 
 describe('pollVoteBodySchema (#1121)', () => {

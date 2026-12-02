@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PollBlock, PollCreateBody } from '@nodus/contracts';
-import { ErrorCode, normalizePollOptionText } from '@nodus/contracts';
+import { cleanPollText, ErrorCode } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { PollDraft } from './poll.types.js';
@@ -22,10 +22,10 @@ export function buildPollDraft(
   }
   return {
     pollId,
-    question: body.question.trim(),
+    question: cleanPollText(body.question),
     options: body.options.map((text) => ({
       id: randomUUID(),
-      text: normalizePollOptionText(text),
+      text: cleanPollText(text),
     })),
     multiple: body.multiple,
     anonymous: conversationType === 'direct' ? false : body.anonymous,

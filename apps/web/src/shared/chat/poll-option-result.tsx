@@ -63,11 +63,20 @@ export function PollOptionResult({
           {option.votes}
         </span>
         <span className="flex w-7 shrink-0 justify-end" aria-hidden>
-          <PollVoterFaces voters={avatars} />
+          {avatars.length > 0 ? <PollVoterFaces voters={avatars} /> : null}
         </span>
       </span>
       <span className="flex h-4 items-center justify-center" aria-hidden>
-        {selectedNow ? <Check className="size-3.5" strokeWidth={2.5} /> : null}
+        <span
+          className={cn(
+            'flex size-3.5 items-center justify-center border border-current/40',
+            multiple ? 'rounded-[3px]' : 'rounded-full',
+            selectedNow && 'border-current bg-current/20',
+            !canPress && 'opacity-60',
+          )}
+        >
+          {selectedNow ? <Check className="size-2.5" strokeWidth={3} /> : null}
+        </span>
       </span>
       <span className="block h-1 overflow-hidden rounded-full bg-current/10" aria-hidden>
         <span

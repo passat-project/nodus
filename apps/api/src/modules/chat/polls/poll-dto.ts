@@ -1,6 +1,7 @@
 import type { PollView } from '@nodus/contracts';
 
 import type { MemberRow } from '../conversations/conversations.repository.js';
+import { MAX_POLL_OPTIONS, MAX_POLL_OPTIONS_PER_USER } from './poll-rules.js';
 import type { PollSnapshot } from './poll.types.js';
 
 /**
@@ -31,6 +32,13 @@ export function buildPollView(
   const canExport = canClose;
   const canVote = isMember && !closed && (myOptionIds.length === 0 || row.revote);
   const canEdit = isAuthor && !closed && totalVoters === 0;
+  // Свой вариант: любой участник открытого опроса в пределах лимитов
+  // (12 всего, 3 от одного человека) — кнопка в UI не врёт (#1121).
+  const canAddOption =
+    isMember &&
+    !closed &&
+    options.length < MAX_POLL_OPTIONS &&
+    options.filter((option) => option.createdById === viewerId).length < MAX_POLL_OPTIONS_PER_USER;
   // I8: распределение отдаём только тем, кому оно положено — закрытый опрос,
   // уже голосовавший, автор или админ. Остальные видят лишь число голосов.
   const resultsVisible = closed || myOptionIds.length > 0 || isAuthor || isModerator;
@@ -63,5 +71,6 @@ export function buildPollView(
     canClose,
     canEdit,
     canExport,
+    canAddOption,
   };
 }

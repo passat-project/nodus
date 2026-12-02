@@ -1,16 +1,24 @@
 import type { ChatMessage, PollVoter, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { useQueryClient } from '@tanstack/react-query';
 import { Check, Users } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { chatKeys } from './chat-keys.js';
 import { PollCardMenu } from './poll-card-menu.js';
 import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
 import { PollAddOptionAction } from './poll-add-option.js';
 import { PollHints } from './poll-hints.js';
 import { PollOptionResult } from './poll-option-result.js';
 import { PollVoterFaces } from './poll-voter-faces.js';
-import { usePollClose, usePollExport, usePollVoters, usePollVote } from './poll-mutations.js';
+import {
+  invalidatePollVoters,
+  usePollClose,
+  usePollExport,
+  usePollVoters,
+  usePollVote,
+} from './poll-mutations.js';
 
 /**
  * Карточка опроса в ленте (#1121): вопрос, варианты с результатами,
@@ -50,9 +58,13 @@ function PollCardBody({
   const vote = usePollVote(message.conversationId);
   const close = usePollClose(message.conversationId);
   const exportFile = usePollExport(message.conversationId);
+  const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string[]>(poll.myOptionIds);
   const [votersOpen, setVotersOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  // Сообщение ещё не подтверждено сервером (темп, seq=0): id не серверный —
+  // голосование/добавление/меню ждут подтверждения, иначе 404 (#1121).
+  const pending = message.seq === 0;
   // Автозакрытие (#1121): сервер закрывает лениво по closesAt, но открытая
   // карточка должна переключиться в «завершён» без рефетча — локальный таймер.
   const [now, setNow] = useState(() => Date.now());
@@ -61,17 +73,28 @@ function PollCardBody({
     const at = new Date(poll.closesAt).getTime();
     if (at <= Date.now()) {
       setNow(Date.now());
+      // Кэш может быть снят до срока: перечитываем под текущего зрителя —
+      // итоги и «кто голосовал» приходят с сервера, а не рисуются нулями.
+      void queryClient.invalidateQueries({ queryKey: chatKeys.messages(message.conversationId) });
+      invalidatePollVoters(queryClient, message.conversationId, message.id);
       return;
     }
     const timer = window.setTimeout(
-      () => setNow(Date.now()),
+      () => {
+        setNow(Date.now());
+        void queryClient.invalidateQueries({
+          queryKey: chatKeys.messages(message.conversationId),
+        });
+        invalidatePollVoters(queryClient, message.conversationId, message.id);
+      },
       Math.min(at - Date.now() + 50, 2_147_483_647),
     );
     return () => window.clearTimeout(timer);
-  }, [poll.closed, poll.closesAt]);
+    // now — перевзвод длинного срока (> 24,8 дней) кусками setTimeout.
+  }, [poll.closed, poll.closesAt, now, queryClient, message.conversationId, message.id]);
   const closedNow =
     poll.closed || (poll.closesAt !== null && new Date(poll.closesAt).getTime() <= now);
-  const canVoteNow = poll.canVote && !closedNow;
+  const canVoteNow = poll.canVote && !closedNow && !pending;
 
   // Серверная истина после голоса/правки: синхронизировать локальный выбор.
   useEffect(() => {
@@ -80,10 +103,12 @@ function PollCardBody({
 
   const voted = poll.myOptionIds.length > 0;
   const showResults = poll.resultsVisible || closedNow;
-  const canAddOption = !closedNow && poll.options.length < 12;
+  const canAddOption = poll.canAddOption && !closedNow && !pending;
   // Открытый опрос с видимыми результатами: сервер разрешит и список
-  // голосующих — из него собираем аватары по вариантам.
-  const showVoters = poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0;
+  // голосующих — из него собираем аватары по вариантам. Пока голос не
+  // закоммичен, список не грузим: GET до POST дал бы 403 (#1121).
+  const showVoters =
+    poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0 && !vote.isPending && !pending;
   const voters = usePollVoters(message.conversationId, message.id, showVoters);
   const votersByOption = useMemo(() => {
     const map = new Map<string, PollVoter[]>();
@@ -102,10 +127,18 @@ function PollCardBody({
   // выбирает, голос записывает кнопка «Голосовать» (случайный тап не решает).
   const confirmVote = !poll.multiple && !poll.revote;
   const localPick = poll.multiple || confirmVote;
+  const selectionChanged =
+    selected.length !== poll.myOptionIds.length ||
+    selected.some((id) => !poll.myOptionIds.includes(id));
+  // «Изменить голос»: мультивыбор с переголосованием оставляет варианты
+  // кликабельными и после первого голоса (#1121).
+  const showVoteButton = localPick && canVoteNow && !vote.isPending && (!voted || poll.multiple);
 
   function toggleOption(optionId: string): void {
     if (disabled || !canVoteNow || vote.isPending) return;
     if (!poll.multiple && !confirmVote) {
+      // Свой же вариант: повторный клик не шлёт лишний POST (#1121).
+      if (poll.myOptionIds.includes(optionId)) return;
       vote.mutate({ messageId: message.id, optionIds: [optionId] });
       return;
     }
@@ -129,10 +162,7 @@ function PollCardBody({
 
   return (
     <div
-      className={cn(
-        'flex w-fit min-w-[11cm] max-w-[17cm] flex-col gap-1.5',
-        disabled && 'pointer-events-none',
-      )}
+      className={cn('flex w-full max-w-[17cm] flex-col gap-1.5', disabled && 'pointer-events-none')}
       role="group"
       aria-label={poll.question}
     >
@@ -145,6 +175,7 @@ function PollCardBody({
           messageId={message.id}
           poll={poll}
           closedNow={closedNow}
+          disabled={disabled || pending}
           onClose={() => setCloseOpen(true)}
           onExport={() => exportFile.mutate({ messageId: message.id })}
           exportPending={exportFile.isPending}
@@ -169,7 +200,7 @@ function PollCardBody({
           const percent =
             poll.totalVoters > 0 ? Math.round((option.votes / poll.totalVoters) * 100) : 0;
           const selectedNow = localPick ? selected.includes(option.id) : option.mine;
-          const canPress = !disabled && canVoteNow && !vote.isPending && !(poll.multiple && voted);
+          const canPress = !disabled && canVoteNow && !vote.isPending;
 
           if (showResults) {
             return (
@@ -227,14 +258,16 @@ function PollCardBody({
         />
       ) : null}
 
-      {localPick && canVoteNow && !voted ? (
+      {showVoteButton ? (
         <button
           type="button"
           onClick={submitVote}
-          disabled={selected.length === 0 || disabled || vote.isPending}
+          disabled={
+            selected.length === 0 || disabled || vote.isPending || (voted && !selectionChanged)
+          }
           className="h-8 w-full rounded-lg bg-primary/80 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-60"
         >
-          {ui.chat.poll.vote}
+          {voted ? ui.chat.poll.changeVote : ui.chat.poll.vote}
         </button>
       ) : null}
 
@@ -258,7 +291,7 @@ function PollCardBody({
         question={poll.question}
         options={poll.options}
         anonymous={poll.anonymous}
-        resultsVisible={poll.resultsVisible}
+        resultsVisible={showResults}
         open={votersOpen}
         onOpenChange={setVotersOpen}
       />

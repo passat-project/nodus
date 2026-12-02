@@ -34,6 +34,8 @@ import type { PollRow } from './poll.types.js';
 export interface PollMutationResult {
   message: MessageRow;
   members: MemberRow[];
+  /** Семантический no-op (повторный отзыв/закрытие): аудит не пишем. */
+  noop?: boolean;
 }
 
 /**
@@ -68,6 +70,7 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
+      if (poll.deletedAt) throw DomainException.notFound('Message not found');
       assertPollOpen(poll);
 
       const optionIds = [...new Set(body.optionIds)];
@@ -122,9 +125,11 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
+      if (poll.deletedAt) throw DomainException.notFound('Message not found');
       assertPollOpen(poll);
       const existing = await this.polls.votesOfUser(poll.id, userId, tx);
-      if (existing.length === 0) return this.fresh(messageId, conversationId, tx);
+      if (existing.length === 0)
+        return { ...(await this.fresh(messageId, conversationId, tx)), noop: true };
       if (!poll.revote) {
         throw new DomainException(
           ErrorCode.CHAT_POLL_REVOTE_DISABLED,
@@ -159,12 +164,13 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
+      if (poll.deletedAt) throw DomainException.notFound('Message not found');
       if (!canModerate(poll, userId, membership.role)) {
         throw DomainException.forbidden('Only the author or a chat admin can close the poll');
       }
       if (poll.closedAt !== null || (poll.closesAt !== null && poll.closesAt <= new Date())) {
         // Идемпотентность: повторное закрытие возвращает текущее состояние.
-        return this.fresh(messageId, conversationId, tx);
+        return { ...(await this.fresh(messageId, conversationId, tx)), noop: true };
       }
       await this.polls.close(poll.id, tx);
       await this.eventBus.emit(
@@ -192,6 +198,7 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
+      if (poll.deletedAt) throw DomainException.notFound('Message not found');
       assertPollOpen(poll);
       if (poll.authorId !== userId) {
         throw DomainException.forbidden('Only the poll author can edit it');
@@ -236,7 +243,19 @@ export class PollsService {
     if (!view.resultsVisible) {
       throw DomainException.forbidden('Vote in the poll to see who voted');
     }
-    const voters = await this.polls.voters(snapshot.row.id);
+    // Голоса — из уже прочитанного снимка (без второго запроса к БД).
+    const grouped = new Map<string, { userId: string; optionIds: string[]; votedAt: Date }>();
+    for (const vote of snapshot.votes) {
+      const existing = grouped.get(vote.userId);
+      if (existing) existing.optionIds.push(vote.optionId);
+      else
+        grouped.set(vote.userId, {
+          userId: vote.userId,
+          optionIds: [vote.optionId],
+          votedAt: vote.createdAt,
+        });
+    }
+    const voters = [...grouped.values()];
     const refs = await this.userProfiles.findRefs(voters.map((voter) => voter.userId));
     const byId = new Map(refs.map((ref) => [ref.id, ref]));
     const items = voters

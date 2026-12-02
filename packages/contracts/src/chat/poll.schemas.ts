@@ -13,25 +13,53 @@ import { userRefSchema } from '../directory/user-ref.schema.js';
  * по времени.
  */
 
-/** Вариант ответа: текст (ID выдаёт сервер; в блоке — снапшот). */
-export function normalizePollOptionText(value: string): string {
+/** Символы, невидимые в тексте: мягкий перенос, нулевой ширины и
+ *  направленные маркеры. Удаляются при сохранении; ZWJ (U+200D) и селекторы
+ *  начертания (U+FE0F/U+FE0E) НЕ трогаем — иначе рвутся составные и цветные
+ *  эмодзи. */
+const INVISIBLE_POLL_CHARS = /[\u00AD\u200B\u200C\u200E\u200F\u2060\uFEFF]/gu;
+
+/** Текст вопроса/варианта для ХРАНЕНИЯ: NFC (не NFKC — «№» и дроби остаются
+ *  как ввёл человек), без управляющих и невидимых символов, одиночные пробелы. */
+export function cleanPollText(value: string): string {
   return value
-    .normalize('NFKC')
-    .replace(/[\p{Cf}\p{Cc}\uFE0F\uFE0E]/gu, '')
+    .normalize('NFC')
+    .replace(/\p{Cc}/gu, '')
+    .replace(INVISIBLE_POLL_CHARS, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+/** Ключ сравнения дублей: NFKC (визуально одинаковые формы), без невидимых
+ *  символов и вариационных селекторов, нижний регистр. Для хранения НЕ
+ *  используется — только для проверки повторов. */
+export function pollTextDuplicateKey(value: string): string {
+  return value
+    .normalize('NFKC')
+    .replace(/[\p{Cf}\p{Cc}\uFE0F\uFE0E]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase('ru-RU');
+}
+
+/** Вариант ответа: текст (ID выдаёт сервер; в блоке — снапшот). */
 export const pollOptionInputSchema = z
   .string()
-  .transform(normalizePollOptionText)
+  .transform(cleanPollText)
   .pipe(z.string().min(1).max(100));
 export type PollOptionInput = z.infer<typeof pollOptionInputSchema>;
+
+/** Вопрос: та же очистка, что у вариантов (строка из невидимых символов —
+ *  пустой вопрос). */
+export const pollQuestionInputSchema = z
+  .string()
+  .transform(cleanPollText)
+  .pipe(z.string().min(1).max(300));
 
 /** Настройки и вопрос при создании/правке (до первого голоса). */
 export const pollCreateSchema = z
   .object({
-    question: z.string().trim().min(1).max(300),
+    question: pollQuestionInputSchema,
     options: z.array(pollOptionInputSchema).min(2).max(12),
     /** Несколько вариантов ответа (по умолчанию один). */
     multiple: z.boolean().default(false),
@@ -44,8 +72,7 @@ export const pollCreateSchema = z
   })
   .refine(
     (v) =>
-      new Set(v.options.map((option) => normalizePollOptionText(option).toLocaleLowerCase('ru-RU')))
-        .size === v.options.length,
+      new Set(v.options.map((option) => pollTextDuplicateKey(option))).size === v.options.length,
     { message: 'poll options must be unique', path: ['options'] },
   );
 export type PollCreateBody = z.infer<typeof pollCreateSchema>;
@@ -116,6 +143,8 @@ export const pollViewSchema = z.object({
   canEdit: z.boolean(),
   /** Выгрузка Excel — те же права, что у закрытия. */
   canExport: z.boolean(),
+  /** Может добавить свой вариант: участник, опрос открыт, лимиты 12/3. */
+  canAddOption: z.boolean(),
 });
 export type PollView = z.infer<typeof pollViewSchema>;
 

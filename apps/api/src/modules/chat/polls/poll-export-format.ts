@@ -21,8 +21,15 @@ export const TONE = {
 /** Тонкая сетка таблиц: клеточки листа остаются, но таблицы читаются. */
 const TABLE_BORDER = { borderStyle: 'thin', borderColor: TONE.border } as const;
 
-/** autoFilter — после sheetData и до mergeCells (порядок OOXML). */
-export function autoFilterFeature(ranges: Array<string | null>) {
+/** autoFilter — после sheetData и до mergeCells (порядок OOXML); диапазоны
+ *  только по листам с данными. Excel ждёт и скрытое имя `_FilterDatabase`
+ *  в workbook.xml — без него сортировка фильтра ведёт себя непредсказуемо. */
+export interface AutoFilterRange {
+  sheetName: string;
+  range: string;
+}
+
+export function autoFilterFeature(ranges: Array<AutoFilterRange | null>) {
   return {
     files: {
       transform: {
@@ -32,14 +39,48 @@ export function autoFilterFeature(ranges: Array<string | null>) {
             _options: unknown,
             { sheetIndex }: { sheetIndex: number },
           ) => {
-            const range = ranges[sheetIndex];
+            const range = ranges[sheetIndex]?.range;
             if (!range) return content;
             return content.replace('</sheetData>', `</sheetData><autoFilter ref="${range}"/>`);
+          },
+        },
+        'xl/workbook.xml': {
+          transform: (content: string) => {
+            const names = ranges
+              .map((range, index) =>
+                range
+                  ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${xmlEscape(
+                      `'${range.sheetName.replace(/'/g, "''")}'!${absoluteRange(range.range)}`,
+                    )}</definedName>`
+                  : '',
+              )
+              .join('');
+            if (!names) return content;
+            const definedNames = `<definedNames>${names}</definedNames>`;
+            const marker = content.includes('<calcPr') ? '<calcPr' : '</workbook>';
+            return content.replace(marker, `${definedNames}${marker}`);
           },
         },
       },
     },
   };
+}
+
+function xmlEscape(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+/** A1:H3 → $A$1:$H$3: имена `_FilterDatabase` требуют абсолютных ссылок. */
+function absoluteRange(range: string): string {
+  return range.replace(
+    /([A-Z]+)(\d+)/g,
+    (_match, column: string, row: string) => `$${column}$${row}`,
+  );
 }
 
 /** Номер колонки 1-based → буква Excel (1 → A, 27 → AA). */
@@ -62,17 +103,34 @@ export function formatDateTime(at: Date): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   }).format(at);
 }
 
+/** Excel Formula Injection: текст, начинающийся с = + - @ (в т.ч. после
+ *  пробелов/табов и полноширинных форм), исполняется как формула. Все
+ *  пользовательские строки выгружаем как текст с ведущей кавычкой. */
+const FORMULA_START = /^[\t\r\n]*[=+\-@＝＋－＠]/u;
+
+export function excelSafeText(value: string): string {
+  return FORMULA_START.test(value) ? `'${value}` : value;
+}
+
 export function titleCell(value: string): Cell {
-  return { value, fontWeight: 'bold', fontSize: 18, textColor: TONE.primary };
+  return {
+    value: excelSafeText(value),
+    format: '@',
+    fontWeight: 'bold',
+    fontSize: 18,
+    textColor: TONE.primary,
+  };
 }
 
 /** Вопрос как «пузырь»: зелёная плашка своих сообщений. */
 export function questionCell(value: string): Cell {
   return {
-    value,
+    value: excelSafeText(value),
+    format: '@',
     fontWeight: 'bold',
     fontSize: 13,
     textColor: TONE.foreground,
@@ -80,17 +138,17 @@ export function questionCell(value: string): Cell {
     wrap: true,
     columnSpan: 3,
     alignVertical: 'center',
-    height: 26,
   };
 }
 
 export function labelCell(value: string): Cell {
-  return { value, fontWeight: 'bold', textColor: TONE.muted };
+  return { value: excelSafeText(value), format: '@', fontWeight: 'bold', textColor: TONE.muted };
 }
 
 export function valueCell(value: string, emphasis = false): Cell {
   return {
-    value,
+    value: excelSafeText(value),
+    format: '@',
     textColor: emphasis ? TONE.primary : TONE.foreground,
     fontWeight: emphasis ? 'bold' : undefined,
     wrap: true,
@@ -99,7 +157,8 @@ export function valueCell(value: string, emphasis = false): Cell {
 
 export function headerCell(value: string): Cell {
   return {
-    value,
+    value: excelSafeText(value),
+    format: '@',
     fontWeight: 'bold',
     backgroundColor: TONE.primary,
     textColor: TONE.primaryForeground,
@@ -108,21 +167,22 @@ export function headerCell(value: string): Cell {
     wrap: true,
     align: 'center',
     alignVertical: 'center',
-    height: 24,
   };
 }
 
 export function textCell(
   value: string,
   fill?: string,
-  options: { color?: string; italic?: boolean } = {},
+  options: { color?: string; italic?: boolean; columnSpan?: number } = {},
 ): Cell {
   return {
-    value,
+    value: excelSafeText(value),
+    format: '@',
     wrap: true,
     backgroundColor: fill,
     textColor: options.color,
     fontStyle: options.italic ? 'italic' : undefined,
+    columnSpan: options.columnSpan,
   };
 }
 

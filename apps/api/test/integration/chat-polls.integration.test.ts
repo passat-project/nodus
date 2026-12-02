@@ -226,6 +226,17 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: опросы (integration)', (
         })
       ).status,
     ).toBe(200);
+    // Анонимность: журнал голоса не хранит actorId/ip/user-agent.
+    let voteAudit: { actorId: string | null; ip: string | null; userAgent: string | null } | null =
+      null;
+    for (let attempt = 0; attempt < 20 && voteAudit === null; attempt += 1) {
+      voteAudit = await fx.prisma.auditLog.findFirst({
+        where: { action: 'chat.poll_vote', entityId: message.id },
+        select: { actorId: true, ip: true, userAgent: true },
+      });
+      if (voteAudit === null) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(voteAudit).toMatchObject({ actorId: null, ip: null, userAgent: null });
     expect(
       (await fx.api(alice, 'GET', `/chat/conversations/${conv}/messages/${message.id}/poll/voters`))
         .status,
@@ -249,6 +260,16 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: опросы (integration)', (
     expect(exported.headers.get('content-type')).toContain('spreadsheetml');
     const bytes = new Uint8Array(await exported.arrayBuffer());
     expect(String.fromCharCode(bytes[0]!, bytes[1]!)).toBe('PK');
+    // Аудит выгрузки не теряется при потоковой отдаче (passthrough).
+    let exportedAudit: { actorId: string | null } | null = null;
+    for (let attempt = 0; attempt < 20 && exportedAudit === null; attempt += 1) {
+      exportedAudit = await fx.prisma.auditLog.findFirst({
+        where: { action: 'chat.poll_export', entityId: message.id },
+        select: { actorId: true },
+      });
+      if (exportedAudit === null) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(exportedAudit?.actorId).toBe(alice.id);
   });
 
   it('удалённый опрос недоступен: голос/выгрузка — 404, в ленте его нет', async () => {

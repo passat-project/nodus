@@ -32,11 +32,8 @@ import {
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
-import {
-  MessageDtoMapper,
-  readEverMentionedUserIds,
-  readMentionedUserIds,
-} from './message-dto.mapper.js';
+import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper.js';
+import { readMentionedUserIds } from './message-mentioned.js';
 import { addMentionWatchers, mentionTokenIds, resolveMentionTargets } from './mentions.js';
 import { assertUrgentSendAllowedBy } from './send-urgent.policy.js';
 import type { ClaimedAttachmentRow, MessageRow } from './message-row.js';
@@ -350,7 +347,7 @@ export class MessagesService {
           authorId: userId,
           clientMessageId,
           text: pollDraft?.question ?? body.text,
-          replyToId: body.replyToId ?? null,
+          replyToId: pollDraft === null ? (body.replyToId ?? null) : null,
           replySnapshot,
           threadRootId,
           fwd: null,
@@ -452,13 +449,18 @@ export class MessagesService {
       const members = await this.conversations.listMembers([conversationId], tx);
       // Полный DTO в payload (раунд 3): клиенты применяют событие локально по
       // seq без рефеча («буря рефечей»); собираем из данных транзакции.
-      const payloadMessage = await this.mapper.toFreshDto(inserted, {
-        viewerId: userId,
-        members,
-        replyOriginal: replyOriginalRow,
-        attachments: claimedAttachments,
-        tx,
-      });
+      // Опрос (#1121): DTO viewer-specific (права/итоги автора), в общий
+      // broadcast его класть нельзя — каждый клиент рефечит под себя.
+      const payloadMessage =
+        pollDraft === null
+          ? await this.mapper.toFreshDto(inserted, {
+              viewerId: userId,
+              members,
+              replyOriginal: replyOriginalRow,
+              attachments: claimedAttachments,
+              tx,
+            })
+          : null;
       await this.eventBus.emit(
         tx,
         CHAT_EVENTS.MESSAGE_SENT,
@@ -471,7 +473,7 @@ export class MessagesService {
           forwarded: false,
           urgent,
           mentionedUserIds: mentionMatches,
-          message: payloadMessage,
+          ...(payloadMessage ? { message: payloadMessage } : {}),
         },
         { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
       );

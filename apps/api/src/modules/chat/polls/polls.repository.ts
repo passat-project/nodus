@@ -3,13 +3,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type {
-  PollDraft,
-  PollOptionRow,
-  PollRow,
-  PollSnapshot,
-  PollVoterRow,
-} from './poll.types.js';
+import type { PollDraft, PollOptionRow, PollRow, PollSnapshot } from './poll.types.js';
 
 type PollWithRelations = Prisma.MessagePollGetPayload<{
   include: {
@@ -128,13 +122,16 @@ export class PollsRepository {
         p.created_at AS "createdAt",
         m.author_id AS "authorId",
         m.conversation_id AS "conversationId",
+        m.deleted_at AS "deletedAt",
         c.type AS "conversationType",
         c.title AS "conversationTitle"
       FROM message_polls p
       JOIN messages m ON m.id = p.message_id
       JOIN conversations c ON c.id = m.conversation_id
       WHERE p.message_id = ${messageId}::uuid
-      FOR UPDATE OF p
+      -- Блокируем и опрос, и сообщение: параллельное удаление не должно
+      -- разойтись с голосом/правкой (TOCTOU, #1121).
+      FOR UPDATE OF p, m
     `);
     return rows[0] ?? null;
   }
@@ -244,7 +241,9 @@ export class PollsRepository {
   ): Promise<void> {
     await tx.message.update({
       where: { id: messageId },
-      data: { text, payload: payload as Prisma.InputJsonValue, editedAt: new Date() },
+      // Без editedAt: правка опроса не должна зажигать «изменено»/непрочитанное
+      // (решение #1121); снимок payload обновляется молча.
+      data: { text, payload: payload as Prisma.InputJsonValue },
     });
   }
 
@@ -253,28 +252,6 @@ export class PollsRepository {
   }
 
   /** Голоса по сотрудникам — для списка «кто голосовал» и Excel. */
-  async voters(pollId: string, tx?: TransactionClient): Promise<PollVoterRow[]> {
-    const rows = await this.client(tx).messagePollVote.findMany({
-      where: { pollId },
-      orderBy: { createdAt: 'asc' },
-      select: { userId: true, optionId: true, createdAt: true },
-    });
-    const byUser = new Map<string, PollVoterRow>();
-    for (const row of rows) {
-      const current = byUser.get(row.userId);
-      if (current) {
-        current.optionIds.push(row.optionId);
-        if (row.createdAt > current.votedAt) current.votedAt = row.createdAt;
-      } else {
-        byUser.set(row.userId, {
-          userId: row.userId,
-          optionIds: [row.optionId],
-          votedAt: row.createdAt,
-        });
-      }
-    }
-    return [...byUser.values()];
-  }
 
   private toSnapshot(poll: PollWithRelations): PollSnapshot {
     return {

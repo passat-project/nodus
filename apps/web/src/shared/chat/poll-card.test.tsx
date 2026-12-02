@@ -39,6 +39,7 @@ function pollView(overrides: Partial<PollView> = {}): PollView {
     canClose: false,
     canEdit: false,
     canExport: false,
+    canAddOption: true,
     ...overrides,
   };
 }
@@ -236,5 +237,42 @@ describe('опрос: голос без переголосования (#1121)',
     await waitFor(() =>
       expect(screen.queryByLabelText(ui.chat.poll.addOptionPlaceholder)).toBeNull(),
     );
+  });
+
+  it('мультивыбор с переголосованием: варианты кликабельны, кнопка «Изменить голос»', async () => {
+    renderCard(
+      pollView({
+        multiple: true,
+        totalVoters: 1,
+        totalVotes: 1,
+        resultsVisible: true,
+        myOptionIds: [OPTION_A],
+        options: [
+          { id: OPTION_A, text: 'Первый', votes: 1, mine: true },
+          { id: OPTION_B, text: 'Второй', votes: 0, mine: false },
+        ],
+      }),
+    );
+
+    const change = screen.getByRole('button', { name: ui.chat.poll.changeVote });
+    expect((change as HTMLButtonElement).disabled).toBe(true);
+    const optionB = screen.getByRole('checkbox', { name: /Второй/ }) as HTMLButtonElement;
+    expect(optionB.disabled).toBe(false);
+
+    fireEvent.click(optionB);
+    await waitFor(() => expect((change as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(change);
+    await waitFor(() =>
+      expect(apiMock).toHaveBeenCalledWith(
+        expect.stringContaining('/poll/vote'),
+        expect.objectContaining({ body: { optionIds: [OPTION_A, OPTION_B] } }),
+      ),
+    );
+  });
+
+  it('canAddOption=false (лимит/read-only): строки «Добавить вариант» нет', () => {
+    renderCard(pollView({ canAddOption: false }));
+    expect(screen.queryByRole('button', { name: ui.chat.poll.addOption })).toBeNull();
   });
 });

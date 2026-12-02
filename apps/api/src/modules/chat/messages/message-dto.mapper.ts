@@ -33,12 +33,7 @@ import {
   fallbackRef,
   type ReplySnapshotValue,
 } from './message-reply-preview.js';
-
-/** userId упоминаний из JSONB-колонки (снапшот отправки, #100). */
-export function readMentionedUserIds(row: MessageRow): string[] {
-  const raw = (row.mentionedUserIds ?? null) as string[] | null;
-  return Array.isArray(raw) ? raw : [];
-}
+import { readMentionedUserIds } from './message-mentioned.js';
 
 /** Накопительное множество упомянутых за историю сообщения (#239). */
 export function readEverMentionedUserIds(row: MessageRow): string[] {
@@ -134,8 +129,7 @@ export class MessageDtoMapper {
       readers: computeReadBy(row, cursorsFor(row), ctx.viewerId),
     }));
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
-    // Реакции читаются ДО refs: их userId попадают в общий батч профилей
-    // (тултип «кто поставил» — users в DTO, вердикт 27.09).
+    // Реакции читаются ДО refs: их userId попадают в общий батч профилей (#100).
     const reactions = await this.reactions.reactionsFor(ids);
     const reactionUserIds = new Set(reactions.map((r) => r.userId));
     const [refs, attachments, threadCounts, pinnedIds, replyOriginals, polls] = await Promise.all([
@@ -151,8 +145,7 @@ export class MessageDtoMapper {
 
     const reactionsByMessage = groupBy(reactions, (r) => r.messageId);
     const attachmentsByMessage = groupBy(attachments, (a) => a.messageId);
-    // Личный статус прослушивания голосовых (#1172): один батч-запрос только
-    // когда на странице есть чужие сообщения с голосовыми вложениями.
+    // Личный статус голосовых (#1172): батч только при чужих голосовых.
     const incomingVoiceMessageIds = rows
       .filter(
         (r) =>
@@ -168,9 +161,9 @@ export class MessageDtoMapper {
     const threadCountByRoot = new Map(threadCounts.map((t) => [t.rootId, t.count]));
     const originalById = new Map(replyOriginals.map((o) => [o.id, o]));
 
-    // Превью ПЕРВОЙ ссылки сообщения (#212): карточка только первой (канон
-    // TG/Slack), батч кэша на страницу; надгробие карточки не несёт.
-    const firstUrls = rows.map((row) => extractMessageUrls(row.text)[0] ?? null);
+    const firstUrls = rows.map((row) =>
+      row.kind === 'poll' ? null : (extractMessageUrls(row.text)[0] ?? null),
+    );
     const previews = await this.linkPreviews.previewsForUrls(
       firstUrls.filter((url): url is string => url !== null),
     );

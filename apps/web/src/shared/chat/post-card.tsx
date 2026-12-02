@@ -227,7 +227,7 @@ export function PostCard({
             ВСЕГО контента; медиа — full-bleed без полей (#187); имя → контент
             2px (leading-[19px] короб строки #96). */}
           {message.poll ? (
-            <span className={cn('block px-2.5 pt-[2px] pb-[2px]', showName && 'pt-[2px]')}>
+            <span className={cn('block px-2.5 pb-[2px]', showName ? 'pt-[2px]' : 'pt-2.5')}>
               <PollCard message={message} disabled={reactionsHidden} />
             </span>
           ) : sticker ? (
@@ -278,7 +278,7 @@ export function PostCard({
                     : 'pt-[7px]',
               )}
             >
-              <MessageText text={message.poll ? '' : message.text} />
+              {message.poll ? null : <MessageText text={message.text} />}
               {message.reactions.length > 0 || entityRow || linkRow ? null : (
                 <MetaGhost message={message} mine={mine} onFilled={surface.onFilled} />
               )}

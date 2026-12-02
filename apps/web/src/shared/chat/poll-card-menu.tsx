@@ -23,6 +23,7 @@ export function PollCardMenu({
   messageId,
   poll,
   closedNow,
+  disabled,
   onClose,
   onExport,
   exportPending,
@@ -31,12 +32,13 @@ export function PollCardMenu({
   messageId: string;
   poll: PollView;
   closedNow: boolean;
+  disabled?: boolean;
   onClose: () => void;
   onExport: () => void;
   exportPending: boolean;
 }) {
   const withdraw = usePollWithdraw(conversationId);
-  const canEdit = poll.canEdit;
+  const canEdit = poll.canEdit && !closedNow;
   const canClose = poll.canClose && !closedNow;
   const canExport = poll.canExport;
   const canDelete = poll.canClose;
@@ -50,6 +52,7 @@ export function PollCardMenu({
           type="button"
           variant="ghost"
           size="icon"
+          disabled={disabled}
           className="size-7 shrink-0 text-current/60 hover:bg-current/10 hover:text-current"
           aria-label={ui.chat.poll.menu}
           title={ui.chat.poll.menu}

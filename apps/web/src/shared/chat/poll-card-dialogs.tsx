@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { usePollVoters } from './poll-mutations.js';
@@ -19,8 +20,15 @@ import { usePollVoters } from './poll-mutations.js';
 export function PollMetaLink({ message, disabled }: { message: ChatMessage; disabled?: boolean }) {
   const poll = message.poll;
   if (!poll) return null;
+  // Реакции живут строкой ниже: ссылку поднимаем, чтобы не наезжать на них.
+  const raised = message.reactions.length > 0;
   return (
-    <span className="pointer-events-none absolute inset-x-0 bottom-[3px] flex justify-center pr-6">
+    <span
+      className={cn(
+        'pointer-events-none absolute inset-x-0 flex justify-center pr-14',
+        raised ? 'bottom-[26px]' : 'bottom-[3px]',
+      )}
+    >
       <PollVotersLink
         conversationId={message.conversationId}
         messageId={message.id}
@@ -28,7 +36,11 @@ export function PollMetaLink({ message, disabled }: { message: ChatMessage; disa
         options={poll.options}
         count={poll.totalVoters}
         anonymous={poll.anonymous}
-        resultsVisible={poll.resultsVisible}
+        resultsVisible={
+          poll.resultsVisible ||
+          poll.closed ||
+          (poll.closesAt !== null && new Date(poll.closesAt).getTime() <= Date.now())
+        }
         disabled={disabled}
       />
     </span>

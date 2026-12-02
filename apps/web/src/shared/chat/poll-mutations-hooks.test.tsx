@@ -6,13 +6,19 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { apiMock, apiBlobMock, toastMock } = vi.hoisted(() => ({
+const { apiMock, toastMock } = vi.hoisted(() => ({
   apiMock: vi.fn<(path: string, options?: unknown) => Promise<unknown>>(),
-  apiBlobMock: vi.fn<(path: string) => Promise<{ blob: Blob; fileName: string | null }>>(),
   toastMock: { error: vi.fn(), success: vi.fn() },
 }));
 
-vi.mock('../api-client.js', () => ({ api: apiMock, apiBlob: apiBlobMock }));
+vi.mock('../api-client.js', () => ({
+  api: apiMock,
+  ApiError: class ApiError extends Error {
+    constructor(readonly code: string) {
+      super(code);
+    }
+  },
+}));
 vi.mock('sonner', () => ({ toast: toastMock }));
 
 import { chatKeys } from './chat-keys.js';
@@ -20,7 +26,6 @@ import {
   usePollAddOption,
   usePollClose,
   usePollEdit,
-  usePollExport,
   usePollVote,
   usePollVoters,
   usePollWithdraw,
@@ -54,6 +59,7 @@ function poll(overrides: Partial<PollView> = {}): PollView {
     canClose: false,
     canEdit: false,
     canExport: false,
+    canAddOption: true,
     ...overrides,
   };
 }
@@ -292,7 +298,8 @@ describe('мутации опроса (#1121)', () => {
         failed.result.current.mutateAsync({ messageId: MESSAGE, body }),
       ).rejects.toThrow();
     });
-    expect(toastMock.error).toHaveBeenCalledWith(ui.chat.poll.editError);
+    // Правка показывает причину в окне, а не тостом (без дубля).
+    expect(toastMock.error).not.toHaveBeenCalled();
   });
 
   it('кто голосовал: запрос уходит только при включённом окне', async () => {
@@ -307,38 +314,5 @@ describe('мутации опроса (#1121)', () => {
     expect(apiMock).toHaveBeenCalledWith(
       `/chat/conversations/${CONV}/messages/${MESSAGE}/poll/voters`,
     );
-  });
-
-  it('выгрузка Excel: файл сохраняется с именем из ответа', async () => {
-    apiBlobMock.mockResolvedValue({ blob: new Blob(['xlsx']), fileName: 'Опрос.xlsx' });
-    Object.defineProperty(URL, 'createObjectURL', {
-      writable: true,
-      value: vi.fn(() => 'blob:poll'),
-    });
-    Object.defineProperty(URL, 'revokeObjectURL', { writable: true, value: vi.fn() });
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const { wrapper } = setup();
-
-    const { result } = renderHook(() => usePollExport(CONV), { wrapper });
-    await act(async () => {
-      await result.current.mutateAsync({ messageId: MESSAGE });
-    });
-
-    expect(apiBlobMock).toHaveBeenCalledWith(
-      `/chat/conversations/${CONV}/messages/${MESSAGE}/poll/export.xlsx`,
-    );
-    expect(click).toHaveBeenCalledTimes(1);
-    click.mockRestore();
-  });
-
-  it('выгрузка Excel: ошибка — сообщение', async () => {
-    apiBlobMock.mockRejectedValue(new Error('forbidden'));
-    const { wrapper } = setup();
-
-    const { result } = renderHook(() => usePollExport(CONV), { wrapper });
-    await act(async () => {
-      await expect(result.current.mutateAsync({ messageId: MESSAGE })).rejects.toThrow();
-    });
-    expect(toastMock.error).toHaveBeenCalledWith(ui.chat.poll.exportError);
   });
 });

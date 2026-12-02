@@ -207,7 +207,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const hasReactionsRow = reactionsRow !== undefined || message.reactions.length > 0;
   if (media) {
     return (
-      <Message align={atEnd ? 'end' : 'start'} className="group/msg">
+      <Message
+        align={atEnd ? 'end' : 'start'}
+        className={cn('group/msg', message.poll && '@container')}
+      >
         {avatarSlot === 'avatar' ? (
           <MessageAvatar className="overflow-visible">
             <MessageAuthorAvatar author={message.author} mine={mine} />
@@ -244,7 +247,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
     hasTextColumn: true,
   });
   return (
-    <Message align={atEnd ? 'end' : 'start'} className="group/msg">
+    <Message
+      align={atEnd ? 'end' : 'start'}
+      className={cn('group/msg', message.poll && '@container')}
+    >
       {avatarSlot === 'avatar' ? (
         <MessageAvatar className="overflow-visible">
           <MessageAuthorAvatar author={message.author} mine={mine} />
@@ -290,6 +296,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               // кромке; min-w-28 — чип задаёт ширину ОДНО-СИМВОЛЬНОГО
               // пузыря (не вылезает влево за бордер, вердикт владельца).
               pollBubblePadding(message.poll, message.urgent),
+              // Опрос: 11–17 см, но не шире ленты. Проценты считаются от
+              // пузыря (w-full), а не от shrink-to-fit контента (#1121).
+              message.poll && 'w-fit min-w-[min(11.5cm,100cqw)] max-w-[min(100%,17cm)]',
               tail && (atEnd ? 'rounded-br-none' : 'rounded-bl-none'),
             )}
             style={contentWidth ? { width: contentWidth, maxWidth: '100%' } : undefined}

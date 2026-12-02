@@ -335,6 +335,7 @@ function buildOptimisticPoll(
       canClose: true,
       canEdit: true,
       canExport: true,
+      canAddOption: true,
     },
     block: {
       kind: 'poll',

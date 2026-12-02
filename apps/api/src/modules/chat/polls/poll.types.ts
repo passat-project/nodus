@@ -26,6 +26,8 @@ export interface PollRow {
   conversationTitle: string | null;
   conversationId: string;
   createdAt: Date;
+  /** Надгробие сообщения: проверяется под блокировкой (TOCTOU, #1121). */
+  deletedAt?: Date | null;
 }
 
 export interface PollOptionRow {
@@ -41,13 +43,6 @@ export interface PollVoteRow {
   optionId: string;
   userId: string;
   createdAt: Date;
-}
-
-/** Голос одного сотрудника (для списка «кто голосовал» и Excel). */
-export interface PollVoterRow {
-  userId: string;
-  optionIds: string[];
-  votedAt: Date;
 }
 
 /** Полный снимок опроса для сборки PollView. */

@@ -120,7 +120,10 @@ function service(options: {
         ],
     ),
   };
-  const userProfiles = { findExportProfiles: vi.fn(async () => profiles) };
+  const userProfiles = {
+    findExportProfiles: vi.fn(async () => profiles),
+    filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
+  };
   return {
     instance: new PollExportService(
       polls as never,
@@ -161,16 +164,27 @@ describe('PollExportService (#1121)', () => {
     expect(JSON.stringify(sheets)).toContain('Анонимный');
   });
 
-  it('фильтры: autoFilter добавлен на листы', async () => {
+  it('фильтры: только таблицы с данными, без сводки и пустых строк', async () => {
     const { instance } = service({});
     await instance.build(AUTHOR, CONVERSATION_ID, MESSAGE_ID);
     const feature = writer.options?.features?.[0];
     const transform = feature?.files?.transform?.['xl/worksheets/sheet{id}.xml']?.transform;
     expect(transform).toBeTypeOf('function');
     const xml = '<worksheet><sheetData><row/></sheetData><mergeCells/></worksheet>';
-    const summary = transform!(xml, {}, { sheetIndex: 0 });
-    expect(summary).toContain('<autoFilter ref="A11:C13"/>');
-    expect(summary.indexOf('<autoFilter')).toBeLessThan(summary.indexOf('<mergeCells'));
+    // Сводка — отчёт: автофильтра нет, даже если в ней есть таблица вариантов.
+    expect(transform!(xml, {}, { sheetIndex: 0 })).toBe(xml);
+    // Голоса: шапка + 2 строки.
+    const votes = transform!(xml, {}, { sheetIndex: 1 });
+    expect(votes).toContain('<autoFilter ref="A1:H3"/>');
+    expect(votes.indexOf('<autoFilter')).toBeLessThan(votes.indexOf('<mergeCells'));
+    // Не голосовали: шапка + 1 строка (автор).
+    expect(transform!(xml, {}, { sheetIndex: 2 })).toContain('<autoFilter ref="A1:D2"/>');
+
+    const workbook = feature?.files?.transform?.['xl/workbook.xml']?.transform;
+    expect(workbook).toBeTypeOf('function');
+    const defined = workbook!('<workbook><sheets/></workbook>', {}, { sheetIndex: 0 });
+    expect(defined).toContain('_xlnm._FilterDatabase');
+    expect(defined).toContain('&apos;Голоса&apos;!$A$1:$H$3');
   });
 
   it('оформление в тонах портала: индиго шапки, зелёная плашка вопроса', async () => {

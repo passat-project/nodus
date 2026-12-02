@@ -80,6 +80,7 @@ function pollView(overrides: Partial<PollView> = {}): PollView {
     canClose: false,
     canEdit: true,
     canExport: false,
+    canAddOption: true,
     ...overrides,
   };
 }
@@ -224,14 +225,16 @@ describe('окно создания опроса (#1121)', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('ошибка отправки: окно не закрывается и объясняет причину', async () => {
+  it('ошибка отправки: окно не закрывается, причина — одним тостом пути отправки', async () => {
     mocks.send.mockRejectedValueOnce(new Error('network'));
     setup({ conversationId: 'c1' });
     fillBase();
 
     fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.send }));
 
-    expect(await screen.findByText(ui.chat.poll.createError)).toBeTruthy();
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
     expect(mocks.close).not.toHaveBeenCalled();
+    // Инлайн-дубль не рисуем: тост даёт общий путь отправки.
+    expect(screen.queryByText(ui.chat.poll.createError)).toBeNull();
   });
 });

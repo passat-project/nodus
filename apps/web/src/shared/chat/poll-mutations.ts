@@ -1,15 +1,33 @@
 import type { ChatMessage, PollEditBody, PollVotersResult } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { api, apiBlob } from '../api-client.js';
+import { api, apiBlob, ApiError } from '../api-client.js';
 import { chatKeys } from './chat-keys.js';
 import { mapMessage, restoreSnapshot, snapshotMessages } from './message-cache.js';
 
 /** Ключ кэша «кто голосовал» — один для аватаров карточки и окна (#1121). */
 function pollVotersKey(conversationId: string, messageId: string) {
   return [...chatKeys.all, 'poll-voters', conversationId, messageId] as const;
+}
+
+/** Текст ошибки опроса: серверный CHAT_POLL_* понятнее общего тоста. */
+export function pollErrorText(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    const mapped = errorMessages[error.code as ErrorCode];
+    if (mapped) return mapped;
+  }
+  return fallback;
+}
+
+/** Сбросить кэш «кто голосовал» (голоса/закрытие/правка/автозакрытие). */
+export function invalidatePollVoters(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string,
+): void {
+  void queryClient.invalidateQueries({ queryKey: pollVotersKey(conversationId, messageId) });
 }
 
 /** Прогноз голоса (#1121): мгновенно пересчитать счётчики и «мой голос».
@@ -67,9 +85,9 @@ export function usePollVote(conversationId: string) {
       );
       return { snapshot };
     },
-    onError: (_error, _vars, context) => {
+    onError: (error, _vars, context) => {
       if (context) restoreSnapshot(qc, context.snapshot);
-      toast.error(ui.chat.poll.voteError);
+      toast.error(pollErrorText(error, ui.chat.poll.voteError));
     },
     onSuccess: (server, vars) => {
       mapMessage(qc, conversationId, vars.messageId, () => server);
@@ -118,7 +136,7 @@ export function usePollAddOption(conversationId: string) {
         `/chat/conversations/${conversationId}/messages/${vars.messageId}/poll/options`,
         { method: 'POST', body: { text: vars.text } },
       ),
-    onError: () => toast.error(ui.chat.poll.addOptionError),
+    onError: (error) => toast.error(pollErrorText(error, ui.chat.poll.addOptionError)),
     onSuccess: (server, vars) => {
       mapMessage(qc, conversationId, vars.messageId, () => server);
       toast.success(ui.chat.poll.addOptionAdded);
@@ -144,9 +162,9 @@ export function usePollWithdraw(conversationId: string) {
       mapMessage(qc, conversationId, vars.messageId, (message) => predictPollWithdraw(message));
       return { snapshot };
     },
-    onError: (_error, _vars, context) => {
+    onError: (error, _vars, context) => {
       if (context) restoreSnapshot(qc, context.snapshot);
-      toast.error(ui.chat.poll.withdrawError);
+      toast.error(pollErrorText(error, ui.chat.poll.withdrawError));
     },
     onSuccess: (server, vars) => {
       mapMessage(qc, conversationId, vars.messageId, () => server);
@@ -190,9 +208,9 @@ export function usePollWithdraw(conversationId: string) {
       );
       return { snapshot };
     },
-    onError: (_error, _vars, context) => {
+    onError: (error, _vars, context) => {
       if (context) restoreSnapshot(qc, context.snapshot);
-      toast.error(ui.chat.poll.closeError);
+      toast.error(pollErrorText(error, ui.chat.poll.closeError));
     },
     onSuccess: (server, vars) => {
       mapMessage(qc, conversationId, vars.messageId, () => server);
@@ -212,7 +230,6 @@ export function usePollEdit(conversationId: string) {
         method: 'PATCH',
         body: vars.body,
       }),
-    onError: () => toast.error(ui.chat.poll.editError),
     onSuccess: (server, vars) => {
       mapMessage(qc, conversationId, vars.messageId, () => server);
     },
@@ -243,7 +260,7 @@ export function usePollExport(conversationId: string) {
     onSuccess: ({ blob, fileName }) => {
       saveBlob(blob, fileName ?? `${ui.chat.poll.exportFilePrefix}.xlsx`);
     },
-    onError: () => toast.error(ui.chat.poll.exportError),
+    onError: (error) => toast.error(pollErrorText(error, ui.chat.poll.exportError)),
   });
 }
 

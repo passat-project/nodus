@@ -73,6 +73,31 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     vi.useRealTimers();
   });
 
+  it('poll-события: лента и «кто голосовал»; правка — ещё пин-бар и список бесед', () => {
+    vi.useFakeTimers();
+    const { client, invalidateQueries } = fakeQueryClient();
+    const invalidator = createRealtimeInvalidator(client as never);
+
+    invalidator.handle(envelope('chat.poll_vote', { conversationId: CONV }));
+    flushWindows();
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat', 'messages', CONV] });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['chat', 'poll-voters', CONV],
+    });
+    expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ['chat', 'pins', CONV] });
+
+    invalidateQueries.mockClear();
+    invalidator.handle(envelope('chat.poll_edited', { conversationId: CONV }));
+    flushWindows();
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat', 'pins', CONV] });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['chat', 'conversations'],
+      exact: true,
+    });
+    invalidator.dispose();
+    vi.useRealTimers();
+  });
+
   it('бурст 30 событий одной беседы: каждый ключ ОДИН раз за окно (гистерезис)', () => {
     vi.useFakeTimers();
     const { client, invalidateQueries } = fakeQueryClient();

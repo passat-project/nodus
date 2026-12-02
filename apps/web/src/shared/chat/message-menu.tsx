@@ -162,6 +162,7 @@ export function MessageMenu({
     ? {
         items: buildSelectionItems({
           hideFavorite,
+          forwardable: (messagesOfSelection?.() ?? []).every((item) => item.kind !== 'poll'),
           selectionPending,
           onFavoriteSelected: () => {
             // Порядок цепочки = порядок выделения → поток «Избранного» (#171).

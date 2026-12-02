@@ -85,7 +85,12 @@ function setup(withPolls = true) {
   };
   const mapper = { toFreshDto: vi.fn(async () => FRESH_DTO), toDtos: vi.fn() };
   const polls = { createForMessage: vi.fn(async () => undefined) };
-  const eventBus = { emit: vi.fn(async () => undefined) };
+  const eventBus = {
+    emit: vi.fn(async (...args: unknown[]) => {
+      void args;
+      return undefined;
+    }),
+  };
   const service = new MessagesService(
     repo as never,
     repo as never,
@@ -171,6 +176,10 @@ describe('MessagesService: отправка опроса (#1121)', () => {
       expect.objectContaining({ messageId: 'msg-new', conversationId: CONV }),
       expect.anything(),
     );
+    // Права и итоги опроса viewer-specific: в общий broadcast DTO не уходит,
+    // клиенты рефечат событие под текущего зрителя (#1121).
+    const payload = eventBus.emit.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect('message' in payload).toBe(false);
   });
 
   it('принудительно корневой и не важный даже при обходе схемы', async () => {

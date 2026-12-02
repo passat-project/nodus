@@ -21,6 +21,18 @@ import { maskTokenPath } from '../logging/mask-token-path.js';
  * Сбой записи аудита не роняет ответ пользователю — ошибка уходит в лог
  * (аудит восстанавливается по event log, I9).
  */
+/** Ответ-сообщение опроса с anonymous=true: журнал не должен раскрывать
+ *  голосующего (ни actorId, ни ip/UA) — анонимность опроса (#1121). */
+function isAnonymousPollBody(body: unknown): boolean {
+  if (body === null || typeof body !== 'object' || !('poll' in body)) return false;
+  const poll = (body as { poll?: unknown }).poll;
+  return (
+    poll !== null &&
+    typeof poll === 'object' &&
+    (poll as { anonymous?: unknown }).anonymous === true
+  );
+}
+
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
   constructor(
@@ -78,9 +90,12 @@ export class AuditInterceptor implements NestInterceptor {
               : undefined;
           const entityId =
             bodyId ?? (typeof bodyEntryId === 'string' ? bodyEntryId : undefined) ?? paramId;
+          // Анонимный опрос: личность голосующего не пишем ни в actorId,
+          // ни в ip/user-agent (нарушило бы анонимность, #1121).
+          const anonymousPoll = isAnonymousPollBody(body);
           this.audit
             .append({
-              actorId: user?.id ?? null,
+              actorId: anonymousPoll ? null : (user?.id ?? null),
               action: metadata.action,
               entityType: metadata.entity,
               entityId,
@@ -91,8 +106,8 @@ export class AuditInterceptor implements NestInterceptor {
                 statusCode: reply.statusCode,
                 traceId: String(request.id),
               },
-              ip: request.ip,
-              userAgent: request.headers['user-agent'],
+              ip: anonymousPoll ? undefined : request.ip,
+              userAgent: anonymousPoll ? undefined : request.headers['user-agent'],
             })
             .catch((error: unknown) =>
               this.logger.error({ err: error, action: metadata.action }, 'Audit write failed'),
