@@ -59,6 +59,13 @@ export interface TaskResultSnapshot {
   text: string;
 }
 
+/** Агрегированная статистика поручений записи-источника (#465). */
+export interface TaskOriginStats {
+  total: number;
+  closed: number;
+  spentMinutes: number;
+}
+
 export interface TaskOriginReader {
   /** Живые задачи, созданные из записи, ВИДИМЫЕ смотрящему (та же функция
    *  видимости, что карточка/списки задач). Порядок created_at, id; не
@@ -86,4 +93,12 @@ export interface TaskOriginReader {
    *  включает участников поручений). Удалённая или несуществующая задача —
    *  null; итога нет — пустой текст. */
   resultSnapshot(taskId: string, tx?: TransactionClient): Promise<TaskResultSnapshot | null>;
+
+  /** Агрегаты всех живых поручений записи (всего, завершено, сумма часов с
+   *  подзадачами в минутах) — денормализация колонок журнала писем (#465). */
+  statsForSource?(source: TaskOriginSource, tx?: TransactionClient): Promise<TaskOriginStats>;
+
+  /** Ищет id исходного письма по задаче (включая подзадачи поручения до 16
+   *  уровней вверх по parentId) для обновления часов письма (#465). */
+  rootLetterOriginOf?(taskId: string, tx?: TransactionClient): Promise<string | null>;
 }

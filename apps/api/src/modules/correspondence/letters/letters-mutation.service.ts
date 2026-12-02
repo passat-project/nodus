@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -19,45 +19,29 @@ import {
 } from '../../../core/ports/user-profile.port.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import { canRegisterLetters, letterAccessOf } from '../access/letter-access.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import {
   LetterAttachedRefsRepository,
   type LetterAttachedRefInput,
 } from './letter-attached-refs.repository.js';
 import { LetterAttachedRefsValidator, sameAttachedRefs } from './letter-attached-refs.validator.js';
-import { LetterFieldsValidator, type RegistrationValues } from './letter-fields.validator.js';
+import { LetterFieldsValidator } from './letter-fields.validator.js';
 import { LetterFieldsWriter } from './letter-fields.writer.js';
 import { LetterFormulaService } from './letter-formula.service.js';
+import {
+  canEditLetterRow,
+  hasIncomingOnlyFields,
+  registrationValuesOf,
+} from './letter-query-where.js';
 import { roundParticipantIdsFromCustomFields } from './letters-outgoing.service.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
-import type { LetterDetailRow } from './letter-row.js';
-
-/** Строка письма → значения регистрации: PATCH строит их под замком строки
- *  (#646), чтобы параллельная правка не потеряла чужие изменения. */
-function registrationValuesOf(row: LetterDetailRow): RegistrationValues {
-  return {
-    counterpartyId: row.counterpartyId ?? '',
-    signerId: row.signerId,
-    theirNumber: row.theirNumber ?? '',
-    theirDate: row.theirDate ? row.theirDate.toISOString().slice(0, 10) : '',
-    subject: row.subject ?? '',
-    receiptMethodId: row.receiptMethodId ?? '',
-    projectId: row.projectId,
-    addresseeId: row.addresseeId ?? '',
-    responseDeadline: row.responseDeadline ? row.responseDeadline.toISOString().slice(0, 10) : null,
-    // Правка не касается связей «ответ на» (Р5) — в RegistrationValues
-    // поле присутствует, но PATCH его не меняет.
-    replyToLetterId: null,
-  };
-}
 
 /**
  * Мутации писем (#55): правка реквизитов (В3; редизайн #56 — и
  * незарегистрированного по месту в карточке; #461 — флаг конфиденциальности
  * и строки приложенных), удаление спама (Р12), присоединение к обсуждению
  * (Р10), приглашение коллеги и личный признак «просмотрено» (редизайн #56).
- * Все — в транзакциях вызывающего слоя; ручное создание с файлами —
- * `LettersManualCreateService`.
  */
 @Injectable()
 export class LettersMutationService {
@@ -73,55 +57,29 @@ export class LettersMutationService {
     private readonly eventBus: EventBus,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
-  /** `PATCH /letters/:id` — правка реквизитов письма:
-   *  - входящее: канцелярия по месту в карточке (редизайн #56);
-   *  - исходящее в черновике (#464): автор, участники обсуждения и канцелярия;
-   *  - исходящее после выхода из черновика: только канцелярия. */
+  /** `PATCH /letters/:id` — правка реквизитов письма канцелярией или автором черновика. */
   async update(user: AuthUser, id: string, body: UpdateLetterBody): Promise<LetterDetail> {
     const row = await this.query.visibleRow(user, id);
     const initialParticipants = await this.repo.participants(id);
-    const canEdit = (
-      target: LetterDetailRow,
-      members: readonly { userId: string; role: string }[],
-    ) => {
-      const isParticipant =
-        members.some((p) => p.userId === user.id) || target.addresseeId === user.id;
-      const isDiscussionMember = members.some(
-        (p) => p.userId === user.id && p.role === 'participant',
-      );
-      return letterAccessOf(user, target, isParticipant, isDiscussionMember).canEdit;
-    };
-    if (!canEdit(row, initialParticipants)) {
+    if (!canEditLetterRow(user, row, initialParticipants)) {
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
     }
     if (body.addresseeId !== undefined && row.registeredAt !== null) {
-      // Адресат и номер не меняются после регистрации.
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
     }
-    // Автору/участнику черновика без права регистрации недоступны входящие реквизиты.
-    if (
-      !canRegisterLetters(user) &&
-      (body.theirNumber !== undefined ||
-        body.theirDate !== undefined ||
-        body.receiptMethodId !== undefined ||
-        body.addresseeId !== undefined ||
-        body.responseDeadline !== undefined ||
-        body.attachedRefs !== undefined)
-    ) {
+    if (!canRegisterLetters(user) && hasIncomingOnlyFields(body)) {
       throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter fields are not editable');
     }
     const today = companyDate(new Date());
     await this.txRunner.run(async (tx) => {
-      // Read-modify-write `custom_fields` — только под замком строки (#646):
-      // иначе два параллельных PATCH по разным атрибутам теряют значения
-      // друг друга (у задач и проектов этот путь уже закрыт; письма — нет).
       await this.repo.lock(tx, id);
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
       const freshParticipants = await this.repo.participants(id, tx);
-      if (!canEdit(fresh, freshParticipants)) {
+      if (!canEditLetterRow(user, fresh, freshParticipants)) {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Letter is not editable');
       }
       if (body.addresseeId !== undefined && fresh.registeredAt !== null) {
@@ -206,6 +164,11 @@ export class LettersMutationService {
       // Если изменились согласующие или подписанты исходящего (#464) —
       // зеркалим их в `letter_participants` (роль `'round'`), чтобы дать им
       // видимость черновика и доступ в чат письма без чтения JSONB в SQL.
+      const updatedForRouting = {
+        ...fresh,
+        confidential: body.confidential ?? fresh.confidential,
+        addresseeId: (data.addresseeId as string | null | undefined) ?? fresh.addresseeId,
+      };
       if (
         fresh.direction === 'outgoing' &&
         (changedFieldIds.includes(OUTGOING_FIELD_IDS.approvers) ||
@@ -219,15 +182,22 @@ export class LettersMutationService {
           roundParticipantIdsFromCustomFields(nextCf),
         );
         if (diff.added.length > 0 || diff.removed.length > 0) {
+          const partRouting = this.audience
+            ? await this.audience.routingFor(updatedForRouting, tx, [
+                ...diff.added,
+                ...diff.removed,
+              ])
+            : {};
           await this.eventBus.emit(
             tx,
             CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-            { letterId: id, added: diff.added, removed: diff.removed },
+            { letterId: id, added: diff.added, removed: diff.removed, ...partRouting },
             { actorId: user.id, aggregateType: 'letter', aggregateId: id },
           );
         }
       }
       if (attachedRows !== null) await this.attached.replace(tx, id, attachedRows);
+      const routing = this.audience ? await this.audience.routingFor(updatedForRouting, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
@@ -243,6 +213,7 @@ export class LettersMutationService {
             : body.confidential === false
               ? { confidential: false }
               : {}),
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: id },
       );
@@ -263,10 +234,11 @@ export class LettersMutationService {
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
       await this.repo.tombstone(tx, id);
+      const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_DELETED,
-        { letterId: id, fileIds },
+        { letterId: id, fileIds, ...routing },
         { actorId: user.id, aggregateType: 'letter', aggregateId: id },
       );
     });
@@ -299,10 +271,13 @@ export class LettersMutationService {
       await this.repo.lock(tx, id);
       const created = await this.repo.addParticipant(tx, id, userId);
       if (created) {
+        const fresh = await this.repo.findDetailById(id, tx);
+        const routing =
+          this.audience && fresh ? await this.audience.routingFor(fresh, tx, [userId]) : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          { letterId: id, added: [userId], removed: [] },
+          { letterId: id, added: [userId], removed: [], ...routing },
           { actorId: user.id, aggregateType: 'letter', aggregateId: id },
         );
       }
@@ -344,10 +319,11 @@ export class LettersMutationService {
         if (await this.repo.addParticipant(tx, id, userId)) added.push(userId);
       }
       if (added.length > 0) {
+        const routing = this.audience ? await this.audience.routingFor(fresh, tx, added) : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          { letterId: id, added, removed: [] },
+          { letterId: id, added, removed: [], ...routing },
           { actorId: user.id, aggregateType: 'letter', aggregateId: id },
         );
       }

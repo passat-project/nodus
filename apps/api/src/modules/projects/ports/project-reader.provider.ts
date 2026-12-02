@@ -412,6 +412,19 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     if (ids.length === 0 || !(await this.enabled())) return [];
     return this.toRefs(await this.projects.refsByIds([...ids]));
   }
+
+  /** Видимые актору проекты портфеля (#465): пересечение проектов портфеля
+   *  с видимым срезом — секретные чужие проекты никогда не раскрываются. */
+  async visibleProjectIdsInPortfolio(actor: ProjectActor, portfolioId: string): Promise<string[]> {
+    if (!(await this.enabled())) return [];
+    const [scope, ids] = await Promise.all([
+      this.viewScopeFor(actor),
+      this.projects.idsByPortfolio(portfolioId),
+    ]);
+    if (ids.length === 0) return [];
+    const visible = new Set(scope.visibleProjectIds);
+    return ids.filter((id) => visible.has(id));
+  }
 }
 
 /** Значения строки ссылки с наложением формульного состояния (#657). */

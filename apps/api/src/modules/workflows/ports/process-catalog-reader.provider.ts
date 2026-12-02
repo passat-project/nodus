@@ -184,6 +184,7 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return stages.map((s) => ({
       id: s.id,
       workflowId: s.workflowId,
+      code: s.code ?? null,
       sortOrder: s.sortOrder,
       systemState: s.systemState,
       outcome: s.outcome,

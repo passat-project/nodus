@@ -49,11 +49,18 @@ describe('letter-query-where (#464)', () => {
     expect(where.OR).toContainEqual({ signedById: 'u-1' });
   });
 
-  it('boxWhere разделяет new (только incoming), incoming, outgoing и общий реестр', () => {
+  it('boxWhere разделяет new (только incoming и не закрытые), closed_unregistered, incoming, outgoing и общий реестр', () => {
     expect(boxWhere({ box: 'new', limit: 20 })).toEqual({
       deletedAt: null,
       registeredAt: null,
       direction: 'incoming',
+      systemState: { not: 'closed' },
+    });
+    expect(boxWhere({ box: 'new', preset: 'closed_unregistered', limit: 20 })).toEqual({
+      deletedAt: null,
+      registeredAt: null,
+      direction: 'incoming',
+      systemState: 'closed',
     });
     expect(boxWhere({ box: 'incoming', limit: 20 })).toEqual({
       deletedAt: null,

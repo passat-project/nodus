@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { ChatPortsModule } from '../chat/chat-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
@@ -16,11 +17,14 @@ import {
   LetterAssignmentMembersRunner,
   LetterAssignmentParticipantsHandler,
 } from './events/letter-assignment-members.handler.js';
+import { LetterAssignmentStatsHandler } from './events/letter-assignment-stats.handler.js';
+import { LetterAudienceService } from './events/letter-audience.service.js';
 import { LetterFormulaLifecycleHandler } from './events/letter-formula-lifecycle.handler.js';
 import {
   LetterHoldersHandler,
   LetterHoldersPublishedHandler,
   LetterHoldersRunner,
+  LetterHoldersUserDeactivatedHandler,
 } from './events/letter-holders.handler.js';
 import {
   LetterFormulaDefinitionHandler,
@@ -45,6 +49,8 @@ import { LetterAttachedRefsRepository } from './letters/letter-attached-refs.rep
 import { LetterAttachedRefsValidator } from './letters/letter-attached-refs.validator.js';
 import { LetterAssignmentsService } from './letters/letter-assignments.service.js';
 import { LetterAttachmentsRepository } from './letters/letter-attachments.repository.js';
+import { LetterCountersRepository } from './letters/letter-counters.repository.js';
+import { LetterCountersService } from './letters/letter-counters.service.js';
 import { LetterDtoMapper } from './letters/letter-dto.mapper.js';
 import { LetterFieldsValidator } from './letters/letter-fields.validator.js';
 import { LetterFieldsWriter } from './letters/letter-fields.writer.js';
@@ -115,6 +121,8 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     // читаются только портом `TASK_ORIGIN_READER` (I3); циклов модулей нет —
     // TasksPortsModule тянет порты проектов/атрибутов/движка, а не наш модуль.
     TasksPortsModule,
+    // Read-порт чата (#465): батчевый индикатор «Новое в чате» для строк журнала.
+    ChatPortsModule,
     MailModule,
   ],
   controllers: [
@@ -144,6 +152,14 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterHoldersRunner,
     LetterHoldersHandler,
     LetterHoldersPublishedHandler,
+    LetterHoldersUserDeactivatedHandler,
+    // Адресная маршрутизация realtime-событий корреспонденции (#465).
+    LetterAudienceService,
+    // Проекция колонок «Поручения» и «Часы» по событиям задач (#465).
+    LetterAssignmentStatsHandler,
+    // Счётчики значка «Корреспонденция» и вкладки «Новые» (#465).
+    LetterCountersRepository,
+    LetterCountersService,
     // Уборка значений удалённого атрибута (#582): событие custom_field.definition_changed.
     LetterFieldValuesCleanupHandler,
     // Круг письма по поручениям (#463): события задач пересобирают роль `task`

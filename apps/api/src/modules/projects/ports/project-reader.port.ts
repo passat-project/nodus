@@ -151,6 +151,9 @@ export interface ProjectReader {
     nodeKindIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<NumberProjectContexts>;
+
+  /** Видимые актору проекты указанного портфеля (#465: фильтр журнала писем по портфелю). */
+  visibleProjectIdsInPortfolio?(actor: ProjectActor, portfolioId: string): Promise<string[]>;
 }
 
 /**

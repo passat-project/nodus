@@ -14,6 +14,7 @@ import type {
   WorkflowEntityStage,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 
@@ -30,6 +31,7 @@ export class LetterStageMover {
     private readonly letters: LettersRepository,
     private readonly eventBus: EventBus,
     @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async apply(
@@ -120,6 +122,18 @@ export class LetterStageMover {
     };
     await this.letters.update(tx, letter.id, data);
 
+    const needFresh =
+      Boolean(this.audience) || (letter.direction === 'outgoing' && target.code === 'sent');
+    const freshAfterUpdate = (needFresh && typeof this.letters.findDetailById === 'function'
+      ? await this.letters.findDetailById(letter.id, tx)
+      : null) ?? {
+      ...letter,
+      systemState: target.systemState,
+      registeredAt: numbering ? numbering.assignedAt : letter.registeredAt,
+      registrarId: numbering ? actorId : letter.registrarId,
+    };
+    const routing = this.audience ? await this.audience.routingFor(freshAfterUpdate, tx) : {};
+
     const stageChanged: LetterStageChangedPayload = {
       letterId: letter.id,
       fromStageId: letter.stageId,
@@ -136,6 +150,7 @@ export class LetterStageMover {
       ...(meta.fromStageName ? { fromStageName: meta.fromStageName } : {}),
       ...(meta.comment ? { comment: meta.comment } : {}),
       ...(meta.commentLabel ? { commentLabel: meta.commentLabel } : {}),
+      ...routing,
     };
     await this.eventBus.emit(tx, CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED, stageChanged, {
       actorId,
@@ -156,6 +171,7 @@ export class LetterStageMover {
           changes: [{ field: 'confidential', from: confidential.from ?? false, to: true }],
           confidential: true,
           fileIds: await this.letters.fileIds(letter.id),
+          ...routing,
         },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },
       );
@@ -209,34 +225,36 @@ export class LetterStageMover {
           projectId: letter.projectId,
           ...(replyToLetterId ? { replyToLetterId } : {}),
           ...(replyToResolverId ? { replyToResolverId } : {}),
+          ...routing,
         },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },
       );
     }
     if (letter.direction === 'outgoing' && target.code === 'sent') {
-      const fresh = (await this.letters.findDetailById(letter.id, tx)) ?? letter;
-      const sentEmails = fresh.sentToEmails as { to?: string[]; cc?: string[] } | null;
+      const sentEmails = freshAfterUpdate.sentToEmails as { to?: string[]; cc?: string[] } | null;
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_SENT,
         {
           letterId: letter.id,
-          regNumber: fresh.regNumber,
-          sentAt: (fresh.sentAt ?? new Date()).toISOString(),
-          sendMethodId: fresh.sendMethodId,
+          regNumber: freshAfterUpdate.regNumber,
+          sentAt: (freshAfterUpdate.sentAt ?? new Date()).toISOString(),
+          sendMethodId: freshAfterUpdate.sendMethodId,
           viaEmail: Boolean(sentEmails?.to?.length),
           ...(sentEmails?.to?.length ? { toEmails: sentEmails.to } : {}),
-          messageId: fresh.mailMessageId ?? null,
-          authorId: fresh.createdBy,
+          messageId: freshAfterUpdate.mailMessageId ?? null,
+          authorId: freshAfterUpdate.createdBy,
+          ...routing,
         },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },
       );
     }
     if (target.code === 'not_registered') {
+      const regRouting = this.audience ? await this.audience.registrarsRouting(tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_CLOSED_UNREGISTERED,
-        { letterId: letter.id },
+        { letterId: letter.id, ...regRouting },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },
       );
     }

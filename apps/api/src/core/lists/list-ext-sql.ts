@@ -40,6 +40,7 @@ export type ListCfDef = Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>;
 export interface CatalogStageFlag {
   id: string;
   workflowId: string;
+  code?: string | null;
   sortOrder: number;
   systemState: string;
   outcome: string | null;
@@ -420,6 +421,9 @@ export function keysetAfterSql(
   if (cursor.o.length !== sorts.length) {
     throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
   }
+  if (sorts.length === 0) {
+    return Prisma.sql`${ctx.idExpr} > ${cursor.id}::uuid`;
+  }
   const keys = sorts.map((sort, index) => ({
     field: fieldSql(sort.field, ctx),
     dir: sort.dir,
@@ -463,11 +467,12 @@ export function totalSelectSql(total: ListTotal, ctx: ListSqlContext): Prisma.Sq
     : Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::text`;
 }
 
-/** Поле суммируемо: системный «Номер» или числовой атрибут. */
+/** Поле суммируемо: системное числовое (`number`, `assignmentsCount`, `spentMinutes`) или числовой атрибут. */
 function isNumericTotal(field: ListField, ctx: ListSqlContext): boolean {
-  if (field === 'number') return true;
   const cfId = customFieldIdOfKey(field);
-  if (cfId === null) return false;
+  if (cfId === null) {
+    return field === 'number' || ctx.systemExpr[field as ListSystemField]?.cast === 'numeric';
+  }
   const def = ctx.defs.get(cfId);
   return def?.type === 'number' || def?.type === 'duration' || def?.type === 'money';
 }

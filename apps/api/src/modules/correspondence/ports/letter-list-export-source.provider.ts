@@ -1,12 +1,15 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  ErrorCode,
   listsStrings,
   type AuthUser,
   type CustomFieldDefinition,
   type ListEntity,
+  type ListLettersQuery,
   type ListSort,
 } from '@nodus/contracts';
 
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   buildStageFlagIndex,
@@ -14,6 +17,7 @@ import {
   type ListExtCursor,
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
+import { companyDate } from '../../../core/time/company-time.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import {
   COUNTERPARTY_READER,
@@ -23,6 +27,10 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
+  DICTIONARY_READER,
+  type DictionaryReader,
+} from '../../dictionaries/ports/dictionary-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -37,16 +45,27 @@ import type {
   ListExportRow,
   ListExportSource,
 } from '../../views/list-export-source.port.js';
-import { LettersExtRepository, letterListSqlContext } from '../letters/letters-ext.repository.js';
-import { canViewConfidential } from '../access/letter-access.js';
+import { canRegisterLetters, canViewConfidential } from '../access/letter-access.js';
+import {
+  extractJournalStages,
+  journalFiltersSql,
+  presetSql,
+} from '../letters/letter-journal-sql.js';
+import {
+  LettersExtRepository,
+  letterListSqlContext,
+  type LetterExportRow,
+} from '../letters/letters-ext.repository.js';
 
 /** Порция строк между разрешениями имён. */
 const CHUNK = 500;
+const SEARCH_COUNTERPARTIES = 50;
 
 /**
- * Источник строк выгрузки CSV «письма» (#435): та же видимость ящика и
- * конфиденциальности, рамка и фильтр, что у ext-списка писем. Корреспондент —
- * имя из справочника, адресат — профиль, статус/тип — каталог «Процессов».
+ * Источник строк выгрузки CSV «письма» (#435, #465): та же видимость ящика и
+ * конфиденциальности, рамка, пресеты, фильтры и все 19 системных колонок, что
+ * у ext-списка писем. Посторонним конфиденциальные письма и чужие черновики
+ * в выгрузку не попадают.
  */
 @Injectable()
 export class LetterListExportSource implements ListExportSource {
@@ -57,6 +76,7 @@ export class LetterListExportSource implements ListExportSource {
     @Inject(COUNTERPARTY_READER) private readonly counterparties: CounterpartyReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
+    @Optional() @Inject(DICTIONARY_READER) private readonly dictionaries?: DictionaryReader,
   ) {}
 
   supports(entity: ListEntity): boolean {
@@ -74,7 +94,7 @@ export class LetterListExportSource implements ListExportSource {
     chunk = CHUNK,
   ): AsyncGenerator<ListExportRow, void, void> {
     const sorts: ListSort[] =
-      query.sort.length > 0 ? query.sort : [{ field: 'createdAt', dir: 'desc' }];
+      query.sort.length > 0 ? query.sort : [{ field: 'regNumber', dir: 'desc' }];
     const { where, ctx, defOf } = await this.exportWhere(actor, query);
     let cursor: ListExtCursor | undefined;
     do {
@@ -85,8 +105,8 @@ export class LetterListExportSource implements ListExportSource {
     } while (cursor);
   }
 
-  /** WHERE выгрузки: зарегистрированные обоих направлений (общий список),
-   * гейт конфиденциальности + неснимаемая рамка + фильтр. */
+  /** WHERE выгрузки: та же видимость (`frameSql`), пресет, фильтры журнала,
+   *  неснимаемая рамка `scope` и расширенный фильтр #435. */
   private async exportWhere(
     actor: AuthUser,
     query: ListExportQuery,
@@ -95,17 +115,44 @@ export class LetterListExportSource implements ListExportSource {
     ctx: ListSqlContext;
     defOf: Map<string, CustomFieldDefinition>;
   }> {
-    const [defs, stageFlags] = await Promise.all([
+    const j = query.letterJournal;
+    const canRegister = canRegisterLetters(actor);
+    if (j?.box === 'new' && !canRegister) {
+      throw new DomainException(ErrorCode.FORBIDDEN, 'Letter registration permission required');
+    }
+    const [defs, stageFlags, portfolioProjectIds] = await Promise.all([
       this.customFields.definitions(),
       this.catalog.liveStageFlags('letter'),
+      j?.portfolioId && this.projects.visibleProjectIdsInPortfolio
+        ? this.projects.visibleProjectIdsInPortfolio(actor, j.portfolioId)
+        : Promise.resolve(undefined),
     ]);
     const defOf = new Map(defs.map((d) => [d.id, d]));
     const ctx = letterListSqlContext(defOf);
     const parts: Prisma.Sql[] = this.repo.frameSql(
-      {} as never,
+      { box: j?.box, preset: j?.preset },
       actor.id,
       canViewConfidential(actor),
+      canRegister,
     );
+    if (j) {
+      parts.push(...journalFiltersSql(j as ListLettersQuery, portfolioProjectIds));
+      if (j.preset) {
+        parts.push(
+          presetSql(j.preset, {
+            userId: actor.id,
+            canRegister,
+            stages: extractJournalStages(stageFlags),
+            box: j.box,
+            today: companyDate(new Date()),
+          }),
+        );
+      }
+      if (j.search) {
+        const cpIds = await this.counterparties.searchIds(j.search, SEARCH_COUNTERPARTIES);
+        parts.push(this.repo.searchSql(j.search, cpIds));
+      }
+    }
     if (query.scope.kind === 'project') {
       parts.push(Prisma.sql`l.project_id = ${query.scope.projectId}::uuid`);
     }
@@ -120,22 +167,37 @@ export class LetterListExportSource implements ListExportSource {
 
   private async *hydrateChunk(
     actor: AuthUser,
-    rows: Awaited<ReturnType<LettersExtRepository['exportPage']>>['rows'],
+    rows: readonly LetterExportRow[],
     defOf: ReadonlyMap<string, CustomFieldDefinition>,
   ): AsyncGenerator<ListExportRow, void, void> {
-    const [stages, types, counterparties, users, projects, cfRefs] = await Promise.all([
+    const userIds = [
+      ...new Set(
+        rows
+          .flatMap((r) => [r.addresseeId, r.executorId, r.resolverId, r.createdBy, r.signedById])
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    const dictIds = [
+      ...new Set(
+        rows
+          .flatMap((r) => [r.receiptMethodId, r.sendMethodId])
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    const [stages, types, counterparties, users, projects, dictItems, cfRefs] = await Promise.all([
       this.catalog.stagesByIds([...new Set(rows.map((r) => r.stageId))]),
       this.catalog.typeRefs([...new Set(rows.map((r) => r.typeId))]),
       this.counterparties.refs(
         rows.map((r) => r.counterpartyId).filter((id): id is string => id !== null),
       ),
-      this.profiles.findRefs(
-        rows.map((r) => r.addresseeId).filter((id): id is string => id !== null),
-      ),
+      this.profiles.findRefs(userIds),
       this.projects.refsFor(
         actor,
         rows.map((r) => r.projectId).filter((id): id is string => id !== null),
       ),
+      this.dictionaries && dictIds.length > 0
+        ? this.dictionaries.itemRefs(dictIds)
+        : Promise.resolve([]),
       this.customFields.refsMany(
         rows.map((r) => (r.customFields ?? {}) as Record<string, never>),
         actor,
@@ -146,17 +208,30 @@ export class LetterListExportSource implements ListExportSource {
     const counterpartyNames = new Map(counterparties.map((c) => [c.id, c.name]));
     const userNames = new Map(users.map((u) => [u.id, u.displayName]));
     const projectNames = new Map(projects.map((p) => [p.id, p.name]));
+    const dictNames = new Map(dictItems.map((d) => [d.id, d.name]));
     const refNames = new Map<string, string | null>(cfRefs.map((ref) => [ref.id, ref.name]));
 
     for (const row of rows) {
+      const sentDate = row.sentAt ?? row.theirDate;
       const values: Record<string, string | number | null> = {
         regNumber: row.regNumber,
+        regDate: row.regDate?.toISOString().slice(0, 10) ?? null,
         correspondent: row.counterpartyId
           ? (counterpartyNames.get(row.counterpartyId) ?? null)
           : null,
-        sentAt: row.theirDate?.toISOString().slice(0, 10) ?? null,
+        subject: row.subject,
+        sentAt: sentDate?.toISOString().slice(0, 10) ?? null,
         createdAt: row.createdAt.toISOString(),
+        deadline: row.responseDeadline?.toISOString().slice(0, 10) ?? null,
         assignee: row.addresseeId ? (userNames.get(row.addresseeId) ?? null) : null,
+        executor: row.executorId ? (userNames.get(row.executorId) ?? null) : null,
+        resolver: row.resolverId ? (userNames.get(row.resolverId) ?? null) : null,
+        author: userNames.get(row.createdBy) ?? null,
+        signedBy: row.signedById ? (userNames.get(row.signedById) ?? null) : null,
+        receiptMethod: row.receiptMethodId ? (dictNames.get(row.receiptMethodId) ?? null) : null,
+        sendMethod: row.sendMethodId ? (dictNames.get(row.sendMethodId) ?? null) : null,
+        assignmentsCount: row.assignmentsTotal,
+        spentMinutes: row.assignmentsSpentMinutes,
         type: typeNames.get(row.typeId) ?? null,
         project: row.projectId ? (projectNames.get(row.projectId) ?? null) : null,
         stage: stageNames.get(row.stageId) ?? null,

@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 
@@ -39,6 +40,7 @@ import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => CustomFieldsPortsModule),
     forwardRef(() => WorkflowsPortsModule),
+    DictionariesPortsModule,
     CrmPortsModule,
   ],
   providers: [

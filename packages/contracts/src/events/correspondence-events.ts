@@ -100,7 +100,7 @@ export const letterRegisteredPayloadSchema = z.object({
   replyToLetterId: z.uuid().nullable().optional(),
   replyToResolverId: z.uuid().nullable().optional(),
   audience: z.array(z.uuid()).optional(),
-  broadcast: z.boolean().optional(),
+  realtimeBroadcast: z.boolean().optional(),
 });
 export type LetterRegisteredPayload = z.infer<typeof letterRegisteredPayloadSchema>;
 
@@ -124,7 +124,7 @@ export const letterStageChangedPayloadSchema = z.object({
   comment: z.string().optional(),
   commentLabel: z.string().optional(),
   audience: z.array(z.uuid()).optional(),
-  broadcast: z.boolean().optional(),
+  realtimeBroadcast: z.boolean().optional(),
 });
 export type LetterStageChangedPayload = z.infer<typeof letterStageChangedPayloadSchema>;
 
@@ -161,6 +161,8 @@ export const letterUpdatedPayloadSchema = z.object({
     .array(z.uuid())
     .max(Math.max(LETTER_LIMITS.files, LETTER_LIMITS.mailFiles) + 3)
     .optional(),
+  audience: z.array(z.uuid()).optional(),
+  realtimeBroadcast: z.boolean().optional(),
 });
 export type LetterUpdatedPayload = z.infer<typeof letterUpdatedPayloadSchema>;
 
@@ -168,6 +170,8 @@ export const letterParticipantsChangedPayloadSchema = z.object({
   letterId: z.uuid(),
   added: z.array(z.uuid()),
   removed: z.array(z.uuid()),
+  audience: z.array(z.uuid()).optional(),
+  realtimeBroadcast: z.boolean().optional(),
 });
 export type LetterParticipantsChangedPayload = z.infer<
   typeof letterParticipantsChangedPayloadSchema
@@ -180,6 +184,8 @@ export const letterRelationsChangedPayloadSchema = z.object({
   relatedLetterId: z.uuid(),
   kind: letterRelationKindSchema,
   action: letterRelationActionSchema,
+  audience: z.array(z.uuid()).optional(),
+  realtimeBroadcast: z.boolean().optional(),
 });
 export type LetterRelationsChangedPayload = z.infer<typeof letterRelationsChangedPayloadSchema>;
 
@@ -257,6 +263,7 @@ export const letterDeletedPayloadSchema = z.object({
     .array(z.uuid())
     .max(Math.max(LETTER_LIMITS.files, LETTER_LIMITS.mailFiles) + 3)
     .optional(),
+  audience: z.array(z.uuid()).optional(),
 });
 export type LetterDeletedPayload = z.infer<typeof letterDeletedPayloadSchema>;
 
@@ -292,7 +299,7 @@ export const letterSentPayloadSchema = z.object({
   /** Автор исходящего для уведомления об отправке (#464). */
   authorId: z.uuid().nullable().optional(),
   audience: z.array(z.uuid()).optional(),
-  broadcast: z.boolean().optional(),
+  realtimeBroadcast: z.boolean().optional(),
 });
 export type LetterSentPayload = z.infer<typeof letterSentPayloadSchema>;
 

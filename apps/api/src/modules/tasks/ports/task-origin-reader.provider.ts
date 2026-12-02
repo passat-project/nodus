@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { recordOriginSchema } from '@nodus/contracts';
+import { isFinalState, recordOriginSchema } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -20,6 +20,7 @@ import type {
   CreatedTaskRow,
   TaskOriginReader,
   TaskOriginSource,
+  TaskOriginStats,
   TaskResultSnapshot,
 } from './task-origin-reader.port.js';
 import type { TaskRefViewer } from './task-ref-reader.port.js';
@@ -115,6 +116,42 @@ export class TaskOriginReaderProvider implements TaskOriginReader {
       // Текущий итог — последняя ревизия `task_results` (append-only).
       text: (result?.text ?? '').slice(0, RESULT_TEXT_LIMIT),
     };
+  }
+
+  /** Агрегаты всех живых поручений записи (всего, завершено, часы с подзадачами, #465). */
+  async statsForSource(source: TaskOriginSource, tx?: TransactionClient): Promise<TaskOriginStats> {
+    const rows = await this.origins.createdTasks(source, 5000, tx);
+    if (rows.length === 0) return { total: 0, closed: 0, spentMinutes: 0 };
+    const spent = await this.tasks.spentWithSubtasks(
+      rows.map((row) => row.id),
+      tx,
+    );
+    let closed = 0;
+    let spentMinutes = 0;
+    for (const row of rows) {
+      if (isFinalState(row.systemState as Parameters<typeof isFinalState>[0])) closed += 1;
+      spentMinutes += spent.get(row.id) ?? row.spentMinutes;
+    }
+    return { total: rows.length, closed, spentMinutes };
+  }
+
+  /** Поднимается от задачи к родителям (до 16 уровней) в поисках происхождения `letter` (#465). */
+  async rootLetterOriginOf(taskId: string, tx?: TransactionClient): Promise<string | null> {
+    let currentId: string | null = taskId;
+    const seen = new Set<string>();
+    const db = tx ?? this.prisma;
+    for (let depth = 0; depth < 16 && currentId; depth += 1) {
+      if (seen.has(currentId)) return null;
+      seen.add(currentId);
+      const origin = await this.originOf(currentId, tx);
+      if (origin?.kind === 'letter') return origin.id;
+      const task: { parentId: string | null } | null = await db.task.findUnique({
+        where: { id: currentId },
+        select: { parentId: true },
+      });
+      currentId = task?.parentId ?? null;
+    }
+    return null;
   }
 
   /** Строка задачи → строка порта: стадия каталогом, время — с поддеревом. */

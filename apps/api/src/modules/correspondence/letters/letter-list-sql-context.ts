@@ -1,0 +1,64 @@
+import { Prisma } from '../../../generated/prisma/client.js';
+import type { ListSqlContext } from '../../../core/lists/list-ext-sql.js';
+
+/**
+ * SQL-контекст писем для билдеров `core/lists` (#435, #465):
+ * все 19 системных полей `LIST_SYSTEM_FIELDS_BY_ENTITY.letter` + атрибуты `l.custom_fields`.
+ * `regNumber` в фильтре/группировке — строка номера; для сортировки используется
+ * `letterSortSqlContext`, где `regNumber` идёт по моменту регистрации (`COALESCE(registered_at, received_at)`).
+ */
+export function letterListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
+  const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
+  const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
+  const num = (expr: Prisma.Sql) => ({ expr, cast: 'numeric' as const });
+  return {
+    entity: 'letter',
+    defs,
+    systemExpr: {
+      regNumber: text(Prisma.sql`l.reg_number`),
+      regDate: text(Prisma.sql`l.reg_date::text`),
+      correspondent: text(Prisma.sql`l.counterparty_id`),
+      subject: text(Prisma.sql`l.subject`),
+      sentAt: text(Prisma.sql`COALESCE(l.sent_at::date::text, l.their_date::text)`),
+      createdAt: ts(Prisma.sql`l.created_at`),
+      deadline: text(Prisma.sql`l.response_deadline::text`),
+      assignee: text(Prisma.sql`l.addressee_id`),
+      executor: text(Prisma.sql`l.executor_id`),
+      resolver: text(Prisma.sql`l.resolver_id`),
+      author: text(Prisma.sql`l.created_by`),
+      signedBy: text(Prisma.sql`l.signed_by_id`),
+      receiptMethod: text(Prisma.sql`l.receipt_method_id`),
+      sendMethod: text(Prisma.sql`l.send_method_id`),
+      assignmentsCount: num(Prisma.sql`l.assignments_total`),
+      spentMinutes: num(Prisma.sql`l.assignments_spent_minutes`),
+      type: text(Prisma.sql`l.type_id`),
+      project: text(Prisma.sql`l.project_id`),
+      stage: text(Prisma.sql`l.stage_id`),
+    },
+    cfColumn: Prisma.sql`l.custom_fields`,
+    idExpr: Prisma.sql`l.id`,
+    systemPredicates: {
+      typeId: Prisma.sql`l.type_id`,
+      stageId: Prisma.sql`l.stage_id`,
+      systemState: Prisma.sql`l.system_state`,
+    },
+  };
+}
+
+/**
+ * SQL-контекст сортировки писем (#465): сортировка по `regNumber` идёт по
+ * моменту регистрации (`COALESCE(l.registered_at, l.received_at)`), а не по
+ * лексикографической строке номера («Вх-10/2026» не обгоняет «Вх-2/2026»).
+ */
+export function letterSortSqlContext(base: ListSqlContext): ListSqlContext {
+  return {
+    ...base,
+    systemExpr: {
+      ...base.systemExpr,
+      regNumber: {
+        expr: Prisma.sql`COALESCE(l.registered_at, l.received_at)`,
+        cast: 'timestamptz' as const,
+      },
+    },
+  };
+}

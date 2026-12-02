@@ -33,6 +33,8 @@ export interface CatalogStageWithType extends CatalogStage {
 export interface CatalogStageFlag {
   id: string;
   workflowId: string;
+  /** Системный код стадии (например, `on_registration`, `ready_to_send`, `awaiting_close`, #465). */
+  code?: string | null;
   sortOrder: number;
   systemState: string;
   outcome: string | null;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { letterJournalExportParamsSchema } from '../correspondence/outgoing-constants.js';
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { customFieldValuesSchema } from '../custom-fields/custom-field-values.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
@@ -259,6 +260,8 @@ export const createListExportBodySchema = z.object({
   filter: listFilterSchema,
   sort: z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort).default([]),
   columns: z.array(listViewColumnSchema).min(1).max(LIST_VIEW_LIMITS.columns),
+  /** Параметры журнала писем (#465): вкладка, пресет, поиск и фильтры. */
+  letterJournal: letterJournalExportParamsSchema.optional(),
 });
 export type CreateListExportBody = z.infer<typeof createListExportBodySchema>;
 

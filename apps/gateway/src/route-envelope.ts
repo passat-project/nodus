@@ -163,6 +163,18 @@ export async function routeEnvelope(
     return;
   }
 
+  // Корреспонденция (#465): зарегистрированные НЕконфиденциальные письма
+  // уходят всем (`realtimeBroadcast: true`), конфиденциальные, незарегистрированные,
+  // раунды сбора и смены держателей счётчика — строго адресно (`payload.audience`).
+  if (envelope.type.startsWith('correspondence.')) {
+    if (payload.realtimeBroadcast === true) {
+      io.to(PRESENCE_ROOM).emit(envelope.type, envelope);
+    } else {
+      emitToUsers(io, envelope, memberIdsOf(payload.audience));
+    }
+    return;
+  }
+
   if (envelope.type.startsWith('chat.sticker_')) {
     routeStickerEvent(io, envelope, payload);
     return;
@@ -263,7 +275,12 @@ function withoutAudience(
   envelope: RealtimeEnvelope,
   payload: Record<string, unknown>,
 ): RealtimeEnvelope {
-  if (!('audience' in payload) && !('deciderIds' in payload) && !('participantIds' in payload)) {
+  if (
+    !('audience' in payload) &&
+    !('deciderIds' in payload) &&
+    !('participantIds' in payload) &&
+    !('realtimeBroadcast' in payload)
+  ) {
     return envelope;
   }
   const visible = { ...payload };
@@ -271,6 +288,8 @@ function withoutAudience(
   delete visible.deciderIds;
   // #434: адресный список участников сбора — тот же служебный класс.
   delete visible.participantIds;
+  // #465: служебный флаг широковещательной рассылки корреспонденции.
+  delete visible.realtimeBroadcast;
   return { ...envelope, payload: visible };
 }
 

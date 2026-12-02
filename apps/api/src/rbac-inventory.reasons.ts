@@ -148,6 +148,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/conversations/by-project/:projectId': TASK_ACCESS,
   'GET /chat/conversations/by-letter/:letterId': LETTER_CHAT,
   'GET /letters': LETTER_VISIBILITY,
+  'GET /letters/counters': LETTER_VISIBILITY,
   'GET /letters/resolvers': LETTER_RESOLVERS,
   'GET /letters/:id': LETTER_VISIBLE_ONE,
   // Формулы ячеек атрибутов письма (#632): чтение — видимость письма,
