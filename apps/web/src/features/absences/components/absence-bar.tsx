@@ -191,8 +191,8 @@ export function AbsenceBar({
           className={cn(
             'flex h-full min-w-0 items-center gap-1.5 px-1.5',
             longType
-              ? '@max-[7.2rem]:justify-center @max-[7.2rem]:px-0'
-              : '@max-[5rem]:justify-center @max-[5rem]:px-0',
+              ? '@max-[6.8rem]:justify-center @max-[6.8rem]:px-0'
+              : '@max-[4.5rem]:justify-center @max-[4.5rem]:px-0',
             clippedStart && 'pl-3.5',
             clippedEnd && !bar.openEnded && 'pr-3.5',
           )}
@@ -205,15 +205,17 @@ export function AbsenceBar({
           <span
             className={cn(
               'hidden shrink-0 font-medium whitespace-nowrap',
-              longType ? '@min-[7.2rem]:inline' : '@min-[5rem]:inline',
+              longType ? '@min-[6.8rem]:inline' : '@min-[4.5rem]:inline',
             )}
           >
             {shortLabel}
           </span>
           <span
             className={cn(
-              'hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80',
-              longType ? '@min-[12rem]:@max-[17rem]:inline' : '@min-[9.5rem]:@max-[14.5rem]:inline',
+              'hidden shrink-0 font-mono text-label-sm whitespace-nowrap tabular-nums opacity-80',
+              longType
+                ? '@min-[10.2rem]:@max-[15.2rem]:inline'
+                : '@min-[7.5rem]:@max-[12.5rem]:inline',
             )}
           >
             {periodSteps.compactRange}
@@ -221,7 +223,7 @@ export function AbsenceBar({
           <span
             className={cn(
               'hidden min-w-0 truncate font-mono text-label-sm tabular-nums opacity-80',
-              longType ? '@min-[17rem]:inline' : '@min-[14.5rem]:inline',
+              longType ? '@min-[15.2rem]:inline' : '@min-[12.5rem]:inline',
             )}
           >
             {period}
