@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
 
 import { ChatMessageItem } from './chat-message.js';
+import { useJumpStore } from './jump-store.js';
 import { uiPx } from '../ui/ui-scale.js';
 import { stubLoadedImage } from '../../test/stub-loaded-image.js';
 
@@ -220,6 +221,33 @@ describe('Медиа-пузырь Telegram (#187): изображение = ча
     const bubble = body.querySelector('[data-slot="bubble"]')!;
     expect(block.className).toContain('mb-2');
     expect(bubble.className).not.toContain('mb-2');
+  });
+
+  it('медиа-ответ с шапкой: клик по цитате запрашивает прыжок к оригиналу', () => {
+    useJumpStore.setState({ target: null });
+    const { getByRole } = renderMessage(
+      <ChatMessageItem
+        message={message({
+          attachments: [img(1, 1200, 800)],
+          text: '',
+          reply: {
+            id: 'm0',
+            author: { id: 'b', displayName: 'Борис Петров', avatarUrl: null },
+            text: 'исходное сообщение',
+            quoteText: null,
+            attachmentKind: null,
+            deleted: false,
+            obliterated: false,
+          },
+        })}
+        mine
+      />,
+    );
+    fireEvent.click(getByRole('button', { name: /Борис Петров/ }));
+    expect(useJumpStore.getState().target).toMatchObject({
+      conversationId: 'conv-1',
+      messageId: 'm0',
+    });
   });
 
   it('медиа с подписью: части шапка/картинка/низ, ширина = медиа, фон за картинкой отсутствует', () => {
