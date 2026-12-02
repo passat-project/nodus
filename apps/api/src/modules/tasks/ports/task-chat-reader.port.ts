@@ -44,4 +44,11 @@ export interface TaskChatReader {
    *  нужен безопасный набор для читаемых бесед. Конфиденциальные вне
    *  участия и скрытые секретные проекты отсекаются `visibleTasksWhere`. */
   deciderTaskIds(userId: string): Promise<string[]>;
+
+  /** Вправе ли пользователь добавлять наблюдателей в задачу (плашка приглашения
+   *  после @упоминания не-участника в чате задачи, #440). */
+  canInviteObservers(
+    taskId: string,
+    user: { id: string; permissions: readonly string[] },
+  ): Promise<boolean>;
 }

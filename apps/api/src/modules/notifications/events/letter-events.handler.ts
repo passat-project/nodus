@@ -113,6 +113,7 @@ export class LetterLifecycleNotifyHandler {
     CORRESPONDENCE_EVENTS.LETTER_SENT,
     CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED,
     CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED,
+    CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
   ] as const;
 
   constructor(private readonly writer: LetterNotificationWriter) {}
@@ -186,6 +187,27 @@ export class LetterLifecycleNotifyHandler {
         kind: 'task.press_returned',
         letterId: parsed.data.letterId,
         preview: 'Отметка по письму возвращена на доработку',
+      });
+      return;
+    }
+
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED) {
+      // Ручное добавление наблюдателем или в обсуждение (#440); производные роли
+      // (`task`, `round`) и самоприсоединение (`actorId` фильтруется в writeToUsers) молчат.
+      const role = event.payload.role;
+      if (role !== 'observer' && role !== 'participant') return;
+      const added = Array.isArray(event.payload.added)
+        ? event.payload.added.filter((id): id is string => typeof id === 'string')
+        : [];
+      if (added.length === 0) return;
+      const regNumber =
+        typeof event.payload.regNumber === 'string' ? event.payload.regNumber : null;
+      const subject = typeof event.payload.subject === 'string' ? event.payload.subject : null;
+      const preview = [regNumber, subject].filter(Boolean).join(' · ') || 'Письмо';
+      await this.writer.writeToUsers(event, added, {
+        kind: 'letter.observer_added',
+        letterId,
+        preview,
       });
     }
   }

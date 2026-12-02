@@ -35,18 +35,21 @@ export interface MentionQuery {
 
 const QUERY_MAX = 32;
 
-/** @запрос у каретки: '@' стоит в начале строки/после пробела или знака
- *  (email `a@b.by` панелью не становится), запрос — буквы/цифры/точки/
- *  дефисы без пробелов до каретки. */
+/** @ или + запрос у каретки (#176, #440): '@' или '+' стоит в начале строки /
+ *  после пробела или знака (email `a@b.by`, `2+2` и `++` панелью не становятся;
+ *  для '+' цифры вроде `+375` или `+10` тоже не открывают панель), запрос —
+ *  без пробелов/скобок до каретки. */
 export function detectMentionQuery(text: string, caret: number): MentionQuery | null {
   const before = text.slice(0, caret);
-  const at = before.lastIndexOf('@');
+  const at = Math.max(before.lastIndexOf('@'), before.lastIndexOf('+'));
   if (at === -1) return null;
+  const trigger = before[at];
   const query = before.slice(at + 1);
   if (query.length > QUERY_MAX) return null;
   if (/[\s(]/.test(query)) return null; // пробел/скобка закрыли запрос
+  if (trigger === '+' && /^\d/.test(query)) return null; // телефон +375 / число +10
   const prev = at > 0 ? text[at - 1] : '';
-  if (prev && /[\p{L}\p{M}\p{N}@]/u.test(prev)) return null; // середина слова/email
+  if (prev && /[\p{L}\p{M}\p{N}@+]/u.test(prev)) return null; // середина слова/email/++
   return { query, start: at, end: caret };
 }
 

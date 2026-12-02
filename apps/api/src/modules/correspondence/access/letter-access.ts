@@ -156,3 +156,48 @@ export function canManageRelations(
   }
   return false;
 }
+
+/**
+ * Право пригласить сотрудника в письмо (`POST /letters/:id/participants`, #440):
+ * - роль `'participant'` (полный участник, в черновике исходящего даёт правку
+ *   реквизитов и файлов): только канцелярия или автор черновика исходящего;
+ * - роль `'observer'` (наблюдатель из @упоминания в чате письма):
+ *   - незарегистрированное письмо — только канцелярия или автор черновика;
+ *   - зарегистрированное конфиденциальное — адресат, расписавший, исполнитель
+ *     письма, автор исходящего или держатель `correspondence.view_confidential`;
+ *   - зарегистрированное обычное — адресат, расписавший, исполнитель письма,
+ *     автор исходящего или канцелярия (`correspondence.register`).
+ */
+export function canInviteLetterParticipants(
+  user: { id: string; permissions: readonly string[] },
+  row: {
+    direction?: string;
+    systemState?: string;
+    createdBy?: string;
+    registeredAt: Date | null;
+    confidential: boolean;
+    addresseeId: string | null;
+    executorId: string | null;
+    resolverId: string | null;
+  },
+  role: 'participant' | 'observer' = 'participant',
+): boolean {
+  const isDraftAuthor =
+    row.direction === 'outgoing' && row.systemState === 'backlog' && row.createdBy === user.id;
+  if (role === 'participant') {
+    return canRegisterLetters(user) || isDraftAuthor;
+  }
+  // Роль наблюдателя (`observer`): до регистрации правила строгие (как у карточки).
+  if (row.registeredAt === null) {
+    return canRegisterLetters(user) || isDraftAuthor;
+  }
+  const isResponsible =
+    row.addresseeId === user.id ||
+    row.resolverId === user.id ||
+    row.executorId === user.id ||
+    (row.direction === 'outgoing' && row.createdBy === user.id);
+  if (row.confidential) {
+    return isResponsible || canViewConfidential(user);
+  }
+  return isResponsible || canRegisterLetters(user);
+}

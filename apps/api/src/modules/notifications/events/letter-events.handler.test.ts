@@ -143,6 +143,42 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
       expect.objectContaining({ kind: 'task.press_returned', letterId: letterUuid }),
     );
   });
+
+  it('добавление участников письма (#440): observer → letter.observer_added, task → тишина', async () => {
+    const { writer, handler } = makeHandler();
+
+    await handler.handle(
+      makeEvent('ev-6', CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED, 'u-actor', 'l-1', {
+        letterId: 'l-1',
+        role: 'observer',
+        added: ['u-obs-1', 'u-obs-2'],
+        regNumber: 'Вх-2026/10',
+        subject: 'Согласование сметы',
+      }),
+    );
+    expect(writer.writeToUsers).toHaveBeenCalledTimes(1);
+    expect(writer.writeToUsers).toHaveBeenLastCalledWith(
+      expect.anything(),
+      ['u-obs-1', 'u-obs-2'],
+      {
+        kind: 'letter.observer_added',
+        letterId: 'l-1',
+        preview: 'Вх-2026/10 · Согласование сметы',
+      },
+    );
+
+    // Производная роль `task` не шлёт уведомление о добавлении наблюдателя.
+    await handler.handle(
+      makeEvent('ev-7', CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED, 'u-actor', 'l-1', {
+        letterId: 'l-1',
+        role: 'task',
+        added: ['u-exec'],
+        regNumber: 'Вх-2026/10',
+        subject: 'Согласование сметы',
+      }),
+    );
+    expect(writer.writeToUsers).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('LetterNotificationWriter (#464)', () => {

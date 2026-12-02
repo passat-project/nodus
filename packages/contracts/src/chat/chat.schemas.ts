@@ -147,8 +147,20 @@ export const messageSchema = z.object({
   kind: chatMessageKindSchema.optional(),
   /** Данные блока (по виду); null — обычное сообщение или payload не разобрался. */
   block: chatMessageBlockSchema.nullable().optional(),
+  /** Подсказка приглашения не-участников после @упоминания в чате задачи или письма (#440):
+   *  отдаётся только в ответе POST отправки сообщения; в ленте и WS отсутствует. */
+  mentionInvite: z
+    .object({
+      entityType: z.enum(['task', 'letter']),
+      entityId: z.uuid(),
+      users: z.array(userRefSchema).min(1),
+      canInvite: z.boolean(),
+    })
+    .optional(),
   createdAt: z.iso.datetime(),
 });
+
+export type MessageMentionInvite = NonNullable<z.infer<typeof messageSchema>['mentionInvite']>;
 
 export type ChatMessage = z.infer<typeof messageSchema>;
 

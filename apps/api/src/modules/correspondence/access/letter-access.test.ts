@@ -1,7 +1,12 @@
 import { Permission } from '@nodus/contracts';
 import { describe, expect, it } from 'vitest';
 
-import { canViewConfidential, canViewLetter, letterAccessOf } from './letter-access.js';
+import {
+  canInviteLetterParticipants,
+  canViewConfidential,
+  canViewLetter,
+  letterAccessOf,
+} from './letter-access.js';
 
 const REGISTRAR = { id: 'u1', permissions: [Permission.CORRESPONDENCE_REGISTER] };
 const EMPLOYEE = { id: 'u2', permissions: [] as string[] };
@@ -176,5 +181,118 @@ describe('видимость и права исходящих писем (#464 s
     expect(canViewLetter(REGISTRAR, OUT_CONF_ACTIVE)).toBe(false);
     expect(canViewLetter(CONFIDENTIAL_READER, OUT_CONF_ACTIVE)).toBe(true);
     expect(canViewLetter(REGISTRAR, { ...OUT_CONF_ACTIVE, signedById: 'u-dir' })).toBe(true);
+  });
+});
+
+describe('матрица приглашения участников и наблюдателей (#440)', () => {
+  /** Зарегистрированное обычное входящее с адресатом, расписавшим и исполнителем. */
+  const REG_INCOMING = {
+    ...REGISTERED,
+    direction: 'incoming',
+    addresseeId: 'u-addr',
+    resolverId: 'u-res',
+    executorId: 'u-exec',
+    confidential: false,
+  };
+  /** Зарегистрированное конфиденциальное входящее с адресатом, расписавшим и исполнителем. */
+  const CONF_INCOMING = {
+    ...REG_INCOMING,
+    confidential: true,
+  };
+  /** Черновик исходящего письма до регистрации. */
+  const OUT_DRAFT = {
+    direction: 'outgoing',
+    createdBy: 'u-author',
+    registeredAt: null,
+    systemState: 'backlog',
+    addresseeId: null,
+    executorId: null,
+    resolverId: null,
+    confidential: false,
+  };
+  /** Зарегистрированное обычное исходящее письмо. */
+  const OUT_REGISTERED = {
+    ...OUT_DRAFT,
+    registeredAt: new Date('2026-10-01T08:00:00.000Z'),
+    systemState: 'active',
+  };
+
+  it("role='participant': только канцелярия и автор черновика исходящего", () => {
+    expect(canInviteLetterParticipants(REGISTRAR, REG_INCOMING, 'participant')).toBe(true);
+    expect(
+      canInviteLetterParticipants({ id: 'u-addr', permissions: [] }, REG_INCOMING, 'participant'),
+    ).toBe(false);
+    expect(
+      canInviteLetterParticipants({ id: 'u-res', permissions: [] }, REG_INCOMING, 'participant'),
+    ).toBe(false);
+    expect(
+      canInviteLetterParticipants({ id: 'u-exec', permissions: [] }, REG_INCOMING, 'participant'),
+    ).toBe(false);
+    expect(canInviteLetterParticipants(EMPLOYEE, REG_INCOMING, 'participant')).toBe(false);
+
+    // Черновик исходящего: автор и канцелярия могут, посторонний — нет.
+    expect(
+      canInviteLetterParticipants({ id: 'u-author', permissions: [] }, OUT_DRAFT, 'participant'),
+    ).toBe(true);
+    expect(canInviteLetterParticipants(REGISTRAR, OUT_DRAFT, 'participant')).toBe(true);
+    expect(canInviteLetterParticipants(EMPLOYEE, OUT_DRAFT, 'participant')).toBe(false);
+    // После выхода из черновика автор уже не приглашает полных участников.
+    expect(
+      canInviteLetterParticipants(
+        { id: 'u-author', permissions: [] },
+        OUT_REGISTERED,
+        'participant',
+      ),
+    ).toBe(false);
+  });
+
+  it("role='observer' на незарегистрированном: только канцелярия и автор черновика", () => {
+    expect(canInviteLetterParticipants(REGISTRAR, NEW, 'observer')).toBe(true);
+    expect(canInviteLetterParticipants(EMPLOYEE, NEW, 'observer')).toBe(false);
+    expect(
+      canInviteLetterParticipants({ id: 'u-author', permissions: [] }, OUT_DRAFT, 'observer'),
+    ).toBe(true);
+    expect(canInviteLetterParticipants(REGISTRAR, OUT_DRAFT, 'observer')).toBe(true);
+    expect(canInviteLetterParticipants(EMPLOYEE, OUT_DRAFT, 'observer')).toBe(false);
+    // Незарегистрированное исходящее уже на регистрации (не черновик) — автор не может.
+    expect(
+      canInviteLetterParticipants(
+        { id: 'u-author', permissions: [] },
+        { ...OUT_DRAFT, systemState: 'active' },
+        'observer',
+      ),
+    ).toBe(false);
+  });
+
+  it("role='observer' на зарегистрированном обычном: ответственные, автор исходящего и канцелярия", () => {
+    expect(
+      canInviteLetterParticipants({ id: 'u-addr', permissions: [] }, REG_INCOMING, 'observer'),
+    ).toBe(true);
+    expect(
+      canInviteLetterParticipants({ id: 'u-res', permissions: [] }, REG_INCOMING, 'observer'),
+    ).toBe(true);
+    expect(
+      canInviteLetterParticipants({ id: 'u-exec', permissions: [] }, REG_INCOMING, 'observer'),
+    ).toBe(true);
+    expect(
+      canInviteLetterParticipants({ id: 'u-author', permissions: [] }, OUT_REGISTERED, 'observer'),
+    ).toBe(true);
+    expect(canInviteLetterParticipants(REGISTRAR, REG_INCOMING, 'observer')).toBe(true);
+    expect(canInviteLetterParticipants(EMPLOYEE, REG_INCOMING, 'observer')).toBe(false);
+  });
+
+  it("role='observer' на зарегистрированном конфиденциальном: ответственные/view_confidential — true, канцелярия без права — false", () => {
+    expect(
+      canInviteLetterParticipants({ id: 'u-addr', permissions: [] }, CONF_INCOMING, 'observer'),
+    ).toBe(true);
+    expect(
+      canInviteLetterParticipants({ id: 'u-res', permissions: [] }, CONF_INCOMING, 'observer'),
+    ).toBe(true);
+    expect(
+      canInviteLetterParticipants({ id: 'u-exec', permissions: [] }, CONF_INCOMING, 'observer'),
+    ).toBe(true);
+    expect(canInviteLetterParticipants(CONFIDENTIAL_READER, CONF_INCOMING, 'observer')).toBe(true);
+    expect(canInviteLetterParticipants(REGISTRAR, CONF_INCOMING, 'observer')).toBe(false);
+    expect(canInviteLetterParticipants(EMPLOYEE, CONF_INCOMING, 'observer')).toBe(false);
   });
 });

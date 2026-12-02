@@ -256,6 +256,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
             title: fresh.title,
             added: [{ userId: actorId, role: 'observer' }],
             removed: [],
+            silent: true,
           },
           { actorId, aggregateType: 'task', aggregateId: fresh.id },
         );

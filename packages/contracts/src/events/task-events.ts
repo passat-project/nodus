@@ -225,6 +225,8 @@ export const taskParticipantsChangedPayloadSchema = taskEventBaseSchema.extend({
   projectId: z.uuid().nullable(),
   /** Причина правки закреплённых участников (#496, Р4). */
   lockReason: z.string().max(500).optional(),
+  /** Без уведомления добавленным (например, авто-наблюдение решающего после решения, #440). */
+  silent: z.boolean().optional(),
 });
 export type TaskParticipantsChangedPayload = z.infer<typeof taskParticipantsChangedPayloadSchema>;
 
