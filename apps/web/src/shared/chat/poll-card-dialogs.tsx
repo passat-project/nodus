@@ -14,13 +14,14 @@ import {
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { usePollVoters } from './poll-mutations.js';
 
-/** Видна ли ссылка на голоса: только открытый опрос с видимыми результатами. */
+/** Ссылка «Посмотреть голоса (N)» есть у каждого опроса: даже без голосов и
+ *  в анонимном окно объяснит, почему имён нет. */
 export function hasPollVotersLink(poll: PollView | null | undefined): boolean {
-  return Boolean(poll && poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0);
+  return Boolean(poll);
 }
 
 /** Ссылка «Посмотреть голоса (N)» в нижней строке пузыря чата (#1121):
- *  слева, на одной линии со временем. */
+ *  по центру, на одной линии со временем. */
 export function PollMetaLink({ message, disabled }: { message: ChatMessage; disabled?: boolean }) {
   const poll = message.poll;
   if (!poll) return null;
@@ -32,6 +33,8 @@ export function PollMetaLink({ message, disabled }: { message: ChatMessage; disa
         question={poll.question}
         options={poll.options}
         count={poll.totalVoters}
+        anonymous={poll.anonymous}
+        resultsVisible={poll.resultsVisible}
         disabled={disabled}
       />
     </span>
@@ -46,6 +49,8 @@ export function PollVotersLink({
   question,
   options,
   count,
+  anonymous = false,
+  resultsVisible = true,
   disabled,
 }: {
   conversationId: string;
@@ -53,6 +58,8 @@ export function PollVotersLink({
   question: string;
   options: PollOptionView[];
   count: number;
+  anonymous?: boolean;
+  resultsVisible?: boolean;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -72,6 +79,8 @@ export function PollVotersLink({
         messageId={messageId}
         question={question}
         options={options}
+        anonymous={anonymous}
+        resultsVisible={resultsVisible}
         open={open}
         onOpenChange={setOpen}
       />
@@ -79,13 +88,16 @@ export function PollVotersLink({
   );
 }
 
-/** Список «кто голосовал» (#1121): только открытый опрос; запрос ленивый —
- *  уходит при первом открытии окна. */
+/** Список «кто голосовал» (#1121): открытый опрос с видимыми результатами;
+ *  в анонимном и до голосования окно объясняет, почему имён нет. Запрос
+ *  ленивый — уходит при первом открытии окна. */
 export function PollVotersDialog({
   conversationId,
   messageId,
   question,
   options,
+  anonymous = false,
+  resultsVisible = true,
   open,
   onOpenChange,
 }: {
@@ -93,10 +105,12 @@ export function PollVotersDialog({
   messageId: string;
   question: string;
   options: PollOptionView[];
+  anonymous?: boolean;
+  resultsVisible?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const voters = usePollVoters(conversationId, messageId, open);
+  const voters = usePollVoters(conversationId, messageId, open && !anonymous && resultsVisible);
   const optionById = new Map(options.map((option) => [option.id, option]));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -106,9 +120,21 @@ export function PollVotersDialog({
           <DialogDescription>{question}</DialogDescription>
         </DialogHeader>
         <div className="max-h-[55vh] overflow-y-auto pr-1">
-          {voters.isLoading ? (
+          {anonymous ? (
+            <div className="py-6 text-center text-sm text-muted-foreground">
+              {ui.chat.poll.votersAnonymous}
+            </div>
+          ) : !resultsVisible ? (
+            <div className="py-6 text-center text-sm text-muted-foreground">
+              {ui.chat.poll.votersHidden}
+            </div>
+          ) : voters.isLoading ? (
             <div className="py-6 text-center text-sm text-muted-foreground">
               {ui.common.loading}
+            </div>
+          ) : voters.isError ? (
+            <div className="py-6 text-center text-sm text-muted-foreground">
+              {ui.chat.poll.votersError}
             </div>
           ) : voters.data && voters.data.items.length > 0 ? (
             <div className="flex flex-col gap-1">

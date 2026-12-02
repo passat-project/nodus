@@ -95,7 +95,7 @@ function PollCardBody({
     return map;
   }, [voters.data]);
   const topVoters = voters.data?.items.slice(0, 3) ?? [];
-  const showInlineVoters = showVoters && votersLink === 'inline';
+  const showInlineVoters = votersLink === 'inline';
   // Один выбор без переголосования — необратимый: клик по варианту только
   // выбирает, голос записывает кнопка «Голосовать» (случайный тап не решает).
   const confirmVote = !poll.multiple && !poll.revote;
@@ -228,9 +228,8 @@ function PollCardBody({
         </button>
       ) : null}
 
-      {showVoters || poll.anonymous || poll.multiple || closedNow || poll.closesAt ? (
+      {poll.anonymous || poll.multiple || closedNow || poll.closesAt ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-current/70">
-          {showVoters ? null : <span>{ui.chat.poll.votedCount(poll.totalVoters)}</span>}
           {poll.anonymous ? (
             <span className="inline-flex items-center gap-1">
               <Lock className="size-3" strokeWidth={2} aria-hidden />
@@ -263,6 +262,8 @@ function PollCardBody({
         messageId={message.id}
         question={poll.question}
         options={poll.options}
+        anonymous={poll.anonymous}
+        resultsVisible={poll.resultsVisible}
         open={votersOpen}
         onOpenChange={setVotersOpen}
       />

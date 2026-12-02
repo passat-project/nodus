@@ -189,10 +189,12 @@ describe('опрос: голос без переголосования (#1121)',
     expect(screen.getAllByTitle('Вера Ночная').length).toBeGreaterThan(0);
   });
 
-  it('анонимный опрос: кнопки голосующих и аватаров нет, число остаётся', () => {
+  it('анонимный опрос: кнопка голосов есть, имена не показываются', async () => {
     renderCard(pollView({ anonymous: true, resultsVisible: true, totalVoters: 5 }));
 
-    expect(screen.queryByRole('button', { name: /Посмотреть голоса/ })).toBeNull();
-    expect(screen.getByText('Проголосовали 5')).toBeTruthy();
+    const open = screen.getByRole('button', { name: 'Посмотреть голоса (5)' });
+    expect(screen.queryByText('Проголосовали 5')).toBeNull();
+    fireEvent.click(open);
+    expect(await screen.findByText(ui.chat.poll.votersAnonymous)).toBeTruthy();
   });
 });
