@@ -195,6 +195,9 @@ export class TaskFieldsWriter {
     const reassigned = newAssigneeId !== undefined;
     if (newAssigneeId !== undefined) {
       data.assigneeId = newAssigneeId;
+      // #1166: новый ответственный должен получить уведомление о просрочке
+      // сам — флаг прежнего адресата снимаем (срок не менялся).
+      data.overdueNotifiedAt = null;
       // Новый ответственный перестаёт быть соисполнителем/наблюдателем.
       await this.participantsRepo.remove(tx, row.id, newAssigneeId);
     }
