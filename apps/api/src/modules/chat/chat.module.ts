@@ -97,6 +97,7 @@ import { FavoriteSourcesRepository } from './favorites/favorite-sources.reposito
 import { FavoritesService } from './favorites/favorites.service.js';
 import { PollsController } from './polls/polls.controller.js';
 import { PollExportService } from './polls/poll-export.service.js';
+import { PollOptionsService } from './polls/poll-options.service.js';
 import { PollsRepository } from './polls/polls.repository.js';
 import { PollsService } from './polls/polls.service.js';
 import { StickersController } from './stickers/stickers.controller.js';
@@ -192,6 +193,7 @@ import {
     // Опросы в чатах (#1121): хранение/голоса/закрытие/правка/список/Excel.
     PollsRepository,
     PollsService,
+    PollOptionsService,
     PollExportService,
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },

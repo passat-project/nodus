@@ -40,7 +40,6 @@ function setup(
     poll?: PollRow;
     existingVotes?: string[];
     countVotes?: number;
-    snapshotOptions?: string[];
   } = {},
 ) {
   const tx = {};
@@ -54,22 +53,7 @@ function setup(
     edit: vi.fn(async () => undefined),
     updateMessageSnapshot: vi.fn(async () => undefined),
     voters: vi.fn(async () => []),
-    snapshotForMessage: vi.fn(async () =>
-      options.snapshotOptions
-        ? {
-            row: options.poll ?? pollRow(),
-            options: options.snapshotOptions.map((text, index) => ({
-              id: `option-${index}`,
-              pollId: POLL_ID,
-              text,
-              sortOrder: index,
-            })),
-            votes: [],
-          }
-        : null,
-    ),
-    appendOption: vi.fn(async () => undefined),
-    updatePayload: vi.fn(async () => undefined),
+    snapshotForMessage: vi.fn(async () => null),
   };
   const messages = {
     findByIdInConversation: vi.fn(async () => ({ id: MESSAGE_ID, deletedAt: null })),
@@ -282,55 +266,25 @@ describe('PollsService.edit (#1121)', () => {
   });
 });
 
-describe('PollsService.addOption (#1121)', () => {
-  it('участник добавляет вариант — сразу в конец и с событием', async () => {
-    const { instance, polls, eventBus } = setup({ snapshotOptions: ['Да', 'Нет'] });
-    await instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: '  Может быть  ' });
-    expect(polls.appendOption).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ pollId: POLL_ID, text: 'Может быть', sortOrder: 2 }),
-    );
-    expect(polls.updatePayload).toHaveBeenCalled();
+describe('PollsService: анонимность и права (#1121)', () => {
+  it('анонимный голос: событие без актора (имя не утекает через WS)', async () => {
+    const { instance, eventBus } = setup({ poll: pollRow({ anonymous: true }) });
+    await instance.vote(VIEWER, CONVERSATION_ID, MESSAGE_ID, { optionIds: [OPTION_A] });
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
-      'chat.poll_edited',
-      expect.objectContaining({ pollId: POLL_ID }),
+      'chat.poll_vote',
       expect.anything(),
+      expect.objectContaining({ actorId: null }),
     );
   });
 
-  it('дубль без учёта регистра: CHAT_POLL_OPTION_DUPLICATE', async () => {
-    const { instance, polls } = setup({ snapshotOptions: ['Да', 'Нет'] });
-    await expect(
-      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'да' }),
-    ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_OPTION_DUPLICATE });
-    expect(polls.appendOption).not.toHaveBeenCalled();
-  });
-
-  it('12 вариантов: CHAT_POLL_OPTIONS_LIMIT', async () => {
-    const { instance, polls } = setup({
-      snapshotOptions: Array.from({ length: 12 }, (_, index) => `Вариант ${index + 1}`),
-    });
-    await expect(
-      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Тринадцатый' }),
-    ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_OPTIONS_LIMIT });
-    expect(polls.appendOption).not.toHaveBeenCalled();
-  });
-
-  it('закрытый опрос: CHAT_POLL_CLOSED', async () => {
+  it('закрытый опрос: не автор/админ получает 403 до идемпотентного ответа', async () => {
     const { instance } = setup({
       poll: pollRow({ closedAt: new Date() }),
-      snapshotOptions: ['Да', 'Нет'],
+      role: 'member',
     });
-    await expect(
-      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Может быть' }),
-    ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_CLOSED });
-  });
-
-  it('не участник: 404 без оракула', async () => {
-    const { instance } = setup({ role: null, snapshotOptions: ['Да', 'Нет'] });
-    await expect(
-      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Может быть' }),
-    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    await expect(instance.close(VIEWER, CONVERSATION_ID, MESSAGE_ID)).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
   });
 });

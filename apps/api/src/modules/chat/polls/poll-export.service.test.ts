@@ -78,8 +78,8 @@ function snapshot(anonymous = false, conversationType = 'group'): PollSnapshot {
       createdAt: new Date('2026-11-30T10:00:00Z'),
     },
     options: [
-      { id: OPTION_A, pollId: POLL_ID, text: 'Минск', sortOrder: 0 },
-      { id: OPTION_B, pollId: POLL_ID, text: 'Гомель', sortOrder: 1 },
+      { id: OPTION_A, pollId: POLL_ID, text: 'Минск', sortOrder: 0, createdById: null },
+      { id: OPTION_B, pollId: POLL_ID, text: 'Гомель', sortOrder: 1, createdById: null },
     ],
     votes: [
       { pollId: POLL_ID, optionId: OPTION_A, userId: USER_A, createdAt: new Date() },

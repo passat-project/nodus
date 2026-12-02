@@ -46,8 +46,8 @@ function snapshot(overrides: Partial<PollSnapshot['row']> = {}): PollSnapshot {
       ...overrides,
     },
     options: [
-      { id: OPTION_A, pollId: POLL_ID, text: 'Минск', sortOrder: 0 },
-      { id: OPTION_B, pollId: POLL_ID, text: 'Гомель', sortOrder: 1 },
+      { id: OPTION_A, pollId: POLL_ID, text: 'Минск', sortOrder: 0, createdById: null },
+      { id: OPTION_B, pollId: POLL_ID, text: 'Гомель', sortOrder: 1, createdById: null },
     ],
     votes: [
       { pollId: POLL_ID, optionId: OPTION_A, userId: USER_A, createdAt: new Date() },

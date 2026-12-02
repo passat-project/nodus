@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForwardMessagesBody } from '@nodus/contracts';
+import { ErrorCode } from '@nodus/contracts';
 
 import { MessageActionsService } from './message-actions.service.js';
 
@@ -299,5 +300,31 @@ describe('MessageActionsService.forward — replay по идемпотентно
 
     expect(result.rows).toEqual(raced);
     expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('MessageActionsService.forward — опросы (#1121)', () => {
+  it('опрос нельзя переслать копией: CHAT_POLL_FORWARD_FORBIDDEN', async () => {
+    const { service, messages } = makeService();
+    messages.findForwardSources.mockResolvedValue([
+      {
+        id: 'src-poll',
+        kind: 'poll',
+        text: 'Куда поедем?',
+        deletedAt: null,
+        authorId: 'a-1',
+        threadRootId: null,
+        conversationId: SOURCE,
+      },
+    ] as never);
+
+    await expect(
+      service.forward(
+        ACTOR,
+        TARGET,
+        { sourceConversationId: SOURCE, messageIds: ['src-poll'] },
+        'fwd-key',
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN });
   });
 });

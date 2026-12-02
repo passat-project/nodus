@@ -1,10 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   CHAT_EVENTS,
   ErrorCode,
   type PollEditBody,
-  type PollOptionAddBody,
   type PollVoteBody,
   type PollVotersResult,
 } from '@nodus/contracts';
@@ -27,10 +25,11 @@ import { fallbackRef } from '../messages/message-reply-preview.js';
 import type { MessageRow } from '../messages/message-row.js';
 import { MessagesRepository } from '../messages/messages.repository.js';
 import { buildPollBlock, buildPollDraft } from './poll-draft.js';
+import { assertPollOpen } from './poll-rules.js';
 import { buildPollView } from './poll-dto.js';
 import { PollExportService } from './poll-export.service.js';
 import { PollsRepository } from './polls.repository.js';
-import type { PollDraft, PollRow } from './poll.types.js';
+import type { PollRow } from './poll.types.js';
 
 export interface PollMutationResult {
   message: MessageRow;
@@ -69,7 +68,7 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
-      assertOpen(poll);
+      assertPollOpen(poll);
 
       const optionIds = [...new Set(body.optionIds)];
       const allowed = await this.polls.optionIds(poll.id, tx);
@@ -98,7 +97,11 @@ export class PollsService {
         tx,
         CHAT_EVENTS.POLL_VOTE,
         { conversationId, messageId, pollId: poll.id },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+        {
+          actorId: poll.anonymous ? null : userId,
+          aggregateType: 'conversation',
+          aggregateId: conversationId,
+        },
       );
       return this.fresh(messageId, conversationId, tx);
     });
@@ -119,7 +122,7 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
-      assertOpen(poll);
+      assertPollOpen(poll);
       const existing = await this.polls.votesOfUser(poll.id, userId, tx);
       if (existing.length === 0) return this.fresh(messageId, conversationId, tx);
       if (!poll.revote) {
@@ -133,68 +136,11 @@ export class PollsService {
         tx,
         CHAT_EVENTS.POLL_VOTE,
         { conversationId, messageId, pollId: poll.id },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-      );
-      return this.fresh(messageId, conversationId, tx);
-    });
-  }
-
-  /** Свой вариант ответа — любой участник, пока опрос открыт; сразу всем. */
-  async addOption(
-    userId: string,
-    conversationId: string,
-    messageId: string,
-    body: PollOptionAddBody,
-  ): Promise<PollMutationResult> {
-    return this.txRunner.run(async (tx) => {
-      if (!(await this.conversations.findMembership(conversationId, userId, tx))) {
-        throw DomainException.notFound('Conversation not found');
-      }
-      const message = await this.messages.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
-      const poll = await this.polls.lockForMessage(messageId, tx);
-      if (!poll) throw DomainException.notFound('Poll not found');
-      assertOpen(poll);
-      const snapshot = await this.polls.snapshotForMessage(messageId, tx);
-      if (!snapshot) throw DomainException.notFound('Poll not found');
-      if (snapshot.options.length >= 12) {
-        throw new DomainException(ErrorCode.CHAT_POLL_OPTIONS_LIMIT, 'Poll already has 12 options');
-      }
-      const text = body.text.trim();
-      const normalized = text.toLocaleLowerCase('ru-RU');
-      if (
-        snapshot.options.some((option) => option.text.toLocaleLowerCase('ru-RU') === normalized)
-      ) {
-        throw new DomainException(
-          ErrorCode.CHAT_POLL_OPTION_DUPLICATE,
-          'Poll option already exists',
-        );
-      }
-      const option = {
-        id: randomUUID(),
-        pollId: poll.id,
-        text,
-        sortOrder: snapshot.options.length,
-      };
-      await this.polls.appendOption(tx, option);
-      const draft: PollDraft = {
-        pollId: poll.id,
-        question: poll.question,
-        options: [
-          ...snapshot.options.map((row) => ({ id: row.id, text: row.text })),
-          { id: option.id, text: option.text },
-        ],
-        multiple: poll.multiple,
-        anonymous: poll.anonymous,
-        revote: poll.revote,
-        closesAt: poll.closesAt,
-      };
-      await this.polls.updatePayload(tx, messageId, buildPollBlock(draft));
-      await this.eventBus.emit(
-        tx,
-        CHAT_EVENTS.POLL_EDITED,
-        { conversationId, messageId, pollId: poll.id },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+        {
+          actorId: poll.anonymous ? null : userId,
+          aggregateType: 'conversation',
+          aggregateId: conversationId,
+        },
       );
       return this.fresh(messageId, conversationId, tx);
     });
@@ -213,12 +159,12 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
+      if (!canModerate(poll, userId, membership.role)) {
+        throw DomainException.forbidden('Only the author or a chat admin can close the poll');
+      }
       if (poll.closedAt !== null || (poll.closesAt !== null && poll.closesAt <= new Date())) {
         // Идемпотентность: повторное закрытие возвращает текущее состояние.
         return this.fresh(messageId, conversationId, tx);
-      }
-      if (!canModerate(poll, userId, membership.role)) {
-        throw DomainException.forbidden('Only the author or a chat admin can close the poll');
       }
       await this.polls.close(poll.id, tx);
       await this.eventBus.emit(
@@ -246,7 +192,7 @@ export class PollsService {
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
       const poll = await this.polls.lockForMessage(messageId, tx);
       if (!poll) throw DomainException.notFound('Poll not found');
-      assertOpen(poll);
+      assertPollOpen(poll);
       if (poll.authorId !== userId) {
         throw DomainException.forbidden('Only the poll author can edit it');
       }
@@ -324,12 +270,6 @@ export class PollsService {
       message: fresh,
       members: await this.conversations.listMembers([conversationId], tx),
     };
-  }
-}
-
-function assertOpen(poll: PollRow): void {
-  if (poll.closedAt !== null || (poll.closesAt !== null && poll.closesAt <= new Date())) {
-    throw new DomainException(ErrorCode.CHAT_POLL_CLOSED, 'Poll is closed');
   }
 }
 

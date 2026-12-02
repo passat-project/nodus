@@ -211,7 +211,19 @@ export class PollsRepository {
         pollId: option.pollId,
         text: option.text,
         sortOrder: option.sortOrder,
+        createdById: option.createdById,
       },
+    });
+  }
+
+  /** Сколько своих вариантов участник уже добавил в опрос. */
+  async countOptionsByAuthor(
+    pollId: string,
+    userId: string,
+    tx?: TransactionClient,
+  ): Promise<number> {
+    return this.client(tx).messagePollOption.count({
+      where: { pollId, createdById: userId },
     });
   }
 
@@ -287,6 +299,7 @@ export class PollsRepository {
         pollId: option.pollId,
         text: option.text,
         sortOrder: option.sortOrder,
+        createdById: option.createdById,
       })),
       votes: poll.votes.map((vote) => ({
         pollId: vote.pollId,

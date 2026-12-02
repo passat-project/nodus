@@ -14,7 +14,18 @@ import { userRefSchema } from '../directory/user-ref.schema.js';
  */
 
 /** Вариант ответа: текст (ID выдаёт сервер; в блоке — снапшот). */
-export const pollOptionInputSchema = z.string().trim().min(1).max(100);
+export function normalizePollOptionText(value: string): string {
+  return value
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export const pollOptionInputSchema = z
+  .string()
+  .transform(normalizePollOptionText)
+  .pipe(z.string().min(1).max(100));
 export type PollOptionInput = z.infer<typeof pollOptionInputSchema>;
 
 /** Настройки и вопрос при создании/правке (до первого голоса). */
@@ -33,8 +44,8 @@ export const pollCreateSchema = z
   })
   .refine(
     (v) =>
-      new Set(v.options.map((option) => option.toLocaleLowerCase('ru-RU'))).size ===
-      v.options.length,
+      new Set(v.options.map((option) => normalizePollOptionText(option).toLocaleLowerCase('ru-RU')))
+        .size === v.options.length,
     { message: 'poll options must be unique', path: ['options'] },
   );
 export type PollCreateBody = z.infer<typeof pollCreateSchema>;

@@ -96,6 +96,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.CHAT_POLL_EDIT_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.CHAT_POLL_OPTIONS_LIMIT]: HttpStatus.CONFLICT,
   [ErrorCode.CHAT_POLL_OPTION_DUPLICATE]: HttpStatus.CONFLICT,
+  [ErrorCode.CHAT_POLL_USER_OPTIONS_LIMIT]: HttpStatus.CONFLICT,
+  [ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN]: HttpStatus.BAD_REQUEST,
   [ErrorCode.FILE_SIZE_MISMATCH]: HttpStatus.BAD_REQUEST,
   [ErrorCode.FILE_QUARANTINED]: HttpStatus.GONE,
   // Range за пределами файла (#1005): протокол требует 416 и Content-Range.

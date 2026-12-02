@@ -22,6 +22,7 @@ import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { MessageDtoMapper } from '../messages/message-dto.mapper.js';
+import { PollOptionsService } from './poll-options.service.js';
 import { PollsService } from './polls.service.js';
 
 const uuidSchema = z.uuid();
@@ -38,6 +39,7 @@ const uuidSchema = z.uuid();
 export class PollsController {
   constructor(
     private readonly polls: PollsService,
+    private readonly pollOptions: PollOptionsService,
     private readonly mapper: MessageDtoMapper,
   ) {}
 
@@ -131,7 +133,7 @@ export class PollsController {
     })
     dto: PollOptionAddBody,
   ): Promise<ChatMessage> {
-    const result = await this.polls.addOption(user.id, conversationId, messageId, dto);
+    const result = await this.pollOptions.addOption(user.id, conversationId, messageId, dto);
     return this.mapper.toDto(result.message, { viewerId: user.id, members: result.members });
   }
 

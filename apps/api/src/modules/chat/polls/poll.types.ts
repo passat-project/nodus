@@ -33,6 +33,7 @@ export interface PollOptionRow {
   pollId: string;
   text: string;
   sortOrder: number;
+  createdById: string | null;
 }
 
 export interface PollVoteRow {

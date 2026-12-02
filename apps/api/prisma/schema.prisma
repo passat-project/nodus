@@ -584,16 +584,19 @@ model MessagePoll {
 /// Вариант ответа опроса: порядок фиксирован (sort_order), ID — из снапшота
 /// payload, чтобы блок и строки БД не расходились.
 model MessagePollOption {
-  id        String @id @db.Uuid
-  pollId    String @map("poll_id") @db.Uuid
-  text      String
-  sortOrder Int    @map("sort_order")
+  id          String  @id @db.Uuid
+  pollId      String  @map("poll_id") @db.Uuid
+  text        String
+  sortOrder   Int     @map("sort_order")
+  /// Кто добавил вариант после создания (null — вариант автора опроса).
+  createdById String? @map("created_by_id") @db.Uuid
 
   poll  MessagePoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
   votes MessagePollVote[]
 
   @@unique([pollId, sortOrder])
   @@index([pollId])
+  @@index([pollId, createdById])
   @@map("message_poll_options")
 }
 

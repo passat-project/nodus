@@ -1,4 +1,4 @@
-import type { ChatMessage, PollOptionView, PollView } from '@nodus/contracts';
+import type { ChatMessage, PollOptionView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Users } from 'lucide-react';
 import { useState } from 'react';
@@ -13,12 +13,6 @@ import {
 
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { usePollVoters } from './poll-mutations.js';
-
-/** Ссылка «Посмотреть голоса (N)» есть у каждого опроса: даже без голосов и
- *  в анонимном окно объяснит, почему имён нет. */
-export function hasPollVotersLink(poll: PollView | null | undefined): boolean {
-  return Boolean(poll);
-}
 
 /** Ссылка «Посмотреть голоса (N)» в нижней строке пузыря чата (#1121):
  *  по центру, на одной линии со временем. */

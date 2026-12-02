@@ -146,6 +146,10 @@ export const ErrorCode = {
   CHAT_POLL_OPTIONS_LIMIT: 'CHAT_POLL_OPTIONS_LIMIT',
   /** Такой вариант в опросе уже есть (#1121). */
   CHAT_POLL_OPTION_DUPLICATE: 'CHAT_POLL_OPTION_DUPLICATE',
+  /** Участник уже добавил максимум своих вариантов в опрос (#1121). */
+  CHAT_POLL_USER_OPTIONS_LIMIT: 'CHAT_POLL_USER_OPTIONS_LIMIT',
+  /** Опрос нельзя переслать копией — только ссылкой/в исходном чате (#1121). */
+  CHAT_POLL_FORWARD_FORBIDDEN: 'CHAT_POLL_FORWARD_FORBIDDEN',
   /** Фактический размер файла не совпал с заявленным (обрыв/подмена, #57). */
   FILE_SIZE_MISMATCH: 'FILE_SIZE_MISMATCH',
   /** Файл помещён в карантин (сканер пометил) и не отдаётся (ADR-0013). */
