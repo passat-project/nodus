@@ -46,11 +46,14 @@ export function TabsSettingsDialog({
   open,
   onOpenChange,
   editing,
+  nested = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** null — создание; иначе правка существующей кастомной вкладки. */
   editing: CustomFeedTab | null;
+  /** true — открыто поверх Центра уведомлений (без второго blur-задника). */
+  nested?: boolean;
 }) {
   const { addTab, updateTab, hiddenSystem, hideSystemTab, showSystemTab } =
     useNotificationTabsStore();
@@ -85,6 +88,7 @@ export function TabsSettingsDialog({
       <DialogContent
         className="w-full sm:max-w-md"
         showCloseButton={false}
+        overlay={!nested}
         onInteractOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>

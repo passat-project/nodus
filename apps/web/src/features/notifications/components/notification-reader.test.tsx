@@ -145,4 +145,49 @@ describe('NotificationReader: Esc не закрывает два слоя (#1161
     expect(useNotificationDetailStore.getState().notificationId).toBe(item.id);
     release();
   });
+
+  it('срочное уведомление вне первых 50 строк filter=all не схлопывается благодаря снимку (#1199)', async () => {
+    const olderUrgent: Notification = {
+      id: '77777777-7777-4777-8777-777777777777',
+      seq: 1,
+      priority: 'urgent',
+      kind: 'urgent.message',
+      sourceType: 'message',
+      sourceId: '22222222-2222-4222-8222-222222222222',
+      actor: { id: 'u1', displayName: 'Анна', avatarUrl: null },
+      preview: 'Старое превью',
+      urgentText: 'Полный текст срочного вне первой страницы all',
+      conversationId: '33333333-3333-4333-8333-333333333333',
+      conversationTitle: 'Проект А',
+      messageId: '44444444-4444-4444-8444-444444444444',
+      threadRootId: null,
+      createdAt: new Date().toISOString(),
+      readAt: null,
+      ackAt: null,
+    };
+
+    // Первая страница filter=all НЕ содержит olderUrgent (имитация >50 записей).
+    vi.mocked(api).mockImplementation(async (url) => {
+      if (String(url).endsWith('/read'))
+        return { ...olderUrgent, readAt: new Date().toISOString() };
+      return { items: [], nextCursor: '50', lastSeq: 100 } satisfies NotificationPage;
+    });
+
+    useNotificationDetailStore.getState().open(olderUrgent.id, true, olderUrgent);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<NotificationReader inline />, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+
+    // Ридер остаётся открытым, показывает полный urgentText и шлёт POST /read.
+    expect(await screen.findByText('Полный текст срочного вне первой страницы all')).toBeTruthy();
+    await waitFor(() => {
+      expect(vi.mocked(api)).toHaveBeenCalledWith(`/notifications/${olderUrgent.id}/read`, {
+        method: 'POST',
+      });
+    });
+    expect(useNotificationDetailStore.getState().notificationId).toBe(olderUrgent.id);
+  });
 });

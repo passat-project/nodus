@@ -1,12 +1,12 @@
 import { CheckCheck, X, Zap } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { useNavigate } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 
 import { useConversations } from '../../../shared/chat/chat-queries.js';
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
+import { useNotificationDetailStore } from '../model/detail-store.js';
 import { useNotificationsToastStore } from '../model/toast-store.js';
 import { PERSONAL_TOAST_TTL_MS } from '../model/toast-store.js';
 import {
@@ -186,7 +186,6 @@ function PersonalToastCard({
 function ActionsToast() {
   const actions = useNotificationsToastStore((s) => s.actions);
   const dismiss = useNotificationsToastStore((s) => s.dismissActions);
-  const navigate = useNavigate();
   return (
     <div className="node-panel shadow-sm pointer-events-auto relative flex items-center gap-2.5 p-2">
       <span className="grid size-14 shrink-0 place-items-center rounded-full bg-warning/15 text-warning">
@@ -204,7 +203,8 @@ function ActionsToast() {
         className="mr-5 text-xs font-medium whitespace-nowrap text-info hover:underline"
         onClick={() => {
           dismiss();
-          void navigate({ to: '/home' });
+          // Открываем глобальное окно Центра поверх текущего экрана (#1199).
+          useNotificationDetailStore.getState().openCenter();
         }}
       >
         {ui.notifications.toastOpen}

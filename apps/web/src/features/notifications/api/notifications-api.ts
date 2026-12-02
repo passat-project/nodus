@@ -1,4 +1,11 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query';
 import type {
   ListNotificationsQuery,
   Notification,
@@ -14,19 +21,78 @@ import { notificationsKeys } from '../../../shared/notifications-keys.js';
 /** Канонические ключи — shared (второй потребитель: сокет-инвалидатор). */
 export { notificationsKeys };
 
+/** Загрузить одну страницу журнала уведомлений по фильтру, поиску и курсору. */
+function fetchNotificationsPage(
+  filter: NotificationFilter,
+  q?: string,
+  cursor?: string,
+): Promise<NotificationPage> {
+  const params = new URLSearchParams({ filter });
+  if (q !== undefined && q.length > 0) params.set('q', q);
+  if (cursor !== undefined && cursor.length > 0) params.set('cursor', cursor);
+  return api<NotificationPage>(`/notifications?${params.toString()}`);
+}
+
 /** Лента журнала (фильтры пилюль + поиск; дельта afterSeq — сокетом). */
 export function useNotifications(filter: NotificationFilter, q?: string) {
   return useQuery({
     queryKey: notificationsKeys.list(filter, q),
-    queryFn: () => {
-      const params = new URLSearchParams({ filter });
-      if (q !== undefined && q.length > 0) params.set('q', q);
-      return api<NotificationPage>(`/notifications?${params.toString()}`);
-    },
+    queryFn: () => fetchNotificationsPage(filter, q),
   });
 }
 
-/** Сводка «число + точка» (колокольчик, рейка, document.title). */
+/**
+ * Постраничная лента Центра уведомлений с курсором `nextCursor` и поиском
+ * `?q=` (#1199): используется в окне Центра для режимов «Новые» и «История».
+ */
+export function useInfiniteNotifications(filter: NotificationFilter, q?: string, enabled = true) {
+  const normalizedQ = q?.trim() || undefined;
+  return useInfiniteQuery({
+    queryKey: notificationsKeys.infinite(filter, normalizedQ),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => fetchNotificationsPage(filter, normalizedQ, pageParam),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled,
+  });
+}
+
+/** Найти уведомление по id во всём кэше журнала (обычные и infinite-страницы). */
+export function findNotificationInCache(queryClient: QueryClient, id: string): Notification | null {
+  const lists = queryClient.getQueriesData<CachedListData>({
+    queryKey: notificationsKeys.all,
+  });
+  for (const [, data] of lists) {
+    if (isPageData(data)) {
+      const hit = data.items.find((n) => n.id === id);
+      if (hit) return hit;
+    } else if (isInfiniteData(data)) {
+      for (const page of data.pages) {
+        const hit = page.items.find((n) => n.id === id);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
+}
+
+/** Склеить страницы `useInfiniteNotifications` в плоский список без дублей. */
+export function flattenNotificationPages(
+  data: InfiniteData<NotificationPage> | undefined,
+): Notification[] {
+  if (!data) return [];
+  const seen = new Set<string>();
+  const out: Notification[] = [];
+  for (const page of data.pages) {
+    for (const item of page.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/** Сводка «число + точка» (колокольчик, document.title). */
 export function useNotificationSummary() {
   return useQuery({
     queryKey: notificationsKeys.summary(),
@@ -34,17 +100,18 @@ export function useNotificationSummary() {
   });
 }
 
-export function useNotificationSettings() {
+export function useNotificationSettings(enabled = true) {
   return useQuery({
     queryKey: notificationsKeys.settings(),
     queryFn: () => api<NotificationSettings>('/notifications/settings'),
+    enabled,
   });
 }
 
 /** Прочитать одно (E3): оптимистично — строка уходит из всех закэшированных
- *  страниц журнала и счётчик яруса гасится ДО ответа сервера (I4, < 100 мс),
- *  откат при ошибке; важное читается как обычное (ack-механики нет,
- *  ревизия модели 05.10 — прочтение гасит и повторы). */
+ *  страниц журнала (обычных и infinite) и счётчик яруса гасится ДО ответа
+ *  сервера (I4, < 100 мс), откат при ошибке; важное читается как обычное
+ *  (ack-механики нет, ревизия модели 05.10 — прочтение гасит и повторы). */
 export function useReadNotification() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -69,33 +136,74 @@ export function useUpdateNotificationSettings() {
   });
 }
 
+type CachedListData = NotificationPage | InfiniteData<NotificationPage> | undefined;
+
 interface GoneSnapshot {
-  lists: Array<[readonly unknown[], NotificationPage | undefined]>;
+  lists: Array<[readonly unknown[], CachedListData]>;
   summary: NotificationSummary | undefined;
 }
 
-/** Ключ страницы-истории журнала (filter='all') — ридер держит запись в ней. */
-function isHistoryListKey(key: unknown): boolean {
-  return Array.isArray(key) && key[0] === 'notifications' && key[1] === 'list' && key[2] === 'all';
+/** Ключ страницы-истории журнала (filter='all') — ридер и «История» держат запись. */
+function isHistoryKey(key: unknown): boolean {
+  return (
+    Array.isArray(key) &&
+    key[0] === 'notifications' &&
+    (key[1] === 'list' || key[1] === 'infinite') &&
+    key[2] === 'all'
+  );
+}
+
+function isInfiniteData(value: CachedListData): value is InfiniteData<NotificationPage> {
+  return value !== undefined && 'pages' in value && Array.isArray(value.pages);
+}
+
+function isPageData(value: CachedListData): value is NotificationPage {
+  return value !== undefined && 'items' in value && Array.isArray(value.items);
+}
+
+function findPriorityInCache(
+  lists: Array<[readonly unknown[], CachedListData]>,
+  id: string,
+): Notification['priority'] | null {
+  for (const [, data] of lists) {
+    if (isPageData(data)) {
+      const hit = data.items.find((n) => n.id === id);
+      if (hit) return hit.priority;
+    } else if (isInfiniteData(data)) {
+      for (const page of data.pages) {
+        const hit = page.items.find((n) => n.id === id);
+        if (hit) return hit.priority;
+      }
+    }
+  }
+  return null;
 }
 
 /** Убрать запись из кэша журнала до ответа сервера: страницы живых фильтров
- *  (attention/mentions/…) фильтруются по id, сводка −1 по ярусу записи.
- *  История 'all' НЕ трогается — ридер держит открытую запись и после
- *  гашения (запись читается из журнала-истории до инвалидации). */
+ *  (attention/mentions/low) фильтруются по id, сводка −1 по ярусу записи.
+ *  История 'all' НЕ трогается — ридер держит открытую запись и после гашения. */
 function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
-  const lists = queryClient.getQueriesData<NotificationPage>({
+  const lists = queryClient.getQueriesData<CachedListData>({
     queryKey: notificationsKeys.all,
   });
-  const priority =
-    lists.flatMap(([, page]) => page?.items ?? []).find((n) => n.id === id)?.priority ?? null;
+  const priority = findPriorityInCache(lists, id);
   const summary = queryClient.getQueryData<NotificationSummary>(notificationsKeys.summary());
-  for (const [key, page] of lists) {
-    if (!page || !Array.isArray(page.items) || isHistoryListKey(key)) continue;
-    queryClient.setQueryData(key, {
-      ...page,
-      items: page.items.filter((n) => n.id !== id),
-    } satisfies NotificationPage);
+  for (const [key, data] of lists) {
+    if (!data || isHistoryKey(key)) continue;
+    if (isPageData(data)) {
+      queryClient.setQueryData(key, {
+        ...data,
+        items: data.items.filter((n) => n.id !== id),
+      } satisfies NotificationPage);
+    } else if (isInfiniteData(data)) {
+      queryClient.setQueryData(key, {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: page.items.filter((n) => n.id !== id),
+        })),
+      } satisfies InfiniteData<NotificationPage>);
+    }
   }
   if (summary && priority) {
     queryClient.setQueryData(notificationsKeys.summary(), {
@@ -104,6 +212,7 @@ function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
       urgent: Math.max(0, summary.urgent - (priority === 'urgent' ? 1 : 0)),
       high: Math.max(0, summary.high - (priority === 'high' ? 1 : 0)),
       medium: Math.max(0, summary.medium - (priority === 'medium' ? 1 : 0)),
+      low: Math.max(0, summary.low - (priority === 'low' ? 1 : 0)),
     } satisfies NotificationSummary);
   }
   return { lists, summary };
@@ -111,8 +220,8 @@ function applyGone(queryClient: QueryClient, id: string): GoneSnapshot {
 
 function rollbackGone(queryClient: QueryClient, snapshot: GoneSnapshot | undefined): void {
   if (!snapshot) return;
-  for (const [key, page] of snapshot.lists) {
-    queryClient.setQueryData(key, page);
+  for (const [key, data] of snapshot.lists) {
+    queryClient.setQueryData(key, data);
   }
   if (snapshot.summary) {
     queryClient.setQueryData(notificationsKeys.summary(), snapshot.summary);

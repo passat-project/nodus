@@ -38,8 +38,10 @@ export interface CardTabAreasProps {
   collapsedGroupId?: string | null;
   /** Перегородка: коммит предпочтений пользователя (px обеих областей). */
   onGroupWidthsChange?: (widths: number[]) => void;
-  /** Правый слот полосы (PanelRight/меню) — на каждую область. */
+  /** Правый слот полосы (кнопка информации / меню) — на каждую область. */
   actions?: (group: CardTabGroup, active: CardTabDef | undefined) => ReactNode;
+  /** Кнопка разделения/соединения областей (#1199) — в правом слоте последней полосы. */
+  layoutButton?: ReactNode;
   /** «+» личного набора — за вкладками области. */
   trailing?: (group: CardTabGroup) => ReactNode;
   /** Подсказка derived-состояния хоста (панель скрыта шириной) — текст
@@ -77,6 +79,7 @@ export function CardTabAreas({
   collapsedGroupId = null,
   onGroupWidthsChange,
   actions,
+  layoutButton,
   trailing,
   hintText,
   onHideTab,
@@ -219,6 +222,7 @@ export function CardTabAreas({
         baseId={baseId}
         draggingTabId={drag.visual?.tabId ?? null}
         actions={actions ?? (() => null)}
+        layoutButton={layoutButton}
         trailing={trailing ?? (() => null)}
         hint={stripHint}
         onCloseTab={onCloseTab}

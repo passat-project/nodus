@@ -122,6 +122,7 @@ export function LetterSideTabs({
   onGroupWidthsChange,
   groupMin,
   hintText,
+  layoutButton,
   onActivate,
   onClose,
   onJoin,
@@ -142,6 +143,8 @@ export function LetterSideTabs({
   groupMin?: (group: CardTabGroup) => number;
   /** Подсказка derived-состояния (панель беседы скрыта шириной) — хром полосы. */
   hintText?: string;
+  /** Кнопка разделения/соединения областей на полосе вкладок (#1199). */
+  layoutButton?: ReactNode;
   onActivate: (tab: LetterTabId) => void;
   onClose: (attachmentId: string) => void;
   onJoin: () => void;
@@ -201,6 +204,7 @@ export function LetterSideTabs({
         onGroupWidthsChange={onGroupWidthsChange}
         groupMin={groupMin}
         hintText={hintText}
+        layoutButton={layoutButton}
         onCloseTab={(tabId) => {
           const fileId = fileIdOf(tabId as LetterTabId);
           if (fileId) onClose(fileId);

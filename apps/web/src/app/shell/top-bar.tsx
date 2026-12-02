@@ -1,8 +1,7 @@
-import { Bot, Moon, Plus, Search, Sun } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useLayoutEffect } from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -11,28 +10,20 @@ import {
 } from '@nodus/ui/components/context-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useAssistantEnabled } from '../../features/assistant/model/use-assistant-enabled.js';
-import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
 import { HomeGreeting } from '../../features/home/components/home-greeting.js';
-import { BellPopover } from '../../features/notifications/components/bell-popover.js';
-import { RunningTimerChip } from '../../features/tasks/components/running-timer-chip.js';
 import { useAuthStore } from '../../shared/auth-store.js';
-import { hasTimerWidget, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
-import { useSearchStore } from '../../features/search/model/search-store.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { TabUnreadBadge } from '../../shared/chat/tab-unread-badge.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
-import { DownloadAppButton } from './download-app-button.js';
+import { GlobalUtilities } from './global-utilities.js';
 import {
   navModuleForPath,
   visibleNavTabs,
   type NavModuleDef,
   type NavTabDef,
 } from './nav-registry.js';
-import { ProfileMenu } from './profile-menu.js';
-import { PortalUpdatePlate } from './portal-update-plate.js';
-import { useShellStore } from './shell-store.js';
 
 /**
  * Топбар «инструмента»: моно-вкладки раздела с портом на оси ИЗ ЕДИНОГО
@@ -59,15 +50,8 @@ export function TopBar() {
   // (средний клик + ПКМ) — браузер живёт штатными вкладками браузера.
   const inShell = isDesktopShell();
 
-  const theme = useShellStore((s) => s.theme);
-  const toggleTheme = useShellStore((s) => s.toggleTheme);
-  const openSearch = useSearchStore((s) => s.openSearch);
   const { data: unread } = useChatUnreadSummary();
   const permissions = useAuthStore((s) => s.user?.permissions ?? NO_PERMISSIONS);
-  // Окно ассистента — оверлей внутри рамы: тоггл живёт в топбаре (#1021).
-  const assistantOpen = useAssistantStore((s) => s.open);
-  const setAssistantOpen = useAssistantStore((s) => s.setOpen);
-  const assistantEnabled = useAssistantEnabled();
   /** Счётчик вкладки (#409): только у мессенджера; «Настройка» — без числа. */
   const tabCount = (moduleId: string | undefined, tabId: string): number => {
     if (moduleId !== 'chat') return 0;
@@ -155,70 +139,8 @@ export function TopBar() {
         )}
       </nav>
 
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-3">
-        {/* Идущий таймер учёта времени (#311) — виден из любого раздела */}
-        {hasTimerWidget() ? null : <RunningTimerChip />}
-        {/* Плашка «Портал обновился» (#1038, фаза F): только браузер, в потоке
-            правой группы — иконки отступают влево. */}
-        <PortalUpdatePlate />
-        {/* Глобальный «Умный поиск» — лупа (та же палитра Ctrl+K); большого
-            поля в центре нет — не путается с локальным поиском списков */}
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => openSearch()}
-          aria-label={`${ui.topbar.smartSearch} (${ui.topbar.searchHint})`}
-          title={`${ui.topbar.smartSearch} (${ui.topbar.searchHint})`}
-          className="text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <Search />
-        </Button>
-
-        {/* Приложение для Windows (#263): браузеру — загрузка установщика,
-            без раздачи /desktop/ кнопки нет; в оболочке кнопка переезжает
-            в панель окна (#1038, знак Nodus) — здесь не рендерится */}
-        {!inShell ? <DownloadAppButton /> : null}
-
-        {/* ИИ-ассистент — ЕДИНСТВЕННЫЙ видимый вход в топбаре (решение
-            владельца 24.11.2026, #1021): вместо неработающей плашки «RU»;
-            плавающий робот у кромки мессенджера и робот внизу служебной
-            полосы убраны. Дублирующая горячая клавиша — Ctrl+J. Иконка —
-            В ОБЩЕМ СТИЛЕ группы (muted, «как все» — правка владельца
-            24.11.2026; прежнее «робот всегда цветной» было про робота в
-            полосе, больше не существует). */}
-        {assistantEnabled ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setAssistantOpen(!assistantOpen)}
-            aria-label={assistantOpen ? ui.assistant.close : ui.assistant.openHint}
-            title={assistantOpen ? ui.assistant.close : ui.assistant.openHint}
-            aria-pressed={assistantOpen}
-            className="text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <Bot />
-          </Button>
-        ) : null}
-
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={toggleTheme}
-          aria-label={theme === 'dark' ? ui.topbar.themeToLight : ui.topbar.themeToDark}
-          className="text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <span key={theme} className="flex animate-in duration-300 fade-in zoom-in-95">
-            {theme === 'dark' ? <Moon /> : <Sun />}
-          </span>
-        </Button>
-
-        <BellPopover />
-
-        {/* Профиль — правый верх мягкой рамы, справа от уведомлений (вердикт
-            владельца 15.09.2026: служебная полоса — только аватарки коллег);
-            в меню аватара — пункт «Что нового» (#1038: история обновлений
-            переехала из строки топбара, обе поверхности). */}
-        <ProfileMenu />
+      <div className="flex min-w-0 flex-1 items-center justify-end">
+        <GlobalUtilities surface="topbar" />
       </div>
     </header>
   );

@@ -1,14 +1,15 @@
-import { Columns2, Combine } from 'lucide-react';
+import { Combine, SquareSplitHorizontal } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
- * Кнопка раскладки вкладок в шапке карточки (#746): одна область —
- * «Разделить» (Columns2), две — «Соединить» (Combine). Quiet icon-only
- * `size="icon-sm"` — ОДНОГО калибра с соседями шапки (правка/меню), фокус
- * и ховер — от примитива Button. НЕ занимает правый слот полосы вкладок —
- * там живёт тоггл панели беседы (PanelRight), это решённая коллизия иконок.
+ * Кнопка раскладки вкладок на полосе вкладок карточки (#746, #1199): одна
+ * область — «Разделить» (SquareSplitHorizontal — две половинки с зазором),
+ * две — «Соединить» (Combine). Живёт в правом слоте последней полосы вкладок
+ * рядом с кнопкой информации (`Info`, кружок «i»): формы иконок принципиально
+ * разные и не конфликтуют, а правый угол шапки карточки полностью свободен
+ * под глобальные утилиты портала.
  */
 export function CardLayoutButton({
   groupCount,
@@ -31,10 +32,10 @@ export function CardLayoutButton({
       onClick={split ? onSplit : onMerge}
       aria-label={label}
       title={label}
-      className={cn('text-muted-foreground', className)}
+      className={cn('text-muted-foreground hover:text-foreground', className)}
     >
       {split ? (
-        <Columns2 className="size-4" strokeWidth={1.75} />
+        <SquareSplitHorizontal className="size-4" strokeWidth={1.75} />
       ) : (
         <Combine className="size-4" strokeWidth={1.75} />
       )}
