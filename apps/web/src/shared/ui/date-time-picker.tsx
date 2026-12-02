@@ -91,7 +91,8 @@ function TimeSelect({
         <SelectValue />
       </SelectTrigger>
       {/* Ширина выпадашки строго по узкому триггеру (min-w-0 снимает базовый
-          min-w-36 из SelectContent, #1100). */}
+          min-w-36 из SelectContent); галочка скрыта, единый размер шрифта
+          text-sm, текущий выбор подсвечен ховером (#1100). */}
       <SelectContent
         position="popper"
         align="start"
@@ -101,7 +102,7 @@ function TimeSelect({
           <SelectItem
             key={item}
             value={item}
-            className="py-0.5 pr-6 pl-2 text-xs tabular-nums [&>span:first-child]:right-1.5 [&>span:first-child_svg]:size-3"
+            className="justify-center px-2 py-1 text-sm tabular-nums data-[state=checked]:bg-accent data-[state=checked]:font-medium data-[state=checked]:text-accent-foreground [&>span:first-child]:hidden"
           >
             {item}
           </SelectItem>

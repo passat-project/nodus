@@ -89,7 +89,11 @@ describe('DateTimePicker: выбор года (#923)', () => {
     const content = listbox.closest('[data-slot="select-content"]');
     expect(content?.className).toContain('min-w-0');
     expect(content?.className).toContain('w-(--radix-select-trigger-width)');
-    fireEvent.click(screen.getByRole('option', { name: '15' }));
+    const option15 = screen.getByRole('option', { name: '15' });
+    expect(option15.className).toContain('text-sm');
+    expect(option15.className).toContain('[&>span:first-child]:hidden');
+    expect(option15.className).toContain('data-[state=checked]:bg-accent');
+    fireEvent.click(option15);
     expect(onChange).toHaveBeenCalledTimes(1);
     const updatedHour = onChange.mock.calls[0]?.[0] as Date;
     expect(updatedHour.getHours()).toBe(15);

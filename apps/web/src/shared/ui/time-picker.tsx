@@ -153,7 +153,7 @@ export function TimePicker({
               onClick={() => commit(slot)}
               className={cn(
                 'flex h-7 w-full items-center rounded-md px-2.5 text-left text-sm tabular-nums transition-colors hover:bg-accent',
-                slot === selected && 'bg-primary text-primary-foreground hover:bg-primary',
+                slot === selected && 'bg-accent font-medium text-accent-foreground',
               )}
             >
               {slot}
