@@ -67,7 +67,7 @@ export function BoardCardAction({
         data-card-primary-confirm=""
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        className="mt-0.5 flex h-7 w-full items-center gap-1"
+        className="mt-0.5 flex h-[1.8rem] w-full items-center gap-1"
       >
         <button
           type="button"
@@ -79,22 +79,25 @@ export function BoardCardAction({
             onRun();
           }}
           className={cn(
-            'flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90',
+            'flex h-[1.8rem] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90',
             pending && 'opacity-60',
           )}
         >
-          <Check className="size-3 shrink-0" strokeWidth={2.25} />
+          <Check className="size-[0.8rem] shrink-0" strokeWidth={2.25} />
           <span className="truncate leading-none pt-px">{ui.tasks.confirmAction}</span>
         </button>
+        {/* Чётные целые px при --ui-scale: 1.25 (1rem = 20px): 1.8rem = 36px,
+            минус 2px border = 34px, иконка 0.8rem = 16px → ровно 9px с каждой
+            стороны и целые координаты штрихов viewBox 24→16 (4..12px). */}
         <button
           type="button"
           data-card-primary-cancel=""
           aria-label={ui.tasks.cancelAction}
           title={ui.tasks.cancelAction}
           onClick={() => setConfirming(false)}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted/50 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="flex size-[1.8rem] shrink-0 items-center justify-center rounded-md border border-border bg-muted/50 p-0 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
-          <X className="size-3.5" strokeWidth={2} />
+          <X className="block size-[0.8rem] shrink-0" strokeWidth={2} />
         </button>
       </div>
     );
@@ -116,7 +119,7 @@ export function BoardCardAction({
         onRun();
       }}
       className={cn(
-        'mt-0.5 flex h-7 w-full items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+        'mt-0.5 flex h-[1.8rem] w-full items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
         primary.blocked
           ? 'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70'
           : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground',
@@ -124,9 +127,9 @@ export function BoardCardAction({
       )}
     >
       {primary.blocked ? (
-        <Lock className="size-3 shrink-0" strokeWidth={2} />
+        <Lock className="size-[0.8rem] shrink-0" strokeWidth={2} />
       ) : (
-        <ArrowRight className="size-3 shrink-0" strokeWidth={2} />
+        <ArrowRight className="size-[0.8rem] shrink-0" strokeWidth={2} />
       )}
       <span className="truncate leading-none pt-px">{primary.name}</span>
     </button>
