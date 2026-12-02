@@ -144,7 +144,7 @@ export function NodeRail() {
       className={cn(
         'relative flex h-full shrink-0 flex-col overflow-hidden bg-sidebar text-sidebar-foreground',
         'transition-[width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
-        collapsed && !customizing ? 'w-16' : 'w-64',
+        collapsed && !customizing ? 'w-16' : 'w-60',
       )}
     >
       {/* pt-4: содержимое сидит на одной горизонтали с топбаром — тот
@@ -258,9 +258,9 @@ export function NodeRail() {
                   {collapsed ? null : ui.nav.settings}
                 </button>
               </DropdownMenuTrigger>
-              {/* #132: ширина ПО ВНУТРЕННОСТЬ рейки (w-52 при отступе кнопки
-                  ml-[3.25rem] ≈ до края w-64) — длинные подписи не рвём. */}
-              <DropdownMenuContent side="bottom" align="start" className="w-52">
+              {/* #132: ширина ПО ВНУТРЕННОСТЬ рейки (w-48 при отступе кнопки
+                  ml-[3.25rem] ≈ до края w-60) — длинные подписи не рвём. */}
+              <DropdownMenuContent side="bottom" align="start" className="w-48">
                 {canOpenSettings ? (
                   <DropdownMenuItem onSelect={() => void navigate({ to: '/settings' })}>
                     <SlidersHorizontal className="size-4" />

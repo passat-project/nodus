@@ -47,8 +47,8 @@ export function RailRowLink({
       className={cn(
         'relative flex h-8 items-center overflow-hidden rounded-md text-sm font-normal',
         'transition-[color,gap,padding,background-color] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
-        'text-sidebar-foreground/80 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground',
-        active && 'bg-sidebar-accent text-sidebar-accent-foreground',
+        'text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
+        active && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground',
         collapsed ? 'mx-3' : 'mr-2.5 ml-[3.25rem]',
         collapsed ? 'gap-0' : 'gap-2.5',
       )}
