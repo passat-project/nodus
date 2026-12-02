@@ -9,7 +9,7 @@ import {
   useVoicePlayerStore,
   type VoiceTrack,
 } from './voice-player-store.js';
-import { VoiceMiniPlayer } from './voice-mini-player.js';
+import { VoiceMessengerExitGuard, VoiceMiniPlayer } from './voice-mini-player.js';
 
 /** Модульные тесты глобального мини-плеера `VoiceMiniPlayer` (#1172). */
 
@@ -89,5 +89,20 @@ describe('VoiceMiniPlayer', () => {
     // Закрытие мини-плеера
     fireEvent.click(screen.getByRole('button', { name: ui.chat.voiceMiniPlayerClose }));
     expect(useVoicePlayerStore.getState().active).toBeNull();
+  });
+
+  it('VoiceMessengerExitGuard автоматически ставит воспроизведение на паузу при выходе из мессенджера', () => {
+    useVoicePlayerStore.setState({
+      active: TRACK,
+      playing: true,
+      loading: false,
+      currentTimeMs: 4_000,
+      durationMs: 12_000,
+      playbackRate: 1,
+    });
+    const { unmount } = render(<VoiceMessengerExitGuard />);
+    unmount();
+    expect(useVoicePlayerStore.getState().playing).toBe(false);
+    expect(useVoicePlayerStore.getState().active).toEqual(TRACK);
   });
 });

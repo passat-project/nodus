@@ -88,9 +88,10 @@ export class VoiceProbeService {
       return { status: 'busy' };
     }
 
-    const dir = await mkdtemp(path.join(tmpdir(), 'nodus-voice-'));
-    const filePath = path.join(dir, 'input.audio');
+    let dir: string | null = null;
     try {
+      dir = await mkdtemp(path.join(tmpdir(), 'nodus-voice-'));
+      const filePath = path.join(dir, 'input.audio');
       const content = await this.storage.get(fileId);
       if (!content) return { status: 'unavailable' };
       await pipeline(content.stream, createWriteStream(filePath));
@@ -145,7 +146,9 @@ export class VoiceProbeService {
       return { status: 'invalid', reason: 'no_audio_stream' };
     } finally {
       this.releaseSlot();
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      if (dir) {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      }
     }
   }
 

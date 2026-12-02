@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Loader2, Mic, Pause, Play, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -9,17 +10,34 @@ import { formatVoiceDuration, formatVoiceSpeed } from './voice-format.js';
 import { useVoicePlayerStore } from './voice-player-store.js';
 
 /**
- * Глобальный компактный мини-плеер активного голосового сообщения (#1172):
- * живёт в верхней полосе рабочей области чата (не обрывается при прокрутке,
- * вводе текста или смене беседы). Показывает автора, интерактивный прогресс,
- * время, скорость 1×/1.5×/2×, клик перехода к исходному сообщению и закрытие.
+ * Невидимый сторож выхода из мессенджера (#1172, вердикт владельца 02.12):
+ * при переключении между диалогами внутри мессенджера `MessengerBody` не
+ * размонтируется и звук продолжает играть; при уходе в другой модуль портала
+ * (Задачи / Проекты / Письма) воспроизведение мягко встаёт на паузу с
+ * сохранением текущей секунды.
+ */
+export function VoiceMessengerExitGuard(): null {
+  useEffect(() => {
+    return () => {
+      useVoicePlayerStore.getState().pause();
+    };
+  }, []);
+  return null;
+}
+
+/**
+ * Компактный мини-плеер активного голосового сообщения под шапкой диалога
+ * в мессенджере (#1172, вердикт владельца 02.12 — канон Telegram):
+ * не обрывается при прокрутке ленты, вводе текста или смене диалога внутри
+ * мессенджера; показывает автора, интерактивный прогресс, время, скорость
+ * 1×/1.5×/2×, переход к исходному сообщению и закрытие.
  */
 export function VoiceMiniPlayer({
   className,
   onJumpOutside,
 }: {
   className?: string;
-  /** Навигация к сообщению, когда плеер смонтирован вне ChatHostProvider (в AppShell). */
+  /** Резервная навигация к сообщению вне ChatHostProvider. */
   onJumpOutside?: (conversationId: string, messageId: string, threadRootId: string | null) => void;
 }) {
   const active = useVoicePlayerStore((s) => s.active);
