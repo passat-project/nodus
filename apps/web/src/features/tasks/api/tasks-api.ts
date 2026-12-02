@@ -12,6 +12,7 @@ import type {
   TaskBranch,
   TaskDetail,
   TaskListItem,
+  TaskListMode,
   TaskRelation,
   TaskStage,
 } from '@nodus/contracts';
@@ -45,36 +46,37 @@ export { mapTaskInPages, tasksKeys } from '../../../shared/api/tasks-keys.js';
  *  #435: ext-параметры (фильтр-предикаты/сортировка/группировка/итоги) —
  *  сервер считает по всей выборке, ответ — ListResult с группами и итогами. */
 export function useTasksPages(
-  scope: 'mine' | 'all' = 'mine',
-  role?: 'decider',
+  scopeOrMode: 'mine' | 'all' | TaskListMode = 'mine',
+  role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider',
   search?: string,
   ext?: ListExtParams,
 ) {
   const query = search?.trim() ?? '';
   const extActive = ext !== undefined && hasListExtParams(ext);
   const extKey = extActive ? JSON.stringify(ext) : undefined;
+  const isMode = scopeOrMode === 'my_actions' || scopeOrMode === 'all_mine';
+  const mode: TaskListMode | undefined = isMode ? scopeOrMode : undefined;
+  const scope: 'mine' | 'all' =
+    scopeOrMode === 'all' || scopeOrMode === 'my_actions' || role === 'decider' ? 'all' : 'mine';
   return useInfiniteQuery({
-    // «Мои» — канонический ключ (оптимистичные патчи бьют в него точно);
-    // «Все доступные», «Ждут моего решения» и поиск — свои ключи под тем же
-    // префиксом (инвалидации общие, страницы не смешиваются); ext (#435) —
-    // своя ветка (страницы другой конвейер и порядок).
     queryKey: [
       ...tasksKeys.listPages(
-        role
-          ? { scope: 'all', role, ...(query ? { search: query } : {}) }
-          : scope === 'all' || query
-            ? {
-                ...(scope === 'all' ? { scope: 'all' as const } : {}),
-                ...(query ? { search: query } : {}),
-              }
-            : undefined,
+        mode || role || scope === 'all' || query
+          ? {
+              ...(mode ? { mode } : {}),
+              ...(scope === 'all' ? { scope: 'all' as const } : {}),
+              ...(role ? { role } : {}),
+              ...(query ? { search: query } : {}),
+            }
+          : undefined,
       ),
       ...(extKey ? [{ ext: extKey }] : []),
     ],
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams();
       params.set('view', 'list');
-      params.set('scope', role ? 'all' : scope);
+      if (mode) params.set('mode', mode);
+      else params.set('scope', role === 'decider' ? 'all' : scope);
       params.set('limit', '100');
       if (role) params.set('role', role);
       if (query) params.set('search', query);

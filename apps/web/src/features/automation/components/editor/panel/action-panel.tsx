@@ -3,6 +3,7 @@ import type {
   TransitionDisplay,
   WorkflowDraftAction,
   WorkflowDraftDocument,
+  WorkflowTransitionIntent,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
@@ -32,6 +33,7 @@ import {
 
 const ANY = 'any';
 const DISPLAYS: readonly TransitionDisplay[] = ['primary', 'button', 'menu'];
+const INTENTS: readonly WorkflowTransitionIntent[] = ['action', 'service'];
 
 /**
  * Панель действия (#633) — кнопка маршрута без смены статуса. Та же
@@ -127,6 +129,25 @@ export function ActionPanel({
           onChange={(display) =>
             display === 'primary' ? store().setActionPrimary(action.id) : patch({ display })
           }
+        />
+      </PanelField>
+
+      <PanelField
+        label={ui.automation.panel.intent}
+        hint={
+          (action.intent ?? 'service') === 'action'
+            ? ui.automation.panel.intentActionHint
+            : ui.automation.panel.intentServiceHint
+        }
+      >
+        <Segmented
+          value={action.intent ?? 'service'}
+          disabled={readOnly}
+          options={INTENTS.map((intent) => ({
+            value: intent,
+            label: ui.automation.panel.intentSegments[intent],
+          }))}
+          onChange={(intent) => patch({ intent })}
         />
       </PanelField>
 

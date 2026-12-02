@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ProjectKanban } from './project-kanban.js';
 
@@ -10,15 +10,23 @@ import { ProjectKanban } from './project-kanban.js';
  * перезапрос после WS-события снова возьмёт первую страницу и хвост потеряется).
  */
 
+// Заглушка ResizeObserver для jsdom: при пустом списке стадий рендерится BoardScroller.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 type FeedUrl = (stageId: string, cursor: string | null, limit: number) => string;
 
-const { feedUrlMock, state } = vi.hoisted(() => ({
+const { feedUrlMock, useTaskStagesMock, state } = vi.hoisted(() => ({
   feedUrlMock: vi.fn(
     (projectId: string, stageId: string, cursor: string | null, limit: number, search = '') =>
       `/feed?project=${projectId}&stage=${stageId}&limit=${limit}${
         search ? `&search=${encodeURIComponent(search)}` : ''
       }${cursor ? `&cursor=${cursor}` : ''}`,
   ),
+  useTaskStagesMock: vi.fn(() => ({ data: [] })),
   state: { captured: null as null | { feedUrl: FeedUrl } },
 }));
 
@@ -32,7 +40,7 @@ vi.mock('../api/projects-api.js', () => ({
   useMoveProjectTask: () => ({ mutate: vi.fn() }),
   projectKanbanFeedUrl: feedUrlMock,
 }));
-vi.mock('../../../shared/api/task-stages.js', () => ({ useTaskStages: () => ({ data: [] }) }));
+vi.mock('../../../shared/api/task-stages.js', () => ({ useTaskStages: useTaskStagesMock }));
 vi.mock('../../../shared/api/process-types-api.js', () => ({
   defaultTaskType: () => undefined,
   useAliveProcessTypes: () => ({ data: [] }),
@@ -47,10 +55,18 @@ vi.mock('../../../shared/views/use-view-fields.js', () => ({
 }));
 vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => vi.fn() }));
 
+afterEach(cleanup);
+
 describe('ProjectKanban: feedUrl прокидывает глубину колонки (#330)', () => {
-  it('limit из движка доски доходит до URL фида', () => {
+  it('limit из движка доски доходит до URL фида и запрашиваются стадии проекта', () => {
     render(<ProjectKanban projectId="p1" />);
     expect(state.captured).not.toBeNull();
+    expect(useTaskStagesMock).toHaveBeenCalledWith({
+      scope: 'all',
+      projectId: 'p1',
+      typeId: undefined,
+      recentClosedDays: 14,
+    });
 
     expect(state.captured?.feedUrl('s1', null, 42)).toBe('/feed?project=p1&stage=s1&limit=42');
     expect(feedUrlMock).toHaveBeenCalledWith('p1', 's1', null, 42, '');

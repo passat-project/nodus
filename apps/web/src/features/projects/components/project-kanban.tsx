@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { TaskListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -5,9 +6,12 @@ import { ui } from '@nodus/contracts';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { useTaskStages } from '../../../shared/api/task-stages.js';
-import { defaultTaskType, useAliveProcessTypes } from '../../../shared/api/process-types-api.js';
+import {
+  groupColumnsByState,
+  mergeKanbanColumns,
+  mergedColumnAxis,
+} from '../../../shared/lib/board/merged-columns.js';
 import { useQuickCreate } from '../../../shared/tasks/quick-create.js';
-import { globalAxis } from '../../../shared/lib/board/kanban-board.js';
 import { BoardColumn } from '../../../shared/ui/board/board-column.js';
 import { BoardScroller } from '../../../shared/ui/board/board-scroller.js';
 import { BoardSortableCard } from '../../../shared/ui/board/board-sortable-card.js';
@@ -20,15 +24,14 @@ import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useViewFields } from '../../../shared/views/use-view-fields.js';
 import { projectKanbanFeedUrl, useMoveProjectTask } from '../api/projects-api.js';
 
+/** Срез этапа «Итог» на проектном канбане (дней с момента завершения, #438). */
+const PROJECT_KANBAN_RECENT_CLOSED_DAYS = 14;
+
 /**
- * Проектный канбан (плейбук §3.1): задачи проекта — ТЕ ЖЕ сущности
- * (фильтр projectId), колонки — стадии workflow-схемы проекта (глобальная
- * ось, ADR-0008; до редактора схем #38 — дефолтная схема). DnD — тот же
- * канон «Моего плана» (общий движок use-kanban-board, аудит #45), но БЕЗ
- * CRUD колонок: стадии проекта правятся в редакторе схем, меню и создание
- * стадий отключены. Quick-add задачи в колонку — POST /tasks {title, stageId,
- * projectId}. Открытие карточки — карточка задачи ПОВЕРХ карточки проекта
- * (стек, ADR-0009, shared-element из rect карточки).
+ * Проектный канбан (#438): задачи всех типов проекта на объединённых колонках
+ * реальных статусов маршрутов, сгруппированных по этапам (Ожидание → В работе →
+ * Пауза → Утверждение → Итог). При фильтре по одному типу показан весь его
+ * маршрут; без фильтра — непустые колонки (чтобы типы без задач не загромождали доску).
  */
 export function ProjectKanban({
   projectId,
@@ -40,42 +43,69 @@ export function ProjectKanban({
   /** Серверный поиск (#956): уже debounced; сужает фиды колонок на сервере. */
   search?: string;
 }) {
-  // Колонки — статусы типа по умолчанию («Стандартный»): у каждого типа свой
-  // маршрут, общий каталог задваивал колонки («В работе» ×2). Доску по
-  // схеме проекта (тип → маршрут) даст ступень 3 (#38).
-  const { data: types } = useAliveProcessTypes();
-  const defaultType = defaultTaskType(types);
-  const { data: stages } = useTaskStages(defaultType?.id, { enabled: defaultType !== undefined });
+  const filterTypeId =
+    typeof filter?.state.type === 'string' && filter.state.type.length > 0
+      ? filter.state.type
+      : undefined;
+  const { data: rawStages } = useTaskStages({
+    scope: 'all',
+    projectId,
+    typeId: filterTypeId,
+    recentClosedDays: PROJECT_KANBAN_RECENT_CLOSED_DAYS,
+  });
+  const columns = useMemo(
+    () => mergeKanbanColumns(rawStages ?? [], { hideEmpty: !filterTypeId }),
+    [rawStages, filterTypeId],
+  );
+  const stageGroups = useMemo(() => groupColumnsByState(columns), [columns]);
+  const axis = useMemo(() => mergedColumnAxis(columns), [columns]);
+  const columnById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
+
   const move = useMoveProjectTask();
   const quick = useQuickCreate();
-  // Реестр вида с атрибутами портала (#632); «Проект» скрыт по умолчанию —
-  // доска открыта в контексте проекта.
   const cardFields = useTaskCardFields({ projectVisible: false });
   const { isVisible, fields } = useViewFields('projects.kanban', cardFields);
   const openCard = useOpenCard();
 
   const query = search?.trim() ?? '';
   const board = useKanbanBoard({
-    axis: globalAxis,
-    stages,
+    axis,
+    stages: rawStages ? columns : undefined,
     queryKey: tasksKeys.kanban(`project:${projectId}`, query || undefined),
-    feedUrl: (stageId, cursor, limit) =>
-      projectKanbanFeedUrl(projectId, stageId, cursor, limit, query),
-    onMove: (vars, opts) =>
+    feedUrl: (columnId, cursor, limit) => {
+      const col = columnById.get(columnId);
+      const stageIds = col?.stageIds ?? [columnId];
+      if (stageIds.length === 1) {
+        return projectKanbanFeedUrl(projectId, stageIds[0]!, cursor, limit, query);
+      }
+      const qs = new URLSearchParams();
+      qs.set('stageIds', stageIds.join(','));
+      qs.set('projectId', projectId);
+      qs.set('scope', 'all');
+      qs.set('limit', String(limit));
+      if (query) qs.set('search', query);
+      if (cursor) qs.set('cursor', cursor);
+      if (col?.systemState === 'closed') {
+        qs.set('recentClosedDays', String(PROJECT_KANBAN_RECENT_CLOSED_DAYS));
+      }
+      return `/tasks?${qs.toString()}`;
+    },
+    onMove: (vars, opts) => {
+      const col = columnById.get(vars.stageId);
+      const task = board.items.find((item) => item.id === vars.taskId);
+      const targetStageId =
+        (task && col?.stagesByType[task.type.id]?.[0]?.id) ?? col?.stageIds[0] ?? vars.stageId;
       move.mutate(
-        { taskId: vars.taskId, stageId: vars.stageId, index: vars.index },
+        { taskId: vars.taskId, stageId: targetStageId, index: vars.index },
         { onError: opts.onError, onSettled: opts.onSettled },
-      ),
+      );
+    },
   });
 
-  // Локальный фильтр строки инструментов: сужает ТОЛЬКО отображение (DnD-логика
-  // — по полному борду); при активном фильтре drag выключен, шапки — «n из m».
-  // Поиск (#956) — серверный: фиды колонок уже вернули только совпадения,
-  // но DnD на урезанном наборе так же недопустим.
   const visibleItems = useFilteredList(board.items, filter);
   const filtering = isFilteringActive(filter) || query !== '';
 
-  if (!board.ready) {
+  if (!board.ready && columns.length > 0) {
     return <KanbanSkeleton />;
   }
 
@@ -88,55 +118,78 @@ export function ProjectKanban({
       {...board.dndHandlers}
     >
       <BoardScroller className="pt-3">
-        {board.stageList.map((stage) => {
-          const totalCards = board.items.filter((t) => t.stage.id === stage.id).length;
-          const cards = visibleItems.filter((t) => t.stage.id === stage.id);
-          return (
-            <BoardColumn
-              key={stage.id}
-              stage={stage}
-              count={cards.length}
-              // «n из m» — только для локального фильтра атрибутов: при
-              // серверном поиске (query) фид уже содержит лишь совпадения,
-              // а проектного счётчика колонки без поиска нет (total соврал бы).
-              total={filtering && query === '' ? totalCards : undefined}
-              cardIds={cards.map((t) => t.id)}
-              hasNext={board.cursors[stage.id] !== null && board.cursors[stage.id] !== undefined}
-              loadingMore={Boolean(board.loadingMore[stage.id])}
-              onLoadMore={board.loadMore}
-              emptyLabel={ui.tasks.emptyColumn}
-              dropLabel={ui.tasks.dropHere}
-              quickAdd={{
-                placeholder: ui.tasks.quickTaskPlaceholder,
-                addButtonLabel: ui.tasks.create,
-                // Быстрый вход (#432, Р10): обязательные поля формы типа —
-                // открывается единое окно; иначе создаём сразу в колонку.
-                onCreate: (stageId, title) =>
-                  quick.run({
-                    title,
-                    stageId,
-                    projectId,
-                    onCreated: (task) => board.insertNewTask(task.stage.id, task),
-                  }),
-              }}
-            >
-              {cards.map((task) => (
-                <BoardSortableCard key={task.id} id={task.id} disabled={filtering}>
-                  {({ placeholder }) => (
-                    <BoardTaskCard
-                      task={task}
-                      parentNumber={task.parentId ? board.numberById.get(task.parentId) : undefined}
-                      isVisible={isVisible}
-                      fields={fields}
-                      placeholder={placeholder}
-                      onOpen={(t, rect) => openCard({ kind: 'task', id: t.id }, rect)}
-                    />
-                  )}
-                </BoardSortableCard>
-              ))}
-            </BoardColumn>
-          );
-        })}
+        {stageGroups.map((group) => (
+          <div key={group.state} className="flex h-full shrink-0 flex-col">
+            <div className="mb-1.5 flex items-center gap-2 px-1">
+              <span className="text-[11px] font-semibold tracking-wider text-muted-foreground/80 uppercase leading-none pt-px">
+                {group.label}
+              </span>
+              {group.state === 'closed' ? (
+                <span className="text-[11px] text-muted-foreground/60 leading-none pt-px">
+                  · {ui.tasks.recentClosedHint}
+                </span>
+              ) : null}
+              <span className="h-px flex-1 bg-border/50" />
+            </div>
+            <div className="flex min-h-0 flex-1 gap-3">
+              {group.columns.map((stage) => {
+                const totalCards = board.items.filter((t) => axis.keyOf(t) === stage.id).length;
+                const cards = visibleItems.filter((t) => axis.keyOf(t) === stage.id);
+                const singleStageId = stage.stageIds.length === 1 ? stage.stageIds[0] : undefined;
+                return (
+                  <BoardColumn
+                    key={stage.id}
+                    stage={stage}
+                    count={cards.length}
+                    total={filtering && query === '' ? totalCards : undefined}
+                    cardIds={cards.map((t) => t.id)}
+                    hasNext={
+                      board.cursors[stage.id] !== null && board.cursors[stage.id] !== undefined
+                    }
+                    loadingMore={Boolean(board.loadingMore[stage.id])}
+                    onLoadMore={board.loadMore}
+                    emptyLabel={ui.tasks.emptyColumn}
+                    dropLabel={ui.tasks.dropHere}
+                    quickAdd={
+                      singleStageId && stage.systemState !== 'closed'
+                        ? {
+                            placeholder: ui.tasks.quickTaskPlaceholder,
+                            addButtonLabel: ui.tasks.create,
+                            onCreate: (_colId, title) =>
+                              quick.run({
+                                title,
+                                stageId: singleStageId,
+                                projectId,
+                                ...(filterTypeId ? { typeId: filterTypeId } : {}),
+                                onCreated: (task) =>
+                                  board.insertNewTask(axis.keyOf(task) ?? stage.id, task),
+                              }),
+                          }
+                        : undefined
+                    }
+                  >
+                    {cards.map((task) => (
+                      <BoardSortableCard key={task.id} id={task.id} disabled={filtering}>
+                        {({ placeholder }) => (
+                          <BoardTaskCard
+                            task={task}
+                            parentNumber={
+                              task.parentId ? board.numberById.get(task.parentId) : undefined
+                            }
+                            isVisible={isVisible}
+                            fields={fields}
+                            placeholder={placeholder}
+                            onOpen={(t, rect) => openCard({ kind: 'task', id: t.id }, rect)}
+                          />
+                        )}
+                      </BoardSortableCard>
+                    ))}
+                  </BoardColumn>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </BoardScroller>
       <DragOverlay>
         {board.activeTask ? (

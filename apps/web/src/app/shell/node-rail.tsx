@@ -18,6 +18,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
+import { useTaskCounters } from '../../shared/api/tasks-counters.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
@@ -65,6 +66,7 @@ export function NodeRail() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: unreadSummary } = useChatUnreadSummary();
   const { data: letterCounters } = useLetterCounters();
+  const { data: taskCounters } = useTaskCounters();
 
   const personal = useUiPrefsStore((s) => s.personal);
   const applyNav = useUiPrefsStore((s) => s.applyNav);
@@ -102,7 +104,11 @@ export function NodeRail() {
   }
 
   const badges = (m: NavModuleDef): number | undefined => {
-    if (m.badge === 'tasks') return undefined;
+    // Задачи (#438): задачи, требующие моего действия прямо сейчас (1:1 с «Моими действиями»).
+    if (m.badge === 'tasks') {
+      const n = taskCounters?.actionRequired ?? 0;
+      return n || undefined;
+    }
     // Корреспонденция (#465): письма, требующие моего действия (единый SQL с пресетом).
     if (m.badge === 'letters') {
       const n = letterCounters?.actionRequired ?? 0;

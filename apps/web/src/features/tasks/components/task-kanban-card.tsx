@@ -5,10 +5,8 @@ import { BoardTaskCard } from '../../../shared/ui/board/board-task-card.js';
 import type { FieldDef } from '../../../shared/views/use-view-fields.js';
 import { usePrefetchTask } from '../api/tasks-api.js';
 
-/** Карточка канбана «Мой план»: общая презентационная BoardTaskCard +
- *  доменное открытие — карточка задачи в стеке (shared-element раскрытие из
- *  rect карточки) и префетч детали/обсуждения по ховеру. `fields` — реестр
- *  вида: по определениям атрибутов карточка рисует блоки значений (#632). */
+/** Карточка канбана задач (#438): общая презентационная `BoardTaskCard` +
+ *  открытие карточки в стеке, префетч по ховеру и встроенная главная кнопка. */
 export function TaskKanbanCard({
   task,
   parentNumber,
@@ -16,6 +14,8 @@ export function TaskKanbanCard({
   fields,
   overlay = false,
   placeholder = false,
+  onRunPrimaryAction,
+  primaryActionPending = false,
 }: {
   task: TaskListItem;
   parentNumber?: number;
@@ -23,6 +23,8 @@ export function TaskKanbanCard({
   fields?: readonly FieldDef[];
   overlay?: boolean;
   placeholder?: boolean;
+  onRunPrimaryAction?: (task: TaskListItem) => void;
+  primaryActionPending?: boolean;
 }) {
   const openCard = useOpenCard();
   const prefetch = usePrefetchTask();
@@ -37,6 +39,8 @@ export function TaskKanbanCard({
       placeholder={placeholder}
       onHover={(t) => prefetch(t.id)}
       onOpen={(t, rect) => openCard({ kind: 'task', id: t.id }, rect)}
+      onRunPrimaryAction={onRunPrimaryAction}
+      primaryActionPending={primaryActionPending}
     />
   );
 }

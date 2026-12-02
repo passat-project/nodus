@@ -1,4 +1,4 @@
-import { CornerDownRight, Flag, Mail, MessageSquare } from 'lucide-react';
+import { ArrowRight, CornerDownRight, Flag, Lock, Mail, MessageSquare } from 'lucide-react';
 import { memo, useMemo } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
 import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
@@ -42,6 +42,8 @@ function BoardTaskCardInner({
   placeholder = false,
   onOpen,
   onHover,
+  onRunPrimaryAction,
+  primaryActionPending = false,
 }: {
   task: TaskListItem;
   parentNumber?: number;
@@ -54,6 +56,10 @@ function BoardTaskCardInner({
   onOpen: (task: TaskListItem, rect: DOMRect) => void;
   /** Ховер: префетч детали/обсуждения (опционально). */
   onHover?: (task: TaskListItem) => void;
+  /** Нажатие встроенной главной кнопки-действия на карточке (#438). */
+  onRunPrimaryAction?: (task: TaskListItem) => void;
+  /** Главная кнопка прямо сейчас выполняется (защита от двойного клика). */
+  primaryActionPending?: boolean;
 }) {
   // Приоритет — только когда он что-то меняет в поведении: «обычный» и
   // «низкий» на узкой карточке не занимают места (как в превью ссылки).
@@ -74,13 +80,23 @@ function BoardTaskCardInner({
   );
   const refs = useMemo(() => attributeRefs(task), [task]);
 
+  const primary = !overlay && onRunPrimaryAction ? (task.primaryAction ?? null) : null;
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onPointerEnter={() => onHover?.(task)}
       onClick={(e) => onOpen(task, e.currentTarget.getBoundingClientRect())}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen(task, e.currentTarget.getBoundingClientRect());
+        }
+      }}
       className={cn(
-        'node-panel relative flex w-full flex-col gap-1.5 overflow-hidden p-2 text-left transition-colors hover:border-input',
+        'node-panel relative flex w-full cursor-pointer flex-col gap-1.5 overflow-hidden p-2 text-left transition-colors hover:border-input focus-visible:outline-2 focus-visible:outline-ring',
         overlay && 'cursor-grabbing border-input shadow-[0_0_12px_var(--glow)] hover:border-input',
         placeholder && 'border-dashed opacity-60 hover:border-input',
       )}
@@ -217,17 +233,44 @@ function BoardTaskCardInner({
           </span>
         </span>
       ) : null}
-    </button>
+      {primary ? (
+        <button
+          type="button"
+          data-card-primary-action=""
+          disabled={primaryActionPending}
+          title={
+            primary.blocked ? (primary.blockedReason ?? ui.tasks.transitionBlocked) : primary.name
+          }
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onRunPrimaryAction?.(task);
+          }}
+          className={cn(
+            'mt-0.5 flex h-7 w-full items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+            primary.blocked
+              ? 'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70'
+              : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground',
+            primaryActionPending && 'opacity-60',
+          )}
+        >
+          {primary.blocked ? (
+            <Lock className="size-3 shrink-0" strokeWidth={2} />
+          ) : (
+            <ArrowRight className="size-3 shrink-0" strokeWidth={2} />
+          )}
+          <span className="truncate leading-none pt-px">{primary.name}</span>
+        </button>
+      ) : null}
+    </div>
   );
 }
 
 /**
  * memo карточки канбана (A6-4, #632): рендер борда (смена состава колонок,
  * drag-состояние, фильтр) перерисовывал ВСЕ карточки, хотя менялись единицы.
- * `onOpen`/`onHover` в сравнении не участвуют: потребители передают стрелки
- * заново на каждый свой рендер, а внутри — стабильные хуки (`useOpenCard`,
- * `usePrefetchTask`); обработчик вызывается только из события, поэтому
- * «протухшая» ссылка ведёт себя ровно так же.
+ * `onOpen`/`onHover`/`onRunPrimaryAction` в сравнении не участвуют: обработчики
+ * вызываются только из события.
  */
 export const BoardTaskCard = memo(
   BoardTaskCardInner,
@@ -237,5 +280,6 @@ export const BoardTaskCard = memo(
     prev.isVisible === next.isVisible &&
     prev.fields === next.fields &&
     prev.overlay === next.overlay &&
-    prev.placeholder === next.placeholder,
+    prev.placeholder === next.placeholder &&
+    prev.primaryActionPending === next.primaryActionPending,
 );

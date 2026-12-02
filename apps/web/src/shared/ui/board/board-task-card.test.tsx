@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldDefinition, CustomFieldRef, TaskListItem } from '@nodus/contracts';
 
@@ -236,7 +236,7 @@ describe('BoardTaskCard: плотная карточка (#730)', () => {
     const { container } = renderCard({ task: taskOf({ title: 'Согласовать АР' }) });
     const title = screen.getByText('Согласовать АР');
     expect(title.className).toContain('line-clamp-2');
-    const card = container.querySelector('button')!;
+    const card = container.querySelector('[role="button"]')!;
     expect(card.className).toContain('p-2');
     expect(card.className).not.toContain('p-3');
     expect(card.className).toContain('gap-1.5');
@@ -282,5 +282,72 @@ describe('BoardTaskCard: мемоизация карточки (A6-4)', () => {
 
     expect(isVisible.mock.calls.length).toBeGreaterThan(calls);
     expect(screen.getByText('Согласовать АР (правка)')).toBeTruthy();
+  });
+});
+
+describe('BoardTaskCard: встроенная главная кнопка-действие (#438)', () => {
+  /** Фабрика главной кнопки на карточке для тестов клика и блокировки. */
+  const primary = (extra: Partial<NonNullable<TaskListItem['primaryAction']>> = {}) => ({
+    kind: 'transition' as const,
+    id: '41000000-0000-4000-8000-000000000001',
+    name: 'Взять в работу',
+    needsForm: false,
+    blocked: false,
+    blockedReason: null,
+    ...extra,
+  });
+
+  it('клик по главной кнопке вызывает onRunPrimaryAction и не открывает карточку', () => {
+    const onOpen = vi.fn();
+    const onRunPrimaryAction = vi.fn();
+    const task = taskOf({ primaryAction: primary() });
+    render(
+      <BoardTaskCard
+        task={task}
+        isVisible={() => true}
+        onOpen={onOpen}
+        onRunPrimaryAction={onRunPrimaryAction}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }));
+    expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
+    expect(onRunPrimaryAction).toHaveBeenCalledWith(task);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('при blocked: true показывает причину блокировки в title; при pending — disabled', () => {
+    const task = taskOf({
+      primaryAction: primary({
+        name: 'Согласовать',
+        blocked: true,
+        blockedReason: 'Заполните поле «Бюджет»',
+      }),
+    });
+    const { rerender } = render(
+      <BoardTaskCard
+        task={task}
+        isVisible={() => true}
+        onOpen={vi.fn()}
+        onRunPrimaryAction={vi.fn()}
+      />,
+    );
+    const blockedBtn = screen.getByRole('button', { name: 'Согласовать' }) as HTMLButtonElement;
+    expect(blockedBtn.getAttribute('title')).toBe('Заполните поле «Бюджет»');
+    expect(blockedBtn.className).toContain('text-muted-foreground');
+
+    // Блокировка двойного клика во время выполнения действия.
+    rerender(
+      <BoardTaskCard
+        task={task}
+        isVisible={() => true}
+        onOpen={vi.fn()}
+        onRunPrimaryAction={vi.fn()}
+        primaryActionPending
+      />,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Согласовать' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

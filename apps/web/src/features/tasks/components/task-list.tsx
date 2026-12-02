@@ -20,7 +20,7 @@ import { uiPx } from '../../../shared/ui/ui-scale.js';
 import { EdgeHints } from '../../../shared/ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../../../shared/ui/board/use-board-edge-scroll.js';
 import { useTasksPages, usePrefetchTask } from '../api/tasks-api.js';
-import type { TaskListItem, ViewSort } from '@nodus/contracts';
+import type { TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { useTaskListFields } from '../lib/task-fields.js';
 import { buildTaskRows, filterVisibleRows, type TaskRow } from '../lib/task-tree.js';
 import { graphWidth, TaskListTree } from './task-list-graph.js';
@@ -43,7 +43,10 @@ import { TasksEmpty } from './tasks-empty.js';
 export function TaskList({
   filter,
   onCreate,
+  onShowAllMine,
   scope = 'mine',
+  mode,
+  role,
   search,
   extParams,
   serverSort,
@@ -52,7 +55,11 @@ export function TaskList({
 }: {
   filter?: ActiveListFilter<TaskListItem>;
   onCreate?: () => void;
+  onShowAllMine?: () => void;
   scope?: 'mine' | 'all';
+  /** Режим экрана «Задачи» (#438): имеет приоритет над `scope`. */
+  mode?: TaskListMode;
+  role?: 'assignee' | 'creator' | 'coexecutor' | 'observer';
   /** Серверный поиск (#956): приходит уже debounced из строки инструментов. */
   search?: string;
   /** Расширение #435: предикаты фильтра уходят на сервер (атрибуты). */
@@ -63,11 +70,12 @@ export function TaskList({
   isServerSortable?: (fieldId: string) => boolean;
 }) {
   // Пресет «Ждут моего решения» (#433) — серверный срез: role=decider,
-  // scope принудительно all. Клиентский фильтр по странице соврёт на пагинации.
+  // scope принудительно all. Режим «Все мои» с уточнением роли передаёт role на сервер.
   const deciderOnly = filter?.state.role === 'decider';
+  const effectiveRole = deciderOnly ? 'decider' : mode === 'all_mine' ? role : undefined;
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useTasksPages(
-    scope,
-    deciderOnly ? 'decider' : undefined,
+    mode ?? scope,
+    effectiveRole,
     search,
     extParams,
   );
@@ -268,9 +276,9 @@ export function TaskList({
           }
           onReorder={commitOrder}
         />
-        {items.length === 0 && onCreate ? (
+        {items.length === 0 && (onCreate || mode === 'my_actions') ? (
           <div className="flex justify-center px-6 pt-16">
-            <TasksEmpty onCreate={onCreate} />
+            <TasksEmpty mode={mode} onCreate={onCreate} onShowAllMine={onShowAllMine} />
           </div>
         ) : null}
         <div className="relative">

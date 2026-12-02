@@ -25,6 +25,13 @@ export const tasksStrings = {
   linkPreviewUnavailable: 'Задача недоступна',
   press: pressStrings.task,
   roleLabel: 'Роль',
+  /** Короткие подписи ролей в переключателе «Все мои ▾» (#438). */
+  myRoles: {
+    assignee: 'Делаю',
+    creator: 'Поручил',
+    coexecutor: 'Помогаю',
+    observer: 'Наблюдаю',
+  },
   roles: {
     assignee: 'Я — ответственный',
     creator: 'Я — постановщик',

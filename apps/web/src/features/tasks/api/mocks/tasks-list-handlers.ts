@@ -63,27 +63,97 @@ function initialStageFor(stageId: string | undefined, column: TaskStage | undefi
   return initial;
 }
 
-/** Журнал/фиды колонок, каталог стадий со счётчиками и создание задачи. */
+/**
+ * Фильтр демо-задач по режиму, роли и проекту (#438): используется и в
+ * `GET /api/v1/tasks`, и в `GET /api/v1/tasks/stages`, чтобы списки задач и
+ * счётчики колонок не расходились в моках.
+ */
+function filterDemoTasksByScope(
+  tasks: readonly TaskListItem[],
+  params: {
+    mode: string | null;
+    role: string | null;
+    projectId: string | null;
+    actorId: string;
+  },
+): TaskListItem[] {
+  // Пресет «Ждут моего решения» (#433): в демо-мире источников решающих
+  // нет — честный пустой список, чтобы не показывать чужие задачи.
+  if (params.role === 'decider') return [];
+  let filtered = [...tasks];
+  if (params.mode === 'my_actions') {
+    filtered = filtered.filter(
+      (t) => t.stage.systemState !== 'closed' && t.assignee?.id === params.actorId,
+    );
+  } else if (params.mode === 'all_mine' && !params.role) {
+    filtered = filtered.filter(
+      (t) =>
+        t.assignee?.id === params.actorId ||
+        t.creator.id === params.actorId ||
+        t.participants.some((p) => p.id === params.actorId) ||
+        Boolean(detailsExtra[t.id]?.observers.some((o) => o.id === params.actorId)),
+    );
+  }
+  if (params.projectId) {
+    filtered = filtered.filter((t) => t.project?.id === params.projectId);
+  }
+  if (params.role === 'assignee') {
+    filtered = filtered.filter((t) => t.assignee?.id === params.actorId);
+  } else if (params.role === 'creator') {
+    filtered = filtered.filter((t) => t.creator.id === params.actorId);
+  } else if (params.role === 'coexecutor') {
+    filtered = filtered.filter((t) => t.participants.some((p) => p.id === params.actorId));
+  } else if (params.role === 'observer') {
+    filtered = filtered.filter((t) =>
+      detailsExtra[t.id]?.observers.some((o) => o.id === params.actorId),
+    );
+  }
+  return filtered;
+}
+
+/** Журнал/фиды колонок, счётчики, каталог стадий и создание задачи. */
 export const tasksListHandlers = [
+  http.get('/api/v1/tasks/counters', () => {
+    const actor = getMockActor();
+    const actionRequired = demoTasks.filter(
+      (t) => t.stage.systemState !== 'closed' && t.assignee?.id === actor.id,
+    ).length;
+    return HttpResponse.json({ actionRequired });
+  }),
+
   http.get('/api/v1/tasks', ({ request }) => {
     const url = new URL(request.url);
     const stageId = url.searchParams.get('stageId');
-    const personalStageId = url.searchParams.get('personalStageId');
+    const stageIdsRaw = url.searchParams.get('stageIds');
+    const stageIds = stageIdsRaw
+      ? stageIdsRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : null;
+    const mode = url.searchParams.get('mode');
     const projectId = url.searchParams.get('projectId');
     const assigneeId = url.searchParams.get('assigneeId');
+    const typeId = url.searchParams.get('typeId');
     const search = url.searchParams.get('search')?.trim().toLowerCase() ?? '';
     const role = url.searchParams.get('role');
     const cursor = url.searchParams.get('cursor');
     const limit = Math.min(Number(url.searchParams.get('limit') ?? 50) || 50, 100);
-    // Пресет «Ждут моего решения» (#433): в демо-мире источников решающих
-    // нет — честный пустой список, чтобы не показывать чужие задачи.
-    if (role === 'decider') return HttpResponse.json({ items: [], nextCursor: null });
-    let filtered = stageId ? demoTasks.filter((t) => t.stage.id === stageId) : demoTasks;
-    if (personalStageId) {
-      filtered = demoTasks.filter((t) => t.personalStageId === personalStageId);
+    const actor = getMockActor();
+    let filtered = filterDemoTasksByScope(demoTasks, {
+      mode,
+      role,
+      projectId,
+      actorId: actor.id,
+    });
+    if (stageId) {
+      filtered = filtered.filter((t) => t.stage.id === stageId);
+    } else if (stageIds && stageIds.length > 0) {
+      const set = new Set(stageIds);
+      filtered = filtered.filter((t) => set.has(t.stage.id));
     }
-    if (projectId) {
-      filtered = filtered.filter((t) => t.project?.id === projectId);
+    if (typeId) {
+      filtered = filtered.filter((t) => t.type.id === typeId);
     }
     if (assigneeId) {
       filtered = filtered.filter((t) => t.assignee?.id === assigneeId);
@@ -124,10 +194,21 @@ export const tasksListHandlers = [
     });
   }),
 
-  // Межтиповой каталог стадий (#378): без typeId — статусы всех живых типов
-  // с полями typeId/typeName; с typeId — статусы одного типа.
+  // Межтиповой каталог стадий (#378, #438): без typeId — статусы всех живых типов
+  // с полями typeId/typeName; с typeId — статусы одного типа; счётчики уважают mode/role/projectId.
   http.get('/api/v1/tasks/stages', ({ request }) => {
-    const typeId = new URL(request.url).searchParams.get('typeId');
+    const searchParams = new URL(request.url).searchParams;
+    const typeId = searchParams.get('typeId');
+    const mode = searchParams.get('mode');
+    const role = searchParams.get('role');
+    const projectId = searchParams.get('projectId');
+    const actor = getMockActor();
+    const scopedTasks = filterDemoTasksByScope(demoTasks, {
+      mode,
+      role,
+      projectId,
+      actorId: actor.id,
+    });
     const sources = typeId
       ? [demoWorkflowDetails[workflowIdOfType(typeId) ?? '']]
       : Object.values(demoWorkflowDetails).filter((d) => !archivedTypeIds.has(d.id));
@@ -146,8 +227,8 @@ export const tasksListHandlers = [
     return HttpResponse.json(
       stages.map((s) => ({
         ...s,
-        count: demoTasks.filter((t) => t.stage.id === s.id).length,
-        overdueCount: demoTasks.filter(
+        count: scopedTasks.filter((t) => t.stage.id === s.id).length,
+        overdueCount: scopedTasks.filter(
           (t) =>
             t.stage.id === s.id &&
             t.deadline !== null &&
