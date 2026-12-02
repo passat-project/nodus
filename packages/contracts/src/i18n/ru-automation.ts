@@ -20,7 +20,7 @@ export const automationStrings = {
    *  категорий в списке две и больше (решение владельца 25.10). */
   categoryGroups: { task: 'Задачи', letter: 'Письма' },
   /** Список типов слева (грамматика списка бесед: шапка с поиском). */
-  searchTypes: 'Поиск типа…',
+  searchTypes: 'Поиск типа',
   newType: 'Новый тип',
   badgeSystem: 'Системный',
   badgeHidden: 'Скрыт',
