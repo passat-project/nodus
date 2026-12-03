@@ -28,6 +28,7 @@ describe('EmployeePresenceAvatar (#772)', () => {
     expect(dot).not.toBeNull();
     expect(dot?.getAttribute('title')).toBe(ui.common.online);
     expect(dot?.className).toContain('bg-success');
+    expect(dot?.className).toContain('size-[6px]');
   });
 
   it('для away рисует янтарную точку с подписью «отошёл»', () => {

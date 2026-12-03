@@ -20,6 +20,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { chatKeys } from '../../shared/chat/chat-keys.js';
 import { useAuthStore } from '../../shared/auth-store.js';
+import { usePresenceStore } from '../../shared/socket/presence-store.js';
 import { RightRail } from './right-rail.js';
 
 /**
@@ -84,5 +85,32 @@ describe('RightRail — список бесед без входа ассисте
     ]);
     expect(screen.getByTitle('Рабочая беседа')).toBeTruthy();
     expect(screen.queryByTitle('Чат задачи')).toBeNull();
+  });
+
+  it('личный чат: непрочитанные справа сверху, точка присутствия 7px справа снизу (#1225)', () => {
+    usePresenceStore.getState().reset();
+    usePresenceStore.getState().setStatus('peer-1', 'away');
+    const direct = {
+      ...conversation(),
+      id: 'd1',
+      type: 'direct' as const,
+      title: 'Борис Ночной',
+      unreadCount: 3,
+      membersPreview: [{ id: 'peer-1', displayName: 'Борис Ночной', avatarUrl: null }],
+    };
+    const { container } = renderRail([direct, conversation()]);
+
+    // Счётчик непрочитанных — в правом верхнем углу (-top-0.5 -right-0.5).
+    const badge = screen.getByLabelText(`3 ${ui.chat.unreadHint}`);
+    expect(badge.className).toContain('-top-0.5');
+    expect(badge.className).toContain('-right-0.5');
+
+    // Компактная точка присутствия (7px) — в правом нижнем углу, только у личного чата.
+    const dots = container.querySelectorAll('[data-presence]');
+    expect(dots).toHaveLength(1);
+    expect(dots[0]?.getAttribute('data-presence')).toBe('away');
+    expect(dots[0]?.className).toContain('size-[7px]');
+    expect(dots[0]?.className).toContain('ring-background');
+    usePresenceStore.getState().reset();
   });
 });
