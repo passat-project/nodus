@@ -92,7 +92,7 @@ export class RegistryRowsService {
     const defs = await this.cfRegistry.definitions({
       target: { kind: 'registry_kind', id: registry.id },
     });
-    const sanitizedInput = stripReadOnlyOnCreate(defs, body.customFields ?? {});
+    const sanitizedInput = stripReadOnlyOnCreate(defs, body.customFields ?? {}, registry.id);
 
     return this.txRunner.run(async (tx) => {
       const prepared = await this.cfRegistry.prepareCreate(
@@ -189,7 +189,11 @@ export class RegistryRowsService {
       target: { kind: 'registry_kind', id: registry.id },
     });
     const counterIds = new Set(defs.filter((d) => d.type === 'counter').map((d) => d.id));
-    for (const key of Object.keys(body.customFields)) {
+    const boundFormulaIds = new Set(
+      defs.filter((d) => Boolean(d.bindingFormulas?.[registry.id])).map((d) => d.id),
+    );
+    const patchKeys = Object.keys(body.customFields);
+    for (const key of patchKeys) {
       if (counterIds.has(key)) {
         throw new DomainException(
           ErrorCode.NUMBER_CELL_IMMUTABLE,
@@ -198,6 +202,15 @@ export class RegistryRowsService {
           422,
         );
       }
+    }
+    const lockedBound = patchKeys.filter((k) => boundFormulaIds.has(k));
+    if (lockedBound.length > 0) {
+      throw new DomainException(
+        ErrorCode.FORMULA_CELL_LOCKED,
+        'Formula cell cannot be edited manually',
+        { fieldIds: lockedBound },
+        422,
+      );
     }
 
     return this.txRunner.run(async (tx) => {

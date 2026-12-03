@@ -216,7 +216,7 @@ function makeService(
     projects as unknown as ProjectReader,
     tasks as unknown as TaskRefReader,
   );
-  return { service, rowsRepo, eventBus, numbering };
+  return { service, rowsRepo, eventBus, numbering, cfRegistry };
 }
 
 describe('RegistryRowsService (#636)', () => {
@@ -250,6 +250,41 @@ describe('RegistryRowsService (#636)', () => {
     const { service: lockedSvc } = makeService({ locked: new Set([FIELD_TEXT]) });
     await expect(
       lockedSvc.update(user, REG_ID, ROW_ID, { customFields: { [FIELD_TEXT]: 'X' } }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED, httpStatus: 422 });
+
+    // Регрессия: формула привязки колонки (`bindingFormulas`) блокирует PATCH даже при пустом lockedFieldIds
+    // (например, restricted-реестр или строка с taskId, где фоновый record() вернул бы null).
+    const boundFormulaDef: CustomFieldDefinition = {
+      id: FIELD_TEXT,
+      number: 1,
+      type: 'text',
+      name: 'Вычисляемое',
+      hint: null,
+      settings: {},
+      dictionary: null,
+      defaultValue: null,
+      defaultRefs: [],
+      reportIndexed: false,
+      isCompany: false,
+      companyValue: null,
+      bindings: {
+        processTypeIds: [],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [REG_ID],
+        employeeCard: false,
+      },
+      bindingFormulas: { [REG_ID]: { kind: 'literal', value: 'auto' } },
+      sortOrder: 0,
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    };
+    const { service: boundSvc, cfRegistry: boundCf } = makeService({
+      row: makeRow({ taskId: '00000000-0000-4000-8000-000000000099' }),
+    });
+    boundCf.definitions.mockResolvedValue([boundFormulaDef]);
+    await expect(
+      boundSvc.update(user, REG_ID, ROW_ID, { customFields: { [FIELD_TEXT]: 'Подделка' } }),
     ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED, httpStatus: 422 });
   });
 

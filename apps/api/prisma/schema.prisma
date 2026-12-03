@@ -3388,7 +3388,7 @@ model Registry {
   description  String?
   icon         String?
   color        String?
-  accessJson   Json      @default("{}") @map("access_json")
+  accessJson   Json      @default("{\"view\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"create\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"edit\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"delete\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
   formJson     Json      @default("{\"fields\":[]}") @map("form_json")
   titleFieldId String?   @map("title_field_id") @db.Uuid
   archivedAt   DateTime? @map("archived_at") @db.Timestamptz()

@@ -88,12 +88,17 @@ export async function resolveRowCreateContext(
   return { projectId, nodeId, taskId, letterId };
 }
 
-/** Отбрасывает значения счётчиков из тела создания строки (номер выдаёт только движок). */
+/** Отбрасывает значения счётчиков и формульных колонок привязки из тела создания строки. */
 export function stripReadOnlyOnCreate(
   defs: readonly CustomFieldDefinition[],
   input: Record<string, CustomFieldValue>,
+  registryId?: string,
 ): Record<string, CustomFieldValue> {
-  const readOnly = new Set(defs.filter((d) => d.type === 'counter').map((d) => d.id));
+  const readOnly = new Set(
+    defs
+      .filter((d) => d.type === 'counter' || Boolean(registryId && d.bindingFormulas?.[registryId]))
+      .map((d) => d.id),
+  );
   const next: Record<string, CustomFieldValue> = {};
   for (const [k, v] of Object.entries(input)) {
     if (!readOnly.has(k)) next[k] = v;

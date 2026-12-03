@@ -24,7 +24,7 @@ import type {
   StepRegistryRowResult,
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
-import { buildRegistryRowNumberTarget } from '../registry-row.helpers.js';
+import { buildRegistryRowNumberTarget, stripReadOnlyOnCreate } from '../registry-row.helpers.js';
 import { computeRegistryRowDisplayTitle } from '../registry-rows-hydrator.js';
 import { RegistryRowsRepository } from '../registry-rows.repository.js';
 import { findStepTargetRows } from './registry-step-lookup.js';
@@ -65,11 +65,12 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       { target: { kind: 'registry_kind', id: registry.id } },
       tx,
     );
+    const sanitizedValues = stripReadOnlyOnCreate(defs, params.values, registry.id);
     const systemActor = { id: params.context.actorId, permissions: [] as string[] };
     const prepared = await this.cfRegistry.prepareCreate(
       {
         target: { kind: 'registry_kind', id: registry.id },
-        input: params.values,
+        input: sanitizedValues,
         authorId: params.context.actorId,
         actor: systemActor,
         trusted: true,

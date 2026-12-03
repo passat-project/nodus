@@ -428,8 +428,11 @@ function checkWrites(
       // задаёт цель, а не разметку записи.
       // Системные поля — словарь категории записи-цели (#463: у письма
       // срок, реквизиты резолюции и люди письма).
+      // У строк реестров нет системных полей задачи/письма — допускаются только `cf.<uuid>`.
       const own: readonly string[] =
-        STEP_SYSTEM_FIELDS_BY_CATEGORY[targetKind === 'letter' ? 'letter' : 'task'];
+        targetKind === 'registry_row'
+          ? []
+          : STEP_SYSTEM_FIELDS_BY_CATEGORY[targetKind === 'letter' ? 'letter' : 'task'];
       if (targetKind === 'letter') {
         // Окно перевода письма полей шага не несёт — о нём говорит проблема
         // шага `step_window_fields_letter`, поштучно поля не повторяем.

@@ -144,6 +144,20 @@ describe('проверки шагов, условий и формул реест
     expect(codes).toEqual(
       expect.arrayContaining(['step_empty', 'custom_field_unknown', 'formula_invalid']),
     );
+
+    // Системные поля задачи (`deadline`, `priority`) в шагах реестров недопустимы → step_field_unsupported.
+    const sysFieldDoc = mkDoc([
+      {
+        kind: 'add_registry_row',
+        id: 's-sys',
+        condition: null,
+        registryId: REG_ID,
+        writes: [{ field: 'deadline', value: { kind: 'value', value: '2026-12-01' } }],
+      },
+    ]);
+    expect(checkWorkflowDocument(sysFieldDoc, OPTS).map((p) => p.code)).toContain(
+      'step_field_unsupported',
+    );
   });
 
   it('checkConditionRules & hasConditionRules: шаги с condition/target в for_each, selectionHost(project/replies) и registry_rows', () => {
