@@ -1,4 +1,5 @@
-import { ui } from '@nodus/contracts';
+import type { PollView } from '@nodus/contracts';
+import { cleanPollText, pollTextDuplicateKey, ui } from '@nodus/contracts';
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Input } from '@nodus/ui/components/input';
@@ -19,19 +20,29 @@ import { usePollAddOption } from './poll-mutations.js';
 export function PollAddOptionAction({
   conversationId,
   messageId,
+  options,
   disabled,
 }: {
   conversationId: string;
   messageId: string;
+  /** Уже показанные варианты — локальная проверка дублей до запроса. */
+  options: PollView['options'];
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const add = usePollAddOption(conversationId);
 
   function submit(): void {
-    const value = text.trim();
+    const value = cleanPollText(text);
     if (!value || add.isPending) return;
+    const key = pollTextDuplicateKey(value);
+    if (options.some((option) => pollTextDuplicateKey(option.text) === key)) {
+      setError(ui.chat.poll.optionDuplicate);
+      return;
+    }
+    setError(null);
     add.mutate(
       { messageId, text: value },
       {
@@ -58,7 +69,10 @@ export function PollAddOptionAction({
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next) setText('');
+          if (!next) {
+            setText('');
+            setError(null);
+          }
         }}
       >
         <DialogContent
@@ -81,7 +95,10 @@ export function PollAddOptionAction({
             <Input
               id="poll-add-option"
               value={text}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => {
+                setText(event.target.value);
+                setError(null);
+              }}
               maxLength={100}
               placeholder={ui.chat.poll.optionPlaceholder}
               autoFocus
@@ -92,6 +109,7 @@ export function PollAddOptionAction({
                 }
               }}
             />
+            {error ? <p className="text-xs text-destructive">{error}</p> : null}
           </div>
           <DialogFooter>
             <button

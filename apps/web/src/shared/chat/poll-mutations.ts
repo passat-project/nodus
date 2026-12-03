@@ -200,7 +200,6 @@ export function usePollWithdraw(conversationId: string) {
                 closedAt,
                 resultsVisible: true,
                 canVote: false,
-                canClose: false,
                 canEdit: false,
               },
             }

@@ -2,7 +2,7 @@ import type { ChatMessage, PollVoter, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Users } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { chatKeys } from './chat-keys.js';
@@ -72,9 +72,10 @@ function PollCardBody({
     if (poll.closed || !poll.closesAt) return;
     const at = new Date(poll.closesAt).getTime();
     if (at <= Date.now()) {
-      setNow(Date.now());
-      // Кэш может быть снят до срока: перечитываем под текущего зрителя —
-      // итоги и «кто голосовал» приходят с сервера, а не рисуются нулями.
+      // Срок уже наступил: `closedNow` и так true (now инициализирован
+      // Date.now). Здесь только перечитываем ленту и голосующих — без
+      // setNow, иначе состояние меняет зависимости эффекта и он зацикливается
+      // на каждой инвалидации (#1121).
       void queryClient.invalidateQueries({ queryKey: chatKeys.messages(message.conversationId) });
       invalidatePollVoters(queryClient, message.conversationId, message.id);
       return;
@@ -96,10 +97,18 @@ function PollCardBody({
     poll.closed || (poll.closesAt !== null && new Date(poll.closesAt).getTime() <= now);
   const canVoteNow = poll.canVote && !closedNow && !pending;
 
-  // Серверная истина после голоса/правки: синхронизировать локальный выбор.
+  // Серверная истина после голоса/правки: синхронизировать локальный выбор
+  // только когда набор на сервере реально изменился. Рефетч (чужой голос,
+  // фокус окна, реконнект) приносит новый массив — сравнение по содержимому
+  // не сбрасывает незавершённые отметки мультивыбора (#1121).
+  const serverIds = poll.myOptionIds;
+  const serverKey = `${poll.pollId}:${serverIds.join(',')}`;
+  const lastServerKey = useRef(serverKey);
   useEffect(() => {
-    setSelected(poll.myOptionIds);
-  }, [poll.pollId, poll.myOptionIds]);
+    if (lastServerKey.current === serverKey) return;
+    lastServerKey.current = serverKey;
+    setSelected(serverIds);
+  }, [serverKey, serverIds]);
 
   const voted = poll.myOptionIds.length > 0;
   const showResults = poll.resultsVisible || closedNow;
@@ -254,6 +263,7 @@ function PollCardBody({
         <PollAddOptionAction
           conversationId={message.conversationId}
           messageId={message.id}
+          options={poll.options}
           disabled={disabled}
         />
       ) : null}

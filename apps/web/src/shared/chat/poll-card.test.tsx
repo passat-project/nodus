@@ -82,6 +82,7 @@ function message(poll: PollView): ChatMessage {
 function renderCard(
   poll: PollView,
   voters: PollVotersResult = { items: [], total: 0 },
+  onClient?: (client: QueryClient) => void,
 ): ChatMessage {
   const chat = message(poll);
   apiMock.mockImplementation((path: string) =>
@@ -90,6 +91,7 @@ function renderCard(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  onClient?.(client);
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children);
   render(createElement(PollCard, { message: chat }), { wrapper });
@@ -292,5 +294,38 @@ describe('опрос: голос без переголосования (#1121)',
     fireEvent.pointerDown(trigger, { button: 0 });
 
     expect(await screen.findByText(ui.chat.poll.deletePoll)).toBeTruthy();
+  });
+
+  it('просроченный опрос не зацикливает инвалидации ленты (#1121)', async () => {
+    let client: QueryClient | null = null;
+    renderCard(
+      pollView({ closesAt: new Date(Date.now() - 60_000).toISOString() }),
+      undefined,
+      (value) => {
+        client = value;
+      },
+    );
+    const spy = vi.spyOn(client!, 'invalidateQueries');
+
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    // Один цикл — лента + «кто голосовал»; повторные циклы означали бы
+    // самоподдерживающийся эффект автозакрытия.
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+
+  it('свой вариант: дубль ловится локально, без запроса', async () => {
+    renderCard(pollView());
+
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOption }));
+    const input = await screen.findByLabelText(ui.chat.poll.addOptionPlaceholder);
+    fireEvent.change(input, { target: { value: '  второй ' } });
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOptionSubmit }));
+
+    expect(await screen.findByText(ui.chat.poll.optionDuplicate)).toBeTruthy();
+    expect(apiMock).not.toHaveBeenCalledWith(
+      expect.stringContaining('/poll/options'),
+      expect.anything(),
+    );
   });
 });
