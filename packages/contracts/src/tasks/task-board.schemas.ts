@@ -63,6 +63,10 @@ export const taskPrimaryActionSchema = z.object({
   /** Есть ещё доступные переходы или действия, кроме главной кнопки —
    *  карточка канбана показывает стрелочку split-кнопки с выпадающим меню. */
   hasMore: z.boolean().optional(),
+  /** Системное состояние и итог целевой стадии перехода — для единой
+   *  смысловой иконки главной кнопки (как в карточке и выпадающем меню). */
+  toStageState: taskSystemStateSchema.optional(),
+  toStageOutcome: stageOutcomeSchema.nullable().optional(),
 });
 export type TaskPrimaryAction = z.infer<typeof taskPrimaryActionSchema>;
 

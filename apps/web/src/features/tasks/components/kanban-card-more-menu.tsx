@@ -19,7 +19,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../../shared/api-client.js';
 import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
-import { transitionIcon } from './task-stage-controls.js';
+import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
 
 /** Выбранный пункт выпадающего меню split-кнопки карточки канбана (#438). */
 export type KanbanSecondaryItem =
@@ -169,7 +169,38 @@ export function KanbanCardMoreMenu({
         ) : (
           entries.map((entry, index) => {
             const Icon =
-              entry.item.kind === 'transition' ? transitionIcon(entry.item.transition) : Zap;
+              entry.item.kind === 'transition'
+                ? transitionIconFor(
+                    entry.item.transition.toStageState,
+                    entry.item.transition.toStageOutcome,
+                  )
+                : Zap;
+            const rowContent = (
+              <div className="flex w-full min-w-0 items-center gap-2">
+                <Icon
+                  className={cn(
+                    'size-3.5 shrink-0',
+                    entry.blocked ? 'text-muted-foreground' : 'text-foreground/80',
+                  )}
+                  strokeWidth={1.75}
+                />
+                <span
+                  className={cn(
+                    'min-w-0 truncate font-medium',
+                    entry.blocked && 'text-muted-foreground',
+                  )}
+                >
+                  {entry.name}
+                </span>
+                {entry.blockedText ? (
+                  <Lock
+                    data-card-more-lock=""
+                    className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+                    strokeWidth={2}
+                  />
+                ) : null}
+              </div>
+            );
             return (
               <Fragment key={entry.key}>
                 {index === firstRareIndex && firstRareIndex > 0 ? <DropdownMenuSeparator /> : null}
@@ -177,42 +208,22 @@ export function KanbanCardMoreMenu({
                   data-blocked={entry.blocked || undefined}
                   data-card-more-item={entry.key}
                   title={entry.blocked ? undefined : entry.title}
-                  className="h-auto min-h-8 items-center gap-2 px-2 py-1.5 text-xs"
+                  className="h-auto min-h-8 items-center px-2 py-1.5 text-xs"
                   onSelect={() => {
                     setOpen(false);
                     onSelect(entry.item);
                   }}
                 >
-                  <Icon
-                    className={cn(
-                      'size-3.5 shrink-0',
-                      entry.blocked ? 'text-muted-foreground' : 'text-foreground/80',
-                    )}
-                    strokeWidth={1.75}
-                  />
-                  <span
-                    className={cn(
-                      'min-w-0 truncate font-medium',
-                      entry.blocked && 'text-muted-foreground',
-                    )}
-                  >
-                    {entry.name}
-                  </span>
                   {entry.blockedText ? (
                     <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span
-                          data-card-more-lock=""
-                          className="ml-auto inline-flex shrink-0 items-center pl-2 text-muted-foreground"
-                        >
-                          <Lock className="size-3.5 shrink-0" strokeWidth={2} />
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent side="right" sideOffset={8}>
+                      <TooltipTrigger asChild>{rowContent}</TooltipTrigger>
+                      <TooltipContent side="right" sideOffset={10}>
                         {entry.blockedText}
                       </TooltipContent>
                     </Tooltip>
-                  ) : null}
+                  ) : (
+                    rowContent
+                  )}
                 </DropdownMenuItem>
               </Fragment>
             );

@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui, type TaskListItem } from '@nodus/contracts';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 import { BoardTaskCard } from './board-task-card.js';
 
@@ -117,34 +118,41 @@ describe('BoardTaskCard: встроенная кнопка-действие и �
     expect(onRunPrimaryAction).toHaveBeenCalledTimes(1);
   });
 
-  it('при blocked: true показывает причину блокировки в title; при pending — disabled', () => {
+  it('при blocked: true показывает замочек справа без нативного title (причина — в Tooltip); при pending — disabled', () => {
     const task = taskOf({
       primaryAction: primary({
         name: 'Согласовать',
         blocked: true,
         blockedReason: 'Заполните поле «Бюджет»',
+        toStageState: 'closed',
+        toStageOutcome: 'success',
       }),
     });
     const { rerender } = render(
-      <BoardTaskCard
-        task={task}
-        isVisible={() => true}
-        onOpen={vi.fn()}
-        onRunPrimaryAction={vi.fn()}
-      />,
+      <TooltipProvider>
+        <BoardTaskCard
+          task={task}
+          isVisible={() => true}
+          onOpen={vi.fn()}
+          onRunPrimaryAction={vi.fn()}
+        />
+      </TooltipProvider>,
     );
     const blockedBtn = screen.getByRole('button', { name: 'Согласовать' }) as HTMLButtonElement;
-    expect(blockedBtn.getAttribute('title')).toBe('Заполните поле «Бюджет»');
+    expect(blockedBtn.getAttribute('title')).toBeNull();
+    expect(blockedBtn.querySelector('[data-card-primary-lock]')).toBeTruthy();
     expect(blockedBtn.className).toContain('text-muted-foreground');
 
     rerender(
-      <BoardTaskCard
-        task={task}
-        isVisible={() => true}
-        onOpen={vi.fn()}
-        onRunPrimaryAction={vi.fn()}
-        primaryActionPending
-      />,
+      <TooltipProvider>
+        <BoardTaskCard
+          task={task}
+          isVisible={() => true}
+          onOpen={vi.fn()}
+          onRunPrimaryAction={vi.fn()}
+          primaryActionPending
+        />
+      </TooltipProvider>,
     );
     expect(
       (screen.getByRole('button', { name: 'Согласовать' }) as HTMLButtonElement).disabled,

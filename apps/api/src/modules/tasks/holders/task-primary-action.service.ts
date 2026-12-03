@@ -80,6 +80,8 @@ export function selectPrimaryAction(
       blocked: false,
       blockedReason: null,
       hasMore,
+      toStageState: press.toStageState,
+      toStageOutcome: press.toStageOutcome,
     };
   }
 
@@ -97,6 +99,8 @@ export function selectPrimaryAction(
       blocked: bestTransition.blockedBy.length > 0,
       blockedReason: blockReasonText(bestTransition.blockedBy[0]),
       hasMore,
+      toStageState: bestTransition.toStageState,
+      toStageOutcome: bestTransition.toStageOutcome,
     };
   }
 

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Check, Lock, X } from 'lucide-react';
+import { Check, Lock, X } from 'lucide-react';
 import { ui, type TaskPrimaryAction } from '@nodus/contracts';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { primaryActionIcon } from '../../workflow/transition-icon.js';
 
 /** Время жизни шага подтверждения встроенной кнопки, мс. */
 const CONFIRM_TIMEOUT_MS = 4000;
@@ -110,13 +113,17 @@ export function BoardCardAction({
   }
 
   const isSplit = Boolean(moreAction && primary.hasMore);
+  const Icon = primaryActionIcon(primary);
+  const blockedHint = primary.blocked
+    ? (primary.blockedReason ?? ui.tasks.transitionBlocked)
+    : null;
 
-  const mainButton = (
+  const rawMainButton = (
     <button
       type="button"
       data-card-primary-action=""
       disabled={pending}
-      title={primary.blocked ? (primary.blockedReason ?? ui.tasks.transitionBlocked) : primary.name}
+      title={blockedHint ? undefined : primary.name}
       onPointerDown={isSplit ? undefined : (e) => e.stopPropagation()}
       onClick={(e) => {
         if (!isSplit) e.stopPropagation();
@@ -138,13 +145,25 @@ export function BoardCardAction({
         pending && 'opacity-60',
       )}
     >
-      {primary.blocked ? (
-        <Lock className="size-[0.8rem] shrink-0" strokeWidth={2} />
-      ) : (
-        <ArrowRight className="size-[0.8rem] shrink-0" strokeWidth={2} />
-      )}
+      <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
       <span className="truncate leading-none pt-px">{primary.name}</span>
+      {primary.blocked ? (
+        <Lock data-card-primary-lock="" className="size-[0.75rem] shrink-0" strokeWidth={2} />
+      ) : null}
     </button>
+  );
+
+  // Для заблокированной кнопки вместо нативного браузерного `title` показываем
+  // единый дизайн-системный тултип с причиной блокировки (как в меню split-кнопки).
+  const mainButton = blockedHint ? (
+    <Tooltip>
+      <TooltipTrigger asChild>{rawMainButton}</TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>
+        {blockedHint}
+      </TooltipContent>
+    </Tooltip>
+  ) : (
+    rawMainButton
   );
 
   if (!isSplit) return mainButton;

@@ -12,7 +12,8 @@ describe('selectPrimaryAction (#438)', () => {
       toStageId: '22222222-2222-4222-8222-222222222222',
       toStageName: 'Согласовано',
       toStageColor: 'success',
-      toSystemState: 'active',
+      toStageState: 'active',
+      toStageOutcome: null,
       display: 'button',
       intent: 'action',
       blockedBy: [],
@@ -51,6 +52,8 @@ describe('selectPrimaryAction (#438)', () => {
       blocked: false,
       blockedReason: null,
       hasMore: true,
+      toStageState: 'active',
+      toStageOutcome: null,
     });
 
     const primaryBlocked = transition({
