@@ -283,4 +283,84 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
       expect(screen.getByRole('heading', { name: 'Памятка команды проекта' })).toBeTruthy();
     });
   });
+
+  it('при холодном открытии прямой ссылки /kb/pages/$pageId не мигает первой базой и блокирует действия на placeholderData (#1215)', async () => {
+    useAuthStore.setState({
+      user: {
+        id: '00000000-0000-4000-8000-000000000001',
+        displayName: 'Администратор',
+        email: 'admin@nodus.by',
+        permissions: [Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL],
+        modules: ['kb'],
+      } as never,
+    });
+    const projectPageId = '00000000-0000-4000-8000-00000000b401';
+    const guidePageId = '00000000-0000-4000-8000-00000000b103';
+
+    // Холодный вход напрямую по URL статьи второй базы (без spaceId в params).
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    server.use(
+      http.get(`/api/v1/kb/pages/${projectPageId}`, async ({ request }) => {
+        await firstGate;
+        server.resetHandlers();
+        return fetch(request);
+      }),
+    );
+
+    navMocks.params = { pageId: projectPageId };
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    // Пока directPage грузится, дерево первой корпоративной базы («Начало работы») НЕ подсовывается.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(screen.queryByRole('button', { name: 'Начало работы' })).toBeNull();
+
+    releaseFirst();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Памятка команды проекта' })).toBeTruthy();
+    });
+
+    // Переходим на другую незакэшированную статью с задержкой: пока показан placeholderData, «Редактировать» заблокирована.
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    server.use(
+      http.get(`/api/v1/kb/pages/${guidePageId}`, async ({ request }) => {
+        await secondGate;
+        server.resetHandlers();
+        return fetch(request);
+      }),
+    );
+
+    navMocks.params = { pageId: guidePageId };
+    rerender(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: ui.kb.edit }) as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+    });
+
+    releaseSecond();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Навигация и единый поиск' })).toBeTruthy();
+      expect((screen.getByRole('button', { name: ui.kb.edit }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+  });
 });
