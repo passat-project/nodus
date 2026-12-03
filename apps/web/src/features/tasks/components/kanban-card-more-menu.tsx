@@ -169,29 +169,32 @@ export function KanbanCardMoreMenu({
       <DropdownMenuContent
         align="end"
         sideOffset={4}
-        style={menuWidth ? { width: `${menuWidth}px` } : undefined}
+        style={{
+          ...(menuWidth ? { width: `${menuWidth}px` } : {}),
+          borderRadius: 'var(--radius-md)',
+        }}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'min-w-0 rounded-lg border border-border/80 bg-popover p-1.5 shadow-lg ring-0',
+          'min-w-0 rounded-md border border-border/80 bg-popover p-1 shadow-md ring-0',
           !menuWidth && 'w-44',
         )}
       >
         {isPending ? (
-          <div className="flex h-[1.8rem] items-center justify-center gap-1.5 rounded-md bg-muted/30 px-2 text-xs text-muted-foreground">
+          <div className="flex h-[1.8rem] items-center justify-center gap-1.5 pl-2 pr-[2.3rem] text-xs text-muted-foreground">
             <Loader2 className="size-[0.8rem] shrink-0 animate-spin" strokeWidth={2} />
             <span className="leading-none pt-px">{ui.common.loading}</span>
           </div>
         ) : isError ? (
-          <div className="flex h-[1.8rem] items-center justify-center rounded-md bg-muted/30 px-2 text-xs text-muted-foreground">
+          <div className="flex h-[1.8rem] items-center justify-center pl-2 pr-[2.3rem] text-xs text-muted-foreground">
             {ui.common.loadError}
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex h-[1.8rem] items-center justify-center rounded-md bg-muted/30 px-2 text-xs text-muted-foreground">
+          <div className="flex h-[1.8rem] items-center justify-center pl-2 pr-[2.3rem] text-xs text-muted-foreground">
             {ui.common.empty}
           </div>
         ) : (
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-0.5">
             {entries.map((entry, index) => {
               const Icon =
                 entry.item.kind === 'transition'
@@ -200,8 +203,10 @@ export function KanbanCardMoreMenu({
                       entry.item.transition.toStageOutcome,
                     )
                   : Zap;
+              // Компенсируем ширину правой стрелочки `1.8rem` справа (`0.5rem + 1.8rem = 2.3rem`),
+              // чтобы центр пункта меню точно совпал с центром левой части главной кнопки.
               const rowContent = (
-                <div className="flex h-full w-full min-w-0 items-center justify-center gap-1.5">
+                <div className="flex h-full w-full min-w-0 items-center justify-center gap-1.5 pl-2 pr-[2.3rem]">
                   <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
                   <span className="truncate leading-none pt-px font-medium">{entry.name}</span>
                   {entry.blockedText ? (
@@ -216,17 +221,17 @@ export function KanbanCardMoreMenu({
               return (
                 <Fragment key={entry.key}>
                   {index === firstRareIndex && firstRareIndex > 0 ? (
-                    <DropdownMenuSeparator className="my-0.5 bg-border/60" />
+                    <DropdownMenuSeparator className="my-1 bg-border/60" />
                   ) : null}
                   <DropdownMenuItem
                     data-blocked={entry.blocked || undefined}
                     data-card-more-item={entry.key}
                     title={entry.blocked ? undefined : entry.title}
                     className={cn(
-                      'h-[1.8rem] w-full cursor-pointer justify-center rounded-md px-2 py-0 text-xs font-medium transition-colors',
+                      'h-[1.8rem] w-full cursor-pointer justify-center rounded-sm p-0 text-xs font-medium transition-colors',
                       entry.blocked
-                        ? 'border border-border/60 bg-muted/30 text-muted-foreground focus:bg-muted/60 focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
-                        : 'border border-border/70 bg-muted/40 text-foreground focus:border-primary/30 focus:bg-primary/12 focus:text-primary not-data-[variant=destructive]:focus:**:text-primary',
+                        ? 'text-muted-foreground focus:bg-muted/60 focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
+                        : 'text-foreground focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground',
                     )}
                     onSelect={() => {
                       setOpen(false);
