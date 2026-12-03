@@ -26,12 +26,14 @@ import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { type TransitionWindowError } from '../../../shared/workflow/transition-window/transition-window.js';
 import { routeTransition } from '../../../shared/workflow/transition-window/window-can-unblock.js';
 import { transitionWindowError } from '../api/transitions-api.js';
+import { runKanbanAction, runKanbanTransition } from '../lib/kanban-action-exec.js';
 import {
   KanbanActionOverlays,
   type MoveCallbacks,
   type PendingWindowState,
   type TargetPickerState,
 } from './kanban-action-overlays.js';
+import type { KanbanSecondaryItem } from './kanban-card-more-menu.js';
 
 /**
  * Оркестратор быстрых действий канбана (#438):
@@ -57,6 +59,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
   const refreshAfterMutation = useCallback(
     (taskId: string) => {
       invalidateAfterTaskMutation(queryClient, taskId);
+      queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
       void invalidateNow(queryClient, tasksKeys.stages());
       void invalidateNow(queryClient, tasksKeys.kanbanAll());
       void invalidateNow(queryClient, tasksKeys.listPages());
@@ -173,6 +176,11 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     [columns, executeStageMove],
   );
 
+  const openActionWindow = useCallback((state: PendingWindowState) => {
+    setWindowError(null);
+    setWindowState(state);
+  }, []);
+
   /** Нажатие встроенной главной кнопки-действия на карточке канбана (#438). */
   const runPrimaryAction = useCallback(
     async (task: TaskListItem) => {
@@ -183,6 +191,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         return;
       }
       setBusyTaskId(task.id);
+      const ctx = { loadDetail, openWindow: openActionWindow, refresh: refreshAfterMutation };
       try {
         if (primary.kind === 'transition') {
           if (!primary.needsForm && !primary.blocked) {
@@ -193,58 +202,48 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
             refreshAfterMutation(task.id);
             return;
           }
-          const [detail, transitions] = await Promise.all([
-            loadDetail(task.id),
-            api<WorkflowTransition[]>(`/tasks/${task.id}/transitions`),
-          ]);
+          const transitions = await api<WorkflowTransition[]>(`/tasks/${task.id}/transitions`);
           const transition = transitions.find((t) => t.id === primary.id);
           if (!transition) {
             refreshAfterMutation(task.id);
             return;
           }
-          const route = routeTransition(transition, detail.access);
-          if (route === 'window' || primary.needsForm) {
-            setWindowError(null);
-            setWindowState({ kind: 'transition', task: detail, transition });
-          } else if (transition.blockedBy.length > 0) {
-            toast.error(
-              `${ui.tasks.processBlockedMissing} ${gateReasonsText(transition.blockedBy)}`,
-            );
-          } else {
-            await api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${transition.id}`, {
-              method: 'POST',
-              body: {},
-            });
-            refreshAfterMutation(task.id);
-          }
+          await runKanbanTransition(task.id, transition, ctx);
           return;
         }
-
-        // Действие без смены статуса (`kind === 'action'`).
         if (!primary.needsForm && !primary.blocked) {
           await api(`/tasks/${task.id}/actions/${primary.id}/press`, { method: 'POST', body: {} });
           toast.success(ui.tasks.actionDone);
           refreshAfterMutation(task.id);
           return;
         }
-        const [detail, actions] = await Promise.all([
-          loadDetail(task.id),
-          api<WorkflowAction[]>(`/tasks/${task.id}/actions`),
-        ]);
+        const actions = await api<WorkflowAction[]>(`/tasks/${task.id}/actions`);
         const action = actions.find((a) => a.id === primary.id);
         if (!action) {
           refreshAfterMutation(task.id);
           return;
         }
-        if (action.form || (action.stepInputs?.length ?? 0) > 0) {
-          setWindowError(null);
-          setWindowState({ kind: 'action', task: detail, action });
-        } else if (action.blockedBy.length > 0) {
-          toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`);
+        await runKanbanAction(task.id, action, ctx);
+      } catch (error) {
+        toastApiError(error);
+      } finally {
+        setBusyTaskId(null);
+      }
+    },
+    [busyTaskId, loadDetail, openActionWindow, openCard, refreshAfterMutation],
+  );
+
+  /** Нажатие пункта из выпадающего меню split-кнопки на карточке канбана (#438). */
+  const runSecondaryAction = useCallback(
+    async (task: TaskListItem, item: KanbanSecondaryItem) => {
+      if (busyTaskId === task.id) return;
+      setBusyTaskId(task.id);
+      const ctx = { loadDetail, openWindow: openActionWindow, refresh: refreshAfterMutation };
+      try {
+        if (item.kind === 'transition') {
+          await runKanbanTransition(task.id, item.transition, ctx);
         } else {
-          await api(`/tasks/${task.id}/actions/${action.id}/press`, { method: 'POST', body: {} });
-          toast.success(ui.tasks.actionDone);
-          refreshAfterMutation(task.id);
+          await runKanbanAction(task.id, item.action, ctx);
         }
       } catch (error) {
         toastApiError(error);
@@ -252,7 +251,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         setBusyTaskId(null);
       }
     },
-    [busyTaskId, loadDetail, openCard, refreshAfterMutation],
+    [busyTaskId, loadDetail, openActionWindow, refreshAfterMutation],
   );
 
   const closeWindow = () => {
@@ -317,5 +316,5 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     />
   );
 
-  return { busyTaskId, handleBoardMove, runPrimaryAction, dialogs };
+  return { busyTaskId, handleBoardMove, runPrimaryAction, runSecondaryAction, dialogs };
 }

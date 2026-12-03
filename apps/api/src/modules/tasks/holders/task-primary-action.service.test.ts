@@ -50,6 +50,7 @@ describe('selectPrimaryAction (#438)', () => {
       needsForm: true,
       blocked: false,
       blockedReason: null,
+      hasMore: true,
     });
 
     const primaryBlocked = transition({
@@ -85,6 +86,7 @@ describe('selectPrimaryAction (#438)', () => {
       needsForm: true,
       blocked: false,
       blockedReason: null,
+      hasMore: true,
     });
   });
 
@@ -110,5 +112,7 @@ describe('selectPrimaryAction (#438)', () => {
     });
     const free = transition({ id: '11111111-1111-4111-8111-111111111122', blockedBy: [] });
     expect(selectPrimaryAction([blocked, free], [])?.id).toBe(free.id);
+    expect(selectPrimaryAction([blocked, free], [])?.hasMore).toBe(true);
+    expect(selectPrimaryAction([free], [])?.hasMore).toBe(false);
   });
 });

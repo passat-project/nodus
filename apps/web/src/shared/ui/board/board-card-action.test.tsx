@@ -150,4 +150,42 @@ describe('BoardTaskCard: встроенная кнопка-действие и �
       (screen.getByRole('button', { name: 'Согласовать' }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
+
+  it('при hasMore: true и renderMoreActions рендерит split-кнопку и скрывает стрелочку в режиме подтверждения', () => {
+    const onOpen = vi.fn();
+    const taskWithMore = taskOf({ primaryAction: primary({ hasMore: true }) });
+    const renderMore = () => (
+      <button type="button" aria-label={ui.tasks.moreActions}>
+        ▾
+      </button>
+    );
+
+    const { rerender } = render(
+      <BoardTaskCard
+        task={taskWithMore}
+        isVisible={() => true}
+        onOpen={onOpen}
+        onRunPrimaryAction={vi.fn()}
+        renderMoreActions={renderMore}
+      />,
+    );
+    expect(screen.getByRole('button', { name: ui.tasks.moreActions })).toBeTruthy();
+
+    // В режиме 2-шагового подтверждения правая стрелочка скрывается, чтобы не мешать [Подтвердить?] [✕].
+    fireEvent.click(screen.getByRole('button', { name: 'Взять в работу' }));
+    expect(screen.queryByRole('button', { name: ui.tasks.moreActions })).toBeNull();
+    expect(onOpen).not.toHaveBeenCalled();
+
+    // Без hasMore правая стрелочка не рендерится.
+    rerender(
+      <BoardTaskCard
+        task={taskOf({ primaryAction: primary({ hasMore: false }) })}
+        isVisible={() => true}
+        onOpen={onOpen}
+        onRunPrimaryAction={vi.fn()}
+        renderMoreActions={renderMore}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: ui.tasks.moreActions })).toBeNull();
+  });
 });

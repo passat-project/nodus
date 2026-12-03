@@ -66,6 +66,9 @@ export function selectPrimaryAction(
   actions: readonly WorkflowAction[],
   pressTransitionIds: ReadonlySet<string> = new Set(),
 ): TaskPrimaryAction | null {
+  // Кроме главной кнопки есть ещё хотя бы один переход или действие — показать стрелочку split-кнопки.
+  const hasMore = transitions.length + actions.length > 1;
+
   // 1. Активный сбор отметок, где актор может сдать свою отметку прямо сейчас.
   const press = transitions.find((t) => pressTransitionIds.has(t.id));
   if (press) {
@@ -76,6 +79,7 @@ export function selectPrimaryAction(
       needsForm: true,
       blocked: false,
       blockedReason: null,
+      hasMore,
     };
   }
 
@@ -92,6 +96,7 @@ export function selectPrimaryAction(
       needsForm,
       blocked: bestTransition.blockedBy.length > 0,
       blockedReason: blockReasonText(bestTransition.blockedBy[0]),
+      hasMore,
     };
   }
 
@@ -107,6 +112,7 @@ export function selectPrimaryAction(
       needsForm,
       blocked: bestAction.blockedBy.length > 0,
       blockedReason: blockReasonText(bestAction.blockedBy[0]),
+      hasMore,
     };
   }
 

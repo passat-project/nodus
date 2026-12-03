@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, Check, Lock, X } from 'lucide-react';
 import { ui, type TaskPrimaryAction } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -14,19 +14,24 @@ const CONFIRM_TIMEOUT_MS = 4000;
  * - если переход открывает окно (`needsForm`), заблокирован (`blocked`) или
  *   это сбор отметок (`press`), срабатывает сразу с 1 клика (само окно и есть
  *   подтверждение);
+ * - если у задачи есть другие доступные переходы/действия (`primary.hasMore`)
+ *   и передан слот `moreAction`, кнопка становится сдвоенной (`[ Действие | ▾ ]`);
  * - высота строки всегда фиксирована (`h-[1.8rem]`), чтобы карточка не прыгала
- *   и иконка крестика ложилась в чётную пиксельную сетку при `--ui-scale: 1.25`.
+ *   и иконки ложились в чётную пиксельную сетку при `--ui-scale: 1.25`.
  */
 export function BoardCardAction({
   taskId,
   primary,
   pending = false,
   onRun,
+  moreAction,
 }: {
   taskId: string;
   primary: TaskPrimaryAction;
   pending?: boolean;
   onRun: () => void;
+  /** Правая половинка split-кнопки (`▾` с меню остальных действий задачи). */
+  moreAction?: ReactNode;
 }) {
   const needsTwoStep = !primary.needsForm && !primary.blocked && primary.kind !== 'press';
   const [confirming, setConfirming] = useState(false);
@@ -104,15 +109,17 @@ export function BoardCardAction({
     );
   }
 
-  return (
+  const isSplit = Boolean(moreAction && primary.hasMore);
+
+  const mainButton = (
     <button
       type="button"
       data-card-primary-action=""
       disabled={pending}
       title={primary.blocked ? (primary.blockedReason ?? ui.tasks.transitionBlocked) : primary.name}
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={isSplit ? undefined : (e) => e.stopPropagation()}
       onClick={(e) => {
-        e.stopPropagation();
+        if (!isSplit) e.stopPropagation();
         if (needsTwoStep) {
           setConfirming(true);
           return;
@@ -120,9 +127,13 @@ export function BoardCardAction({
         onRun();
       }}
       className={cn(
-        'mt-0.5 flex h-[1.8rem] w-full items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+        'flex items-center justify-center gap-1.5 px-2 text-xs font-medium transition-colors',
+        isSplit ? 'h-full min-w-0 flex-1 rounded-l-md' : 'mt-0.5 h-[1.8rem] w-full rounded-md',
         primary.blocked
-          ? 'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70'
+          ? cn(
+              'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70',
+              isSplit && 'border-r-0',
+            )
           : 'bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground',
         pending && 'opacity-60',
       )}
@@ -134,5 +145,19 @@ export function BoardCardAction({
       )}
       <span className="truncate leading-none pt-px">{primary.name}</span>
     </button>
+  );
+
+  if (!isSplit) return mainButton;
+
+  return (
+    <div
+      data-card-primary-split=""
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      className="mt-0.5 flex h-[1.8rem] w-full items-stretch"
+    >
+      {mainButton}
+      {moreAction}
+    </div>
   );
 }

@@ -60,6 +60,9 @@ export const taskPrimaryActionSchema = z.object({
   /** Кнопка видна, но заблокирована гейтами — карточка показывает тултип с причиной. */
   blocked: z.boolean(),
   blockedReason: z.string().nullable().optional(),
+  /** Есть ещё доступные переходы или действия, кроме главной кнопки —
+   *  карточка канбана показывает стрелочку split-кнопки с выпадающим меню. */
+  hasMore: z.boolean().optional(),
 });
 export type TaskPrimaryAction = z.infer<typeof taskPrimaryActionSchema>;
 

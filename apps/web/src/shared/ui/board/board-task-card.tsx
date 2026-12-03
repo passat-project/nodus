@@ -1,5 +1,5 @@
 import { CornerDownRight, Flag, Mail, MessageSquare } from 'lucide-react';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
 import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -45,6 +45,7 @@ function BoardTaskCardInner({
   onOpen,
   onHover,
   onRunPrimaryAction,
+  renderMoreActions,
   primaryActionPending = false,
 }: {
   task: TaskListItem;
@@ -62,6 +63,8 @@ function BoardTaskCardInner({
   onHover?: (task: TaskListItem) => void;
   /** Нажатие встроенной главной кнопки-действия на карточке (#438). */
   onRunPrimaryAction?: (task: TaskListItem) => void;
+  /** Правая половинка split-кнопки (`▾` с меню остальных действий, #438). */
+  renderMoreActions?: (task: TaskListItem) => ReactNode;
   /** Главная кнопка прямо сейчас выполняется (защита от двойного клика). */
   primaryActionPending?: boolean;
 }) {
@@ -258,6 +261,7 @@ function BoardTaskCardInner({
           primary={primary}
           pending={primaryActionPending}
           onRun={() => onRunPrimaryAction?.(task)}
+          moreAction={primary.hasMore ? renderMoreActions?.(task) : undefined}
         />
       ) : null}
     </div>

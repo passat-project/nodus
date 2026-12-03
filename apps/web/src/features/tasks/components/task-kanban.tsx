@@ -295,6 +295,7 @@ export function TaskKanban({
                       placeholder={placeholder}
                       showStageBadge={display.isAllTypes}
                       onRunPrimaryAction={(t) => void actions.runPrimaryAction(t)}
+                      onRunSecondaryAction={(t, item) => void actions.runSecondaryAction(t, item)}
                       primaryActionPending={actions.busyTaskId === task.id}
                     />
                   )}
