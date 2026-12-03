@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   buildCreationLocks,
   effectiveCreationForm,
@@ -30,12 +30,11 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { audienceIds, planHolderIds } from '../access/task-access.js';
+import { audienceIds } from '../access/task-access.js';
 import { RelationsRepository } from '../activity/relations.repository.js';
 import { ChecklistRepository } from '../checklist/checklist.repository.js';
-import { Placements } from '../personal/placements.js';
-import { PlacementsRepository } from '../personal/placements.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { participantRows } from '../tasks/task-create.mapper.js';
 import { TaskCreatePolicy } from '../tasks/task-create.policy.js';
 import { TaskCreationScope } from '../tasks/task-creation-scope.service.js';
@@ -62,8 +61,6 @@ export class TaskStepCreator implements WorkflowTaskCreator {
   constructor(
     private readonly tasks: TasksRepository,
     private readonly checklist: ChecklistRepository,
-    private readonly placements: Placements,
-    private readonly placementsRepo: PlacementsRepository,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly relations: RelationsRepository,
     private readonly origins: RecordOriginsRepository,
@@ -75,6 +72,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(NUMBER_ISSUE) private readonly numberIssues: NumberIssue,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   async create(
@@ -123,7 +121,6 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       null,
       withPresets.stageId,
     );
-    const holders = planHolderIds({ creatorId: input.creatorId, assigneeId, participants });
     const fieldLocks = buildCreationLocks(
       effectiveCreationForm(type.creationForm, type.category),
       input.creatorId,
@@ -132,19 +129,14 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     const deps: TaskCreateDeps = {
       repo: this.tasks,
       checklist: this.checklist,
-      placements: this.placements,
-      placementsRepo: this.placementsRepo,
       registry: this.customFields,
       numbers: this.numberIssues,
       press: this.press,
       projects: this.projects,
       policy: this.policy,
       events: this.eventBus,
+      ...(this.holders ? { holders: this.holders } : {}),
     };
-    // Личные маршруты держателей не готовим: `placements.prepare` — отдельная
-    // транзакция ДО бизнес-операции (personal-boards.repository), внутри
-    // чужой транзакции она голодает пул. Карточка встанет в «Мой план» при
-    // следующей синхронизации размещений (`placements.sync`).
     const task = await createTaskInTx(deps, tx, {
       authorId: input.creatorId,
       actor: { id: input.creatorId, permissions: [] },
@@ -152,12 +144,10 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       body: withPresets,
       assigneeId,
       participants,
-      holders,
       fieldLocks,
       initial,
       requested,
       targetIsInitial,
-      personalColumn: null,
       assertProjectVisible: false,
       // Поручение из конфиденциального письма (#463) видно только участникам.
       confidential: input.confidential,

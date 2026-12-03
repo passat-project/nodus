@@ -4,25 +4,34 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
-/** Составные части редактора маршрута (#378): баннеры черновика (верх
- *  холста, по центру) и блокер ухода с несохранёнными правками. */
+import { cn } from '@nodus/ui/lib/utils';
+
+/** Составные части редактора маршрута (#378): плавающие баннеры черновика
+ *  (поверх холста сверху или поверх формы создания снизу — без сдвига раскладки)
+ *  и блокер ухода с несохранёнными правками. */
+
+export type BannerPlacement = 'top' | 'bottom';
 
 function Banner({
   tone,
   text,
+  placement = 'top',
   onReset,
 }: {
   tone: 'warning' | 'muted';
   text: string;
+  placement?: BannerPlacement;
   onReset: () => void;
 }) {
   return (
     <div
-      className={
+      className={cn(
+        'absolute left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border px-3 py-1.5 text-xs shadow-sm backdrop-blur-sm',
+        placement === 'bottom' ? 'bottom-3' : 'top-3',
         tone === 'warning'
-          ? 'absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-warning/40 bg-warning-soft/60 px-3 py-1.5 text-xs text-warning'
-          : 'absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-accent/40 px-3 py-1.5 text-xs text-muted-foreground'
-      }
+          ? 'border-warning/45 bg-warning-soft/95 text-warning'
+          : 'border-border bg-card/95 text-muted-foreground',
+      )}
     >
       <span className="min-w-0 truncate">{text}</span>
       <button
@@ -37,20 +46,44 @@ function Banner({
 }
 
 /** «Продолжить черновик от 14:02 / Сбросить». */
-export function DraftBanner({ savedAt, onReset }: { savedAt: string; onReset: () => void }) {
+export function DraftBanner({
+  savedAt,
+  placement = 'top',
+  onReset,
+}: {
+  savedAt: string;
+  placement?: BannerPlacement;
+  onReset: () => void;
+}) {
   const time = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' }).format(
     new Date(savedAt),
   );
   return (
-    <Banner tone="warning" text={`${ui.automation.draftContinue} ${time}`} onReset={onReset} />
+    <Banner
+      tone="warning"
+      placement={placement}
+      text={`${ui.automation.draftContinue} ${time}`}
+      onReset={onReset}
+    />
   );
 }
 
 /** Маршрут письма — системный каталог (#55, Р4): правка закрыта, холст и
- *  панели только для чтения. Баннер висит на холсте, пока тип письма выбран. */
-export function CatalogLockBanner({ text }: { text: string }) {
+ *  панели только для чтения. Баннер висит поверх холста/формы, не сдвигая их. */
+export function CatalogLockBanner({
+  text,
+  placement = 'top',
+}: {
+  text: string;
+  placement?: BannerPlacement;
+}) {
   return (
-    <div className="absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-none backdrop-blur-sm">
+    <div
+      className={cn(
+        'absolute left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur-sm',
+        placement === 'bottom' ? 'bottom-3' : 'top-3',
+      )}
+    >
       <Lock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
       <span className="min-w-0 truncate">{text}</span>
     </div>
@@ -58,8 +91,16 @@ export function CatalogLockBanner({ text }: { text: string }) {
 }
 
 /** «Черновик устарел — маршрут опубликовали позже / Сбросить». */
-export function StaleDraftBanner({ onReset }: { onReset: () => void }) {
-  return <Banner tone="muted" text={ui.automation.draftStale} onReset={onReset} />;
+export function StaleDraftBanner({
+  placement = 'top',
+  onReset,
+}: {
+  placement?: BannerPlacement;
+  onReset: () => void;
+}) {
+  return (
+    <Banner tone="muted" placement={placement} text={ui.automation.draftStale} onReset={onReset} />
+  );
 }
 
 /** Адрес один и тот же, меняется только стек карточек: сущность открылась или

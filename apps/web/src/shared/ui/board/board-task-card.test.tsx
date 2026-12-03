@@ -236,7 +236,7 @@ describe('BoardTaskCard: плотная карточка (#730)', () => {
     const { container } = renderCard({ task: taskOf({ title: 'Согласовать АР' }) });
     const title = screen.getByText('Согласовать АР');
     expect(title.className).toContain('line-clamp-2');
-    const card = container.querySelector('button')!;
+    const card = container.querySelector('[role="button"]')!;
     expect(card.className).toContain('p-2');
     expect(card.className).not.toContain('p-3');
     expect(card.className).toContain('gap-1.5');

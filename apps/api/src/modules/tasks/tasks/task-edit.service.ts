@@ -1,8 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   Permission,
-  TASK_EVENTS,
   type AuthUser,
   type TaskListItem,
   type TaskUpdateBody,
@@ -13,7 +12,6 @@ import {
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { EventBus } from '../../../core/events/event-bus.js';
 import {
   WORKFLOW_ENGINE,
   type WorkflowEnginePort,
@@ -22,15 +20,13 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, planHolderIds, taskAccess } from '../access/task-access.js';
+import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { PersonalBoardsRepository } from '../personal/personal-boards.repository.js';
-import { Placements } from '../personal/placements.js';
-import { PlacementsRepository } from '../personal/placements.repository.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TaskCreationScope } from './task-creation-scope.service.js';
 import { TaskFormulaService } from './task-formula.service.js';
 import { TasksQueryService } from './tasks-query.service.js';
@@ -55,21 +51,16 @@ const FIELD_KEYS = [
 export type TaskEditBody = TaskUpdateBody & { nodeId?: string | null };
 
 /**
- * PATCH задачи: перенос по обеим осям (глобальная — переход маршрута,
- * личная — колонка «Моего плана», другая колонка состояния = переход) и
- * правка полей. Правка — постановщик/ответственный/task.manage_any.
+ * PATCH задачи: перенос по глобальной оси (переход маршрута) и правка полей.
+ * Правка — постановщик/ответственный/руководство проекта/task.manage_any.
  */
 @Injectable()
 export class TaskEditService {
   constructor(
     private readonly txRunner: TransactionRunner,
-    private readonly eventBus: EventBus,
     private readonly repo: TasksRepository,
     private readonly query: TasksQueryService,
     private readonly tasks: TasksService,
-    private readonly placements: Placements,
-    private readonly placementsRepo: PlacementsRepository,
-    private readonly boards: PersonalBoardsRepository,
     private readonly writer: TaskFieldsWriter,
     private readonly formulas: TaskFormulaService,
     private readonly projectRights: TaskProjectRights,
@@ -78,6 +69,7 @@ export class TaskEditService {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   async update(user: AuthUser, id: string, body: TaskEditBody): Promise<TaskListItem> {
@@ -139,8 +131,6 @@ export class TaskEditService {
       if (body.parentId) await this.tasks.assertCanEditParent(user, body.parentId);
       if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId);
     }
-    const holdersAfter = planHolderIds({ ...row, assigneeId: body.assigneeId ?? row.assigneeId });
-    await this.placements.prepare(holdersAfter);
 
     await this.txRunner.run(async (tx) => {
       // Состав перепроверяется под локом проекта (#541) — только когда правка
@@ -193,11 +183,12 @@ export class TaskEditService {
       }
       // Смена стадии не должна обходить сбор (#434): раунд по настройке
       // текущей стадии стартует здесь, в мутации, а не при чтении карточки.
-      if (body.stageId || body.personalStageId) await this.press.ensureForStage(tx, 'task', id);
+      if (body.stageId) await this.press.ensureForStage(tx, 'task', id);
       if (body.stageId)
         await this.moveGlobal(tx, user, fresh, body.stageId, body.index, access.canEdit);
-      if (body.personalStageId)
-        await this.movePersonal(tx, user, fresh, body.personalStageId, body.index);
+      // #438: синхронный пересчёт держателей «Моих действий» в транзакции правки
+      // (смена ответственного, кастомных полей решающего или стадии).
+      if (this.holders) await this.holders.recompute(tx, id);
     });
     return this.tasks.listItem(user, id);
   }
@@ -271,53 +262,5 @@ export class TaskEditService {
       const stageOrder = await this.repo.stageKeyAt(tx, stageId, index, row.id);
       await this.repo.setStageOrder(tx, row.id, stageOrder);
     }
-  }
-
-  /** Колонка «Моего плана»: та же колонка — перестановка; другая колонка
-   *  другого состояния/итога — переход маршрута с проверкой условий (#402),
-   *  отказ движка пробрасывается клиенту. Колонки одного состояния без смены
-   *  итога — только placement. */
-  private async movePersonal(
-    tx: TransactionClient,
-    user: AuthUser,
-    row: TaskListRow,
-    stageId: string,
-    index: number | undefined,
-  ): Promise<void> {
-    const column = await this.boards.findColumn(user.id, stageId, tx);
-    if (!column) throw DomainException.notFound('Stage not found');
-    const placement = await this.placementsRepo.findOne(tx, row.id, user.id);
-    if (!placement) throw DomainException.notFound('Task is not in your plan');
-    const currentStageId = await this.repo.stageIdOf(tx, row.id);
-    const current = await this.catalog.findLiveStage(currentStageId);
-    if (!current) throw DomainException.notFound('Stage not found');
-    if (
-      placement.stageId !== stageId &&
-      (current.systemState !== column.systemState ||
-        (current.outcome ?? null) !== (column.outcome ?? null))
-    ) {
-      const execution = await this.engine.execute(tx, row.id, 'task', user, {
-        systemState: column.systemState,
-        outcome: column.outcome,
-      });
-      if (
-        execution.stage.systemState !== column.systemState ||
-        (execution.stage.outcome ?? null) !== (column.outcome ?? null)
-      ) {
-        throw new DomainException(
-          ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
-          'Transition not allowed',
-          { fromStageName: current.name },
-        );
-      }
-    }
-    const sortOrder = await this.placementsRepo.keyAt(tx, user.id, stageId, index ?? 0, row.id);
-    await this.placementsRepo.move(tx, { taskId: row.id, userId: user.id, stageId, sortOrder });
-    await this.eventBus.emit(
-      tx,
-      TASK_EVENTS.PERSONAL_STAGE_CHANGED,
-      { taskId: row.id, userId: user.id, stageId, audience: [user.id] },
-      { actorId: user.id, aggregateType: 'task', aggregateId: row.id },
-    );
   }
 }

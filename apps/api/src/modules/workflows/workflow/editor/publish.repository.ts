@@ -24,6 +24,8 @@ export interface ActionRow {
   name: string;
   stageId: string | null;
   display: string;
+  /** Смысл действия (#438/#633): action | service. */
+  intent: string;
   sortOrder: number;
   rules: Prisma.InputJsonValue;
   form: Prisma.InputJsonValue;

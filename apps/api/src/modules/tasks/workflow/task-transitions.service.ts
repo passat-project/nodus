@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type {
   AuthUser,
@@ -25,8 +25,8 @@ import {
   type WorkflowStepInputsReader,
 } from '../../workflows/ports/workflow-step-inputs.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, planHolderIds, taskAccess } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 
@@ -65,7 +65,6 @@ export class TaskTransitionsService {
   constructor(
     private readonly txRunner: TransactionRunner,
     private readonly query: TasksQueryService,
-    private readonly placements: Placements,
     private readonly taskService: TasksService,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(WORKFLOW_STEP_INPUTS) private readonly stepInputs: WorkflowStepInputsReader,
@@ -73,6 +72,7 @@ export class TaskTransitionsService {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     private readonly events: EventBus,
     private readonly logger: PinoLogger,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {
     this.logger.setContext(TaskTransitionsService.name);
   }
@@ -218,11 +218,6 @@ export class TaskTransitionsService {
     const access = taskAccess(actorRoles(row, user.id), user.permissions);
     const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
-    // Личные маршруты держателей готовятся ДО транзакции (ensurePersonal);
-    // новый ответственный из окна — тоже держатель плана (как в PATCH).
-    await this.placements.prepare(
-      planHolderIds({ ...row, assigneeId: assigneeId ?? row.assigneeId }),
-    );
     let assignedNumbers: { fieldId: string; display: string }[] | undefined;
     const transitions = await this.txRunner.run(async (tx) => {
       // Единый порядок блокировок (#541): проект → задача. Иначе переход
@@ -233,6 +228,9 @@ export class TaskTransitionsService {
       // при открытом раунде обычный переход отклоняется (ADR-0025 п.5).
       const execution = await this.engine.execute(tx, taskId, 'task', user, { transitionId }, body);
       assignedNumbers = execution.assignedNumbers;
+      // Синхронный пересчёт «Моих действий» в той же транзакции (#438):
+      // сразу после нажатия кнопки задача уходит/приходит в счётчик и доску.
+      if (this.holders) await this.holders.recompute(tx, taskId);
       // Кнопки после действия уезжают в кэш веба — с тем же префиллом, что
       // и в listFor: иначе следующее окно откроется с пустыми слотами.
       return this.buttonsFor(
@@ -283,6 +281,7 @@ export class TaskTransitionsService {
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
       );
+      if (this.holders) await this.holders.recompute(tx, taskId);
       return this.buttonsFor(
         tx,
         taskId,

@@ -105,9 +105,13 @@ export const letterRelationCreateBodySchema = z
   .strict();
 export type LetterRelationCreateBody = z.infer<typeof letterRelationCreateBodySchema>;
 
-/** `POST /letters/:id/participants` — пригласить коллег в обсуждение (1–20 сотрудников). */
+/** `POST /letters/:id/participants` — пригласить коллег в обсуждение (1–20 сотрудников);
+ *  `role` по умолчанию `participant`, для приглашения из @упоминания (#440) — `observer`. */
 export const addLetterParticipantBodySchema = z
-  .object({ userIds: z.array(z.uuid()).min(1).max(20) })
+  .object({
+    userIds: z.array(z.uuid()).min(1).max(20),
+    role: z.enum(['participant', 'observer']).optional(),
+  })
   .strict();
 export type AddLetterParticipantBody = z.infer<typeof addLetterParticipantBodySchema>;
 

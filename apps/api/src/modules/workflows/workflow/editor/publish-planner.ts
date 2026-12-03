@@ -57,6 +57,8 @@ export interface PlannerAction {
   /** null — «в любом статусе». */
   stageId: string | null;
   display: string;
+  /** Смысл действия (#438/#633): action | service. */
+  intent?: WorkflowTransitionIntent;
   sortOrder: number;
   rules?: unknown;
   form: unknown;
@@ -111,6 +113,8 @@ export interface ActionWrite {
   /** docId стадии, null — «любой статус» (в service мапится в uuid). */
   stageId: string | null;
   display: string;
+  /** Смысл действия (#438/#633): action | service. */
+  intent: WorkflowTransitionIntent;
   sortOrder: number;
   rules: unknown;
   form: unknown;
@@ -237,6 +241,7 @@ export function planWorkflowPublish(
       name: a.name,
       stageId: a.stageId,
       display: a.display,
+      intent: a.intent ?? 'service',
       sortOrder: a.sortOrder,
       rules: a.rules,
       form: a.form,
@@ -250,6 +255,7 @@ export function planWorkflowPublish(
       existing.name === write.name &&
       existing.stageId === write.stageId &&
       existing.display === write.display &&
+      (existing.intent ?? 'service') === write.intent &&
       existing.sortOrder === write.sortOrder &&
       sameRules(existing.rules, a.rules) &&
       sameForm(existing.form, write.form);

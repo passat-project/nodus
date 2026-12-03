@@ -69,7 +69,12 @@ export function publishTaskPatch(
   patch: TaskFacePatch,
   optimistic = true,
 ): OverlayToken {
-  return replace(taskId, { kind: 'patch', patch, optimistic });
+  // Любая правка задачи освежает её активность, чтобы карточка сразу
+  // поднялась наверх колонки канбана, не дожидаясь круга по сети (#438).
+  const stamped: TaskFacePatch = patch.updatedAt
+    ? patch
+    : { ...patch, updatedAt: new Date().toISOString() };
+  return replace(taskId, { kind: 'patch', patch: stamped, optimistic });
 }
 
 /** Строка сервера (ответ мутации) — во все доски, где задача лежит. */

@@ -8,6 +8,7 @@ import {
   defaultCreationForm,
   effectiveCreationForm,
   isCreationValueFilled,
+  isTitleHidden,
   presetAllowed,
   requiredAllowed,
   slotLabel,
@@ -254,5 +255,14 @@ describe('isCreationValueFilled', () => {
     expect(isCreationValueFilled('coexecutors', ['a'])).toBe(true);
     expect(isCreationValueFilled('cf.11111111-1111-4111-8111-111111111111', 0)).toBe(true);
     expect(isCreationValueFilled('deadline', null)).toBe(false);
+  });
+});
+
+describe('hideTitle / isTitleHidden (#437)', () => {
+  it('схема принимает hideTitle и isTitleHidden корректно его читает', () => {
+    const parsed = creationFormSchema.parse({ fields: [], chips: [], hideTitle: true });
+    expect(isTitleHidden(parsed)).toBe(true);
+    expect(isTitleHidden({})).toBe(false);
+    expect(isTitleHidden(null)).toBe(false);
   });
 });

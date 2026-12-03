@@ -30,7 +30,6 @@ import { checkClearedRequired, checkUnboundValues, typeOfTask } from './task-cre
 import { tasksChecklistHandlers } from './tasks-checklist-handlers.js';
 import { tasksListHandlers } from './tasks-list-handlers.js';
 import { tasksParticipantsHandlers } from './tasks-participants-handlers.js';
-import { tasksPersonalStagesHandlers } from './tasks-personal-stages-handlers.js';
 import { tasksPressHandlers } from './tasks-press-handlers.js';
 import { tasksTransitionsHandlers } from './tasks-transitions-handlers.js';
 import { tasksActionsHandlers } from './tasks-actions-handlers.js';
@@ -84,10 +83,6 @@ export const tasksHandlers = [
   ...tasksPressHandlers,
   // Типы, время/таймер, результат, bulk (#311) — ДО '/api/v1/tasks/:id'.
   ...tasksWorkHandlers,
-
-  // Личная схема «Мой план» (ADR-0008): CRUD колонок — ДО '/api/v1/tasks/:id'
-  // (:id захватил бы personal-stages).
-  ...tasksPersonalStagesHandlers,
 
   http.get('/api/v1/tasks/:id', ({ params }) => {
     const task =

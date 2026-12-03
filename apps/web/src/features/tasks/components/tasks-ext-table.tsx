@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { ListSort, TaskListItem, ViewSort } from '@nodus/contracts';
+import type { ListSort, TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
@@ -26,12 +26,18 @@ import { useTasksPages } from '../api/tasks-api.js';
  */
 export function TasksExtTable({
   scope,
+  mode,
+  role,
+  typeId,
   search,
   extParams,
   ext,
   filter,
 }: {
-  scope: 'mine' | 'all';
+  scope?: 'mine' | 'all';
+  mode?: TaskListMode;
+  role?: 'assignee' | 'creator' | 'coexecutor' | 'observer';
+  typeId?: string;
   search?: string;
   extParams: ListExtParams;
   ext: ListExtState;
@@ -39,11 +45,13 @@ export function TasksExtTable({
   filter?: ActiveListFilter<TaskListItem>;
 }) {
   const deciderOnly = filter?.state.role === 'decider';
+  const effectiveRole = deciderOnly ? 'decider' : mode === 'all_mine' ? role : undefined;
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useTasksPages(
-    scope,
-    deciderOnly ? 'decider' : undefined,
+    mode ?? scope ?? 'mine',
+    effectiveRole,
     search,
     extParams,
+    typeId,
   );
   const openCard = useOpenCard();
   const fields = useTaskTableFields({ projectVisible: projectsAvailable() });

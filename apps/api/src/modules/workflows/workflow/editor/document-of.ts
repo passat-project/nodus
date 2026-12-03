@@ -82,6 +82,7 @@ export function documentOf(
       name: a.name,
       stageId: a.stageId,
       display: a.display,
+      intent: a.intent ?? 'service',
       sortOrder: a.sortOrder,
       rules: rulesOf(a.rules),
       form: (a.form as WorkflowDraftAction['form']) ?? {

@@ -27,32 +27,22 @@ describe('TasksService', () => {
     ).rejects.toBeInstanceOf(DuplicateTaskSourceError);
   });
 
-  it('обычное создание: ключ начала колонки, стартовый чек-лист, размещения', async () => {
-    const { service, repo, placements, placementsRepo, engine } = setup();
+  it('обычное создание: ключ начала колонки, стартовый чек-лист', async () => {
+    const { service, repo, engine } = setup();
     await service.create(USER, {
       title: 'Т',
       checklist: ['a'],
-      personalStageId: 'p-new',
     } as never);
     expect(repo.stageKeyAt).toHaveBeenCalledWith(TX, 's-new', 0);
     expect(repo.create.mock.calls[0]![0]).toMatchObject({ stageOrder: 'a0', checklistTotal: 1 });
-    expect(placements.prepare).toHaveBeenCalledWith(['alice']);
-    expect(placements.sync).toHaveBeenCalled();
-    expect(placementsRepo.move).toHaveBeenCalledWith(TX, {
-      taskId: 't1',
-      userId: 'alice',
-      stageId: 'p-new',
-      sortOrder: 'k0',
-    });
     expect(engine.execute).not.toHaveBeenCalled();
   });
 
-  it('создание в колонке «В работе» — переход в той же транзакции (#402)', async () => {
-    const { service, repo, boards, catalog, engine, placementsRepo } = setup();
+  it('создание в стадии «В работе» — переход в той же транзакции (#402)', async () => {
+    const { service, repo, catalog, engine } = setup();
     catalog.liveStages.mockResolvedValue([STAGE, ACTIVE]);
-    boards.findColumn.mockResolvedValue({ id: 'p-active', systemState: 'active', outcome: null });
-    await service.create(USER, { title: 'Т', personalStageId: 'p-active' } as never);
-    // Строка рождается в начальной стадии, цель колонки — переходом.
+    await service.create(USER, { title: 'Т', stageId: 's-active' } as never);
+    // Строка рождается в начальной стадии, целевая стадия — переходом.
     expect(repo.create.mock.calls[0]![0]).toMatchObject({
       stageId: 's-new',
       systemState: 'backlog',
@@ -62,15 +52,9 @@ describe('TasksService', () => {
       't1',
       'task',
       USER,
-      { systemState: 'active', outcome: null },
+      { stageId: 's-active' },
       { confirmEmptyNumberParts: undefined },
     );
-    expect(placementsRepo.move).toHaveBeenCalledWith(TX, {
-      taskId: 't1',
-      userId: 'alice',
-      stageId: 'p-active',
-      sortOrder: 'k0',
-    });
   });
 
   it('закрытая «начальная» стадия не создаёт закрытую задачу — берётся открытая (#402)', async () => {
@@ -83,12 +67,11 @@ describe('TasksService', () => {
     });
   });
 
-  it('колонка без стадии маршрута — 409, задача не создаётся (#402)', async () => {
-    const { service, repo, boards } = setup();
-    boards.findColumn.mockResolvedValue({ id: 'p-paused', systemState: 'paused', outcome: null });
+  it('несуществующий stageId — 404, задача не создаётся (#402)', async () => {
+    const { service, repo } = setup();
     await expect(
-      service.create(USER, { title: 'Т', personalStageId: 'p-paused' } as never),
-    ).rejects.toMatchObject({ code: 'WORKFLOW_TRANSITION_NOT_ALLOWED' });
+      service.create(USER, { title: 'Т', stageId: 's-missing' } as never),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(repo.create).not.toHaveBeenCalled();
   });
 
@@ -153,12 +136,11 @@ describe('TasksService', () => {
   });
 
   it('удаление: дети — к ближайшему ЖИВОМУ предку под очередью дерева', async () => {
-    const { service, repo, placementsRepo, press } = setup();
+    const { service, repo, press } = setup();
     await service.remove({ ...USER, id: 'alice' }, 't1');
     expect(repo.lockTree).toHaveBeenCalledWith(TX);
     expect(repo.liveAncestorId).toHaveBeenCalledWith(TX, 't1');
     expect(repo.reparentChildren).toHaveBeenCalledWith(TX, 't1', 'grand');
-    expect(placementsRepo.removeAllForTask).toHaveBeenCalledWith(TX, 't1');
     expect(press.cancelForRecord).toHaveBeenCalledWith(TX, 'task', 't1');
     expect(repo.lockTree.mock.invocationCallOrder[0]).toBeLessThan(
       repo.liveAncestorId.mock.invocationCallOrder[0]!,

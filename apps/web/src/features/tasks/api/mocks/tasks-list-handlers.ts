@@ -1,15 +1,13 @@
-import type { TaskListItem, TaskStage } from '@nodus/contracts';
+import type { TaskListItem } from '@nodus/contracts';
 import { ErrorCode, createTaskBodySchema, isOpenState } from '@nodus/contracts';
 
 import { http, HttpResponse } from 'msw';
 
 import {
   demoPersonalStages,
-  demoSubtasks,
   demoTasks,
   detailsExtra,
   firstPersonalStageOfState,
-  globalStageForPersonal,
 } from '../../../../shared/mocks/data/tasks.js';
 import { demoProjects } from '../../../../shared/mocks/data/project-views.js';
 import { findDemoNodeRow } from '../../../../shared/mocks/data/project-nodes.js';
@@ -19,9 +17,6 @@ import {
   stripCounterValues,
 } from '../../../../shared/mocks/data/numbering-create.js';
 import { numberingFailureResponse } from '../../../../shared/custom-fields/mocks/numbering-responses.js';
-import { demoStages } from '../../../../shared/mocks/data/task-stages.js';
-import { demoProcessTypes, demoWorkflowDetails } from '../../../../shared/mocks/data/workflows.js';
-import type { WorkflowDetail } from '@nodus/contracts';
 import { userRef } from '../../../../shared/mocks/data/users.js';
 import { demoCustomFieldDefinitions } from '../../../../shared/mocks/data/custom-fields.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
@@ -34,56 +29,58 @@ import {
 import { prepareCreateBody, resolveCreateType } from './task-create-policy.js';
 import { creationFormOf } from '../../../../shared/mocks/data/process-types-store.js';
 import { addTaskLocks } from '../../../../shared/mocks/data/task-locks.js';
+import {
+  filterDemoTasksByScope,
+  findSubtask,
+  initialStageFor,
+  taskMockNotFound,
+  typeNameOf,
+  workflowDetailsForStages,
+} from './tasks-list-scope.js';
 
-function notFound(message: string) {
-  return HttpResponse.json({ code: ErrorCode.NOT_FOUND, message }, { status: 404 });
-}
-
-/** workflowId живого типа (архивный каталог стадий не отдаёт). */
-function workflowIdOfType(typeId: string): string | null {
-  return demoProcessTypes.find((t) => t.id === typeId && !t.archivedAt)?.workflowId ?? null;
-}
-function typeNameOf(typeId: string): string | undefined {
-  return demoProcessTypes.find((t) => t.id === typeId)?.name;
-}
-const archivedTypeIds = new Set(
-  demoProcessTypes.filter((t) => t.archivedAt).map((t) => t.workflowId),
-);
-
-/** Мок-приближение к `TasksService.create`: API создаёт задачу в начальной
- *  стадии и в той же транзакции проводит переход в стадию колонки с проверкой
- *  условий и гейтов (#402); мок ставит стадию напрямую, без движка. */
-function initialStageFor(stageId: string | undefined, column: TaskStage | undefined) {
-  const starts = demoStages.filter((s) => isOpenState(s.systemState));
-  const initial = starts[0];
-  if (stageId) return starts.find((s) => s.id === stageId);
-  if (column && isOpenState(column.systemState)) {
-    return globalStageForPersonal(column, starts);
-  }
-  return initial;
-}
-
-/** Журнал/фиды колонок, каталог стадий со счётчиками и создание задачи. */
+/** Журнал/фиды колонок, счётчики, каталог стадий и создание задачи. */
 export const tasksListHandlers = [
+  http.get('/api/v1/tasks/counters', () => {
+    const actor = getMockActor();
+    const actionRequired = demoTasks.filter(
+      (t) => t.stage.systemState !== 'closed' && t.assignee?.id === actor.id,
+    ).length;
+    return HttpResponse.json({ actionRequired });
+  }),
+
   http.get('/api/v1/tasks', ({ request }) => {
     const url = new URL(request.url);
     const stageId = url.searchParams.get('stageId');
-    const personalStageId = url.searchParams.get('personalStageId');
+    const stageIdsRaw = url.searchParams.get('stageIds');
+    const stageIds = stageIdsRaw
+      ? stageIdsRaw
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : null;
+    const mode = url.searchParams.get('mode');
     const projectId = url.searchParams.get('projectId');
     const assigneeId = url.searchParams.get('assigneeId');
+    const typeId = url.searchParams.get('typeId');
     const search = url.searchParams.get('search')?.trim().toLowerCase() ?? '';
     const role = url.searchParams.get('role');
     const cursor = url.searchParams.get('cursor');
     const limit = Math.min(Number(url.searchParams.get('limit') ?? 50) || 50, 100);
-    // Пресет «Ждут моего решения» (#433): в демо-мире источников решающих
-    // нет — честный пустой список, чтобы не показывать чужие задачи.
-    if (role === 'decider') return HttpResponse.json({ items: [], nextCursor: null });
-    let filtered = stageId ? demoTasks.filter((t) => t.stage.id === stageId) : demoTasks;
-    if (personalStageId) {
-      filtered = demoTasks.filter((t) => t.personalStageId === personalStageId);
+    const actor = getMockActor();
+    let filtered = filterDemoTasksByScope(demoTasks, {
+      mode,
+      role,
+      projectId,
+      actorId: actor.id,
+    });
+    if (stageId) {
+      filtered = filtered.filter((t) => t.stage.id === stageId);
+    } else if (stageIds && stageIds.length > 0) {
+      const set = new Set(stageIds);
+      filtered = filtered.filter((t) => set.has(t.stage.id));
     }
-    if (projectId) {
-      filtered = filtered.filter((t) => t.project?.id === projectId);
+    if (typeId) {
+      filtered = filtered.filter((t) => t.type.id === typeId);
     }
     if (assigneeId) {
       filtered = filtered.filter((t) => t.assignee?.id === assigneeId);
@@ -124,14 +121,23 @@ export const tasksListHandlers = [
     });
   }),
 
-  // Межтиповой каталог стадий (#378): без typeId — статусы всех живых типов
-  // с полями typeId/typeName; с typeId — статусы одного типа.
+  // Межтиповой каталог стадий (#378, #438): без typeId — статусы всех живых типов
+  // с полями typeId/typeName; с typeId — статусы одного типа; счётчики уважают mode/role/projectId.
   http.get('/api/v1/tasks/stages', ({ request }) => {
-    const typeId = new URL(request.url).searchParams.get('typeId');
-    const sources = typeId
-      ? [demoWorkflowDetails[workflowIdOfType(typeId) ?? '']]
-      : Object.values(demoWorkflowDetails).filter((d) => !archivedTypeIds.has(d.id));
-    const stages = (sources.filter(Boolean) as WorkflowDetail[]).flatMap((detail) =>
+    const searchParams = new URL(request.url).searchParams;
+    const typeId = searchParams.get('typeId');
+    const mode = searchParams.get('mode');
+    const role = searchParams.get('role');
+    const projectId = searchParams.get('projectId');
+    const actor = getMockActor();
+    const scopedTasks = filterDemoTasksByScope(demoTasks, {
+      mode,
+      role,
+      projectId,
+      actorId: actor.id,
+    });
+    const sources = workflowDetailsForStages(typeId);
+    const stages = sources.flatMap((detail) =>
       detail.document.stages.map((s) => ({
         id: s.id,
         name: s.name,
@@ -146,8 +152,8 @@ export const tasksListHandlers = [
     return HttpResponse.json(
       stages.map((s) => ({
         ...s,
-        count: demoTasks.filter((t) => t.stage.id === s.id).length,
-        overdueCount: demoTasks.filter(
+        count: scopedTasks.filter((t) => t.stage.id === s.id).length,
+        overdueCount: scopedTasks.filter(
           (t) =>
             t.stage.id === s.id &&
             t.deadline !== null &&
@@ -195,9 +201,9 @@ export const tasksListHandlers = [
     const personalColumn = body.personalStageId
       ? demoPersonalStages.find((s) => s.id === body.personalStageId)
       : undefined;
-    if (body.personalStageId && !personalColumn) return notFound('Stage not found');
+    if (body.personalStageId && !personalColumn) return taskMockNotFound('Stage not found');
     const stage = initialStageFor(body.stageId, personalColumn);
-    if (!stage) return notFound('Stage not found');
+    if (!stage) return taskMockNotFound('Stage not found');
     // Колонка — та, куда кликнули, если её состояние совпало со стадией
     // (закрытая колонка — задача встаёт в первую колонку начального
     // состояния, как placements.sync API).
@@ -253,10 +259,11 @@ export const tasksListHandlers = [
     if (!numbering.ok) return numberingFailureResponse(numbering.failure);
     const taskId = crypto.randomUUID();
     const numbered = { ...values, ...numbering.issue(taskId) };
+    const nextNumber = Math.max(...demoTasks.map((t) => t.number)) + 1;
     const task: TaskListItem = {
       id: taskId,
-      number: Math.max(...demoTasks.map((t) => t.number)) + 1,
-      title: body.title,
+      number: nextNumber,
+      title: body.title.trim() || `${type.name} №${nextNumber}`,
       type: {
         id: type.id,
         code: type.code,
@@ -304,10 +311,3 @@ export const tasksListHandlers = [
     return HttpResponse.json(task, { status: 201 });
   }),
 ];
-
-/** Подзадача по id (дети живут в demoSubtasks). */
-function findSubtask(id: string): TaskListItem | undefined {
-  return Object.values(demoSubtasks)
-    .flat()
-    .find((t) => t.id === id);
-}

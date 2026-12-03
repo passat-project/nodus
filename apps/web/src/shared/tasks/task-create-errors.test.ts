@@ -25,6 +25,15 @@ describe('createFailureOf', () => {
     expect(failure.refetchTypes).toBe(true);
   });
 
+  it('422 «дата в прошлом» — текст ошибки и подсветка полей из details (#437)', () => {
+    const failure = createFailureOf(
+      apiError(ErrorCode.PROCESS_TYPE_DATE_IN_PAST, { fields: ['cf.date-1', 'deadline'] }),
+    );
+    expect(failure.message).toBe(errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]);
+    expect([...failure.invalidKeys]).toEqual(['cf.date-1', 'deadline']);
+    expect(failure.refetchTypes).toBe(false);
+  });
+
   it('422 атрибута — подсветка поля `cf.<id>`', () => {
     const failure = createFailureOf(
       apiError(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, { issues: [{ fieldId: 'abc' }] }),

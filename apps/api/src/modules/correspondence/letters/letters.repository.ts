@@ -269,15 +269,20 @@ export class LettersRepository {
       .then((rows) => rows.map((row) => row.fileId));
   }
 
-  /** Присоединение к обсуждению — идемпотентно (ключ письмо+сотрудник+роль,
-   *  #463: строка роли `participant` одна на пару). */
-  async addParticipant(tx: TransactionClient, letterId: string, userId: string): Promise<boolean> {
+  /** Присоединение к обсуждению или добавление наблюдателя — идемпотентно
+   *  (ключ письмо+сотрудник+роль, #463, #440). */
+  async addParticipant(
+    tx: TransactionClient,
+    letterId: string,
+    userId: string,
+    role: 'participant' | 'observer' = 'participant',
+  ): Promise<boolean> {
     const existing = await tx.letterParticipant.findFirst({
-      where: { letterId, userId, role: 'participant' },
+      where: { letterId, userId, role },
       select: { userId: true },
     });
     if (existing) return false;
-    await tx.letterParticipant.create({ data: { letterId, userId, role: 'participant' } });
+    await tx.letterParticipant.create({ data: { letterId, userId, role } });
     return true;
   }
 

@@ -36,7 +36,6 @@ function setup(overrides: Record<string, unknown> = {}) {
   const participantsRepo = { assignRole: vi.fn(async () => void 0) };
   const participants = { assertParticipantLocked: vi.fn(async () => void 0) };
   const relations = { ensure: vi.fn(async () => true) };
-  const placements = { sync: vi.fn(async () => void 0) };
   const press = {
     syncAdded: vi.fn(async () => void 0),
     syncRemoved: vi.fn(async () => void 0),
@@ -56,7 +55,6 @@ function setup(overrides: Record<string, unknown> = {}) {
     participantsRepo as never,
     participants as never,
     relations as never,
-    placements as never,
     press as never,
     eventBus as never,
     projects as never,
@@ -71,7 +69,6 @@ function setup(overrides: Record<string, unknown> = {}) {
     participantsRepo,
     participants,
     relations,
-    placements,
     press,
     eventBus,
     projects,
@@ -161,7 +158,6 @@ describe('TaskStepTarget: участники шага (#634)', () => {
     expect(kit.participantsRepo.assignRole).toHaveBeenCalledWith(TX, 't1', 'frank', 'observer');
     expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'erin');
     expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'frank');
-    expect(kit.placements.sync).toHaveBeenCalledTimes(1);
     expect(kit.tasks.touch).toHaveBeenCalledWith(TX, 't1');
     expect(kit.eventBus.emit).toHaveBeenCalledWith(
       TX,

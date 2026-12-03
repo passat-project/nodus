@@ -1,8 +1,10 @@
 import type {
+  DeciderSource,
   FormLock,
   NumberHostKind,
   ProjectRole,
   TransitionFormInput,
+  WorkflowActorRole,
   WorkflowDeciderFacts,
 } from '@nodus/contracts';
 
@@ -265,6 +267,17 @@ export interface WorkflowEntityAdapter {
     tx: TransactionClient,
     entityId: string,
     roles: readonly string[],
+  ): Promise<string[]>;
+
+  /** Роль-держатель по умолчанию для action-кнопок без явных условий «кто видит» (#438):
+   *  у задач — `'assignee'`, у писем — не задана (условие роли обязательно). */
+  readonly defaultActionRole?: WorkflowActorRole;
+
+  /** Живые и видящие запись решающие по источникам `decider_in` (#438). */
+  decidersOf?(
+    tx: TransactionClient,
+    entityId: string,
+    sources: readonly DeciderSource[],
   ): Promise<string[]>;
 
   /** Ожидающие отметки открытого сбора (по очереди — только чья очередь). */

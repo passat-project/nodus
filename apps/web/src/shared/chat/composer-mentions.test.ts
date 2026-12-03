@@ -32,6 +32,19 @@ describe('detectMentionQuery', () => {
   it('запрос длиннее 32 символов — закрыто', () => {
     expect(detectMentionQuery('@' + 'а'.repeat(33), 34)).toBeNull();
   });
+
+  it('+ на границе слова открывает панель упоминаний (русская раскладка, #440)', () => {
+    expect(detectMentionQuery('привет +', 8)).toEqual({ query: '', start: 7, end: 8 });
+    expect(detectMentionQuery('привет +ива', 11)).toEqual({ query: 'ива', start: 7, end: 11 });
+    expect(detectMentionQuery('+анн', 4)).toEqual({ query: 'анн', start: 0, end: 4 });
+  });
+
+  it('+ перед цифрами, в середине формулы или ++ не открывает панель (#440)', () => {
+    expect(detectMentionQuery('+375291234567', 13)).toBeNull();
+    expect(detectMentionQuery('плюс +10', 8)).toBeNull();
+    expect(detectMentionQuery('итого 2+2', 9)).toBeNull();
+    expect(detectMentionQuery('C++', 3)).toBeNull();
+  });
 });
 
 describe('mergeMentionCandidates', () => {

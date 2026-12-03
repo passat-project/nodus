@@ -1,6 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { matchesDecider, type ProjectRole, type WorkflowDeciderFacts } from '@nodus/contracts';
+import {
+  matchesDecider,
+  type DeciderSource,
+  type ProjectRole,
+  type WorkflowDeciderFacts,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -174,6 +179,15 @@ export class TaskDeciders {
     stage: { id: string; systemState: string },
   ): Promise<string[]> {
     return this.recipients.idsForStage(tx, task, stage);
+  }
+
+  /** Живые и видящие задачу решающие для списка источников `decider_in` (#438). */
+  idsForSources(
+    tx: TransactionClient,
+    task: DeciderTaskRow,
+    sources: readonly DeciderSource[],
+  ): Promise<string[]> {
+    return this.recipients.idsForSources(tx, task, sources);
   }
 
   /** Решающий ли актор и вправе ли он читать задачу (#433): источник совпал,

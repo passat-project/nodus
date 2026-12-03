@@ -225,19 +225,30 @@ function RouteEditorInner({
   };
 
   // Баннеры черновика и замка каталога — общие у «Маршрута» и «Формы
-  //  создания»: обе вкладки правят один черновик.
+  // создания»: обе вкладки правят один черновик. На «Форме создания» парят
+  // снизу поверх окна (не сдвигают раскладку, не рвут вертикальный border
+  // правой панели и не перекрывают заголовок «Окно создания»).
+  const bannerPlacement = form !== undefined ? 'bottom' : 'top';
   const banners = (
     <>
-      {locked ? <CatalogLockBanner text={ui.automation.letterCatalogLocked} /> : null}
+      {locked ? (
+        <CatalogLockBanner text={ui.automation.letterCatalogLocked} placement={bannerPlacement} />
+      ) : null}
       {dirty && draftSavedAt ? (
-        <DraftBanner savedAt={draftSavedAt} onReset={() => useRouteDocStore.getState().discard()} />
+        <DraftBanner
+          savedAt={draftSavedAt}
+          placement={bannerPlacement}
+          onReset={() => useRouteDocStore.getState().discard()}
+        />
       ) : null}
       {staleDraftAt && !dirty ? (
-        <StaleDraftBanner onReset={() => useRouteDocStore.getState().discard()} />
+        <StaleDraftBanner
+          placement={bannerPlacement}
+          onReset={() => useRouteDocStore.getState().discard()}
+        />
       ) : null}
     </>
   );
-  const bannerShown = Boolean(locked || (dirty && draftSavedAt) || (staleDraftAt && !dirty));
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1">
@@ -266,10 +277,9 @@ function RouteEditorInner({
         }}
       />
       {form !== undefined ? (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {/* Полоса под плавающий баннер: над листом он не ложится на подводку. */}
-          {bannerShown ? <div className="relative h-10 shrink-0">{banners}</div> : null}
+        <div className="relative flex min-h-0 min-w-0 flex-1">
           {form}
+          {banners}
         </div>
       ) : (
         <>

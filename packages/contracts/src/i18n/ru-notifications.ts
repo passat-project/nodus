@@ -59,6 +59,8 @@ export const notificationsStrings = {
     'task.rejected': 'Задача отклонена',
     'task.approved': 'Задача принята',
     'task.deadline_changed': 'Срок изменён',
+    'task.observer_added': 'Вас добавили наблюдателем',
+    'letter.observer_added': 'Вас добавили наблюдателем',
     'letter.arrived': 'Поступило письмо',
     'mail.sync_failed': 'Почта не принимается',
     'letter.send_failed': 'Исходящее не отправлено',

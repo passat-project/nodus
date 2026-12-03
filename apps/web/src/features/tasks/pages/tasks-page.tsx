@@ -3,7 +3,13 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useSearch } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
-import type { ListViewColumn, SavedView, TaskListItem, ViewSort } from '@nodus/contracts';
+import type {
+  ListViewColumn,
+  SavedView,
+  TaskListItem,
+  TaskListMode,
+  ViewSort,
+} from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -48,34 +54,51 @@ import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useViewStore } from '../../../shared/views/view-store.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
 import { TaskKanban } from '../components/task-kanban.js';
+import { KANBAN_RECENT_CLOSED_DAYS } from '../api/tasks-board-prefetch.js';
 import { TaskList } from '../components/task-list.js';
+import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
+import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 
-/** Задачи: виды «Мой план» (канбан) и «Список» — переключаются в топбаре.
- *  Шапка — ОДНА строка (вердикт владельца: пустого места нет): заголовок,
- *  строка инструментов (поиск с панелью фильтра из строки — модель Битрикс24,
- *  пресеты со «скрепкой»), счётчик «Просрочено» (клик — фильтр просроченных,
- *  модель Битрикс24) и шестерёнка активного вида. Память фильтров — своя на
- *  вид (viewKey); ширина колонок — ручкой в хедере таблицы. #435: панель
- *  фильтра расширена — атрибуты фильтрует сервер, сортировка по любой
- *  колонке серверная, группировка и итоги (цифрами) по всей выборке, вид —
- *  «Сохранить как вид» (личный) в механике пресетов, «Выгрузить CSV». */
+/** Задачи (#438): единый битриксовый селект роли «Все мои ▾» (Делаю / Поручил /
+ *  Помогаю / Наблюдаю) + селект типа «Все типы ▾» слева от поиска + пресеты
+ *  «Все доступные» и «Ждут моего решения» в строке поиска. */
 export function TasksPage() {
   const search = useSearch({ strict: false }) as { view?: string };
   const view = search.view === 'list' ? 'list' : 'kanban';
-  const { data: stages } = useTaskStages();
-  const overdueTotal = stages?.reduce((sum, s) => sum + s.overdueCount, 0) ?? 0;
+  const [mode, setMode] = useState<TaskListMode>('all_mine');
+  const [role, setRole] = useState<MyTaskRole | undefined>(undefined);
 
   return (
     <div className="relative flex h-full flex-col">
-      {/* key по виду: у каждого представления — своя память фильтров (viewKey) */}
-      <TasksSection key={view} view={view} overdueTotal={overdueTotal} />
+      {/* key по виду: у каждого представления — своя память фильтров (viewKey),
+          но выбранная роль («Все мои / Делаю / …») общая. */}
+      <TasksSection
+        key={view}
+        view={view}
+        mode={mode}
+        role={role}
+        onChangeMode={setMode}
+        onChangeRole={setRole}
+      />
     </div>
   );
 }
 
-function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdueTotal: number }) {
+function TasksSection({
+  view,
+  mode,
+  role,
+  onChangeMode,
+  onChangeRole,
+}: {
+  view: 'list' | 'kanban';
+  mode: TaskListMode;
+  role?: MyTaskRole;
+  onChangeMode: (next: TaskListMode) => void;
+  onChangeRole: (next: MyTaskRole | undefined) => void;
+}) {
   const viewKey = view === 'list' ? 'tasks.list' : 'tasks.kanban';
   const taskListFields = useTreeFields();
   // Реестр блоков карточки канбана — с атрибутами портала (#632): реестр
@@ -83,16 +106,53 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
   const cardFields = useTaskCardFields();
   const ext = useListExt();
   const [activeViewId, setActiveViewId] = useState<string | undefined>(undefined);
-  // «Ждут моего решения» — только в списке (#433): канбан «Мой план» — личная
-  // доска, журналы проектов/сотрудника — чужие фиды, серверного среза там нет.
+  // «Ждут моего решения» и «Все доступные» доступны в обоих видах раздела «Задачи»
+  // (#433, #438); у журналов проектов/сотрудника свои фиды без этого пресета.
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
   const toolbar = useListToolbar(viewKey, presets);
+  // Серверный охват «Все доступные» и выбранный тип задачи (#438).
+  const allAvailableActive = toolbar.filters.scope === 'all';
+  const deciderActive = toolbar.filters.role === 'decider';
+  const effectiveMode: TaskListMode = allAvailableActive ? 'all' : mode;
+  const filterTypeId =
+    typeof toolbar.filters.type === 'string' && toolbar.filters.type.length > 0
+      ? toolbar.filters.type
+      : undefined;
+  // Каталог всех стадий по всем типам текущего режима: даёт и счётчики
+  // в «Все типы ▾» (не пропадают при выборе одного типа), и просроченные;
+  // в «Все типы» разделяет один ключ кэша с TaskKanban (0 лишних запросов).
+  const { data: allTypeStages } = useTaskStages({
+    mode: effectiveMode,
+    role: deciderActive ? 'decider' : effectiveMode === 'all_mine' ? role : undefined,
+    recentClosedDays: view === 'kanban' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
+  });
+  const { countsByType, totalTypesCount, overdueTotal } = useMemo(() => {
+    const byType: Record<string, number> = {};
+    let total = 0;
+    let overdue = 0;
+    for (const stage of allTypeStages ?? []) {
+      total += stage.count;
+      if (stage.typeId) byType[stage.typeId] = (byType[stage.typeId] ?? 0) + stage.count;
+      if (!filterTypeId || stage.typeId === filterTypeId) overdue += stage.overdueCount;
+    }
+    return {
+      countsByType: allTypeStages ? byType : undefined,
+      totalTypesCount: allTypeStages ? total : undefined,
+      overdueTotal: overdue,
+    };
+  }, [allTypeStages, filterTypeId]);
+
+  /** Переключение личного режима сбрасывает фильтр-чип «Все доступные». */
+  const handleChangeMode = (next: TaskListMode) => {
+    if (allAvailableActive) toolbar.setFilter('scope', undefined);
+    onChangeMode(next);
+  };
   // Серверный поиск (#956): журнал и колонки пагинированы — клиентский
   // фильтр видел только загруженные строки. Debounce — 250 мс, как у писем.
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const defs = useTaskFilterDefs({
     projectVisible: projectsAvailable(),
-    deciderVisible: view === 'list',
+    deciderVisible: true,
   });
   const { data: definitions } = useCustomFieldDefinitions('task');
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
@@ -121,8 +181,6 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
     [ext.params, split.predicates],
   );
   const overdueActive = toolbar.filters.overdue === 'yes';
-  const deciderActive = toolbar.filters.role === 'decider';
-  const [scope, setScope] = useListScope();
 
   // Сохранённые виды журнала (#435): личные, применение — как пресет (фильтры
   // в панель, сортировка/группировка/итоги/колонки — в свои механики).
@@ -205,6 +263,8 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
           toolbar={toolbar}
           defs={defs}
           builtinPresets={presets}
+          // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
+          hiddenChips={['type']}
           ext={
             view === 'list'
               ? {
@@ -243,19 +303,29 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
               : undefined
           }
           left={
-            // Закон кнопки создания (вердикт 15.09.2026): label всегда
-            // «Создать» (без уточнения — кнопка не раздувается), высота =
-            // поисковой строке (h-8, size default).
-            <Button onClick={() => openTaskCreate()}>
-              <Plus data-icon="inline-start" />
-              {ui.common.create}
-            </Button>
+            <>
+              {/* Закон кнопки создания (вердикт 15.09.2026): label всегда
+                  «Создать», высота = поисковой строке (h-8, size default). */}
+              <Button onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}>
+                <Plus data-icon="inline-start" />
+                {ui.common.create}
+              </Button>
+              {/* Селект типа задач — сразу после «Создать», слева от поиска
+                  (в стиле кнопки «Портфели» из модуля «Проекты», #438). */}
+              <TaskTypePicker
+                value={filterTypeId}
+                totalCount={totalTypesCount}
+                countsByType={countsByType}
+                onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
+              />
+            </>
           }
           right={
             <>
-              {view === 'list' && !deciderActive ? (
-                <ScopeSwitch scope={scope} onChange={setScope} />
-              ) : null}
+              {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
+                  когда в одном режиме просроченные есть, а в другом 0 (или идёт
+                  первая загрузка), переключатель и шестерёнка вида остаются
+                  прибиты к правому краю и не прыгают под курсором. */}
               {overdueTotal > 0 ? (
                 <button
                   type="button"
@@ -269,9 +339,19 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
                       : 'text-danger/80 hover:bg-danger/10',
                   )}
                 >
-                  <span className="font-semibold tabular-nums">{overdueTotal}</span>
-                  {ui.tasks.summaryOverdue}
+                  <span className="font-semibold tabular-nums leading-none pt-px">
+                    {overdueTotal}
+                  </span>
+                  <span className="leading-none pt-px">{ui.tasks.summaryOverdue}</span>
                 </button>
+              ) : null}
+              {!deciderActive ? (
+                <TaskModeSwitch
+                  mode={effectiveMode}
+                  role={role}
+                  onChangeMode={handleChangeMode}
+                  onChangeRole={onChangeRole}
+                />
               ) : null}
               <ViewSettings
                 viewKey={viewKey}
@@ -285,7 +365,9 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
         {view === 'list' ? (
           grouped ? (
             <TasksExtTable
-              scope={scope}
+              mode={effectiveMode}
+              role={role}
+              typeId={filterTypeId}
               search={search}
               extParams={extParams}
               ext={ext}
@@ -294,9 +376,12 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
           ) : (
             <TaskList
               filter={filter}
-              scope={scope}
+              mode={effectiveMode}
+              role={role}
+              typeId={filterTypeId}
               search={search}
-              onCreate={() => openTaskCreate()}
+              onCreate={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+              onShowAllMine={() => handleChangeMode('all_mine')}
               extParams={extParams}
               serverSort={serverSort}
               onServerSortCycle={(fieldId) =>
@@ -306,7 +391,15 @@ function TasksSection({ view, overdueTotal }: { view: 'list' | 'kanban'; overdue
             />
           )
         ) : (
-          <TaskKanban filter={filter} search={search} onCreate={() => openTaskCreate()} />
+          <TaskKanban
+            mode={effectiveMode}
+            role={role}
+            typeId={filterTypeId}
+            filter={filter}
+            search={search}
+            onCreate={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+            onShowAllMine={() => handleChangeMode('all_mine')}
+          />
         )}
       </div>
     </>
@@ -319,56 +412,4 @@ function visibleColumnsOf(fields: readonly { id: string }[]): ListViewColumn[] {
     const listField = listFieldOfColumn(field.id, 'task');
     return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
   });
-}
-
-const SCOPE_KEY = 'nodus-tasks-scope-v1';
-
-/** «Мои / Все доступные» журнала (модель Битрикс24 «Все задачи» для
- *  руководителя): выбор помнится между сессиями. «Мой план» — всегда личный. */
-function useListScope(): ['mine' | 'all', (s: 'mine' | 'all') => void] {
-  const [scope, setScope] = useState<'mine' | 'all'>(() =>
-    localStorage.getItem(SCOPE_KEY) === 'all' ? 'all' : 'mine',
-  );
-  return [
-    scope,
-    (next) => {
-      localStorage.setItem(SCOPE_KEY, next);
-      setScope(next);
-    },
-  ];
-}
-
-function ScopeSwitch({
-  scope,
-  onChange,
-}: {
-  scope: 'mine' | 'all';
-  onChange: (s: 'mine' | 'all') => void;
-}) {
-  return (
-    <div
-      role="radiogroup"
-      aria-label={ui.tasks.scopeHint}
-      title={ui.tasks.scopeHint}
-      className="flex h-8 shrink-0 items-center rounded-lg bg-muted/40 p-0.5"
-    >
-      {(['mine', 'all'] as const).map((s) => (
-        <button
-          key={s}
-          type="button"
-          role="radio"
-          aria-checked={scope === s}
-          onClick={() => onChange(s)}
-          className={cn(
-            'h-7 rounded-md px-2.5 text-[13px] transition-colors',
-            scope === s
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:text-foreground',
-          )}
-        >
-          {s === 'mine' ? ui.tasks.scopeMine : ui.tasks.scopeAll}
-        </button>
-      ))}
-    </div>
-  );
 }

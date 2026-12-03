@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
   type AuthUser,
@@ -36,6 +36,7 @@ import { TaskDtoMapper } from './task-dto.mapper.js';
 import { withFormulaState } from './task-formula-state.js';
 import type { TaskListRow } from './task-row.js';
 import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
+import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
 const extCursor = z.object({
   o: z.array(z.union([z.string(), z.number(), z.null()])),
@@ -57,6 +58,7 @@ export class TasksExtService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
+    @Optional() private readonly primaryActions?: TaskPrimaryActionService,
   ) {}
 
   async list(user: AuthUser, q: ListTasksQuery): Promise<ListResult<TaskListItem>> {
@@ -70,15 +72,44 @@ export class TasksExtService {
     this.assertFields(ext, ctx);
 
     const stages = buildStageFlagIndex(stageFlags);
-    // Как в TasksQueryService.list: роль решающего требует scope all.
-    const scope = q.role === 'decider' ? 'all' : q.scope;
-    const whereParts: Prisma.Sql[] = [visibleTasksSql(viewer, scope)];
-    if (q.role === 'decider' && viewer.deciderTaskIds && viewer.deciderTaskIds.length > 0) {
-      const ids = Prisma.join(
-        viewer.deciderTaskIds.map((id) => Prisma.sql`${id}::uuid`),
-        ', ',
+    // Режим экрана (#438): my_actions = task_action_holders ∩ все видимые;
+    // all_mine без узкой роли включает также видимые задачи, где я держатель шага.
+    const isMyActions = q.mode === 'my_actions';
+    const includeActionHoldersInMine = q.mode === 'all_mine' && !q.role;
+    const scope: 'mine' | 'all' =
+      isMyActions || q.mode === 'all' || q.role === 'decider'
+        ? 'all'
+        : q.mode === 'all_mine'
+          ? 'mine'
+          : q.scope;
+    const whereParts: Prisma.Sql[] = [
+      includeActionHoldersInMine
+        ? Prisma.sql`((${visibleTasksSql(viewer, 'mine')}) OR ((${visibleTasksSql(viewer, 'all')}) AND EXISTS (
+            SELECT 1 FROM task_action_holders h
+            WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid
+          )))`
+        : visibleTasksSql(viewer, scope),
+    ];
+    if (isMyActions) {
+      whereParts.push(
+        Prisma.sql`EXISTS (
+          SELECT 1 FROM task_action_holders h
+          WHERE h.task_id = t.id AND h.user_id = ${user.id}::uuid
+        )`,
       );
-      whereParts.push(Prisma.sql`(t.id IN (${ids}))`);
+    }
+    if (q.role === 'decider') {
+      const deciderIds = viewer.deciderTaskIds ?? [];
+      if (deciderIds.length === 0) {
+        // Пустой набор решающих не должен превращаться в «все видимые задачи».
+        whereParts.push(Prisma.sql`FALSE`);
+      } else {
+        const ids = Prisma.join(
+          deciderIds.map((id) => Prisma.sql`${id}::uuid`),
+          ', ',
+        );
+        whereParts.push(Prisma.sql`(t.id IN (${ids}))`);
+      }
     }
     whereParts.push(...this.repo.feedFiltersSql(q, user.id, new Date()));
     if (ext.filter.length > 0) whereParts.push(filterSql(ext.filter, ctx, stages));
@@ -104,7 +135,10 @@ export class TasksExtService {
     const nextCursor =
       hasMore && last >= 0 ? encodeCursor({ o: values[last], id: ids[last]! }) : null;
 
-    const items = await this.hydrate(user, viewer, ids, page.decided);
+    let items = await this.hydrate(user, viewer, ids, page.decided);
+    if (q.includePrimaryAction && this.primaryActions) {
+      items = await this.primaryActions.attach(user, items);
+    }
     const groups: ListGroupBucket[] | undefined = groupsRow
       ? groupsRow.map((bucket) => ({
           key: bucket.key,

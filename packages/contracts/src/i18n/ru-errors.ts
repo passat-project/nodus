@@ -53,6 +53,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED]: 'Системный тип так изменить нельзя',
   [ErrorCode.PROCESS_TYPE_FORBIDDEN]: 'Этот тип процесса вам недоступен',
   [ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED]: 'Заполните обязательные поля задачи',
+  [ErrorCode.PROCESS_TYPE_DATE_IN_PAST]: 'Дата не может быть раньше сегодняшнего дня',
   [ErrorCode.PROCESS_TYPE_PRESET_INVALID]:
     'Настройка типа ссылается на недоступное значение — обратитесь к администратору',
   [ErrorCode.CUSTOM_FIELD_BINDING_INVALID]: 'Место привязки недоступно — проверьте список мест',

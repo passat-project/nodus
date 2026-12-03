@@ -1,7 +1,7 @@
 ﻿import { useState } from 'react';
-import { Check, ChevronDown, Play, Send, Undo2, Workflow, X, Zap } from 'lucide-react';
+import { Check, ChevronDown, Workflow, X, Zap } from 'lucide-react';
 import type { TaskDetail, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
-import { isFinalState, isReviewState, ui } from '@nodus/contracts';
+import { isFinalState, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,13 +10,12 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
-import type { LucideIcon } from 'lucide-react';
 
 import { gateReasonsText, useWorkflowTransitions } from '../api/transitions-api.js';
 import { useSubmitPress, useWithdrawPress } from '../api/press-api.js';
-import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
+import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
 import { RouteViewDialog } from '../../../shared/workflow/route-view-dialog.js';
 import {
   processSlotLabels,
@@ -39,17 +38,9 @@ import { useTransitionRunner } from './task-transition-dialog.js';
 const valueChip =
   'inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded border px-1.5 font-mono text-label font-medium tracking-[0.08em] transition-colors hover:brightness-125 data-[state=open]:brightness-125';
 
-/** Иконка кнопки — по этапу цели (#378): вперёд/пауза/на утверждение/
- *  итог (✓ выполнена, ✕ отменена)/возврат в ожидание. */
-export function transitionIcon(t: WorkflowTransition): LucideIcon | typeof PauseGlyph {
-  if (t.toStageState === 'active') return Play;
-  if (t.toStageState === 'paused') return PauseGlyph;
-  if (isReviewState(t.toStageState)) return Send;
-  if (isFinalState(t.toStageState)) {
-    return t.toStageOutcome === 'success' ? Check : X;
-  }
-  return Undo2;
-}
+/** Иконка кнопки — по этапу цели (#378): делегирует в общий `transitionIconFor`. */
+export const transitionIcon = (t: WorkflowTransition) =>
+  transitionIconFor(t.toStageState, t.toStageOutcome);
 
 /**
  * Панель процесса — замоноличенный нижний бар карточки (модель Битрикса):

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { LetterRef } from '@nodus/contracts';
 
-import { canViewLetter } from '../access/letter-access.js';
+import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type {
   LetterChatReader,
@@ -28,37 +28,47 @@ export class LetterChatReaderProvider implements LetterChatReader {
     const participants = await this.letters.participants(letterId);
     if (row.direction === 'outgoing') {
       // Исходящее (#464): владелец беседы — автор; члены — участники обсуждения,
-      // согласующие, подписанты (`round`) и подписавший; канцелярия не входит.
-      const members = [row.createdBy, row.signedById, ...participants.map((item) => item.userId)];
+      // согласующие, подписанты (`round`), наблюдатели и подписавший; канцелярия не входит.
       return {
         ownerId: row.createdBy,
-        members: [...new Set(members)]
-          .filter((userId): userId is string => Boolean(userId))
-          .map((userId) => ({ userId, muted: false })),
+        members: this.buildMembers([row.createdBy, row.signedById], participants),
       };
     }
     if (row.registeredAt !== null) {
       // Зарегистрированное входящее: владелец — адресат (без адресата беседы нет).
       if (!row.addresseeId) return null;
-      return { ownerId: row.addresseeId, members: this.membersOf(row, participants) };
+      return {
+        ownerId: row.addresseeId,
+        members: this.buildMembers([row.executorId, row.resolverId], participants),
+      };
     }
     // Незарегистрированное входящее: обсуждение существует, только если
     // канцелярия его начала (есть участники); создатель — первый по времени участник.
     if (participants.length === 0) return null;
-    return { ownerId: participants[0]!.userId, members: this.membersOf(row, participants) };
+    return {
+      ownerId: participants[0]!.userId,
+      members: this.buildMembers([row.executorId, row.resolverId], participants),
+    };
   }
 
-  /** Члены беседы письма (#463): исполнитель письма, расписавший и все
-   *  участники любых ролей — без дублей (у человека может быть несколько
-   *  ролей). Регистратор в чат не входит (В2). */
-  private membersOf(
-    row: { executorId: string | null; resolverId: string | null },
-    participants: readonly { userId: string }[],
+  /** Члены беседы письма (#463, #440): без дублей (у человека может быть
+   *  несколько ролей). Чистые наблюдатели (`observer` без других активных
+   *  ролей) входят без звука (`muted: true`), как в задачах. */
+  private buildMembers(
+    activeIds: readonly (string | null | undefined)[],
+    participants: readonly { userId: string; role: string }[],
   ): { userId: string; muted: boolean }[] {
-    const userIds = [row.executorId, row.resolverId, ...participants.map((item) => item.userId)];
-    return [...new Set(userIds)]
-      .filter((userId): userId is string => Boolean(userId))
-      .map((userId) => ({ userId, muted: false }));
+    const members = new Map<string, boolean>();
+    for (const userId of activeIds) {
+      if (userId) members.set(userId, false);
+    }
+    for (const item of participants) {
+      const prev = members.get(item.userId);
+      const isObserver = item.role === 'observer';
+      if (prev === undefined) members.set(item.userId, isObserver);
+      else if (!isObserver) members.set(item.userId, false);
+    }
+    return [...members].map(([userId, muted]) => ({ userId, muted }));
   }
 
   refs(ids: readonly string[]): Promise<LetterRef[]> {
@@ -89,5 +99,19 @@ export class LetterChatReaderProvider implements LetterChatReader {
    *  в чат» — модуль chat не читает `letters` (I3/I6). */
   projectIdOf(letterId: string): Promise<string | null> {
     return this.letters.projectIdOf(letterId);
+  }
+
+  /** Вправе ли сотрудник добавлять наблюдателей в письмо (#440): видимость
+   *  письма + единая матрица прав приглашения. */
+  async canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean> {
+    const row = await this.letters.findDetailById(letterId);
+    if (!row || row.deletedAt !== null) return false;
+    const needParticipants =
+      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+    const participants = needParticipants
+      ? new Set((await this.letters.participants(letterId)).map((item) => item.userId))
+      : undefined;
+    if (!canViewLetter(viewer, row, participants)) return false;
+    return canInviteLetterParticipants(viewer, row, 'observer');
   }
 }

@@ -14,9 +14,6 @@ import { ViewerResolver } from './access/task-visibility.js';
 import { RelationsRepository } from './activity/relations.repository.js';
 import { ResultsRepository } from './activity/results.repository.js';
 import { ChecklistRepository } from './checklist/checklist.repository.js';
-import { Placements } from './personal/placements.js';
-import { PersonalBoardsRepository } from './personal/personal-boards.repository.js';
-import { PlacementsRepository } from './personal/placements.repository.js';
 import { TaskCreatePolicy } from './tasks/task-create.policy.js';
 import { TaskCreationScope } from './tasks/task-creation-scope.service.js';
 import { TaskStepCreator } from './workflow/task-step-creator.js';
@@ -121,9 +118,6 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     // TasksModule: «Процессы» получают порты задач только из этого модуля
     // (ADR-0012), а доменные сервисы задачи для шага — те же писатели.
     ChecklistRepository,
-    PersonalBoardsRepository,
-    PlacementsRepository,
-    Placements,
     RelationsRepository,
     RecordOriginsRepository,
     // Текущий итог задачи (#463): снимок итога поручения для блока сообщения

@@ -7,6 +7,7 @@ import type {
   TaskListItem,
 } from '@nodus/contracts';
 import {
+  isTitleHidden,
   missingCreateFields,
   slotLabel,
   withCreateBodyValue,
@@ -226,7 +227,13 @@ export function buildCreateBody(
   const visibleValues = Object.fromEntries(
     Object.entries(draft.values).filter(([key]) => allowed.has(key as CreationFieldKey)),
   );
-  const body = draftBody({ ...draft, values: visibleValues });
+  const body = draftBody({
+    ...draft,
+    // При скрытом названии (#437) не уносим случайный текст от прежнего типа —
+    // сервер гарантированно соберёт заголовок по формуле (или «Тип №номер»).
+    title: isTitleHidden(form) ? '' : draft.title,
+    values: visibleValues,
+  });
   // Ссылка-связка из окна «Создать задачу»: в поле описания её нет (длинный
   // URL занимал весь textarea), но в сохранённую задачу она попадает — иначе
   // связка с сообщением пропала бы из карточки (#863).

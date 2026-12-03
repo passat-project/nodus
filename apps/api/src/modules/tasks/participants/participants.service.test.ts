@@ -56,7 +56,6 @@ function setup(removed = 1, opts: { required?: string[]; left?: number } = {}) {
   const service = new ParticipantsService(
     { run: (fn: (tx: unknown) => unknown) => fn(TX) } as never,
     { emit: vi.fn() } as never,
-    { prepare: vi.fn(), sync: vi.fn() } as never,
     query as never,
     { assertActiveUsers: vi.fn() } as never,
     tasksRepo as never,
@@ -185,7 +184,6 @@ describe('ParticipantsService: замок состава (#496, Р4)', () => {
     const service = new ParticipantsService(
       { run: (fn: (tx: unknown) => unknown) => fn(TX) } as never,
       { emit: vi.fn() } as never,
-      { prepare: vi.fn(), sync: vi.fn() } as never,
       { visibleRow: vi.fn().mockResolvedValue(task), detail: vi.fn() } as never,
       { assertActiveUsers: vi.fn() } as never,
       tasksRepo as never,

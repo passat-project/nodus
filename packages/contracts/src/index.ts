@@ -1,4 +1,5 @@
 export * from './health/health-response.schema.js';
+export * from './time/company-time.js';
 export * from './errors/error-codes.js';
 export * from './errors/api-error-response.schema.js';
 export * from './auth/permission.js';

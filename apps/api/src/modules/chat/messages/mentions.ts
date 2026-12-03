@@ -12,7 +12,7 @@
  * (раунды 3–#100) упразднено: упоминание — только явный токен.
  */
 
-import { extractMentionIds, MENTION_ALL_ID } from '@nodus/contracts';
+import { extractMentionIds, MENTION_ALL_ID, type UserRef } from '@nodus/contracts';
 
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ConversationsRepository } from '../conversations/conversations.repository.js';
@@ -78,6 +78,51 @@ export async function resolveMentionTargets(
   if (activeIds.length === 0) return [];
   const active = new Set(activeIds);
   return ids.filter((id) => active.has(id));
+}
+
+/** Токены упоминаний для `everMentionedUserIds` (#239, #440): сохраняем
+ *  сентинел «Все» (если был в тексте) и только тех личных адресатов, кто
+ *  действительно получил уведомление (`mentionMatches`). Упомянутый
+ *  не-участник в `everMentionedUserIds` не попадает. */
+export function everMentionedFromMatches(
+  text: string,
+  authorId: string,
+  mentionMatches: readonly string[],
+): string[] {
+  const matchSet = new Set(mentionMatches);
+  return mentionTokenIds(text, authorId).filter((id) => id === MENTION_ALL_ID || matchSet.has(id));
+}
+
+/** Активные сотрудники, упомянутые личным токеном в тексте, но НЕ состоящие
+ *  в этой беседе (#440): основа плашки «Добавить в наблюдатели?» в чате задачи
+ *  или письма. Сентинел «Все», автор и деактивированные исключаются. */
+export async function resolveMentionNonMembers(
+  userProfiles: Pick<UserProfileReader, 'filterActiveUserIds' | 'findRefs'>,
+  conversations: Pick<ConversationsRepository, 'listMembersPage'>,
+  conversationId: string,
+  text: string,
+  authorId: string,
+): Promise<UserRef[]> {
+  const directIds = Array.from(
+    new Set(extractMentionIds(text).filter((id) => id !== authorId && id !== MENTION_ALL_ID)),
+  );
+  if (directIds.length === 0) return [];
+  const memberRows = await conversations.listMembersPage(conversationId, {
+    limit: directIds.length + 1,
+    searchUserIds: directIds,
+  });
+  const memberSet = new Set(memberRows.map((row) => row.userId));
+  const outsideIds = directIds.filter((id) => !memberSet.has(id));
+  if (outsideIds.length === 0) return [];
+  const activeIds = await userProfiles.filterActiveUserIds(outsideIds);
+  if (activeIds.length === 0) return [];
+  const activeSet = new Set(activeIds);
+  const refs = await userProfiles.findRefs(activeIds);
+  const byId = new Map(refs.map((ref) => [ref.id, ref]));
+  return outsideIds
+    .filter((id) => activeSet.has(id))
+    .map((id) => byId.get(id))
+    .filter((ref): ref is UserRef => ref !== undefined);
 }
 
 /** Упомянутые — наблюдатели трэда этого сообщения (для корневого — его

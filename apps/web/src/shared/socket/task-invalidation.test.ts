@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
-import type { Paginated, TaskListItem } from '@nodus/contracts';
+import { TASK_EVENTS, type Paginated, type TaskListItem } from '@nodus/contracts';
 
 import { projectsKeys } from '../api/projects-list.js';
 import { lettersKeys } from '../api/letters-keys.js';
@@ -120,17 +120,19 @@ describe('pushTaskKeys (#311, #317)', () => {
     expect(has(keys, tasksKeys.branchAll())).toBe(true);
   });
 
-  it('личные колонки — только доска и каталог', () => {
+  it('task.holders_changed (#438): обновляет бейдж рейки, стадии, доску и список без деталей', () => {
     const { batcher, keys } = recordingBatcher();
     pushTaskKeys(
       batcher,
       new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-      'task.personal_stage_created',
-      {},
+      TASK_EVENTS.HOLDERS_CHANGED,
+      { taskId: 't1' },
     );
-    expect(keys.map(([k]) => k)).toEqual([
-      [...tasksKeys.personalStages()],
-      [...tasksKeys.kanbanAll()],
+    expect(keys).toEqual([
+      [[...tasksKeys.counters()], 'list', { force: true }],
+      [[...tasksKeys.stages()], 'list', undefined],
+      [[...tasksKeys.kanbanAll()], 'list', undefined],
+      [[...tasksKeys.listPages()], 'list', undefined],
     ]);
   });
 
@@ -208,7 +210,7 @@ describe('pushTaskKeys: точечные колонки досок (#322)', () =
         JSON.stringify(kanbanColumnKey(PROJECT, 's1')),
       ].sort(),
     );
-    expect(has(keys, tasksKeys.personalStages())).toBe(false);
+    expect(has(keys, tasksKeys.counters())).toBe(false);
     expect(has(keys, tasksKeys.stages())).toBe(false);
   });
 
@@ -228,7 +230,8 @@ describe('pushTaskKeys: точечные колонки досок (#322)', () =
         JSON.stringify(kanbanColumnKey(PROJECT, 's4')),
       ].sort(),
     );
-    expect(has(keys, tasksKeys.personalStages())).toBe(true);
+    expect(has(keys, tasksKeys.counters())).toBe(true);
+    expect(has(keys, tasksKeys.stages())).toBe(true);
   });
 
   it('перенос в «Моём плане» — колонка-источник по кэшу + колонка назначения', () => {

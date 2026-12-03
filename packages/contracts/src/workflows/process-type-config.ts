@@ -85,12 +85,23 @@ export const DEFAULT_TASK_CARD_LAYOUT: TaskCardLayout = {
   requiredKeys: [],
 };
 
+/** Режим видимости задач этого типа (#437, ADR-0042 п.11):
+ *  - `project` — все, кто видит проект (поведение по умолчанию);
+ *  - `restricted` — только участники задачи, их руководители, решающие,
+ *    участники сбора, выбранные роли и администратор. */
+export const taskVisibilityModeSchema = z.enum(['project', 'restricted']);
+export type TaskVisibilityMode = z.infer<typeof taskVisibilityModeSchema>;
+
 /** Доступ к типу: `null` — все; массив — только перечисленные роли.
- *  Администратор видит и создаёт всегда (Р6). */
+ *  Администратор видит и создаёт всегда (Р6). Поля `taskVisibility` и
+ *  `taskVisibilityRoles` (#437) управляют видимостью ЗАДАЧ этого типа
+ *  (действуют даже в открытом проекте). */
 export const processTypeAccessSchema = z
   .object({
     view: z.array(z.uuid()).max(50).nullable(),
     create: z.array(z.uuid()).max(50).nullable(),
+    taskVisibility: taskVisibilityModeSchema.optional(),
+    taskVisibilityRoles: z.array(z.uuid()).max(50).optional(),
   })
   .strict();
 export type ProcessTypeAccess = z.infer<typeof processTypeAccessSchema>;
@@ -203,6 +214,35 @@ export function typeAccessFor(
 /** Тип виден зрителю — фильтр списков типов и каталога стадий (Р6). */
 export function isTypeVisible(type: TypeAccessInput, subject: TypeAccessSubject): boolean {
   return typeAccessFor(type, subject).canView;
+}
+
+/** Нормализованная настройка видимости задач типа (#437, ADR-0042 п.11). */
+export function taskVisibilityOf(
+  access: Pick<ProcessTypeAccess, 'taskVisibility' | 'taskVisibilityRoles'>,
+): {
+  mode: TaskVisibilityMode;
+  roleIds: readonly string[];
+} {
+  return {
+    mode: access.taskVisibility ?? 'project',
+    roleIds: access.taskVisibilityRoles ?? [],
+  };
+}
+
+/**
+ * Имеет ли пользователь право видеть ВСЕ неконфиденциальные задачи
+ * ограниченного типа (#437, ADR-0042 п.11): администратор — всегда;
+ * остальные — если их эффективные роли пересекаются с `taskVisibilityRoles`.
+ * Для обычного типа (`mode === 'project'`) возвращает `true`.
+ */
+export function hasUnrestrictedTaskTypeAccess(
+  type: Pick<TypeAccessInput, 'config'>,
+  subject: TypeAccessSubject,
+): boolean {
+  const vis = taskVisibilityOf(type.config.access);
+  if (vis.mode !== 'restricted') return true;
+  if (subject.isAdmin) return true;
+  return vis.roleIds.some((roleId) => subject.roleIds.includes(roleId));
 }
 
 /**

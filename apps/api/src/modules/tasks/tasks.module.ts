@@ -52,13 +52,19 @@ import {
   TaskFormulaTreeRunner,
 } from './events/formula-source-recalc.handler.js';
 import { OverdueScanner } from './events/overdue.scanner.js';
+import { TaskCountersRepository } from './holders/task-counters.repository.js';
+import { TaskCountersService } from './holders/task-counters.service.js';
+import {
+  TaskHoldersDirectoryHandler,
+  TaskHoldersHandler,
+  TaskHoldersProjectHandler,
+  TaskHoldersPublishedHandler,
+} from './holders/task-holders.handler.js';
+import { TaskHoldersRepository } from './holders/task-holders.repository.js';
+import { TaskHoldersService } from './holders/task-holders.service.js';
+import { TaskPrimaryActionService } from './holders/task-primary-action.service.js';
 import { ParticipantsRepository } from './participants/participants.repository.js';
 import { ParticipantsService } from './participants/participants.service.js';
-import { PersonalBoardsRepository } from './personal/personal-boards.repository.js';
-import { PersonalStagesService } from './personal/personal-stages.service.js';
-import { PersonalTemplateBootstrap } from './personal/personal-template.bootstrap.js';
-import { Placements } from './personal/placements.js';
-import { PlacementsRepository } from './personal/placements.repository.js';
 import { TaskCreatePolicy } from './tasks/task-create.policy.js';
 import { TaskCreationScope } from './tasks/task-creation-scope.service.js';
 import { TaskDtoMapper } from './tasks/task-dto.mapper.js';
@@ -91,16 +97,15 @@ import { TaskPressHostRepository } from './press/task-press-host.repository.js';
 import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
 
 /**
- * Модуль tasks (#37, эпик M4 #49; ADR-0008, ADR-0020, ADR-0024):
- * самостоятельные задачи (проект необязателен), «Мой план», участники,
- * чек-лист, время, результат, связи, история, bulk. Движок маршрутов, типы
- * процессов, редактор и публикация — модуль «Процессы» (`workflows`): задачи
- * подключаются к нему адаптером сущности (TaskWorkflowAdapter, категория
- * `task`) и портами WORKFLOW_ENGINE / PROCESS_CATALOG_READER. Личные маршруты
- * «Моего плана» — явное временное исключение ADR-0024 до #438/#439: их
- * таблицы читает и пишет только PersonalBoardsRepository. Изоляция (I3/I6):
- * профили и оргструктура — read-порты core (ADR-0012); чат задачи — модуль
- * chat по событиям task.* (#252). Флаг `tasks` (I10).
+ * Модуль tasks (#37, эпик M4 #49; ADR-0008, ADR-0020, ADR-0024, ADR-0026):
+ * самостоятельные задачи (проект необязателен), единый экран «Мои действия»
+ * (проекция `task_action_holders`, #438), участники, чек-лист, время, результат,
+ * связи, история, bulk. Движок маршрутов, типы процессов, редактор и публикация
+ * — модуль «Процессы» (`workflows`): задачи подключаются к нему адаптером
+ * сущности (TaskWorkflowAdapter, категория `task`) и портами WORKFLOW_ENGINE /
+ * PROCESS_CATALOG_READER. Изоляция (I3/I6): профили и оргструктура — read-порты
+ * core (ADR-0012); чат задачи — модуль chat по событиям task.* (#252). Флаг
+ * `tasks` (I10).
  */
 @Module({
   // Read-порты чата (ADR-0012): доступ к сообщению для «В задачу»/результата.
@@ -125,8 +130,16 @@ import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
     // Ext-список задач (#435): фильтр/сортировка/группы/итоги сырым SQL.
     TasksExtRepository,
     TaskFactsRepository,
-    PlacementsRepository,
-    PersonalBoardsRepository,
+    // Проекция держателей «Моих действий», счётчик и главная кнопка карточек (#438).
+    TaskHoldersRepository,
+    TaskHoldersService,
+    TaskCountersRepository,
+    TaskCountersService,
+    TaskPrimaryActionService,
+    TaskHoldersHandler,
+    TaskHoldersPublishedHandler,
+    TaskHoldersDirectoryHandler,
+    TaskHoldersProjectHandler,
     ParticipantsRepository,
     ChecklistRepository,
     TimeEntriesRepository,
@@ -165,8 +178,6 @@ import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
     TaskStepTarget,
     TaskTransitionsService,
     TaskTypeChangeService,
-    Placements,
-    PersonalTemplateBootstrap,
     TaskDtoMapper,
     TasksQueryService,
     TasksExtService,
@@ -174,7 +185,6 @@ import { TaskWorkflowController } from './workflow/task-workflow.controller.js';
     TaskEditService,
     TaskFormulaService,
     TaskFormulaRecalcService,
-    PersonalStagesService,
     ParticipantsService,
     ChecklistService,
     TimeService,

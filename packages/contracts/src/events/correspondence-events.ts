@@ -170,6 +170,11 @@ export const letterParticipantsChangedPayloadSchema = z.object({
   letterId: z.uuid(),
   added: z.array(z.uuid()),
   removed: z.array(z.uuid()),
+  /** Роль изменённых участников (#440): отличает ручное приглашение от авто-ролей (`task`, `round`). */
+  role: z.enum(['participant', 'observer', 'task', 'round']).optional(),
+  /** Снимок рег. номера и темы для превью уведомления без чтения таблиц писем (I3). */
+  regNumber: z.string().nullable().optional(),
+  subject: z.string().nullable().optional(),
   audience: z.array(z.uuid()).optional(),
   realtimeBroadcast: z.boolean().optional(),
 });

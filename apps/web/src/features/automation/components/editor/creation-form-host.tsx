@@ -56,6 +56,8 @@ export function useCreationHost(
   readOnly: boolean,
   titleFormula: FormulaNode | null,
   setTitleFormula: (formula: FormulaNode | null) => void,
+  hideTitle = false,
+  setHideTitle?: (hidden: boolean) => void,
 ): FormBuilderHost<CreationExtra> {
   return useMemo(() => {
     const roleLabels = typeConfigOf(type).card.roleLabels;
@@ -130,6 +132,7 @@ export function useCreationHost(
       required: (field) => field.extra.required,
       badges: (field) => [
         ...(field.extra.preset !== null ? [b.badgeHidden] : []),
+        ...(field.extra.minDate === 'today' ? [c.summaryMinDateToday] : []),
         ...(field.extra.formula ? [b.badgeFormula] : []),
       ],
       settings: (field, patch) => (
@@ -143,11 +146,13 @@ export function useCreationHost(
           requiredHint={requiredHintOf(field)}
           onFormula={(formula) => patch({ extra: { formula: formula ?? undefined } })}
           onRequired={(required) => patch({ extra: { required } })}
+          onMinDate={(minDate) => patch({ extra: { minDate } })}
           onPreset={(preset) =>
-            // Скрытое значение снимает обязательность в ТОЙ ЖЕ правке: два
-            // отдельных patch из одного обработчика теряли первый (черновик
-            // редактора правится одним шагом).
-            patch({ extra: preset === null ? { preset } : { preset, required: false } })
+            // Скрытое значение снимает обязательность и ограничение даты в ТОЙ ЖЕ
+            // правке: два отдельных patch из одного обработчика теряли первый.
+            patch({
+              extra: preset === null ? { preset } : { preset, required: false, minDate: undefined },
+            })
           }
         />
       ),
@@ -160,13 +165,15 @@ export function useCreationHost(
         <CreationFixedRows
           typeName={type.name}
           titleFormula={titleFormula}
+          hideTitle={hideTitle}
           ownDefinitions={scoped}
           hostKind={type.category === 'letter' ? 'letter' : 'task'}
           readOnly={readOnly}
           onChange={setTitleFormula}
+          onHideTitle={setHideTitle}
         />
       ),
       limits: { fields: CREATION_FORM_LIMITS.fields, decor: CREATION_FORM_LIMITS.decor },
     };
-  }, [type, scoped, readOnly, titleFormula, setTitleFormula]);
+  }, [type, scoped, readOnly, titleFormula, setTitleFormula, hideTitle, setHideTitle]);
 }

@@ -63,7 +63,7 @@ export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
              a.stage_id,
              NULL,
              NULL,
-             'action',
+             a.intent,
              a.rules
       FROM workflow_actions a
       JOIN workflows w ON w.id = a.workflow_id

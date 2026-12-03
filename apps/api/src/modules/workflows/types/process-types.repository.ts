@@ -235,6 +235,7 @@ export class ProcessTypesRepository {
           name: action.name,
           stageId: action.stageId ? (idMap.get(action.stageId) ?? null) : null,
           display: action.display,
+          intent: action.intent ?? 'service',
           sortOrder: action.sortOrder,
           rules: action.rules as Prisma.InputJsonValue,
           form: action.form as Prisma.InputJsonValue,

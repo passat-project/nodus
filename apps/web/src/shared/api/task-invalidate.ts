@@ -103,9 +103,9 @@ export function invalidateAfterTaskMutation(
   void invalidateNow(queryClient, tasksKeys.transitions(taskId));
   void invalidateNow(queryClient, tasksKeys.actions(taskId));
   if (effects.deadline) {
-    void invalidateNow(queryClient, tasksKeys.personalStages());
     void invalidateNow(queryClient, tasksKeys.stages());
   }
+  void invalidateNow(queryClient, tasksKeys.counters());
   if (effects.plannedMinutes || effects.structure) {
     void invalidateNow(queryClient, projectsKeys.structures());
   }

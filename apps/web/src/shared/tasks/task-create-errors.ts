@@ -50,6 +50,12 @@ export function createFailureOf(error: unknown): CreateFailure {
       return fail(ui.taskCreate.forbidden, NONE, true);
     case ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED:
       return fail(null, new Set((error.details?.fields ?? []) as CreationFieldKey[]), true);
+    case ErrorCode.PROCESS_TYPE_DATE_IN_PAST:
+      return fail(
+        errorMessages[error.code],
+        new Set((error.details?.fields ?? []) as CreationFieldKey[]),
+        false,
+      );
     case ErrorCode.CUSTOM_FIELD_VALUE_INVALID: {
       const issues = (error.details?.issues ?? []) as { fieldId: string }[];
       return fail(null, new Set(issues.map((issue) => `cf.${issue.fieldId}`)));

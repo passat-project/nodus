@@ -111,6 +111,9 @@ export const ErrorCode = {
   /** Не заполнены обязательные при создании поля формы типа (#432, Р5);
    *  details — { typeId, fields, reason: create|clear }. */
   PROCESS_TYPE_FIELDS_REQUIRED: 'PROCESS_TYPE_FIELDS_REQUIRED',
+  /** В форме создания передана дата раньше «сегодня компании» (#437);
+   *  details — { typeId, fields, minDate }. */
+  PROCESS_TYPE_DATE_IN_PAST: 'PROCESS_TYPE_DATE_IN_PAST',
   /** Скрытое значение формы стало недействительным — уволенный сотрудник,
    *  удалённый вариант (#432, Р4); details — { typeId, fields }. */
   PROCESS_TYPE_PRESET_INVALID: 'PROCESS_TYPE_PRESET_INVALID',

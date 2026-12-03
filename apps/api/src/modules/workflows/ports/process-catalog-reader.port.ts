@@ -91,4 +91,26 @@ export interface ProcessCatalogReader {
    *  множества stage_id по этим флагам. Имена/цвета не нужны — только
    *  системные флаги, один запрос на категорию. */
   liveStageFlags(category: ProcessCategory): Promise<CatalogStageFlag[]>;
+
+  /** Наборы типов задач с ограниченной видимостью для смотрящего (#437,
+   *  ADR-0042 п.11): `restrictedTypeIds` — типы в режиме `restricted`, где у
+   *  пользователя нет выбранной роли и он не администратор (ветки открытого
+   *  проекта и `task.view_all` закрыты); `allowedRestrictedTypeIds` — типы в
+   *  режиме `restricted`, где у пользователя есть выбранная роль или права
+   *  администратора (видит все неконфиденциальные задачи типа). */
+  taskVisibilityScope?(userId: string): Promise<TaskTypeVisibilityScope>;
+
+  /** Все типы задач (включая архивные) с `taskVisibility: 'restricted'` (#437):
+   *  используется фоновыми агрегатами формул без актора, чтобы приватные задачи
+   *  не утекали в общие хранимые ячейки открытых проектов. */
+  restrictedTaskTypeIds?(): Promise<string[]>;
+
+  /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
+  isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
+}
+
+/** Срез видимости задач по типам для конкретного пользователя (#437). */
+export interface TaskTypeVisibilityScope {
+  restrictedTypeIds: string[];
+  allowedRestrictedTypeIds: string[];
 }

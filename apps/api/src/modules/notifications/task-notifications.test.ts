@@ -163,17 +163,10 @@ describe('taskNotices', () => {
     ).toEqual([]);
   });
 
-  it('просрочка — обоим без дублей; наблюдатель в составе — без уведомления', () => {
+  it('просрочка — обоим без дублей', () => {
     expect(
       taskNotices('task.overdue', { number: 2, title: 'T', assigneeId: 'x', creatorId: 'x' }, null),
     ).toHaveLength(1);
-    expect(
-      taskNotices(
-        'task.participants_changed',
-        { number: 2, title: 'T', added: [{ userId: 'o', role: 'observer' }] },
-        'me',
-      ),
-    ).toEqual([]);
   });
 
   it('решающие нового статуса — «Ждёт вашего решения», нажавший исключён (#433)', () => {

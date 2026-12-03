@@ -38,6 +38,7 @@ export function BoardColumn({
   loadingMore,
   onLoadMore,
   chipOverride,
+  headerHint,
   headerActions,
   quickAdd,
   emptyLabel,
@@ -54,6 +55,8 @@ export function BoardColumn({
   onLoadMore: (stageId: string) => void;
   /** Замена чипа стадии (инлайн-инпут переименования потребителя). */
   chipOverride?: ReactNode;
+  /** Тихая подпись-подсказка в шапке справа от счётчика (например, «За последние 14 дн.»). */
+  headerHint?: string;
   /** Слот действий шапки справа (меню «⋯» потребителя). */
   headerActions?: ReactNode;
   /** Быстрое создание карточки: плюсик в шапке + инлайн-инпут в топе зоны. */
@@ -107,7 +110,9 @@ export function BoardColumn({
         overInColumn && 'bg-accent/25',
       )}
     >
-      <header className="group flex items-center gap-1.5 px-0.5 pb-1.5">
+      {/* Фиксированная высота шапки (h-7 shrink-0): наличие/отсутствие кнопки «+»
+          и скроллбара не сдвигает верхнюю границу первой карточки между колонками. */}
+      <header className="group mb-1 flex h-7 shrink-0 items-center gap-1.5 px-0.5">
         {chipOverride ?? (
           <span
             className={cn(
@@ -116,12 +121,17 @@ export function BoardColumn({
             )}
           >
             <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
-            <span className="truncate">{stage.name}</span>
+            <span className="truncate leading-none pt-px">{stage.name}</span>
           </span>
         )}
-        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums leading-none pt-px">
           {total !== undefined && total !== count ? `${count} ${ui.common.of} ${total}` : count}
         </span>
+        {headerHint ? (
+          <span className="truncate text-[11px] text-muted-foreground/70 leading-none pt-px">
+            · {headerHint}
+          </span>
+        ) : null}
         {quickAdd ? (
           <button
             type="button"
@@ -158,7 +168,7 @@ export function BoardColumn({
               }}
               onBlur={commitDraft}
               placeholder={quickAdd.placeholder}
-              className="h-7 shrink-0 rounded-lg border border-input bg-card px-2 text-xs outline-none focus:border-ring"
+              className="h-7 shrink-0 select-text rounded-lg border border-input bg-card px-2 text-xs outline-none focus:border-ring"
             />
           ) : null}
           {children}

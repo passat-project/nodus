@@ -64,8 +64,9 @@ interface UseKanbanBoardParams<S extends TaskStage> {
    *  пересобирает все колонки (перенос степпером, CRUD колонок), колонки —
    *  только её (WS-событие задачи). */
   queryKey: readonly unknown[];
-  /** URL фида колонки (cursor=null — первая страница; limit — глубина, #330). */
-  feedUrl: (stageId: string, cursor: string | null, limit: number) => string;
+  /** URL фида колонки (cursor=null — первая страница; limit — глубина, #330;
+   *  null — пустая системная колонка без стадий, запрос не отправляется). */
+  feedUrl: (stageId: string, cursor: string | null, limit: number) => string | null;
   /** Персист переноса (мутация фичи). `onError` обязан откатить борд к снапшоту
    *  dragStart (I4); `onSettled` обязан снять замок доски (#1051) — до него
    *  свежие страницы колонок не применяются. Оба вызываются ровно один раз. */
@@ -136,7 +137,7 @@ export function useKanbanBoard<S extends TaskStage>({
   const stageById = useMemo(() => new Map(stageList.map((s) => [s.id, s] as const)), [stageList]);
 
   // Фиды колонок (первые страницы, курсоры, sentinel-догрузка) — свой хук.
-  const { cursors, loadingMore, loadMore } = useKanbanFeeds({
+  const { cursors, loadingMore, loadMore, synced } = useKanbanFeeds({
     axis,
     stageList,
     queryKey,
@@ -345,6 +346,8 @@ export function useKanbanBoard<S extends TaskStage>({
   return {
     /** Готовность к рендеру доски (иначе — скелетон). */
     ready: Boolean(stages && board),
+    /** Данные `board` синхронизированы с текущими `queryKey` и `stages`. */
+    synced: Boolean(stages) && (stageList.length === 0 || synced),
     items,
     stageList,
     stageById,

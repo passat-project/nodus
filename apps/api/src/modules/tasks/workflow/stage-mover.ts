@@ -8,8 +8,7 @@ import type {
   WorkflowStageChangeCause,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
-import { audienceIds, planHolderIds } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { audienceIds } from '../access/task-access.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export interface MovableTask {
@@ -39,7 +38,6 @@ export type StageChangeCause = WorkflowStageChangeCause;
 export class StageMover {
   constructor(
     private readonly tasks: TasksRepository,
-    private readonly placements: Placements,
     private readonly eventBus: EventBus,
   ) {}
 
@@ -140,7 +138,6 @@ export class StageMover {
     systemState: string,
     actorId: string | null,
   ): Promise<void> {
-    await this.placements.sync(tx, { id: task.id, systemState }, planHolderIds(task), actorId);
     const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
     const meta = { actorId, aggregateType: 'task', aggregateId: task.id };
     await this.eventBus.emit(

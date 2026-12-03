@@ -8,7 +8,6 @@ const CHAT_MEMBERSHIP = 'членство и роль в беседе — мат
 const OWN_FAVORITES = 'своё «Избранное» — только записи текущего пользователя';
 const STICKER_OWNER = 'владелец личного пака; корпоративный — право sticker.manage в сервисе';
 const TASK_ACCESS = 'участие в задаче — политика доступа задач в сервисе (по задаче)';
-const PERSONAL_PLAN = 'личная схема «Моего плана» — только свои стадии';
 const CATALOG = 'общий справочник/каталог для всех сотрудников, без персональных данных (I15)';
 const ABSENCE_OWNER =
   'своё отсутствие ведёт сам сотрудник; чужие — права absence.manage (все) и ' +
@@ -240,7 +239,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'PUT /tasks/:id/custom-fields/:fieldId/formula': TASK_ACCESS,
   'DELETE /tasks/:id/custom-fields/:fieldId/formula': TASK_ACCESS,
   'POST /tasks/:id/move-preview': TASK_ACCESS,
-  'GET /tasks/personal-stages': PERSONAL_PLAN,
+  'GET /tasks/counters': TASK_VISIBILITY,
   // Изменения (#320)
   'POST /auth/logout-all': SELF,
   'DELETE /auth/sessions/:id': SELF,
@@ -307,9 +306,6 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/timer/stop': SELF,
   'POST /tasks/timer/pause': SELF,
   'POST /tasks/timer/resume': SELF,
-  'POST /tasks/personal-stages': PERSONAL_PLAN,
-  'PATCH /tasks/personal-stages/:stageId': PERSONAL_PLAN,
-  'DELETE /tasks/personal-stages/:stageId': PERSONAL_PLAN,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — любой метод. */

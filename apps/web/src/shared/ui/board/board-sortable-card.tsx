@@ -102,7 +102,11 @@ export function BoardSortableCard({
     <div ref={setMergedRef}>
       <div
         ref={setActivatorNodeRef}
-        className={cn(disabled ? 'cursor-default' : 'cursor-grab', isDragging && 'opacity-40')}
+        className={cn(
+          'select-none',
+          disabled ? 'cursor-default' : 'cursor-grab',
+          isDragging && 'opacity-40',
+        )}
         {...(disabled ? {} : listeners)}
         {...(disabled ? {} : attributes)}
       >

@@ -1,9 +1,17 @@
-import { ErrorCode, TASK_EVENTS, type CreateTaskBody, type ProcessType } from '@nodus/contracts';
+import {
+  effectiveCreationForm,
+  ErrorCode,
+  isTitleHidden,
+  TASK_EVENTS,
+  type CreateTaskBody,
+  type ProcessType,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { FormulaTitleEvaluator } from '../../custom-fields/ports/formula-title.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import {
   numberingFailureException,
@@ -13,13 +21,12 @@ import type { ProjectActor, ProjectReader } from '../../projects/ports/project-r
 import type { CatalogStage } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { WorkflowEnginePort } from '../../workflows/ports/workflow-engine.port.js';
 import type { ChecklistRepository } from '../checklist/checklist.repository.js';
-import type { Placements } from '../personal/placements.js';
-import type { PlacementsRepository } from '../personal/placements.repository.js';
+import type { TaskHoldersService } from '../holders/task-holders.service.js';
 import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { taskCreateData, taskCreatedPayload } from './task-create.mapper.js';
 import type { participantRows } from './task-create.mapper.js';
 import type { TaskCreatePolicy } from './task-create.policy.js';
-import type { PersonalColumn, CreateStageRequest } from './task-create.stage.js';
+import type { CreateStageRequest } from './task-create.stage.js';
 import type { TasksRepository } from './tasks.repository.js';
 import type { TaskCreateData, CreatedTaskRow } from './task-create.mapper.js';
 
@@ -50,14 +57,11 @@ export interface TaskCreatePlan {
   body: CreateTaskBody;
   assigneeId: string;
   participants: ParticipantRows;
-  /** Держатели «Моего плана» (постановщик, ответственный, соисполнители). */
-  holders: string[];
   fieldLocks: TaskCreateData['fieldLocks'];
   initial: CatalogStage;
   /** Запрошенная цель перехода создания (колонка/стадия); null — начальная. */
   requested: CreateStageRequest | null;
   targetIsInitial: boolean;
-  personalColumn: PersonalColumn | null;
   /** Проверять видимость проекта актёру (дверь создания); шаг — от имени системы. */
   assertProjectVisible: boolean;
   /** Конфиденциальная задача (#463): поручение из конфиденциального письма. */
@@ -68,8 +72,6 @@ export interface TaskCreatePlan {
 export interface TaskCreateDeps {
   repo: TasksRepository;
   checklist: ChecklistRepository;
-  placements: Placements;
-  placementsRepo: PlacementsRepository;
   registry: CustomFieldRegistry;
   numbers: NumberIssue;
   press: WorkflowPress;
@@ -82,6 +84,10 @@ export interface TaskCreateDeps {
    * провайдеров, который forwardRef модулей не разрывает.
    */
   engine?: WorkflowEnginePort;
+  /** Синхронный пересчёт проекции «Мои действия» в той же транзакции (#438). */
+  holders?: TaskHoldersService;
+  /** Серверное вычисление формулы названия при скрытом поле заголовка (#437). */
+  titleEvaluator?: FormulaTitleEvaluator;
   events: EventBus;
 }
 
@@ -105,9 +111,11 @@ export async function createTaskInTx(
     },
     tx,
   );
-  // Обязательные поля — после умолчаний: если сервер заполнил значение
-  // сам, «не хватает» его не считает (Р5).
-  deps.policy.assertComplete(type, { ...body, customFields });
+  // Обязательные поля и правило «дата не раньше сегодня» (#437) — после
+  // умолчаний: если сервер заполнил значение сам, «не хватает» его не считает (Р5).
+  const mergedBody = { ...body, customFields };
+  deps.policy.assertComplete(type, mergedBody);
+  deps.policy.assertDatesNotInPast?.(type, mergedBody);
   // Счётчики «при создании» (#630): место записи и пустые вставки
   // проверяются ДО создания — отказ ничего не тратит; номера пишутся
   // в customFields после создания, той же транзакцией.
@@ -153,9 +161,16 @@ export async function createTaskInTx(
       ...plan.participants.map((p) => p.userId),
     ]);
   }
+  const form = effectiveCreationForm(type.creationForm, type.category);
+  // Для пользовательской двери (`assertProjectVisible === true`) скрытое название
+  // всегда собирается сервером поверх присланного `title` (как скрытые пресеты Р4,
+  // I8); системный шаг «Создать по шаблону» сохраняет свой шаблонный `title`, если он не пуст.
+  const needsAutoTitle =
+    isTitleHidden(form) && (plan.assertProjectVisible || body.title.trim().length === 0);
+  const createBody = needsAutoTitle ? { ...body, title: type.name.slice(0, 200) } : body;
   const stageOrder = await deps.repo.stageKeyAt(tx, plan.initial.id, 0);
-  const task = await deps.repo.create(
-    taskCreateData(body, {
+  const created = await deps.repo.create(
+    taskCreateData(createBody, {
       typeId,
       workflowId: type.workflowId,
       initial: plan.initial,
@@ -169,13 +184,53 @@ export async function createTaskInTx(
     }),
     tx,
   );
-  await deps.checklist.createInitial(tx, task.id, body.checklist ?? []);
-  await deps.placements.sync(tx, task, plan.holders, plan.authorId);
-  const numbers = await numberPlan.issue(tx, task.id);
-  if (Object.keys(numbers).length > 0) {
-    const withNumbers = { ...customFields, ...numbers };
-    await deps.repo.updateFields(tx, task.id, { customFields: withNumbers as never });
+  await deps.checklist.createInitial(tx, created.id, body.checklist ?? []);
+  const numbers = await numberPlan.issue(tx, created.id);
+  const withNumbers =
+    Object.keys(numbers).length > 0 ? { ...customFields, ...numbers } : customFields;
+  let resolvedTitle = created.title;
+  if (needsAutoTitle) {
+    // Скрытое название (#437): вычисляем формулу уже после сохранения полей и
+    // выдачи системного/кастомных номеров; при пустоте/ошибке — «Тип №номер».
+    const evaluated =
+      form.titleFormula && deps.titleEvaluator
+        ? await deps.titleEvaluator.evaluateTitle(
+            {
+              ast: form.titleFormula,
+              hostKind: 'task',
+              hostData: {
+                kind: 'task',
+                id: created.id,
+                values: withNumbers,
+                system: {
+                  title: type.name,
+                  number: created.number,
+                  deadline: created.deadline?.toISOString() ?? null,
+                  createdAt: created.createdAt.toISOString(),
+                  stage: plan.initial.name,
+                  assignee: plan.assigneeId,
+                  creator: plan.authorId,
+                },
+                projectId: created.projectId,
+                parentId: created.parentId,
+                nodeId: created.nodeId,
+                placeId: typeId,
+                confidential: created.confidential,
+              },
+              actor: plan.actor,
+            },
+            tx,
+          )
+        : null;
+    resolvedTitle = (evaluated ?? `${type.name} №${created.number}`).slice(0, 200);
   }
+  if (Object.keys(numbers).length > 0 || needsAutoTitle) {
+    await deps.repo.updateFields(tx, created.id, {
+      ...(Object.keys(numbers).length > 0 ? { customFields: withNumbers as never } : {}),
+      ...(needsAutoTitle ? { title: resolvedTitle } : {}),
+    });
+  }
+  const task: CreatedTaskRow = needsAutoTitle ? { ...created, title: resolvedTitle } : created;
   let finalStage: { id: string; systemState: string; outcome: string | null } = plan.initial;
   if (!plan.targetIsInitial && plan.requested) {
     if (!deps.engine) {
@@ -187,10 +242,7 @@ export async function createTaskInTx(
     finalStage = execution.stage;
   }
   const wrongStage =
-    (plan.requested && 'stageId' in plan.requested && finalStage.id !== plan.requested.stageId) ||
-    (plan.personalColumn &&
-      (plan.personalColumn.systemState !== finalStage.systemState ||
-        (plan.personalColumn.outcome ?? null) !== (finalStage.outcome ?? null)));
+    plan.requested && 'stageId' in plan.requested && finalStage.id !== plan.requested.stageId;
   if (wrongStage) {
     throw new DomainException(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Transition not allowed', {
       fromStageName: plan.initial.name,
@@ -200,15 +252,9 @@ export async function createTaskInTx(
     notify: true,
     actorId: plan.authorId,
   });
-  if (plan.personalColumn) {
-    const sortOrder = await deps.placements.topKey(tx, plan.authorId, plan.personalColumn.id);
-    await deps.placementsRepo.move(tx, {
-      taskId: task.id,
-      userId: plan.authorId,
-      stageId: plan.personalColumn.id,
-      sortOrder,
-    });
-  }
+  // Синхронное наполнение проекции «Мои действия» (#438): следующий GET
+  // счётчика и доски сразу видит созданную задачу без гонки с outbox.
+  if (deps.holders) await deps.holders.recompute(tx, task.id);
   await deps.events.emit(
     tx,
     TASK_EVENTS.CREATED,

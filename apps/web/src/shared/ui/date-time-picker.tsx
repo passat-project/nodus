@@ -39,6 +39,11 @@ function sameDay(a: Date, b: Date): boolean {
   );
 }
 
+/** Локальная календарная дата пикера в формате YYYY-MM-DD для сравнения с minDate (#437). */
+function localDayIso(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'));
 const MINUTE_OPTIONS = Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0'));
 
@@ -66,6 +71,7 @@ export function DateTimePicker({
   clearLabel,
   withTime = true,
   format = 'short',
+  minDate,
 }: {
   value: Date | null;
   onChange: (value: Date | null) => void;
@@ -81,6 +87,8 @@ export function DateTimePicker({
   /** Подпись триггера «только даты»: short — «12 января» (сроки), full —
    *  «12.01.1990» (даты рождения и приёма: год обязателен, #923). */
   format?: 'short' | 'full';
+  /** Нижняя граница выбора дня (`YYYY-MM-DD`, #437): дни раньше неё недоступны. */
+  minDate?: string;
 }) {
   const [open, setOpen] = useState(false);
   // «Сейчас» — на момент открытия поповера (подсветка today, быстрые варианты).
@@ -270,17 +278,28 @@ export function DateTimePicker({
                   const selected = value !== null && sameDay(cell.date, value);
                   const today = sameDay(cell.date, now);
                   const weekend = cell.date.getDay() === 0 || cell.date.getDay() === 6;
+                  const beforeMin = minDate !== undefined && localDayIso(cell.date) < minDate;
                   return (
                     <button
                       key={cell.date.toISOString()}
                       type="button"
+                      disabled={beforeMin}
                       aria-current={selected ? 'date' : undefined}
-                      onClick={() => commit(cell.date)}
+                      onClick={() => {
+                        if (!beforeMin) commit(cell.date);
+                      }}
                       className={cn(
-                        'flex h-7 items-center justify-center rounded-md text-sm tabular-nums transition-colors hover:bg-accent',
-                        !cell.inMonth && 'text-muted-foreground/50',
-                        cell.inMonth && weekend && !selected && 'text-muted-foreground',
-                        today && !selected && 'font-semibold text-primary',
+                        'flex h-7 items-center justify-center rounded-md text-sm tabular-nums transition-colors',
+                        beforeMin
+                          ? 'cursor-not-allowed text-muted-foreground/30'
+                          : 'hover:bg-accent',
+                        !beforeMin && !cell.inMonth && 'text-muted-foreground/50',
+                        !beforeMin &&
+                          cell.inMonth &&
+                          weekend &&
+                          !selected &&
+                          'text-muted-foreground',
+                        !beforeMin && today && !selected && 'font-semibold text-primary',
                         selected && 'bg-primary text-primary-foreground hover:bg-primary',
                       )}
                     >
@@ -323,12 +342,19 @@ export function DateTimePicker({
           <div className="flex w-44 shrink-0 flex-col gap-1 border-l border-border pl-3">
             {QUICK.map((q) => {
               const date = quickOptionDate(q.id, now);
+              const beforeMin = minDate !== undefined && localDayIso(date) < minDate;
               return (
                 <button
                   key={q.id}
                   type="button"
-                  onClick={() => commit(date)}
-                  className="rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent"
+                  disabled={beforeMin}
+                  onClick={() => {
+                    if (!beforeMin) commit(date);
+                  }}
+                  className={cn(
+                    'rounded-lg px-2 py-1.5 text-left transition-colors',
+                    beforeMin ? 'cursor-not-allowed opacity-40' : 'hover:bg-accent',
+                  )}
                 >
                   <span className="block text-sm">{q.label}</span>
                   <span className="block text-label text-muted-foreground first-letter:uppercase">

@@ -5,30 +5,43 @@ import { ui } from '@nodus/contracts';
 import { X } from 'lucide-react';
 
 /**
- * Верх окна создания задачи (#432, вердикт владельца 26.10.2026): строка
- * названия с крестиком-кнопкой по центру строки; подпись контекста
- * («из сообщения», «в папке») — `TaskCreateSourceLink` (#863). Крестик — в строке названия, не угловой:
- * правый край окна ровный, поле названия и поле типа кончаются на одной
- * вертикали. Вынесено из окна ради лимита строк.
+ * Верх окна создания задачи (#432, вердикт владельца 26.10.2026; #437):
+ * - при обычном режиме — строка ввода названия с крестиком-кнопкой по центру;
+ * - при `hidden: true` (скрытое автоназвание по формуле) — чистый спокойный
+ *   заголовок окна (название выбранного типа) той же высоты `h-9` + крестик,
+ *   правый край окна остаётся на той же вертикали.
  */
 export function TaskCreateHead({
   title,
+  hidden = false,
+  typeLabel,
   onTitle,
   onClose,
 }: {
   title: string;
+  hidden?: boolean;
+  typeLabel?: string;
   onTitle: (title: string) => void;
   onClose: () => void;
 }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <Input
-        value={title}
-        onChange={(event) => onTitle(event.target.value)}
-        placeholder={ui.taskCreate.titlePlaceholder}
-        aria-label={ui.taskCreate.titlePlaceholder}
-        className="h-9 min-w-0 flex-1 text-body-lg"
-      />
+      {hidden ? (
+        <h2
+          data-task-create-auto-title=""
+          className="flex h-9 min-w-0 flex-1 items-center truncate text-base font-semibold text-foreground"
+        >
+          {typeLabel || ui.taskCreate.title}
+        </h2>
+      ) : (
+        <Input
+          value={title}
+          onChange={(event) => onTitle(event.target.value)}
+          placeholder={ui.taskCreate.titlePlaceholder}
+          aria-label={ui.taskCreate.titlePlaceholder}
+          className="h-9 min-w-0 flex-1 text-body-lg"
+        />
+      )}
       <DialogClose asChild>
         <Button
           type="button"

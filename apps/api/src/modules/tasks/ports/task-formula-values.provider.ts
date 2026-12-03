@@ -179,9 +179,19 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
     // связям. Без фильтра задача с `nodeId` узла проекта A, но `projectId`
     // проекта B попадала бы в агрегат папки A. Папка без проекта (аномалия
     // данных) выборки не имеет.
+    // Security (#437): хранимая ячейка папки видна всем участникам проекта —
+    // исключаем задачи ограниченных типов (`taskVisibility: 'restricted'`) наравне
+    // с конфиденциальными, чтобы приватные заявки не утекали через COUNT/SUM/FIRST.
     if (projectId === null) return [];
+    const restricted = await this.restrictedTypeIds();
     const rows = await (tx ?? this.prisma).task.findMany({
-      where: { nodeId, projectId, deletedAt: null, confidential: false },
+      where: {
+        nodeId,
+        projectId,
+        deletedAt: null,
+        confidential: false,
+        ...(restricted.length > 0 ? { typeId: { notIn: restricted } } : {}),
+      },
       select: taskSelect,
       orderBy: [{ number: 'asc' }],
       take: FORMULA_LIMITS.selection + 1,
@@ -351,21 +361,32 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
   }
 
   /**
-   * Область выборки связанных записей (A7-1). Свой проект — фильтр
-   * `projectId` (его и так задаёт вызывающая выборка); безпроектная (личная)
-   * запись — зона видимости актора той же функцией, что у списка задач
-   * (участие, надзор, решающий, `task.view_all`). Без актора (фоновый
-   * пересчёт, формула типа) безпроектный хост выборок не имеет: агрегат
-   * личной задачи не должен собирать все личные задачи портала. `null` —
-   * выборки нет.
+   * Область выборки связанных записей (A7-1, #437).
+   * - Свой проект без актора (фоновый пересчёт общей хранимой ячейки):
+   *   исключаем типы с `taskVisibility: 'restricted'`, чтобы чужие приватные
+   *   заявки не попадали в агрегаты открытого проекта.
+   * - При наличии актора (превью/вычисление от имени пользователя) и для
+   *   безпроектной задачи — единая видимость `visibleTasksWhere`.
+   * - Безпроектная задача без актора выборки не имеет (`null`).
    */
   private async selectionScope(
     projectId: string | null,
     actor: ProjectActor | undefined,
   ): Promise<Prisma.TaskWhereInput | null> {
-    if (projectId !== null) return {};
+    if (projectId !== null) {
+      const restricted = await this.restrictedTypeIds();
+      if (restricted.length === 0) return {};
+      return actor
+        ? visibleTasksWhere(await this.viewers.resolve(actor), 'all')
+        : { typeId: { notIn: restricted } };
+    }
     if (!actor) return null;
     return visibleTasksWhere(await this.viewers.resolve(actor), 'all');
+  }
+
+  /** Типы задач с ограниченной видимостью (включая архивные, #437). */
+  private async restrictedTypeIds(): Promise<string[]> {
+    return this.catalog.restrictedTaskTypeIds ? this.catalog.restrictedTaskTypeIds() : [];
   }
 
   /** Системные поля задачи в типах языка (FORMULA_SYSTEM_FIELDS). */

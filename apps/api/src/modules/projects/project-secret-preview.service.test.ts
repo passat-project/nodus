@@ -76,8 +76,8 @@ describe('ProjectSecretPreviewService (#541)', () => {
     // приглашённый наблюдатель остаётся.
     expect(preview.willLoseAccess.map((item) => item.user.id)).toEqual([JOINED, OBSERVER]);
     expect(preview.willLoseAccess.map((item) => item.kind)).toEqual(['joined', 'observer']);
-    // Превью конфиденциальных задач фильтруется по смотрящему (#461).
-    expect(tasks.staffingOf).toHaveBeenCalledWith(ID, { viewerId: MANAGER });
+    // Превью конфиденциальных и приватных задач фильтруется по смотрящему (#461, #437).
+    expect(tasks.staffingOf).toHaveBeenCalledWith(ID, { viewer: user(MANAGER) });
   });
 
   it('не руководство проекта — 403', async () => {

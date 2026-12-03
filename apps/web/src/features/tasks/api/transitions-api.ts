@@ -72,11 +72,7 @@ export function usePressAction(taskId: string) {
       void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
-      for (const key of [
-        tasksKeys.listPages(),
-        tasksKeys.kanbanAll(),
-        tasksKeys.personalStages(),
-      ]) {
+      for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll(), tasksKeys.counters()]) {
         void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
       }
       toast.success(ui.tasks.actionDone);
@@ -172,11 +168,7 @@ export function useSubmitTransitionWindow(taskId: string) {
       // Агрегаты узлов дерева (#467): прогресс/часы/сроки пересчитываются
       // сервером на чтение — дерево перезапрашивается сразу, не по WS-эху.
       void queryClient.invalidateQueries({ queryKey: projectsKeys.structures() });
-      for (const key of [
-        tasksKeys.listPages(),
-        tasksKeys.kanbanAll(),
-        tasksKeys.personalStages(),
-      ]) {
+      for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll(), tasksKeys.counters()]) {
         void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
       }
     },
@@ -249,11 +241,7 @@ export function useExecuteTransition(taskId: string) {
       }
       // Без немедленного рефетча: активные доски и журнал перезапросит
       // WS-эхо одним пакетом, остальное — при следующем открытии.
-      for (const key of [
-        tasksKeys.listPages(),
-        tasksKeys.kanbanAll(),
-        tasksKeys.personalStages(),
-      ]) {
+      for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll(), tasksKeys.counters()]) {
         void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
       }
       // Дерево структуры (#467) — сразу: прогресс узла обязан обновиться без

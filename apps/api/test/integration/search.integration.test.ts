@@ -354,6 +354,7 @@ describe('Поиск по порталу (#952, P2)', () => {
       hiddenProjectIds: scope.hiddenProjectIds,
       deciderTaskIds: scope.deciderTaskIds,
       pressTaskIds: scope.pressTaskIds,
+      restrictedTypeIds: scope.restrictedTypeIds,
     };
     const rows = await prisma.task.findMany({
       where: {

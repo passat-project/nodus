@@ -228,9 +228,9 @@ export class ProjectFormulaService {
     }
     const allNodes = subtreeIds(childrenByParent(tree), nodeId);
     const nodes = allNodes.slice(0, 100);
-    // Видимость актора (Р7): конфиденциальные задачи чужих не раскрываются
-    // даже в подписи диффа; потолок — диалог, а не пересчёт тысяч записей.
-    const allTaskIds = await this.taskReader.taskIdsInNodes(projectId, nodes, user.id);
+    // Видимость актора (Р7, #437): конфиденциальные задачи и задачи приватных
+    // типов не раскрываются даже в подписи диффа; потолок — диалог, а не пересчёт тысяч записей.
+    const allTaskIds = await this.taskReader.taskIdsInNodes(projectId, nodes, user);
     const taskIds = allTaskIds.slice(0, 100);
     // Дерево в БД ещё старое: подмена родителя ровно у переносимого узла —
     // остальные папки поддерева едут вместе с ним, их parentId не меняется.

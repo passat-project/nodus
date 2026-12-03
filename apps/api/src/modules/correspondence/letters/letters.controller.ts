@@ -362,7 +362,7 @@ export class LettersController {
     })
     body: AddLetterParticipantBody,
   ): Promise<LetterDetail> {
-    return this.mutations.addParticipants(user, id, body.userIds);
+    return this.mutations.addParticipants(user, id, body.userIds, body.role ?? 'participant');
   }
 
   @Get(':id/transitions')

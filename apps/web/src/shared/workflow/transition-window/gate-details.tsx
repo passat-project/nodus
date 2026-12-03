@@ -154,10 +154,10 @@ export function RecordRefsList({
         );
         return (
           <div key={ref.id} className="flex min-w-0 items-start gap-2 text-sm">
-            <span
-              aria-hidden
-              className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground/50"
-            />
+            {/* Обёртка h-5 (= line-height text-sm) центрирует точку строго по первой строке. */}
+            <span aria-hidden className="flex h-5 shrink-0 items-center">
+              <span className="size-1.5 rounded-full bg-muted-foreground/50" />
+            </span>
             {openable ? (
               <button
                 type="button"
@@ -206,7 +206,10 @@ export function TransitionGateDetails({
         return (
           <li key={`${reason.kind}:${index}`} className="flex flex-col gap-1">
             <span className="flex items-start gap-2">
-              <span aria-hidden className="mt-2 size-1.5 shrink-0 rounded-full bg-warning" />
+              {/* Обёртка h-5 (= line-height text-sm) центрирует точку по первой строке при любом ui-scale. */}
+              <span aria-hidden className="flex h-5 shrink-0 items-center">
+                <span className="size-1.5 rounded-full bg-warning" />
+              </span>
               <span>
                 {/* #635: records/formula несут подпись настройщика. */}
                 {reason.title ?? ui.tasks.gate[reason.kind]}

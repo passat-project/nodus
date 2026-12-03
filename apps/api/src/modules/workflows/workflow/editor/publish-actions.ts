@@ -35,6 +35,7 @@ export async function applyActionPlan(args: {
       name: write.name,
       stageId: stageOf(write.stageId),
       display: write.display,
+      intent: write.intent,
       sortOrder: write.sortOrder,
       rules: resolveRules(source?.rules ?? NO_RULES, stages) as Prisma.InputJsonValue,
       form: (source?.form ?? DEFAULT_ACTION_FORM) as Prisma.InputJsonValue,

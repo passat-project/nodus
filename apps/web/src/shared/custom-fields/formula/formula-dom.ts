@@ -1,5 +1,8 @@
+import type { FormulaNode } from '@nodus/contracts';
+
 import {
   aggregateChipLabel,
+  astToTokens,
   chipLabel,
   systemChipLabel,
   type FormulaChip,
@@ -177,4 +180,44 @@ export function removeWordBeforeCaret(root: HTMLElement, length: number): void {
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(after);
+}
+
+/** Карта `номер атрибута → русское имя` для плашек AST без встроенного `name`. */
+export function fieldNameMapOf(
+  allDefinitions: readonly { number: number; name: string }[] | undefined,
+  ownDefinitions: readonly { number: number; name: string }[],
+): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const def of allDefinitions ?? []) map.set(def.number, def.name);
+  for (const def of ownDefinitions) map.set(def.number, def.name);
+  return map;
+}
+
+/**
+ * Заполняет contenteditable-строку редактора плашками и текстом из AST;
+ * если у узла поля нет `name`, подставляет человеческое имя из `fieldNames`.
+ * Возвращает число вставленных токенов.
+ */
+export function renderFormulaAstInto(
+  root: HTMLElement,
+  ast: FormulaNode | null,
+  chips: Map<string, FormulaChip>,
+  onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  fieldNames?: ReadonlyMap<number, string>,
+): number {
+  root.replaceChildren();
+  chips.clear();
+  const tokens = ast ? astToTokens(ast) : [];
+  for (const token of tokens) {
+    if (token.type === 'text') {
+      root.appendChild(document.createTextNode(token.text));
+      continue;
+    }
+    const named =
+      token.type === 'field' && !token.name && fieldNames?.has(token.number)
+        ? { ...token, name: fieldNames.get(token.number) }
+        : token;
+    root.appendChild(createChipElement(named, chips, onAggregateEdit));
+  }
+  return tokens.length;
 }

@@ -18,7 +18,11 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { companyDate } from '../../../core/time/company-time.js';
-import { canRegisterLetters, letterAccessOf } from '../access/letter-access.js';
+import {
+  canInviteLetterParticipants,
+  canRegisterLetters,
+  letterAccessOf,
+} from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import {
   LetterAttachedRefsRepository,
@@ -284,16 +288,18 @@ export class LettersMutationService {
     });
   }
 
-  /** `POST /letters/:id/participants` — пригласить коллег в обсуждение
-   *  (редизайн #56; #464 — в черновике исходящего приглашать может и автор,
-   *  остальным — только канцелярия); повторные приглашения — не ошибка, просто
-   *  текущий состав. Событие состава — одно на пачку. */
-  async addParticipants(user: AuthUser, id: string, userIds: string[]): Promise<LetterDetail> {
+  /** `POST /letters/:id/participants` — пригласить коллег в обсуждение или
+   *  наблюдателями (#56, #464, #440); повторные приглашения — не ошибка,
+   *  просто текущий состав. Событие состава — одно на пачку. */
+  async addParticipants(
+    user: AuthUser,
+    id: string,
+    userIds: string[],
+    role: 'participant' | 'observer' = 'participant',
+  ): Promise<LetterDetail> {
     const row = await this.query.visibleRow(user, id);
-    const isDraftAuthor =
-      row.direction === 'outgoing' && row.systemState === 'backlog' && row.createdBy === user.id;
-    if (!canRegisterLetters(user) && !isDraftAuthor) {
-      throw DomainException.forbidden('Letter registration permission required');
+    if (!canInviteLetterParticipants(user, row, role)) {
+      throw DomainException.forbidden('Letter participant invite not allowed');
     }
     const active = await this.profiles.filterActiveUserIds(userIds);
     if (active.length !== userIds.length) {
@@ -302,28 +308,32 @@ export class LettersMutationService {
     const added: string[] = [];
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
-      // Повторная проверка под замком (TOCTOU, #464): если черновик уже вышел
-      // из стадии `backlog`, автор без права регистрации не может приглашать.
+      // Повторная проверка под замком (TOCTOU, #464/#440): состояние письма и
+      // конфиденциальность могли измениться между чтением и блокировкой.
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) {
         throw DomainException.notFound('Letter not found');
       }
-      const freshDraftAuthor =
-        fresh.direction === 'outgoing' &&
-        fresh.systemState === 'backlog' &&
-        fresh.createdBy === user.id;
-      if (!canRegisterLetters(user) && !freshDraftAuthor) {
-        throw DomainException.forbidden('Letter registration permission required');
+      if (!canInviteLetterParticipants(user, fresh, role)) {
+        throw DomainException.forbidden('Letter participant invite not allowed');
       }
       for (const userId of userIds) {
-        if (await this.repo.addParticipant(tx, id, userId)) added.push(userId);
+        if (await this.repo.addParticipant(tx, id, userId, role)) added.push(userId);
       }
       if (added.length > 0) {
         const routing = this.audience ? await this.audience.routingFor(fresh, tx, added) : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          { letterId: id, added, removed: [], ...routing },
+          {
+            letterId: id,
+            added,
+            removed: [],
+            role,
+            regNumber: fresh.regNumber,
+            subject: fresh.subject,
+            ...routing,
+          },
           { actorId: user.id, aggregateType: 'letter', aggregateId: id },
         );
       }

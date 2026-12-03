@@ -32,7 +32,7 @@ export function BoardScroller({
       <div
         ref={ref}
         data-board-scroller=""
-        className={cn(BOARD_ROW_CLASS, panning && 'cursor-grabbing select-none', className)}
+        className={cn(BOARD_ROW_CLASS, 'select-none', panning && 'cursor-grabbing', className)}
         {...handlers}
       >
         {children}

@@ -1525,6 +1525,8 @@ model Task {
   /// Происхождение «создана шагом кнопки/правила» (#436) — отдельно от
   /// `origin` (снимок цепочки происхождения задачи).
   recordOrigin  RecordOrigin?
+  /// Держатели «Моих действий» (#438, ADR-0026 п.2): проекция движка «Процессы».
+  actionHolders TaskActionHolder[]
 
   @@index([source, sourceId])
   @@index([stageId, stageOrder, id])
@@ -1558,6 +1560,23 @@ model TaskParticipant {
   @@id([taskId, userId])
   @@index([userId, role])
   @@map("task_participants")
+}
+
+/// Держатель «Моих действий» у задачи (#438, ADR-0026 п.2): от кого прямо
+/// сейчас ждут нажатия кнопки (роль, решающий, активная отметка коллективной
+/// кнопки, действие со смыслом «ждёт нажатия»). Проекция движка «Процессы»:
+/// пересчитывается идемпотентно по событиям задачи, публикации маршрута,
+/// оргструктуры и ролей проекта. Доска, список и счётчик читают её же.
+model TaskActionHolder {
+  taskId    String   @map("task_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId])
+  @@index([userId, taskId])
+  @@map("task_action_holders")
 }
 
 /// Происхождение задачи, созданной шагом кнопки или правила (#436, ADR-0037
@@ -1646,6 +1665,8 @@ model WorkflowAction {
   stageId    String?   @map("stage_id") @db.Uuid
   /// Показ кнопки: primary | button | menu.
   display    String    @default("button")
+  /// Смысл действия (#438/#633): action (ждёт нажатия) | service (служебная, умолчание).
+  intent     String    @default("service")
   sortOrder  Int       @default(0) @map("sort_order")
   /// Правила: кто видит, проверки и шаги (`steps`, #634) — одно место.
   rules      Json      @default("{}")

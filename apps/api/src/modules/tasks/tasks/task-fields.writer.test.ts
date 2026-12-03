@@ -53,7 +53,6 @@ function setup(required: CreationFieldSlot['key'][] = []) {
   const facts = { customFieldsOf: vi.fn(async () => ({})) };
   const eventBus = { emit: vi.fn(async () => void 0) };
   const participantsRepo = { remove: vi.fn(async () => void 0) };
-  const placements = { sync: vi.fn(async () => void 0) };
   const customFields = {
     prepareUpdate: vi.fn(async () => ({ next: {}, changes: [] })),
   };
@@ -68,7 +67,6 @@ function setup(required: CreationFieldSlot['key'][] = []) {
     facts as never,
     eventBus as never,
     participantsRepo as never,
-    placements as never,
     customFields as never,
     formulaCells as never,
     catalog as never,
@@ -173,7 +171,6 @@ describe('TaskFieldsWriter: узел структуры (#467)', () => {
       { customFieldsOf: vi.fn(async () => ({})) } as never,
       eventBus as never,
       { remove: vi.fn(async () => void 0) } as never,
-      { sync: vi.fn(async () => void 0) } as never,
       { prepareUpdate: vi.fn(async () => ({ next: {}, changes: [] })) } as never,
       { lockedFieldIds: vi.fn(async () => new Set<string>()) } as never,
       { typeById: vi.fn(async () => null) } as never,

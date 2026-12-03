@@ -74,9 +74,13 @@ export function checkActionProblems(
 
     if (a.rules.conditions.length === 0) {
       problems.push(error('no_roles', { actionId: a.id }));
-    } else if (category !== 'letter' && a.rules.conditions.every((c) => c.kind === 'permission')) {
-      // Тот же смысл, что у кнопки-перехода (#430): держателем в «Мои
-      // действия» станет ответственный — предупреждаем, не блокируем.
+    } else if (
+      (a.intent ?? 'service') === 'action' &&
+      category !== 'letter' &&
+      a.rules.conditions.every((c) => c.kind === 'permission')
+    ) {
+      // Тот же смысл, что у кнопки-перехода (#430/#438): если действие помечено
+      // «ждёт нажатия», но видно только по праву, держателем станет ответственный.
       problems.push(warning('action_without_visibility', { actionId: a.id }));
     }
     // Решающие (#433/#634) есть только у задач: у письма нет ни фактов

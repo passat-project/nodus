@@ -99,6 +99,10 @@ export const creationFieldSlotSchema = z
     /** Формула-подстановка (#632, Р12): значение считается при открытии окна,
      *  человек может поправить; в тело создания едет значением. */
     formula: formulaNodeSchema.nullable().optional(),
+    /** Ограничение даты при создании (#437): `'today'` — не раньше «сегодня
+     *  компании» (`COMPANY_TIMEZONE`); разрешено только для атрибутов `date` /
+     *  `datetime` и системного поля `deadline` (без скрытого пресета). */
+    minDate: z.enum(['today']).nullable().optional(),
     /** Раскладка в окне (#496, Р1): подсказка, ширина, высота текста. */
     ...formFieldLayoutShape,
   })
@@ -143,14 +147,23 @@ export const creationFormSchema = z
     /** Порядок окна: поля и оформление одним списком (#496, Р1/Р2). */
     fields: creationElementsSchema,
     chips: z.array(creationChipSchema).max(5),
-    /** Формула названия (#496, Р7): считается при открытии окна, правится
-     *  человеком; быстрые входы без окна её не применяют. */
+    /** Формула названия (#496, Р7): при видимом названии подставляется при
+     *  открытии окна; при `hideTitle: true` (#437) считается сервером при
+     *  сохранении после выдачи номеров (с фолбэком «Тип №номер»). */
     titleFormula: formulaNodeSchema.nullable().optional(),
+    /** Скрыть поле названия в окне создания (#437): сотрудник не придумывает
+     *  название вручную — сервер собирает его при сохранении. */
+    hideTitle: z.boolean().optional(),
     /** Замки окна создания (#496, Р4): закрепить после создания. */
     locks: formLocksSchema.optional(),
   })
   .strict();
 export type CreationForm = z.infer<typeof creationFormSchema>;
+
+/** Поле названия скрыто в окне создания — название генерирует сервер (#437). */
+export function isTitleHidden(form: Pick<CreationForm, 'hideTitle'> | null | undefined): boolean {
+  return form?.hideTitle === true;
+}
 
 /** Поля-слоты формы без оформления — ЕДИНСТВЕННЫЙ способ читать слоты
  *  (#496, Пакет 0): ключи, обязательность, пресеты, формулы. */
@@ -209,6 +222,19 @@ export function presetAllowed(key: CreationFieldKey): boolean {
     key !== 'replyTo' &&
     key !== 'signer'
   );
+}
+
+/** Ограничение «не раньше сегодня» (#437): доступно только полям даты (`deadline`,
+ *  атрибуты типа `date` или `datetime`). */
+export function minDateAllowed(
+  key: CreationFieldKey,
+  definitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type'>[],
+): boolean {
+  if (key === 'deadline') return true;
+  const fieldId = customFieldIdOfKey(key);
+  if (fieldId === null) return false;
+  const def = definitions?.find((d) => d.id === fieldId);
+  return def ? def.type === 'date' || def.type === 'datetime' : false;
 }
 
 /** Роли, чьи названия переопределяются настройками типа (`config.card`). */
@@ -341,6 +367,18 @@ export function checkCreationForm(form: CreationForm, facts: CreationFormFacts):
       }
     } else if (slot.required && !requiredAllowed(key)) {
       problems.push(creationProblem('creation_required_not_allowed', key));
+    }
+
+    if (slot.minDate === 'today') {
+      const allowed =
+        slot.preset === null &&
+        (key === 'deadline' ||
+          (facts.definitions !== undefined
+            ? minDateAllowed(key, facts.definitions)
+            : fieldId !== null));
+      if (!allowed) {
+        problems.push(creationProblem('creation_min_date_not_allowed', key));
+      }
     }
   }
 

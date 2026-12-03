@@ -1,5 +1,5 @@
-import { ListTodo, Plus } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { CheckCircle2, ListTodo, Plus } from 'lucide-react';
+import { ui, type TaskListMode } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Empty,
@@ -11,28 +11,50 @@ import {
 } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Первый вход в «Задачи» без единой задачи (#311, вопрос владельца
- *  «пустой канбан — best practice?»): по NN/g пустое состояние объясняет,
- *  ЧТО здесь будет и даёт главное действие. Доска остаётся видна под
- *  карточкой (структура колонок понятна сразу), поверх — пояснение и
- *  «Создать задачу». С первой задачей карточка исчезает сама. */
-export function TasksEmpty({ onCreate, className }: { onCreate: () => void; className?: string }) {
+/**
+ * Пустое состояние «Задач» (#311, #438):
+ * - в режиме «Мои действия» — «Всё разобрано» и быстрый переход в «Все мои»;
+ * - в остальных режимах — пояснение и кнопка «Создать задачу».
+ */
+export function TasksEmpty({
+  onCreate,
+  mode,
+  onShowAllMine,
+  className,
+}: {
+  onCreate?: () => void;
+  mode?: TaskListMode;
+  onShowAllMine?: () => void;
+  className?: string;
+}) {
+  const myActions = mode === 'my_actions';
   return (
     <Empty
       className={cn('max-w-md flex-none rounded-2xl border border-border bg-card p-8', className)}
     >
       <EmptyHeader>
         <EmptyMedia variant="icon">
-          <ListTodo strokeWidth={1.75} />
+          {myActions ? <CheckCircle2 strokeWidth={1.75} /> : <ListTodo strokeWidth={1.75} />}
         </EmptyMedia>
-        <EmptyTitle className="text-base">{ui.tasks.boardEmptyTitle}</EmptyTitle>
-        <EmptyDescription>{ui.tasks.boardEmptyText}</EmptyDescription>
+        <EmptyTitle className="text-base">
+          {myActions ? ui.tasks.myActionsEmptyTitle : ui.tasks.boardEmptyTitle}
+        </EmptyTitle>
+        <EmptyDescription>
+          {myActions ? ui.tasks.myActionsEmptyText : ui.tasks.boardEmptyText}
+        </EmptyDescription>
       </EmptyHeader>
-      <EmptyContent>
-        <Button onClick={onCreate}>
-          <Plus data-icon="inline-start" />
-          {ui.tasks.createTask}
-        </Button>
+      <EmptyContent className="flex flex-wrap items-center justify-center gap-2">
+        {myActions && onShowAllMine ? (
+          <Button variant="outline" onClick={onShowAllMine}>
+            {ui.tasks.showAllMine}
+          </Button>
+        ) : null}
+        {onCreate ? (
+          <Button onClick={onCreate}>
+            <Plus data-icon="inline-start" />
+            {ui.tasks.createTask}
+          </Button>
+        ) : null}
       </EmptyContent>
     </Empty>
   );
