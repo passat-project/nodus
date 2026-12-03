@@ -4,8 +4,54 @@ import type { FormulaDependency } from '@nodus/formula-engine';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { RegistryFormulaValues } from '../../registries/ports/registry-formula-values.port.js';
+import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
 import type { FormulaRecordData } from '../ports/record-values.port.js';
+import type { FormulaContextCache } from './formula-context.service.js';
+
+/**
+ * Проверяет видимость всех непустых контекстов синтетического хоста (`hostData`,
+ * в т.ч. снимка удалённой строки реестра `registry_row_deleted` #636) глазами `actor`.
+ * Предотвращает обход видимости секретных проектов, папок, задач, писем и закрытых
+ * реестров в `FormulaContextService.build` (fail-closed → `false`).
+ */
+export async function isSyntheticHostVisible(
+  host: FormulaRecordData,
+  actor: ProjectActor,
+  deps: {
+    record: (
+      kind: FormulaHostKind,
+      id: string,
+      actor: ProjectActor | undefined,
+      tx: TransactionClient | undefined,
+      cache: FormulaContextCache,
+    ) => Promise<FormulaRecordData | null>;
+    registryReader?: RegistryReader;
+  },
+  tx: TransactionClient | undefined,
+  cache: FormulaContextCache,
+): Promise<boolean> {
+  if (host.kind === 'registry_row' && host.placeId) {
+    if (!deps.registryReader) return false;
+    if (!(await deps.registryReader.canViewRegistry(host.placeId, actor))) return false;
+  }
+  if (host.projectId) {
+    if (!(await deps.record('project', host.projectId, actor, tx, cache))) return false;
+  }
+  if (host.nodeId) {
+    const node = await deps.record('node', host.nodeId, actor, tx, cache);
+    if (!node) return false;
+    if (host.projectId !== null && node.projectId !== host.projectId) return false;
+  }
+  if (host.parentId) {
+    const parentKind: FormulaHostKind = host.kind === 'node' ? 'node' : 'task';
+    if (!(await deps.record(parentKind, host.parentId, actor, tx, cache))) return false;
+  }
+  if (host.letterId) {
+    if (!(await deps.record('letter', host.letterId, actor, tx, cache))) return false;
+  }
+  return true;
+}
 
 /**
  * Предзагружает строки реестров для всех узлов `registry_lookup` (ВПР, #636)
@@ -103,4 +149,53 @@ export function withOverride(
     ...(nodeId === undefined ? {} : { nodeId }),
     ...(parentId === undefined ? {} : { parentId }),
   };
+}
+
+/**
+ * Состав «задач папки» с подменой места (move-preview, Р10): задача,
+ * которую переносят, ещё лежит в старой папке БД. Без этой подмены дифф
+ * показывал бы старую папку с ушедшей задачей и новую — без неё.
+ */
+export async function resolveNodeTasksAt(
+  nodeId: string,
+  projectId: string | null,
+  override: FormulaPreviewOverride | undefined,
+  deps: {
+    nodeTasks: (
+      nodeId: string,
+      projectId: string | null,
+      tx?: TransactionClient,
+    ) => Promise<FormulaRecordData[]>;
+    record: (
+      kind: FormulaHostKind,
+      id: string,
+      actor: ProjectActor | undefined,
+      tx: TransactionClient | undefined,
+      cache: FormulaContextCache,
+    ) => Promise<FormulaRecordData | null>;
+  },
+  tx: TransactionClient | undefined,
+  cache: FormulaContextCache,
+): Promise<FormulaRecordData[]> {
+  const rows = await deps.nodeTasks(nodeId, projectId, tx);
+  const moved = override?.taskNode;
+  if (!moved) return rows;
+  const movedOut = new Set<string>();
+  const movedIn: string[] = [];
+  for (const [taskId, target] of Object.entries(moved)) {
+    if (target === nodeId) movedIn.push(taskId);
+    else movedOut.add(taskId);
+  }
+  if (movedOut.size === 0 && movedIn.length === 0) return rows;
+  const kept = rows.filter((row) => !movedOut.has(row.id));
+  const present = new Set(kept.map((row) => row.id));
+  for (const taskId of movedIn) {
+    if (present.has(taskId)) continue;
+    const record = await deps.record('task', taskId, undefined, tx, cache);
+    if (!record || record.confidential) continue;
+    if ((record.projectId ?? null) !== projectId) continue;
+    kept.push(withOverride(record, override));
+    present.add(taskId);
+  }
+  return kept;
 }

@@ -11,6 +11,10 @@ import {
   type RegistryFormulaValues,
 } from '../../registries/ports/registry-formula-values.port.js';
 import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import {
   RECORD_VALUES_READER,
   type FormulaRecordData,
   type RecordReadOptions,
@@ -22,8 +26,10 @@ import { buildDepKeys, type FormulaDepKey } from './formula-dep-keys.js';
 import { companyRecord, neededSources, resolveRefSource } from './formula-context.helpers.js';
 import {
   folderChainOf,
+  isSyntheticHostVisible,
   nearestFolderOf,
   preloadRegistryLookups,
+  resolveNodeTasksAt,
   withOverride,
 } from './formula-context.registries.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
@@ -83,6 +89,9 @@ export class FormulaContextService {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_FORMULA_VALUES))
     private readonly registries?: RegistryFormulaValues,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registryReader?: RegistryReader,
   ) {}
 
   /** Контекст хоста; null — записи нет или она не видна актору (404). */
@@ -97,6 +106,16 @@ export class FormulaContextService {
     const selection: RecordReadOptions | undefined = actor ? { actor } : undefined;
     const loaded = args.hostData ?? (await this.record(hostKind, hostId, actor, tx, cache));
     if (!loaded) return null;
+    if (args.hostData && actor) {
+      const visible = await isSyntheticHostVisible(
+        loaded,
+        actor,
+        { record: this.record.bind(this), registryReader: this.registryReader },
+        tx,
+        cache,
+      );
+      if (!visible) return null;
+    }
     const host = withOverride(loaded, override);
 
     const deps = asts.flatMap((ast) => this.engine.extractDeps(ast));
@@ -140,7 +159,14 @@ export class FormulaContextService {
       if (nodeId && folder) {
         // Задачи папки фильтруются проектом самой папки (A7-2): узел и его
         // задачи обязаны жить в одном проекте.
-        const rows = await this.nodeTasksAt(nodeId, folder.projectId, override, tx, cache);
+        const rows = await resolveNodeTasksAt(
+          nodeId,
+          folder.projectId,
+          override,
+          { nodeTasks: this.reader.nodeTasks.bind(this.reader), record: this.record.bind(this) },
+          tx,
+          cache,
+        );
         if (rows.length > FORMULA_LIMITS.selection) overflowed = true;
         related.set('node_tasks', rows);
       }
@@ -317,44 +343,5 @@ export class FormulaContextService {
     const promise = this.reader.projectNodes(projectId, tx);
     cache.nodes.set(projectId, promise);
     return promise;
-  }
-
-  /**
-   * Состав «задач папки» с подменой места (move-preview, Р10): задача,
-   * которую переносят, ещё лежит в старой папке БД. Без этой подмены дифф
-   * показывал бы старую папку с ушедшей задачей и новую — без неё, то есть
-   * обещал бы не то, что пересчитает перенос.
-   */
-  private async nodeTasksAt(
-    nodeId: string,
-    projectId: string | null,
-    override: FormulaPreviewOverride | undefined,
-    tx: TransactionClient | undefined,
-    cache: FormulaContextCache,
-  ): Promise<FormulaRecordData[]> {
-    const rows = await this.reader.nodeTasks(nodeId, projectId, tx);
-    const moved = override?.taskNode;
-    if (!moved) return rows;
-    const movedOut = new Set<string>();
-    const movedIn: string[] = [];
-    for (const [taskId, target] of Object.entries(moved)) {
-      if (target === nodeId) movedIn.push(taskId);
-      else movedOut.add(taskId);
-    }
-    if (movedOut.size === 0 && movedIn.length === 0) return rows;
-    const kept = rows.filter((row) => !movedOut.has(row.id));
-    const present = new Set(kept.map((row) => row.id));
-    for (const taskId of movedIn) {
-      if (present.has(taskId)) continue;
-      // Видимость выборки — та же, что у `nodeTasks` (В1, A7-2):
-      // конфиденциальные задачи и задачи чужого проекта в агрегат не
-      // попадают ни у кого.
-      const record = await this.record('task', taskId, undefined, tx, cache);
-      if (!record || record.confidential) continue;
-      if ((record.projectId ?? null) !== projectId) continue;
-      kept.push(withOverride(record, override));
-      present.add(taskId);
-    }
-    return kept;
   }
 }
