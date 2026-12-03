@@ -1,9 +1,21 @@
 import { Info, MessageSquare } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { ConversationListItem, TaskDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import {
+  isPersonalTabId,
+  ui,
+  type ConversationListItem,
+  type PinnedCardTab,
+  type TaskDetail,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { CardAddTabPopover } from '../../../shared/card-tabs/card-add-tab-popover.js';
+import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
+import type {
+  CardTabHostContext,
+  CardTabRelatedTask,
+} from '../../../shared/card-tabs/card-tabs-model.js';
+import type { CardSourceTabsBundle } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
 import { FileTypeIcon } from '../../../shared/files/file-type-icon.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
@@ -18,14 +30,17 @@ import { TaskDiscussion } from './task-discussion.js';
 import { fileIdOf, fileTabId, type TaskTabId, type TaskTabsState } from '../lib/task-tabs.js';
 
 /**
- * Правая зона карточки задачи (#746): общий движок областей вкладок.
- * «Чат» — постоянная вкладка, вложения — закрываемые; меню карточки и
- * «О задаче» — в правом слоте ПОСЛЕДНЕЙ области (там же, где раньше был
- * тоггл), а не в каждой полосе. Содержимое вкладок монтируется один раз и
- * переезжает между областями без ремаунта (лента/страница/зум живы).
+ * Правая зона карточки задачи (#746, #637): общий движок областей вкладок.
+ * «Чат» — постоянная вкладка, закреплённые типом — неснимаемые, личные через «+»
+ * и вложения — закрываемые; меню карточки и «О задаче» — в правом слоте ПОСЛЕДНЕЙ
+ * области. Содержимое вкладок монтируется один раз и переезжает между областями
+ * без ремаунта (лента/страница/зум живы).
  */
 export function TaskCardSideTabs({
   task,
+  host,
+  sourceTabs,
+  relatedTasks = [],
   tabs,
   conversation,
   aboutOpen,
@@ -41,9 +56,14 @@ export function TaskCardSideTabs({
   layoutButton,
   onActivate,
   onClose,
+  onAddCustomTab,
+  onRemoveCustomTab,
   onToggleAbout,
 }: {
   task: TaskDetail;
+  host?: CardTabHostContext;
+  sourceTabs?: CardSourceTabsBundle;
+  relatedTasks?: readonly CardTabRelatedTask[];
   tabs: TaskTabsState;
   conversation?: ConversationListItem;
   aboutOpen: boolean;
@@ -61,6 +81,8 @@ export function TaskCardSideTabs({
   layoutButton?: ReactNode;
   onActivate: (tab: TaskTabId) => void;
   onClose: (fileId: string) => void;
+  onAddCustomTab?: (tab: PinnedCardTab, groupId?: string) => void;
+  onRemoveCustomTab?: (runtimeTabId: string) => void;
   onToggleAbout: () => void;
 }) {
   const openFullscreen = useViewerStore((s) => s.open);
@@ -71,6 +93,7 @@ export function TaskCardSideTabs({
       icon: <MessageSquare className="size-3.5 shrink-0 opacity-80" />,
       badge: conversation?.unreadCount,
     },
+    ...(sourceTabs?.tabDefs ?? []),
     ...tabs.files.map((file) => ({
       id: fileTabId(file.fileId),
       label: file.name,
@@ -85,6 +108,17 @@ export function TaskCardSideTabs({
 
   const panel = (tabId: string) => {
     if (tabId === 'chat') return <TaskDiscussion taskId={task.id} />;
+    const sourceEntry = sourceTabs?.byRuntimeId.get(tabId);
+    if (sourceEntry && host) {
+      return (
+        <CardSourceTabBody
+          tab={sourceEntry.tab}
+          host={host}
+          relatedTasks={relatedTasks}
+          subtasks={task.subtasks}
+        />
+      );
+    }
     const fileId = fileIdOf(tabId as TaskTabId);
     const file = fileId ? tabs.files.find((entry) => entry.fileId === fileId) : undefined;
     return file ? (
@@ -114,7 +148,22 @@ export function TaskCardSideTabs({
         groupMin={groupMin}
         hintText={hintText}
         layoutButton={layoutButton}
+        trailing={
+          host && sourceTabs && onAddCustomTab
+            ? (group) => (
+                <CardAddTabPopover
+                  host={host}
+                  currentCount={sourceTabs.customCount}
+                  onAdd={(tab) => onAddCustomTab(tab, group.id)}
+                />
+              )
+            : undefined
+        }
         onCloseTab={(tabId) => {
+          if (isPersonalTabId(tabId)) {
+            onRemoveCustomTab?.(tabId);
+            return;
+          }
           const fileId = fileIdOf(tabId as TaskTabId);
           if (fileId) onClose(fileId);
         }}

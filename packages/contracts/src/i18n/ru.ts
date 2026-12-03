@@ -3,6 +3,7 @@ import { accessStrings } from './ru-access.js';
 import { desktopStrings } from './ru-desktop.js';
 import { assistantStrings } from './ru-assistant.js';
 import { automationStrings } from './ru-automation.js';
+import { cardTabsStrings } from './ru-card-tabs.js';
 import { chatStrings } from './ru-chat.js';
 import { lettersStrings } from './ru-correspondence.js';
 import { counterpartiesStrings } from './ru-crm.js';
@@ -264,6 +265,8 @@ export const ui = {
   counterparties: counterpartiesStrings,
   projects: projectsStrings,
   registries: registriesStrings,
+  /** Вкладки карточки из источников (#637): реестры, списки, чаты, связи. */
+  cardSourceTabs: cardTabsStrings,
   kb: kbStrings,
   search: searchStrings,
   chat: chatStrings,

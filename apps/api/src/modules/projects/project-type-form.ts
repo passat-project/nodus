@@ -10,6 +10,7 @@ import {
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
+import { assertDefaultTabsForHost } from '../../core/lists/card-default-tabs.helper.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { emitProjectTypeChanged, emitProjectTypeCopied } from './project-type-events.js';
@@ -85,7 +86,12 @@ export async function createProjectType(
     ...(dto.icon !== undefined ? { icon: dto.icon } : {}),
     ...(dto.color !== undefined ? { color: dto.color } : {}),
     ...(form !== undefined ? { form } : {}),
-    ...(source ? { kindIds: source.kindIds === null ? null : [...source.kindIds] } : {}),
+    ...(source
+      ? {
+          kindIds: source.kindIds === null ? null : [...source.kindIds],
+          defaultTabs: structuredClone(source.defaultTabs ?? []),
+        }
+      : {}),
   };
   const created = await deps.types.create(tx, input);
   if (form !== undefined) {
@@ -157,6 +163,9 @@ export async function updateProjectType(
         typeId: id,
       });
     }
+  }
+  if (dto.defaultTabs !== undefined) {
+    assertDefaultTabsForHost(dto.defaultTabs, 'project');
   }
   const updated = await deps.types.update(tx, id, dto);
   if (!updated) throw DomainException.notFound('Project type not found');

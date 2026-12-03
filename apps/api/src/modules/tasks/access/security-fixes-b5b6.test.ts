@@ -32,6 +32,7 @@ const BASE_TYPE: ProcessType = {
     card: { hiddenBlocks: [], roleLabels: {} },
     access: { view: null, create: null, taskVisibility: 'restricted', taskVisibilityRoles: [] },
     creation: { excludedProjectTypeIds: [], folderKindId: null, withoutProject: true },
+    defaultTabs: [],
   },
   creationForm: {
     fields: [

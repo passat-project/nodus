@@ -15,14 +15,13 @@ import {
   REGISTRY_LIST_EXPORT_SOURCE,
   TASK_LIST_EXPORT_SOURCE,
 } from './list-export-source.port.js';
-import { SavedViewsRepository } from './saved-views.repository.js';
-import { SavedViewsService } from './saved-views.service.js';
 import { ViewsController } from './views.controller.js';
 import { ViewsExportQueue } from './views-export.queue.js';
 import { ViewsExportWorker } from './views-export.worker.js';
+import { ViewsPortsModule } from './views-ports.module.js';
 
 /**
- * Модуль views (#435): сохранённые настройки списков (виды трёх уровней) и
+ * Модуль views (#435, #637): сохранённые настройки списков (виды трёх уровней) и
  * выгрузка CSV. Строки сущностей модуль не читает — только через источники
  * LIST_EXPORT_SOURCE (реализации — порты модулей-владельцев, I3). Таблицы
  * saved_views/list_exports — собственные; фичефлага нет (платформенная
@@ -30,6 +29,7 @@ import { ViewsExportWorker } from './views-export.worker.js';
  */
 @Module({
   imports: [
+    ViewsPortsModule,
     TasksPortsModule,
     CorrespondencePortsModule,
     ProjectsPortsModule,
@@ -39,8 +39,6 @@ import { ViewsExportWorker } from './views-export.worker.js';
   ],
   controllers: [ViewsController],
   providers: [
-    SavedViewsRepository,
-    SavedViewsService,
     ListExportsRepository,
     ViewsExportQueue,
     ViewsExportWorker,
@@ -63,5 +61,6 @@ import { ViewsExportWorker } from './views-export.worker.js';
       ],
     },
   ],
+  exports: [ViewsPortsModule],
 })
 export class ViewsModule {}

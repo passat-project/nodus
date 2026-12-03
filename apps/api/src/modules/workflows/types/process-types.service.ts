@@ -17,6 +17,7 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { assertDefaultTabsForHost } from '../../../core/lists/card-default-tabs.helper.js';
 import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
@@ -215,10 +216,14 @@ export class ProcessTypesService {
     const type = await this.repo.findById(id);
     if (!type) throw DomainException.notFound('Process type not found');
     // Каталог писем системный (#55): маршрут, доступ и нумерация — только
-    // чтение до #463/#464. Исключение — «Где создаётся» (#665): связь с
-    // типами проектов письмам нужна уже сейчас, одна на оба вида записей.
-    const creationOnly = Object.keys(body).length === 1 && body.creation !== undefined;
-    if (!creationOnly) assertLetterCatalogEditable(type);
+    // чтение до #463/#464. Исключения — «Где создаётся» (#665) и «Вкладки карточки»
+    // (#637): обе настройки не меняют системный маршрут писем.
+    const keys = Object.keys(body);
+    const letterAllowedOnly = keys.every((key) => key === 'creation' || key === 'defaultTabs');
+    if (!letterAllowedOnly) assertLetterCatalogEditable(type);
+    if (body.defaultTabs !== undefined) {
+      assertDefaultTabsForHost(body.defaultTabs, type.category as 'task' | 'letter');
+    }
     const access = body.access;
     if (isDefaultProcessType(type) && access && (access.view !== null || access.create !== null)) {
       throw new DomainException(ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED, 'Default type is locked', {
@@ -227,9 +232,9 @@ export class ProcessTypesService {
     }
     const config = { ...normalizeTypeConfig(type.config), ...body };
     await this.txRunner.run(async (tx) => {
-      // «Где создаётся» — не настройка маршрута (#665): не помечаем тип
-      // настроенным вручную, иначе системный каталог перестанет получать ревизии.
-      await this.repo.updateConfig(tx, id, config, { markCustomized: !creationOnly });
+      // «Где создаётся» и «Вкладки карточки» — не правка маршрута (#665, #637):
+      // системный каталог продолжит получать ревизии.
+      await this.repo.updateConfig(tx, id, config, { markCustomized: !letterAllowedOnly });
       await this.eventBus.emit(
         tx,
         WORKFLOW_EVENTS.TYPE_UPDATED,

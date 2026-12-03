@@ -1,4 +1,12 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useContext } from 'react';
+import {
+  QueryClient,
+  QueryClientContext,
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type {
   CreateSavedViewBody,
   ListEntity,
@@ -17,9 +25,39 @@ import { api } from '../../api-client.js';
 export const savedViewsKeys = {
   all: ['views'] as const,
   journal: (entity?: ListEntity) => [...savedViewsKeys.all, 'journal', entity ?? 'any'] as const,
+  catalog: (entity?: ListEntity) => [...savedViewsKeys.all, 'catalog', entity ?? 'any'] as const,
+  detail: (id: string) => [...savedViewsKeys.all, 'detail', id] as const,
   project: (projectId: string) => [...savedViewsKeys.all, 'project', projectId] as const,
   registry: (registryId: string) => [...savedViewsKeys.all, 'registry', registryId] as const,
 };
+
+/** Запасной клиент для изолированных unit-тестов без QueryClientProvider (enabled: false). */
+const FALLBACK_QUERY_CLIENT = new QueryClient();
+
+/** Каталог доступных сохранённых списков для пикеров вкладок карточки (#637). */
+export function useCatalogSavedViews(entity?: ListEntity, enabled = true) {
+  const client = useContext(QueryClientContext);
+  return useQuery(
+    {
+      queryKey: savedViewsKeys.catalog(entity),
+      queryFn: () => api<SavedView[]>(`/views?catalog=true${entity ? `&entity=${entity}` : ''}`),
+      enabled: Boolean(client) && enabled,
+      staleTime: 30_000,
+    },
+    client ?? FALLBACK_QUERY_CLIENT,
+  );
+}
+
+/** Один сохранённый список по id для вкладки карточки (#637); чужой/удалённый → 404. */
+export function useSavedView(id: string | null) {
+  return useQuery({
+    queryKey: savedViewsKeys.detail(id ?? ''),
+    queryFn: () => api<SavedView>(`/views/${id}`),
+    enabled: Boolean(id),
+    staleTime: 30_000,
+    retry: false,
+  });
+}
 
 /** Личные виды журнала (сущность — по желанию). */
 export function useJournalSavedViews(entity?: ListEntity) {

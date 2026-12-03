@@ -9,6 +9,7 @@ import { projectRefSchema } from '../projects/project.schemas.js';
 import { taskStageSchema } from '../tasks/task.schemas.js';
 import { pressRoundViewSchema } from '../workflows/press.js';
 import { letterDirectionSchema, processTypeRefSchema } from '../workflows/process-type.schemas.js';
+import { pinnedCardTabsSchema } from '../views/card-tabs.schemas.js';
 import { letterSentEmailsSchema, letterSignMethodSchema } from './outgoing-constants.js';
 
 /**
@@ -337,6 +338,8 @@ export const letterDetailSchema = letterListItemSchema.extend({
   mailSendConfigured: z.boolean().optional(),
   /** Значение компании «Подписанты исходящих» для предзаполнения окон (#464). */
   defaultSigners: z.array(userRefSchema).optional(),
+  /** Закреплённые типом письма вкладки карточки (отфильтрованы сервером по правам, #637). */
+  defaultTabs: pinnedCardTabsSchema.optional(),
 });
 export type LetterDetail = z.infer<typeof letterDetailSchema>;
 

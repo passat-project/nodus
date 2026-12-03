@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
@@ -6,7 +6,9 @@ import { ChatPortsModule } from '../chat/chat-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
+import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { LetterFileAccess } from './access/letter-file-access.js';
 import { LetterFieldValuesCleanupHandler } from './events/letter-field-values-cleanup.handler.js';
@@ -130,6 +132,8 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     TasksPortsModule,
     // Read-порт чата (#465): батчевый индикатор «Новое в чате» для строк журнала.
     ChatPortsModule,
+    forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => ViewsPortsModule),
     MailModule,
   ],
   controllers: [

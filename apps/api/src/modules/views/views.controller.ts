@@ -33,10 +33,11 @@ import { SavedViewsService } from './saved-views.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
 
-/** Рамка чтения настроек: журнал / проект / тип / реестр (#435, #636). */
+/** Рамка чтения настроек: журнал / проект / тип / реестр / каталог вкладок (#435, #636, #637). */
 const viewsQuerySchema = z
   .object({
     journal: z.enum(['true', 'false']).optional(),
+    catalog: z.enum(['true', 'false']).optional(),
     projectId: z.uuid().optional(),
     typeId: z.uuid().optional(),
     registryId: z.uuid().optional(),
@@ -44,13 +45,14 @@ const viewsQuerySchema = z
   })
   .refine(
     (q) =>
-      Number(Boolean(q.journal)) +
+      Number(q.journal === 'true') +
+        Number(q.catalog === 'true') +
         Number(Boolean(q.projectId)) +
         Number(Boolean(q.typeId)) +
         Number(Boolean(q.registryId)) ===
       1,
     {
-      message: 'ровно одна рамка: journal | projectId | typeId | registryId',
+      message: 'ровно одна рамка: journal | catalog | projectId | typeId | registryId',
     },
   );
 
@@ -82,6 +84,12 @@ export class ViewsController {
     @Query({ schema: viewsQuerySchema, pipes: [new ZodValidationPipe(viewsQuerySchema)] })
     q: z.infer<typeof viewsQuerySchema>,
   ): Promise<SavedView[]> {
+    if (q.catalog === 'true') {
+      return this.views.list(user, {
+        kind: 'catalog',
+        ...(q.entity ? { entity: q.entity } : {}),
+      });
+    }
     if (q.projectId) {
       return this.views.list(user, {
         kind: 'project',
@@ -180,5 +188,13 @@ export class ViewsController {
     @Param('id', uuid) id: string,
   ): Promise<ListExportStatus> {
     return this.exports.statusOf(user, id);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Чтение одного сохранённого списка по id (вкладки карточки #637)' })
+  @ApiOkResponse({ standardSchema: savedViewSchema })
+  @ApiErrors(400, 401, 404)
+  getById(@GetUser() user: AuthUser, @Param('id', uuid) id: string): Promise<SavedView> {
+    return this.views.getById(user, id);
   }
 }

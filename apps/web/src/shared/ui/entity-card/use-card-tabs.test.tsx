@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { useUiPrefsStore } from '../../preferences/ui-prefs-store.js';
 import { mergeAllGroups, splitActiveTab } from './card-tabs-actions.js';
-import { useCardTabs } from './use-card-tabs.js';
+import { useCardTabs, usePersonalCustomTabs } from './use-card-tabs.js';
 
 const STABLE = ['structure', 'tasks', 'about'] as const;
 
@@ -205,5 +205,84 @@ describe('useCardTabs: опоздавший стабильный состав (#
       rerender(<Harness defaultActive="tasks" stableTabs={[...STABLE]} />);
     });
     expect(screen.getByTestId('actives').textContent).toBe('structure');
+  });
+});
+
+function CustomTabsHarness() {
+  const custom = usePersonalCustomTabs('task');
+  const stableTabs = ['chat', ...custom.map((t) => `personal:${t.id}`)];
+  const tabs = useCardTabs({ kind: 'task', stableTabs, defaultActive: 'chat' });
+  return (
+    <>
+      <span data-testid="custom-groups">
+        {tabs.state.groups.map((g) => g.tabs.join('+')).join('|')}
+      </span>
+      <span data-testid="custom-active">{tabs.state.groups[0]?.active ?? ''}</span>
+      <button
+        type="button"
+        onClick={() =>
+          tabs.addCustomTab({
+            id: 'my-1',
+            title: 'Связанные',
+            source: { kind: 'related_records' },
+          })
+        }
+      >
+        add-custom
+      </button>
+      <button type="button" onClick={() => tabs.removeCustomTab('personal:my-1')}>
+        remove-custom
+      </button>
+    </>
+  );
+}
+
+describe('useCardTabs: личные вкладки customTabs (#637)', () => {
+  afterEach(async () => {
+    cleanup();
+    await act(async () => useUiPrefsStore.setState({ personal: {}, company: {} }));
+  });
+
+  it('addCustomTab добавляет и активирует вкладку в prefs, removeCustomTab удаляет её', async () => {
+    render(<CustomTabsHarness />);
+    expect(screen.getByTestId('custom-groups').textContent).toBe('chat');
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'add-custom' }).click();
+    });
+    expect(screen.getByTestId('custom-groups').textContent).toBe('chat+personal:my-1');
+    expect(screen.getByTestId('custom-active').textContent).toBe('personal:my-1');
+    expect(useUiPrefsStore.getState().personal.cardTabs?.task?.customTabs).toHaveLength(1);
+
+    await act(async () => {
+      screen.getByRole('button', { name: 'remove-custom' }).click();
+    });
+    expect(screen.getByTestId('custom-groups').textContent).toBe('chat');
+    expect(screen.getByTestId('custom-active').textContent).toBe('chat');
+    expect(useUiPrefsStore.getState().personal.cardTabs?.task?.customTabs).toBeUndefined();
+  });
+
+  it('асинхронная подгрузка pinned:* в 2-областном проекте кладёт её в правую рабочую область и до personal:* (#637)', async () => {
+    const defaultGroups = [['about'], ['structure', 'tasks']];
+    const { rerender } = render(
+      <Harness
+        defaultGroups={defaultGroups}
+        stableTabs={['about', 'structure', 'tasks', 'personal:my-1']}
+      />,
+    );
+    expect(screen.getByTestId('groups').textContent).toBe('about|structure+tasks+personal:my-1');
+
+    // После загрузки детали проекта пришла закреплённая вкладка типа.
+    await act(async () => {
+      rerender(
+        <Harness
+          defaultGroups={defaultGroups}
+          stableTabs={['about', 'structure', 'tasks', 'pinned:p1', 'personal:my-1']}
+        />,
+      );
+    });
+    expect(screen.getByTestId('groups').textContent).toBe(
+      'about|structure+tasks+pinned:p1+personal:my-1',
+    );
   });
 });

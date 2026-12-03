@@ -13,8 +13,9 @@
   рамки (`journal` / `project` / `type_default` / `registry` #636). Рамка — место хранения:
   «снять нельзя» (проектная вкладка всегда фильтруется своим projectId, а вид
   реестра — своим `registryId` с проверкой прав через `REGISTRY_READER` fail-closed).
-  Уровень `project` создаётся только руководством проекта (manager/assistant или
-  `project.manage`), `personal` — участником рамки (в журнале — любой; в реестре —
+  Уровень `project` создаётся только руководством видимого проекта (сначала
+  проверяется видимость проекта через `freshViewScopeFor` — Т1, затем
+  manager/assistant или `project.manage`), `personal` — участником рамки (в журнале — любой; в реестре —
   имеющий право просмотра), `type_default` — `workflow.manage`.
   Секретный проект или недоступный реестр — 404 без оракула.
 - `list-export.service.ts` + `views-export.queue/worker.ts` — CSV-выгрузка
@@ -34,6 +35,11 @@
 ## Контракты
 
 - `GET /views?journal=true[&entity=]` — личные настройки журнала;
+  `GET /views?catalog=true[&entity=]` (#637) — каталог доступных сохранённых
+  списков для вкладок карточек (видимые `type_default` + личные журнальные, без
+  `registry_row`); `GET /views/:id` (#637) — чтение одного сохранённого вида с
+  единой fail-closed проверкой видимости (чужой/скрытый — 404 без оракула;
+  порт `SAVED_VIEW_READER` в `views-ports.module.ts` для фильтрации `defaultTabs`);
   `GET /views?projectId=` — общие проектные + личные пользователя + списки
   типов, создаваемых в этом проекте (#665 «где создаётся»); `GET
 /views?typeId=` — каталог настроек типа (только `workflow.manage`).

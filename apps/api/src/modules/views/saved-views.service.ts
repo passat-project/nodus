@@ -62,15 +62,20 @@ export class SavedViewsService {
   }
 
   /** Настройки рамки: журнал (личные), проект (общие + личные + списки типов,
-   * создаваемых в проекте), тип (каталог настройщика). */
+   * создаваемых в проекте), тип (каталог настройщика), реестр (личные),
+   * каталог (`catalog` — видимые типовые списки + личные журнальные для пикеров вкладок #637). */
   async list(
     user: AuthUser,
     frame:
       | { kind: 'journal'; entity?: ListEntity }
       | { kind: 'project'; projectId: string; entity?: ListEntity }
       | { kind: 'type'; typeId: string }
-      | { kind: 'registry'; registryId: string },
+      | { kind: 'registry'; registryId: string }
+      | { kind: 'catalog'; entity?: ListEntity },
   ): Promise<SavedView[]> {
+    if (frame.kind === 'catalog') {
+      return this.listCatalog(user, frame.entity);
+    }
     if (frame.kind === 'journal') {
       return (await this.repo.personalOf(user.id, frame.entity)).map(savedViewDto);
     }
@@ -110,6 +115,85 @@ export class SavedViewsService {
   async remove(user: AuthUser, id: string): Promise<void> {
     const row = await this.rowForWrite(user, id);
     await this.repo.remove(row.id);
+  }
+
+  /** Чтение одного сохранённого списка по id (вкладки карточки #637): чужой/скрытый — 404 без оракула. */
+  async getById(user: AuthUser, id: string): Promise<SavedView> {
+    const row = await this.repo.findById(id);
+    if (!row || !(await this.canViewRow(user, row))) {
+      throw DomainException.notFound('Saved view not found');
+    }
+    return savedViewDto(row);
+  }
+
+  /** Проверка видимости сохранённого списка по id для серверной фильтрации `defaultTabs` (#637). */
+  async canViewById(
+    actor: { id: string; permissions: readonly string[] },
+    id: string,
+  ): Promise<boolean> {
+    const row = await this.repo.findById(id);
+    if (!row) return false;
+    return this.canViewRow(actor, row);
+  }
+
+  /** Каталог доступных списков для пикера вкладок (#637): видимые `type_default` + личные журнальные. */
+  private async listCatalog(user: AuthUser, entity?: ListEntity): Promise<SavedView[]> {
+    const [personal, candidates] = await Promise.all([
+      this.repo.personalOf(user.id, entity),
+      this.repo.allTypeDefaults(),
+    ]);
+    const isAdmin = user.permissions.includes(Permission.WORKFLOW_MANAGE);
+    const visibleTypeDefaults: typeof candidates = [];
+    for (const row of candidates) {
+      if (entity && row.entity !== entity) continue;
+      if (row.entity === 'registry_row' || row.typeId === null) continue;
+      const type = await this.catalog.typeById(row.typeId);
+      if (!type || type.archivedAt) continue;
+      if (
+        !isAdmin &&
+        (!this.catalog.isTypeVisibleFor || !(await this.catalog.isTypeVisibleFor(type.id, user.id)))
+      ) {
+        continue;
+      }
+      visibleTypeDefaults.push(row);
+    }
+    const personalFiltered = personal.filter((row) => row.entity !== 'registry_row');
+    return [...visibleTypeDefaults, ...personalFiltered].map(savedViewDto);
+  }
+
+  /** Единая проверка видимости строки `saved_views` без оракула (I8, fail-closed, #637). */
+  private async canViewRow(
+    actor: { id: string; permissions: readonly string[] },
+    row: NonNullable<Awaited<ReturnType<SavedViewsRepository['findById']>>>,
+  ): Promise<boolean> {
+    if (row.level === 'personal') {
+      if (row.ownerId !== actor.id) return false;
+      if (row.scopeKind === 'journal') return true;
+      if (row.scopeKind === 'project') {
+        return row.projectId ? (await this.frameRole(actor, row.projectId)) !== 'hidden' : false;
+      }
+      if (row.scopeKind === 'registry') {
+        return Boolean(
+          row.registryId &&
+          this.registries &&
+          (await this.registries.canViewRegistry(row.registryId, actor)),
+        );
+      }
+      return false;
+    }
+    if (row.level === 'project') {
+      if (!row.projectId) return false;
+      return (await this.frameRole(actor, row.projectId)) !== 'hidden';
+    }
+    if (row.level === 'type_default') {
+      if (!row.typeId) return false;
+      const type = await this.catalog.typeById(row.typeId);
+      if (!type || type.archivedAt) return false;
+      if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) return true;
+      if (!this.catalog.isTypeVisibleFor) return false;
+      return this.catalog.isTypeVisibleFor(type.id, actor.id);
+    }
+    return false;
   }
 
   private async assertCanWrite(
@@ -161,10 +245,18 @@ export class SavedViewsService {
     return row;
   }
 
-  /** Роль пользователя в рамке проекта: руководство / участник / видит /
-   * скрыт (секретный без участия — как несуществующий). */
-  private async frameRole(user: AuthUser, projectId: string): Promise<FrameRole> {
-    const roles = await this.projects.rolesIn(user.id, [projectId]);
+  /** Роль пользователя в рамке проекта: сначала проверяем видимость проекта
+   * (Т1: `project.manage` без `project.view_secret` не пробивает секретный проект),
+   * затем — роль руководства/участника/наблюдателя. */
+  private async frameRole(
+    user: { id: string; permissions: readonly string[] },
+    projectId: string,
+  ): Promise<FrameRole> {
+    const [roles, scope] = await Promise.all([
+      this.projects.rolesIn(user.id, [projectId]),
+      this.projects.freshViewScopeFor({ id: user.id, permissions: user.permissions }),
+    ]);
+    if (!scope.visibleProjectIds.includes(projectId)) return 'hidden';
     const mine = roles[projectId] ?? [];
     if (
       mine.some((role) => role === 'manager' || role === 'assistant') ||
@@ -172,12 +264,7 @@ export class SavedViewsService {
     ) {
       return 'management';
     }
-    if (mine.length > 0) return 'member';
-    const scope = await this.projects.freshViewScopeFor({
-      id: user.id,
-      permissions: user.permissions,
-    });
-    return scope.visibleProjectIds.includes(projectId) ? 'visible' : 'hidden';
+    return mine.length > 0 ? 'member' : 'visible';
   }
 
   private assertWorkflowManage(user: AuthUser): void {

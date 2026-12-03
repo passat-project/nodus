@@ -1,10 +1,13 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ui } from '@nodus/contracts';
-import type { SavedView } from '@nodus/contracts';
+import { isPersonalTabId, isPinnedTabId, ui, type SavedView } from '@nodus/contracts';
 
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { CardAddTabDialog } from '../../../shared/card-tabs/card-add-tab-dialog.js';
+import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
+import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-model.js';
+import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useProjectConversation } from '../../../shared/chat/chat-queries.js';
 import { ChatSidePanel, ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { useProjectSavedViews } from '../../../shared/views/list-ext/saved-views-api.js';
@@ -42,15 +45,22 @@ import { ProjectViewTab } from './project-view-tab.js';
 import { StructureTab } from '../structure/components/structure-tab.js';
 import { isProjectParticipant } from './project-chat.js';
 
-/** Системные вкладки + динамические вкладки-списки (#435): сохранённые виды —
- *  сразу после «Задач» (порядок сервера: общие → списки типов → личные). */
+/** Системные вкладки + закреплённые типом + динамические списки + личные (#435, #637). */
 function stableTabsOf(
   availableTabIds: readonly ProjectTabId[],
   viewTabs: readonly SavedView[],
+  pinnedIds: readonly string[],
+  personalIds: readonly string[],
 ): string[] {
   const views = projectViewTabDefs(viewTabs).map((tab) => tab.id);
   const at = availableTabIds.indexOf('tasks') + 1;
-  return [...availableTabIds.slice(0, at), ...views, ...availableTabIds.slice(at)];
+  return [
+    ...availableTabIds.slice(0, at),
+    ...pinnedIds,
+    ...views,
+    ...personalIds,
+    ...availableTabIds.slice(at),
+  ];
 }
 
 /**
@@ -82,6 +92,7 @@ export function ProjectCard({
   // Окно «Новый список» открыто из «+» этой области (#1076): созданный
   // список встаёт в неё, а не всегда в первую.
   const [addListGroup, setAddListGroup] = useState<string | null>(null);
+  const [addRegistryGroup, setAddRegistryGroup] = useState<string | null>(null);
   const [placement, setPlacement] = useState<{ groupId: string; tabId: string } | null>(null);
   const activeModules = useAuthStore((s) => s.user?.modules);
   const showKbTab = kbAvailableForModules(activeModules) && Boolean(renderKbTab);
@@ -98,10 +109,15 @@ export function ProjectCard({
   );
   const rowRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
+  const tabHost: CardTabHostContext = useMemo(
+    () => ({ hostKind: 'project', recordId: projectId, projectId }),
+    [projectId],
+  );
+  const sourceTabs = useCardSourceTabs({ host: tabHost, defaultTabs: project?.defaultTabs });
   const viewTabs = useMemo(() => savedViews.data ?? [], [savedViews.data]);
   const stableTabs = useMemo(
-    () => stableTabsOf(availableTabIds, viewTabs),
-    [availableTabIds, viewTabs],
+    () => stableTabsOf(availableTabIds, viewTabs, sourceTabs.pinnedIds, sourceTabs.personalIds),
+    [availableTabIds, sourceTabs.personalIds, sourceTabs.pinnedIds, viewTabs],
   );
   const cardTabs = useCardTabs({
     kind: 'project',
@@ -132,6 +148,7 @@ export function ProjectCard({
         : tab,
     ),
     ...projectViewTabDefs(viewTabs).filter((tab) => visible.has(tab.id)),
+    ...sourceTabs.tabDefs.filter((tab) => visible.has(tab.id)),
   ];
 
   const channelActive = state.groups.some((group) => group.active === 'channel');
@@ -158,6 +175,10 @@ export function ProjectCard({
   const conversationId = conversation?.id ?? null;
 
   const panel = (tabId: string): ReactNode => {
+    const sourceEntry = sourceTabs.byRuntimeId.get(tabId);
+    if (sourceEntry) {
+      return <CardSourceTabBody tab={sourceEntry.tab} host={tabHost} />;
+    }
     if (isProjectViewTabId(tabId)) {
       const view = viewsById.get(savedViewIdOfTab(tabId) ?? '');
       return view ? (
@@ -206,9 +227,14 @@ export function ProjectCard({
           groupMin={(group) =>
             group.tabs.includes('channel') ? (solved.panelRendered ? 280 : 420) : 280
           }
+          onCloseTab={(tabId) => {
+            if (isPersonalTabId(tabId)) cardTabs.removeCustomTab(tabId);
+          }}
           onHideTab={cardTabs.toggleHidden}
           canHideTab={(id) =>
-            isProjectViewTabId(id) || availableTabIds.includes(id as ProjectTabId)
+            !isPinnedTabId(id) &&
+            !isPersonalTabId(id) &&
+            (isProjectViewTabId(id) || availableTabIds.includes(id as ProjectTabId))
           }
           trailing={(group) => (
             <ProjectTabsTrailing
@@ -221,6 +247,7 @@ export function ProjectCard({
               availableIds={availableTabIds}
               onToggle={(tabId) => cardTabs.toggleInGroup(group.id, tabId)}
               onAddList={() => setAddListGroup(group.id)}
+              onAddRegistry={() => setAddRegistryGroup(group.id)}
             />
           )}
           actions={(group, active) =>
@@ -273,6 +300,19 @@ export function ProjectCard({
             setPlacement({ groupId: addListGroup, tabId: `view:${view.id}` });
             void savedViews.refetch();
           }}
+        />
+      ) : null}
+
+      {addRegistryGroup ? (
+        <CardAddTabDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setAddRegistryGroup(null);
+          }}
+          host={tabHost}
+          currentCount={sourceTabs.customCount}
+          onlySources={['registry']}
+          onAdd={(tab) => cardTabs.addCustomTab(tab, addRegistryGroup)}
         />
       ) : null}
 

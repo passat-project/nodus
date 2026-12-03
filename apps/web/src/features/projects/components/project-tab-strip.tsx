@@ -77,6 +77,7 @@ export function ProjectTabsTrailing({
   availableIds = PROJECT_TAB_IDS,
   onToggle,
   onAddList,
+  onAddRegistry,
 }: {
   /** Вкладки ЭТОЙ области — у них галочка. */
   groupTabs: readonly string[];
@@ -88,6 +89,8 @@ export function ProjectTabsTrailing({
   availableIds?: readonly ProjectTabId[];
   onToggle: (id: string) => void;
   onAddList: () => void;
+  /** Добавить личную вкладку-реестр в рамке проекта (#637). */
+  onAddRegistry?: () => void;
 }) {
   return (
     <DropdownMenu>
@@ -105,6 +108,11 @@ export function ProjectTabsTrailing({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-60">
         <DropdownMenuItem onSelect={onAddList}>{ui.lists.tabs.addList}</DropdownMenuItem>
+        {onAddRegistry ? (
+          <DropdownMenuItem onSelect={onAddRegistry}>
+            {ui.cardSourceTabs.addRegistryTab}
+          </DropdownMenuItem>
+        ) : null}
         {viewTabs.length > 0 ? (
           <>
             <DropdownMenuSeparator />

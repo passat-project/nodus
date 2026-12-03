@@ -437,6 +437,8 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
     .optional(),
   /** Задачи проекта (список/канбан в карточке проекта). */
   projectId: z.uuid().optional(),
+  /** Задачи конкретной папки структуры проекта (рамка «Эта папка» вкладки #637). */
+  nodeId: z.uuid().optional(),
   /** Задачи исполнителя (вкладка «Задачи» карточки сотрудника). */
   assigneeId: z.uuid().optional(),
   /** Расширение списка #435: фильтр/сортировка/группировка/итоги — JSON в

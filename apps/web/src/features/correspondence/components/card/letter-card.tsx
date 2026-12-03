@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Waypoints } from 'lucide-react';
-import type { LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -18,26 +17,14 @@ import {
   mergeAllGroups,
   splitActiveTab,
 } from '../../../../shared/ui/entity-card/card-tabs-actions.js';
-import { useCardTabs } from '../../../../shared/ui/entity-card/use-card-tabs.js';
 import { useElementWidth } from '../../../../shared/ui/use-element-width.js';
 import { useDeleteSpamLetter, useJoinLetter } from '../../api/letters-mutations.js';
 import { useMarkLetterViewed } from '../../api/mark-letter-viewed.js';
 import { useLetterDetail } from '../../api/letters-queries.js';
-import {
-  activateTab,
-  closeFileTab,
-  fileIdOf,
-  fileTabId,
-  initialTabs,
-  openFileTab,
-  pruneFileTabs,
-  type LetterTabId,
-  type LetterTabsState,
-} from '../../lib/letter-tabs.js';
 import { useCloseAfterRegistration } from '../../lib/use-close-after-registration.js';
 import { useLetterBranch } from '../../lib/use-letter-branch.js';
 import { useLetterBranchWidth } from '../../lib/use-letter-branch-width.js';
-import { useLetterHostActive } from '../../lib/use-letter-host-active.js';
+import { useLetterCardTabs } from '../../lib/use-letter-card-tabs.js';
 import { SpamConfirmDialog } from '../spam-confirm-dialog.js';
 import { InviteParticipantDialog } from './invite-participant-dialog.js';
 import { LetterActionBar } from './letter-action-bar.js';
@@ -53,23 +40,11 @@ import { LetterSideTabs } from './letter-side-tabs.js';
 // eager-импорт стека, поэтому реестр заполнен на старте.
 import '../letter-link-preview.js';
 
-/** Стабильные вкладки письма; файлы — динамические. */
-const LETTER_STABLE_TABS = ['body', 'chat', 'history'] as const;
-
-/** Стартовая вкладка: «Письмо»; у письма без документа (текста-PDF ещё
- *  нет или отказ конвертера) участнику — сразу «Чат». */
-function defaultTabOf(letter: LetterDetail): LetterTabId {
-  return letter.body.kind === 'none' && letter.access.isParticipant ? 'chat' : 'body';
-}
-
 /**
- * Карточка письма (#55, U7; дизайн #56; области вкладок — #746): слева
+ * Карточка письма (#55, U7; дизайн #56; области вкладок — #746, #637): слева
  * «ёлочка» связей и доска реквизитов с баром действий, справа — 1–2 области
- * вкладок («Письмо», «Чат», «История», вложения) и панель беседы. Ширины
- * решает общий solver: данные 340→320, чат — буфер, панель 300 не сжимается
- * (временно скрывается), «ёлочка» сворачивается первой. Порядок/области/
- * ширины/панель — личные настройки сотрудника (#745).
- * Открытие карточки гасит личную точку «я ещё не открывал» в «Новых».
+ * вкладок («Письмо», «Чат», «История», закреплённые/личные источники, вложения)
+ * и панель беседы. Ширины решает общий solver; порядок и вкладки — личные.
  */
 export function LetterCard({ letterId }: { letterId: string }) {
   const { data: letter, isLoading, error } = useLetterDetail(letterId);
@@ -81,7 +56,6 @@ export function LetterCard({ letterId }: { letterId: string }) {
   const branch = useLetterBranch(letterId);
   const [spamOpen, setSpamOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [tabsState, setTabsState] = useState<LetterTabsState | null>(null);
   const { data: conversation } = useLetterConversation(
     letterId,
     Boolean(letter?.access.isParticipant),
@@ -98,19 +72,18 @@ export function LetterCard({ letterId }: { letterId: string }) {
   });
   const branchActualW = useElementWidth(branchRef);
 
-  const tabs = tabsState ?? (letter ? initialTabs(defaultTabOf(letter)) : null);
-  const attachmentIds = letter?.attachments.map((file) => file.id) ?? [];
-  const prunedTabs = tabs ? pruneFileTabs(tabs, attachmentIds) : null;
-  const cardTabs = useCardTabs({
-    kind: 'letter',
-    stableTabs: LETTER_STABLE_TABS,
-    fileTabs: (prunedTabs?.files ?? []).map(fileTabId),
-    defaultActive: letter ? defaultTabOf(letter) : 'body',
-    requestedActive:
-      prunedTabs?.active && fileIdOf(prunedTabs.active) ? prunedTabs.active : undefined,
-  });
+  const {
+    tabHost,
+    sourceTabs,
+    prunedTabs,
+    cardTabs,
+    activeFileId,
+    openAttachment,
+    activateChat,
+    onActivateTab,
+    onCloseFile,
+  } = useLetterCardTabs(letterId, letter);
   const { state } = cardTabs;
-  useLetterHostActive(state.groups, state.focusGroupId, prunedTabs?.active, setTabsState);
 
   const branchRendered =
     branch.open && rowWidth >= 320 + 420 + Math.min(branchWidth.branchW, rowWidth / 2);
@@ -140,9 +113,6 @@ export function LetterCard({ letterId }: { letterId: string }) {
   );
 
   useCloseAfterRegistration(letter, letterId, closeCard);
-  useEffect(() => {
-    setTabsState(null);
-  }, [letterId]);
 
   if (!letter && error instanceof ApiError && error.status === 404) {
     return (
@@ -155,30 +125,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
     return <LetterCardSkeleton sideW={solved.groupW[0] ?? 680} />;
   }
 
-  const updateTabs = (change: (state: LetterTabsState) => LetterTabsState) =>
-    setTabsState((current) =>
-      change(pruneFileTabs(current ?? initialTabs(defaultTabOf(letter)), attachmentIds)),
-    );
-  const bodyAttachmentId = letter.body.kind === 'none' ? null : letter.body.attachmentId;
-  const activeFileId =
-    fileIdOf(prunedTabs.active) ?? (prunedTabs.active === 'body' ? bodyAttachmentId : null);
-
-  const openAttachment = (attachmentId: string) => {
-    updateTabs((current) =>
-      attachmentId === bodyAttachmentId
-        ? activateTab(current, 'body')
-        : openFileTab(current, attachmentId),
-    );
-    // Стабильная «Письмо» — сразу и в движке (файл активируется по requested).
-    if (attachmentId === bodyAttachmentId) cardTabs.activate('body');
-  };
-  const onJoin = () =>
-    join.mutate(undefined, {
-      onSuccess: () => {
-        updateTabs((current) => activateTab(current, 'chat'));
-        cardTabs.activate('chat');
-      },
-    });
+  const onJoin = () => join.mutate(undefined, { onSuccess: activateChat });
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -263,6 +210,8 @@ export function LetterCard({ letterId }: { letterId: string }) {
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <LetterSideTabs
             letter={letter}
+            host={tabHost}
+            sourceTabs={sourceTabs}
             tabs={prunedTabs}
             joining={join.isPending}
             panelOpen={cardTabs.panelOpen && chatActive}
@@ -275,8 +224,11 @@ export function LetterCard({ letterId }: { letterId: string }) {
             groupMin={(group) =>
               group.tabs.includes('chat') ? (solved.panelRendered ? 280 : 420) : 280
             }
-            onActivate={(tab) => updateTabs((current) => activateTab(current, tab))}
-            onClose={(attachmentId) => updateTabs((current) => closeFileTab(current, attachmentId))}
+            onActivate={onActivateTab}
+            onClose={onCloseFile}
+            onAddCustomTab={cardTabs.addCustomTab}
+            onRemoveCustomTab={cardTabs.removeCustomTab}
+            canHideTab={() => false}
             onJoin={onJoin}
             onPanelToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
             hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}

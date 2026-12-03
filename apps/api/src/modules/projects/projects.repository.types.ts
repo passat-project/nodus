@@ -21,7 +21,7 @@ export const projectSelect = {
   creatorId: true,
   createdAt: true,
   updatedAt: true,
-  type: { select: { id: true, name: true, form: true } },
+  type: { select: { id: true, name: true, form: true, defaultTabsJson: true } },
   portfolio: { select: { id: true, name: true } },
 } as const;
 

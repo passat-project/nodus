@@ -110,6 +110,7 @@ export class TasksExtRepository {
       );
     }
     if (q.projectId) and.push(Prisma.sql`t.project_id = ${q.projectId}::uuid`);
+    if (q.nodeId) and.push(Prisma.sql`t.node_id = ${q.nodeId}::uuid`);
     if (q.assigneeId) and.push(Prisma.sql`t.assignee_id = ${q.assigneeId}::uuid`);
     if (q.parentId) and.push(Prisma.sql`t.parent_id = ${q.parentId}::uuid`);
     if (q.typeId) and.push(Prisma.sql`t.type_id = ${q.typeId}::uuid`);
@@ -325,18 +326,14 @@ function aliasAs(expr: Prisma.Sql, alias: string): Prisma.Sql {
 /** Значение колонки сортировки → JSON-совместимое для курсора. */
 function normalizeSortValue(value: unknown): string | number | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'number') return value;
+  if (typeof value === 'number' || typeof value === 'string') return value;
   if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'string') return value;
   if (typeof value === 'bigint') return Number(value);
-  // numeric приходит строкой из pg-драйвера: оставляем строкой — курсор
-  // сравнивает с тем же кастом ::numeric, строка параметра валидна.
   return String(value);
 }
 
 function normalizeGroupKey(value: unknown): string | number | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'number') return value;
-  if (value instanceof Date) return value.toISOString();
-  return String(value);
+  if (typeof value === 'number' || typeof value === 'string') return value;
+  return value instanceof Date ? value.toISOString() : String(value);
 }

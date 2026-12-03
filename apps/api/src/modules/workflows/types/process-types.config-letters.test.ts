@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Permission } from '@nodus/contracts';
 
+import { maskCreationPresets } from './process-type.mapper.js';
 import { ProcessTypesService } from './process-types.service.js';
 
 /** «Где создаётся» (#665): системным письмам разрешена только эта секция, и
@@ -57,5 +59,74 @@ describe('ProcessTypesService: «где создаётся» у писем (#665
     expect(repo.updateConfig).toHaveBeenCalledWith(TX, 'l1', expect.anything(), {
       markCustomized: true,
     });
+  });
+
+  it('разрешает defaultTabs для писем без customizedAt и отклоняет несовместимые источники (#637)', async () => {
+    const { service, repo } = setup();
+    const REG_ID = '00000000-0000-4000-8000-000000000055';
+    await service.updateConfig(USER, 'l1', {
+      defaultTabs: [
+        {
+          id: 'tab-1',
+          title: 'Реестр письма',
+          source: { kind: 'registry', registryId: REG_ID, scope: 'record' },
+        },
+        { id: 'tab-2', title: 'Связанные', source: { kind: 'related_records' } },
+      ],
+    } as never);
+    expect(repo.updateConfig).toHaveBeenCalledWith(TX, 'l1', expect.anything(), {
+      markCustomized: false,
+    });
+
+    await expect(
+      service.updateConfig(USER, 'l1', {
+        defaultTabs: [
+          {
+            id: 'bad',
+            title: 'Чат задачи',
+            source: { kind: 'related_chat', relationKind: 'relates' },
+          },
+        ],
+      } as never),
+    ).rejects.toThrow(/not allowed/i);
+  });
+
+  it('маскирует config.defaultTabs без workflow.manage, не раскрывая закрытые источники (#637)', () => {
+    const masked = maskCreationPresets({
+      id: 't1',
+      code: 'task',
+      name: 'Стандартный',
+      category: 'task',
+      direction: null,
+      icon: 'flag',
+      color: 'info',
+      description: '',
+      creatable: true,
+      isSystem: true,
+      sortOrder: 0,
+      archivedAt: null,
+      workflowId: 'wf',
+      config: {
+        card: { hiddenBlocks: [], roleLabels: {} },
+        access: { view: [], create: [] },
+        creation: { excludedProjectTypeIds: [], folderKindId: null, withoutProject: true },
+        defaultTabs: [
+          {
+            id: 'secret-tab',
+            title: 'Секретный реестр',
+            source: {
+              kind: 'registry',
+              registryId: '00000000-0000-4000-8000-000000000099',
+              scope: 'record',
+            },
+          },
+        ],
+      },
+      creationForm: { fields: [], chips: [] },
+      viewer: { canView: true, canCreate: true },
+      numbering: null,
+    });
+    expect(masked.config.defaultTabs).toEqual([]);
+    expect(Permission.WORKFLOW_MANAGE).toBe('workflow.manage');
   });
 });
