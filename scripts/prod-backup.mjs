@@ -8,7 +8,7 @@
 // передача секретов строго через env (`-e PGPASSWORD`, `-e MC_HOST_local`),
 // проверка восстановления в эфемерном изолированном контейнере `--network none --user postgres`.
 
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -28,9 +28,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
 
 import {
-  assertSafeBucketName,
   assertSafePgIdentifier,
-  buildSiloHostEnvUrl,
   createByteLimitTransform,
   formatBackupName,
   parseBackupFile,
@@ -41,6 +39,9 @@ import {
 } from './lib/prod-backup.mjs';
 import {
   fileSha256,
+  isBrokenPipeError,
+  mirrorSilo,
+  parseCliArgs,
   readChecksums,
   safeUnlink,
   updateChecksums,
@@ -51,11 +52,10 @@ import { sanitizeEnv } from './lib/prod-deploy-io.mjs';
 
 const PG_CONTAINER = 'nodus_postgres';
 const PG_IMAGE = 'postgres:18-alpine';
-const SILO_IMAGE = 'pgsty/silo:RELEASE.2026-09-16T00-00-00Z';
 const MIN_BACKUP_BYTES = 128;
 const MAX_VERIFY_SQL_BYTES = 4 * 1024 * 1024 * 1024; // 4 ГиБ потолок распаковки SQL
 
-const args = parseArgs(process.argv.slice(2));
+const args = parseCliArgs(process.argv.slice(2));
 
 main(args).catch((error) => {
   console.error(`prod-backup: ${error.message}`);
@@ -152,18 +152,22 @@ async function dumpPostgresStream({ pgUser, pgPass, pgDb, outPath }) {
   hasher.on('data', (chunk) => hash.update(chunk));
 
   try {
-    await pipeline(
-      child.stdout,
-      createGzip({ level: 6 }),
-      hasher,
-      createWriteStream(tmpPath, { mode: 0o600 }),
-    );
-    const code = await exitPromise;
+    const [pipeRes, exitRes] = await Promise.allSettled([
+      pipeline(
+        child.stdout,
+        createGzip({ level: 6 }),
+        hasher,
+        createWriteStream(tmpPath, { mode: 0o600 }),
+      ),
+      exitPromise,
+    ]);
+    const code = exitRes.status === 'fulfilled' ? exitRes.value : 1;
+    const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
     if (code !== 0) {
-      fail(
-        `pg_dump завершился с кодом ${code}: ${Buffer.concat(stderrChunks).toString('utf8').trim()}`,
-      );
+      fail(`pg_dump завершился с кодом ${code}: ${stderr || 'нет подробностей'}`);
     }
+    if (pipeRes.status === 'rejected') throw pipeRes.reason;
+    if (exitRes.status === 'rejected') throw exitRes.reason;
     const size = statSync(tmpPath).size;
     if (size < MIN_BACKUP_BYTES) {
       fail(`дамп подозрительно мал (${size} байт) — сохранение отменено`);
@@ -176,51 +180,11 @@ async function dumpPostgresStream({ pgUser, pgPass, pgDb, outPath }) {
     renameSync(tmpPath, outPath);
     return hash.digest('hex');
   } catch (error) {
+    if (child.exitCode === null) child.kill();
+    await exitPromise.catch(() => 1);
     safeUnlink(tmpPath);
     throw error;
   }
-}
-
-/** Инкрементально зеркалирует бакет SILO с правами 0700/0600 и кредами через MC_HOST_local. */
-function mirrorSilo({ env, envPath, siloDest }) {
-  const bucket = assertSafeBucketName(env.STORAGE_BUCKET || 'nodus-files');
-  const accessKey = String(env.STORAGE_ACCESS_KEY ?? '');
-  const secretKey = String(env.STORAGE_SECRET_KEY ?? '');
-  if (!accessKey || !secretKey) {
-    fail(`для --silo-dest в ${envPath} должны быть заданы STORAGE_ACCESS_KEY и STORAGE_SECRET_KEY`);
-  }
-  mkdirSync(siloDest, { recursive: true, mode: 0o700 });
-  try {
-    chmodSync(siloDest, 0o700);
-  } catch {
-    // Windows ACL не поддерживает POSIX chmod.
-  }
-  const mcHostLocal = buildSiloHostEnvUrl(accessKey, secretKey);
-  execFileSync(
-    'docker',
-    [
-      'run',
-      '--rm',
-      '--network',
-      'nodus_net',
-      '-e',
-      'MC_HOST_local',
-      '-e',
-      'STORAGE_BUCKET',
-      '-v',
-      `${siloDest}:/backup-silo`,
-      '--entrypoint',
-      '/bin/sh',
-      SILO_IMAGE,
-      '-c',
-      'set -e; umask 077; mcli mirror --overwrite "local/$STORAGE_BUCKET" /backup-silo',
-    ],
-    {
-      stdio: 'inherit',
-      env: { ...sanitizeEnv(), MC_HOST_local: mcHostLocal, STORAGE_BUCKET: bucket },
-    },
-  );
-  console.log(`prod-backup: зеркало SILO обновлено в ${siloDest}`);
 }
 
 /**
@@ -301,38 +265,34 @@ async function verifyLatestBackup({ backupRoot, checksumPath, pgUser, dryRun, al
   child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
   const exitPromise = waitExit(child);
 
-  await pipeline(
-    createReadStream(filePath),
-    createGunzip(),
-    createByteLimitTransform(MAX_VERIFY_SQL_BYTES),
-    child.stdin,
-  );
-  const code = await exitPromise;
+  let pipeError = null;
+  try {
+    await pipeline(
+      createReadStream(filePath),
+      createGunzip(),
+      createByteLimitTransform(MAX_VERIFY_SQL_BYTES),
+      child.stdin,
+    );
+  } catch (error) {
+    pipeError = error;
+    if (!isBrokenPipeError(error) && child.exitCode === null) child.kill();
+  }
+  const code = await exitPromise.catch((error) => {
+    if (!pipeError) pipeError = error;
+    return 1;
+  });
+  const stderr = Buffer.concat(stderrChunks).toString('utf8').trim();
+  if (pipeError && !isBrokenPipeError(pipeError)) throw pipeError;
   if (code !== 0) {
     fail(
-      `изолированное восстановление ${latest.name} провалено (код ${code}): ${Buffer.concat(stderrChunks).toString('utf8').trim()}`,
+      `изолированное восстановление ${latest.name} провалено (код ${code}): ${stderr || pipeError?.message || 'нет подробностей'}`,
     );
   }
+  if (pipeError) throw pipeError;
   const count = parseMigrationCount(Buffer.concat(stdoutChunks).toString('utf8'));
   console.log(
     `prod-backup: изолированная проверка восстановления ОК (${latest.name}, ${size} байт, миграций: ${count})`,
   );
-}
-
-/** Разбор CLI-флагов вида `--key value` и булевых `--flag`. */
-function parseArgs(argv) {
-  const out = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    const key = argv[i]?.replace(/^--/, '')?.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (!key) continue;
-    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
-      out[key] = true;
-    } else {
-      out[key] = argv[i + 1];
-      i += 1;
-    }
-  }
-  return out;
 }
 
 function fail(message) {
