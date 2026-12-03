@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { api, ApiError, apiUpload } from './api-client.js';
+import { api, ApiError, apiBlob, apiUpload } from './api-client.js';
 import { useAuthStore } from './auth-store.js';
 
 /** Ответ fetch-заглушки. */
@@ -233,5 +233,94 @@ describe('api-client', () => {
     expect(FakeXhr.sent).toHaveLength(1);
     expect(useAuthStore.getState().status).toBe('anonymous');
     expect(useAuthStore.getState().accessToken).toBeNull();
+  });
+
+  it('apiBlob: файл и имя из Content-Disposition filename* (#1121)', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(new Blob(['xlsx']), {
+          status: 200,
+          headers: {
+            'content-disposition':
+              "attachment; filename*=UTF-8''%D0%9E%D0%BF%D1%80%D0%BE%D1%81.xlsx",
+          },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await apiBlob('/chat/export');
+
+    expect(result.fileName).toBe('Опрос.xlsx');
+    expect(await result.blob.text()).toBe('xlsx');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('apiBlob: имя без filename* и битое кодирование — null', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(new Blob(['a']), { status: 200 })),
+    );
+    await expect(apiBlob('/plain')).resolves.toMatchObject({ fileName: null });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(new Blob(['a']), {
+            status: 200,
+            headers: { 'content-disposition': "attachment; filename*=UTF-8''%ZZ.xlsx" },
+          }),
+      ),
+    );
+    await expect(apiBlob('/broken')).resolves.toMatchObject({ fileName: null });
+  });
+
+  it('apiBlob: ошибка API — ApiError с кодом сервера, без JSON — HTTP-статус', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code: 'CHAT_POLL_FORBIDDEN', message: 'Нет доступа' }), {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    );
+    const denied = await apiBlob('/forbidden').catch((error: unknown) => error);
+    expect(denied).toBeInstanceOf(ApiError);
+    expect((denied as ApiError).code).toBe('CHAT_POLL_FORBIDDEN');
+    expect((denied as ApiError).message).toBe('Нет доступа');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<html>502</html>', { status: 502 })),
+    );
+    const broken = await apiBlob('/broken').catch((error: unknown) => error);
+    expect(broken).toBeInstanceOf(ApiError);
+    expect((broken as ApiError).code).toBe('INTERNAL_ERROR');
+    expect((broken as ApiError).message).toBe('HTTP 502');
+  });
+
+  it('apiBlob: 401 — прозрачный refresh и повтор с новым токеном', async () => {
+    useAuthStore.setState({ accessToken: 'old', user: { id: 'A' } as never });
+    let exportCalls = 0;
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async (input) => {
+        const url = String(input);
+        if (url.endsWith('/auth/refresh')) {
+          return jsonResponse(200, { accessToken: 'new', expiresIn: 900, userId: 'A' });
+        }
+        exportCalls += 1;
+        if (exportCalls === 1) return jsonResponse(401, { code: 'UNAUTHENTICATED' });
+        return new Response(new Blob(['ok']), { status: 200 });
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await apiBlob('/chat/export');
+
+    expect(result.fileName).toBeNull();
+    const retryHeaders = fetchMock.mock.calls[2]?.[1]?.headers as Record<string, string>;
+    expect(retryHeaders.authorization).toBe('Bearer new');
   });
 });

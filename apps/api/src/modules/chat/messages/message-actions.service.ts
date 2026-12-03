@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { CHAT_EVENTS, type ForwardMessagesBody } from '@nodus/contracts';
+import { CHAT_EVENTS, ErrorCode, type ForwardMessagesBody } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
@@ -140,6 +140,12 @@ export class MessageActionsService {
         body.messageIds,
         tx,
       );
+      if (sources.some((source) => source.kind === 'poll')) {
+        throw new DomainException(
+          ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN,
+          'Poll messages cannot be forwarded',
+        );
+      }
       type Draft = {
         text: string;
         fwd: {

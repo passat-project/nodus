@@ -33,8 +33,12 @@ export function buildMessageRuns(messages: ChatMessage[], meId?: string): Messag
   const runs: MessageRun[] = [];
   for (const message of messages) {
     const run = runs[runs.length - 1];
+    // Опрос (#1121) — самостоятельная карточка: серию не продолжает и не
+    // начинает «хвостом» предыдущего пузыря (имя/аватар — свои).
+    const pollBreak = run?.last.kind === 'poll' || message.kind === 'poll';
     if (
       run &&
+      !pollBreak &&
       run.authorId === message.author.id &&
       dayNumber(run.last.createdAt) === dayNumber(message.createdAt)
     ) {

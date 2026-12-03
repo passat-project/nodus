@@ -7,9 +7,11 @@ import {
   useAttachSendDialog,
   useDeleteDialog,
   useForwardDialog,
+  usePollDialog,
   useUnpinDialog,
 } from './dialog-stores.js';
 import { ForwardDialogHost } from './forward-dialog.js';
+import { PollCreateDialogHost } from './poll-create-dialog.js';
 import { SelectionQuoteBubble } from './selection-quote-bubble.js';
 import { UnpinDialogHost } from './unpin-dialog.js';
 
@@ -29,6 +31,7 @@ export function ChatDialogHosts() {
       <DeleteDialogHost />
       <UnpinDialogHost />
       <AttachSendDialogHost />
+      <PollCreateDialogHost />
       <SelectionQuoteBubble />
     </>
   );
@@ -45,10 +48,15 @@ function useComposerRestoreAfterDialogs() {
   const remove = useDeleteDialog((s) => s.request);
   const unpin = useUnpinDialog((s) => s.request);
   const attachScope = useAttachSendDialog((s) => s.scope);
+  const poll = usePollDialog((s) => s.request);
   const lastSource = useRef<string | null>(null);
   const lastAttach = useRef<string | null>(null);
   const source =
-    forward?.sourceConversationId ?? remove?.conversationId ?? unpin?.conversationId ?? null;
+    forward?.sourceConversationId ??
+    remove?.conversationId ??
+    unpin?.conversationId ??
+    poll?.conversationId ??
+    null;
   useEffect(() => {
     if (attachScope) {
       lastAttach.current = attachScope;

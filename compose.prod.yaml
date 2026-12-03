@@ -1,4 +1,5 @@
-# Прод-оверлей (ADR-0036, #565): готовые образы по версии, без сборки на хосте.
+# Прод-оверлей (ADR-0036, #565, #1221): готовые образы по версии без сборки на
+# хосте + лимиты памяти контейнеров под корпоративный хост 16–32 ГБ ОЗУ.
 # Запуск — только через scripts/prod-deploy.mjs:
 #   docker compose -f docker-compose.yml -f compose.prod.yaml … up -d
 #
@@ -6,6 +7,8 @@
 # ломается молча (#560 — кнопка десктопа, #561 — конвертер). Здесь на хосте
 # ничего не собирается: тег версии собрал CI один раз, хост забирает готовое.
 # `!reset null` убирает build-секцию базового compose (Compose ≥ 2.24).
+# Лимиты памяти по умолчанию рассчитаны на 32 ГБ ОЗУ (~21 ГБ потолок, запас под
+# page cache ОС) и настраиваются переменными NODUS_*_MEM_LIMIT в .env.
 services:
   web:
     build: !reset null
@@ -15,13 +18,76 @@ services:
     # относительный и уже один раз молча указал в пустую папку (#560).
     volumes: !override
       - '${NODUS_DESKTOP_DIR:?задайте абсолютный NODUS_DESKTOP_DIR в .env прода}:/usr/share/nginx/desktop:ro'
+    # В проде web закрыт на loopback (#1221 security): Docker пробрасывает 0.0.0.0
+    # в обход UFW, а внешний трафик идёт через cloudflared или caddy.
+    ports: !override
+      - '${NODUS_WEB_BIND:-127.0.0.1}:${NODUS_WEB_PORT:-3000}:80'
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_WEB_MEM_LIMIT:-512m}
 
   api:
     build: !reset null
     image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-api:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
     pull_policy: missing
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_API_MEM_LIMIT:-2g}
 
   gateway:
     build: !reset null
     image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-gateway:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
     pull_policy: missing
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_GATEWAY_MEM_LIMIT:-1g}
+
+  postgres:
+    # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
+    shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
+    # На хосте 32 ГБ рекомендуется задать в .env: SHARED_BUFFERS=4GB, EFFECTIVE_CACHE_SIZE=12GB.
+    command:
+      [
+        'postgres',
+        '-c',
+        'shared_buffers=${NODUS_POSTGRES_SHARED_BUFFERS:-512MB}',
+        '-c',
+        'effective_cache_size=${NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE:-2GB}',
+      ]
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_POSTGRES_MEM_LIMIT:-6g}
+
+  redis:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_REDIS_MEM_LIMIT:-1g}
+
+  minio:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_MINIO_MEM_LIMIT:-2g}
+
+  documentserver:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_OFFICE_MEM_LIMIT:-6g}
+
+  gotenberg:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_GOTENBERG_MEM_LIMIT:-2g}
+
+  caddy:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_CADDY_MEM_LIMIT:-512m}

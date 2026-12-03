@@ -1,4 +1,6 @@
 /** UI-строки мессенджера: секция вынесена из ru.ts (лимит 500 строк, #91). */
+import { pollStrings } from './ru-chat-poll.js';
+
 export const chatStrings = {
   newMessage: 'Написать сообщение…',
   edited: 'изменено',
@@ -501,4 +503,6 @@ export const chatStrings = {
     lockedError: 'Состав наблюдателей закреплён — добавьте в карточке с указанием причины',
     partialError: 'Не всех сотрудников удалось добавить в наблюдатели',
   },
+  /** Опросы в чатах (#1121): окно создания, карточка, голосование, Excel. */
+  poll: pollStrings,
 } as const;

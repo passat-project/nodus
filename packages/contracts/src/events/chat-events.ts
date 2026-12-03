@@ -23,6 +23,11 @@ export const CHAT_EVENTS = {
   MESSAGE_UNPINNED: 'chat.message_unpinned',
   REACTION_ADDED: 'chat.reaction_added',
   REACTION_REMOVED: 'chat.reaction_removed',
+  // Опросы (#1121): голос/закрытие/правка — без нового сообщения и без
+  // сдвига непрочитанного; клиенты рефечат ленту (коалесцированно).
+  POLL_VOTE: 'chat.poll_vote',
+  POLL_CLOSED: 'chat.poll_closed',
+  POLL_EDITED: 'chat.poll_edited',
   THREAD_CREATED: 'chat.thread_created',
   ATTACHMENT_UPDATED: 'chat.attachment_updated',
   STICKER_PACK_CREATED: 'chat.sticker_pack_created',
@@ -221,6 +226,16 @@ export const chatReactionPayloadSchema = z.object({
   userId: z.uuid(),
 });
 export type ChatReactionPayload = z.infer<typeof chatReactionPayloadSchema>;
+
+/** Опрос (#1121): минимальный payload без выбора и имён — даже для открытого
+ *  опроса клиенты рефечат DTO (иначе анонимность утекала бы через события).
+ *  conversationId обязателен: gateway маршрутизирует в комнату беседы. */
+export const chatPollPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  messageId: z.uuid(),
+  pollId: z.uuid(),
+});
+export type ChatPollPayload = z.infer<typeof chatPollPayloadSchema>;
 
 export const chatThreadCreatedPayloadSchema = z.object({
   conversationId: z.uuid(),

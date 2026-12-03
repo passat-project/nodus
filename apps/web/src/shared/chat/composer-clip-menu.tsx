@@ -4,9 +4,9 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
-import { toast } from 'sonner';
 
 import { addFiles } from './composer-files.js';
+import { usePollDialog } from './dialog-stores.js';
 
 /** Задержка закрытия при переезде курсора со скрепки на панель (hover-intent,
  *  как у попапа реакций #132). */
@@ -37,11 +37,17 @@ export function ComposerClipMenu({
   islandRef,
   align,
   disabled = false,
+  conversationId,
+  pollEnabled = false,
 }: {
   draftKey: string;
   islandRef: RefObject<HTMLSpanElement | null>;
   align: string;
   disabled?: boolean;
+  /** Беседа для окна опроса (#1121). */
+  conversationId?: string;
+  /** Опросы только в корневой ленте беседы, не в треде/без беседы. */
+  pollEnabled?: boolean;
 }) {
   const clipRef = useRef<HTMLButtonElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -174,20 +180,21 @@ export function ComposerClipMenu({
             <FileText className="size-4" strokeWidth={1.75} />
             {ui.chat.attachDocument}
           </button>
-          {/* Опросы — заготовка без окна (вердикт 24.09): пункт и значок на
-              месте, механика придёт со своим треком. */}
-          <button
-            type="button"
-            role="menuitem"
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:bg-accent"
-            onClick={() => {
-              closePanel();
-              toast(ui.chat.pollSoon);
-            }}
-          >
-            <ChartColumn className="size-4" strokeWidth={1.75} />
-            {ui.chat.attachPoll}
-          </button>
+          {/* Опрос (#1121): окно создания; в треде и без беседы пункт скрыт. */}
+          {pollEnabled ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm hover:bg-accent focus-visible:outline-none focus-visible:bg-accent"
+              onClick={() => {
+                closePanel();
+                if (conversationId) usePollDialog.getState().open(conversationId);
+              }}
+            >
+              <ChartColumn className="size-4" strokeWidth={1.75} />
+              {ui.chat.attachPoll}
+            </button>
+          ) : null}
         </PopoverContent>
       </Popover>
       {/* Скрытые инпуты ВСЕГДА смонтированы: e2e ставит файлы напрямую в

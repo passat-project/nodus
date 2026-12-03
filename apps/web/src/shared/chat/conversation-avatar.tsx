@@ -3,9 +3,15 @@ import type { ConversationListItem, ConversationType } from '@nodus/contracts';
 
 import { NotesGlyph } from '../ui/notes-glyph.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { UserPresenceDot, type PresenceDotRing } from '../socket/presence-dot.js';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { conversationAvatarUrl, conversationTitle, isNotesConversation } from './conversations.js';
+import {
+  conversationAvatarUrl,
+  conversationTitle,
+  directPeer,
+  isNotesConversation,
+} from './conversations.js';
 
 /** Маркер типа беседы на аватаре (список единый, без секций — тип читается
  *  глифом): канал — мегафон, группа — участники, чат задачи — список;
@@ -26,15 +32,23 @@ export function ConversationAvatar({
   conversation,
   meId,
   className,
+  presenceRing,
 }: {
   conversation: ConversationListItem;
   meId?: string | null;
   className?: string;
+  /** Задаёт фон кольца и включает компактную точку присутствия (8 px) для личных бесед (#1225). */
+  presenceRing?: PresenceDotRing;
 }) {
   const TypeIcon = conversationTypeIcon[conversation.type];
+  const notes = isNotesConversation(conversation, meId);
+  const peer =
+    presenceRing && conversation.type === 'direct' && !notes
+      ? directPeer(conversation, meId)
+      : null;
   return (
     <span className={cn('relative shrink-0', className)}>
-      {isNotesConversation(conversation, meId) ? (
+      {notes ? (
         <NotesGlyph className="size-full" />
       ) : (
         <PersonAvatar
@@ -51,6 +65,7 @@ export function ConversationAvatar({
           <TypeIcon className="size-3" strokeWidth={1.75} />
         </span>
       ) : null}
+      {peer ? <UserPresenceDot userId={peer.id} size="md" ring={presenceRing} /> : null}
     </span>
   );
 }

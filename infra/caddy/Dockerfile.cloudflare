@@ -1,0 +1,16 @@
+# Официальная сборка Caddy 2.10 с модулем Cloudflare DNS-01 (#1221).
+# Нужна только для выпуска доверенных сертификатов Let's Encrypt без открытия
+# входящих портов наружу (Split-DNS в LAN компании / домашний тест test.nodus.by).
+#
+# Сборка на сервере один раз:
+#   docker build -f infra/caddy/Dockerfile.cloudflare -t nodus-caddy-cf:2.10 .
+# Затем в /srv/nodus/.env задать:
+#   NODUS_CADDY_IMAGE=nodus-caddy-cf:2.10
+#   CF_DNS_API_TOKEN=<токен с правами Zone:Read + DNS:Edit>
+
+FROM caddy:2.10-builder-alpine AS builder
+# Точный пин версии модуля (#1221 security): не тянем неконтролируемый latest.
+RUN xcaddy build --with github.com/caddy-dns/cloudflare@v0.2.4
+
+FROM caddy:2.10-alpine
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy

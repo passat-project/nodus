@@ -10,6 +10,7 @@ import {
 } from './dashboard-editor-templates.js';
 import {
   compactVertical,
+  getWidgetMinSize,
   GRID_COLS,
   rectsOverlap,
   resizeItem,
@@ -118,9 +119,10 @@ export function useDashboardEditor(
           w: w.layout.w,
           h: w.layout.h,
         }));
+        const { minW, minH } = getWidgetMinSize(nextWidget.kind);
         return mergeGridLayouts(
           replaced,
-          resizeItem(rects, id, nextWidget.layout.w, nextWidget.layout.h, GRID_COLS),
+          resizeItem(rects, id, nextWidget.layout.w, nextWidget.layout.h, GRID_COLS, minW, minH),
         );
       });
     },

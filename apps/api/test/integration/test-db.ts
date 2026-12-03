@@ -49,31 +49,39 @@ async function resetCustomizedSystemCatalog(testUrl: string): Promise<void> {
 /**
  * Готовит тестовую БД: создаёт nodus_test при отсутствии и применяет миграции.
  * Идемпотентно — вызывается в beforeAll каждого набора, работающего с БД.
+ *
+ * В CI-шардах (`NODUS_TEST_DB_MIGRATED=1`) БД создаётся и мигрируется один раз
+ * перед запуском Vitest, чтобы не спаунить `prisma migrate deploy` в каждом из
+ * 85 тестовых файлов (#1218); сброс системного каталога выполняется всегда.
  */
 export async function ensureTestDatabase(appRoot: string): Promise<string> {
   assertIsolatedTestEnv();
   const testUrl = testDatabaseUrl();
-  const adminUrl = new URL(testUrl);
-  adminUrl.pathname = '/postgres';
 
-  const admin = new pg.Client({ connectionString: adminUrl.toString() });
-  await admin.connect();
-  try {
-    const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [
-      TEST_DB_NAME,
-    ]);
-    if (exists.rowCount === 0) {
-      await admin.query(`CREATE DATABASE ${TEST_DB_NAME}`);
+  if (process.env.NODUS_TEST_DB_MIGRATED !== '1') {
+    const adminUrl = new URL(testUrl);
+    adminUrl.pathname = '/postgres';
+
+    const admin = new pg.Client({ connectionString: adminUrl.toString() });
+    await admin.connect();
+    try {
+      const exists = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [
+        TEST_DB_NAME,
+      ]);
+      if (exists.rowCount === 0) {
+        await admin.query(`CREATE DATABASE ${TEST_DB_NAME}`);
+      }
+    } finally {
+      await admin.end();
     }
-  } finally {
-    await admin.end();
+
+    execSync('pnpm exec prisma migrate deploy', {
+      cwd: appRoot,
+      env: { ...process.env, DATABASE_URL: testUrl },
+      stdio: 'inherit',
+    });
   }
 
-  execSync('pnpm exec prisma migrate deploy', {
-    cwd: appRoot,
-    env: { ...process.env, DATABASE_URL: testUrl },
-    stdio: 'inherit',
-  });
   await resetCustomizedSystemCatalog(testUrl);
   return testUrl;
 }

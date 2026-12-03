@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { PollView } from '@nodus/contracts';
 
 /**
  * Сторы глобальных диалогов линии A (#87): пересылка и подтверждение
@@ -71,16 +72,47 @@ export const useAttachSendDialog = create<AttachSendDialogState>((set) => ({
 export interface DeleteRequest {
   conversationId: string;
   messageIds: string[];
+  /** Опрос (#1121): окно подтверждения говорит «Удалить опрос?». */
+  kind?: 'message' | 'poll';
 }
 
 interface DeleteDialogState {
   request: DeleteRequest | null;
-  ask: (conversationId: string, messageIds: string[]) => void;
+  ask: (conversationId: string, messageIds: string[], kind?: 'message' | 'poll') => void;
   close: () => void;
 }
 
 export const useDeleteDialog = create<DeleteDialogState>((set) => ({
   request: null,
-  ask: (conversationId, messageIds) => set({ request: { conversationId, messageIds } }),
+  ask: (conversationId, messageIds, kind) =>
+    set({
+      request: {
+        conversationId,
+        messageIds,
+        ...(kind === 'poll' ? { kind: 'poll' as const } : {}),
+      },
+    }),
+  close: () => set({ request: null }),
+}));
+
+/** Создание/правка опроса (#1121): одно окно на приложение, инициатор —
+ *  пункт скрепки или карточка опроса. */
+export interface PollDialogRequest {
+  conversationId: string;
+  edit?: { messageId: string; poll: PollView };
+}
+
+interface PollDialogState {
+  request: PollDialogRequest | null;
+  open: (conversationId: string) => void;
+  openEdit: (conversationId: string, messageId: string, poll: PollView) => void;
+  close: () => void;
+}
+
+export const usePollDialog = create<PollDialogState>((set) => ({
+  request: null,
+  open: (conversationId) => set({ request: { conversationId } }),
+  openEdit: (conversationId, messageId, poll) =>
+    set({ request: { conversationId, edit: { messageId, poll } } }),
   close: () => set({ request: null }),
 }));

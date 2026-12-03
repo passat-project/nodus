@@ -1,10 +1,23 @@
-import { Filter, Pencil, Plus, Redo2, RotateCcw, Save, Undo2, X } from 'lucide-react';
+import {
+  Columns2,
+  Filter,
+  Pencil,
+  Plus,
+  RectangleHorizontal,
+  Redo2,
+  RotateCcw,
+  Save,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { ui, type DashboardFilterDimension, type DashboardPeriod } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeChip } from '@nodus/ui/components/node-chip';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import type { ActiveCrossFilter } from '../model/cross-filter.js';
+import type { WideLayoutPreference } from '../model/responsive-layout.js';
 
 const PERIOD_OPTIONS: readonly { value: DashboardPeriod; label: string }[] = [
   { value: '7d', label: ui.home.dashboard.periods['7d'] },
@@ -22,6 +35,10 @@ interface DashboardToolbarProps {
   saving: boolean;
   globalPeriod: DashboardPeriod;
   crossFilters: readonly ActiveCrossFilter[];
+  /** Показывать ли переключатель «Две колонки / Одна колонка» (только на широких мониторах ≥ 2000px). */
+  showWideToggle?: boolean;
+  widePreference?: WideLayoutPreference;
+  onWidePreferenceChange?: (next: WideLayoutPreference) => void;
   onPeriodChange: (period: DashboardPeriod) => void;
   onRemoveFilter: (dimension: DashboardFilterDimension) => void;
   onClearAllFilters: () => void;
@@ -48,6 +65,9 @@ export function DashboardToolbar({
   saving,
   globalPeriod,
   crossFilters,
+  showWideToggle = false,
+  widePreference = 'dual',
+  onWidePreferenceChange,
   onPeriodChange,
   onRemoveFilter,
   onClearAllFilters,
@@ -164,12 +184,54 @@ export function DashboardToolbar({
               </div>
             ) : null}
           </div>
-          {canEdit ? (
-            <Button type="button" variant="ghost" size="sm" onClick={onEnterEdit}>
-              <Pencil className="mr-1.5 size-3.5" />
-              {ui.home.dashboard.editButton}
-            </Button>
-          ) : null}
+          <div className="flex items-center gap-2">
+            {showWideToggle && onWidePreferenceChange ? (
+              <div
+                role="group"
+                aria-label={ui.home.dashboard.layoutModeAria}
+                className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
+              >
+                <button
+                  type="button"
+                  title={ui.home.dashboard.layoutDual}
+                  aria-label={ui.home.dashboard.layoutDual}
+                  aria-pressed={widePreference === 'dual'}
+                  onClick={() => onWidePreferenceChange('dual')}
+                  className={cn(
+                    'flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+                    widePreference === 'dual'
+                      ? 'bg-primary/12 text-primary'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Columns2 className="size-3.5 shrink-0" />
+                  <span className="leading-none pt-px">{ui.home.dashboard.layoutDual}</span>
+                </button>
+                <button
+                  type="button"
+                  title={ui.home.dashboard.layoutSingle}
+                  aria-label={ui.home.dashboard.layoutSingle}
+                  aria-pressed={widePreference === 'single'}
+                  onClick={() => onWidePreferenceChange('single')}
+                  className={cn(
+                    'flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+                    widePreference === 'single'
+                      ? 'bg-primary/12 text-primary'
+                      : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <RectangleHorizontal className="size-3.5 shrink-0" />
+                  <span className="leading-none pt-px">{ui.home.dashboard.layoutSingle}</span>
+                </button>
+              </div>
+            ) : null}
+            {canEdit ? (
+              <Button type="button" variant="ghost" size="sm" onClick={onEnterEdit}>
+                <Pencil className="mr-1.5 size-3.5" />
+                {ui.home.dashboard.editButton}
+              </Button>
+            ) : null}
+          </div>
         </>
       )}
     </div>

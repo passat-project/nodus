@@ -40,7 +40,7 @@ export function TransitionBlock({
   avatarSlot: 'avatar' | 'none';
 }) {
   const block = message.block;
-  if (!block || block.kind === 'task_press') return null;
+  if (!block || block.kind === 'task_press' || block.kind === 'poll') return null;
   if (block.kind === 'step_message') {
     // Сообщение шага «Написать в чат» (#634): автор — нажавший, подпись —
     // кнопка, от которой оно пришло; текст — само сообщение.

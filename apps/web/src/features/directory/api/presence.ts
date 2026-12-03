@@ -3,7 +3,7 @@ import type { PresenceEntry, PresenceStatus } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
 import { isDomainMocked } from '../../../shared/api/api-mock-config.js';
-import { useIsOnline } from '../../../shared/socket/presence-store.js';
+import { usePresenceStatus } from '../../../shared/socket/presence-store.js';
 import { directoryKeys } from './directory-keys.js';
 
 /** REST presence — только мок-режим (живого эндпоинта в api нет: presence
@@ -16,13 +16,13 @@ export function usePresence() {
   });
 }
 
-/** Статус сотрудника для чипа: мок — REST-моки, живой режим — WS presence
- *  (gateway, #104; онлайн = есть живые соединения). */
+/** Статус сотрудника для чипа и списка: мок — REST-моки, живой режим — WS presence
+ *  (gateway, #104/#772: реальный статус online / away / offline). */
 export function useEmployeePresence(userId: string): PresenceStatus {
   const { data: presence } = usePresence();
-  const wsOnline = useIsOnline(userId);
+  const wsStatus = usePresenceStatus(userId);
   if (isDomainMocked('directory')) {
     return presence?.find((p) => p.user.id === userId)?.status ?? 'offline';
   }
-  return wsOnline ? 'online' : 'offline';
+  return wsStatus;
 }

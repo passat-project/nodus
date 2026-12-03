@@ -169,4 +169,53 @@ describe('HomeDashboardPage (#1201)', () => {
       expect(screen.getByText(ui.home.dashboard.conflictTitle)).toBeTruthy();
     });
   });
+
+  it('адаптирует полотно под ультраширокий монитор (dual ↔ single) и узкий сплит-скрин (stack)', async () => {
+    window.localStorage.removeItem('nodus-home-wide-layout-v1');
+    const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    let mockedWidth = 2600;
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => mockedWidth,
+    });
+    try {
+      useAuthStore.setState({
+        user: { id: 'u1', displayName: 'Сотрудник', email: 'u@nodus.by', permissions: [] },
+      });
+      setupMockApi();
+      const { container, unmount } = renderPage();
+
+      // На 2600px по умолчанию включаются 2 крыла и виден переключатель вида.
+      await waitFor(() => {
+        expect(container.querySelector('[data-dashboard-layout="dual"]')).toBeTruthy();
+      });
+      fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.layoutSingle }));
+      expect(container.querySelector('[data-dashboard-layout="single"]')).toBeTruthy();
+      expect(window.localStorage.getItem('nodus-home-wide-layout-v1')).toBe('single');
+
+      fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.layoutDual }));
+      expect(container.querySelector('[data-dashboard-layout="dual"]')).toBeTruthy();
+      unmount();
+
+      // На ноутбуке (1000px) включается компактный режим (4 KPI → 2×2).
+      mockedWidth = 1000;
+      const laptop = renderPage();
+      await waitFor(() => {
+        expect(laptop.container.querySelector('[data-dashboard-layout="compact"]')).toBeTruthy();
+      });
+      laptop.unmount();
+
+      // На узком окне (600px) сетка складывается в одну вертикальную колонку (stack).
+      mockedWidth = 600;
+      const narrow = renderPage();
+      await waitFor(() => {
+        expect(narrow.container.querySelector('[data-dashboard-layout="stack"]')).toBeTruthy();
+      });
+      expect(screen.queryByRole('button', { name: ui.home.dashboard.layoutDual })).toBeNull();
+    } finally {
+      window.localStorage.removeItem('nodus-home-wide-layout-v1');
+      if (desc) Object.defineProperty(HTMLElement.prototype, 'clientWidth', desc);
+      else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    }
+  });
 });

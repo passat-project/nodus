@@ -97,6 +97,17 @@ describe('AuditInterceptor', () => {
     expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'time-9' }));
   });
 
+  it('entity=message: messageId приоритетнее id беседы (#1121 poll_export)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_export',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(interceptor.intercept(context, createNext({ ok: true })));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'msg-1' }));
+  });
+
   it('сбой записи аудита не роняет ответ', async () => {
     const { interceptor, audit, logger } = createInterceptor(METADATA);
     audit.append.mockRejectedValue(new Error('db down'));
@@ -104,6 +115,76 @@ describe('AuditInterceptor', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(result).toEqual({ id: 't1' });
     expect(logger.error).toHaveBeenCalledOnce();
+  });
+
+  it('анонимный опрос: журнал без actorId, ip и user-agent (#1121)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_vote',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(
+      interceptor.intercept(
+        context,
+        createNext({ id: 'msg-1', poll: { anonymous: true, pollId: 'p1' } }),
+      ),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: null, ip: undefined, userAgent: undefined }),
+    );
+  });
+
+  it('закрытие анонимного опроса: актор модерации остаётся в журнале (#1121)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_close',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(
+      interceptor.intercept(
+        context,
+        createNext({ id: 'msg-1', poll: { anonymous: true, pollId: 'p1' } }),
+      ),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: 'u1', ip: '10.0.0.1', userAgent: 'Mozilla/5.0' }),
+    );
+  });
+
+  it('правка анонимного опроса: актор остаётся в журнале (#1121)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_edit',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(
+      interceptor.intercept(
+        context,
+        createNext({ id: 'msg-1', poll: { anonymous: true, pollId: 'p1' } }),
+      ),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(expect.objectContaining({ actorId: 'u1' }));
+  });
+
+  it('открытый опрос: актор и сетевые данные остаются в журнале (#1121)', async () => {
+    const { interceptor, audit } = createInterceptor({
+      action: 'chat.poll_vote',
+      entity: 'message',
+    });
+    const context = createContext({ params: { id: 'conv-1', messageId: 'msg-1' } });
+    await lastValueFrom(
+      interceptor.intercept(
+        context,
+        createNext({ id: 'msg-1', poll: { anonymous: false, pollId: 'p1' } }),
+      ),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: 'u1', ip: '10.0.0.1', userAgent: 'Mozilla/5.0' }),
+    );
   });
 
   it('флаг AUDIT_SKIP_KEY на запросе гасит запись — семантический no-op без аудита (#1049)', async () => {

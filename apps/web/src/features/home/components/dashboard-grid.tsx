@@ -5,7 +5,7 @@ import { ui, type DashboardPeriod, type DashboardWidget } from '@nodus/contracts
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { ActiveCrossFilter } from '../model/cross-filter.js';
-import type { GridRect } from '../model/grid-layout-engine.js';
+import { getWidgetMinSize, type GridRect } from '../model/grid-layout-engine.js';
 import { ROW_HEIGHT_PX, useGridPointerInteraction } from '../model/use-grid-pointer-interaction.js';
 import { WidgetFrame } from '../widgets/widget-frame.js';
 
@@ -59,8 +59,13 @@ export function DashboardGrid({
     [widgets],
   );
 
+  const minSizes = useMemo(
+    () => new Map(widgets.map((w) => [w.id, getWidgetMinSize(w.kind)])),
+    [widgets],
+  );
+
   const { drag, resize, previewLayout, handleStartDrag, handleStartResize } =
-    useGridPointerInteraction(gridRef, baseLayout, isEditing, onLayoutChange);
+    useGridPointerInteraction(gridRef, baseLayout, isEditing, onLayoutChange, minSizes);
 
   const activeLayout = previewLayout ?? baseLayout;
   const activeLayoutMap = useMemo(
@@ -119,6 +124,7 @@ export function DashboardGrid({
   return (
     <div
       ref={gridRef}
+      data-dashboard-layout="single"
       className={cn(
         'nodus-dashboard-grid relative grid min-w-0 flex-1 grid-cols-12 gap-4',
         isEditing && 'is-editing select-none p-2',

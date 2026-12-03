@@ -138,6 +138,17 @@ describe('routeEnvelope', () => {
     expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`]);
   });
 
+  it('poll_edited: комната беседы + user-комнаты участников (превью списка)', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = {
+      isMember: vi.fn(),
+      memberIds: vi.fn(async () => [USER_A]),
+      userRef: vi.fn(),
+    };
+    await routeEnvelope(io, store, envelope('chat.poll_edited', { conversationId: CONV }));
+    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
+  });
+
   it('message_read: комната беседы + user-комната читателя', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };

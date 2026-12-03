@@ -88,6 +88,7 @@ export function ChatComposer({
   disabledPlaceholder = null,
   /** Молния «Важное» (#177): false — кнопки нет (Заметки — чат с собой). */
   urgentEnabled = true,
+  pollEnabled = true,
   emojiPicker = true,
   alwaysShowSend = false,
   running = false,
@@ -119,6 +120,9 @@ export function ChatComposer({
   disabledPlaceholder?: string | null;
   /** Молния «Важное» (#177): false — кнопки нет (Заметки). */
   urgentEnabled?: boolean;
+  /** Пункт «Опрос» в скрепке (#1121): false — только чат с собой (Заметки)
+   *  и треды. */
+  pollEnabled?: boolean;
   /** Пикер эмодзи/стикеров: false — в его слоте микрофон. */
   emojiPicker?: boolean;
   /** Отправка видна всегда, даже на пустом поле. */
@@ -431,6 +435,10 @@ export function ChatComposer({
                     islandRef={islandRef}
                     align={align}
                     disabled={pending !== null}
+                    conversationId={conversationId}
+                    pollEnabled={
+                      pollEnabled && typingThreadRootId === null && conversationId !== undefined
+                    }
                   />
                 ) : leadingControl ? (
                   leadingControl

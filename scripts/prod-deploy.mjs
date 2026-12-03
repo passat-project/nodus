@@ -19,9 +19,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   buildComposeArgs,
-  isAbsoluteHostPath,
+  buildSmokeArgs,
   parseEnv,
   replaceEnvValue,
+  resolveHealthContainers,
+  validateProdEnv,
 } from './lib/prod-deploy.mjs';
 import {
   digests,
@@ -49,7 +51,7 @@ try {
   process.exitCode = 1;
 }
 
-function deploy({ version, current, prodDir, repo, dryRun, smokeBase }) {
+function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDesktop }) {
   const prod = resolve(String(prodDir ?? 'D:/NodusProd'));
   const repoDir = resolve(String(repo ?? repoRoot));
   const envPath = join(prod, '.env');
@@ -57,18 +59,10 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase }) {
 
   const envText = readFileSync(envPath, 'utf8');
   const env = parseEnv(envText);
-  if (!isAbsoluteHostPath(env.NODUS_DESKTOP_DIR)) {
+  const profiles = validateProdEnv(env, envPath);
+  if (profiles.includes('caddy') && !existsSync(env.NODUS_CADDYFILE)) {
     fail(
-      `в ${envPath} NODUS_DESKTOP_DIR «${env.NODUS_DESKTOP_DIR ?? ''}» не абсолютный: относительный путь резолвится от каталога compose-проекта и молча ломает раздачу оболочки (#560)`,
-    );
-  }
-  const profiles = String(env.COMPOSE_PROFILES ?? '')
-    .split(',')
-    .map((profile) => profile.trim())
-    .filter(Boolean);
-  if (profiles.length === 0) {
-    fail(
-      `в ${envPath} не задан COMPOSE_PROFILES (например office,tunnel) — профили прода задаются явно`,
+      `файл NODUS_CADDYFILE «${env.NODUS_CADDYFILE}» не найден — скопируйте шаблон infra/caddy/Caddyfile.example`,
     );
   }
 
@@ -135,10 +129,7 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase }) {
     );
   }
 
-  const unhealthy = waitHealthy(
-    SERVICES.map((service) => service.container),
-    HEALTH_TIMEOUT_MS,
-  );
+  const unhealthy = waitHealthy(resolveHealthContainers(profiles), HEALTH_TIMEOUT_MS);
   if (unhealthy.length > 0) {
     logDeploy(prod, {
       version: target,
@@ -151,8 +142,12 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase }) {
     );
   }
 
-  const smokeArgs = [smokePath];
-  if (smokeBase) smokeArgs.push('--base', String(smokeBase));
+  const smokeArgs = buildSmokeArgs({
+    smokePath,
+    smokeBase,
+    envPublicUrl: env.NODUS_PUBLIC_URL,
+    allowNoDesktop: allowNoDesktop === true,
+  });
   try {
     execFileSync('node', smokeArgs, { stdio: 'inherit', cwd: repoDir });
   } catch {

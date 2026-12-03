@@ -152,6 +152,22 @@ export const ErrorCode = {
   CHAT_URGENT_GROUP_TOO_LARGE: 'CHAT_URGENT_GROUP_TOO_LARGE',
   /** Лимит участников беседы (200) достигнут — добавление отклонено (#186). */
   CHAT_MEMBERS_LIMIT_REACHED: 'CHAT_MEMBERS_LIMIT_REACHED',
+  /** Опрос закрыт — голосовать/менять голос нельзя (#1121). */
+  CHAT_POLL_CLOSED: 'CHAT_POLL_CLOSED',
+  /** Переголосование запрещено настройкой опроса (#1121). */
+  CHAT_POLL_REVOTE_DISABLED: 'CHAT_POLL_REVOTE_DISABLED',
+  /** Вариант не принадлежит опросу/дублируется/неверное число для режима. */
+  CHAT_POLL_OPTION_INVALID: 'CHAT_POLL_OPTION_INVALID',
+  /** Правка опроса после первого голоса запрещена (#1121). */
+  CHAT_POLL_EDIT_LOCKED: 'CHAT_POLL_EDIT_LOCKED',
+  /** В опросе уже максимум вариантов (12) — добавить нельзя (#1121). */
+  CHAT_POLL_OPTIONS_LIMIT: 'CHAT_POLL_OPTIONS_LIMIT',
+  /** Такой вариант в опросе уже есть (#1121). */
+  CHAT_POLL_OPTION_DUPLICATE: 'CHAT_POLL_OPTION_DUPLICATE',
+  /** Участник уже добавил максимум своих вариантов в опрос (#1121). */
+  CHAT_POLL_USER_OPTIONS_LIMIT: 'CHAT_POLL_USER_OPTIONS_LIMIT',
+  /** Опрос нельзя переслать копией — только ссылкой/в исходном чате (#1121). */
+  CHAT_POLL_FORWARD_FORBIDDEN: 'CHAT_POLL_FORWARD_FORBIDDEN',
   /** Фактический размер файла не совпал с заявленным (обрыв/подмена, #57). */
   FILE_SIZE_MISMATCH: 'FILE_SIZE_MISMATCH',
   /** Файл помещён в карантин (сканер пометил) и не отдаётся (ADR-0013). */

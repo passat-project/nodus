@@ -8,7 +8,11 @@ import { Permission, ui } from '@nodus/contracts';
 
 import '../../../shared/custom-fields/mocks/custom-fields-handlers.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import { MOCK_KB_GUIDE_SPACE_ID, resetMockKbStore } from '../../../shared/mocks/data/kb.js';
+import {
+  MOCK_KB_GUIDE_SPACE_ID,
+  MOCK_KB_PROJECT_SPACE_ID,
+  resetMockKbStore,
+} from '../../../shared/mocks/data/kb.js';
 import { kbHandlers } from '../api/mocks/kb-handlers.js';
 import { KbPage } from '../pages/kb-page.js';
 
@@ -32,6 +36,19 @@ const server = setupServer(
   http.get('/api/v1/directory/departments/tree', () => HttpResponse.json([])),
   http.get('/api/v1/directory/users', () => HttpResponse.json({ items: [], nextCursor: null })),
 );
+
+/** Авторизует тестового администратора БЗ с полными правами. */
+function loginKbAdmin() {
+  useAuthStore.setState({
+    user: {
+      id: '00000000-0000-4000-8000-000000000001',
+      displayName: 'Администратор',
+      email: 'admin@nodus.by',
+      permissions: [Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL],
+      modules: ['kb'],
+    } as never,
+  });
+}
 
 function renderWithQuery(node: React.ReactElement) {
   const qc = new QueryClient({
@@ -173,15 +190,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
   });
 
   it('перенаправляет прямую ссылку на папку на её первую статью и переключает базы знаний', async () => {
-    useAuthStore.setState({
-      user: {
-        id: '00000000-0000-4000-8000-000000000001',
-        displayName: 'Администратор',
-        email: 'admin@nodus.by',
-        permissions: [Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL],
-        modules: ['kb'],
-      } as never,
-    });
+    loginKbAdmin();
     navMocks.params = {
       spaceId: MOCK_KB_GUIDE_SPACE_ID,
       pageId: '00000000-0000-4000-8000-00000000b101',
@@ -207,13 +216,143 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     });
     fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
 
-    // Снова открываем переключатель баз знаний и переключаемся на проектную базу.
+    // Снова открываем переключатель баз знаний и переключаемся на проектную базу:
+    // после прогрева дерева и первой статьи переход идёт сразу на /kb/pages/$pageId без промежуточного скачка (#1219).
     fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
     const projectSpaceOption = await screen.findByText(/База знаний:/i);
     fireEvent.click(projectSpaceOption);
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledWith(
-        expect.objectContaining({ to: '/kb/spaces/$spaceId' }),
+        expect.objectContaining({
+          to: '/kb/pages/$pageId',
+          params: { pageId: '00000000-0000-4000-8000-00000000b401' },
+        }),
+      );
+    });
+  });
+
+  it('не мигает и не сбрасывает левое дерево другой базы при первой загрузке статьи (#1215)', async () => {
+    loginKbAdmin();
+    const projectPageId = '00000000-0000-4000-8000-00000000b401';
+    navMocks.params = { spaceId: MOCK_KB_PROJECT_SPACE_ID };
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    // Дожидаемся загрузки дерева второй (проектной) базы знаний.
+    const treeBtnBefore = (
+      await screen.findAllByRole('button', { name: 'Памятка команды проекта' })
+    )[0]!;
+
+    // Задерживаем ответ GET /api/v1/kb/pages/:id и симулируем переход на /kb/pages/$pageId без spaceId.
+    let releasePage!: () => void;
+    const pageGate = new Promise<void>((resolve) => {
+      releasePage = resolve;
+    });
+    server.use(
+      http.get(`/api/v1/kb/pages/${projectPageId}`, async ({ request }) => {
+        await pageGate;
+        // Пробрасываем на базовый MSW-хендлер после снятия задержки.
+        server.resetHandlers();
+        return fetch(request);
+      }),
+    );
+
+    navMocks.params = { pageId: projectPageId };
+    rerender(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    // Пока статья в полёте, левое дерево второй базы НЕ перемонтируется и НЕ прыгает на «Руководство по Nodus».
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Памятка команды проекта' })[0]).toBe(
+        treeBtnBefore,
+      );
+    });
+    expect(screen.queryByRole('button', { name: 'Начало работы' })).toBeNull();
+
+    releasePage();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Памятка команды проекта' })).toBeTruthy();
+    });
+  });
+
+  it('при холодном открытии прямой ссылки /kb/pages/$pageId не мигает первой базой и блокирует действия на placeholderData (#1215)', async () => {
+    loginKbAdmin();
+    const projectPageId = '00000000-0000-4000-8000-00000000b401';
+    const guidePageId = '00000000-0000-4000-8000-00000000b103';
+
+    // Холодный вход напрямую по URL статьи второй базы (без spaceId в params).
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    server.use(
+      http.get(`/api/v1/kb/pages/${projectPageId}`, async ({ request }) => {
+        await firstGate;
+        server.resetHandlers();
+        return fetch(request);
+      }),
+    );
+
+    navMocks.params = { pageId: projectPageId };
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    // Пока directPage грузится, дерево первой корпоративной базы («Начало работы») НЕ подсовывается.
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(screen.queryByRole('button', { name: 'Начало работы' })).toBeNull();
+
+    releaseFirst();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Памятка команды проекта' })).toBeTruthy();
+    });
+
+    // Переходим на другую незакэшированную статью с задержкой: пока показан placeholderData, «Редактировать» заблокирована.
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    server.use(
+      http.get(`/api/v1/kb/pages/${guidePageId}`, async ({ request }) => {
+        await secondGate;
+        server.resetHandlers();
+        return fetch(request);
+      }),
+    );
+
+    navMocks.params = { pageId: guidePageId };
+    rerender(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: ui.kb.edit }) as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+    });
+
+    releaseSecond();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Навигация и единый поиск' })).toBeTruthy();
+      expect((screen.getByRole('button', { name: ui.kb.edit }) as HTMLButtonElement).disabled).toBe(
+        false,
       );
     });
   });

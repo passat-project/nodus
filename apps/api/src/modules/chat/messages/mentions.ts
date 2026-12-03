@@ -12,9 +12,16 @@
  * (раунды 3–#100) упразднено: упоминание — только явный токен.
  */
 
-import { extractMentionIds, MENTION_ALL_ID, type UserRef } from '@nodus/contracts';
+import {
+  extractMentionIds,
+  MENTION_ALL_ID,
+  type MessageMentionInvite,
+  type UserRef,
+} from '@nodus/contracts';
 
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
+import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
+import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { ConversationsRepository } from '../conversations/conversations.repository.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ThreadParticipantsRepository } from './thread-participants.repository.js';
@@ -138,4 +145,34 @@ export async function addMentionWatchers(
     if (mentionedId === authorId) continue;
     await threadParticipants.upsert(threadRootId, mentionedId, 'mentioned', tx);
   }
+}
+
+/** Подсказка приглашения упомянутых не-участников в наблюдатели (#440):
+ *  работает только в чате задачи/письма; право добавления проверяется через
+ *  read-порт владельца сущности (I3/I8). */
+export async function resolveEntityMentionInvite(
+  deps: {
+    userProfiles: Pick<UserProfileReader, 'filterActiveUserIds' | 'findRefs'>;
+    conversations: Pick<ConversationsRepository, 'listMembersPage'>;
+    taskChat?: TaskChatReader;
+    letterChat?: LetterChatReader;
+  },
+  actor: { id: string; permissions: readonly string[] },
+  conversationId: string,
+  entity: { type: 'task' | 'letter'; id: string },
+  text: string,
+): Promise<MessageMentionInvite | undefined> {
+  const users = await resolveMentionNonMembers(
+    deps.userProfiles,
+    deps.conversations,
+    conversationId,
+    text,
+    actor.id,
+  );
+  if (users.length === 0) return undefined;
+  const canInvite =
+    entity.type === 'task'
+      ? Boolean(deps.taskChat && (await deps.taskChat.canInviteObservers(entity.id, actor)))
+      : Boolean(deps.letterChat && (await deps.letterChat.canInviteObservers(entity.id, actor)));
+  return { entityType: entity.type, entityId: entity.id, users, canInvite };
 }

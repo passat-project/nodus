@@ -51,6 +51,7 @@ describe('обработчики outbox → проекция поиска (#952)
       TASK_EVENTS.DELETED,
     ]);
     expect(SearchIndexMessageHandler.eventTypes).toContain(CHAT_EVENTS.MESSAGE_SENT);
+    expect(SearchIndexMessageHandler.eventTypes).toContain(CHAT_EVENTS.POLL_EDITED);
     expect(SearchIndexLetterHandler.eventTypes).toContain(
       CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
     );
@@ -70,12 +71,14 @@ describe('обработчики outbox → проекция поиска (#952)
     const { index, runner } = runnerWith();
     await runner.run(event(TASK_EVENTS.ASSIGNED, { taskId: 't1' }));
     await runner.run(event(CHAT_EVENTS.MESSAGE_EDITED, { messageId: 'm1' }));
+    await runner.run(event(CHAT_EVENTS.POLL_EDITED, { messageId: 'm2' }));
     await runner.run(event(CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED, { letterId: 'l1' }));
     await runner.run(event(PROJECT_EVENTS.UPDATED, { projectId: 'p1' }));
     await runner.run(event(DIRECTORY_EVENTS.USER_DEACTIVATED, { userId: 'u1' }));
     expect(index.indexIds.mock.calls).toEqual([
       ['task', ['t1']],
       ['message', ['m1']],
+      ['message', ['m2']],
       ['letter', ['l1']],
       ['project', ['p1']],
       ['employee', ['u1']],

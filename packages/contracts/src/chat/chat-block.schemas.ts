@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { stageColorSchema } from '../workflows/workflow-primitives.schemas.js';
+import { pollBlockSchema } from './poll.schemas.js';
 
 /**
  * Виды сообщений и блоки ленты (#380): `text` — обычное; `task_transition` —
@@ -20,6 +21,7 @@ export const chatMessageKindSchema = z.enum([
   'task_press',
   'letter_transition',
   'step_message',
+  'poll',
 ]);
 export type ChatMessageKind = z.infer<typeof chatMessageKindSchema>;
 
@@ -128,6 +130,7 @@ export const chatMessageBlockSchema = z.discriminatedUnion('kind', [
   letterTransitionBlockSchema,
   taskActionBlockSchema,
   stepMessageBlockSchema,
+  pollBlockSchema,
 ]);
 export type ChatMessageBlock = z.infer<typeof chatMessageBlockSchema>;
 

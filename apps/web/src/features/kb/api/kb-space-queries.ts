@@ -35,13 +35,14 @@ export function useKbSpaces(params?: { kind?: KbSpaceKind; includeArchived?: boo
   });
 }
 
-/** Подробная карточка базы знаний (включая правила доступа для управляющих). */
+/** Подробная карточка базы знаний (удерживает предыдущую карточку до ответа новой базы, #1219). */
 export function useKbSpace(spaceId: string | null) {
   return useQuery({
     queryKey: kbKeys.space(spaceId ?? ''),
     queryFn: () => fetchKbSpace(spaceId!),
     enabled: Boolean(spaceId),
-    staleTime: 30_000,
+    placeholderData: (prev) => (spaceId ? prev : undefined),
+    staleTime: 60_000,
   });
 }
 

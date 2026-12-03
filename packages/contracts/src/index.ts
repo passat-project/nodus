@@ -107,6 +107,7 @@ export * from './dictionaries/dictionary.schemas.js';
 export * from './chat/chat.schemas.js';
 export * from './chat/chat-attachment.schemas.js';
 export * from './chat/chat-block.schemas.js';
+export * from './chat/poll.schemas.js';
 export * from './chat/mention-tokens.js';
 export * from './chat/favorite.schemas.js';
 export * from './chat/sticker.schemas.js';

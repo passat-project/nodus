@@ -114,6 +114,52 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   return readSuccessBody<T>(response);
 }
 
+export interface DownloadedFile {
+  blob: Blob;
+  /** Имя из Content-Disposition (RFC 5987 filename*), если сервер прислал. */
+  fileName: string | null;
+}
+
+/** Скачивание файла (Excel-выгрузка опроса, #1121): тот же Bearer/refresh,
+ *  что у api(), но тело — Blob, а имя — из Content-Disposition. */
+export async function apiBlob(path: string): Promise<DownloadedFile> {
+  const options: RequestOptions = { method: 'GET' };
+  const actorId = sessionActorId();
+  let response = await rawRequest(path, options);
+  if (response.status === 401) {
+    const refreshed = await useAuthStore.getState().tryRefresh();
+    if (refreshed && sessionActorId() === actorId) {
+      response = await rawRequest(path, options);
+    }
+  }
+  if (!response.ok) {
+    const errorBody = (await response.json().catch(() => null)) as {
+      code?: string;
+      message?: string;
+      details?: Record<string, unknown>;
+      traceId?: string;
+    } | null;
+    throw new ApiError(
+      errorBody?.code ?? 'INTERNAL_ERROR',
+      errorBody?.message ?? `HTTP ${response.status}`,
+      response.status,
+      errorBody?.details,
+      errorBody?.traceId,
+    );
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  let fileName: string | null = null;
+  if (encoded) {
+    try {
+      fileName = decodeURIComponent(encoded);
+    } catch {
+      fileName = null;
+    }
+  }
+  return { blob: await response.blob(), fileName };
+}
+
 /** Тело успешного ответа: 204 и пустое тело — undefined (как у загрузок);
  *  не-JSON (HTML заглушки прокси, обрезанный ответ) — ApiError единого
  *  формата, а не голый SyntaxError мимо обработчиков `instanceof ApiError`. */

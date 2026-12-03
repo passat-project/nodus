@@ -9,6 +9,7 @@ import { demoUserListItems, userRef } from '../../../../shared/mocks/data/users.
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { chatMessageHandlers } from './chat-message-handlers.js';
 import { chatMutationHandlers } from './chat-mutation-handlers.js';
+import { pollMockHandlers } from './poll-mock-handlers.js';
 import { conversationMutationHandlers } from './conversation-mutation-handlers.js';
 import { classifyConversationSearchMatch } from './conversation-search-mock.js';
 import { favoriteHandlers } from './favorite-handlers.js';
@@ -225,6 +226,7 @@ export const chatHandlers = [
   ...chatMessageHandlers,
   ...conversationMutationHandlers,
   ...chatMutationHandlers,
+  ...pollMockHandlers,
   ...stickerHandlers,
   ...favoriteHandlers,
   ...vaultHandlers,

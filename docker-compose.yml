@@ -26,7 +26,9 @@ services:
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - '${NODUS_WEB_PORT:-3000}:80'
+      # На хосте с Caddy (#1221) задавайте NODUS_WEB_BIND=127.0.0.1, чтобы порт
+      # web не торчал в LAN мимо обратного прокси. По умолчанию 0.0.0.0 (демо/dev).
+      - '${NODUS_WEB_BIND:-0.0.0.0}:${NODUS_WEB_PORT:-3000}:80'
     volumes:
       # Десктоп-оболочка (#254): каталог артефактов (latest.json + установщики)
       # за nginx-статикой /desktop/; пусто = папка репо без артефактов.
@@ -124,6 +126,9 @@ services:
       # .env владельца исторически использует короткое MAIL_FROM (контур Kerio).
       MAIL_FROM: ${MAIL_FROM:-}
       MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      # Контекстное окно модели ИИ-ассистента (#943, #1221): без явной проводки
+      # в environment значение из .env не доезжало в контейнер.
+      ASSISTANT_CONTEXT_WINDOW_TOKENS: ${ASSISTANT_CONTEXT_WINDOW_TOKENS:-128000}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).
@@ -211,8 +216,20 @@ services:
     logging: *default-logging
     # requirepass: official image выключает protected-mode, без пароля любой
     # процесс хоста/LAN мог FLUSHALL и читать стрим событий (аудит #123).
+    # maxmemory-policy noeviction обязателен для BullMQ и Redis Streams (#1221):
+    # вытеснение ключей ломает очереди задач и доставку событий.
     command:
-      ['redis-server', '--appendonly', 'yes', '--requirepass', '${REDIS_PASSWORD:?задайте в .env}']
+      [
+        'redis-server',
+        '--appendonly',
+        'yes',
+        '--maxmemory',
+        '${REDIS_MAXMEMORY:-768mb}',
+        '--maxmemory-policy',
+        'noeviction',
+        '--requirepass',
+        '${REDIS_PASSWORD:?задайте в .env}',
+      ]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?задайте в .env}
     volumes:
@@ -414,6 +431,39 @@ services:
     networks: [nodus_net]
     profiles: [tunnel]
 
+  # Локальный HTTPS-прокси Caddy (ADR-0002, #1221): замена Cloudflare Tunnel для
+  # корпоративного Linux-хоста (LAN + Split-DNS, без 100 МБ лимита на загрузки).
+  # Поднимается профилем `caddy` (`COMPOSE_PROFILES=office,caddy`). Для DNS-01
+  # (Cloudflare) задайте NODUS_CADDY_IMAGE с образом из infra/caddy/Dockerfile.cloudflare.
+  caddy:
+    image: ${NODUS_CADDY_IMAGE:-caddy:2.10-alpine}
+    container_name: nodus_caddy
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      NODUS_DOMAIN: ${NODUS_DOMAIN:-localhost}
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:-}
+    ports:
+      - '${NODUS_CADDY_HTTP_PORT:-80}:80'
+      - '${NODUS_CADDY_HTTPS_PORT:-443}:443'
+      - '${NODUS_CADDY_HTTPS_PORT:-443}:443/udp'
+    volumes:
+      # В проде prod-deploy.mjs требует абсолютный NODUS_CADDYFILE вне git-деревьев.
+      - '${NODUS_CADDYFILE:-./infra/caddy/Caddyfile.example}:/etc/caddy/Caddyfile:ro'
+      - nodus_caddy_data:/data
+      - nodus_caddy_config:/config
+    depends_on:
+      - web
+    healthcheck:
+      # Внутренний admin API Caddy на loopback (127.0.0.1, не localhost — alpine/musl).
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:2019/config/']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks: [nodus_net]
+    profiles: [caddy]
+
 networks:
   nodus_net:
     name: nodus_net
@@ -436,3 +486,7 @@ volumes:
     name: nodus_officelogs
   nodus_officelib:
     name: nodus_officelib
+  nodus_caddy_data:
+    name: nodus_caddy_data
+  nodus_caddy_config:
+    name: nodus_caddy_config

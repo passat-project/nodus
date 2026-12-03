@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { PresenceStatus } from '@nodus/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
@@ -6,9 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useEmployeePresence, usePresence } from './presence.js';
 
-/** Presence (#104, #923): REST — только мок-режим, живой контур — WS-сокеты. */
+/** Presence (#104, #772, #923): REST — только мок-режим, живой контур — WS-сокеты. */
 
-const state = vi.hoisted(() => ({ mocked: false, online: false }));
+const state = vi.hoisted(() => ({ mocked: false, wsStatus: 'offline' as PresenceStatus }));
 
 vi.mock('../../../shared/api/api-mock-config.js', () => ({
   isDomainMocked: () => state.mocked,
@@ -19,7 +20,7 @@ vi.mock('../../../shared/api-client.js', () => ({
 }));
 
 vi.mock('../../../shared/socket/presence-store.js', () => ({
-  useIsOnline: () => state.online,
+  usePresenceStatus: () => state.wsStatus,
 }));
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -29,14 +30,20 @@ function wrapper({ children }: { children: ReactNode }) {
 
 beforeEach(() => {
   state.mocked = false;
-  state.online = false;
+  state.wsStatus = 'offline';
 });
 
-describe('presence (#923)', () => {
-  it('живой контур: статус из WS, REST не запрашивается', () => {
-    state.online = true;
-    const { result } = renderHook(() => useEmployeePresence('u1'), { wrapper });
-    expect(result.current).toBe('online');
+describe('presence (#772, #923)', () => {
+  it('живой контур: возвращает реальный WS-статус (online/away/offline), REST не запрашивается', () => {
+    state.wsStatus = 'online';
+    expect(renderHook(() => useEmployeePresence('u1'), { wrapper }).result.current).toBe('online');
+
+    state.wsStatus = 'away';
+    expect(renderHook(() => useEmployeePresence('u1'), { wrapper }).result.current).toBe('away');
+
+    state.wsStatus = 'offline';
+    expect(renderHook(() => useEmployeePresence('u1'), { wrapper }).result.current).toBe('offline');
+
     expect(renderHook(() => usePresence(), { wrapper }).result.current.fetchStatus).toBe('idle');
   });
 

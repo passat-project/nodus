@@ -265,6 +265,22 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (!applied) push(batcher, conversationId, 'messages');
           return;
         }
+        case 'chat.poll_vote':
+        case 'chat.poll_closed':
+        case 'chat.poll_edited':
+          // Опрос (#1121): счётчики/статус меняются без нового сообщения —
+          // коалесцированный рефеч ленты (анонимность не утекает в событие).
+          push(batcher, conversationId, 'messages');
+          // Аватары и открытое окно «Кто голосовал» — из отдельного кэша.
+          if (conversationId) {
+            batcher.push([...chatKeys.all, 'poll-voters', conversationId], 'feed');
+          }
+          if (envelope.type === 'chat.poll_edited' && conversationId) {
+            // Вопрос в пин-баре и превью списка бесед — за текстом сообщения.
+            push(batcher, conversationId, 'pins');
+            batcher.push(chatKeys.conversations(), 'list');
+          }
+          return;
         case 'chat.thread_created':
           push(batcher, conversationId, 'messages');
           push(batcher, conversationId, 'states');

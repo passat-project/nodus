@@ -8,6 +8,7 @@ import { demoUserListItems } from '../../../../shared/mocks/data/users.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import { decodeSeqCursor, encodeSeqCursor } from './chat-mock-cursor.js';
 import { findSticker } from './sticker-mock-state.js';
+import { applyMockPollForSend } from './poll-mock-handlers.js';
 import {
   applyReadReceipt,
   applyThreadReadReceipt,
@@ -253,6 +254,7 @@ export const chatMessageHandlers = [
       linkPreview: null,
       createdAt: new Date().toISOString(),
     };
+    if (parsed.data.poll) applyMockPollForSend(message, parsed.data.poll, String(params.id));
     demoMessages.push(message);
     if (threadRootId) {
       const root = demoMessages.find((m) => m.id === threadRootId);

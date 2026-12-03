@@ -3,7 +3,9 @@ import { io, type Socket } from 'socket.io-client';
 import {
   ABSENCE_BROADCAST_EVENTS,
   REALTIME_EVENTS,
+  presenceStatusSchema,
   realtimeEnvelopeSchema,
+  type PresenceStatus,
   type RealtimeEnvelope,
   CHAT_EVENTS,
   TASK_EVENTS,
@@ -23,7 +25,8 @@ import { absencesKeys } from '../absences/absences-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
-import { usePresenceStore } from './presence-store.js';
+import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
+import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js';
 import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
 import { notificationDispatched, notificationRead } from './notification-bridge.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
@@ -50,6 +53,10 @@ export const DOMAIN_EVENTS = [
   'chat.message_unpinned',
   'chat.reaction_added',
   'chat.reaction_removed',
+  // Опросы (#1121): голос/закрытие/правка — рефеч ленты без нового сообщения.
+  CHAT_EVENTS.POLL_VOTE,
+  CHAT_EVENTS.POLL_CLOSED,
+  CHAT_EVENTS.POLL_EDITED,
   'chat.thread_created',
   'chat.conversation_created',
   // #186/#252: название/состав беседы — список и панель участников у всех
@@ -117,6 +124,8 @@ export const DOMAIN_EVENTS = [
 let socket: Socket | null = null;
 /** Инвалидатор доменных событий (батчер + локальное применение, раунд 3). */
 let invalidator: RealtimeInvalidator | null = null;
+/** Репортер клиентской активности присутствия (#772). */
+let presenceReporter: PresenceReporter | null = null;
 
 /** Беседы, подписанные этим клиентом (пере-join после reconnect). */
 const joinedConversations = new Set<string>();
@@ -159,6 +168,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
   });
   socket = client;
   invalidator = createRealtimeInvalidator(queryClient);
+  presenceReporter = createPresenceReporter(client);
   const status = useSocketStatusStore.getState();
   const typing = useTypingStore.getState();
   const presence = usePresenceStore.getState();
@@ -167,6 +177,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
     status.setConnected(true);
     clearAuthRetry();
     authRetryAttempt = 0;
+    presenceReporter?.onConnect();
     wsDebugLog('connect', 'transport:', client.io.engine.transport.name);
     client.io.engine.once('upgrade', () => {
       wsDebugLog('upgrade →', client.io.engine.transport.name);
@@ -197,6 +208,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
   });
   client.on('disconnect', (reason) => {
     status.setConnected(false);
+    presenceReporter?.onDisconnect();
     wsDebugLog('disconnect:', reason);
   });
   /** Повтор хендшейка с экспонентой (один таймер на клиент). */
@@ -280,15 +292,23 @@ export function connectChatSocket(queryClient: QueryClient): void {
     }
   });
   client.on(REALTIME_EVENTS.PRESENCE_SNAPSHOT, (raw: unknown) => {
-    const payload = raw as { entries?: { user: { id: string } }[] };
-    if (Array.isArray(payload.entries)) {
-      presence.applySnapshot(payload.entries.map((e) => e.user));
+    const payload = raw as { entries?: unknown };
+    if (!Array.isArray(payload.entries)) return;
+    const entries: PresenceSnapshotItem[] = [];
+    for (const item of payload.entries) {
+      const rec = item as { user?: { id?: unknown }; status?: unknown };
+      const parsedStatus = presenceStatusSchema.safeParse(rec.status);
+      if (typeof rec.user?.id === 'string' && parsedStatus.success) {
+        entries.push({ user: { id: rec.user.id }, status: parsedStatus.data });
+      }
     }
+    presence.applySnapshot(entries);
   });
   client.on(REALTIME_EVENTS.PRESENCE_UPDATED, (raw: unknown) => {
     const payload = raw as { user?: { id?: unknown }; status?: unknown };
-    if (typeof payload.user?.id === 'string' && typeof payload.status === 'string') {
-      presence.setStatus(payload.user.id, payload.status as 'online' | 'away' | 'offline');
+    const parsedStatus = presenceStatusSchema.safeParse(payload.status);
+    if (typeof payload.user?.id === 'string' && parsedStatus.success) {
+      presence.setStatus(payload.user.id, parsedStatus.data satisfies PresenceStatus);
     }
   });
 }
@@ -348,6 +368,8 @@ export function disconnectChatSocket(): void {
   socket = null;
   clearAuthRetry();
   authRetryAttempt = 0;
+  presenceReporter?.dispose();
+  presenceReporter = null;
   invalidator?.dispose();
   invalidator = null;
   joinedConversations.clear();

@@ -21,11 +21,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Детектор «есть ли код в дифе» (issue #23): docs-only PR пропускает тяжёлые
-  # джобы — skipped job засчитывается за success обязательного check (protection
-  # не блокируется, в отличие от paths-ignore, который убивает check совсем).
-  # Третья полоса — «данные-only» (#412): диф только из релизных JSON «Что
-  # нового» идёт в лёгкую джобу data вместо полного конвейера.
+  # Умный детектор изменений (#23, #412, #1218):
+  # - docs-only PR пропускает все тяжёлые джобы;
+  # - data-only PR (только JSON «Что нового») идёт в лёгкую полосу data;
+  # - кодовый PR запускает только затронутые по графу зависимостей слои;
+  # - push в main с кодом, schedule и корневые/CI-правки всегда гоняют всё.
   changes:
     name: Детектор изменений кода
     runs-on: ubuntu-latest
@@ -33,55 +33,29 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       data: ${{ steps.filter.outputs.data }}
+      web: ${{ steps.filter.outputs.web }}
+      api: ${{ steps.filter.outputs.api }}
+      gateway: ${{ steps.filter.outputs.gateway }}
+      packages: ${{ steps.filter.outputs.packages }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+      e2e: ${{ steps.filter.outputs.e2e }}
+      e2e_formulas: ${{ steps.filter.outputs.e2e_formulas }}
+      prettier_full: ${{ steps.filter.outputs.prettier_full }}
+      has_coverage: ${{ steps.filter.outputs.has_coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # Blobless clone: полная история для merge-base без скачивания старых блобов (#1218).
           fetch-depth: 0
+          filter: blob:none
       - id: filter
+        name: Классификация затронутых слоёв
         env:
-          # Внешние контексты — через env, не интерполяцией в run: прямая
-          # подстановка в shell — паттерн script-injection (security-ревью
-          # #412). event_name — закрытый набор значений GitHub, можно напрямую.
+          # Внешние контексты — через env, не интерполяцией в run (script-injection, #412).
           BASE_REF: ${{ github.base_ref }}
           BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          # Еженедельный cron существует ради аудита зависимостей — он не
-          # зависит от дифа последнего коммита (docs-only коммит в main
-          # молча отменял аудит, #317).
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "data=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            CHANGED=$(git diff --name-only "origin/${BASE_REF}...HEAD")
-          else
-            # Весь пуш целиком, а не только последний коммит (security-ревью
-            # #412): код в ранних коммитах мультикоммитного пуша не должен
-            # ускользать от полного прогона. before обнуляется только при
-            # создании ветки/force-push — для main оба запрещены protection,
-            # fallback HEAD~1 оставлен для надёжности.
-            if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-              CHANGED=$(git diff --name-only "$BEFORE_SHA" HEAD)
-            else
-              CHANGED=$(git diff --name-only HEAD~1)
-            fi
-          fi
-          # Код = что угодно вне docs/**, *.md, .gitignore, ролей субагентов
-          # (канон без исполняемого кода) и данных «Что нового» — их проверяет
-          # лёгкая полоса data ниже: JSON вшиты в бандл web eager-glob, ломает
-          # их только сборка web и тест-страж, не полный конвейер.
-          if echo "$CHANGED" | grep -qvE -e '^docs/' -e '\.md$' -e '^\.gitignore$' -e '^\.zcode/agents/' -e '^\.agents/agents/' -e '^apps/web/src/features/whats-new/releases/[^/]+\.json$'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
-          # Данные-only = кода нет, но выпуск «Что нового» в диффе есть.
-          if echo "$CHANGED" | grep -qE '^apps/web/src/features/whats-new/releases/[^/]+\.json$'; then
-            echo "data=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "data=false" >> "$GITHUB_OUTPUT"
-          fi
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: node scripts/ci-changes.mjs
 
   # Секреты (#706): рабочее дерево без истории — быстро и ловит ровно то, что
   # попадает в PR. Без `needs: changes` намеренно: секрет прячется и в docs.
@@ -99,14 +73,280 @@ jobs:
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             dir . --config .gitleaks.toml --redact --verbose
 
-  quality:
-    name: lint → typecheck → test → build
+  # Fail-fast джоба (#1218): за ~30–40 секунд проверяет форматирование, аудит
+  # зависимостей и тесты скриптов до завершения тяжёлых тестов.
+  static-fast:
+    name: Форматирование, аудит и скрипты
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: none
+
+      # На PR проверяем только изменённые файлы (~2 с вместо ~45 с); на main,
+      # schedule и при правках конфигов prettier — полный прогон по всему репо.
+      # Разделитель `--` перед путями защищает от CLI option injection через имена файлов.
+      - name: Форматирование (prettier)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PRETTIER_FULL: ${{ needs.changes.outputs.prettier_full }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PRETTIER_FULL" != "true" ]; then
+            git diff -z --name-only --diff-filter=ACMR "origin/${BASE_REF}...HEAD" -- \
+              | xargs -0 -r ./node_modules/.bin/prettier --check --ignore-unknown --no-error-on-unmatched-pattern --
+          else
+            pnpm format:check
+          fi
+
+      - name: Аудит зависимостей (high/critical блокируют)
+        run: pnpm audit --audit-level high
+
+      - name: Тесты скриптов выпуска и CI
+        # Чистые проверки выпуска оболочки (#562), diff-coverage (#596) и детектора CI (#1218).
+        run: pnpm test:scripts
+
+  # Отдельная параллельная джоба type-aware ESLint (~1.5 мин вместо последовательного ожидания).
+  lint:
+    name: Lint (границы модулей I6, размер файлов I5, промисы)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: none
+
+      # Клиент генерируется в apps/api/src/generated (не коммитится) — нужен lint/typecheck.
+      - name: Генерация Prisma client
+        run: pnpm --filter @nodus/api db:generate
+        env:
+          DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
+
+      # Type-aware правила линтера резолвят типы общих пакетов из dist.
+      - name: Сборка общих пакетов (типы для type-aware линтинга)
+        run: pnpm turbo build --filter=@nodus/contracts --filter=@nodus/formula-engine
+
+      - name: Lint
+        env:
+          # Typed lint по всему монорепо не помещается в кучу Node по умолчанию (#1076).
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: pnpm lint
+
+  # Отдельная параллельная джоба typecheck + build; единственная обновляет чистый кэш turbo-build-v2
+  # (без тяжёлых coverage-отчётов в .turbo/cache, которые раздували старый кэш до 2.5 ГБ, #1218).
+  typecheck-build:
+    name: Typecheck (strict) и сборка
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: save
+          turbo-cache-prefix: turbo-build-v2
+
+      - name: Генерация Prisma client
+        run: pnpm --filter @nodus/api db:generate
+        env:
+          DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
+
+      - name: Typecheck (strict)
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm build
+
+  # Быстрые unit-тесты общих пакетов, gateway и тест-кейсов правил линтера (~50 с).
+  packages-unit:
+    name: Unit-тесты пакетов и gateway
+    needs: changes
+    if: >-
+      needs.changes.outputs.code == 'true' &&
+      (needs.changes.outputs.packages == 'true' || needs.changes.outputs.gateway == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: none
+
+      - name: Сборка общих пакетов
+        run: pnpm turbo build --filter=@nodus/contracts --filter=@nodus/formula-engine
+
+      - name: Тесты @nodus/contracts (с покрытием и порогами)
+        if: needs.changes.outputs.packages == 'true'
+        run: pnpm --filter @nodus/contracts test:coverage
+
+      - name: Тесты @nodus/formula-engine (с покрытием и порогами)
+        if: needs.changes.outputs.packages == 'true'
+        run: pnpm --filter @nodus/formula-engine test:coverage
+
+      - name: Тест-кейсы правил линтера
+        if: needs.changes.outputs.packages == 'true'
+        run: pnpm --filter @nodus/tests-lint test
+
+      - name: Тесты @nodus/gateway (unit с покрытием)
+        if: needs.changes.outputs.gateway == 'true'
+        run: pnpm --filter @nodus/gateway test:coverage
+
+      - name: Загрузка покрытия contracts
+        if: needs.changes.outputs.packages == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-contracts
+          path: |
+            packages/contracts/coverage/lcov.info
+            packages/contracts/coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Загрузка покрытия formula-engine
+        if: needs.changes.outputs.packages == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-formula-engine
+          path: |
+            packages/formula-engine/coverage/lcov.info
+            packages/formula-engine/coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Загрузка покрытия gateway (unit)
+        if: needs.changes.outputs.gateway == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-gateway-unit
+          path: |
+            apps/gateway/coverage/lcov.info
+            apps/gateway/coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # Шардированные unit-тесты @nodus/web (4 шарда: ~2.5–3 мин вместо ~10 мин).
+  # Частичные пороги в шардах сняты; настоящие пороги #593 проверяются на склейке в job coverage.
+  web-unit:
+    name: Unit-тесты web (${{ matrix.shard }}/4)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: none
+
+      - name: Сборка зависимостей web
+        run: pnpm turbo build --filter=@nodus/contracts --filter=@nodus/formula-engine
+
+      - name: Vitest web (шард ${{ matrix.shard }}/4)
+        run: >-
+          pnpm --filter @nodus/web exec vitest run
+          --coverage
+          --coverage.reporter=text-summary
+          --coverage.thresholds.statements=0
+          --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0
+          --coverage.thresholds.lines=0
+          --reporter=default
+          --reporter=blob
+          --outputFile.blob=.vitest-reports/blob-${{ matrix.shard }}-4.json
+          --shard=${{ matrix.shard }}/4
+
+      - name: Загрузка blob-отчёта web (${{ matrix.shard }}/4)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vitest-blob-web-${{ matrix.shard }}
+          path: apps/web/.vitest-reports/blob-${{ matrix.shard }}-4.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Шардированные unit-тесты @nodus/api (2 шарда: ~2 мин вместо ~5.5 мин).
+  api-unit:
+    name: Unit-тесты api (${{ matrix.shard }}/2)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: none
+
+      - name: Генерация Prisma client
+        run: pnpm --filter @nodus/api db:generate
+        env:
+          DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
+
+      - name: Сборка зависимостей api
+        run: pnpm turbo build --filter=@nodus/contracts --filter=@nodus/formula-engine
+
+      - name: Vitest api unit (шард ${{ matrix.shard }}/2)
+        run: >-
+          pnpm --filter @nodus/api exec vitest run
+          --coverage
+          --coverage.reporter=text-summary
+          --coverage.thresholds.statements=0
+          --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0
+          --coverage.thresholds.lines=0
+          --reporter=default
+          --reporter=blob
+          --outputFile.blob=.vitest-reports/blob-${{ matrix.shard }}-2.json
+          --shard=${{ matrix.shard }}/2
+
+      - name: Загрузка blob-отчёта api (${{ matrix.shard }}/2)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vitest-blob-api-unit-${{ matrix.shard }}
+          path: apps/api/.vitest-reports/blob-${{ matrix.shard }}-2.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Шардированные интеграционные тесты @nodus/api (4 шарда: ~2–2.5 мин вместо ~8–9 мин).
+  # Каждый шард получает собственный эфемерный PG в tmpfs, Redis и S3 SILO,
+  # применяет миграции один раз на шард (NODUS_TEST_DB_MIGRATED=1) и не запускается на web-only PR.
+  api-integration:
+    name: Интеграционные тесты api (${{ matrix.shard }}/4)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
-      # Реальные PG/Redis для интеграционных тестов (outbox, идемпотентность — patterns.md).
       postgres:
         image: postgres:18-alpine
         env:
@@ -116,116 +356,74 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/18/docker:rw,noexec,nosuid,size=1g
           --health-cmd "pg_isready -U nodus"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
       redis:
         image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
         with:
-          # Полная история — turbo affected-фильтру нужен merge-base с main (issue #23).
-          fetch-depth: 0
+          turbo-cache: none
 
-      # Версия pnpm берётся из поля packageManager в package.json.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - name: Установка зависимостей
-        run: pnpm install --frozen-lockfile
-
-      # Межпрогонный кэш turbo (#247 Ф3): build/typecheck/test пакетов, не
-      # тронутых дифом, восстанавливаются из кэша вместо пересборки с нуля.
-      # Ключ по sha + restore-keys — берётся ближайший предыдущий прогон.
-      - name: Кэш turbo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-${{ github.sha }}
-          restore-keys: turbo-${{ runner.os }}-
-
-      # Fail-fast (гайд GitHub «effective CI»): самая дешёвая и самая частая
-      # ошибка проверяется первой, секунды — до сетевого аудита и генераций.
-      - name: Форматирование (prettier)
-        run: pnpm format:check
-
-      - name: Аудит зависимостей (high/critical блокируют)
-        run: pnpm audit --audit-level high
-
-      # Клиент генерируется в apps/api/src/generated (не коммитится) — нужен typecheck/тестам/сборке.
       - name: Генерация Prisma client
         run: pnpm --filter @nodus/api db:generate
         env:
           DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
 
-      # Type-aware правила линтера (no-floating-promises) резолвят типы
-      # @nodus/contracts из dist — без сборки контрактов типы молча
-      # становятся any и правило слепнет.
-      - name: Сборка контрактов (типы для type-aware линтинга)
-        run: pnpm --filter @nodus/contracts build
+      - name: Сборка зависимостей api
+        run: pnpm turbo build --filter=@nodus/contracts --filter=@nodus/formula-engine
 
-      - name: Lint (границы модулей I6, размер файлов I5, промисы)
-        # Typed lint по всему монорепо не помещается в кучу Node по умолчанию
-        # (~4 ГБ): FATAL «heap out of memory» (#1076, docs/gotchas/toolchain.md).
-        env:
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: pnpm lint
-
-      - name: Typecheck (strict)
-        run: pnpm typecheck
-
-      - name: Тесты с покрытием (unit + тест-кейсы правил линтера)
-        # PR — affected-only по дифу с base-веткой (turbo учитывает граф зависимостей:
-        # правка contracts запускает и тесты зависимых пакетов). Push в main — всегда
-        # полный прогон: main проверен целиком (issue #23).
-        # Пороги покрытия живут в vitest-конфигах пакетов (#593): падение ниже
-        # храповика валит этот шаг, а не остаётся «зелёной галочкой».
-        # BASE_REF через env — не интерполяцией в shell (script-injection, security #412).
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            pnpm turbo test:coverage --filter='!@nodus/e2e' --filter="[origin/${BASE_REF}...HEAD]"
-          else
-            pnpm test:coverage
-          fi
-
-      - name: Сводка покрытия
-        # Всегда: даже при красных тестах видно, где просело покрытие.
-        if: always()
-        run: node scripts/coverage-summary.mjs
-
-      - name: Тесты скриптов выпуска
-        # Чистые проверки выпуска оболочки (#562): подпись без version, чужой
-        # ключ, плоские URL, повтор версии — ловятся до выкладки на сервер.
-        run: pnpm test:scripts
-
-      # S3 SILO (#57, форк MinIO): service-контейнеры GH Actions не умеют
-      # command, а CMD образа без аргумента только печатает версию — поднимаем
-      # обычным docker run; api ходит root-кредами (minio-init не нужен).
+      # S3 SILO (#57, форк MinIO): service-контейнеры GH Actions не умеют command.
       - name: Запуск S3 (SILO) для вложений (#57)
         run: |
-          docker run -d --name silo -p 9000:9000             -e MINIO_ROOT_USER=nodus_ci -e MINIO_ROOT_PASSWORD=nodus_ci_secret_min8             pgsty/silo:RELEASE.2026-09-16T00-00-00Z server /data
+          docker run -d --name silo -p 9000:9000 \
+            -e MINIO_ROOT_USER=nodus_ci -e MINIO_ROOT_PASSWORD=nodus_ci_secret_min8 \
+            pgsty/silo:RELEASE.2026-09-16T00-00-00Z server /data
           timeout 30 bash -c 'until curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null; do sleep 1; done'
 
-      - name: Интеграционные тесты (outbox, идемпотентность, контракт ошибок — реальные PG/Redis)
-        run: pnpm --filter @nodus/api test:integration:coverage
+      # Однократное создание и миграция тестовой БД nodus_test на весь шард (#1218).
+      - name: Подготовка и миграция тестовой БД (однократно на шард)
+        run: |
+          pnpm --filter @nodus/api exec node -e "
+            import('pg').then(async ({ default: pg }) => {
+              const client = new pg.Client({ connectionString: 'postgresql://nodus:nodus_ci_password@localhost:5432/postgres' });
+              await client.connect();
+              await client.query('CREATE DATABASE nodus_test');
+              await client.query('ALTER DATABASE nodus_test SET synchronous_commit = off');
+              await client.end();
+            });
+          "
+          pnpm --filter @nodus/api db:deploy
+        env:
+          DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus_test
+
+      - name: Интеграционные тесты api (шард ${{ matrix.shard }}/4)
+        run: >-
+          pnpm --filter @nodus/api exec vitest run
+          --config vitest.integration.config.ts
+          --coverage
+          --coverage.reporter=text-summary
+          --reporter=default
+          --reporter=blob
+          --outputFile.blob=.vitest-reports-int/blob-${{ matrix.shard }}-4.json
+          --shard=${{ matrix.shard }}/4
         env:
           DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
           REDIS_URL: redis://localhost:6379
           NODE_ENV: test
+          NODUS_TEST_DB_MIGRATED: '1'
           # Тестовый секрет (не продовый): AuthModule требует JWT_SECRET при старте.
           JWT_SECRET: ci-integration-test-secret-min-32-chars
           # S3 SILO для теста вложений чата (#57); root-креды сервиса выше.
@@ -236,8 +434,56 @@ jobs:
           STORAGE_SECRET_KEY: nodus_ci_secret_min8
           STORAGE_URL_SECRET: ci-storage-url-secret-min-32-chars
 
-      # WS-gateway #104: сквозной контур (auth-хендшейк, комнаты, fanout из
-      # Redis Stream, typing, presence) на тех же сервисах PG/Redis.
+      - name: Загрузка blob-отчёта api-integration (${{ matrix.shard }}/4)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vitest-blob-api-int-${{ matrix.shard }}
+          path: apps/api/.vitest-reports-int/blob-${{ matrix.shard }}-4.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # WS-gateway #104: сквозной контур (auth-хендшейк, комнаты, fanout из Redis Stream).
+  gateway-integration:
+    name: Интеграционные тесты gateway (WS)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.gateway == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: nodus
+          POSTGRES_PASSWORD: nodus_ci_password
+          POSTGRES_DB: nodus
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/18/docker:rw,noexec,nosuid,size=512m
+          --health-cmd "pg_isready -U nodus"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: none
+
+      - name: Сборка контрактов
+        run: pnpm --filter @nodus/contracts build
+
       - name: Интеграционные тесты gateway (WS)
         run: pnpm --filter @nodus/gateway test:integration:coverage
         env:
@@ -245,26 +491,147 @@ jobs:
           REDIS_URL: redis://localhost:6379
           JWT_SECRET: ci-integration-test-secret-min-32-chars
 
+      - name: Загрузка покрытия gateway (integration)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-gateway-int
+          path: apps/gateway/coverage-integration/lcov.info
+          if-no-files-found: error
+          retention-days: 1
+
+  # Слияние отчётов шардов Vitest, проверка порогов покрытия (#593) и diff coverage ≥ 80% (#596).
+  # Запускается сразу после завершения затронутых тестовых джоб (~3–3.5 мин от пуша вместо ~24 мин).
+  coverage:
+    name: Покрытие (пороги + diff coverage)
+    needs:
+      - changes
+      - packages-unit
+      - web-unit
+      - api-unit
+      - api-integration
+      - gateway-integration
+    if: >-
+      always() && !cancelled() &&
+      needs.changes.outputs.code == 'true' &&
+      needs.changes.outputs.has_coverage == 'true' &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # merge-base для git diff в scripts/diff-coverage.mjs без скачивания старых блобов.
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: ./.github/actions/setup
+        with:
+          turbo-cache: none
+
+      - name: Скачивание покрытия contracts
+        if: needs.changes.outputs.packages == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: coverage-contracts
+          path: packages/contracts/coverage
+
+      - name: Скачивание покрытия formula-engine
+        if: needs.changes.outputs.packages == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: coverage-formula-engine
+          path: packages/formula-engine/coverage
+
+      - name: Скачивание покрытия gateway (unit)
+        if: needs.changes.outputs.gateway == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: coverage-gateway-unit
+          path: apps/gateway/coverage
+
+      - name: Скачивание покрытия gateway (integration)
+        if: needs.changes.outputs.gateway == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: coverage-gateway-int
+          path: apps/gateway/coverage-integration
+
+      - name: Скачивание blob-отчётов web
+        if: needs.changes.outputs.web == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: vitest-blob-web-*
+          path: apps/web/.vitest-reports
+          merge-multiple: true
+
+      - name: Скачивание blob-отчётов api (unit)
+        if: needs.changes.outputs.api == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: vitest-blob-api-unit-*
+          path: apps/api/.vitest-reports
+          merge-multiple: true
+
+      - name: Скачивание blob-отчётов api (integration)
+        if: needs.changes.outputs.api == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: vitest-blob-api-int-*
+          path: apps/api/.vitest-reports-int
+          merge-multiple: true
+
+      - name: Слияние отчётов и пороги покрытия web
+        if: needs.changes.outputs.web == 'true'
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          COUNT=$(find apps/web/.vitest-reports -maxdepth 1 -name 'blob-*.json' | wc -l)
+          if [ "$COUNT" -ne 4 ]; then
+            echo "::error::Ожидалось 4 blob-отчёта web, найдено $COUNT (используй Re-run all jobs)"
+            exit 1
+          fi
+          pnpm --filter @nodus/web exec vitest run --merge-reports=.vitest-reports --coverage
+
+      - name: Слияние отчётов и пороги покрытия api (unit)
+        if: needs.changes.outputs.api == 'true'
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          COUNT=$(find apps/api/.vitest-reports -maxdepth 1 -name 'blob-*.json' | wc -l)
+          if [ "$COUNT" -ne 2 ]; then
+            echo "::error::Ожидалось 2 blob-отчёта api-unit, найдено $COUNT (используй Re-run all jobs)"
+            exit 1
+          fi
+          pnpm --filter @nodus/api exec vitest run --merge-reports=.vitest-reports --coverage
+
+      - name: Слияние отчётов покрытия api (integration)
+        if: needs.changes.outputs.api == 'true'
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          COUNT=$(find apps/api/.vitest-reports-int -maxdepth 1 -name 'blob-*.json' | wc -l)
+          if [ "$COUNT" -ne 4 ]; then
+            echo "::error::Ожидалось 4 blob-отчёта api-integration, найдено $COUNT (используй Re-run all jobs)"
+            exit 1
+          fi
+          pnpm --filter @nodus/api exec vitest run --config vitest.integration.config.ts --merge-reports=.vitest-reports-int --coverage
+
+      - name: Сводка покрытия
+        # Всегда: даже при красных порогах видно, где просело покрытие.
+        if: always()
+        run: node scripts/coverage-summary.mjs
+
       - name: Покрытие изменённых строк (diff coverage)
         # PR-only, после unit + integration: объединённый lcov не даёт ложно
-        # краснеть коду, покрытому только интеграционными тестами.
-        # Гейт на новый/изменённый код (80%), а не на общий процент: студент
-        # не протащит непокрытую фичу на фоне «хорошего» среднего.
+        # краснеть коду, покрытому только интеграционными тестами (#596).
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/diff-coverage.mjs --base "origin/${BASE_REF}" --threshold 80
 
-      - name: Build
-        run: pnpm build
-
   # Лёгкая полоса «данные-only» (#412): диф состоит только из релизных JSON
-  # «Что нового» (+ docs). Оба риска этих файлов покрываются дёшево: сломанный
-  # JSON-синтаксис роняет сборку web (файлы вшиты в бандл eager-glob), кривую
-  # схему/имя/жаргон ловит тест-страж releases.test.ts. Эквивалент полного
-  # прогона: код в дереве идентичен уже зелёному main, меняются только данные
-  # (осознанное сужение «push в main — всегда полный» из #23). Релизные PR
-  # (навык nodus-release) и их merge-пуши проходят здесь за минуты.
+  # «Что нового» (+ docs).
   data:
     name: Страж данных (только JSON «Что нового»)
     needs: changes
@@ -274,42 +641,62 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Версия pnpm берётся из поля packageManager в package.json.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: .node-version
-          cache: pnpm
+          turbo-cache: save
+          turbo-cache-prefix: turbo-data
 
-      - name: Установка зависимостей
-        run: pnpm install --frozen-lockfile
-
-      # Fail-fast и паритет с quality: релизные JSON входят в зону prettier
-      # полного прогона (не в .prettierignore) — дрейф формата, смерженный
-      # лёгкой полосой, не должен ронять format:check следующего чужого
-      # кодового PR (code-review #412).
+      # Fail-fast и паритет с static-fast: дрейф формата JSON не должен ломать чужие PR (#412).
       - name: Форматирование релизных JSON (prettier)
         run: pnpm exec prettier --check apps/web/src/features/whats-new/releases
 
-      # Как в quality (#247 Ф3), но отдельный префикс ключа: набор задач другой
-      # (только web), пересечение с кэшем quality джоб не критично.
-      - name: Кэш turbo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .turbo/cache
-          key: turbo-data-${{ runner.os }}-${{ github.sha }}
-          restore-keys: turbo-data-${{ runner.os }}-
-
-      # ^build подтянет контракты, test — тест-страж данных, build — валидный
-      # бандл с новым JSON: ровно те две проверки, которые нужны данным.
+      # ^build подтянет контракты, test — тест-страж данных, build — валидный бандл с новым JSON.
       - name: Тест-страж данных + сборка web
         run: pnpm turbo test build --filter=@nodus/web
+
+  # Итоговый гейт-агрегатор (#1218): сохраняет точное имя обязательной проверки
+  # branch protection (`lint → typecheck → test → build`) без правок настроек репо.
+  # Пропущенные (skipped) джобы допустимы; любая failure или cancelled валит гейт.
+  quality:
+    name: lint → typecheck → test → build
+    needs:
+      - changes
+      - data
+      - static-fast
+      - lint
+      - typecheck-build
+      - packages-unit
+      - web-unit
+      - api-unit
+      - api-integration
+      - gateway-integration
+      - coverage
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Сводка результатов CI-конвейера
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          node -e '
+            const needs = JSON.parse(process.env.NEEDS_JSON);
+            let failed = false;
+            for (const [name, info] of Object.entries(needs)) {
+              const ok = info.result === "success" || info.result === "skipped";
+              console.log(`${ok ? "✓" : "✗"} ${name}: ${info.result}`);
+              if (!ok) failed = true;
+            }
+            if (failed) {
+              console.error("::error::Одна или несколько обязательных джоб CI не прошли.");
+              process.exit(1);
+            }
+          '
 
   e2e:
     name: 'E2E (Playwright — критичные потоки)'
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -322,19 +709,20 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/18/docker:rw,noexec,nosuid,size=1g
           --health-cmd "pg_isready -U nodus"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
       redis:
         image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
     env:
       DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
       REDIS_URL: redis://localhost:6379
@@ -345,43 +733,35 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - name: Установка зависимостей
-        run: pnpm install --frozen-lockfile
+          turbo-cache: restore
+          turbo-cache-prefix: turbo-build-v2
 
       - name: Сборка (contracts → api + web)
         run: pnpm build
 
+      # При cache hit @nodus/api#build turbo распаковывает только dist/**, а seed.ts
+      # импортирует src/generated/prisma/client.js — генерируем клиент явно (#1218).
+      - name: Генерация Prisma client
+        run: pnpm --filter @nodus/api db:generate
+
       - name: Миграции и сидинг тестовой БД
-        # Креды e2e-стенда — единый источник сред tests/e2e/e2e-users.json
-        # (#247): его же читают спеки и сид песочницы live-stack. Сид без env
-        # генерирует случайные пароли (прод).
+        # Креды e2e-стенда — единый источник сред tests/e2e/e2e-users.json (#247).
         run: |
           export SEED_ADMIN_PASSWORD="$(node -p "require('./tests/e2e/e2e-users.json').admin.password")"
           export SEED_DEMO_PASSWORD="$(node -p "require('./tests/e2e/e2e-users.json').second.password")"
           pnpm --filter @nodus/api db:deploy && pnpm --filter @nodus/api db:seed
 
-      # S3 SILO (#57, форк MinIO): service-контейнеры GH Actions не умеют
-      # command, а CMD образа без аргумента только печатает версию — поднимаем
-      # обычным docker run; api ходит root-кредами (minio-init не нужен).
+      # S3 SILO (#57, форк MinIO): service-контейнеры GH Actions не умеют command.
       - name: Запуск S3 (SILO) для вложений (#57)
         run: |
-          docker run -d --name silo -p 9000:9000             -e MINIO_ROOT_USER=nodus_ci -e MINIO_ROOT_PASSWORD=nodus_ci_secret_min8             pgsty/silo:RELEASE.2026-09-16T00-00-00Z server /data
+          docker run -d --name silo -p 9000:9000 \
+            -e MINIO_ROOT_USER=nodus_ci -e MINIO_ROOT_PASSWORD=nodus_ci_secret_min8 \
+            pgsty/silo:RELEASE.2026-09-16T00-00-00Z server /data
           timeout 30 bash -c 'until curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null; do sleep 1; done'
 
       - name: Бэкфилл поисковой проекции (#952)
-        # Сид создаёт сотрудников/справочники — без бэкфилла окно поиска на
-        # e2e-стенде пустое (hint index_empty). Сборка выше уже есть, CLI —
-        # штатный (идемпотентен, повторный прогон строк не меняет). Идёт
-        # ПОСЛЕ S3 и с его env: AppModule при старте валидирует STORAGE_*
-        # (без них CLI падал до первой строки, CI e2e был гарантированно
-        # красным — блокер code-reviewer #952).
         run: node apps/api/dist/modules/search/cli/reindex.js
         env:
           STORAGE_ENDPOINT: 127.0.0.1
@@ -401,8 +781,7 @@ jobs:
           STORAGE_SECRET_KEY: nodus_ci_secret_min8
           STORAGE_URL_SECRET: ci-e2e-storage-url-secret-min-32-ch
 
-      # WS-gateway (#104): тот же JWT_SECRET/PG/Redis, порт 3002 (vite preview
-      # проксирует /socket.io на него по умолчанию).
+      # WS-gateway (#104): тот же JWT_SECRET/PG/Redis, порт 3002.
       - name: Запуск WS-gateway
         run: nohup node apps/gateway/dist/main.js > /tmp/nodus-gateway.log 2>&1 &
         env:
@@ -426,10 +805,6 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Playwright (chromium)
-        # --with-deps ставит системные шрифты через apt (до 6 мин на медленном
-        # зеркале — урок 7m27s в issue #23): только при cache miss. На hit
-        # хватает системных библиотек образа ubuntu-latest (шрифты визуально
-        # не проверяем — скриншоты только при падениях).
         run: |
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
             pnpm --filter @nodus/e2e exec playwright install --with-deps chromium
@@ -438,32 +813,23 @@ jobs:
           fi
 
       - name: E2E-тесты
-        # Критичные готовые пути (DoD): логин (моки), живой чат двух сессий (#104),
-        # живые вложения чата (#57 — upload→send→download на реальном MinIO).
-        # Живой путь канцелярии «письмо → регистрация» (#599): гонка возврата
-        # фокуса после выбора способа поступления закрыта гардом меню.
-        # Полный «письмо → резолюция → поручение» пока не включаем: модули
-        # резолюций и поручений не готовы. graph-stress.spec — perf-харнесс для
-        # локального прогона, в CI не входит.
         run: pnpm --filter @nodus/e2e test specs/auth.spec.ts specs/letters-live.spec.ts specs/chat-two-sessions-live.spec.ts specs/chat-attachments-live.spec.ts specs/search-live.spec.ts
         env:
           NODUS_BASE_URL: http://localhost:4173
           E2E_LIVE_API: '1'
-          # Креды — дефолты tests/e2e/e2e-users.ts из e2e-users.json (те же, что у сида выше, #247).
 
-  # E2E формул ячеек (#632, A10-03): отдельная джоба, потому что демо-мир
-  # формул живёт в песочной БД `nodus_night` (канон nodus-dev-testing) и
-  # требует night-пользователей: `scripts/night-users.mjs` отказывается
-  # работать на любой другой базе (публичные тестовые пароли — только в
-  # одноразовой песочнице, security-ревью #247). Отдельно от `e2e`, а не
-  # шагом в нём: спеки формул переносят демо-комплекты между зданиями (общее
-  # состояние) и не должны гасить уже проверенные критичные потоки, если
-  # поедут. Стек — тот же, что у `e2e` (build → миграции/сид → api/gateway/
-  # web на 3001/3002/4173), меняются только база и набор спек.
+      - name: Логи стека при падении
+        if: failure()
+        run: |
+          echo '--- API log ---'; tail -n 200 /tmp/nodus-api.log || true
+          echo '--- Gateway log ---'; tail -n 100 /tmp/nodus-gateway.log || true
+          echo '--- Web log ---'; tail -n 100 /tmp/nodus-web.log || true
+
+  # E2E формул ячеек (#632, A10-03): отдельная джоба с песочной БД `nodus_night`.
   e2e-formulas:
     name: 'E2E формул (#632 — песочница nodus_night)'
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.e2e_formulas == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -472,57 +838,47 @@ jobs:
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
-          # Имя базы = песочное: гейт демо-мира формул (`formulaDemoEnabled`)
-          # и night-пользователи разрешены ТОЛЬКО на `nodus_night` — на любой
-          # другой базе сид молча пропустит демо-мир, а скрипт пользователей
-          # откажется работать.
           POSTGRES_DB: nodus_night
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/18/docker:rw,noexec,nosuid,size=1g
           --health-cmd "pg_isready -U nodus"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
       redis:
         image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
     env:
       DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus_night
       REDIS_URL: redis://localhost:6379
-      # Тестовый секрет (не продовый); COOKIE_SECURE=false — e2e ходит по http://localhost.
       JWT_SECRET: ci-e2e-test-secret-min-32-characters
       NODE_ENV: production
       COOKIE_SECURE: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: ./.github/actions/setup
         with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - name: Установка зависимостей
-        run: pnpm install --frozen-lockfile
+          turbo-cache: restore
+          turbo-cache-prefix: turbo-build-v2
 
       - name: Сборка (contracts → api + web)
         run: pnpm build
 
+      # При cache hit @nodus/api#build turbo распаковывает только dist/**, а seed.ts
+      # импортирует src/generated/prisma/client.js — генерируем клиент явно (#1218).
+      - name: Генерация Prisma client
+        run: pnpm --filter @nodus/api db:generate
+
       - name: Миграции, демо-мир формул и night-пользователи
-        # Порядок как у бутстрапа песочницы (scripts/live-stack.mjs):
-        # миграции (они же сеют каталоги: типы проектов, справочник марок,
-        # виды папок) → сид (admin@nodus.by с паролем из e2e-users.json и
-        # демо-мир формул) → night-a/night-b. SEED_FORMULA_DEMO=1 — явный
-        # гейт демо-мира: без него спеки падают на отсутствующих записях,
-        # а причина видна только в логе сида.
         run: |
           export SEED_ADMIN_PASSWORD="$(node -p "require('./tests/e2e/e2e-users.json').admin.password")"
           export SEED_DEMO_PASSWORD="$(node -p "require('./tests/e2e/e2e-users.json').second.password")"
@@ -531,12 +887,11 @@ jobs:
           pnpm --filter @nodus/api db:seed
           node scripts/night-users.mjs
 
-      # S3 SILO (#57, форк MinIO): api требует STORAGE_* на старте (env-схема),
-      # вложения в спеках формул не участвуют — контейнер нужен только для
-      # успешного бутстрапа, как в джобе e2e.
       - name: Запуск S3 (SILO)
         run: |
-          docker run -d --name silo -p 9000:9000             -e MINIO_ROOT_USER=nodus_ci -e MINIO_ROOT_PASSWORD=nodus_ci_secret_min8             pgsty/silo:RELEASE.2026-09-16T00-00-00Z server /data
+          docker run -d --name silo -p 9000:9000 \
+            -e MINIO_ROOT_USER=nodus_ci -e MINIO_ROOT_PASSWORD=nodus_ci_secret_min8 \
+            pgsty/silo:RELEASE.2026-09-16T00-00-00Z server /data
           timeout 30 bash -c 'until curl -sf http://127.0.0.1:9000/minio/health/live >/dev/null; do sleep 1; done'
 
       - name: Запуск API
@@ -549,8 +904,6 @@ jobs:
           STORAGE_SECRET_KEY: nodus_ci_secret_min8
           STORAGE_URL_SECRET: ci-e2e-storage-url-secret-min-32-ch
 
-      # WS-gateway (#104): веб открывает сокет и на карточке проекта (адресная
-      # инвалидация formula_changed) — без него спеки получают ошибки сокета.
       - name: Запуск WS-gateway
         run: nohup node apps/gateway/dist/main.js > /tmp/nodus-gateway.log 2>&1 &
         env:
@@ -581,16 +934,10 @@ jobs:
           fi
 
       - name: E2E формул (критерии 1, 3–5)
-        # Шифр и перенос (1), подстановка в окно (3), ошибка ячейки (4),
-        # утечки секретного/конфиденциального (5). Критерий 2 (ручное
-        # значение поверх формулы, «Как у типа») снят решением владельца
-        # по #660: формульная ячейка руками не пишется (422), спека удалена.
-        # Данные — tests/e2e/formula-demo.json (единый источник с сидом выше).
         run: pnpm --filter @nodus/e2e test specs/formulas-cipher.spec.ts specs/formulas-window-prefill.spec.ts specs/formulas-errors.spec.ts specs/formulas-security.spec.ts
         env:
           NODUS_BASE_URL: http://localhost:4173
           E2E_LIVE_API: '1'
-          # Креды — night-a/night-b из tests/e2e/e2e-users.json (те же, что у скрипта выше, #247).
 
       - name: Логи стека при падении
         if: failure()

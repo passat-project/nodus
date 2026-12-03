@@ -48,7 +48,12 @@ describe('page-imports: адрес раздела → его чанк (#1051)', 
     // Страховка от пустого перебора: страниц в дереве больше пяти.
     expect(pages.length).toBeGreaterThan(5);
     for (const route of pages) {
-      const page = route.options.component as PreloadablePage | undefined;
+      // Дочерние маршруты под layout-маршрутом раздела (например, `/kb/spaces/$spaceId`
+      // под `/kb`, #1219) не имеют собственного component — их чанк предзагружает родитель.
+      const own = route.options.component as PreloadablePage | undefined;
+      const parent = (route.parentRoute?.options as { component?: PreloadablePage } | undefined)
+        ?.component;
+      const page = own ?? parent;
       // React.lazy при первом рендере всегда приостанавливается — даже с готовым
       // кодом; React после приостановки держит контент ещё 300 мс.
       expect((page as { $$typeof?: symbol } | undefined)?.$$typeof, route.id).not.toBe(
