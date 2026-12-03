@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
-import { Message, MessageAvatar, MessageContent } from '@nodus/ui/components/message';
+import { MessageAvatar, MessageContent } from '@nodus/ui/components/message';
 import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 
 import { jumpToForwardSource } from './forward-source-jump.js';
@@ -11,6 +11,7 @@ import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attac
 import { BubbleOutline } from './bubble-outline.js';
 import { useChatPrefs } from './chat-prefs.js';
 import { useChatHostNavigation } from './chat-host.js';
+import { ChatMessageRow } from './chat-message-row.js';
 import { useJumpStore } from './jump-store.js';
 import { ForwardedHeader, ReplyHeader } from './message-headers.js';
 import { MessageReactions } from './message-reactions.js';
@@ -207,10 +208,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const hasReactionsRow = reactionsRow !== undefined || message.reactions.length > 0;
   if (media) {
     return (
-      <Message
-        align={atEnd ? 'end' : 'start'}
-        className={cn('group/msg', message.poll && '@container')}
-      >
+      <ChatMessageRow atEnd={atEnd} poll={message.poll !== null}>
         {avatarSlot === 'avatar' ? (
           <MessageAvatar className="overflow-visible">
             <MessageAuthorAvatar author={message.author} mine={mine} />
@@ -233,7 +231,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {hoverNodes}
           </MediaMessage>
         </MessageContent>
-      </Message>
+      </ChatMessageRow>
     );
   }
 
@@ -247,10 +245,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
     hasTextColumn: true,
   });
   return (
-    <Message
-      align={atEnd ? 'end' : 'start'}
-      className={cn('group/msg', message.poll && '@container')}
-    >
+    <ChatMessageRow atEnd={atEnd} poll={message.poll !== null}>
       {avatarSlot === 'avatar' ? (
         <MessageAvatar className="overflow-visible">
           <MessageAuthorAvatar author={message.author} mine={mine} />
@@ -413,6 +408,6 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           {hoverNodes}
         </Bubble>
       </MessageContent>
-    </Message>
+    </ChatMessageRow>
   );
 });

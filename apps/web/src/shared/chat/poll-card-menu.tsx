@@ -1,5 +1,5 @@
 import type { PollView } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 import { Download, Flag, MoreHorizontal, Pencil, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 
+import { useAuthStore } from '../auth-store.js';
 import { useDeleteDialog, usePollDialog } from './dialog-stores.js';
 import { usePollWithdraw } from './poll-mutations.js';
 
@@ -38,10 +39,14 @@ export function PollCardMenu({
   exportPending: boolean;
 }) {
   const withdraw = usePollWithdraw(conversationId);
+  // Удаление — общая модерация сообщений (#245): глобальный CHAT_MODERATE
+  // тоже может убрать опрос. Роли owner/admin беседы уже в poll.canClose.
+  const permissions = useAuthStore((s) => s.user?.permissions);
+  const canModerate = (permissions ?? []).includes(Permission.CHAT_MODERATE);
   const canEdit = poll.canEdit && !closedNow;
   const canClose = poll.canClose && !closedNow;
   const canExport = poll.canExport;
-  const canDelete = poll.canClose;
+  const canDelete = poll.canClose || canModerate;
   const canWithdraw = poll.myOptionIds.length > 0 && poll.canVote && !closedNow;
   if (!canEdit && !canClose && !canExport && !canDelete && !canWithdraw) return null;
 

@@ -46,6 +46,8 @@ const SOURCE_WINDOW_ITEMS = new Set(['copy', 'forward', 'select', 'delete']);
 
 export interface SelectionMenuInput {
   hideFavorite: boolean;
+  /** В выделении есть опрос: в «Избранное» нельзя (опрос — не запись). */
+  favoriteable: boolean;
   /** В выделении есть опрос: пересылка запрещена (опрос не пересылается). */
   forwardable: boolean;
   /** В выделении есть летящие (#243): серверные команды серые. */
@@ -63,7 +65,7 @@ export function buildSelectionItems(input: SelectionMenuInput): MenuItem[] {
   return [
     // Витрина «Избранного» (hideFavorite): звезда на свои записи —
     // self-reference, дизайн запрещает и в режиме селекта.
-    ...(input.hideFavorite
+    ...(input.hideFavorite || !input.favoriteable
       ? []
       : [
           {

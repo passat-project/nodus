@@ -93,7 +93,8 @@ export function selectionComposerProps(
     pending: hasPendingMessages(selectedMessages),
     allMine: selection.allMine,
     deletable,
-    favoritesEnabled,
+    favoritesEnabled:
+      favoritesEnabled && selectedMessages.every((message) => message.kind !== 'poll'),
     forwardable: selectedMessages.every((message) => message.kind !== 'poll'),
     onForward: () => useForwardDialog.getState().open(conversationId, ids),
     onDelete: () => {

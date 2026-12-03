@@ -21,8 +21,16 @@ import { maskTokenPath } from '../logging/mask-token-path.js';
  * Сбой записи аудита не роняет ответ пользователю — ошибка уходит в лог
  * (аудит восстанавливается по event log, I9).
  */
-/** Ответ-сообщение опроса с anonymous=true: журнал не должен раскрывать
- *  голосующего (ни actorId, ни ip/UA) — анонимность опроса (#1121). */
+/** Действия, где личность участника скрывается в анонимном опросе: голос,
+ *  отзыв голоса и свой вариант. Закрытие, правка и выгрузка всегда пишут
+ *  актора — это действия модерации, анонимность голосующих они не раскрывают. */
+const ANONYMOUS_POLL_ACTIONS = new Set([
+  'chat.poll_vote',
+  'chat.poll_vote_withdraw',
+  'chat.poll_option_add',
+]);
+
+/** Ответ-сообщение опроса с anonymous=true. */
 function isAnonymousPollBody(body: unknown): boolean {
   if (body === null || typeof body !== 'object' || !('poll' in body)) return false;
   const poll = (body as { poll?: unknown }).poll;
@@ -31,6 +39,12 @@ function isAnonymousPollBody(body: unknown): boolean {
     typeof poll === 'object' &&
     (poll as { anonymous?: unknown }).anonymous === true
   );
+}
+
+/** Скрывать ли актора: только у чувствительных к анонимности действий и
+ *  только если опрос действительно анонимный (#1121). */
+function redactsPollActor(action: string, body: unknown): boolean {
+  return ANONYMOUS_POLL_ACTIONS.has(action) && isAnonymousPollBody(body);
 }
 
 @Injectable()
@@ -91,8 +105,9 @@ export class AuditInterceptor implements NestInterceptor {
           const entityId =
             bodyId ?? (typeof bodyEntryId === 'string' ? bodyEntryId : undefined) ?? paramId;
           // Анонимный опрос: личность голосующего не пишем ни в actorId,
-          // ни в ip/user-agent (нарушило бы анонимность, #1121).
-          const anonymousPoll = isAnonymousPollBody(body);
+          // ни в ip/user-agent (нарушило бы анонимность, #1121). Только для
+          // голоса/отзыва/своего варианта — закрытие и правка пишут актора.
+          const anonymousPoll = redactsPollActor(metadata.action, body);
           this.audit
             .append({
               actorId: anonymousPoll ? null : (user?.id ?? null),

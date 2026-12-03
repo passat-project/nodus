@@ -162,6 +162,7 @@ export function MessageMenu({
     ? {
         items: buildSelectionItems({
           hideFavorite,
+          favoriteable: (messagesOfSelection?.() ?? []).every((item) => item.kind !== 'poll'),
           forwardable: (messagesOfSelection?.() ?? []).every((item) => item.kind !== 'poll'),
           selectionPending,
           onFavoriteSelected: () => {

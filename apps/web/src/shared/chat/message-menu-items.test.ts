@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
 
-import { buildMessageItems } from './message-menu-items.js';
+import { buildMessageItems, buildSelectionItems } from './message-menu-items.js';
 
 const message = {
   id: 'm1',
@@ -79,5 +79,37 @@ describe('buildMessageItems: правка пересланного (#1072)', () 
 
   it('копия своего текста — «Редактировать» есть', () => {
     expect(idsOf(fwdMessage(AUTHOR_ID))).toContain('edit');
+  });
+});
+
+/** Меню мультивыбора (#1121): опрос нельзя ни переслать, ни добавить в
+ *  «Избранное» — это не запись, а живая карточка с голосами. */
+function selectionItems(favoriteable: boolean, forwardable: boolean) {
+  return buildSelectionItems({
+    hideFavorite: false,
+    favoriteable,
+    forwardable,
+    selectionPending: false,
+    onFavoriteSelected: vi.fn(),
+    onForwardSelected: vi.fn(),
+    onDeleteSelected: vi.fn(),
+    onCopySelected: vi.fn(),
+    onClearSelection: vi.fn(),
+  });
+}
+
+describe('меню выделения: опрос (#1121)', () => {
+  it('опрос в выделении — нет «В избранное», «Переслать» недоступна', () => {
+    const menu = selectionItems(false, false);
+    const ids = menu.map((item) => item.id);
+    expect(ids).not.toContain('favoriteSelected');
+    expect(menu.find((item) => item.id === 'forwardSelected')?.disabled).toBe(true);
+  });
+
+  it('обычные сообщения — обе команды на месте', () => {
+    const menu = selectionItems(true, true);
+    const ids = menu.map((item) => item.id);
+    expect(ids).toContain('favoriteSelected');
+    expect(menu.find((item) => item.id === 'forwardSelected')?.disabled).toBe(false);
   });
 });

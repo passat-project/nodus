@@ -4,14 +4,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage, PollView, PollVotersResult } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
+
+import { useAuthStore } from '../auth-store.js';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock('../api-client.js', () => ({ api: apiMock, apiBlob: vi.fn() }));
 
 import { PollCard } from './poll-card.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useAuthStore.setState({ user: null });
+});
 
 const OPTION_A = '11111111-1111-4111-8111-111111111111';
 const OPTION_B = '22222222-2222-4222-8222-222222222222';
@@ -274,5 +279,18 @@ describe('опрос: голос без переголосования (#1121)',
   it('canAddOption=false (лимит/read-only): строки «Добавить вариант» нет', () => {
     renderCard(pollView({ canAddOption: false }));
     expect(screen.queryByRole('button', { name: ui.chat.poll.addOption })).toBeNull();
+  });
+
+  it('глобальный модератор видит «Удалить опрос» даже без прав автора', async () => {
+    useAuthStore.setState({
+      user: { id: 'mod', permissions: [Permission.CHAT_MODERATE] } as never,
+    });
+    renderCard(pollView({ canVote: false, canClose: false, canEdit: false, canExport: false }));
+
+    const trigger = screen.getByRole('button', { name: ui.chat.poll.menu });
+    // Radix-меню открывается pointerdown (не click) — так же в jsdom.
+    fireEvent.pointerDown(trigger, { button: 0 });
+
+    expect(await screen.findByText(ui.chat.poll.deletePoll)).toBeTruthy();
   });
 });
