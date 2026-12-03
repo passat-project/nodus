@@ -43,6 +43,12 @@ import {
   LetterFormulaStageSourceHandler,
   LetterFormulaTaskSystemRunner,
 } from './events/letter-formula-system-source.handler.js';
+import {
+  LetterFormulaRegistryCreatedHandler,
+  LetterFormulaRegistryDeletedHandler,
+  LetterFormulaRegistryRunner,
+  LetterFormulaRegistryUpdatedHandler,
+} from './events/letter-formula-registry.handler.js';
 import { LetterHistoryRepository } from './history/letter-history.repository.js';
 import { LetterHistoryService } from './history/letter-history.service.js';
 import { LetterAttachedRefsRepository } from './letters/letter-attached-refs.repository.js';
@@ -193,6 +199,11 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     LetterFormulaProjectSourceHandler,
     LetterFormulaNodeSourceHandler,
     LetterFormulaNodeDeletedSourceHandler,
+    // Пересчёт формул писем по событиям строк реестров (#636): ВПР и ссылки.
+    LetterFormulaRegistryRunner,
+    LetterFormulaRegistryCreatedHandler,
+    LetterFormulaRegistryUpdatedHandler,
+    LetterFormulaRegistryDeletedHandler,
     LetterFileAccess,
     LetterHistoryRepository,
     LetterDtoMapper,

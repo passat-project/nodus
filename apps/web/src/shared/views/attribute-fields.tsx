@@ -53,6 +53,7 @@ const ATTRIBUTE_WIDTHS: Record<CustomFieldType, number> = {
   task: 160,
   letter: 160,
   node: 160,
+  registry_row: 160,
   link: 180,
   counter: 150,
 };
@@ -60,7 +61,10 @@ const ATTRIBUTE_WIDTHS: Record<CustomFieldType, number> = {
 /** Место показа атрибута в видах (модуль без «Глобальных переменных» и без
  *  атрибутов сотрудников #814: переменная значений записей не принимает, а
  *  атрибуты карточки сотрудника в колонки списков не идут). */
-export type AttributeModule = Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node'>;
+export type AttributeModule = Extract<
+  CustomFieldModule,
+  'task' | 'letter' | 'project' | 'node' | 'registry'
+>;
 
 /** id атрибутного поля представления — `cf.<fieldId>`. */
 export function attributeFieldId(definition: Pick<CustomFieldDefinition, 'id'>): string {
@@ -100,6 +104,8 @@ export function attributeFitsModule(
       return bindings.projectTypeIds.length > 0;
     case 'node':
       return bindings.nodeKindIds.length > 0;
+    case 'registry':
+      return bindings.registryIds.length > 0;
   }
 }
 

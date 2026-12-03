@@ -4,6 +4,7 @@ import { CONDITION_LIMITS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import type { FormulaRecordData } from './record-values.port.js';
 
 /**
  * Порт чтения множеств общей выборки #635 (unified-model §7 «Одна выборка
@@ -48,6 +49,70 @@ export function singleSelection(records: ConditionRecordData[]): ConditionSelect
   return { records, overflowed: false };
 }
 
+/** Преобразование `FormulaRecordData` строки реестра в запись общей выборки (#636). */
+export function conditionRecordFromFormula(row: {
+  kind: FormulaHostKind;
+  id: string;
+  system: Readonly<Record<string, unknown>>;
+  placeId: string | null;
+  values: CustomFieldValues;
+  projectId: string | null;
+  parentId: string | null;
+  nodeId: string | null;
+  letterId?: string | null;
+}): ConditionRecordData {
+  return {
+    kind: row.kind,
+    id: row.id,
+    name: typeof row.system.title === 'string' && row.system.title ? row.system.title : row.id,
+    typeId: row.placeId,
+    stageId: null,
+    values: row.values,
+    projectId: row.projectId,
+    parentId: row.parentId,
+    nodeId: row.nodeId,
+    taskId: row.parentId,
+    letterId: row.letterId ?? null,
+  };
+}
+
+/** Восстановление записи общей выборки из снимка удалённой строки реестра (#636). */
+export function conditionRecordFromSnapshot(
+  id: string,
+  snapshot: NonNullable<ConditionHost['snapshot']>,
+): ConditionRecordData {
+  return {
+    kind: 'registry_row',
+    id,
+    name: id,
+    typeId: snapshot.typeId,
+    stageId: null,
+    values: snapshot.values,
+    projectId: snapshot.projectId,
+    parentId: snapshot.taskId ?? null,
+    nodeId: snapshot.nodeId,
+    taskId: snapshot.taskId ?? null,
+    letterId: snapshot.letterId ?? null,
+  };
+}
+
+/** Восстановление контекста формулы (`FormulaRecordData`) из снимка удалённой строки реестра (#636). */
+export function formulaHostFromSnapshot(host: ConditionHost): FormulaRecordData | undefined {
+  if (host.kind !== 'registry_row' || !host.snapshot) return undefined;
+  return {
+    kind: 'registry_row',
+    id: host.id,
+    projectId: host.snapshot.projectId,
+    nodeId: host.snapshot.nodeId,
+    parentId: host.snapshot.taskId ?? null,
+    letterId: host.snapshot.letterId ?? null,
+    placeId: host.snapshot.typeId,
+    confidential: false,
+    values: host.snapshot.values,
+    system: {},
+  };
+}
+
 /** Запись общей выборки: что нужно предикатам (тип/поля/стадия) и причинам. */
 export interface ConditionRecordData {
   kind: FormulaHostKind;
@@ -63,17 +128,25 @@ export interface ConditionRecordData {
   projectId: string | null;
   parentId: string | null;
   nodeId: string | null;
+  /** Задача и письмо контекста (для строки реестра `registry_row`, #636). */
+  taskId?: string | null;
+  letterId?: string | null;
   /** Запись видна только участникам (#463): поручение из конфиденциального
    *  письма наследует видимость источника. У проекта и папки признака нет. */
   confidential?: boolean;
 }
 
 /** Запись-хост выборки: категория сущности движка маршрутов. `node` — папка
- *  дерева проекта: хост правил `node_created`/`node_field_changed` (#448/#38),
- *  выборка считается по её проекту (у папки нет своих задач и статусов). */
+ *  дерева проекта (`node_created`/`node_field_changed`, #448/#38),
+ *  `registry_row` — строка реестра (`registry_row_created/updated/deleted`, #636). */
 export interface ConditionHost {
-  kind: 'task' | 'letter' | 'node';
+  kind: 'task' | 'letter' | 'node' | 'registry_row';
   id: string;
+  /** Снимок контекста удалённой строки из payload события `registry.row_deleted` (#636). */
+  snapshot?: Pick<
+    ConditionRecordData,
+    'typeId' | 'projectId' | 'nodeId' | 'taskId' | 'letterId' | 'values'
+  >;
 }
 
 export interface ConditionRecordsReader {

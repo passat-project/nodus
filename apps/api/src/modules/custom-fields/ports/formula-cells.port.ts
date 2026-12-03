@@ -12,6 +12,7 @@ import type {
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import type { FormulaRecordData } from './record-values.port.js';
 
 /**
  * Порт формул ячеек атрибутов (#632, Р4/Р10/Р11). Мутации формулы живут у
@@ -98,6 +99,7 @@ export interface FormulaCells {
     hostIds: readonly string[],
     tx?: TransactionClient,
     places?: ReadonlyMap<string, string | null>,
+    actor?: ProjectActor,
   ): Promise<FormulaStateMap>;
 
   /** Эффективная формула ячейки для редактора (GET): своя, иначе формула
@@ -197,7 +199,8 @@ export interface FormulaCells {
 
   /** Вычисление произвольной формулы в контексте хоста без записи (префилл
    *  окна/создания, Р12). `actor` — проверка видимости хоста (Р7);
-   *  `fieldId`/`fieldType` — материализация результата под тип слота. */
+   *  `fieldId`/`fieldType` — материализация результата под тип слота;
+   *  `hostData` — синтетический/удалённый снимок хоста (например `registry_row_deleted`, #636). */
   evaluate(
     hostKind: FormulaHostKind,
     hostId: string,
@@ -207,6 +210,7 @@ export interface FormulaCells {
       fieldId?: string;
       fieldType?: CustomFieldType;
       tx?: TransactionClient;
+      hostData?: FormulaRecordData;
     },
   ): Promise<FormulaComputation>;
 

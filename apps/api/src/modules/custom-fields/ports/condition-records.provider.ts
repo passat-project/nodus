@@ -1,6 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { ConditionSubject, CustomFieldType } from '@nodus/contracts';
-import { customFieldIdOfKey } from '@nodus/contracts';
+import { CONDITION_LIMITS, customFieldIdOfKey } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
@@ -14,12 +14,22 @@ import {
   type LetterFormulaValues,
 } from '../../correspondence/ports/letter-formula-values.port.js';
 import {
+  REGISTRY_FORMULA_VALUES,
+  type RegistryFormulaValues,
+} from '../../registries/ports/registry-formula-values.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import {
   TASK_FORMULA_VALUES,
   type TaskFormulaValues,
 } from '../../tasks/ports/task-formula-values.port.js';
 import { CUSTOM_FIELD_REGISTRY, type CustomFieldRegistry } from './custom-field-registry.port.js';
 import {
   capSelection,
+  conditionRecordFromFormula,
+  conditionRecordFromSnapshot,
   singleSelection,
   type ConditionHost,
   type ConditionRecordData,
@@ -27,12 +37,15 @@ import {
   type ConditionSelection,
 } from './condition-records.port.js';
 
-/** Типы атрибутов-ссылок → вид записи-цели (ref_field, #635). */
-const REF_FIELD_KINDS: Partial<Record<CustomFieldType, 'task' | 'letter' | 'project' | 'node'>> = {
+/** Типы атрибутов-ссылок → вид записи-цели (ref_field, #635/#636). */
+const REF_FIELD_KINDS: Partial<
+  Record<CustomFieldType, 'task' | 'letter' | 'project' | 'node' | 'registry_row'>
+> = {
   task: 'task',
   letter: 'letter',
   project: 'project',
   node: 'node',
+  registry_row: 'registry_row',
 };
 
 /**
@@ -58,6 +71,12 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
     @Inject(LETTER_FORMULA_VALUES) private readonly letters: LetterFormulaValues,
     @Inject(PROJECT_READER) private readonly projectsReader: ProjectReader,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly registry: CustomFieldRegistry,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_FORMULA_VALUES))
+    private readonly registries?: RegistryFormulaValues,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registryReader?: RegistryReader,
   ) {}
 
   async selection(
@@ -182,6 +201,28 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
         return host.kind === 'letter'
           ? capSelection(await this.letters.conditionReplies(host.id, tx))
           : capSelection([]);
+      case 'registry_rows': {
+        // Строки реестра в заданной рамке (#636): честный квантор #635 с потолком
+        // CONDITION_LIMITS.selection + 1 для честного переполнения и изоляцией чужих проектов на `all`.
+        if (!this.registries) return capSelection([]);
+        const rows = await this.registries.rowsInScope(
+          subject.registryId,
+          subject.scope,
+          {
+            hostKind: host.kind,
+            hostId: host.id,
+            projectId: hostRow.projectId,
+            nodeId: host.kind === 'node' ? hostRow.id : hostRow.nodeId,
+          },
+          {
+            limit: CONDITION_LIMITS.selection + 1,
+            unrestricted: true,
+            isolateHostProject: true,
+          },
+          tx,
+        );
+        return capSelection(rows.map(conditionRecordFromFormula));
+      }
     }
   }
 
@@ -200,6 +241,11 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
     const letterIds = idsOf('letter');
     if (letterIds.length > 0) {
       for (const id of await this.letters.visibleLetterIds(letterIds, actor, tx)) visible.add(id);
+    }
+    const registryRowIds = idsOf('registry_row');
+    if (registryRowIds.length > 0 && this.registryReader) {
+      const refs = await this.registryReader.rowRefsFor(actor, registryRowIds, tx);
+      for (const ref of refs) visible.add(ref.id);
     }
     // Проект и папка видны актору через видимость их проекта (секретные —
     // только участие/view_secret, тот же ридер, что у карточки проекта).
@@ -240,6 +286,14 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       const [row] = await this.projects.conditionRecords('node', [host.id], tx);
       return row ?? null;
     }
+    if (host.kind === 'registry_row') {
+      const row = this.registries
+        ? await this.registries.record(host.id, { unrestricted: true }, tx)
+        : null;
+      if (row) return conditionRecordFromFormula(row);
+      // После физического удаления (`registry_row_deleted`) используем снимок контекста из события.
+      return host.snapshot ? conditionRecordFromSnapshot(host.id, host.snapshot) : null;
+    }
     return this.letters.conditionLetter(host.id, tx);
   }
 
@@ -270,6 +324,12 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       case 'project':
       case 'node':
         return singleSelection(await this.projects.conditionRecords(targetKind, [value], tx));
+      case 'registry_row': {
+        const row = this.registries
+          ? await this.registries.record(value, { unrestricted: true }, tx)
+          : null;
+        return singleSelection(row ? [conditionRecordFromFormula(row)] : []);
+      }
     }
   }
 }

@@ -26,11 +26,15 @@ export function formatCfValue(
     case 'number':
     case 'duration':
       return typeof raw === 'number' ? raw : readable(raw, refs, labels);
-    case 'money':
-      // Валюта в CSV не печатается (единая валюта портала); сумма — числом.
-      return typeof raw === 'object' && raw !== null && !Array.isArray(raw)
-        ? Number((raw as { amount: unknown }).amount ?? null) || null
-        : null;
+    case 'money': {
+      // Валюта в CSV не печатается (единая валюта портала); сумма — числом
+      // (включая 0 — без превращения нуля в null).
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+      const rawAmount = (raw as { amount?: unknown }).amount;
+      if (rawAmount === null || rawAmount === undefined || rawAmount === '') return null;
+      const amount = Number(rawAmount);
+      return Number.isFinite(amount) ? amount : null;
+    }
     case 'bool':
       return raw === true ? labels.true : labels.false;
     case 'enum':
@@ -41,6 +45,7 @@ export function formatCfValue(
     case 'task':
     case 'letter':
     case 'node':
+    case 'registry_row':
       return nameOf(raw, refs);
     case 'multienum':
     case 'users': {

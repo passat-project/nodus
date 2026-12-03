@@ -1,4 +1,5 @@
 import { KB_WITHOUT_PERMISSION } from './rbac-inventory.kb-reasons.js';
+import { REGISTRIES_WITHOUT_PERMISSION } from './rbac-inventory.registries.js';
 
 /**
  * Данные RBAC-инвентаризации (I8, #320, #334): причины осознанных исключений
@@ -12,12 +13,9 @@ const STICKER_OWNER = 'владелец личного пака; корпора�
 const TASK_ACCESS = 'участие в задаче — политика доступа задач в сервисе (по задаче)';
 const CATALOG = 'общий справочник/каталог для всех сотрудников, без персональных данных (I15)';
 const ABSENCE_OWNER =
-  'своё отсутствие ведёт сам сотрудник; чужие — права absence.manage (все) и ' +
-  'absence.manage_subordinates (подчинённые по оргструктуре) проверяет сервис по записи';
+  'своё отсутствие ведёт сам сотрудник; чужие — absence.manage и absence.manage_subordinates';
 const COUNTERPARTIES =
-  'общий справочник контрагентов: на него ссылаются письма и проекты, читают все сотрудники; ' +
-  'карточка отдаёт контакты ВНЕШНИХ лиц (ФИО/телефон/почта) — осознанное решение ADR-0033; ' +
-  'мутации — crm.create/crm.manage';
+  'общий справочник контрагентов (контакты внешних лиц — ADR-0033); мутации — crm.create/crm.manage';
 const CUSTOM_FIELDS =
   'реестр определений атрибутов — общий каталог без персональных данных: нужен карточкам, ' +
   'фильтрам и окнам переходов каждому сотруднику; мутации — custom_field.manage (#431)';
@@ -314,8 +312,9 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/timer/stop': SELF,
   'POST /tasks/timer/pause': SELF,
   'POST /tasks/timer/resume': SELF,
-  // База знаний (#1208): права уровня базы/проекта проверяет KbAccessService.
+  // База знаний (#1208) и реестры (#636): доступ уровня базы/реестра проверяют сервисы.
   ...KB_WITHOUT_PERMISSION,
+  ...REGISTRIES_WITHOUT_PERMISSION,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — любой метод. */

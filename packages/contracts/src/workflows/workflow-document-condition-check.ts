@@ -22,6 +22,9 @@ import type {
  * сервер — без фактов проверки пропускаются.
  */
 
+/** Шаблон проверки UUID для черновиковых `registryId` в условиях выборки (#636). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Совместимость оператора с типом атрибута (#635): матрица редактора и
  *  публикации — один источник, иначе редактор предложит непубликуемое. */
 export const CONDITION_FIELD_OPS_BY_TYPE: Readonly<
@@ -45,6 +48,7 @@ export const CONDITION_FIELD_OPS_BY_TYPE: Readonly<
   task: ['eq', 'ne', 'filled', 'not_filled'],
   letter: ['eq', 'ne', 'filled', 'not_filled'],
   node: ['eq', 'ne', 'filled', 'not_filled'],
+  registry_row: ['eq', 'ne', 'filled', 'not_filled'],
   link: ['eq', 'ne', 'contains', 'not_contains', 'filled', 'not_filled'],
   counter: ['eq', 'ne', 'contains', 'not_contains', 'filled', 'not_filled'],
 };
@@ -56,7 +60,13 @@ const UNFILTERED_SUBJECTS = new Set(['project_tasks', 'folder_type_tasks']);
 /** Типы атрибутов-ссылок (ref_field, #635): только они дают записи движка.
  *  Сотрудник/подразделение/контрагент/перечисление — не записи: вычисление
  *  такого субъекта всегда пусто, публикация rejects (проверка-пустышка). */
-const CONDITION_REF_FIELD_TYPES = new Set<CustomFieldType>(['task', 'letter', 'project', 'node']);
+const CONDITION_REF_FIELD_TYPES = new Set<CustomFieldType>([
+  'task',
+  'letter',
+  'project',
+  'node',
+  'registry_row',
+]);
 
 type ConditionRules = Pick<WorkflowTransitionRules, 'conditions' | 'validators'>;
 type OwnerRef = Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'ruleId'>;
@@ -71,10 +81,29 @@ function conditionOwners(doc: WorkflowDraftDocument): readonly ConditionRules[] 
   ];
 }
 
+/** Проверяет наличие условий/выборок внутри шагов (включая вложенные `for_each`). */
+function stepHasConditionRules(steps: readonly unknown[]): boolean {
+  for (const raw of steps) {
+    if (!raw || typeof raw !== 'object') continue;
+    const step = raw as { condition?: unknown; target?: unknown; steps?: readonly unknown[] };
+    if (step.condition) return true;
+    if (step.target) return true;
+    if (Array.isArray(step.steps) && stepHasConditionRules(step.steps)) return true;
+  }
+  return false;
+}
+
 /** Есть ли в документе правила общей выборки или формулы (#635): редактор и
- *  публикация по этому флагу собирают факты (типы, стадии, виды папок). */
+ *  публикация по этому флагу собирают факты (типы, стадии, виды папок),
+ *  включая выборки и условия внутри шагов (#634/#448). */
 export function hasConditionRules(doc: WorkflowDraftDocument): boolean {
-  return conditionOwners(doc).some(hasAsyncRules);
+  if (conditionOwners(doc).some(hasAsyncRules)) return true;
+  const allSteps = [
+    ...doc.transitions.flatMap((t) => t.rules.steps ?? []),
+    ...(doc.actions ?? []).flatMap((a) => a.rules.steps ?? []),
+    ...(doc.rules ?? []).flatMap((r) => r.steps ?? []),
+  ];
+  return stepHasConditionRules(allSteps);
 }
 
 /** Формулы-условия/проверки (#635): АСТ проверяет движок на сервере. */
@@ -175,6 +204,9 @@ export function checkQuery(
     !opts.conditionNodeKindFacts.has(query.subject.folderTypeId)
   ) {
     problems.push({ code: 'condition_folder_type_unknown', severity: 'error', ...refs });
+  }
+  if (query.subject.kind === 'registry_rows' && !UUID_RE.test(query.subject.registryId)) {
+    problems.push({ code: 'rule_registry_missing', severity: 'error', ...refs });
   }
   // Поле-ссылка (ref_field): атрибут хоста — существует и привязан к типу
   // маршрута (механизм checkKey: unknown/not_in_type); тип атрибута обязан

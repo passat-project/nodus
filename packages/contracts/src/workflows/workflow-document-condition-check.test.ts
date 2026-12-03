@@ -312,6 +312,7 @@ const EXPECTED_OPS: Record<string, readonly string[]> = {
   task: ['eq', 'ne', 'filled', 'not_filled'],
   letter: ['eq', 'ne', 'filled', 'not_filled'],
   node: ['eq', 'ne', 'filled', 'not_filled'],
+  registry_row: ['eq', 'ne', 'filled', 'not_filled'],
   link: ['eq', 'ne', 'contains', 'not_contains', 'filled', 'not_filled'],
   counter: ['eq', 'ne', 'contains', 'not_contains', 'filled', 'not_filled'],
 };

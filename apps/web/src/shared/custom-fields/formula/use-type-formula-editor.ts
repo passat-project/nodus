@@ -19,18 +19,17 @@ import {
   readTokens,
   removeWordBeforeCaret,
   renderFormulaAstInto,
-  replaceChipElement,
   wordBeforeCaret,
 } from './formula-dom.js';
 import { tokensToAst } from './formula-parser.js';
 import { formulaSourceGroups, type SourceLeaf } from './formula-sources.js';
 import {
   nextChipKey,
-  type FormulaAggregateChip,
   type FormulaChip,
   type FormulaFieldChip,
   type FormulaSystemChip,
 } from './formula-text.js';
+import { useFormulaDialogs } from './use-formula-aggregate.js';
 
 /**
  * Состояние редактора формулы ТИПА/ВИДА (#632, Р6): формула живёт в слоте
@@ -84,12 +83,6 @@ export function useTypeFormulaEditor({
   });
   const [empty, setEmpty] = useState(initial === null);
   const [issues, setIssues] = useState<FormulaValidationIssue[]>([]);
-  const [aggregateDialog, setAggregateDialog] = useState<{
-    open: boolean;
-    initial: import('@nodus/contracts').FormulaAggregate | null;
-    /** Ключ правимой плашки: dblclick заменяет её на месте (не дублирует). */
-    key: string | null;
-  }>({ open: false, initial: null, key: null });
   const [autocomplete, setAutocomplete] = useState<{
     open: boolean;
     word: string;
@@ -118,14 +111,18 @@ export function useTypeFormulaEditor({
     setEmpty(tokens.every((token) => token.type === 'text' && token.text.trim().length === 0));
   }, []);
 
-  /** Двойной клик по плашке агрегата открывает её на правку — и у плашек,
-   *  восстановленных из AST, а не только у свежевставленных. */
-  const openAggregateEditor = useCallback(
-    (aggregateChip: Extract<FormulaChip, { type: 'aggregate' }>) => {
-      setAggregateDialog({ open: true, initial: aggregateChip.aggregate, key: aggregateChip.key });
-    },
-    [],
-  );
+  const {
+    aggregateDialog,
+    openAggregateEditor,
+    openNewAggregate,
+    closeAggregateDialog,
+    applyAggregate,
+    lookupDialog,
+    openLookupEditor,
+    openNewLookup,
+    closeLookupDialog,
+    applyLookup,
+  } = useFormulaDialogs({ rootRef, chipsRef, refresh });
 
   const setDom = useCallback(
     (ast: FormulaNode | null): boolean => {
@@ -137,13 +134,14 @@ export function useTypeFormulaEditor({
         chipsRef.current,
         openAggregateEditor,
         fieldNameByNumber,
+        openLookupEditor,
       );
       setParse({ ast, error: null });
       setEmpty(count === 0);
       setIssues([]);
       return true;
     },
-    [openAggregateEditor, fieldNameByNumber],
+    [openAggregateEditor, openLookupEditor, fieldNameByNumber],
   );
 
   useEffect(() => {
@@ -185,7 +183,7 @@ export function useTypeFormulaEditor({
   const insertChip = (chip: FormulaChip) => {
     const root = rootRef.current;
     if (!root) return;
-    insertChipAtCaret(root, chip, chipsRef.current, openAggregateEditor);
+    insertChipAtCaret(root, chip, chipsRef.current, openAggregateEditor, openLookupEditor);
     refresh();
   };
 
@@ -210,27 +208,6 @@ export function useTypeFormulaEditor({
       source: leaf.source,
     };
     insertChip(chip);
-  };
-
-  /** Правка существующей плашки заменяет её на месте, новая — вставляется. */
-  const insertAggregate = (aggregate: import('@nodus/contracts').FormulaAggregate) => {
-    const root = rootRef.current;
-    const key = aggregateDialog.key;
-    const chip: FormulaAggregateChip = {
-      type: 'aggregate',
-      key: key ?? nextChipKey(),
-      aggregate,
-    };
-    if (root && key !== null) {
-      const replaced = replaceChipElement(root, key, chip, chipsRef.current, openAggregateEditor);
-      if (replaced) {
-        refresh();
-        setAggregateDialog({ open: false, initial: null, key: null });
-        return;
-      }
-    }
-    insertChip(chip);
-    setAggregateDialog({ open: false, initial: null, key: null });
   };
 
   const closeAutocomplete = () => setAutocomplete({ open: false, word: '', items: [] });
@@ -320,12 +297,19 @@ export function useTypeFormulaEditor({
     empty,
     issues,
     aggregateDialog,
-    setAggregateDialog,
+    openNewAggregate,
+    closeAggregateDialog,
+    applyAggregate,
+    insertAggregate: applyAggregate,
+    lookupDialog,
+    openNewLookup,
+    closeLookupDialog,
+    applyLookup,
     closeAutocomplete,
     autocomplete,
     insertText,
     insertField,
-    insertAggregate,
+    insertChip,
     applyAutocomplete,
     handleInput,
     handleKeyDown,

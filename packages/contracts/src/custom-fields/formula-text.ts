@@ -75,6 +75,8 @@ export function formulaToText(
         return `${node.fn}(${node.args.map(render).join('; ')})`;
       case 'aggregate':
         return `${node.fn}(${node.from.kind === 'folder_chain' ? 'цепочка папок' : node.from.selector.kind}${node.field !== undefined ? `; {${labelOf(node.field)}}` : ''})`;
+      case 'registry_lookup':
+        return `ВПР(${render(node.lookup)}; {${labelOf(node.matchAttr)}} → {${labelOf(node.returnAttr)}})`;
     }
   };
   return render(ast);

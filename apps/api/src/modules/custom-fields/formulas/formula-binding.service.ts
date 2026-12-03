@@ -168,6 +168,8 @@ export class FormulaBindingService {
         return 'project';
       case 'node_kind':
         return 'node';
+      case 'registry_kind':
+        return 'registry_row';
       case 'process_type': {
         const type = await this.catalog.typeById(targetId);
         return type?.category === 'letter' ? 'letter' : 'task';

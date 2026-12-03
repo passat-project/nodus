@@ -37,13 +37,37 @@ export async function resolveRefSource(
       if (hostProject === null && !actor) return null;
       const target = await context.record(definition.type, targetId, actor, tx, cache);
       if (!target || target.confidential) return null;
-      // Цель обязана быть в проекте хоста (Р7 г) — иначе источник недоступен.
-      if ((target.projectId ?? null) !== (hostProject ?? null)) return null;
+      // Цель обязана быть в проекте хоста (Р7 г) — если у хоста есть проект.
+      // Строка реестра без проекта с актором читает видимую ему цель.
+      if (hostProject !== null && (target.projectId ?? null) !== hostProject) return null;
+      if (
+        hostProject === null &&
+        host.kind !== 'registry_row' &&
+        (target.projectId ?? null) !== null
+      ) {
+        return null;
+      }
       // Секретный проект цели: даже без актора (пересчёт) не читаем его
       // задачи/папки в формулу, видимую широкому кругу (письмо, личная задача).
       if (target.kind !== 'project' && target.projectId) {
         const project = await context.record('project', target.projectId, actor, tx, cache);
         if (!project || project.confidential) return null;
+      }
+      return target;
+    }
+    case 'registry_row': {
+      // Строка реестра по ссылке (#636): общепортальная строка (`projectId === null`)
+      // доступна из любого проекта; проектная — только своего проекта (или с актором),
+      // причём без актора (фоновый пересчёт) секретный проект цели закрыт (SEC-1).
+      const target = await context.record('registry_row', targetId, actor, tx, cache);
+      if (!target) return null;
+      const hostProject = host.kind === 'project' ? host.id : host.projectId;
+      if (target.projectId !== null && target.projectId !== hostProject && !actor) {
+        return null;
+      }
+      if (target.projectId !== null) {
+        const project = await context.record('project', target.projectId, actor, tx, cache);
+        if (!project || (!actor && project.confidential)) return null;
       }
       return target;
     }

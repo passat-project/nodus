@@ -54,6 +54,7 @@ function definition(id: string, name: string, nodeKindId: string): CustomFieldDe
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: [nodeKindId],
+      registryIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

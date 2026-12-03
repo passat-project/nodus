@@ -19,6 +19,7 @@ export const conditionStrings = {
       created_from_this: 'Задачи, созданные из этой записи',
       created_source: 'Запись, из которой создана задача',
       replies: 'Зарегистрированные ответы на это письмо',
+      registry_rows: 'Строки реестра',
     },
     subjectFolderType: 'Тип папки',
     subjectFolderTypeAny: 'Любой тип папки',

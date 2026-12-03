@@ -7,6 +7,11 @@ import { ui } from '../i18n/ru.js';
 import type { ConditionSubjectKind } from './condition-query.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { checkQuery } from './workflow-document-condition-check.js';
+import {
+  checkRegistryLinkField,
+  checkRegistryWhere,
+  type RegistryStepCheckDeps,
+} from './workflow-document-registry-check.js';
 import type { WorkflowCheckOptions } from './workflow-document-check.js';
 import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
 import { WORKFLOW_ROLES_BY_CATEGORY } from './workflow-roles.js';
@@ -149,6 +154,12 @@ export function checkStepProblems(
       ref: { ruleId: rule.id },
       action: true,
       prefix: `${index + 1}.`,
+      host:
+        rule.event.kind === 'registry_row_created' ||
+        rule.event.kind === 'registry_row_updated' ||
+        rule.event.kind === 'registry_row_deleted'
+          ? ('registry_row' as FormulaHostKind)
+          : hostOf(category),
       // «Запись события» (#463): созданная задача у событий «созданная
       // задача получила итог / вернулась в работу».
       eventRecord: (CREATED_RECORD_RULE_EVENTS as readonly string[]).includes(rule.event.kind),
@@ -163,13 +174,14 @@ export function checkStepProblems(
       ref: owner.ref,
       eventRecord: 'eventRecord' in owner && owner.eventRecord === true,
     };
+    const ownerHost = 'host' in owner ? owner.host : hostOf(category);
     owner.steps.forEach((step, index) => {
       // Путь шага — с номером правила у правил (#448). Окна у правила нет:
       // его шаги, как вложенные в цикл, не могут спрашивать ввод (#436).
       checkStep(
         step,
         `${owner.prefix}${index + 1}`,
-        hostOf(category),
+        ownerHost,
         owner.action,
         'ruleId' in owner.ref,
         ctx,
@@ -189,13 +201,32 @@ interface StepCheckContext {
   eventRecord: boolean;
 }
 
-/** Хозяин записей выборки: поле-ссылка на письмо даёт письма, остальные
- *  выборки шага — задачи (вложенный шаг меняет очередную запись цикла). */
+/** Хозяин записей выборки: определяет вид записей, над которыми выполняется
+ *  шаг (`project`, `node`, `letter`, `task` или цель `ref_field`), чтобы
+ *  корректно валидировать системные поля и атрибуты цели. */
 function selectionHost(selection: RecordSelection, ctx: StepCheckContext): FormulaHostKind {
-  if (selection.subject.kind !== 'ref_field') return 'task';
-  const fieldId = customFieldIdOfKey(selection.subject.field);
-  const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
-  return definition?.type === 'letter' ? 'letter' : 'task';
+  switch (selection.subject.kind) {
+    case 'project':
+      return 'project';
+    case 'project_folders':
+      return 'node';
+    case 'replies':
+      return 'letter';
+    case 'ref_field': {
+      const fieldId = customFieldIdOfKey(selection.subject.field);
+      const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
+      if (
+        definition?.type === 'letter' ||
+        definition?.type === 'project' ||
+        definition?.type === 'node'
+      ) {
+        return definition.type;
+      }
+      return 'task';
+    }
+    default:
+      return 'task';
+  }
 }
 
 /** Вид записей цели шага: «эта запись» — хозяин шага (категория кнопки),
@@ -226,6 +257,18 @@ function checkStep(
   // Словарь категории у переходов проверяет checkCategoryDictionary; у
   // действия — здесь (действие появилось позже словаря).
   if (inAction && !allowed.includes(step.kind)) push(ctx, 'step_not_in_category', path);
+  // Хост-строка реестра не имеет карточки задачи/письма: уведомления, чат, создание задач,
+  // связи и смена участников на хосте-строке реестра не поддерживаются (#636).
+  if (
+    host === 'registry_row' &&
+    (step.kind === 'notify' ||
+      step.kind === 'post_message' ||
+      step.kind === 'create_tasks' ||
+      step.kind === 'link_records' ||
+      step.kind === 'set_participants')
+  ) {
+    push(ctx, 'step_not_in_category', path);
+  }
   if (inAction && (TRANSITION_ONLY_STEP_KINDS as readonly string[]).includes(step.kind)) {
     push(ctx, 'step_not_for_action', path);
   }
@@ -300,6 +343,30 @@ function checkStep(
       for (const people of step.recipients) checkPeople(people, host, path, ctx);
       checkText(step.text, host, path, ctx);
       return;
+    case 'add_registry_row':
+      if (!step.registryId) push(ctx, 'step_empty', path);
+      if (step.saveToField) {
+        checkRegistryLinkField(step.saveToField, step.registryId, path, registryDeps(ctx));
+      }
+      checkWrites(step.kind, step.writes, host, 'registry_row', path, ctx);
+      return;
+    case 'update_registry_row':
+      if (!step.registryId || step.writes.length === 0) push(ctx, 'step_empty', path);
+      if (step.scope === 'ref_field') {
+        if (!step.refField) push(ctx, 'step_empty', path);
+        else checkRegistryLinkField(step.refField, step.registryId, path, registryDeps(ctx));
+      }
+      checkRegistryWhere(step.where, host, path, registryDeps(ctx));
+      checkWrites(step.kind, step.writes, host, 'registry_row', path, ctx);
+      return;
+    case 'delete_registry_row':
+      if (!step.registryId) push(ctx, 'step_empty', path);
+      if (step.scope === 'ref_field') {
+        if (!step.refField) push(ctx, 'step_empty', path);
+        else checkRegistryLinkField(step.refField, step.registryId, path, registryDeps(ctx));
+      }
+      checkRegistryWhere(step.where, host, path, registryDeps(ctx));
+      return;
     case 'post_message':
       checkText(step.text, host, path, ctx);
       // Итог записи события (#463) — только у правила, где эта запись есть.
@@ -329,13 +396,20 @@ function checkSelection(
   if (supported && targetKind === 'letter' && !LETTER_STEP_KINDS.includes(kind)) {
     push(ctx, 'step_target_unsupported', path);
   }
+  if (supported && targetKind === 'registry_row') {
+    push(ctx, 'step_target_unsupported', path);
+  }
   // Поле-ссылка на проект/узел структуры (#634): шаги меняют задачи и письма,
   // а такая выборка даёт проекты/узлы — цель шага их не поддерживает
   // (движок ответил бы `record_unsupported` на каждой записи).
   if (subjects && selection.subject.kind === 'ref_field') {
     const fieldId = customFieldIdOfKey(selection.subject.field);
     const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
-    if (definition?.type === 'project' || definition?.type === 'node') {
+    if (
+      definition?.type === 'project' ||
+      definition?.type === 'node' ||
+      definition?.type === 'registry_row'
+    ) {
       push(ctx, 'step_target_unsupported', path);
     }
   }
@@ -348,6 +422,16 @@ function checkSelection(
     ctx.definitionsById,
     ctx.problems,
   );
+}
+
+/** Адаптер контекста для проверок шагов реестров (`workflow-document-registry-check.ts`). */
+function registryDeps(ctx: StepCheckContext): RegistryStepCheckDeps {
+  return {
+    opts: ctx.opts,
+    definitionsById: ctx.definitionsById,
+    push: (code, path) => push(ctx, code, path),
+    checkFormula: (ast, host, path) => checkFormula(ast, host, path, ctx),
+  };
 }
 
 function checkWrites(
@@ -366,8 +450,11 @@ function checkWrites(
       // задаёт цель, а не разметку записи.
       // Системные поля — словарь категории записи-цели (#463: у письма
       // срок, реквизиты резолюции и люди письма).
+      // У строк реестров нет системных полей задачи/письма — допускаются только `cf.<uuid>`.
       const own: readonly string[] =
-        STEP_SYSTEM_FIELDS_BY_CATEGORY[targetKind === 'letter' ? 'letter' : 'task'];
+        targetKind === 'registry_row'
+          ? []
+          : STEP_SYSTEM_FIELDS_BY_CATEGORY[targetKind === 'letter' ? 'letter' : 'task'];
       if (targetKind === 'letter') {
         // Окно перевода письма полей шага не несёт — о нём говорит проблема
         // шага `step_window_fields_letter`, поштучно поля не повторяем.

@@ -98,7 +98,18 @@ export class TaskStepTarget implements WorkflowStepTarget {
     }
     if (fields.length === 0 && !patch.customFields) return;
     const task = await this.tasks.findWithParticipants(recordId, tx);
-    await this.writer.apply(tx, systemActor(by), task, patch, fields, {});
+    const trustedFieldIds =
+      values.trustedFieldIds && values.trustedFieldIds.length > 0
+        ? new Set(values.trustedFieldIds)
+        : undefined;
+    await this.writer.apply(
+      tx,
+      systemActor(by),
+      task,
+      patch,
+      fields,
+      trustedFieldIds ? { trustedFieldIds } : {},
+    );
   }
 
   /** Ответственный — тем же писателем (событие `task.assigned`, пересборка

@@ -13,7 +13,10 @@ import type {
  * этого у «Самого проекта» и «Папок проекта» предлагались атрибуты задач, а
  * атрибут проекта редактор считал удалённым.
  */
-export type RecordsModule = Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node'>;
+export type RecordsModule = Extract<
+  CustomFieldModule,
+  'task' | 'letter' | 'project' | 'node' | 'registry'
+>;
 
 /** Тип атрибута-ссылки → вид записей, на которые он ссылается. */
 const REF_FIELD_MODULE: Partial<Record<CustomFieldType, RecordsModule>> = {
@@ -21,6 +24,7 @@ const REF_FIELD_MODULE: Partial<Record<CustomFieldType, RecordsModule>> = {
   letter: 'letter',
   project: 'project',
   node: 'node',
+  registry_row: 'registry',
 };
 
 export function recordsModuleOf(
@@ -35,6 +39,10 @@ export function recordsModuleOf(
       return 'project';
     case 'project_folders':
       return 'node';
+    case 'replies':
+      return 'letter';
+    case 'registry_rows':
+      return 'registry';
     case 'ref_field':
       return refFieldType ? (REF_FIELD_MODULE[refFieldType] ?? null) : null;
     case 'created_from_this':

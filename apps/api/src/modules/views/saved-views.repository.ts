@@ -34,6 +34,7 @@ export class SavedViewsRepository {
         ownerId: level === 'personal' ? actorId : null,
         projectId: body.scope.kind === 'project' ? body.scope.projectId : null,
         typeId: body.scope.kind === 'type_default' ? body.scope.typeId : null,
+        registryId: body.scope.kind === 'registry' ? body.scope.registryId : null,
         createdBy: actorId,
       },
     });
@@ -93,6 +94,14 @@ export class SavedViewsRepository {
     });
   }
 
+  /** Личные настройки страницы реестра (#636). */
+  personalInRegistry(ownerId: string, registryId: string): Promise<SavedViewRow[]> {
+    return this.prisma.savedView.findMany({
+      where: { level: 'personal', scopeKind: 'registry', ownerId, registryId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
   /** Списки типов по умолчанию (настройка у типа). */
   typeDefaults(typeIds: readonly string[]): Promise<SavedViewRow[]> {
     if (typeIds.length === 0) return Promise.resolve([]);
@@ -117,6 +126,7 @@ export class SavedViewsRepository {
 export function resolveLevel(body: CreateSavedViewBody): ListViewLevel {
   switch (body.scope.kind) {
     case 'journal':
+    case 'registry':
       return 'personal';
     case 'type_default':
       return 'type_default';

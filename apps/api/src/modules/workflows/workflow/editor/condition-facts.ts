@@ -98,10 +98,13 @@ function collectTypeIs(where: readonly ConditionPredicate[], ids: string[]): voi
   }
 }
 
-/** Условие шага и вложенных шагов «для каждой записи» (#634/#448). */
+/** Условие и целевая выборка шага (включая вложенные шаги «для каждой записи», #634/#448). */
 function collectStepTypeIs(step: WorkflowStep, ids: string[]): void {
   if ('condition' in step && step.condition?.kind === 'records') {
     collectTypeIs(step.condition.query.where, ids);
+  }
+  if ('target' in step && step.target?.where) {
+    collectTypeIs(step.target.where, ids);
   }
   if (step.kind === 'for_each') {
     for (const nested of step.steps) collectStepTypeIs(nested, ids);

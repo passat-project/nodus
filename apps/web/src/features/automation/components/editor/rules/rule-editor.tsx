@@ -26,6 +26,7 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
+import { useRegistries } from '../../../../../shared/registries/api/registries-api.js';
 import { PanelField, SwitchRow } from '../../../../../shared/ui/panel/panel-kit.js';
 import { PeopleField } from '../../../../../shared/ui/people-field.js';
 import { newCatalogStep } from '../../../model/step-model.js';
@@ -43,6 +44,9 @@ const STEP_KINDS: readonly CatalogStepKind[] = [
   'notify',
   'post_message',
   'create_tasks',
+  'add_registry_row',
+  'update_registry_row',
+  'delete_registry_row',
 ];
 
 /**
@@ -72,6 +76,22 @@ export function RuleEditor({
   const lookups = useStepLookups(doc, rule.steps);
   const types = lookups.types.filter((type) => type.archivedAt === null);
   const allowed = WORKFLOW_STEPS_BY_CATEGORY[category] as readonly string[];
+  // Для событий реестра (`registry_row_*`) хост — строка реестра: шаги уведомлений,
+  // чата, создания задач, связей и смены участников от хоста не поддерживаются (#636).
+  const isRegistryRuleEvent =
+    rule.event.kind === 'registry_row_created' ||
+    rule.event.kind === 'registry_row_updated' ||
+    rule.event.kind === 'registry_row_deleted';
+  const registryBlockedSteps = new Set<CatalogStepKind>([
+    'notify',
+    'post_message',
+    'create_tasks',
+    'link_records',
+    'set_participants',
+  ]);
+  const availableSteps = STEP_KINDS.filter(
+    (kind) => allowed.includes(kind) && (!isRegistryRuleEvent || !registryBlockedSteps.has(kind)),
+  );
   const setSteps = (next: CatalogStep[]) => onChange({ steps: next });
 
   return (
@@ -151,7 +171,7 @@ export function RuleEditor({
         {readOnly || steps.length >= STEP_LIMITS.steps ? null : (
           <AddRuleMenu
             label={ui.automation.steps.add}
-            items={STEP_KINDS.filter((kind) => allowed.includes(kind)).map((kind) => ({
+            items={availableSteps.map((kind) => ({
               id: kind,
               label: ui.automation.steps.kinds[kind],
               title: ui.automation.steps.kindHints[kind],
@@ -191,6 +211,11 @@ function RuleEventEditor({
 }) {
   const r = ui.automation.rulesUi;
   const definitions = (useCustomFieldDefinitions(category).data ?? []) as CustomFieldDefinition[];
+  const isRegistryEvent =
+    event.kind === 'registry_row_created' ||
+    event.kind === 'registry_row_updated' ||
+    event.kind === 'registry_row_deleted';
+  const { data: registries = [] } = useRegistries({ enabled: !readOnly || isRegistryEvent });
   const stages = doc.stages;
   const make = (kind: (typeof RECORD_RULE_EVENTS)[number]): WorkflowRuleEvent => {
     switch (kind) {
@@ -201,6 +226,10 @@ function RuleEventEditor({
           kind,
           field: definitions[0] ? customFieldKey(definitions[0].id) : ('cf.' as never),
         };
+      case 'registry_row_created':
+      case 'registry_row_updated':
+      case 'registry_row_deleted':
+        return { kind, registryId: registries[0]?.id ?? '' };
       default:
         return { kind };
     }
@@ -258,6 +287,24 @@ function RuleEventEditor({
             {definitions.map((d) => (
               <SelectItem key={d.id} value={customFieldKey(d.id)}>
                 {d.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+      {isRegistryEvent ? (
+        <Select
+          value={event.registryId || undefined}
+          disabled={readOnly}
+          onValueChange={(registryId) => onChange({ kind: event.kind, registryId })}
+        >
+          <SelectTrigger className="w-56 min-w-0" aria-label={ui.registries.steps.pickRegistry}>
+            <SelectValue placeholder={ui.registries.steps.pickRegistry} />
+          </SelectTrigger>
+          <SelectContent position="popper" className="nokey">
+            {registries.map((reg) => (
+              <SelectItem key={reg.id} value={reg.id}>
+                {reg.name}
               </SelectItem>
             ))}
           </SelectContent>

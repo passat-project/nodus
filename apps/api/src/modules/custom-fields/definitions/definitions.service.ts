@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- реестр атрибутов (#630): правила счётчика и привязки — та же транзакция */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type {
   CreateCustomFieldBody,
@@ -32,6 +32,10 @@ import {
   type FieldBindingFormCleaner,
 } from '../../projects/ports/field-binding-form-cleaner.port.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import {
   PROCESS_TYPE_FORM_CLEANER,
   type ProcessTypeFormCleaner,
@@ -83,6 +87,9 @@ export class DefinitionsService {
     @Inject(PROCESS_TYPE_FORM_CLEANER) private readonly processTypeCleaner: ProcessTypeFormCleaner,
     private readonly query: DefinitionsQueryService,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {
     this.logger.setContext(DefinitionsService.name);
   }
@@ -108,6 +115,8 @@ export class DefinitionsService {
       dto.type,
       dto.settings?.dictionaryId,
       dto.settings?.currencyId,
+      dto.settings?.registryId,
+      this.registries,
     );
     await assertDefaultUsable(
       this.validator,
@@ -117,7 +126,9 @@ export class DefinitionsService {
       dto.defaultValue ?? null,
     );
     const bindings = createBindings(dto);
-    await assertBindingsUsable(this.catalog, this.targets, bindings);
+    await assertBindingsUsable(this.catalog, this.targets, bindings, {
+      registries: this.registries,
+    });
     // Правило счётчика (#630): проверки формы, достижимости привязок и
     // «при создании» — ДО мутации; номер при создании не тратится.
     this.counterRules.assertShape(dto.type, dto);
@@ -213,6 +224,7 @@ export class DefinitionsService {
         dictionaries: this.dictionaries,
         catalog: this.catalog,
         targets: this.targets,
+        registries: this.registries,
       },
       id,
       current,
@@ -235,6 +247,7 @@ export class DefinitionsService {
               .filter((binding) => binding.targetKind === 'process_type')
               .map((binding) => binding.targetId),
           ),
+          registries: this.registries,
         });
       }
       // Счётчик (#630): условия после выдач заморожены, привязки достижимы,
@@ -255,6 +268,7 @@ export class DefinitionsService {
         ...nextBindings.processTypeIds,
         ...nextBindings.projectTypeIds,
         ...nextBindings.nodeKindIds,
+        ...(nextBindings.registryIds ?? []),
       ]);
       const nextOnCreate =
         dto.numberingOnCreate ?? currentOnCreate.filter((targetId) => boundIds.has(targetId));
@@ -265,10 +279,12 @@ export class DefinitionsService {
       const nextRule = dto.numbering ?? currentRule;
       if (dto.numbering) {
         await this.counterRules.assertInsertions(tx, dto.numbering);
-        await this.counterRules.assertReachable(dto.numbering, nextBindings);
         await this.counterRules.assertNotLocked(tx, fresh.numberSeriesId ?? null, dto.numbering);
       }
       if (nextType === 'counter' && nextRule) {
+        if (dto.numbering !== undefined || dto.bindings !== undefined) {
+          await this.counterRules.assertReachable(nextRule, nextBindings);
+        }
         await this.counterRules.assertTriggers(nextRule, nextOnCreate, nextBindings);
       }
       if (dto.name !== undefined && dto.name !== fresh.name) {
@@ -296,6 +312,7 @@ export class DefinitionsService {
           actorId,
           tx,
           this.processTypeCleaner,
+          this.registries,
         );
       }
       // Формулы мест в том же диалоге (Г-1 #632): замена набора целиком,
@@ -311,7 +328,7 @@ export class DefinitionsService {
           tx,
           id,
           fresh.numberSeriesId ?? null,
-          fresh.name,
+          dto.name ?? fresh.name,
           dto.numbering,
         );
       }
@@ -364,6 +381,9 @@ export class DefinitionsService {
       }
       if (definition.bindings.some((binding) => binding.targetKind === 'process_type')) {
         await this.processTypeCleaner.removeFieldFromCreationForms(id, actorId, tx);
+      }
+      if (definition.bindings.some((binding) => binding.targetKind === 'registry_kind')) {
+        await this.registries?.removeFieldFromForms(id, null, tx);
       }
       await this.definitions.remove(id, tx);
       await this.emitChanged(tx, definition, 'deleted', actorId, []);

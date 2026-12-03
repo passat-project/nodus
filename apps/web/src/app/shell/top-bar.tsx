@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react';
 import { useLayoutEffect } from 'react';
 import { Link, useRouterState } from '@tanstack/react-router';
-import { ui } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -15,8 +15,10 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { openInNewTab } from '../../shared/lib/tab-bridge.js';
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
+import { registriesAvailable } from '../../shared/api/registries-available.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { TabUnreadBadge } from '../../shared/chat/tab-unread-badge.js';
+import { useRegistryAccessSummary } from '../../shared/registries/api/registries-api.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
 import { GlobalUtilities } from './global-utilities.js';
 import {
@@ -65,7 +67,17 @@ export function TopBar() {
 
   const search = new URLSearchParams(searchStr);
   const module = navModuleForPath(pathname);
-  const tabs = module ? visibleNavTabs(module, permissions) : [];
+  const canManageWorkflows = permissions.includes(Permission.WORKFLOW_MANAGE);
+  const { data: registryAccess } = useRegistryAccessSummary(
+    module?.id === 'automation' && registriesAvailable() && !canManageWorkflows,
+  );
+  const rawTabs = module ? visibleNavTabs(module, permissions) : [];
+  // Вкладка «Реестры» (#636): настройщик видит всегда, обычный сотрудник —
+  // только если ему выдан просмотр хотя бы на один реестр.
+  const tabs =
+    module?.id === 'automation' && !canManageWorkflows && !registryAccess?.hasAnyAccess
+      ? rawTabs.filter((tab) => tab.id !== 'registries')
+      : rawTabs;
   // Вкладки топбара — search-параметры, а не маршрут: контур читает data-active
   // из DOM и о смене подмодуля сам не узнаёт (deps замера — только режимы).
   // Шлём перемер ПОСЛЕ коммита нового data-active (грамматика MessengerTabs),

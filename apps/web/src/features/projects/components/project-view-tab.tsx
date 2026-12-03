@@ -76,7 +76,7 @@ export function ProjectViewTab({
   const canEdit = view.level === 'personal' || (view.level === 'project' && canManage);
   const viewKey = `projects.view.${view.id}`;
   const { data: definitions } = useCustomFieldDefinitions(
-    view.entity === 'folder' ? 'node' : view.entity,
+    view.entity === 'folder' ? 'node' : view.entity === 'registry_row' ? 'registry' : view.entity,
   );
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
   const saved = useMemo(() => sanitizeSavedViewExt(view, definitionList), [view, definitionList]);
@@ -103,7 +103,7 @@ export function ProjectViewTab({
     saved.columns.map((column) => column.field),
   ]);
   const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}`;
-  const fields = useFieldsOf(view.entity);
+  const fields = useFieldsOf(view.entity === 'registry_row' ? 'task' : view.entity);
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   useEffect(() => {

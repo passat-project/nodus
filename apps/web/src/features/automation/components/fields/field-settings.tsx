@@ -11,9 +11,10 @@ import {
 import { Switch } from '@nodus/ui/components/switch';
 
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
+import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { familyModifier, type FieldFamily } from '../../lib/field-type-families.js';
 
-type Settings = Pick<CustomFieldSettings, 'precision' | 'currencyId'>;
+type Settings = Pick<CustomFieldSettings, 'precision' | 'currencyId' | 'registryId'>;
 
 /** Строка настройки окна: подпись (+ пояснение) слева, контрол справа.
  *  Контрол центрируется по ПЕРВОЙ строке подписи (min-h — line-height
@@ -50,6 +51,7 @@ export function FieldSettings({
   settings,
   modifier,
   modifierLocked,
+  registryLocked = false,
   disabled,
   onSettingsChange,
   onModifierChange,
@@ -59,12 +61,14 @@ export function FieldSettings({
   modifier: boolean;
   /** Сохранённый атрибут уже с модификатором — выключить нельзя. */
   modifierLocked: boolean;
+  /** Целевой реестр атрибута `registry_row` фиксируется при создании (#636). */
+  registryLocked?: boolean;
   disabled: boolean;
   onSettingsChange: (next: Settings) => void;
   onModifierChange: (on: boolean) => void;
 }) {
   const kind = familyModifier(family);
-  if (!kind && family !== 'number' && family !== 'money') return null;
+  if (!kind && family !== 'number' && family !== 'money' && family !== 'registry_row') return null;
   const label =
     kind === 'multiline' ? ui.customFields.dialog.multiline : ui.customFields.dialog.multiple;
   const hint = modifierLocked
@@ -110,7 +114,47 @@ export function FieldSettings({
       {family === 'money' ? (
         <CurrencySelect settings={settings} disabled={disabled} onChange={onSettingsChange} />
       ) : null}
+      {family === 'registry_row' ? (
+        <RegistrySelect
+          settings={settings}
+          disabled={disabled || registryLocked}
+          onChange={onSettingsChange}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** Выбор целевого реестра для атрибута «Строка реестра» (#636). */
+function RegistrySelect({
+  settings,
+  disabled,
+  onChange,
+}: {
+  settings: Settings;
+  disabled: boolean;
+  onChange: (next: Settings) => void;
+}) {
+  const { data: registries = [] } = useRegistries();
+  return (
+    <SettingRow label={ui.customFields.dialog.registry} hint={ui.customFields.dialog.registryHint}>
+      <Select
+        value={settings.registryId ?? ''}
+        disabled={disabled || registries.length === 0}
+        onValueChange={(id) => onChange({ ...settings, registryId: id })}
+      >
+        <SelectTrigger className="w-48" aria-label={ui.customFields.dialog.registry}>
+          <SelectValue placeholder={ui.customFields.dialog.registryPlaceholder} />
+        </SelectTrigger>
+        <SelectContent position="popper" align="end" sideOffset={4}>
+          {registries.map((reg) => (
+            <SelectItem key={reg.id} value={reg.id}>
+              {reg.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </SettingRow>
   );
 }
 

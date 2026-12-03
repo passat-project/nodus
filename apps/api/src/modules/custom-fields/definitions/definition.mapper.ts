@@ -179,15 +179,18 @@ export function bindingsOf(
   const processTypeIds: string[] = [];
   const projectTypeIds: string[] = [];
   const nodeKindIds: string[] = [];
+  const registryIds: string[] = [];
   for (const binding of row.bindings) {
     if (binding.targetKind === 'process_type') processTypeIds.push(binding.targetId);
     else if (binding.targetKind === 'project_type') projectTypeIds.push(binding.targetId);
     else if (binding.targetKind === 'node_kind') nodeKindIds.push(binding.targetId);
+    else if (binding.targetKind === 'registry_kind') registryIds.push(binding.targetId);
   }
   return {
     processTypeIds: processTypeIds.sort(),
     projectTypeIds: projectTypeIds.sort(),
     nodeKindIds: nodeKindIds.sort(),
+    registryIds: registryIds.sort(),
     employeeCard: row.employeeCard,
   };
 }
@@ -232,6 +235,7 @@ function refsOfValue(
     case 'task':
     case 'letter':
     case 'node':
+    case 'registry_row':
       ids.push(String(value));
       break;
     case 'money':
@@ -252,6 +256,7 @@ function refsOfValue(
     task: 'task',
     letter: 'letter',
     node: 'node',
+    registry_row: 'registry_row',
   };
   const kind = kinds[type];
   if (!kind) return [];

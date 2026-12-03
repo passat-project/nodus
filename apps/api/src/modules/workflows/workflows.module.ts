@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
@@ -7,6 +7,7 @@ import { CatalogRepository } from './catalog/catalog.repository.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
+import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { WorkflowPublishedHandler } from './events/workflow-published.handler.js';
 import { ProcessTypeCreationCleanupHandler } from './events/process-type-creation-cleanup.handler.js';
 import { ProjectTypeCopiedScopeHandler } from './events/project-type-copied-scope.handler.js';
@@ -17,6 +18,9 @@ import {
   LetterUpdatedRuleHandler,
   NodeCreatedRuleHandler,
   NodeUpdatedRuleHandler,
+  RegistryRowCreatedRuleHandler,
+  RegistryRowDeletedRuleHandler,
+  RegistryRowUpdatedRuleHandler,
   RuleEventWriter,
   TaskCreatedRuleHandler,
   TaskStageChangedRuleHandler,
@@ -62,6 +66,7 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     // Правила процесса (#448): журнал показывает имена писем — порт
     // корреспонденции (тот же приём, что у чата и задач).
     CorrespondencePortsModule,
+    forwardRef(() => RegistriesPortsModule),
   ],
   controllers: [
     ProcessTypesController,
@@ -101,6 +106,10 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     // События дерева проекта (#448/#38): хозяин правила — папка вида.
     NodeCreatedRuleHandler,
     NodeUpdatedRuleHandler,
+    // События реестров (#636): добавление, изменение и удаление строки реестра.
+    RegistryRowCreatedRuleHandler,
+    RegistryRowUpdatedRuleHandler,
+    RegistryRowDeletedRuleHandler,
     // Фоновый перенос сущностей публикации ставится из outbox (at-least-once).
     WorkflowPublishedHandler,
     // Страховка уборки формы создания при удалении атрибута (#646).

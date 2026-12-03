@@ -35,6 +35,10 @@ export type StepFieldValues = Readonly<{
   system?: Readonly<
     Partial<Record<'resolution' | 'executor' | 'resolver' | 'addressee', string | null>>
   >;
+  /** Идентификаторы атрибутов, чьи значения-ссылки получены самим шагом (например,
+   *  только что созданная строка реестра для `saveToField`): для них проверяется
+   *  существование без фильтрации по правам актора, остальные поля проверяются с актором (#636). */
+  trustedFieldIds?: readonly string[];
 }>;
 
 export interface StepParticipantsChange {

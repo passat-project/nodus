@@ -16,6 +16,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
+import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import { assertTargetsBindable } from './binding-targets.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
@@ -50,8 +51,9 @@ export async function assertBindingsUsable(
     processTypeIds: readonly string[];
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
+    registryIds?: readonly string[];
   },
-  opts: { allowArchivedProcessTypeIds?: ReadonlySet<string> } = {},
+  opts: { allowArchivedProcessTypeIds?: ReadonlySet<string>; registries?: RegistryReader } = {},
 ): Promise<void> {
   await assertTargetsBindable(catalog, targets, 'process-type', bindings.processTypeIds, {
     ...(opts.allowArchivedProcessTypeIds
@@ -60,12 +62,18 @@ export async function assertBindingsUsable(
   });
   await assertTargetsBindable(catalog, targets, 'project-type', bindings.projectTypeIds);
   await assertTargetsBindable(catalog, targets, 'node-kind', bindings.nodeKindIds);
+  if (bindings.registryIds && bindings.registryIds.length > 0) {
+    await assertTargetsBindable(catalog, targets, 'registry-kind', bindings.registryIds, {
+      registries: opts.registries,
+    });
+  }
 }
 
 const EMPTY_BINDINGS: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  registryIds: [],
   employeeCard: false,
 };
 
@@ -79,6 +87,7 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
     (requested.processTypeIds.length > 0 ||
       requested.projectTypeIds.length > 0 ||
       requested.nodeKindIds.length > 0 ||
+      (requested.registryIds?.length ?? 0) > 0 ||
       requested.employeeCard);
   if (bound) {
     throw new DomainException(
@@ -90,19 +99,22 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
   return EMPTY_BINDINGS;
 }
 
-/** Замена всех трёх наборов привязок (тело с `bindings`). */ export async function replaceBindings(
+/** Замена всех наборов привязок (тело с `bindings`). */
+export async function replaceBindings(
   definitions: DefinitionsRepository,
   id: string,
   bindings: {
     processTypeIds: readonly string[];
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
+    registryIds?: readonly string[];
   },
   tx: Parameters<DefinitionsRepository['replaceTargets']>[3],
 ): Promise<void> {
   await definitions.replaceTargets(id, 'process_type', bindings.processTypeIds, tx);
   await definitions.replaceTargets(id, 'project_type', bindings.projectTypeIds, tx);
   await definitions.replaceTargets(id, 'node_kind', bindings.nodeKindIds, tx);
+  await definitions.replaceTargets(id, 'registry_kind', bindings.registryIds ?? [], tx);
 }
 
 /** Статическое умолчание проверяется тем же валидатором, что и значения:
@@ -126,12 +138,14 @@ export async function assertDefaultUsable(
   }
 }
 
-/** Справочник списка и валюта денег обязаны существовать и быть активными. */
+/** Справочник списка, валюта денег и реестр ссылки обязаны существовать и быть активными. */
 export async function assertSettingsUsable(
   dictionaries: DictionaryReader,
   type: string,
   dictionaryId: string | undefined,
   currencyId: string | null | undefined,
+  registryId?: string | undefined,
+  registries?: RegistryReader,
 ): Promise<void> {
   if ((type === 'enum' || type === 'multienum') && dictionaryId) {
     const [dictionary] = await dictionaries.dictionaryRefs([dictionaryId]);
@@ -147,6 +161,14 @@ export async function assertSettingsUsable(
     if (!item?.isActive || dictionary?.code !== SystemDictionary.CURRENCY) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Currency not found', {
         currencyId,
+      });
+    }
+  }
+  if (type === 'registry_row' && registryId && registries) {
+    const active = await registries.existsActive(registryId);
+    if (!active) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Registry not found or archived', {
+        registryId,
       });
     }
   }
@@ -195,6 +217,7 @@ export async function assertUpdateAllowed(
     dictionaries: DictionaryReader;
     catalog: ProcessCatalogReader;
     targets: FieldBindingTargetReader;
+    registries?: RegistryReader;
   },
   id: string,
   current: FieldDefinitionRow,
@@ -232,6 +255,8 @@ export async function assertUpdateAllowed(
     nextType,
     nextSettings.dictionaryId,
     nextSettings.currencyId,
+    nextSettings.registryId,
+    ctx.registries,
   );
   if (dto.bindings !== undefined) {
     if (current.isCompany) {
@@ -250,6 +275,7 @@ export async function assertUpdateAllowed(
     );
     await assertBindingsUsable(ctx.catalog, ctx.targets, dto.bindings, {
       allowArchivedProcessTypeIds,
+      registries: ctx.registries,
     });
   }
   if (nextDefault?.kind === 'static') {
@@ -285,6 +311,7 @@ export async function cleanRemovedFormSlots(
   actorId: string,
   tx: TransactionClient,
   processTypeCleaner?: ProcessTypeFormCleaner,
+  registries?: RegistryReader,
 ): Promise<void> {
   const removed = current.bindings.filter(
     (binding) =>
@@ -298,6 +325,17 @@ export async function cleanRemovedFormSlots(
       actorId,
       tx,
     );
+  }
+  // Снятие привязки к реестру синхронно чистит слот в форме строки реестра (#636).
+  const nextRegistryIds = next.registryIds ?? [];
+  const removedRegistries = current.bindings
+    .filter(
+      (binding) =>
+        binding.targetKind === 'registry_kind' && !nextRegistryIds.includes(binding.targetId),
+    )
+    .map((binding) => binding.targetId);
+  if (removedRegistries.length > 0 && registries) {
+    await registries.removeFieldFromForms(current.id, removedRegistries, tx);
   }
   // Снятие привязки к типу процесса снимает и слот из формы создания
   // маршрута (#646): иначе required-слот отвязанного атрибута блокирует

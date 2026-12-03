@@ -202,7 +202,7 @@ export class LettersQueryService {
     // на чтении и подмешиваются в карту значений ДО сборки DTO — ссылки
     // значений гидрируются уже по эффективным значениям.
     const formulas = (
-      await this.formulas.stateFor('letter', [id], undefined, new Map([[id, row.typeId]]))
+      await this.formulas.stateFor('letter', [id], undefined, new Map([[id, row.typeId]]), user)
     ).get(id);
     const effectiveRow: LetterDetailRow = formulas
       ? {

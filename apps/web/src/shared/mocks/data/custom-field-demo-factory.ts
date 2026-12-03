@@ -43,6 +43,7 @@ export function definition(
       processTypeIds: bindings.processTypeIds ?? [],
       projectTypeIds: bindings.projectTypeIds ?? [],
       nodeKindIds: bindings.nodeKindIds ?? [],
+      registryIds: bindings.registryIds ?? [],
       employeeCard: bindings.employeeCard ?? false,
     },
     sortOrder: 0,

@@ -193,4 +193,9 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.KB_ACCESS_SUBJECT_INVALID]: 'Выбранная роль, подразделение или сотрудник недоступны',
   [ErrorCode.KB_FILE_TOO_LARGE]: 'Файл больше 25 МБ — выберите файл меньшего размера',
   [ErrorCode.KB_FILE_LIMIT]: 'К одной статье можно прикрепить не больше 100 файлов',
+  [ErrorCode.REGISTRY_NOT_FOUND]: 'Реестр или строка не найдены',
+  [ErrorCode.REGISTRY_NAME_TAKEN]: 'Реестр с таким названием уже существует',
+  [ErrorCode.REGISTRY_ARCHIVED]: 'Реестр в архиве — сначала восстановите его',
+  [ErrorCode.REGISTRY_FIELDS_REQUIRED]: 'Заполните обязательные колонки строки реестра',
+  [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: 'Выбранная рамка контекста недоступна',
 };

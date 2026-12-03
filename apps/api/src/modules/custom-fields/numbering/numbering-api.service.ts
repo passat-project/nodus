@@ -237,19 +237,16 @@ export class NumberingApiService {
     }
     const out: NumberBackfillGroup[] = [];
     for (const group of [...groups.values()].sort((a, b) => b.count - a.count).slice(0, 20)) {
+      // Если в группе нет ни одной видимой актору записи, подставляем заглушку «…»,
+      // чтобы не раскрыть значения полей скрытых строк реестра/задач (#636, SEC-5).
+      const reader = group.readerRecord
+        ? readerOf(group.readerRecord, definitions, company, codes.codes)
+        : undefined;
       out.push({
         containers: await this.refs.refs(tx, group.hits, counter.rule.containers, actor),
         count: group.count,
-        firstDisplay: render(
-          counter.rule,
-          group.first,
-          readerOf(group.readerRecord ?? group.record, definitions, company, codes.codes),
-        ),
-        lastDisplay: render(
-          counter.rule,
-          group.last,
-          readerOf(group.readerRecord ?? group.record, definitions, company, codes.codes),
-        ),
+        firstDisplay: render(counter.rule, group.first, reader),
+        lastDisplay: render(counter.rule, group.last, reader),
       });
     }
     return {

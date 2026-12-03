@@ -157,6 +157,9 @@ describe('раздел «Шаги» (#634)', () => {
       s.kinds.notify,
       s.kinds.post_message,
       s.kinds.create_tasks,
+      s.kinds.add_registry_row,
+      s.kinds.update_registry_row,
+      s.kinds.delete_registry_row,
     ]);
   });
 
@@ -189,6 +192,9 @@ describe('раздел «Шаги» (#634)', () => {
       s.kinds.notify,
       s.kinds.post_message,
       s.kinds.create_tasks,
+      s.kinds.add_registry_row,
+      s.kinds.update_registry_row,
+      s.kinds.delete_registry_row,
     ]);
   });
 

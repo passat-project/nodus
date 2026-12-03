@@ -44,6 +44,7 @@ function def(
       processTypeIds: extra.processTypeIds ?? [],
       projectTypeIds: extra.projectTypeIds ?? [],
       nodeKindIds: extra.nodeKindIds ?? [],
+      registryIds: [],
       employeeCard: extra.employeeCard ?? false,
     },
     sortOrder: seq,

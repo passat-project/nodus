@@ -68,6 +68,15 @@ export class ListExportService {
         422,
       );
     }
+    // Строки реестра выгружаются только в рамке конкретного реестра (#636).
+    if (body.entity === 'registry_row' && body.scope.kind !== 'registry') {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Registry export requires registry scope',
+        { entity: body.entity, scope: body.scope.kind },
+        422,
+      );
+    }
     this.assertColumns(body);
 
     const query: ListExportQuery = {

@@ -26,6 +26,7 @@ export function entry(path: string, kind: string, records: readonly ConditionRec
 }
 
 export function reasonOf(error: DomainException, fallback: StepFailureReason): StepFailureReason {
+  if (error.details?.['reason'] === 'too_many_records') return 'too_many_records';
   switch (error.code) {
     case ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED:
       return 'no_transition';

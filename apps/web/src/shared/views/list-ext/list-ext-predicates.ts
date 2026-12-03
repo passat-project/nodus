@@ -119,6 +119,7 @@ function predicatesOf(
     case 'task':
     case 'letter':
     case 'node':
+    case 'registry_row':
       return [];
   }
 }

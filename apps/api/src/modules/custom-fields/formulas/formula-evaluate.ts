@@ -11,6 +11,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaComputation } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
+import type { FormulaRecordData } from '../ports/record-values.port.js';
 import type { FormulaContextService } from './formula-context.service.js';
 import type { FormulaMetaService } from './formula-meta.service.js';
 import type { FormulaValuesService } from './formula-values.service.js';
@@ -24,12 +25,14 @@ export interface FormulaEvaluateDeps {
 }
 
 /** Параметры вычисления: `actor` — видимость хоста (Р7), `fieldId`/`fieldType`
- *  — материализация результата под тип слота. */
+ *  — материализация результата под тип слота, `hostData` — снимок хоста
+ *  (например, удалённой строки реестра в `registry_row_deleted`, #636). */
 export interface FormulaEvaluateOptions {
   actor?: ProjectActor;
   fieldId?: string;
   fieldType?: CustomFieldType;
   tx?: TransactionClient;
+  hostData?: FormulaRecordData;
 }
 
 /**
@@ -51,6 +54,7 @@ export async function evaluateFormula(
       asts: [ast],
       snapshot,
       ...(opts.actor ? { actor: opts.actor } : {}),
+      ...(opts.hostData ? { hostData: opts.hostData } : {}),
     },
     opts.tx,
   );

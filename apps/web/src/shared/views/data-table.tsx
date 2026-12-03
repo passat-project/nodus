@@ -417,6 +417,7 @@ export function DataTable<T>({
         {groups
           ? groups.map((group) => {
               const isCollapsed = collapsedGroups.isCollapsed(group.key);
+              const fieldLabels = Object.fromEntries(defs.map((def) => [def.id, def.label]));
               return (
                 <section key={group.key === null ? '\u0000' : `${typeof group.key}:${group.key}`}>
                   <GroupHeaderRow
@@ -427,6 +428,7 @@ export function DataTable<T>({
                     }
                     group={group.bucket}
                     totalsDefs={ext?.totals?.defs ?? []}
+                    fieldLabels={fieldLabels}
                     collapsed={isCollapsed}
                     onToggle={() => collapsedGroups.toggle(group.key)}
                   />
@@ -440,7 +442,13 @@ export function DataTable<T>({
             {isFetchingNextPage ? <Skeleton className="h-8 w-48" /> : <span className="h-1" />}
           </div>
         ) : null}
-        {ext?.totals ? <TotalsRow totals={ext.totals.values} totalsDefs={ext.totals.defs} /> : null}
+        {ext?.totals ? (
+          <TotalsRow
+            totals={ext.totals.values}
+            totalsDefs={ext.totals.defs}
+            fieldLabels={Object.fromEntries(defs.map((def) => [def.id, def.label]))}
+          />
+        ) : null}
       </div>
       <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
     </div>

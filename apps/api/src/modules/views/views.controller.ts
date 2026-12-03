@@ -33,19 +33,24 @@ import { SavedViewsService } from './saved-views.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
 
-/** Рамка чтения настроек: журнал / проект / тип (каталог настройщика). */
+/** Рамка чтения настроек: журнал / проект / тип / реестр (#435, #636). */
 const viewsQuerySchema = z
   .object({
     journal: z.enum(['true', 'false']).optional(),
     projectId: z.uuid().optional(),
     typeId: z.uuid().optional(),
-    entity: z.enum(['task', 'letter', 'folder']).optional(),
+    registryId: z.uuid().optional(),
+    entity: z.enum(['task', 'letter', 'folder', 'registry_row']).optional(),
   })
   .refine(
     (q) =>
-      Number(Boolean(q.journal)) + Number(Boolean(q.projectId)) + Number(Boolean(q.typeId)) === 1,
+      Number(Boolean(q.journal)) +
+        Number(Boolean(q.projectId)) +
+        Number(Boolean(q.typeId)) +
+        Number(Boolean(q.registryId)) ===
+      1,
     {
-      message: 'ровно одна рамка: journal | projectId | typeId',
+      message: 'ровно одна рамка: journal | projectId | typeId | registryId',
     },
   );
 
@@ -86,6 +91,9 @@ export class ViewsController {
     }
     if (q.typeId) {
       return this.views.list(user, { kind: 'type', typeId: q.typeId });
+    }
+    if (q.registryId) {
+      return this.views.list(user, { kind: 'registry', registryId: q.registryId });
     }
     return this.views.list(user, {
       kind: 'journal',

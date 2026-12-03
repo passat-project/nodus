@@ -151,10 +151,15 @@
 (#448). Каталог — `@nodus/contracts` `workflows/workflow-steps.schemas.ts`
 (закрытый реестр): исполняемые — `set_fields` (изменить поля),
 `set_participants`, `link_records`, `transition` (по кнопке типа или
-«завершить с итогом»), `for_each`, `notify`, `post_message`; «Ветвление»
-(`route_if`, `route_if_accept_required`) и «Присвоить номер» (`assign_number`)
-решают цель ДО смены статуса и есть только у перехода. Потолки — `STEP_LIMITS`
-(20 шагов, 10 вложенных, 100 записей за нажатие, глубина каскада 3).
+«завершить с итогом»), `for_each`, `notify`, `post_message`, а также шаги
+реестров (#636) `add_registry_row` (с опциональным `saveToField` для сохранения
+ссылки на созданную строку в атрибут текущей записи), `update_registry_row` и
+`delete_registry_row` (поиск по `ref_field` или рамке `self`/`folder`/`project`/`all`
+
+- динамические условия `where`, порт `REGISTRY_STEP_WRITER`); «Ветвление»
+  (`route_if`, `route_if_accept_required`) и «Присвоить номер» (`assign_number`)
+  решают цель ДО смены статуса и есть только у перехода. Потолки — `STEP_LIMITS`
+  (20 шагов, 10 вложенных, 100 записей за нажатие, глубина каскада 3).
 
 Исполнение — `workflow/steps/step-runner.service.ts`: по порядку списка, в
 транзакции нажатия, от имени системы (права нажавшего не наследуются, правила
@@ -232,7 +237,9 @@ Record<значение | '', userId>`); правило дало пусто (у�
 
 - **События** (`workflowRuleEventSchema`): `record_created`, `stage_reached
 {stageId}`, `result_issued` (достигнут статус с отметкой «результат выдан»),
-  `field_changed {field}`. `field_changed` читается из правки записи
+  `field_changed {field}`, а также события строк реестров (#636)
+  `registry_row_created` / `registry_row_updated` / `registry_row_deleted {registryId}`
+  (запускаются обработчиками `RegistryRow*RuleHandler` с хостом `registry_row`). `field_changed` читается из правки записи
   (`task.updated.fields` / `letter_updated.changes`): окно перехода и действие
   меняют поля, но в их событиях (`stage_changed`, `action_pressed`) списка
   изменённых полей нет — такие изменения правило «поле изменилось» не видит.

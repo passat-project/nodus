@@ -1,9 +1,8 @@
 /* eslint-disable nodus-internal/max-lines-warn -- исполнитель каталога шагов #634: семь видов шагов и общая обвязка отказа — одна точка правды порядка и видимости причин */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   STEP_LIMITS,
-  WORKFLOW_EVENTS,
   isCatalogStep,
   type AutomationVia,
   type CatalogStep,
@@ -58,6 +57,16 @@ import {
   WORKFLOW_TASK_CREATOR,
   type WorkflowTaskCreator,
 } from '../../../../core/ports/workflow-step-target.port.js';
+import {
+  REGISTRY_STEP_WRITER,
+  type RegistryStepWriter,
+} from '../../../registries/ports/registry-step-writer.port.js';
+import {
+  runAddRegistryRowStep,
+  runDeleteRegistryRowStep,
+  runUpdateRegistryRowStep,
+} from './step-runner.registries.js';
+import { runNotifyStep, runPostMessageStep } from './step-runner.notices.js';
 
 /** Перевод записи шагом: движок исполняет кнопку цели от имени системы. */
 export type StepTransitionFn = (
@@ -126,6 +135,9 @@ export class StepRunner {
     // Каталог типов (#463): форма создания типа шаблона — фильтр ввода формы
     // окна шага «Создать задачи по шаблону».
     @Inject(PROCESS_CATALOG_READER) catalog: ProcessCatalogReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_STEP_WRITER))
+    private readonly registryWriter?: RegistryStepWriter,
   ) {
     this.deps436 = { creator, templates, picks, catalog };
   }
@@ -181,6 +193,46 @@ export class StepRunner {
           return [await this.postMessage(tx, step, path, ctx, via)];
         case 'create_tasks':
           return [await createTasksStep(this, this.deps436, tx, step, path, ctx, runtime)];
+        case 'add_registry_row':
+          return [
+            await runAddRegistryRowStep(
+              this,
+              this.registryWriter,
+              this.targets,
+              tx,
+              step,
+              path,
+              ctx,
+              runtime,
+              via,
+            ),
+          ];
+        case 'update_registry_row':
+          return [
+            await runUpdateRegistryRowStep(
+              this,
+              this.registryWriter,
+              tx,
+              step,
+              path,
+              ctx,
+              runtime,
+              via,
+            ),
+          ];
+        case 'delete_registry_row':
+          return [
+            await runDeleteRegistryRowStep(
+              this,
+              this.registryWriter,
+              tx,
+              step,
+              path,
+              ctx,
+              runtime,
+              via,
+            ),
+          ];
       }
     });
   }
@@ -354,65 +406,33 @@ export class StepRunner {
     return report;
   }
 
-  private async notify(
+  private noticeDeps() {
+    return {
+      events: this.events,
+      people: this.people.bind(this),
+      text: this.text.bind(this),
+      failure: this.failure.bind(this),
+    };
+  }
+
+  private notify(
     tx: TransactionClient,
     step: Extract<CatalogStep, { kind: 'notify' }>,
     path: string,
     ctx: StepRunContext,
     via: AutomationVia,
   ): Promise<StepReportEntry> {
-    const hostKind = await this.noticeHost(tx, ctx, path, step.kind);
-    const recipients = new Set<string>();
-    for (const source of step.recipients) {
-      for (const userId of await this.people(tx, ctx.host, source)) recipients.add(userId);
-    }
-    // Больше потолка — отказ, а не тихое усечение: часть адресатов не должна
-    // остаться без уведомления из-за настроенного шага.
-    if (recipients.size > STEP_LIMITS.people) {
-      throw await this.failure(tx, ctx, path, step.kind, 'too_many_records', null);
-    }
-    const recipientIds = [...recipients];
-    const text = await this.text(tx, step.text, path, step.kind, ctx);
-    if (recipientIds.length > 0 && text.length > 0) {
-      await this.events.emit(
-        tx,
-        WORKFLOW_EVENTS.STEP_NOTICE,
-        { recordKind: hostKind, recordId: ctx.host.id, recipientIds, text, via },
-        { actorId: ctx.actor.id, aggregateType: hostKind, aggregateId: ctx.host.id },
-      );
-    }
-    return entry(path, step.kind, []);
+    return runNotifyStep(this.noticeDeps(), tx, step, path, ctx, via);
   }
 
-  private async postMessage(
+  private postMessage(
     tx: TransactionClient,
     step: Extract<CatalogStep, { kind: 'post_message' }>,
     path: string,
     ctx: StepRunContext,
     via: AutomationVia,
   ): Promise<StepReportEntry> {
-    const hostKind = await this.noticeHost(tx, ctx, path, step.kind);
-    const text = await this.text(tx, step.text, path, step.kind, ctx);
-    if (text.length > 0) {
-      await this.events.emit(
-        tx,
-        WORKFLOW_EVENTS.STEP_MESSAGE,
-        {
-          to: step.to,
-          recordKind: hostKind,
-          recordId: ctx.host.id,
-          authorId: ctx.actor.id,
-          text,
-          via,
-          // Итог «записи события» (#463): блок «Задача «…»: итог» в чате.
-          ...(step.attach === 'event_result' && ctx.eventRecord
-            ? { eventRecord: ctx.eventRecord }
-            : {}),
-        },
-        { actorId: ctx.actor.id, aggregateType: hostKind, aggregateId: ctx.host.id },
-      );
-    }
-    return entry(path, step.kind, []);
+    return runPostMessageStep(this.noticeDeps(), tx, step, path, ctx, via);
   }
 
   // --- Общие части ------------------------------------------------------------
@@ -484,22 +504,6 @@ export class StepRunner {
   async people(tx: TransactionClient, host: Host, source: StepPeople): Promise<string[]> {
     const target = this.targets.find(host.kind);
     return target?.resolvePeople ? target.resolvePeople(tx, host.id, source) : [];
-  }
-
-  /** «Уведомить» и «Написать в чат» работают только у задачи и письма:
-   *  события `workflow.step_notice`/`step_message` несут `recordKind` этих
-   *  двух видов (у папки нет ни чата записи, ни ролей участников). Правило с
-   *  хостом-папкой получает отказ шага, а не тихий пропуск — настройка,
-   *  которую движок принял бы, но не исполнил, недопустима. */
-  private async noticeHost(
-    tx: TransactionClient,
-    ctx: StepRunContext,
-    path: string,
-    kind: string,
-  ): Promise<'task' | 'letter'> {
-    const host = ctx.host.kind;
-    if (host === 'task' || host === 'letter') return host;
-    throw await this.failure(tx, ctx, path, kind, 'record_unsupported', null);
   }
 
   /** Ошибка владельца записи → понятный отказ шага с этой записью. */

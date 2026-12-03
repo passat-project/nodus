@@ -321,6 +321,72 @@ const createTasksStep = z.object({
   form: z.boolean().optional(),
 });
 
+/** Область поиска строк реестра в шагах изменения/удаления (#636):
+ *  - `self` — строки, созданные этой записью;
+ *  - `ref_field` — строка из атрибута-ссылки этой записи (без ручного ID);
+ *  - `folder` / `project` / `all` — строки в папке, проекте или во всём реестре. */
+export const registryRowStepScopeSchema = z.enum(['self', 'ref_field', 'folder', 'project', 'all']);
+export type RegistryRowStepScope = z.infer<typeof registryRowStepScopeSchema>;
+
+/** Оператор условия отбора строки реестра по колонке в шагах процессов (#636). */
+export const registryRowFilterOpSchema = z.enum([
+  'eq',
+  'ne',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'contains',
+  'not_contains',
+  'filled',
+  'not_filled',
+]);
+export type RegistryRowFilterOp = z.infer<typeof registryRowFilterOpSchema>;
+
+/** Одно условие отбора строки реестра: колонка, оператор и динамическое значение
+ *  (константа, формула от текущей записи или нажавший кнопку). */
+export const registryRowFilterSchema = z.object({
+  field: customFieldKeySchema,
+  op: registryRowFilterOpSchema,
+  value: stepValueSchema.optional(),
+});
+export type RegistryRowFilter = z.infer<typeof registryRowFilterSchema>;
+
+/** Добавить строку в реестр (#636): контекст (проект, папка, задача/письмо,
+ *  автор, время) проставляет система автоматически; счётчик-номер выдаётся при добавлении.
+ *  Опционально `saveToField` сохраняет ссылку на созданную строку в атрибут-ссылку этой записи. */
+const addRegistryRowStep = z.object({
+  kind: z.literal('add_registry_row'),
+  ...stepBase,
+  registryId: z.union([z.uuid(), z.literal('')]),
+  writes: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
+  saveToField: customFieldKeySchema.nullable().optional(),
+});
+
+/** Изменить найденную строку реестра (#636): поиск по ссылке из поля записи или
+ *  по рамке (`self` / `folder` / `project` / `all`) и динамическим условиям `where`. */
+const updateRegistryRowStep = z.object({
+  kind: z.literal('update_registry_row'),
+  ...stepBase,
+  registryId: z.union([z.uuid(), z.literal('')]),
+  scope: registryRowStepScopeSchema.default('self'),
+  refField: customFieldKeySchema.nullable().optional(),
+  where: z.array(registryRowFilterSchema).max(CONDITION_LIMITS.predicates).default([]),
+  match: z.enum(['latest', 'all']).default('latest'),
+  writes: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
+});
+
+/** Удалить найденную строку реестра (#636): те же способы отбора без ручного ID. */
+const deleteRegistryRowStep = z.object({
+  kind: z.literal('delete_registry_row'),
+  ...stepBase,
+  registryId: z.union([z.uuid(), z.literal('')]),
+  scope: registryRowStepScopeSchema.default('self'),
+  refField: customFieldKeySchema.nullable().optional(),
+  where: z.array(registryRowFilterSchema).max(CONDITION_LIMITS.predicates).default([]),
+  match: z.enum(['latest', 'all']).default('latest'),
+});
+
 /** Шаги, которые можно вложить в «для каждой записи»: хозяином вложенного
  *  шага становится запись выборки («эта запись» = текущая запись цикла). */
 export const workflowNestedStepSchema = z.discriminatedUnion('kind', [
@@ -331,6 +397,9 @@ export const workflowNestedStepSchema = z.discriminatedUnion('kind', [
   notifyStep,
   postMessageStep,
   createTasksStep,
+  addRegistryRowStep,
+  updateRegistryRowStep,
+  deleteRegistryRowStep,
 ]);
 export type WorkflowNestedStep = z.infer<typeof workflowNestedStepSchema>;
 
@@ -354,11 +423,14 @@ export const workflowStepSchema = z.discriminatedUnion('kind', [
   notifyStep,
   postMessageStep,
   createTasksStep,
+  addRegistryRowStep,
+  updateRegistryRowStep,
+  deleteRegistryRowStep,
 ]);
 export type WorkflowStep = z.infer<typeof workflowStepSchema>;
 export type WorkflowStepKind = WorkflowStep['kind'];
 
-/** Шаги каталога #634, исполняемые после применения нажатия (по порядку). */
+/** Шаги каталога #634/#636, исполняемые после применения нажатия (по порядку). */
 export const CATALOG_STEP_KINDS = [
   'set_fields',
   'set_participants',
@@ -368,6 +440,9 @@ export const CATALOG_STEP_KINDS = [
   'notify',
   'post_message',
   'create_tasks',
+  'add_registry_row',
+  'update_registry_row',
+  'delete_registry_row',
 ] as const satisfies readonly WorkflowStepKind[];
 export type CatalogStepKind = (typeof CATALOG_STEP_KINDS)[number];
 export type CatalogStep = Extract<WorkflowStep, { kind: CatalogStepKind }>;
@@ -391,6 +466,9 @@ export const WORKFLOW_STEPS_BY_CATEGORY = {
     'notify',
     'post_message',
     'create_tasks',
+    'add_registry_row',
+    'update_registry_row',
+    'delete_registry_row',
   ],
   letter: [
     'assign_number',
@@ -400,6 +478,9 @@ export const WORKFLOW_STEPS_BY_CATEGORY = {
     'notify',
     'post_message',
     'create_tasks',
+    'add_registry_row',
+    'update_registry_row',
+    'delete_registry_row',
   ],
 } as const satisfies Record<ProcessCategory, readonly WorkflowStepKind[]>;
 
@@ -424,9 +505,9 @@ export const automationViaSchema = z.discriminatedUnion('kind', [
     buttonKind: z.enum(['transition', 'action']),
     buttonId: z.uuid(),
     buttonName: z.string(),
-    /** Запись, у которой нажали кнопку (папка кнопок не имеет — `node` здесь
-     *  ради общей формы отметки с правилом). */
-    sourceKind: z.enum(['task', 'letter', 'node']),
+    /** Запись, у которой нажали кнопку (папка и строка реестра кнопок не имеют —
+     *  общая форма отметки с правилом). */
+    sourceKind: z.enum(['task', 'letter', 'node', 'registry_row']),
     sourceId: z.uuid(),
     /** Нажавший. */
     actorId: z.uuid(),
@@ -437,10 +518,9 @@ export const automationViaSchema = z.discriminatedUnion('kind', [
     kind: z.literal('rule'),
     ruleId: z.uuid(),
     ruleName: z.string(),
-    /** Запись-хозяин правила: задача/письмо или папка дерева проекта
-     *  (`node_created`/`node_field_changed`, #448/#38). Подписи источника в
-     *  истории нет — строка та же, что у задачи. */
-    sourceKind: z.enum(['task', 'letter', 'node']),
+    /** Запись-хозяин правила: задача/письмо, папка дерева проекта
+     *  (`node_created`/`node_field_changed`, #448/#38) или строка реестра (#636). */
+    sourceKind: z.enum(['task', 'letter', 'node', 'registry_row']),
     sourceId: z.uuid(),
     /** Запускать шаги кнопки цели — как у шага кнопки. */
     cascade: z.boolean(),
@@ -493,7 +573,7 @@ export const stepFailureDetailsSchema = z.object({
   record: z
     .object({
       id: z.uuid(),
-      entityKind: z.enum(['task', 'letter', 'project', 'node']),
+      entityKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
       name: z.string(),
     })
     .nullable(),

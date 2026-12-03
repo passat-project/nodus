@@ -185,6 +185,7 @@ export const customFieldCounterStrings = {
     letter: 'Письмо',
     node: 'Папка',
     project: 'Проект',
+    registry_row: 'Строка реестра',
   },
   checkResult: '{host} → {container} → следующий номер: {next}',
   checkCompany: 'сквозная нумерация',

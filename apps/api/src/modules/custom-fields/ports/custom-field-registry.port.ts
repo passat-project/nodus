@@ -39,7 +39,8 @@ export interface RegistryFieldChange {
  * сотрудников действуют на всех сразу и привязок не имеют. id у него нет.
  */
 export type RegistryTarget =
-  { kind: 'process_type' | 'project_type' | 'node_kind'; id: string } | { kind: 'employee' };
+  | { kind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind'; id: string }
+  | { kind: 'employee' };
 
 /** Записываемое место (слоты форм бывают только у типов/видов). */
 export type PlaceTarget = Exclude<RegistryTarget, { kind: 'employee' }>;
@@ -56,6 +57,13 @@ export interface PrepareCreateArgs extends RegistryScoping {
   /** Актёр запроса (#52, Р5 #631): значения-ссылки на записи проверяются
    *  на видимость актёру (скрытая цель = несуществующая). */
   actor: ProjectActor;
+  /** Системная запись шагом процесса: проверяется существование цели-ссылки
+   *  и принадлежность реестру без фильтрации по правам актора (#636). */
+  trusted?: boolean;
+  /** Точечный список атрибутов, для которых разрешена системная проверка
+   *  существования цели-ссылки (формульные значения и `saveToField`); остальные
+   *  поля проверяются строго по видимости `actor` (#636). */
+  trustedFieldIds?: ReadonlySet<string>;
 }
 
 export interface PrepareUpdateArgs extends RegistryScoping {
@@ -69,6 +77,8 @@ export interface PrepareUpdateArgs extends RegistryScoping {
    *  источниках — повторная проверка видимости актёром-системой невозможна
    *  (у пересчёта нет пользователя). Тип и активность ссылок проверяются. */
   trusted?: boolean;
+  /** Точечный список атрибутов с системной проверкой существования ссылки (#636). */
+  trustedFieldIds?: ReadonlySet<string>;
 }
 
 /** Что читать из реестра: без `target` — весь реестр (карточки, фильтры). */

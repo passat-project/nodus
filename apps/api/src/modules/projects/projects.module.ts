@@ -46,6 +46,12 @@ import {
   TaskDeletedProjectFormulaHandler,
   TaskUpdatedProjectFormulaHandler,
 } from './events/formula-task-source.handler.js';
+import {
+  ProjectFormulaRegistryCreatedHandler,
+  ProjectFormulaRegistryDeletedHandler,
+  ProjectFormulaRegistryRunner,
+  ProjectFormulaRegistryUpdatedHandler,
+} from './events/formula-registry-source.handler.js';
 import { ProjectStructureController } from './project-structure.controller.js';
 import { ProjectFoldersController } from './project-folders.controller.js';
 import { ProjectFoldersRepository } from './project-folders.repository.js';
@@ -134,6 +140,11 @@ import {
     ProjectFormulaTaskSystemHandler,
     TaskCreatedProjectFormulaHandler,
     TaskDeletedProjectFormulaHandler,
+    // Пересчёт формул проектов/папок по событиям строк реестров (#636): ВПР и ссылки.
+    ProjectFormulaRegistryRunner,
+    ProjectFormulaRegistryCreatedHandler,
+    ProjectFormulaRegistryUpdatedHandler,
+    ProjectFormulaRegistryDeletedHandler,
     // Проекция участия «из задач» (Р2): события task.*.
     TaskParticipantsProjectionRunner,
     TaskCreatedProjectHandler,

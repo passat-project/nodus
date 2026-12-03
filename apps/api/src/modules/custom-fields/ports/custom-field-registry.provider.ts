@@ -129,7 +129,16 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       );
     }
 
-    const issues = await this.validator.validate(definitions, input, tx, args.actor);
+    const validateOpts =
+      args.trusted || args.trustedFieldIds
+        ? {
+            ...(args.trusted ? { trusted: true } : {}),
+            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          }
+        : undefined;
+    const issues = validateOpts
+      ? await this.validator.validate(definitions, input, tx, args.actor, validateOpts)
+      : await this.validator.validate(definitions, input, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
     return { ...cleanDefaults, ...input };
   }
@@ -167,12 +176,16 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     // снятие привязки не должно блокировать уборку старого значения (Р8).
     const unbound = unboundIssues(all, definitions, changed);
     if (unbound.length > 0) throw invalidValues(unbound);
-    const issues = await this.validator.validate(
-      definitions,
-      changed,
-      tx,
-      args.trusted ? undefined : args.actor,
-    );
+    const validateOpts =
+      args.trusted || args.trustedFieldIds
+        ? {
+            ...(args.trusted ? { trusted: true } : {}),
+            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          }
+        : undefined;
+    const issues = validateOpts
+      ? await this.validator.validate(definitions, changed, tx, args.actor, validateOpts)
+      : await this.validator.validate(definitions, changed, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
 
     const next: CustomFieldValues = { ...args.current };
@@ -250,6 +263,8 @@ function boundTo(target: RegistryTarget): (definition: CustomFieldDefinition) =>
         return definition.bindings.projectTypeIds.includes(target.id);
       case 'node_kind':
         return definition.bindings.nodeKindIds.includes(target.id);
+      case 'registry_kind':
+        return definition.bindings.registryIds.includes(target.id);
       case 'employee':
         return definition.bindings.employeeCard;
     }

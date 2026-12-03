@@ -48,6 +48,20 @@ export const workflowRuleEventSchema = z.discriminatedUnion('kind', [
     field: customFieldKeySchema,
   }),
   z.object({ kind: z.literal('project_status_changed'), statusId: z.uuid() }),
+  /** Строка добавлена, изменена или удалена в указанном реестре (#636): триггеры правил.
+   *  Пустая строка допустима в черновике редактора; публикация требует UUID (`rule_registry_missing`). */
+  z.object({
+    kind: z.literal('registry_row_created'),
+    registryId: z.union([z.uuid(), z.literal('')]),
+  }),
+  z.object({
+    kind: z.literal('registry_row_updated'),
+    registryId: z.union([z.uuid(), z.literal('')]),
+  }),
+  z.object({
+    kind: z.literal('registry_row_deleted'),
+    registryId: z.union([z.uuid(), z.literal('')]),
+  }),
 ]);
 export type WorkflowRuleEvent = z.infer<typeof workflowRuleEventSchema>;
 export type WorkflowRuleEventKind = WorkflowRuleEvent['kind'];
@@ -60,6 +74,9 @@ export const RECORD_RULE_EVENTS = [
   'field_changed',
   'created_closed',
   'created_reopened',
+  'registry_row_created',
+  'registry_row_updated',
+  'registry_row_deleted',
 ] as const satisfies readonly WorkflowRuleEventKind[];
 
 /** События правил, у которых есть «запись события» — созданная задача (#463). */
@@ -106,7 +123,7 @@ export type WorkflowRuleRunReason = z.infer<typeof workflowRuleRunReasonSchema>;
 export const workflowRuleRunSchema = z.object({
   id: z.uuid(),
   ruleId: z.string(),
-  recordKind: z.enum(['task', 'letter', 'project', 'node']),
+  recordKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
   recordId: z.uuid(),
   /** Имя записи — только если она видна смотрящему журнал. */
   recordName: z.string().nullable(),

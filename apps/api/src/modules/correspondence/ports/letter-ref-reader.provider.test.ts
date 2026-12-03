@@ -48,8 +48,8 @@ describe('LetterRefReaderProvider.refs (Р5 #631)', () => {
       [{ id: CP, shortName: 'ПассатПроект' }],
     );
     expect(await provider.refs([L1, L2])).toEqual([
-      { id: L1, name: 'Вх-2026/118 · ПассатПроект', deleted: false },
-      { id: L2, name: '—', deleted: true },
+      expect.objectContaining({ id: L1, name: 'Вх-2026/118 · ПассатПроект', deleted: false }),
+      expect.objectContaining({ id: L2, name: '—', deleted: true }),
     ]);
     // Контрагенты — пачкой уникальных id, одним запросом.
     expect(prisma.counterparty.findMany).toHaveBeenCalledWith({
@@ -63,7 +63,9 @@ describe('LetterRefReaderProvider.refs (Р5 #631)', () => {
       [{ id: L3, regNumber: 'Вх-2026/9', counterpartyId: CP, deletedAt: null }],
       [],
     );
-    expect(await provider.refs([L3])).toEqual([{ id: L3, name: 'Вх-2026/9', deleted: false }]);
+    expect(await provider.refs([L3])).toEqual([
+      expect.objectContaining({ id: L3, name: 'Вх-2026/9', deleted: false }),
+    ]);
   });
 });
 

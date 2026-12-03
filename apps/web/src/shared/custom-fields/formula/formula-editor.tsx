@@ -15,6 +15,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { FormulaAggregateDialog } from './formula-aggregate-dialog.js';
 import { FormulaFunctionsPanel } from './formula-functions-panel.js';
 import { FormulaLine } from './formula-line.js';
+import { FormulaLookupDialog } from './formula-lookup-dialog.js';
 import { FormulaPalette } from './formula-palette.js';
 import { previewText } from './formula-preview.js';
 import { FormulaRemoveDialog } from './formula-remove-dialog.js';
@@ -89,6 +90,10 @@ export function FormulaEditor({
     openNewAggregate,
     closeAggregateDialog,
     applyAggregate,
+    lookupDialog,
+    openNewLookup,
+    closeLookupDialog,
+    applyLookup,
     closeAutocomplete,
     autocomplete,
     insertText,
@@ -255,6 +260,7 @@ export function FormulaEditor({
                   <FormulaFunctionsPanel
                     onInsertText={insertText}
                     onOpenAggregate={() => openNewAggregate(null)}
+                    onOpenLookup={openNewLookup}
                   />
                 </div>
               )}
@@ -294,6 +300,16 @@ export function FormulaEditor({
         onClose={closeAggregateDialog}
         onApply={applyAggregate}
       />
+      {lookupDialog.open ? (
+        <FormulaLookupDialog
+          open
+          initial={lookupDialog.initial}
+          ownDefinitions={ownDefinitions}
+          allDefinitions={definitions.data ?? []}
+          onClose={closeLookupDialog}
+          onApply={applyLookup}
+        />
+      ) : null}
       <FormulaRemoveDialog
         open={removeOpen}
         pending={remove.isPending}

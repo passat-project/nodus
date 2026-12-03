@@ -45,14 +45,19 @@ export function StepWritesEditor({
   writes,
   category,
   allowPriority = true,
+  includeSystemFields = true,
+  targetDefinitions,
   readOnly,
   onChange,
 }: {
   writes: readonly StepFieldWrite[];
   category: ProcessCategory;
-  /** Системное поле «Приоритет» доступно не всем шагам: окно перевода его
-   *  не несёт (перевод задаёт цель, а не разметку записи). */
+  /** Системное поле «Приоритет» доступно не всем шагам. */
   allowPriority?: boolean;
+  /** Включать ли системные поля записи (для строк реестра — false). */
+  includeSystemFields?: boolean;
+  /** Ограничение списка записываемых атрибутов (напр. колонки выбранного реестра). */
+  targetDefinitions?: readonly CustomFieldDefinition[];
   readOnly: boolean;
   onChange: (writes: StepFieldWrite[]) => void;
 }) {
@@ -60,15 +65,18 @@ export function StepWritesEditor({
   // «Формулой» до первого сохранения формулы: в черновике шаг без формулы
   // не живёт (как проверка-формула #635), выбор режима держит строка.
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
-  const definitions = (useCustomFieldDefinitions().data ?? []).filter(
+  const allDefs = useCustomFieldDefinitions().data ?? [];
+  const definitions = (targetDefinitions ?? allDefs).filter(
     (definition) => definition.type !== 'counter',
   );
   const hostDefinitions = (useCustomFieldDefinitions(category).data ??
     []) as CustomFieldDefinition[];
   // Системные поля категории (#463: у письма — резолюция и люди письма).
-  const systemKeys = STEP_SYSTEM_FIELDS_BY_CATEGORY[
-    category === 'letter' ? 'letter' : 'task'
-  ].filter((key) => allowPriority || key !== 'priority');
+  const systemKeys = includeSystemFields
+    ? STEP_SYSTEM_FIELDS_BY_CATEGORY[category === 'letter' ? 'letter' : 'task'].filter(
+        (key) => allowPriority || key !== 'priority',
+      )
+    : [];
   const used = new Set(writes.map((write) => write.field));
   const update = (index: number, write: StepFieldWrite) =>
     onChange(writes.map((current, i) => (i === index ? write : current)));

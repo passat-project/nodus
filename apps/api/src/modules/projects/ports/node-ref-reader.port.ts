@@ -14,6 +14,8 @@ export interface NodeRefInfo {
   name: string;
   /** Узлы не архивируются (физическое удаление) — всегда false. */
   deleted: boolean;
+  /** Проект-владелец папки (для сверки контекста строк реестра #636). */
+  projectId?: string;
 }
 
 export interface NodeRefReader {

@@ -37,7 +37,7 @@ export const CONDITION_LIMITS = {
 /**
  * «Какие записи» — субъект выборки. Имена источников сознательно совпадают с
  * селекторами формул (formula.ts): вычисление читает те же множества через
- * порт RecordValuesReader. `registry_rows` добавит #636.
+ * порт RecordValuesReader (включая `registry_rows`, #636).
  */
 export const conditionSubjectSchema = z.discriminatedUnion('kind', [
   /** Эта запись (задача/письмо). */
@@ -72,6 +72,13 @@ export const conditionSubjectSchema = z.discriminatedUnion('kind', [
   /** Зарегистрированные письма-ответы на это письмо (связь «ответ на»,
    *  #463): проверка «есть зарегистрированный ответ» перед закрытием. */
   z.object({ kind: z.literal('replies') }),
+  /** Строки реестра (#636): общая выборка с рамкой текущей записи, папки, проекта или всего реестра.
+   *  Пустая строка допустима в черновике редактора; публикация отвергает невыбранный реестр. */
+  z.object({
+    kind: z.literal('registry_rows'),
+    registryId: z.union([z.uuid(), z.literal('')]),
+    scope: z.enum(['self', 'folder', 'project', 'all']).default('self'),
+  }),
 ]);
 export type ConditionSubject = z.infer<typeof conditionSubjectSchema>;
 export type ConditionSubjectKind = ConditionSubject['kind'];
@@ -92,6 +99,7 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'ref_field',
     'created_from_this',
     'created_source',
+    'registry_rows',
   ],
   letter: [
     'self',
@@ -101,6 +109,7 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'ref_field',
     'created_from_this',
     'replies',
+    'registry_rows',
   ],
 } as const satisfies Record<ProcessCategory, readonly ConditionSubjectKind[]>;
 
@@ -175,7 +184,7 @@ export const DEFAULT_GATE_OVERRIDE: GateOverridePolicy = { mode: 'default', extr
 /** Запись, на которую ссылается причина («Не принято: Задание → КЖ1.1»). */
 export const conditionRecordRefSchema = z.object({
   id: z.uuid(),
-  entityKind: z.enum(['task', 'letter', 'project', 'node']),
+  entityKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
   /** Человекочитаемое имя на момент проверки. */
   name: z.string().min(1).max(300),
 });

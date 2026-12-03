@@ -3,6 +3,7 @@ import { customFieldIdOfKey } from '@nodus/contracts';
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { StepFieldValues } from '../../../../core/ports/workflow-step-target.port.js';
 import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
+import { formulaHostFromSnapshot } from '../../../custom-fields/ports/condition-records.port.js';
 import type { FormulaCells } from '../../../custom-fields/ports/formula-cells.port.js';
 import { companyDayEnd } from '../../../../core/time/company-time.js';
 import { NIL_ACTOR_ID, isDeadline, isLetterSystemField, isPriority } from './step-field-values.js';
@@ -49,10 +50,12 @@ export async function stepWriteValues(
       }
       value = ctx.actor.id;
     } else {
+      const hostData = formulaHostFromSnapshot(ctx.host);
       const computed = await deps.cells.evaluate(ctx.host.kind, ctx.host.id, write.value.formula, {
         actor: ctx.actor,
         tx,
         ...(definition ? { fieldId: definition.id, fieldType: definition.type } : {}),
+        ...(hostData ? { hostData } : {}),
       });
       if (computed.error !== null) {
         throw await deps.fail('formula_error');

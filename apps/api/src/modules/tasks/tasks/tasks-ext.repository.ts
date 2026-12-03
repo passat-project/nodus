@@ -180,12 +180,16 @@ export class TasksExtRepository {
     totals: readonly ListTotal[],
     ctx: ListSqlContext,
   ): Promise<Record<string, unknown>> {
+    const needsDecided = totals.some(
+      (t) => 'field' in t && (t.field === 'decidedBy' || t.field === 'decidedAt'),
+    );
     const parts = totals.map((total, i) => aliasAs(totalSelectSql(total, ctx), `t${i}`));
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
       SELECT count(*)::int AS count${
         parts.length > 0 ? Prisma.sql`, ${Prisma.join(parts, ', ')}` : Prisma.empty
       }
       FROM tasks t
+      ${needsDecided ? DECIDED_JOIN : Prisma.empty}
       WHERE ${where}`;
     return rows[0] ?? { count: 0 };
   }
@@ -198,6 +202,10 @@ export class TasksExtRepository {
     totals: readonly ListTotal[],
     ctx: ListSqlContext,
   ): Promise<{ key: string | number | null; count: number; totals: unknown[] }[]> {
+    const needsDecided =
+      groupField === 'decidedBy' ||
+      groupField === 'decidedAt' ||
+      totals.some((t) => 'field' in t && (t.field === 'decidedBy' || t.field === 'decidedAt'));
     const key = groupKeySql(groupField, ctx);
     const parts = totals.map((total, i) => aliasAs(totalSelectSql(total, ctx), `t${i}`));
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
@@ -205,6 +213,7 @@ export class TasksExtRepository {
         parts.length > 0 ? Prisma.sql`, ${Prisma.join(parts, ', ')}` : Prisma.empty
       }
       FROM tasks t
+      ${needsDecided ? DECIDED_JOIN : Prisma.empty}
       WHERE ${where}
       GROUP BY 1
       ORDER BY 1 NULLS LAST`;

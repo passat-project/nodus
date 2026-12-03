@@ -38,9 +38,11 @@ const GROUP_CLASS =
 export function FormulaFunctionsPanel({
   onInsertText,
   onOpenAggregate,
+  onOpenLookup,
 }: {
   onInsertText: (text: string) => void;
   onOpenAggregate: () => void;
+  onOpenLookup?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const filtered = FORMULA_FUNCTIONS.filter(
@@ -110,17 +112,32 @@ export function FormulaFunctionsPanel({
         })}
         <section>
           <p className={GROUP_CLASS}>{ui.formulas.functionGroups.aggregate}</p>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 gap-1 bg-primary/10 px-2 text-label-sm text-primary hover:bg-primary/15 hover:text-primary"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onOpenAggregate}
-          >
-            <Plus className="size-3" strokeWidth={2} />
-            {ui.formulas.aggregateDialog.title}
-          </Button>
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 bg-primary/10 px-2 text-label-sm text-primary hover:bg-primary/15 hover:text-primary"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onOpenAggregate}
+            >
+              <Plus className="size-3" strokeWidth={2} />
+              {ui.formulas.aggregateDialog.title}
+            </Button>
+            {onOpenLookup ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 bg-primary/10 px-2 text-label-sm text-primary hover:bg-primary/15 hover:text-primary"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onOpenLookup}
+              >
+                <Plus className="size-3" strokeWidth={2} />
+                {ui.registries.formula.lookupTitle}
+              </Button>
+            ) : null}
+          </div>
         </section>
       </div>
     </div>

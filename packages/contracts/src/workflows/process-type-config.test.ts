@@ -192,6 +192,7 @@ describe('терпимое чтение со старого API (:5173 без #4
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     });
     expect(
@@ -207,6 +208,7 @@ describe('терпимое чтение со старого API (:5173 без #4
       processTypeIds: [roleA],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     });
   });

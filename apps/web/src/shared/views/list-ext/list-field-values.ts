@@ -4,6 +4,7 @@ import type {
   LetterListItem,
   ListSystemField,
   MoneyValue,
+  RegistryRow,
   TaskListItem,
 } from '@nodus/contracts';
 import { customFieldIdOfKey } from '@nodus/contracts';
@@ -119,6 +120,24 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
       return folder.createdAt;
     default:
       return attributeRaw(folder.customFields, field);
+  }
+};
+
+/** Строки реестра (RegistryRow, #636). */
+export const registryRowValue: ListRowValueExtractor<RegistryRow> = (row, field: string) => {
+  switch (field) {
+    case 'createdAt':
+      return row.createdAt;
+    case 'author':
+      return row.createdBy.id;
+    case 'project':
+      return row.projectId;
+    case 'folder':
+      return row.nodeId;
+    case 'task':
+      return row.taskId;
+    default:
+      return attributeRaw(row.customFields, field);
   }
 };
 

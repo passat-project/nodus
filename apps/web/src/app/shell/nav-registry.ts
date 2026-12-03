@@ -237,9 +237,8 @@ export const NAV_MODULES: NavModuleDef[] = [
       },
       {
         id: 'registries',
-        label: ui.forms.registries.tab,
+        label: ui.registries.tab,
         search: { tab: 'registries' },
-        permission: Permission.WORKFLOW_MANAGE,
         enabled: registriesAvailable,
         isActive: (s) => s.get('tab') === 'registries',
       },

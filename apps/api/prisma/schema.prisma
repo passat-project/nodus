@@ -3080,6 +3080,8 @@ model SavedView {
   projectId String? @map("project_id") @db.Uuid
   /// Тип рамки (scope.kind=type_default — «список типа по умолчанию»); null иначе.
   typeId String? @map("type_id") @db.Uuid
+  /// Реестр рамки (scope.kind=registry — сохранённый вид страницы реестра); null иначе.
+  registryId String? @map("registry_id") @db.Uuid
   createdBy String @map("created_by") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
@@ -3087,6 +3089,7 @@ model SavedView {
   @@index([projectId, level], map: "saved_views_project_level_idx")
   @@index([ownerId], map: "saved_views_owner_idx")
   @@index([typeId], map: "saved_views_type_idx")
+  @@index([registryId], map: "saved_views_registry_idx")
   @@map("saved_views")
 }
 
@@ -3373,4 +3376,55 @@ model KbPageFile {
   @@index([fileId])
   @@index([uploadedById])
   @@map("kb_page_files")
+}
+
+// ===== Модуль registries (#636, ADR-0037 п.9, ADR-0042 п.8–10) =====
+// Операционные журналы и справочные таблицы со своими строками.
+
+/// Реестр: метаданные, права доступа и форма строки.
+model Registry {
+  id           String    @id @default(uuid()) @db.Uuid
+  name         String
+  description  String?
+  icon         String?
+  color        String?
+  accessJson   Json      @default("{\"view\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"create\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"edit\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"delete\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
+  formJson     Json      @default("{\"fields\":[]}") @map("form_json")
+  titleFieldId String?   @map("title_field_id") @db.Uuid
+  archivedAt   DateTime? @map("archived_at") @db.Timestamptz()
+  createdBy    String    @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  rows RegistryRow[]
+
+  @@index([createdBy], map: "registries_created_by_idx")
+  @@map("registries")
+}
+
+/// Строка реестра: значения колонок в JSONB и контекст создания (plain UUID, I3).
+model RegistryRow {
+  id           String   @id @default(uuid()) @db.Uuid
+  registryId   String   @map("registry_id") @db.Uuid
+  projectId    String?  @map("project_id") @db.Uuid
+  nodeId       String?  @map("node_id") @db.Uuid
+  taskId       String?  @map("task_id") @db.Uuid
+  letterId     String?  @map("letter_id") @db.Uuid
+  customFields Json     @default("{}") @map("custom_fields")
+  createdBy    String   @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  registry Registry @relation(fields: [registryId], references: [id], onDelete: Cascade)
+
+  @@index([registryId, createdAt(sort: Desc), id(sort: Desc)], map: "registry_rows_registry_created_idx")
+  @@index([registryId, projectId], map: "registry_rows_registry_project_idx")
+  @@index([registryId, nodeId], map: "registry_rows_registry_node_idx")
+  @@index([registryId, taskId], map: "registry_rows_registry_task_idx")
+  @@index([registryId, letterId], map: "registry_rows_registry_letter_idx")
+  @@index([projectId], map: "registry_rows_project_idx")
+  @@index([taskId], map: "registry_rows_task_idx")
+  @@index([createdBy], map: "registry_rows_created_by_idx")
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "registry_rows_custom_fields_gin")
+  @@map("registry_rows")
 }

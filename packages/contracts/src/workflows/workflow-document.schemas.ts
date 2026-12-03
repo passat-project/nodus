@@ -406,6 +406,7 @@ export const workflowProblemCodeSchema = z.enum([
   'rule_owner_inactive',
   'rule_owner_missing',
   'rule_overlap',
+  'rule_registry_missing',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;
 

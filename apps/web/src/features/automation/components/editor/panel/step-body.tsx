@@ -19,6 +19,7 @@ import { CreateTasksRows } from './step-create-tasks.js';
 import { NestedSteps } from './step-nested.js';
 import { StepPeopleEditor } from './step-people-editor.js';
 import { StepTextEditor, StepTransitionTargetEditor } from './step-parts.js';
+import { RegistryStepRows } from './step-registry-rows.js';
 import { StepWritesEditor } from './step-writes-editor.js';
 
 /** Что шаг умеет менять — субъекты выборки (как проверка публикации). */
@@ -310,6 +311,12 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
             <NestedSteps {...props} step={step} onChange={onChange} />
           </PhraseRow>
         </>
+      );
+    case 'add_registry_row':
+    case 'update_registry_row':
+    case 'delete_registry_row':
+      return (
+        <RegistryStepRows step={step} category={category} readOnly={readOnly} onChange={onChange} />
       );
   }
 }

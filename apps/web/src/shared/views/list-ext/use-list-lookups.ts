@@ -26,7 +26,7 @@ export interface GroupLabelSources {
 }
 
 export function useGroupKeyLabeler(
-  entity: 'task' | 'letter' | 'folder',
+  entity: 'task' | 'letter' | 'folder' | 'registry_row',
   definitions: readonly CustomFieldDefinition[] | undefined,
   sources: GroupLabelSources = {},
 ): GroupKeyLabeler {

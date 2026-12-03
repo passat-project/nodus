@@ -253,6 +253,13 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.KB_ACCESS_SUBJECT_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.KB_FILE_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
   [ErrorCode.KB_FILE_LIMIT]: HttpStatus.CONFLICT,
+  // Реестры (#636): отсутствие — 404; дубль/архив — 409;
+  // незаполненные обязательные поля и недоступная рамка — 422.
+  [ErrorCode.REGISTRY_NOT_FOUND]: HttpStatus.NOT_FOUND,
+  [ErrorCode.REGISTRY_NAME_TAKEN]: HttpStatus.CONFLICT,
+  [ErrorCode.REGISTRY_ARCHIVED]: HttpStatus.CONFLICT,
+  [ErrorCode.REGISTRY_FIELDS_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

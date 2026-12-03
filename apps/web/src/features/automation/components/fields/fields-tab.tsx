@@ -127,6 +127,8 @@ export function FieldsTab() {
           return projectTypeIds.length > 0;
         case 'node':
           return nodeKindIds.length > 0;
+        case 'registry':
+          return definition.bindings.registryIds.length > 0;
         case 'employee':
           return definition.bindings.employeeCard;
       }

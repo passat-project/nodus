@@ -21,6 +21,7 @@ import { structureStrings } from './ru-structure.js';
 import { projectsStrings } from './ru-projects.js';
 import { searchStrings } from './ru-search.js';
 import { portalSettingsStrings } from './ru-settings.js';
+import { registriesStrings } from './ru-registries.js';
 import { whatsNewStrings } from './ru-whats-new.js';
 
 /** Русские строки кодов ошибок — в ru-errors.ts (I5: словарь вырос). */
@@ -262,6 +263,7 @@ export const ui = {
   letters: lettersStrings,
   counterparties: counterpartiesStrings,
   projects: projectsStrings,
+  registries: registriesStrings,
   kb: kbStrings,
   search: searchStrings,
   chat: chatStrings,

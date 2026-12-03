@@ -151,7 +151,27 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     }
     const enabled = rule!;
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
-    const host: ConditionHost = { kind: recordKind, id: recordId };
+    const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+    const host: ConditionHost = {
+      kind: recordKind,
+      id: recordId,
+      // Для `registry_row_deleted` строка уже удалена из БД — передаём снимок контекста из payload (#636).
+      // Для `created`/`updated` снимок не подставляется, чтобы формулы читали живую строку с `values` и правами актора.
+      ...(recordKind === 'registry_row' &&
+      enabled.event.kind === 'registry_row_deleted' &&
+      typeof payload.registryId === 'string'
+        ? {
+            snapshot: {
+              typeId: payload.registryId,
+              projectId: strOrNull(payload.projectId),
+              nodeId: strOrNull(payload.nodeId),
+              taskId: strOrNull(payload.taskId),
+              letterId: strOrNull(payload.letterId),
+              values: {},
+            },
+          }
+        : {}),
+    };
     // Цепочка правил (#448): изменение сделано предыдущим правилом — глубина
     // на единицу больше; шаг кнопки цепочку не растит (у кнопок свой каскад).
     const chain = eventChainOf(payload) + 1;
@@ -162,7 +182,9 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
           // одной записи («оба последних поручения закрылись») идут по
           // очереди — второе видит новый статус и пропускается условием, а не
           // падает на переходе, засчитывая сбой автоотключения.
-          if (recordKind !== 'node') await this.engine.lock(tx, recordId, recordKind);
+          if (recordKind !== 'node' && recordKind !== 'registry_row') {
+            await this.engine.lock(tx, recordId, recordKind);
+          }
           if (await this.repo.findRun(ruleId, recordId, eventId, tx)) return 'duplicate';
           const runtime = await this.conditions.runtime(tx, host, actor);
           for (const [index, condition] of enabled.conditions.entries()) {

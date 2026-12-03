@@ -207,6 +207,8 @@ function placeIdOf(kind: FormulaHostKind, hostId: string): string | null {
       return findDemoNodeRow(hostId)?.kindId ?? null;
     case 'project':
       return findDemoProjectRow(hostId)?.typeId ?? null;
+    case 'registry_row':
+      return null;
   }
 }
 
