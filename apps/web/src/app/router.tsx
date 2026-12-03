@@ -258,20 +258,25 @@ const chatConversationRoute = createRoute({
   component: ChatPage,
 });
 
+// Единый родительский маршрут `/kb` (#1219): переходы между `/kb`,
+// `/kb/spaces/$spaceId` и `/kb/pages/$pageId` не размонтируют `KbPage`,
+// сохраняя левое дерево и состояние при переключении баз знаний и статей.
 const kbRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/kb',
   component: KbPage,
 });
+const kbIndexRoute = createRoute({
+  getParentRoute: () => kbRoute,
+  path: '/',
+});
 const kbSpaceRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: '/kb/spaces/$spaceId',
-  component: KbPage,
+  getParentRoute: () => kbRoute,
+  path: '/spaces/$spaceId',
 });
 const kbPageRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: '/kb/pages/$pageId',
-  component: KbPage,
+  getParentRoute: () => kbRoute,
+  path: '/pages/$pageId',
 });
 
 const employeesRoute = createRoute({
@@ -340,9 +345,7 @@ const routeTree = rootRoute.addChildren([
     projectsRoute,
     chatRoute,
     chatConversationRoute,
-    kbRoute,
-    kbSpaceRoute,
-    kbPageRoute,
+    kbRoute.addChildren([kbIndexRoute, kbSpaceRoute, kbPageRoute]),
     employeesRoute,
     automationRoute,
     settingsRoute,

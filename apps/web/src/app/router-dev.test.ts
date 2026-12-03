@@ -56,4 +56,13 @@ describe('router: dev-галерея', () => {
       expect(Object.keys(offRouter.routesByPath), value).not.toContain('/dev/ui');
     }
   });
+
+  it('маршруты Базы знаний вложены под единый родительский /kb (#1219)', () => {
+    const spacesRoute = router.routesByPath['/kb/spaces/$spaceId'];
+    const pagesRoute = router.routesByPath['/kb/pages/$pageId'];
+    expect(spacesRoute).toBeDefined();
+    expect(pagesRoute).toBeDefined();
+    expect(spacesRoute?.parentRoute.fullPath).toBe('/kb');
+    expect(pagesRoute?.parentRoute.fullPath).toBe('/kb');
+  });
 });
