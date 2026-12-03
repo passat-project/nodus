@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { BookOpen, Plus } from 'lucide-react';
 import { Permission, ui } from '@nodus/contracts';
@@ -6,10 +7,13 @@ import { Button } from '@nodus/ui/components/button';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { fetchKbPage, fetchKbSpace, fetchKbTree } from '../api/kb-api.js';
+import { kbKeys } from '../api/kb-keys.js';
 import { useKbPage, useKbSpaces } from '../api/kb-queries.js';
 import { KbSpaceDialog } from '../components/kb-space-dialog.js';
 import { KbSpaceSwitcher } from '../components/kb-space-switcher.js';
 import { KbSpaceWorkspace } from '../components/kb-space-workspace.js';
+import { pickDefaultKbPageId } from '../lib/kb-tree-utils.js';
 
 const t = ui.kb;
 
@@ -22,11 +26,14 @@ const t = ui.kb;
  */
 export function KbPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const params = useParams({ strict: false }) as { spaceId?: string; pageId?: string };
   const [createOpen, setCreateOpen] = useState(false);
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
   /** Последняя известная база знаний: удерживает левое дерево от сброса на первую базу при загрузке новой статьи (#1215). */
   const [lastSpaceId, setLastSpaceId] = useState<string | null>(null);
+  /** Номер последнего запроса переключения базы: отсекает устаревший ответ при быстрых повторных кликах (#1219). */
+  const switchSeqRef = useRef(0);
 
   const canCreateSpace = useAuthStore((s) =>
     Boolean(
@@ -55,6 +62,14 @@ export function KbPage() {
     if (resolvedSpaceId) setLastSpaceId(resolvedSpaceId);
   }, [resolvedSpaceId]);
 
+  // При уходе со страницы БЗ отменяем летящее асинхронное переключение базы (#1219).
+  useEffect(
+    () => () => {
+      switchSeqRef.current += 1;
+    },
+    [],
+  );
+
   const rememberedSpaceId =
     lastSpaceId && spaces.some((s) => s.id === lastSpaceId) ? lastSpaceId : null;
   /** При холодном открытии прямой ссылки `/kb/pages/$pageId` ждём ответ, не подсовывая дерево первой базы. */
@@ -73,15 +88,59 @@ export function KbPage() {
 
   const selectedPageId = params.pageId ?? null;
 
+  /**
+   * Атомарное переключение базы знаний без мигания (#1219):
+   * предзагружаем карточку базы, её дерево и первую статью в кэш React Query,
+   * пока на экране спокойно остаётся текущая база, а затем делаем один переход
+   * сразу на целевой URL — новая база рендерится с первого кадра целиком.
+   */
   const handleSelectSpace = (spaceId: string) => {
-    if (spaceId === activeSpaceId) return;
+    if (spaceId === activeSpaceId) {
+      switchSeqRef.current += 1;
+      return;
+    }
     if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
     setWorkspaceDirty(false);
-    setLastSpaceId(spaceId);
-    void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId } });
+    const seq = ++switchSeqRef.current;
+    void (async () => {
+      try {
+        const [, tree] = await Promise.all([
+          queryClient.ensureQueryData({
+            queryKey: kbKeys.space(spaceId),
+            queryFn: () => fetchKbSpace(spaceId),
+            staleTime: 60_000,
+          }),
+          queryClient.ensureQueryData({
+            queryKey: kbKeys.tree(spaceId, false),
+            queryFn: () => fetchKbTree(spaceId, false),
+            staleTime: 60_000,
+          }),
+        ]);
+        const defaultPageId = pickDefaultKbPageId(tree.items);
+        if (defaultPageId) {
+          await queryClient.ensureQueryData({
+            queryKey: kbKeys.page(defaultPageId),
+            queryFn: () => fetchKbPage(defaultPageId),
+            staleTime: 60_000,
+          });
+        }
+        if (switchSeqRef.current !== seq) return;
+        setLastSpaceId(spaceId);
+        if (defaultPageId) {
+          void navigate({ to: '/kb/pages/$pageId', params: { pageId: defaultPageId } });
+        } else {
+          void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId } });
+        }
+      } catch {
+        if (switchSeqRef.current !== seq) return;
+        setLastSpaceId(spaceId);
+        void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId } });
+      }
+    })();
   };
 
   const handleSelectPage = (pageId: string | null) => {
+    switchSeqRef.current += 1;
     if (!pageId) {
       if (activeSpaceId) {
         void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId: activeSpaceId } });
@@ -128,7 +187,6 @@ export function KbPage() {
         </div>
       ) : activeSpaceId ? (
         <KbSpaceWorkspace
-          key={activeSpaceId}
           spaceId={activeSpaceId}
           selectedPageId={selectedPageId}
           onSelectPage={handleSelectPage}

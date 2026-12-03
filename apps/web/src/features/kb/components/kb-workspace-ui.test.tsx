@@ -37,6 +37,19 @@ const server = setupServer(
   http.get('/api/v1/directory/users', () => HttpResponse.json({ items: [], nextCursor: null })),
 );
 
+/** Авторизует тестового администратора БЗ с полными правами. */
+function loginKbAdmin() {
+  useAuthStore.setState({
+    user: {
+      id: '00000000-0000-4000-8000-000000000001',
+      displayName: 'Администратор',
+      email: 'admin@nodus.by',
+      permissions: [Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL],
+      modules: ['kb'],
+    } as never,
+  });
+}
+
 function renderWithQuery(node: React.ReactElement) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -177,15 +190,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
   });
 
   it('перенаправляет прямую ссылку на папку на её первую статью и переключает базы знаний', async () => {
-    useAuthStore.setState({
-      user: {
-        id: '00000000-0000-4000-8000-000000000001',
-        displayName: 'Администратор',
-        email: 'admin@nodus.by',
-        permissions: [Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL],
-        modules: ['kb'],
-      } as never,
-    });
+    loginKbAdmin();
     navMocks.params = {
       spaceId: MOCK_KB_GUIDE_SPACE_ID,
       pageId: '00000000-0000-4000-8000-00000000b101',
@@ -211,27 +216,23 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     });
     fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
 
-    // Снова открываем переключатель баз знаний и переключаемся на проектную базу.
+    // Снова открываем переключатель баз знаний и переключаемся на проектную базу:
+    // после прогрева дерева и первой статьи переход идёт сразу на /kb/pages/$pageId без промежуточного скачка (#1219).
     fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
     const projectSpaceOption = await screen.findByText(/База знаний:/i);
     fireEvent.click(projectSpaceOption);
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledWith(
-        expect.objectContaining({ to: '/kb/spaces/$spaceId' }),
+        expect.objectContaining({
+          to: '/kb/pages/$pageId',
+          params: { pageId: '00000000-0000-4000-8000-00000000b401' },
+        }),
       );
     });
   });
 
   it('не мигает и не сбрасывает левое дерево другой базы при первой загрузке статьи (#1215)', async () => {
-    useAuthStore.setState({
-      user: {
-        id: '00000000-0000-4000-8000-000000000001',
-        displayName: 'Администратор',
-        email: 'admin@nodus.by',
-        permissions: [Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL],
-        modules: ['kb'],
-      } as never,
-    });
+    loginKbAdmin();
     const projectPageId = '00000000-0000-4000-8000-00000000b401';
     navMocks.params = { spaceId: MOCK_KB_PROJECT_SPACE_ID };
 
@@ -285,15 +286,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
   });
 
   it('при холодном открытии прямой ссылки /kb/pages/$pageId не мигает первой базой и блокирует действия на placeholderData (#1215)', async () => {
-    useAuthStore.setState({
-      user: {
-        id: '00000000-0000-4000-8000-000000000001',
-        displayName: 'Администратор',
-        email: 'admin@nodus.by',
-        permissions: [Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL],
-        modules: ['kb'],
-      } as never,
-    });
+    loginKbAdmin();
     const projectPageId = '00000000-0000-4000-8000-00000000b401';
     const guidePageId = '00000000-0000-4000-8000-00000000b103';
 

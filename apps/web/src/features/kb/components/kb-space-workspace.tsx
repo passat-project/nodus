@@ -80,7 +80,9 @@ export function KbSpaceWorkspace({
   }, []);
 
   const { data: space } = useKbSpace(spaceId);
-  const { data: tree, isLoading: treeLoading } = useKbTree(spaceId, includeArchived);
+  const treeQuery = useKbTree(spaceId, includeArchived);
+  const tree = treeQuery.data;
+  const treePlaceholder = treeQuery.isPlaceholderData;
   const { data: page, isLoading: pageLoading, refetch: refetchPage } = useKbPage(selectedPageId);
 
   const createPage = useCreateKbPage(spaceId);
@@ -89,22 +91,25 @@ export function KbSpaceWorkspace({
   const lifecycle = useKbPageLifecycle(spaceId);
   const pageFiles = useKbPageFiles(selectedPageId ?? '');
 
-  // Если статья ещё не выбрана, автоматически открываем закреплённую или первую в дереве.
+  // При внешней смене страницы или базы сбрасываем редактор, фильтры и диалог настроек (#1219).
   useEffect(() => {
-    if (!selectedPageId && tree && tree.items.length > 0) {
+    setIncludeArchived(false);
+    setSettingsOpen(false);
+  }, [spaceId]);
+
+  useEffect(() => {
+    if (!selectedPageId && tree && !treePlaceholder && tree.items.length > 0) {
       const def = pickDefaultKbPageId(tree.items);
       if (def) onSelectPage(def);
     }
-  }, [onSelectPage, selectedPageId, tree]);
+  }, [onSelectPage, selectedPageId, tree, treePlaceholder]);
 
-  // При прямом переходе по старой ссылке на папку открываем её первую неархивную статью (или обзор).
   useEffect(() => {
-    if (page?.kind !== 'folder' || !tree) return;
+    if (page?.kind !== 'folder' || !tree || treePlaceholder) return;
     const nextId = pickFirstKbPageInFolder(tree.items, page.id) ?? pickDefaultKbPageId(tree.items);
     onSelectPage(nextId && nextId !== page.id ? nextId : null);
-  }, [onSelectPage, page?.id, page?.kind, tree]);
+  }, [onSelectPage, page?.id, page?.kind, tree, treePlaceholder]);
 
-  // При внешней смене страницы (Ctrl+K, переключение базы) сбрасываем режим редактирования и грязный флаг.
   useEffect(() => {
     if (selectedPageId && pendingEditPageIdRef.current === selectedPageId) {
       pendingEditPageIdRef.current = null;
@@ -201,9 +206,9 @@ export function KbSpaceWorkspace({
   const treeItems = tree?.items ?? [];
   /** Открытая статья (папки не отображаются справа и автоматически переводятся на первую дочернюю статью). */
   const activePage = page?.kind === 'folder' ? null : (page ?? null);
-  /** Истина, пока показан `placeholderData` предыдущей статьи во время загрузки новой (#1215). */
+  /** Истина, пока показан `placeholderData` предыдущей статьи или дерева во время загрузки (#1215, #1219). */
   const isStalePlaceholder = Boolean(
-    activePage && selectedPageId && activePage.id !== selectedPageId,
+    (activePage && selectedPageId && activePage.id !== selectedPageId) || treePlaceholder,
   );
   const openSettings = () => setSettingsOpen(true);
   const openCreate = (kind: 'folder' | 'page', parentId: string | null) => {
@@ -225,7 +230,7 @@ export function KbSpaceWorkspace({
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <KbTreePane
           embedded={embedded}
-          loading={treeLoading}
+          loading={treeQuery.isLoading}
           spaceId={spaceId}
           items={treeItems}
           selectedPageId={selectedPageId}
@@ -257,13 +262,13 @@ export function KbSpaceWorkspace({
               setConflict(null);
               setEditing(true);
             }}
-            onPublishToggle={() => {
-              if (!activePage) return;
+            onPublishToggle={() =>
+              activePage &&
               updatePage.mutate({
                 pageId: activePage.id,
                 input: { status: activePage.status === 'published' ? 'draft' : 'published' },
-              });
-            }}
+              })
+            }
             onTogglePin={() => activePage && togglePin(activePage)}
             onToggleRightPanel={() => setRightOpen((prev) => !prev)}
             onArchive={() => activePage && void handleArchiveItem(activePage)}
@@ -295,9 +300,7 @@ export function KbSpaceWorkspace({
                   saving={updatePage.isPending}
                   conflict={conflict}
                   onSave={handleSaveEditor}
-                  onCancel={() => {
-                    if (!dirty || window.confirm(t.unsavedConfirm)) resetEditor();
-                  }}
+                  onCancel={() => (!dirty || window.confirm(t.unsavedConfirm)) && resetEditor()}
                   onLoadFresh={() => {
                     setConflict(null);
                     setDirty(false);
@@ -331,9 +334,9 @@ export function KbSpaceWorkspace({
         onSubmit={(e) => void handleNodeDialogSubmit(e)}
       />
 
-      {settingsOpen ? (
+      {settingsOpen && (
         <KbSpaceDialog open={settingsOpen} space={space ?? null} onOpenChange={setSettingsOpen} />
-      ) : null}
+      )}
     </div>
   );
 }
