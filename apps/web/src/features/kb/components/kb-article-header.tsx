@@ -35,6 +35,8 @@ export interface KbArticleHeaderProps {
   spaceName?: string;
   editing: boolean;
   rightOpen: boolean;
+  /** Блокирует кнопки действий шапки, пока поверх устаревшего `placeholderData` грузится новая статья (#1215). */
+  actionsDisabled?: boolean;
   /** Кликабельный переключатель базы знаний — первый узел хлебных крошек шапки. */
   spaceSwitcher?: ReactNode;
   onSelectBreadcrumb: (pageId: string) => void;
@@ -58,6 +60,7 @@ export function KbArticleHeader({
   spaceName,
   editing,
   rightOpen,
+  actionsDisabled = false,
   spaceSwitcher,
   onSelectBreadcrumb,
   onStartEdit,
@@ -126,21 +129,33 @@ export function KbArticleHeader({
           ) : null}
 
           {!editing && canEdit && page.kind === 'page' && page.status === 'draft' ? (
-            <Button type="button" variant="outline" size="sm" onClick={onPublishToggle}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={onPublishToggle}
+            >
               <Send className="mr-1.5 size-3.5" />
               {t.publish}
             </Button>
           ) : null}
 
           {!editing && canEdit ? (
-            <Button type="button" size="sm" onClick={onStartEdit}>
+            <Button type="button" size="sm" disabled={actionsDisabled} onClick={onStartEdit}>
               <Pencil className="mr-1.5 size-3.5" />
               {t.edit}
             </Button>
           ) : null}
 
           {!editing && showArchivedDelete ? (
-            <Button type="button" variant="outline" size="sm" onClick={onRestore}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={actionsDisabled}
+              onClick={onRestore}
+            >
               <RotateCcw className="mr-1.5 size-3.5" />
               {t.restorePage}
             </Button>
@@ -153,6 +168,7 @@ export function KbArticleHeader({
                   type="button"
                   variant="ghost"
                   size="icon"
+                  disabled={actionsDisabled}
                   aria-label={ui.common.rowMenu}
                   className="size-8"
                 >
