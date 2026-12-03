@@ -30,7 +30,8 @@ import {
   useRenameConversation,
   useSetConversationAvatar,
 } from '../../../shared/chat/manage-api.js';
-import { useIsOnline } from '../../../shared/socket/presence-store.js';
+import { PresenceDot } from '../../../shared/socket/presence-dot.js';
+import { usePresenceStatus } from '../../../shared/socket/presence-store.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { NotesGlyph } from '../../../shared/ui/notes-glyph.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
@@ -75,7 +76,7 @@ export function ConversationBar({
   const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
   const typingVisible = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
   const peer = conversation.type === 'direct' ? findPeer(conversation, meId) : null;
-  const peerOnline = useIsOnline(peer?.id);
+  const peerStatus = usePresenceStatus(peer?.id);
 
   const title = conversationTitle(conversation, meId);
   const canEditInfo = canChangeInfo(conversation) && isRenamableConversation(conversation);
@@ -180,12 +181,15 @@ export function ConversationBar({
       </ContextMenuContent>
     </ContextMenu>
   ) : (
-    <PersonAvatar
-      name={title}
-      avatarUrl={conversationAvatarUrl(conversation, meId)}
-      decorative
-      className="size-9 shrink-0"
-    />
+    <span className="relative inline-flex shrink-0">
+      <PersonAvatar
+        name={title}
+        avatarUrl={conversationAvatarUrl(conversation, meId)}
+        decorative
+        className="size-9 shrink-0"
+      />
+      {peerLink ? <PresenceDot status={peerStatus} size="md" ring="card" decorative /> : null}
+    </span>
   );
 
   const titleNode = editingTitle ? (
@@ -249,7 +253,7 @@ export function ConversationBar({
           >
             {buildSubtitle(conversation, meId, {
               typingName,
-              peerOnline,
+              peerStatus,
               onOpenMembers,
             })}
           </AbsenceStatusOr>

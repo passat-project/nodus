@@ -9,7 +9,8 @@ import {
   sortByActivity,
 } from '../../features/chat/lib/conversations.js';
 import { useAuthStore } from '../../shared/auth-store.js';
-import { conversationAvatarUrl } from '../../shared/chat/conversations.js';
+import { conversationAvatarUrl, directPeer } from '../../shared/chat/conversations.js';
+import { UserPresenceDot } from '../../shared/socket/presence-dot.js';
 import { NotesGlyph } from '../../shared/ui/notes-glyph.js';
 import { PersonAvatar } from '../../shared/ui/person-avatar.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
@@ -40,6 +41,7 @@ function ChatRailRow({
 }) {
   const notes = isNotesConversation(conversation, meId);
   const unread = conversation.unreadCount > 0 && !conversation.snoozed;
+  const peer = conversation.type === 'direct' && !notes ? directPeer(conversation, meId) : null;
 
   return (
     <button
@@ -62,17 +64,18 @@ function ChatRailRow({
             title=""
           />
         )}
-        {/* Непрочитанные — МАЛЕНЬКАЯ ЦИФРА в правом нижнем углу аватарки
-            (вердикт владельца 15.09.2026: «жирные оранжевые точки не нравятся,
-            в Битрикс — небольшие цифры»). */}
+        {/* Разведение углов по модели Битрикс24 (вердикт 03.12.2026, #1225):
+            непрочитанные — маленькая цифра в правом ВЕРХНЕМ углу, компактная
+            точка присутствия (7 px) — в правом НИЖНЕМ (оба видны одновременно). */}
         {unread ? (
           <span
             aria-label={`${conversation.unreadCount} ${ui.chat.unreadHint}`}
-            className="absolute -right-0.5 -bottom-0.5 min-w-[0.6875rem] rounded-full bg-destructive px-[0.125rem] text-center font-mono text-badge leading-[0.6875rem] font-medium text-destructive-foreground tabular-nums"
+            className="absolute -top-0.5 -right-0.5 min-w-[0.6875rem] rounded-full bg-destructive px-[0.125rem] text-center font-mono text-badge leading-[0.6875rem] font-medium text-destructive-foreground tabular-nums ring-[1.5px] ring-background"
           >
             {conversation.unreadCount}
           </span>
         ) : null}
+        {peer ? <UserPresenceDot userId={peer.id} size="sm" ring="background" /> : null}
       </span>
     </button>
   );

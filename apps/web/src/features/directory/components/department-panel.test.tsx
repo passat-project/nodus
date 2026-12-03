@@ -1,10 +1,19 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import type { DepartmentNode, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import { usePresenceStore } from '../../../shared/socket/presence-store.js';
 import { DepartmentPanel } from './department-panel.js';
+
+/** Рендер с изолированным QueryClient (EmployeePresenceAvatar читает useEmployeePresence). */
+function render(uiNode: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return rtlRender(<QueryClientProvider client={client}>{uiNode}</QueryClientProvider>);
+}
 
 /**
  * Правая панель подразделения (#768): две группы — «Руководители»
@@ -233,5 +242,16 @@ describe('DepartmentPanel: группы и активные сотрудники
   it('секции «Подчинённые руководителя» по managerId больше нет', () => {
     mount();
     expect(screen.queryByText('Подчинённые руководителя')).toBeNull();
+  });
+
+  it('строка сотрудника в структуре показывает компактную точку присутствия 6px (#1225)', () => {
+    usePresenceStore.getState().reset();
+    usePresenceStore.getState().setStatus(HEAD_ID, 'online');
+    mount();
+    const headRow = document.querySelector(`[data-employee-id="${HEAD_ID}"]`);
+    const dot = headRow?.querySelector('[data-presence="online"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.className).toContain('size-[6px]');
+    usePresenceStore.getState().reset();
   });
 });

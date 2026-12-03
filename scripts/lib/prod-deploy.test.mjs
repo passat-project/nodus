@@ -3,7 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildComposeArgs, isAbsoluteHostPath, parseEnv, replaceEnvValue } from './prod-deploy.mjs';
+import {
+  buildComposeArgs,
+  buildSmokeArgs,
+  isAbsoluteHostPath,
+  parseEnv,
+  replaceEnvValue,
+  resolveHealthContainers,
+  validateProdEnv,
+} from './prod-deploy.mjs';
 import { imageLabelFormat, sanitizeEnv } from './prod-deploy-io.mjs';
 
 test('parseEnv читает ключи, снимает кавычки и пропускает комментарии', () => {
@@ -94,4 +102,100 @@ test('buildComposeArgs собирает оверлей, env-файл и проф
     '--profile',
     'tunnel',
   ]);
+});
+
+test('validateProdEnv требует абсолютный NODUS_CADDYFILE только при профиле caddy', () => {
+  assert.deepEqual(
+    validateProdEnv(
+      { NODUS_DESKTOP_DIR: '/srv/nodus/desktop', COMPOSE_PROFILES: 'office,tunnel' },
+      '/srv/nodus/.env',
+    ),
+    ['office', 'tunnel'],
+  );
+  assert.throws(
+    () =>
+      validateProdEnv(
+        {
+          NODUS_DESKTOP_DIR: '/srv/nodus/desktop',
+          COMPOSE_PROFILES: 'office,caddy',
+          NODUS_CADDYFILE: './infra/caddy/Caddyfile.example',
+        },
+        '/srv/nodus/.env',
+      ),
+    /NODUS_CADDYFILE/,
+  );
+  assert.deepEqual(
+    validateProdEnv(
+      {
+        NODUS_DESKTOP_DIR: '/srv/nodus/desktop',
+        COMPOSE_PROFILES: 'office,caddy',
+        NODUS_CADDYFILE: '/srv/nodus/caddy/Caddyfile',
+      },
+      '/srv/nodus/.env',
+    ),
+    ['office', 'caddy'],
+  );
+  assert.throws(
+    () =>
+      validateProdEnv(
+        {
+          NODUS_DESKTOP_DIR: '/srv/nodus/desktop',
+          COMPOSE_PROFILES: 'office,caddy',
+          NODUS_CADDYFILE: '/srv/nodus/caddy/Caddyfile',
+          NODUS_WEB_BIND: '0.0.0.0',
+        },
+        '/srv/nodus/.env',
+      ),
+    /NODUS_WEB_BIND/,
+  );
+  assert.deepEqual(
+    validateProdEnv(
+      {
+        NODUS_DESKTOP_DIR: '/srv/nodus/desktop',
+        COMPOSE_PROFILES: 'office,caddy',
+        NODUS_CADDYFILE: '/srv/nodus/caddy/Caddyfile',
+        NODUS_WEB_BIND: '127.0.0.1',
+      },
+      '/srv/nodus/.env',
+    ),
+    ['office', 'caddy'],
+  );
+});
+
+test('resolveHealthContainers добавляет nodus_caddy при профиле caddy', () => {
+  assert.deepEqual(resolveHealthContainers(['office', 'tunnel']), [
+    'nodus_web',
+    'nodus_api',
+    'nodus_gateway',
+  ]);
+  assert.deepEqual(resolveHealthContainers(['office', 'caddy']), [
+    'nodus_web',
+    'nodus_api',
+    'nodus_gateway',
+    'nodus_caddy',
+  ]);
+});
+
+test('buildSmokeArgs учитывает CLI-флаг, NODUS_PUBLIC_URL и --allow-no-desktop', () => {
+  assert.deepEqual(
+    buildSmokeArgs({
+      smokePath: '/srv/nodus/kit/v1.0.0/prod-smoke.mjs',
+      envPublicUrl: 'https://nodus.example.by',
+      allowNoDesktop: true,
+    }),
+    [
+      '/srv/nodus/kit/v1.0.0/prod-smoke.mjs',
+      '--base',
+      'https://nodus.example.by',
+      '--allow-no-desktop',
+    ],
+  );
+  assert.deepEqual(
+    buildSmokeArgs({
+      smokePath: '/srv/nodus/kit/v1.0.0/prod-smoke.mjs',
+      smokeBase: 'https://test.nodus.by',
+      envPublicUrl: 'https://nodus.example.by',
+    }),
+    ['/srv/nodus/kit/v1.0.0/prod-smoke.mjs', '--base', 'https://test.nodus.by'],
+  );
 });

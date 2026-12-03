@@ -7,6 +7,7 @@ import { ui } from '@nodus/contracts';
 import type { ConversationListItem } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { usePresenceStore } from '../../../shared/socket/presence-store.js';
 import { takeEmployeeCardTab } from '../../../shared/chat/employee-card-nav.js';
 import { registerCardBridge } from '../../../shared/lib/card-bridge.js';
 import { ConversationBar } from './conversation-bar.js';
@@ -206,6 +207,57 @@ describe('ConversationBar — шапка личного чата (#972)', () => 
     renderBar(conversation({ type: 'group', myRole: 'owner', title: 'Беседа' }));
     expect(screen.queryByRole('button', { name: new RegExp(ui.chat.openEmployeeCard) })).toBeNull();
     expect(screen.getByRole('button', { name: 'Беседа' })).not.toBeNull();
+  });
+
+  it('подпись личного чата отражает online / отошёл / не в сети (#772)', () => {
+    const direct = conversation({
+      type: 'direct',
+      title: 'Иван Петров',
+      membersPreview: [{ id: PEER_ID, displayName: 'Иван Петров', avatarUrl: null }],
+    });
+    usePresenceStore.getState().reset();
+    const { rerender } = renderBar(direct);
+    expect(screen.getByText(ui.chat.offline)).not.toBeNull();
+
+    usePresenceStore.getState().setStatus(PEER_ID, 'away');
+    rerender(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ConversationBar
+          conversation={direct}
+          panelOpen={false}
+          onPanelToggle={vi.fn()}
+          onOpenSearch={vi.fn()}
+          onOpenMembers={vi.fn()}
+          onAddMembers={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(ui.chat.away)).not.toBeNull();
+
+    usePresenceStore.getState().setStatus(PEER_ID, 'online');
+    rerender(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ConversationBar
+          conversation={direct}
+          panelOpen={false}
+          onPanelToggle={vi.fn()}
+          onOpenSearch={vi.fn()}
+          onOpenMembers={vi.fn()}
+          onAddMembers={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(ui.common.online)).not.toBeNull();
+    // На аватаре шапки личного чата также рендерится декоративная точка 8px (#1225).
+    const dot = document.querySelector('[data-presence="online"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.getAttribute('aria-hidden')).toBe('true');
+    expect(dot?.className).toContain('size-[8px]');
+    usePresenceStore.getState().reset();
   });
 });
 

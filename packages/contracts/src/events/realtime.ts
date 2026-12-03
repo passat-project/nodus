@@ -38,13 +38,20 @@ export type RealtimeEnvelope = z.infer<typeof realtimeEnvelopeSchema>;
 
 /**
  * Эфемерные события gateway (не доменные, не персистятся, память процесса):
- * typing — ввод текста участником беседы; presence — онлайн-статусы.
+ * typing — ввод текста участником беседы; presence — статусы присутствия.
  */
 export const REALTIME_EVENTS = {
   TYPING: 'chat.typing',
   PRESENCE_UPDATED: 'presence.updated',
   PRESENCE_SNAPSHOT: 'presence.snapshot',
+  PRESENCE_ACTIVITY: 'presence.activity',
 } as const;
+
+/** Клиент → gateway: сигнал активности/неактивности сокета (#772). */
+export const presenceActivityEmitSchema = z.object({
+  active: z.boolean(),
+});
+export type PresenceActivityEmit = z.infer<typeof presenceActivityEmitSchema>;
 
 /** Клиент → gateway: «печатаю в беседе» (gateway троттлит ~3 с на пользователя).
  *  threadRootId — печать В ТРЕДЕ (раунд 3): индикатор живёт только в шапке

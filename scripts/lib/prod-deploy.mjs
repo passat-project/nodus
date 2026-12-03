@@ -1,6 +1,9 @@
-// Чистые функции выкатки прода (#565, ADR-0036): разбор и правка `.env`,
-// проверка абсолютности пути, сборка аргументов compose. Без fs и процессов —
-// чтобы правила проверялись юнит-тестами.
+// Чистые функции выкатки прода (#565, #1221, ADR-0036): разбор и правка `.env`,
+// проверка абсолютности путей, валидация профилей (в т.ч. `caddy`), сборка
+// аргументов compose и смока. Без fs и процессов — для юнит-тестов.
+
+/** Базовые контейнеры портала, здоровье которых обязательно на каждой выкатке. */
+const CORE_HEALTH_CONTAINERS = ['nodus_web', 'nodus_api', 'nodus_gateway'];
 
 /** Разбор `.env` в объект: `KEY=value`, кавычки снимаются, комментарии пропускаются. */
 export function parseEnv(text) {
@@ -33,6 +36,62 @@ export function replaceEnvValue(text, key, value) {
 /** Абсолютный путь хоста: `D:/…`, `D:\…` или `/…`. */
 export function isAbsoluteHostPath(value) {
   return /^[A-Za-z]:[\\/]/.test(String(value ?? '')) || String(value ?? '').startsWith('/');
+}
+
+/** Разбор списка профилей из `COMPOSE_PROFILES` (через запятую, без пустых). */
+export function parseProfiles(raw) {
+  return String(raw ?? '')
+    .split(',')
+    .map((profile) => profile.trim())
+    .filter(Boolean);
+}
+
+/**
+ * Проверка обязательных параметров боевого `.env` до запуска docker compose.
+ * Возвращает нормализованный список профилей или бросает понятную ошибку.
+ */
+export function validateProdEnv(env, envPath) {
+  if (!isAbsoluteHostPath(env.NODUS_DESKTOP_DIR)) {
+    throw new Error(
+      `в ${envPath} NODUS_DESKTOP_DIR «${env.NODUS_DESKTOP_DIR ?? ''}» не абсолютный: относительный путь резолвится от каталога compose-проекта и молча ломает раздачу оболочки (#560)`,
+    );
+  }
+  const profiles = parseProfiles(env.COMPOSE_PROFILES);
+  if (profiles.length === 0) {
+    throw new Error(
+      `в ${envPath} не задан COMPOSE_PROFILES (например office,tunnel или office,caddy) — профили прода задаются явно`,
+    );
+  }
+  if (profiles.includes('caddy')) {
+    if (!isAbsoluteHostPath(env.NODUS_CADDYFILE)) {
+      throw new Error(
+        `в ${envPath} при профиле caddy требуется абсолютный NODUS_CADDYFILE (например /srv/nodus/caddy/Caddyfile) — относительный путь разъезжается с каталогом kit (#1221)`,
+      );
+    }
+    const webBind = String(env.NODUS_WEB_BIND ?? '').trim();
+    if (webBind !== '' && webBind !== '127.0.0.1' && webBind !== '::1') {
+      throw new Error(
+        `в ${envPath} при профиле caddy NODUS_WEB_BIND должен быть 127.0.0.1 (или пусто для дефолта compose.prod.yaml), иначе порт web открывается в LAN в обход Caddy и UFW (#1221)`,
+      );
+    }
+  }
+  return profiles;
+}
+
+/** Контейнеры, чьё состояние `healthy` обязательно до перехода к смоку. */
+export function resolveHealthContainers(profiles = []) {
+  const containers = CORE_HEALTH_CONTAINERS.slice();
+  if (profiles.includes('caddy')) containers.push('nodus_caddy');
+  return containers;
+}
+
+/** Аргументы запуска `prod-smoke.mjs` с учётом CLI-флагов и `NODUS_PUBLIC_URL`. */
+export function buildSmokeArgs({ smokePath, smokeBase, envPublicUrl, allowNoDesktop = false }) {
+  const args = [smokePath];
+  const resolvedBase = String(smokeBase || envPublicUrl || '').trim();
+  if (resolvedBase) args.push('--base', resolvedBase);
+  if (allowNoDesktop) args.push('--allow-no-desktop');
+  return args;
 }
 
 /** Аргументы `docker compose` для прод-каталога и kit'а версии. */

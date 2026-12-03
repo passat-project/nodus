@@ -1,0 +1,40 @@
+# Шаблон конфигурации Caddy для корпоративного Linux-хоста (#1221, ADR-0002).
+# Скопируйте в прод-каталог (например, /srv/nodus/caddy/Caddyfile) и укажите
+# абсолютный путь в .env (`NODUS_CADDYFILE=/srv/nodus/caddy/Caddyfile`).
+#
+# Caddy v2 нативно проксирует WebSockets (/socket.io/, ONLYOFFICE /doc/) и
+# автоматически выставляет Host, X-Forwarded-Proto, X-Forwarded-For.
+# В отличие от Cloudflare Tunnel, лимита 100 МБ нет — работает потолок nginx
+# 200 МБ (ADR-0013).
+#
+# Выберите ОДИН режим TLS ниже (активен только один блок `tls`):
+#   1) Внутренний CA / локальный тест: `tls internal` (по умолчанию ниже).
+#      Корень забирается из тома `nodus_caddy_data` и раскатывается через GPO.
+#   2) Let's Encrypt через DNS-01 (без открытия портов наружу, подходит для
+#      Split-DNS в офисе и домашнего теста): требует образ с модулем DNS
+#      (см. infra/caddy/Dockerfile.cloudflare) и CF_DNS_API_TOKEN в .env.
+#   3) Прямой Let's Encrypt HTTP-01/TLS-ALPN-01 (если корпоративный шлюз
+#      публикует порты 80/443 напрямую на этот хост): просто удалите строку `tls`.
+
+# При публикации через корпоративный шлюз (Split-DNS) при необходимости добавьте
+# глобальный блок `servers { trusted_proxies static <IP_ШЛЮЗА>/32 }`, чтобы
+# `{remote_host}` брался из доверенного шлюза.
+
+{$NODUS_DOMAIN:localhost} {
+	# Режим 1: локальный тест или внутренний корпоративный CA (GPO).
+	tls internal
+
+	# Режим 2: доверенный Let's Encrypt через Cloudflare DNS-01 (раскомментировать
+	# и убрать `tls internal` выше; собрать образ через infra/caddy/Dockerfile.cloudflare):
+	# tls {
+	# 	dns cloudflare {env.CF_DNS_API_TOKEN}
+	# }
+
+	reverse_proxy nodus_web:80 {
+		# Сбрасываем клиентские заголовки Cloudflare (#1221 security): без CF Edge
+		# клиент мог бы подделать IP в аудите/rate-limit или схему HTTPS.
+		header_up -CF-Connecting-Ip
+		header_up -CF-Visitor
+		header_up X-Real-IP {remote_host}
+	}
+}

@@ -11,6 +11,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { withoutPatronymic } from '../lib/format.js';
+import { UserPresenceDot } from '../socket/presence-dot.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { canManageSettings, canRemoveMembers } from './conversations.js';
 import { openEmployeeCardFromChat } from './employee-card-nav.js';
@@ -81,14 +82,17 @@ export function MemberRow({
   const personClass = 'flex min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 py-2 text-left';
   const person = (
     <>
-      <PersonAvatar
-        name={member.user.displayName}
-        avatarUrl={member.user.avatarUrl}
-        decorative
-        className="size-8 shrink-0"
-        // Подсказку несёт кнопка строки — второй title не нужен.
-        title=""
-      />
+      <span className="relative inline-flex shrink-0">
+        <PersonAvatar
+          name={member.user.displayName}
+          avatarUrl={member.user.avatarUrl}
+          decorative
+          className="size-8 shrink-0"
+          // Подсказку несёт кнопка строки — второй title не нужен.
+          title=""
+        />
+        <UserPresenceDot userId={member.user.id} size="md" ring="card" />
+      </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium">
           {withoutPatronymic(member.user.displayName)}

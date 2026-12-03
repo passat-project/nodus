@@ -2,10 +2,10 @@ import type { UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { PersonCell } from '../../../shared/ui/person-cell.js';
 import type { DataTableField } from '../../../shared/views/data-table.js';
+import { EmployeePresenceAvatar } from '../components/employee-presence-avatar.js';
 
 /** HR-статус сотрудника (справочник, I15): работает / уволен. */
 export function UserStatusChip({ status }: { status: UserListItem['status'] }) {
@@ -42,11 +42,7 @@ export function employeeListFields(
       locked: true,
       render: (user) => (
         <>
-          <PersonAvatar
-            name={user.displayName}
-            avatarUrl={user.avatarUrl}
-            className="size-6 shrink-0"
-          />
+          <EmployeePresenceAvatar user={user} />
           <span className="truncate text-sm font-medium">{user.displayName}</span>
           {/* Кого сегодня нет — значок причины у имени (#1097). */}
           <AbsenceBadge userId={user.id} />

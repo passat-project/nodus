@@ -80,6 +80,8 @@ export function sanitizeEnv(base = process.env) {
   const keep = [
     'PATH',
     'HOME',
+    'USER',
+    'XDG_RUNTIME_DIR',
     'USERPROFILE',
     'SystemRoot',
     'SYSTEMROOT',

@@ -96,10 +96,15 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
   });
 
   io.on('connection', (socket: Socket) => {
-    // Обработчики регистрируются СИНХРОННО: клиент может прислать conv:join
-    // раньше, чем завершится async-подготовка (user-комната, presence с
-    // PG-запросом) — незарегистрированное событие теряется безвозвратно.
+    // Обработчики и регистрация сокета в presence выполняются СИНХРОННО:
+    // клиент может прислать conv:join или presence.activity раньше, чем
+    // завершится async-подготовка (user-комната, presence с PG-запросом) —
+    // без этого раннее событие теряется безвозвратно (#772).
     registerRoomHandlers(socket, deps.store);
+    presence.register(socket);
+    socket.on(REALTIME_EVENTS.PRESENCE_ACTIVITY, (payload: unknown) => {
+      presence.handleActivity(socket, payload);
+    });
     socket.on(REALTIME_EVENTS.TYPING, (payload: unknown) => {
       void typing.handle(socket, payload);
     });
@@ -129,6 +134,7 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       return consumerInstance.start();
     },
     async close() {
+      presence.stop();
       await consumer.stop();
       // io.close() закрывает и привязанный httpServer; явный close ниже —
       // страховка (на уже закрытом сервере колбэк получит ошибку — игнор).

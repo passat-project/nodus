@@ -5,6 +5,7 @@ import type { ConversationListItem, ConversationMember } from '@nodus/contracts'
 import { ui } from '@nodus/contracts';
 
 import { MemberRow } from './conversation-member-row.js';
+import { usePresenceStore } from '../socket/presence-store.js';
 import { takeEmployeeCardTab } from './employee-card-nav.js';
 import { registerCardBridge } from '../lib/card-bridge.js';
 
@@ -112,5 +113,17 @@ describe('MemberRow — переход в карточку сотрудника 
     expect(opener.mock.calls[0]![0]).toEqual({ kind: 'employee', id: 'u-2' });
     expect(takeEmployeeCardTab('u-2')).toBe('tasks');
     close();
+  });
+
+  it('аватар участника показывает точку присутствия 8px (#1225)', () => {
+    usePresenceStore.getState().reset();
+    usePresenceStore.getState().setStatus('u-1', 'online');
+    const { container } = render(
+      <MemberRow conversation={conversation} member={member('u-1')} meId="me" />,
+    );
+    const dot = container.querySelector('[data-presence="online"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.className).toContain('size-[8px]');
+    usePresenceStore.getState().reset();
   });
 });
