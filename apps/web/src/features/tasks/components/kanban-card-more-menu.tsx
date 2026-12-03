@@ -168,27 +168,30 @@ export function KanbanCardMoreMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        sideOffset={3}
+        sideOffset={4}
         style={menuWidth ? { width: `${menuWidth}px` } : undefined}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        className={cn('min-w-0 rounded-md p-1', !menuWidth && 'w-44')}
+        className={cn(
+          'min-w-0 overflow-visible rounded-none bg-transparent p-0 shadow-none ring-0',
+          !menuWidth && 'w-44',
+        )}
       >
         {isPending ? (
-          <div className="flex h-[1.8rem] items-center gap-1.5 px-2 text-xs text-muted-foreground">
+          <div className="flex h-[1.8rem] items-center justify-center gap-1.5 rounded-md border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] px-2 text-xs text-muted-foreground shadow-md">
             <Loader2 className="size-[0.8rem] shrink-0 animate-spin" strokeWidth={2} />
             <span className="leading-none pt-px">{ui.common.loading}</span>
           </div>
         ) : isError ? (
-          <div className="flex h-[1.8rem] items-center px-2 text-xs text-muted-foreground">
+          <div className="flex h-[1.8rem] items-center justify-center rounded-md border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] px-2 text-xs text-muted-foreground shadow-md">
             {ui.common.loadError}
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex h-[1.8rem] items-center px-2 text-xs text-muted-foreground">
+          <div className="flex h-[1.8rem] items-center justify-center rounded-md border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] px-2 text-xs text-muted-foreground shadow-md">
             {ui.common.empty}
           </div>
         ) : (
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-1">
             {entries.map((entry, index) => {
               const Icon =
                 entry.item.kind === 'transition'
@@ -198,26 +201,13 @@ export function KanbanCardMoreMenu({
                     )
                   : Zap;
               const rowContent = (
-                <div className="flex h-full w-full min-w-0 items-center gap-1.5">
-                  <Icon
-                    className={cn(
-                      'size-[0.8rem] shrink-0',
-                      entry.blocked ? 'text-muted-foreground' : 'text-foreground/80',
-                    )}
-                    strokeWidth={2}
-                  />
-                  <span
-                    className={cn(
-                      'min-w-0 truncate leading-none pt-px font-medium',
-                      entry.blocked && 'text-muted-foreground',
-                    )}
-                  >
-                    {entry.name}
-                  </span>
+                <div className="flex h-full w-full min-w-0 items-center justify-center gap-1.5">
+                  <Icon className="size-[0.8rem] shrink-0" strokeWidth={2} />
+                  <span className="truncate leading-none pt-px font-medium">{entry.name}</span>
                   {entry.blockedText ? (
                     <Lock
                       data-card-more-lock=""
-                      className="ml-auto size-[0.75rem] shrink-0 text-muted-foreground"
+                      className="size-[0.75rem] shrink-0"
                       strokeWidth={2}
                     />
                   ) : null}
@@ -226,17 +216,17 @@ export function KanbanCardMoreMenu({
               return (
                 <Fragment key={entry.key}>
                   {index === firstRareIndex && firstRareIndex > 0 ? (
-                    <DropdownMenuSeparator className="my-0.5" />
+                    <DropdownMenuSeparator className="mx-1 my-0.5 bg-border/80" />
                   ) : null}
                   <DropdownMenuItem
                     data-blocked={entry.blocked || undefined}
                     data-card-more-item={entry.key}
                     title={entry.blocked ? undefined : entry.title}
                     className={cn(
-                      'h-[1.8rem] rounded-[5px] px-2 py-0 text-xs font-medium',
+                      'h-[1.8rem] w-full cursor-pointer justify-center rounded-md px-2 py-0 text-xs font-medium shadow-md transition-colors',
                       entry.blocked
-                        ? 'text-muted-foreground focus:bg-muted/60 focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
-                        : 'focus:bg-primary/12 focus:text-primary not-data-[variant=destructive]:focus:**:text-primary',
+                        ? 'border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] text-muted-foreground focus:bg-[color-mix(in_srgb,var(--muted)_70%,var(--card))] focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
+                        : 'bg-[color-mix(in_srgb,var(--primary)_12%,var(--card))] text-primary focus:bg-primary focus:text-primary-foreground not-data-[variant=destructive]:focus:**:text-primary-foreground',
                     )}
                     onSelect={() => {
                       setOpen(false);
