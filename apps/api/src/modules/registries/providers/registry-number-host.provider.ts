@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ui,
   type NumberContainerHit,
@@ -8,6 +8,7 @@ import {
 import type { Prisma } from '../../../generated/prisma/client.js';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type {
   NumberActor,
   NumberHostProvider,
@@ -22,6 +23,7 @@ import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows
  * Провайдер носителя счётчиков для строк реестров (#630/#636):
  * автоматически регистрируется в `NumberHostRegistry` через `DiscoveryService`
  * по маркеру `static readonly numberHostKinds = ['registry_row']`.
+ * Соблюдает фичефлаг `registries` (I10) и права доступа к реестру.
  */
 @Injectable()
 export class RegistryNumberHostProvider implements NumberHostProvider {
@@ -33,14 +35,19 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     private readonly rows: RegistryRowsRepository,
     private readonly access: RegistryAccessService,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
+
+  private async isModuleEnabled(): Promise<boolean> {
+    return this.flags ? this.flags.isEnabled('registries') : true;
+  }
 
   async listHosts(
     tx: TransactionClient,
     actor: NumberActor,
     typeIds: readonly string[],
   ): Promise<NumberHostRecord[]> {
-    if (typeIds.length === 0) return [];
+    if (typeIds.length === 0 || !(await this.isModuleEnabled())) return [];
     const [regs, foundRows, accessActor] = await Promise.all([
       this.registries.findAll({ includeArchived: true, ids: [...typeIds] }, tx),
       tx.registryRow.findMany({
@@ -100,7 +107,7 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     kind: NumberHostKind,
     id: string,
   ): Promise<NumberHostRecord | null> {
-    if (kind !== 'registry_row') return null;
+    if (kind !== 'registry_row' || !(await this.isModuleEnabled())) return null;
     const row = await this.rows.findByRowId(id, tx);
     if (!row) return null;
     const reg = await this.registries.findById(row.registryId, tx);
@@ -120,7 +127,7 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     fieldId: string,
     display: string,
   ): Promise<void> {
-    if (kind !== 'registry_row') return;
+    if (kind !== 'registry_row' || !(await this.isModuleEnabled())) return;
     const row = await this.rows.findByRowId(id, tx);
     if (!row) return;
     const next = {
@@ -133,11 +140,22 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
   async resolveRef(
     tx: TransactionClient,
     hit: NumberContainerHit,
+    actor: NumberActor,
   ): Promise<NumberContainerRef | null> {
-    if (hit.entity !== 'type') return null;
+    if (hit.entity !== 'type' || !(await this.isModuleEnabled())) return null;
     const reg = await this.registries.findById(hit.id, tx);
     if (!reg) return null;
-    return { entity: 'type', id: reg.id, name: reg.name, path: [], hidden: false, deleted: false };
+    const accessActor = await this.access.resolveActor(actor, tx);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    const visible = viewer.canView && (!reg.archivedAt || accessActor.canManage);
+    return {
+      entity: 'type',
+      id: reg.id,
+      name: visible ? reg.name : ui.registries.hiddenRegistryName,
+      path: [],
+      hidden: !visible,
+      deleted: false,
+    };
   }
 
   async countWithoutNumber(
@@ -145,7 +163,7 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     typeIds: readonly string[],
     fieldId: string,
   ): Promise<number> {
-    if (typeIds.length === 0) return 0;
+    if (typeIds.length === 0 || !(await this.isModuleEnabled())) return 0;
     const rows = await tx.$queryRaw<{ count: number }[]>`
       SELECT count(*)::int AS count
       FROM registry_rows

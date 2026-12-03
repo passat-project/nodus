@@ -51,6 +51,7 @@ export function FieldSettings({
   settings,
   modifier,
   modifierLocked,
+  registryLocked = false,
   disabled,
   onSettingsChange,
   onModifierChange,
@@ -60,6 +61,8 @@ export function FieldSettings({
   modifier: boolean;
   /** Сохранённый атрибут уже с модификатором — выключить нельзя. */
   modifierLocked: boolean;
+  /** Целевой реестр атрибута `registry_row` фиксируется при создании (#636). */
+  registryLocked?: boolean;
   disabled: boolean;
   onSettingsChange: (next: Settings) => void;
   onModifierChange: (on: boolean) => void;
@@ -112,7 +115,11 @@ export function FieldSettings({
         <CurrencySelect settings={settings} disabled={disabled} onChange={onSettingsChange} />
       ) : null}
       {family === 'registry_row' ? (
-        <RegistrySelect settings={settings} disabled={disabled} onChange={onSettingsChange} />
+        <RegistrySelect
+          settings={settings}
+          disabled={disabled || registryLocked}
+          onChange={onSettingsChange}
+        />
       ) : null}
     </div>
   );
@@ -132,7 +139,7 @@ function RegistrySelect({
   return (
     <SettingRow label={ui.customFields.dialog.registry} hint={ui.customFields.dialog.registryHint}>
       <Select
-        value={settings.registryId ?? undefined}
+        value={settings.registryId ?? ''}
         disabled={disabled || registries.length === 0}
         onValueChange={(id) => onChange({ ...settings, registryId: id })}
       >

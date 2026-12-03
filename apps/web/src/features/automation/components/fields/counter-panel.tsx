@@ -13,6 +13,7 @@ import { Calculator } from 'lucide-react';
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
+import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { useProcessTypes } from '../../api/automation-api.js';
 import {
   counterPreviewOf,
@@ -77,10 +78,12 @@ export function CounterPanel({
   const { data: processTypes } = useProcessTypes('include');
   const { data: projectTypes } = useProjectTypes(true);
   const { data: nodeKinds } = useNodeKinds();
+  const { data: registries } = useRegistries();
   const taskDefinitions = useCustomFieldDefinitions('task').data ?? [];
   const letterDefinitions = useCustomFieldDefinitions('letter').data ?? [];
   const projectDefinitions = useCustomFieldDefinitions('project').data ?? [];
   const nodeDefinitions = useCustomFieldDefinitions('node').data ?? [];
+  const registryDefinitions = useCustomFieldDefinitions('registry').data ?? [];
   const companyDefinitions = useCustomFieldDefinitions('company').data ?? [];
   const allDefinitions = [
     ...new Map(
@@ -89,6 +92,7 @@ export function CounterPanel({
         ...letterDefinitions,
         ...projectDefinitions,
         ...nodeDefinitions,
+        ...registryDefinitions,
         ...companyDefinitions,
       ].map((entry) => [entry.id, entry]),
     ).values(),
@@ -102,12 +106,14 @@ export function CounterPanel({
   const targetName = (id: string) =>
     processTypes?.find((type) => type.id === id)?.name ??
     projectTypes?.find((type) => type.id === id)?.name ??
-    nodeKinds?.find((kind) => kind.id === id)?.name;
+    nodeKinds?.find((kind) => kind.id === id)?.name ??
+    registries?.find((reg) => reg.id === id)?.name;
   const hostKindOf = (id: string): NumberHostKind | null => {
     const process = processTypes?.find((type) => type.id === id);
     if (process) return process.category === 'letter' ? 'letter' : 'task';
     if (projectTypes?.some((type) => type.id === id)) return 'project';
     if (nodeKinds?.some((kind) => kind.id === id)) return 'node';
+    if (registries?.some((reg) => reg.id === id)) return 'registry_row';
     return null;
   };
   const alive = (nodeKinds ?? []).filter((kind) => kind.archivedAt === null);

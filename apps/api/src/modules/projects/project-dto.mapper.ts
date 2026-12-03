@@ -90,6 +90,7 @@ export class ProjectDtoMapper {
       inputs.map(({ row }) => row.id),
       undefined,
       new Map(inputs.map(({ row }) => [row.id, row.typeId])),
+      inputs[0]!.viewer,
     );
     // Заказчик — по ЭФФЕКТИВНОМУ значению: формула типа может считать его,
     // и тогда в сырой строке его нет (иначе client=null при видимой колонке).
@@ -141,6 +142,7 @@ export class ProjectDtoMapper {
       [row.id],
       undefined,
       new Map([[row.id, row.typeId]]),
+      viewer,
     );
     const state = states.get(row.id);
     // Эффективные значения: формулы типа/вида считаны на чтении (Р6).

@@ -1,5 +1,10 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import type { NumberContainer, NumberContainerHit, NumberContainerRef } from '@nodus/contracts';
+import {
+  ui,
+  type NumberContainer,
+  type NumberContainerHit,
+  type NumberContainerRef,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -79,16 +84,44 @@ export class NumberRefService {
           break;
         case 'type': {
           const [type] = await this.catalog.typeRefs([hit.id]);
-          const foundName =
-            type?.name ?? kindById.get(hit.id) ?? typeById.get(hit.id) ?? registryById.get(hit.id);
-          out.push({
-            entity: hit.entity,
-            id: hit.id,
-            name: foundName ?? 'Тип записи',
-            path: [],
-            hidden: false,
-            deleted: !foundName,
-          });
+          const baseName = type?.name ?? kindById.get(hit.id) ?? typeById.get(hit.id);
+          if (baseName) {
+            out.push({
+              entity: hit.entity,
+              id: hit.id,
+              name: baseName,
+              path: [],
+              hidden: false,
+              deleted: false,
+            });
+            break;
+          }
+          // Реестр: проверяем право просмотра актора, чтобы не раскрывать название скрытого (#636, SEC-5).
+          if (registryById.has(hit.id)) {
+            const visible = this.registries
+              ? await this.registries.canViewRegistry(hit.id, actor)
+              : false;
+            out.push({
+              entity: hit.entity,
+              id: hit.id,
+              name: visible ? registryById.get(hit.id)! : ui.registries.hiddenRegistryName,
+              path: [],
+              hidden: !visible,
+              deleted: false,
+            });
+            break;
+          }
+          const hostRef = await this.hosts.resolveRef(tx, hit, actor);
+          out.push(
+            hostRef ?? {
+              entity: hit.entity,
+              id: hit.id,
+              name: 'Тип записи',
+              path: [],
+              hidden: false,
+              deleted: true,
+            },
+          );
           break;
         }
         case 'value': {

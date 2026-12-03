@@ -39,7 +39,7 @@ export interface FormulaResolver {
   single(source: FormulaSingleSource): FormulaRecord | null;
   /** Выборка агрегата в порядке «последняя — в конце». */
   select(from: FormulaAggregateFrom): readonly FormulaRecord[];
-  /** Выборка видимых неаннулированных строк реестра для ВПР (#636). */
+  /** Выборка видимых строк реестра для ВПР (#636). */
   selectRegistry?(
     registryId: string,
     scope: 'all' | 'project' | 'folder',

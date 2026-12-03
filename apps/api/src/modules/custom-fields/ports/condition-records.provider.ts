@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { ConditionSubject, CustomFieldType } from '@nodus/contracts';
-import { customFieldIdOfKey } from '@nodus/contracts';
+import { CONDITION_LIMITS, customFieldIdOfKey } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
@@ -28,6 +28,8 @@ import {
 import { CUSTOM_FIELD_REGISTRY, type CustomFieldRegistry } from './custom-field-registry.port.js';
 import {
   capSelection,
+  conditionRecordFromFormula,
+  conditionRecordFromSnapshot,
   singleSelection,
   type ConditionHost,
   type ConditionRecordData,
@@ -201,7 +203,7 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
           : capSelection([]);
       case 'registry_rows': {
         // Строки реестра в заданной рамке (#636): честный квантор #635 с потолком
-        // CONDITION_LIMITS.selection + 1 для переполнения (причины фильтрует `visibleOf`).
+        // CONDITION_LIMITS.selection + 1 для честного переполнения и изоляцией чужих проектов на `all`.
         if (!this.registries) return capSelection([]);
         const rows = await this.registries.rowsInScope(
           subject.registryId,
@@ -212,10 +214,14 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
             projectId: hostRow.projectId,
             nodeId: host.kind === 'node' ? hostRow.id : hostRow.nodeId,
           },
-          { limit: 201, unrestricted: true },
+          {
+            limit: CONDITION_LIMITS.selection + 1,
+            unrestricted: true,
+            isolateHostProject: true,
+          },
           tx,
         );
-        return capSelection(rows.map(fromFormulaRecord));
+        return capSelection(rows.map(conditionRecordFromFormula));
       }
     }
   }
@@ -284,7 +290,9 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       const row = this.registries
         ? await this.registries.record(host.id, { unrestricted: true }, tx)
         : null;
-      return row ? fromFormulaRecord(row) : null;
+      if (row) return conditionRecordFromFormula(row);
+      // После физического удаления (`registry_row_deleted`) используем снимок контекста из события.
+      return host.snapshot ? conditionRecordFromSnapshot(host.id, host.snapshot) : null;
     }
     return this.letters.conditionLetter(host.id, tx);
   }
@@ -320,27 +328,8 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
         const row = this.registries
           ? await this.registries.record(value, { unrestricted: true }, tx)
           : null;
-        return singleSelection(row ? [fromFormulaRecord(row)] : []);
+        return singleSelection(row ? [conditionRecordFromFormula(row)] : []);
       }
     }
   }
-}
-
-/** Преобразование `FormulaRecordData` строки реестра в запись общей выборки (#636). */
-function fromFormulaRecord(
-  row: Awaited<ReturnType<RegistryFormulaValues['rowsInScope']>>[number],
-): ConditionRecordData {
-  return {
-    kind: row.kind,
-    id: row.id,
-    name: typeof row.system.title === 'string' && row.system.title ? row.system.title : row.id,
-    typeId: row.placeId,
-    stageId: null,
-    values: row.values,
-    projectId: row.projectId,
-    parentId: row.parentId,
-    nodeId: row.nodeId,
-    taskId: row.parentId,
-    letterId: row.letterId ?? null,
-  };
 }

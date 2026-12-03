@@ -129,8 +129,15 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       );
     }
 
-    const issues = args.trusted
-      ? await this.validator.validate(definitions, input, tx, args.actor, { trusted: true })
+    const validateOpts =
+      args.trusted || args.trustedFieldIds
+        ? {
+            ...(args.trusted ? { trusted: true } : {}),
+            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          }
+        : undefined;
+    const issues = validateOpts
+      ? await this.validator.validate(definitions, input, tx, args.actor, validateOpts)
       : await this.validator.validate(definitions, input, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
     return { ...cleanDefaults, ...input };
@@ -169,8 +176,15 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     // снятие привязки не должно блокировать уборку старого значения (Р8).
     const unbound = unboundIssues(all, definitions, changed);
     if (unbound.length > 0) throw invalidValues(unbound);
-    const issues = args.trusted
-      ? await this.validator.validate(definitions, changed, tx, args.actor, { trusted: true })
+    const validateOpts =
+      args.trusted || args.trustedFieldIds
+        ? {
+            ...(args.trusted ? { trusted: true } : {}),
+            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          }
+        : undefined;
+    const issues = validateOpts
+      ? await this.validator.validate(definitions, changed, tx, args.actor, validateOpts)
       : await this.validator.validate(definitions, changed, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
 

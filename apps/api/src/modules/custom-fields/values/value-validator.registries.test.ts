@@ -65,5 +65,20 @@ describe('CustomFieldValueValidator: registry_row и trusted (#636)', () => {
       trusted: true,
     });
     expect(bad[0]?.reason).toBe('not_found');
+
+    // Точечный trustedFieldIds (SEC-3): доверенное поле проходит по rowExistsInRegistry,
+    // а соседнее статическое поле-ссылка проверяется по видимости актора и отклоняется.
+    const secondField = def('f-reg-static', 'registry_row', { registryId: REG_ID });
+    registries.rowVisibleFor.mockResolvedValue(false);
+    const mixed = await validator.validate(
+      [field, secondField],
+      { 'f-reg': ROW_OK, 'f-reg-static': ROW_OK },
+      undefined,
+      ACTOR,
+      { trustedFieldIds: new Set(['f-reg']) },
+    );
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]?.fieldId).toBe('f-reg-static');
+    expect(mixed[0]?.reason).toBe('not_found');
   });
 });

@@ -1,5 +1,5 @@
 import { Archive, ArchiveRestore } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   checkFormDecor,
   errorMessages,
@@ -78,16 +78,21 @@ export function RegistrySettingsDialog({
   const updateRegistry = useUpdateRegistry();
   const archiveRegistry = useArchiveRegistry();
   const restoreRegistry = useRestoreRegistry();
+  const registryRef = useRef(registry);
+  registryRef.current = registry;
 
+  // Инициализируем черновик только при открытии диалога или смене реестра —
+  // фоновый refetch (например, после отвязки колонки) не должен сбрасывать правки (#636).
   useEffect(() => {
     if (!open) return;
-    setName(registry.name);
-    setDescription(registry.description ?? '');
-    setTitleFieldId(registry.titleFieldId ?? '__auto__');
-    setAccess(registry.access);
-    setFormValue(attributeToBuilder(registry.form.fields));
+    const current = registryRef.current;
+    setName(current.name);
+    setDescription(current.description ?? '');
+    setTitleFieldId(current.titleFieldId ?? '__auto__');
+    setAccess(current.access);
+    setFormValue(attributeToBuilder(current.form.fields));
     setError(null);
-  }, [open, registry]);
+  }, [open, registry.id]);
 
   const handleSave = async () => {
     const trimmed = name.trim();

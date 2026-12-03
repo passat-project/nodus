@@ -57,6 +57,11 @@ export class RegistriesRepository {
     });
   }
 
+  /** Общее количество реестров в портале (контроль лимита `maxRegistries`). */
+  countAll(tx?: TransactionClient): Promise<number> {
+    return this.db(tx).registry.count();
+  }
+
   /** Поиск реестра по UUID. */
   findById(id: string, tx?: TransactionClient): Promise<RegistryRecord | null> {
     return this.db(tx).registry.findUnique({ where: { id } });

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   DEFAULT_REGISTRY_ACCESS,
   ErrorCode,
   Permission,
   REGISTRY_EVENTS,
+  REGISTRY_LIMITS,
   attributeFormSchema,
+  isFieldFormSlot,
   type AttributeForm,
   type AuthUser,
   type CreateRegistryBody,
@@ -15,9 +17,14 @@ import {
 } from '@nodus/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
 
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../custom-fields/ports/custom-field-registry.port.js';
 import { RegistriesRepository, type RegistryRecord } from './registries.repository.js';
 import { parseRegistryAccess, RegistryAccessService } from './registry-access.service.js';
 
@@ -40,6 +47,9 @@ export class RegistriesService {
     private readonly access: RegistryAccessService,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly cfRegistry?: CustomFieldRegistry,
   ) {}
 
   /** Сводка видимости вкладки «Автоматизация → Реестры» для текущего пользователя. */
@@ -86,6 +96,33 @@ export class RegistriesService {
   /** Создание нового реестра (только `workflow.manage`). */
   async create(user: AuthUser, body: CreateRegistryBody): Promise<Registry> {
     return this.txRunner.run(async (tx) => {
+      if (typeof this.repo.countAll === 'function') {
+        const total = await this.repo.countAll(tx);
+        if (total >= REGISTRY_LIMITS.maxRegistries) {
+          throw new DomainException(
+            ErrorCode.CONFLICT,
+            'Registry limit reached',
+            { limit: REGISTRY_LIMITS.maxRegistries },
+            409,
+          );
+        }
+      }
+      // У ещё не созданного реестра не может быть привязанных колонок в форме/подписи.
+      const initialSlotIds = (body.form?.fields ?? [])
+        .filter(isFieldFormSlot)
+        .map((s) => s.fieldId);
+      if (body.titleFieldId || initialSlotIds.length > 0) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Cannot reference unbound attributes when creating registry',
+          {
+            fieldIds: [
+              ...new Set([...(body.titleFieldId ? [body.titleFieldId] : []), ...initialSlotIds]),
+            ],
+          },
+          422,
+        );
+      }
       const existing = await this.repo.findActiveByName(body.name, undefined, tx);
       if (existing) {
         throw new DomainException(
@@ -149,6 +186,7 @@ export class RegistriesService {
           );
         }
       }
+      await this.assertBoundFields(id, body.titleFieldId, body.form, tx);
       const patch: Parameters<RegistriesRepository['update']>[1] = {};
       if (body.name !== undefined) patch.name = body.name;
       if (body.description !== undefined) patch.description = body.description;
@@ -173,6 +211,33 @@ export class RegistriesService {
       const viewer = this.access.viewerAccessFor(updated.accessJson, accessActor);
       return this.toDto(updated, viewer);
     });
+  }
+
+  /** Проверяет, что `titleFieldId` и все поля формы принадлежат атрибутам этого реестра (#636). */
+  private async assertBoundFields(
+    registryId: string,
+    titleFieldId: string | null | undefined,
+    form: AttributeForm | undefined,
+    tx: TransactionClient,
+  ): Promise<void> {
+    if (!this.cfRegistry) return;
+    const slotIds = (form?.fields ?? []).filter(isFieldFormSlot).map((s) => s.fieldId);
+    const wanted = [...new Set([...(titleFieldId ? [titleFieldId] : []), ...slotIds])];
+    if (wanted.length === 0) return;
+    const defs = await this.cfRegistry.definitions(
+      { target: { kind: 'registry_kind', id: registryId } },
+      tx,
+    );
+    const bound = new Set(defs.map((d) => d.id));
+    const unbound = wanted.filter((fid) => !bound.has(fid));
+    if (unbound.length > 0) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Form or title references attributes not bound to this registry',
+        { fieldIds: unbound },
+        422,
+      );
+    }
   }
 
   /** Архивация реестра (мягкое отключение: существующие строки остаются читаемыми настройщику). */

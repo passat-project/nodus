@@ -151,7 +151,24 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     }
     const enabled = rule!;
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
-    const host: ConditionHost = { kind: recordKind, id: recordId };
+    const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+    const host: ConditionHost = {
+      kind: recordKind,
+      id: recordId,
+      // Для `registry.row_deleted` строка уже удалена из БД — передаём снимок контекста из payload (#636).
+      ...(recordKind === 'registry_row' && typeof payload.registryId === 'string'
+        ? {
+            snapshot: {
+              typeId: payload.registryId,
+              projectId: strOrNull(payload.projectId),
+              nodeId: strOrNull(payload.nodeId),
+              taskId: strOrNull(payload.taskId),
+              letterId: strOrNull(payload.letterId),
+              values: {},
+            },
+          }
+        : {}),
+    };
     // Цепочка правил (#448): изменение сделано предыдущим правилом — глубина
     // на единицу больше; шаг кнопки цепочку не растит (у кнопок свой каскад).
     const chain = eventChainOf(payload) + 1;

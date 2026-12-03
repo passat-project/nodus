@@ -16,7 +16,7 @@ import {
   readTokens,
   renderFormulaAstInto,
 } from './formula-dom.js';
-import { useFormulaAggregateDialog } from './use-formula-aggregate.js';
+import { useFormulaDialogs } from './use-formula-aggregate.js';
 import { useFormulaAutocomplete } from './use-formula-autocomplete.js';
 import {
   type FormulaHost,
@@ -120,13 +120,7 @@ export function useFormulaEditor({
     setEmpty(tokens.every((token) => token.type === 'text' && token.text.trim().length === 0));
   }, []);
 
-  const {
-    aggregateDialog,
-    openAggregateEditor,
-    openNewAggregate,
-    closeAggregateDialog,
-    applyAggregate,
-  } = useFormulaAggregateDialog({ rootRef, chipsRef, refresh });
+  const dialogs = useFormulaDialogs({ rootRef, chipsRef, refresh });
   const { autocomplete, updateAutocomplete, closeAutocomplete, consumeWord } =
     useFormulaAutocomplete({ ownDefinitions: ownSources });
 
@@ -138,8 +132,9 @@ export function useFormulaEditor({
         root,
         ast,
         chipsRef.current,
-        openAggregateEditor,
+        dialogs.openAggregateEditor,
         fieldNameByNumber,
+        dialogs.openLookupEditor,
       );
       dirtyRef.current = false;
       setParse({ ast, error: null });
@@ -153,7 +148,13 @@ export function useFormulaEditor({
           : { value: null, error: null },
       );
     },
-    [openAggregateEditor, fieldNameByNumber, initialValue, initialError],
+    [
+      dialogs.openAggregateEditor,
+      dialogs.openLookupEditor,
+      fieldNameByNumber,
+      initialValue,
+      initialError,
+    ],
   );
 
   // Данные применяем и когда они пришли ПОСЛЕ открытия (кэша не было):
@@ -227,7 +228,13 @@ export function useFormulaEditor({
     const root = rootRef.current;
     if (!root) return;
     dirtyRef.current = true;
-    insertChipAtCaret(root, chip, chipsRef.current, openAggregateEditor);
+    insertChipAtCaret(
+      root,
+      chip,
+      chipsRef.current,
+      dialogs.openAggregateEditor,
+      dialogs.openLookupEditor,
+    );
     // Вставка из палитры закрывает автодополнение: иначе следующий Enter
     // применит устаревшее слово и добавит лишнюю плашку.
     closeAutocomplete();
@@ -324,10 +331,7 @@ export function useFormulaEditor({
     empty,
     preview,
     issues,
-    aggregateDialog,
-    openNewAggregate,
-    closeAggregateDialog,
-    applyAggregate,
+    ...dialogs,
     closeAutocomplete,
     autocomplete,
     insertText,

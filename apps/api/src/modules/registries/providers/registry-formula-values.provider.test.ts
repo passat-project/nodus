@@ -25,15 +25,18 @@ const actor: AuthUser = {
   permissions: [],
 } as AuthUser;
 
-/** Создаёт запись реестра. */
-function makeRegistry(): RegistryRecord {
+/** Создаёт запись реестра с открытым просмотром (для тестов фонового режима). */
+function makeRegistry(openView = true): RegistryRecord {
   return {
     id: REG_ID,
     name: 'Журнал',
     description: null,
     icon: null,
     color: null,
-    accessJson: DEFAULT_REGISTRY_ACCESS as never,
+    accessJson: {
+      ...DEFAULT_REGISTRY_ACCESS,
+      ...(openView ? { view: { mode: 'all', roleIds: [], departmentIds: [], userIds: [] } } : {}),
+    } as never,
     formJson: { fields: [] } as never,
     titleFieldId: null,
     archivedAt: null,
@@ -70,6 +73,8 @@ function makeProvider(
     rowVisible?: boolean;
     hiddenProjectIds?: string[];
     hiddenTaskIds?: string[];
+    secretProjectIds?: string[];
+    flagEnabled?: boolean;
   } = {},
 ) {
   const rowsList = opts.rowsList ?? [makeRow()];
@@ -102,23 +107,34 @@ function makeProvider(
       hiddenTaskIds: opts.hiddenTaskIds ?? [],
     })),
   };
+  const projects = {
+    viewScopeFor: vi.fn(async () => ({
+      visibleProjectIds: [],
+      hiddenProjectIds: opts.secretProjectIds ?? [],
+    })),
+  };
+  const flags = {
+    isEnabled: vi.fn(async () => opts.flagEnabled ?? true),
+  };
 
   const provider = new RegistryFormulaValuesProvider(
     registries as unknown as RegistriesRepository,
     rows as unknown as RegistryRowsRepository,
     access as unknown as RegistryAccessService,
+    projects as never,
+    flags as never,
   );
   return { provider, rows };
 }
 
 describe('RegistryFormulaValuesProvider (#636)', () => {
-  it('record: проверяет права/видимость с актором, fail-closed в фоновом режиме и unrestricted для честного квантора', async () => {
+  it('record: проверяет права/видимость с актором, fail-closed в фоновом режиме (секретные проекты/папки) и фичефлаг', async () => {
     const { provider } = makeProvider();
     // По умолчанию row имеет taskId — в фоновом режиме без актора fail-closed (null).
     expect(await provider.record(ROW_ID)).toBeNull();
-    // Без taskId/letterId в открытом реестре фоновый режим разрешён.
+    // Без taskId/letterId/nodeId в открытом проекте и открытом реестре фоновый режим разрешён.
     const { provider: openRow } = makeProvider({
-      rowById: makeRow({ taskId: null, letterId: null }),
+      rowById: makeRow({ taskId: null, letterId: null, nodeId: null }),
     });
     expect(await openRow.record(ROW_ID)).toMatchObject({
       kind: 'registry_row',
@@ -126,6 +142,23 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
       placeId: REG_ID,
       values: { [FIELD_ID]: 123 },
     });
+    // В секретном проекте фоновый режим без актора блокируется (SEC-1).
+    const { provider: secretBg } = makeProvider({
+      rowById: makeRow({ projectId: PROJ_HIDDEN, taskId: null, letterId: null, nodeId: null }),
+      secretProjectIds: [PROJ_HIDDEN],
+    });
+    expect(await secretBg.record(ROW_ID)).toBeNull();
+    // При выключенном фичефлаге registries — fail-closed (SEC-6).
+    const { provider: disabled } = makeProvider({ flagEnabled: false });
+    expect(await disabled.record(ROW_ID, { unrestricted: true })).toBeNull();
+    expect(
+      await disabled.rowsInScope(REG_ID, 'all', {
+        hostKind: 'project',
+        hostId: PROJ_A,
+        projectId: null,
+        nodeId: null,
+      }),
+    ).toEqual([]);
     // Честный квантор (`unrestricted: true`) читает любую активную строку реестра.
     expect(await provider.record(ROW_ID, { unrestricted: true })).toMatchObject({ id: ROW_ID });
 
@@ -196,25 +229,34 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
   });
 
   it('rowsInScope: фильтрует скрытые проекты/задачи для актора и чужие проекты в фоновом режиме', async () => {
-    const own = makeRow({ id: 'r1', projectId: PROJ_A, taskId: TASK_ID });
-    const portalWide = makeRow({ id: 'r2', projectId: null, taskId: null });
-    const hiddenProj = makeRow({ id: 'r3', projectId: PROJ_HIDDEN, taskId: null });
-    const hiddenTask = makeRow({ id: 'r4', projectId: PROJ_A, taskId: TASK_HIDDEN });
+    const own = makeRow({ id: 'r1', projectId: PROJ_A, taskId: TASK_ID, nodeId: null });
+    const portalWide = makeRow({ id: 'r2', projectId: null, taskId: null, nodeId: null });
+    const hiddenProj = makeRow({ id: 'r3', projectId: PROJ_HIDDEN, taskId: null, nodeId: null });
+    const hiddenTask = makeRow({ id: 'r4', projectId: PROJ_A, taskId: TASK_HIDDEN, nodeId: null });
+    const ownProjOnly = makeRow({ id: 'r5', projectId: PROJ_A, taskId: null, nodeId: null });
     const { provider } = makeProvider({
-      rowsList: [own, portalWide, hiddenProj, hiddenTask],
+      // findActiveInScope вызывается в порядке desc (свежие первыми), затем реверсируется в asc.
+      rowsList: [ownProjOnly, hiddenTask, hiddenProj, portalWide, own],
       hiddenProjectIds: [PROJ_HIDDEN],
       hiddenTaskIds: [TASK_HIDDEN],
     });
     const ctxProj = { hostKind: 'project' as const, hostId: PROJ_A, projectId: null, nodeId: null };
 
     const forActor = await provider.rowsInScope(REG_ID, 'all', ctxProj, { actor });
-    expect(forActor.map((r) => r.id)).toEqual(['r1', 'r2']);
+    expect(forActor.map((r) => r.id)).toEqual(['r1', 'r2', 'r5']);
 
     const background = await provider.rowsInScope(REG_ID, 'all', ctxProj);
-    // Без актора (фоновый пересчёт): только строки без ограниченного контекста taskId/letterId и чужого проекта.
-    expect(background.map((r) => r.id)).toEqual(['r2']);
+    // Без актора (фоновый пересчёт): только строки без taskId/letterId/nodeId и не из чужого проекта.
+    expect(background.map((r) => r.id)).toEqual(['r2', 'r5']);
 
     const honest = await provider.rowsInScope(REG_ID, 'all', ctxProj, { unrestricted: true });
-    expect(honest.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4']);
+    expect(honest.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+
+    // isolateHostProject в честном кванторе отсекает чужие проекты и строки с taskId/letterId при scope='all'.
+    const isolated = await provider.rowsInScope(REG_ID, 'all', ctxProj, {
+      unrestricted: true,
+      isolateHostProject: true,
+    });
+    expect(isolated.map((r) => r.id)).toEqual(['r2', 'r5']);
   });
 });

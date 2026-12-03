@@ -53,10 +53,24 @@ async function buildRowContext(
       taskId,
       letterId,
       actorId: ctx.actor.id,
+      actorPermissions: ctx.actor.permissions,
       via,
     },
     hostValues: hostRecord?.values ?? {},
   };
+}
+
+/** Собирает UUID атрибутов, вычисленных формулой шага: для них разрешена
+ *  системная проверка существования ссылки; статические значения (`kind === 'value'`)
+ *  проверяются строго по видимости актора (#636). */
+function formulaFieldIds(writes: readonly StepFieldWrite[]): string[] {
+  const ids: string[] = [];
+  for (const write of writes) {
+    if (write.value.kind !== 'formula') continue;
+    const id = customFieldIdOfKey(write.field);
+    if (id) ids.push(id);
+  }
+  return ids;
 }
 
 /** Вычисляет динамические значения условий поиска строк реестра (константа / формула / кто нажал). */
@@ -185,11 +199,13 @@ export async function runAddRegistryRowStep(
     }
   }
   const { context } = await buildRowContext(ctx, runtime, via);
+  const trustedFieldIds = formulaFieldIds(step.writes);
   const created = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
     writer.addRowFromStep(tx, {
       registryId: step.registryId,
       values: customValues,
       context,
+      ...(trustedFieldIds.length > 0 ? { trustedFieldIds } : {}),
     }),
   );
 
@@ -202,7 +218,7 @@ export async function runAddRegistryRowStep(
         hostTarget.writeFields(
           tx,
           ctx.host.id,
-          { customFields: { [saveFieldId]: created.id } },
+          { customFields: { [saveFieldId]: created.id }, trustedFieldIds: [saveFieldId] },
           { actorId: ctx.actor.id },
         ),
       );
@@ -248,6 +264,7 @@ export async function runUpdateRegistryRowStep(
       ? []
       : await resolveRowFilters(runner, tx, step.where, path, step.kind, ctx);
   const refRowId = step.scope === 'ref_field' ? extractRefRowId(hostValues, step.refField) : null;
+  const trustedFieldIds = formulaFieldIds(step.writes);
 
   const updated = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
     writer.updateMatchingRowsFromStep(tx, {
@@ -258,6 +275,7 @@ export async function runUpdateRegistryRowStep(
       match: step.match,
       values: patchValues,
       context,
+      ...(trustedFieldIds.length > 0 ? { trustedFieldIds } : {}),
     }),
   );
   if (updated.length === 0) return entry(path, step.kind, []);

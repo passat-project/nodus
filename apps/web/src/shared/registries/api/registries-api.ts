@@ -23,6 +23,7 @@ import type {
 
 import { api } from '../../api-client.js';
 import { applyExtParams, type ListExtParams } from '../../views/list-ext/list-ext-query.js';
+import { patchRegistryCaches, patchRowPages, rollbackRegistryCaches } from './registry-cache.js';
 
 /**
  * REST-клиент и React Query хуки модуля реестров (#636):
@@ -85,7 +86,7 @@ export function useRegistry(id: string | null) {
   });
 }
 
-/** Создание реестра (только настройщик `workflow.manage`). */
+/** Создание реестра (только настройщик `workflow.manage`; ждёт серверного UUID). */
 export function useCreateRegistry() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -98,40 +99,83 @@ export function useCreateRegistry() {
   });
 }
 
-/** Обновление настроек реестра (имя, описание, права, форма, колонка подписи). */
+/** Обновление настроек реестра: оптимистично с откатом при ошибке (I4). */
 export function useUpdateRegistry() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateRegistryBody }) =>
       api<Registry>(`/registries/${id}`, { method: 'PATCH', body }),
+    onMutate: async ({ id, body }) => {
+      await queryClient.cancelQueries({ queryKey: registryKeys.all });
+      return patchRegistryCaches(
+        queryClient,
+        [...registryKeys.all, 'list'],
+        registryKeys.detail(id),
+        id,
+        (reg) => ({
+          ...reg,
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.description !== undefined ? { description: body.description } : {}),
+          ...(body.icon !== undefined ? { icon: body.icon } : {}),
+          ...(body.color !== undefined ? { color: body.color } : {}),
+          ...(body.access !== undefined ? { access: body.access } : {}),
+          ...(body.form !== undefined ? { form: body.form } : {}),
+          ...(body.titleFieldId !== undefined ? { titleFieldId: body.titleFieldId } : {}),
+        }),
+      );
+    },
+    onError: (_err, _vars, ctx) => rollbackRegistryCaches(queryClient, ctx),
     onSuccess: (updated) => {
       queryClient.setQueryData(registryKeys.detail(updated.id), updated);
-      void queryClient.invalidateQueries({ queryKey: registryKeys.all });
     },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: registryKeys.all }),
   });
 }
 
-/** Архивация реестра. */
+/** Архивация реестра: оптимистично с откатом при ошибке (I4). */
 export function useArchiveRegistry() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<Registry>(`/registries/${id}/archive`, { method: 'POST' }),
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: registryKeys.all });
+      const now = new Date().toISOString();
+      return patchRegistryCaches(
+        queryClient,
+        [...registryKeys.all, 'list'],
+        registryKeys.detail(id),
+        id,
+        (reg) => ({ ...reg, archivedAt: now }),
+      );
+    },
+    onError: (_err, _id, ctx) => rollbackRegistryCaches(queryClient, ctx),
     onSuccess: (updated) => {
       queryClient.setQueryData(registryKeys.detail(updated.id), updated);
-      void queryClient.invalidateQueries({ queryKey: registryKeys.all });
     },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: registryKeys.all }),
   });
 }
 
-/** Восстановление реестра из архива. */
+/** Восстановление реестра из архива: оптимистично с откатом при ошибке (I4). */
 export function useRestoreRegistry() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<Registry>(`/registries/${id}/restore`, { method: 'POST' }),
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: registryKeys.all });
+      return patchRegistryCaches(
+        queryClient,
+        [...registryKeys.all, 'list'],
+        registryKeys.detail(id),
+        id,
+        (reg) => ({ ...reg, archivedAt: null }),
+      );
+    },
+    onError: (_err, _id, ctx) => rollbackRegistryCaches(queryClient, ctx),
     onSuccess: (updated) => {
       queryClient.setQueryData(registryKeys.detail(updated.id), updated);
-      void queryClient.invalidateQueries({ queryKey: registryKeys.all });
     },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: registryKeys.all }),
   });
 }
 
@@ -209,26 +253,56 @@ export function useCreateRegistryRow(registryId: string) {
   });
 }
 
-/** Обновление колонок строки реестра. */
+/** Обновление колонок строки реестра: оптимистично с откатом при ошибке (I4). */
 export function useUpdateRegistryRow(registryId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ rowId, body }: { rowId: string; body: UpdateRegistryRowBody }) =>
       api<RegistryRow>(`/registries/${registryId}/rows/${rowId}`, { method: 'PATCH', body }),
-    onSuccess: () => {
+    onMutate: async ({ rowId, body }) => {
+      await queryClient.cancelQueries({ queryKey: registryKeys.rowsRoot(registryId) });
+      const prev = patchRowPages(queryClient, registryKeys.rowsRoot(registryId), (page) => ({
+        ...page,
+        items: page.items.map((row) => {
+          if (row.id !== rowId) return row;
+          const nextFields = { ...row.customFields };
+          for (const [k, v] of Object.entries(body.customFields ?? {})) {
+            if (v === null) delete nextFields[k];
+            else nextFields[k] = v;
+          }
+          return { ...row, customFields: nextFields };
+        }),
+      }));
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      for (const [key, data] of ctx?.prev ?? []) queryClient.setQueryData(key, data);
+    },
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: registryKeys.rowsRoot(registryId) });
       void queryClient.invalidateQueries({ queryKey: [...registryKeys.all, 'lookup', registryId] });
     },
   });
 }
 
-/** Удаление строки реестра. */
+/** Удаление строки реестра: оптимистично с откатом при ошибке (I4). */
 export function useDeleteRegistryRow(registryId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (rowId: string) =>
       api<void>(`/registries/${registryId}/rows/${rowId}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    onMutate: async (rowId) => {
+      await queryClient.cancelQueries({ queryKey: registryKeys.rowsRoot(registryId) });
+      const prev = patchRowPages(queryClient, registryKeys.rowsRoot(registryId), (page) => ({
+        ...page,
+        items: page.items.filter((row) => row.id !== rowId),
+      }));
+      return { prev };
+    },
+    onError: (_err, _rowId, ctx) => {
+      for (const [key, data] of ctx?.prev ?? []) queryClient.setQueryData(key, data);
+    },
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: registryKeys.rowsRoot(registryId) });
       void queryClient.invalidateQueries({ queryKey: [...registryKeys.all, 'lookup', registryId] });
     },

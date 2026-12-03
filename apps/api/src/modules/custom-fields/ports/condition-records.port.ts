@@ -48,6 +48,53 @@ export function singleSelection(records: ConditionRecordData[]): ConditionSelect
   return { records, overflowed: false };
 }
 
+/** Преобразование `FormulaRecordData` строки реестра в запись общей выборки (#636). */
+export function conditionRecordFromFormula(row: {
+  kind: FormulaHostKind;
+  id: string;
+  system: Readonly<Record<string, unknown>>;
+  placeId: string | null;
+  values: CustomFieldValues;
+  projectId: string | null;
+  parentId: string | null;
+  nodeId: string | null;
+  letterId?: string | null;
+}): ConditionRecordData {
+  return {
+    kind: row.kind,
+    id: row.id,
+    name: typeof row.system.title === 'string' && row.system.title ? row.system.title : row.id,
+    typeId: row.placeId,
+    stageId: null,
+    values: row.values,
+    projectId: row.projectId,
+    parentId: row.parentId,
+    nodeId: row.nodeId,
+    taskId: row.parentId,
+    letterId: row.letterId ?? null,
+  };
+}
+
+/** Восстановление записи общей выборки из снимка удалённой строки реестра (#636). */
+export function conditionRecordFromSnapshot(
+  id: string,
+  snapshot: NonNullable<ConditionHost['snapshot']>,
+): ConditionRecordData {
+  return {
+    kind: 'registry_row',
+    id,
+    name: id,
+    typeId: snapshot.typeId,
+    stageId: null,
+    values: snapshot.values,
+    projectId: snapshot.projectId,
+    parentId: snapshot.taskId ?? null,
+    nodeId: snapshot.nodeId,
+    taskId: snapshot.taskId ?? null,
+    letterId: snapshot.letterId ?? null,
+  };
+}
+
 /** Запись общей выборки: что нужно предикатам (тип/поля/стадия) и причинам. */
 export interface ConditionRecordData {
   kind: FormulaHostKind;
@@ -73,10 +120,15 @@ export interface ConditionRecordData {
 
 /** Запись-хост выборки: категория сущности движка маршрутов. `node` — папка
  *  дерева проекта (`node_created`/`node_field_changed`, #448/#38),
- *  `registry_row` — строка реестра (`registry_row_created`, #636). */
+ *  `registry_row` — строка реестра (`registry_row_created/updated/deleted`, #636). */
 export interface ConditionHost {
   kind: 'task' | 'letter' | 'node' | 'registry_row';
   id: string;
+  /** Снимок контекста удалённой строки из payload события `registry.row_deleted` (#636). */
+  snapshot?: Pick<
+    ConditionRecordData,
+    'typeId' | 'projectId' | 'nodeId' | 'taskId' | 'letterId' | 'values'
+  >;
 }
 
 export interface ConditionRecordsReader {

@@ -148,8 +148,11 @@ export class DefinitionsController {
   })
   @ApiParam({
     name: 'kind',
-    description: 'process-type | project-type | node-kind',
-    schema: { type: 'string', enum: ['process-type', 'project-type', 'node-kind'] },
+    description: 'process-type | project-type | node-kind | registry-kind',
+    schema: {
+      type: 'string',
+      enum: ['process-type', 'project-type', 'node-kind', 'registry-kind'],
+    },
   })
   @ApiParam({
     name: 'targetId',
@@ -181,8 +184,11 @@ export class DefinitionsController {
   })
   @ApiParam({
     name: 'kind',
-    description: 'process-type | project-type | node-kind',
-    schema: { type: 'string', enum: ['process-type', 'project-type', 'node-kind'] },
+    description: 'process-type | project-type | node-kind | registry-kind',
+    schema: {
+      type: 'string',
+      enum: ['process-type', 'project-type', 'node-kind', 'registry-kind'],
+    },
   })
   @ApiParam({
     name: 'targetId',

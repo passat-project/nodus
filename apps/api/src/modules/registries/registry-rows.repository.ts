@@ -158,7 +158,7 @@ export class RegistryRowsRepository {
         WHERE registry_id = ${registryId}::uuid AND letter_id IS NOT NULL`,
       db.$queryRaw<{ id: string }[]>`
         SELECT DISTINCT node_id AS id FROM registry_rows
-        WHERE registry_id = ${registryId}::uuid AND node_id IS NOT NULL AND project_id IS NULL`,
+        WHERE registry_id = ${registryId}::uuid AND node_id IS NOT NULL`,
     ]);
     return {
       taskIds: tasks.map((r) => r.id),

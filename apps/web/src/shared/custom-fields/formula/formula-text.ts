@@ -264,5 +264,5 @@ export function aggregateChipLabel(chip: FormulaAggregateChip): string {
 /** Подпись плашки ВПР по реестру (#636): «ВПР · #12 → #15». */
 export function registryLookupChipLabel(chip: FormulaRegistryLookupChip): string {
   const { matchAttr, returnAttr } = chip.lookup;
-  return `ВПР · #${matchAttr} → #${returnAttr}`;
+  return `${ui.registries.formula.lookupChipPrefix} · #${matchAttr} → #${returnAttr}`;
 }

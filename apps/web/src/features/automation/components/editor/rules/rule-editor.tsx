@@ -76,6 +76,16 @@ export function RuleEditor({
   const lookups = useStepLookups(doc, rule.steps);
   const types = lookups.types.filter((type) => type.archivedAt === null);
   const allowed = WORKFLOW_STEPS_BY_CATEGORY[category] as readonly string[];
+  // Для событий реестра (`registry_row_*`) хост — строка реестра: шаги
+  // уведомлений, сообщений в чат и создания задач от хоста не поддерживаются (#636).
+  const isRegistryRuleEvent =
+    rule.event.kind === 'registry_row_created' ||
+    rule.event.kind === 'registry_row_updated' ||
+    rule.event.kind === 'registry_row_deleted';
+  const registryBlockedSteps = new Set<CatalogStepKind>(['notify', 'post_message', 'create_tasks']);
+  const availableSteps = STEP_KINDS.filter(
+    (kind) => allowed.includes(kind) && (!isRegistryRuleEvent || !registryBlockedSteps.has(kind)),
+  );
   const setSteps = (next: CatalogStep[]) => onChange({ steps: next });
 
   return (
@@ -155,7 +165,7 @@ export function RuleEditor({
         {readOnly || steps.length >= STEP_LIMITS.steps ? null : (
           <AddRuleMenu
             label={ui.automation.steps.add}
-            items={STEP_KINDS.filter((kind) => allowed.includes(kind)).map((kind) => ({
+            items={availableSteps.map((kind) => ({
               id: kind,
               label: ui.automation.steps.kinds[kind],
               title: ui.automation.steps.kindHints[kind],

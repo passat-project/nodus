@@ -24,6 +24,8 @@ export interface StepRegistryRowContext {
   taskId: string | null;
   letterId: string | null;
   actorId: string;
+  /** Права актора из токена — для проверки видимости не-формульных ссылок (#636). */
+  actorPermissions?: readonly string[];
   via: AutomationVia;
 }
 
@@ -58,6 +60,8 @@ export interface RegistryStepWriter {
       registryId: string;
       values: Record<string, CustomFieldValue>;
       context: StepRegistryRowContext;
+      /** Поля, значения которых вычислены формулой шага (системная проверка существования). */
+      trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult>;
 
@@ -66,6 +70,8 @@ export interface RegistryStepWriter {
     tx: TransactionClient,
     params: StepRegistryRowLookup & {
       values: Record<string, CustomFieldValue | null>;
+      /** Поля, значения которых вычислены формулой шага (системная проверка существования). */
+      trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult[]>;
 

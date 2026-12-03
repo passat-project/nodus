@@ -66,6 +66,8 @@ function makeDeps(
     hiddenProjectIds?: string[];
     hiddenTaskIds?: string[];
     rowVisible?: boolean;
+    canView?: boolean;
+    flagEnabled?: boolean;
   } = {},
 ) {
   const foundRows = opts.foundRows ?? [makeRow()];
@@ -93,7 +95,7 @@ function makeDeps(
       canManage: false,
     })),
     viewerAccessFor: vi.fn(() => ({
-      canView: true,
+      canView: opts.canView ?? true,
       canCreate: true,
       canEdit: true,
       canDelete: true,
@@ -116,12 +118,14 @@ function makeDeps(
       ],
     })),
   };
+  const flags = { isEnabled: vi.fn(async () => opts.flagEnabled ?? true) };
 
   const provider = new RegistryNumberHostProvider(
     registries as unknown as RegistriesRepository,
     rows as unknown as RegistryRowsRepository,
     access as unknown as RegistryAccessService,
     projects as unknown as ProjectReader,
+    flags as never,
   );
   return { provider, tx, rows, registries, projects };
 }
@@ -199,8 +203,10 @@ describe('RegistryNumberHostProvider (#636)', () => {
     await provider.writeNumber(tx, 'registry_row', ROW_ID, FIELD_ID, '007');
     expect(rows.updateCustomFields).toHaveBeenCalledWith(ROW_ID, { [FIELD_ID]: '007' }, tx);
 
-    expect(await provider.resolveRef(tx, { entity: 'folder', id: REG_ID } as never)).toBeNull();
-    expect(await provider.resolveRef(tx, { entity: 'type', id: REG_ID })).toEqual({
+    expect(
+      await provider.resolveRef(tx, { entity: 'folder', id: REG_ID } as never, actor),
+    ).toBeNull();
+    expect(await provider.resolveRef(tx, { entity: 'type', id: REG_ID }, actor)).toEqual({
       entity: 'type',
       id: REG_ID,
       name: 'Журнал регистрации',
@@ -209,8 +215,19 @@ describe('RegistryNumberHostProvider (#636)', () => {
       deleted: false,
     });
 
+    // Скрытый реестр не раскрывает название постороннему пользователю (SEC-5).
+    const { provider: hiddenReg, tx: txHidden } = makeDeps({ canView: false });
+    expect(await hiddenReg.resolveRef(txHidden, { entity: 'type', id: REG_ID }, actor)).toEqual({
+      entity: 'type',
+      id: REG_ID,
+      name: 'Скрытый реестр',
+      path: [],
+      hidden: true,
+      deleted: false,
+    });
+
     const { provider: missingReg, tx: tx2 } = makeDeps({ registry: null });
-    expect(await missingReg.resolveRef(tx2, { entity: 'type', id: REG_ID })).toBeNull();
+    expect(await missingReg.resolveRef(tx2, { entity: 'type', id: REG_ID }, actor)).toBeNull();
 
     expect(await provider.countWithoutNumber(tx, [], FIELD_ID)).toBe(0);
     expect(await provider.countWithoutNumber(tx, [REG_ID], FIELD_ID)).toBe(7);

@@ -1,5 +1,6 @@
 import type { FormulaRegistryLookup } from '@nodus/contracts';
 
+import type { EvaluationBudget } from './evaluate-budget.js';
 import type { FormulaRecord, FormulaResolver, FormulaValue } from './types.js';
 
 /** Приводит значение к числу (число или сумма денег), если возможно. */
@@ -46,6 +47,7 @@ export function evaluateRegistryLookup(
   node: FormulaRegistryLookup,
   key: FormulaValue,
   resolver: FormulaResolver,
+  budget?: EvaluationBudget,
 ): FormulaValue {
   if (key === null || key === undefined) return null;
   const rows: readonly FormulaRecord[] =
@@ -55,6 +57,7 @@ export function evaluateRegistryLookup(
   if (node.mode === 'exact') {
     // Берём самую свежую подходящую строку (rows упорядочены по возрастанию createdAt).
     for (let i = rows.length - 1; i >= 0; i -= 1) {
+      budget?.consume();
       const row = rows[i]!;
       if (valuesEqual(row.value(node.matchAttr), key)) {
         const result = row.value(node.returnAttr);
@@ -66,6 +69,7 @@ export function evaluateRegistryLookup(
 
   if (node.upperAttr !== undefined) {
     for (let i = rows.length - 1; i >= 0; i -= 1) {
+      budget?.consume();
       const row = rows[i]!;
       const lowCmp = compareOrdered(key, row.value(node.matchAttr));
       const highCmp = compareOrdered(key, row.value(node.upperAttr));
@@ -81,6 +85,7 @@ export function evaluateRegistryLookup(
   let bestRow: FormulaRecord | null = null;
   let bestBound: FormulaValue | undefined;
   for (const row of rows) {
+    budget?.consume();
     const bound = row.value(node.matchAttr);
     const cmp = compareOrdered(key, bound);
     if (cmp === null || cmp < 0) continue;

@@ -175,7 +175,12 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
         break;
       }
       case 'registry_lookup': {
-        if (dep.registryId) add(`registry:${dep.registryId}`, dep.number ?? null);
+        if (dep.registryId) {
+          add(`registry:${dep.registryId}`, null);
+          if (dep.number !== undefined) {
+            add(`registry:${dep.registryId}:${dep.number}`, dep.number);
+          }
+        }
         break;
       }
       default:

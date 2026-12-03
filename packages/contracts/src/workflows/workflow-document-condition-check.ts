@@ -22,6 +22,9 @@ import type {
  * сервер — без фактов проверки пропускаются.
  */
 
+/** Шаблон проверки UUID для черновиковых `registryId` в условиях выборки (#636). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Совместимость оператора с типом атрибута (#635): матрица редактора и
  *  публикации — один источник, иначе редактор предложит непубликуемое. */
 export const CONDITION_FIELD_OPS_BY_TYPE: Readonly<
@@ -201,6 +204,9 @@ export function checkQuery(
     !opts.conditionNodeKindFacts.has(query.subject.folderTypeId)
   ) {
     problems.push({ code: 'condition_folder_type_unknown', severity: 'error', ...refs });
+  }
+  if (query.subject.kind === 'registry_rows' && !UUID_RE.test(query.subject.registryId)) {
+    problems.push({ code: 'rule_registry_missing', severity: 'error', ...refs });
   }
   // Поле-ссылка (ref_field): атрибут хоста — существует и привязан к типу
   // маршрута (механизм checkKey: unknown/not_in_type); тип атрибута обязан

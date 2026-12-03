@@ -58,6 +58,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       registryId: string;
       values: Record<string, CustomFieldValue>;
       context: StepRegistryRowContext;
+      trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult> {
     const registry = await this.requireActiveRegistry(params.registryId, tx);
@@ -66,14 +67,21 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       tx,
     );
     const sanitizedValues = stripReadOnlyOnCreate(defs, params.values, registry.id);
-    const systemActor = { id: params.context.actorId, permissions: [] as string[] };
+    const stepActor = {
+      id: params.context.actorId,
+      permissions: params.context.actorPermissions ?? [],
+    };
+    const trustedFieldIds =
+      params.trustedFieldIds && params.trustedFieldIds.length > 0
+        ? new Set(params.trustedFieldIds)
+        : undefined;
     const prepared = await this.cfRegistry.prepareCreate(
       {
         target: { kind: 'registry_kind', id: registry.id },
         input: sanitizedValues,
         authorId: params.context.actorId,
-        actor: systemActor,
-        trusted: true,
+        actor: stepActor,
+        ...(trustedFieldIds ? { trustedFieldIds } : {}),
       },
       tx,
     );
@@ -142,6 +150,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     tx: TransactionClient,
     params: StepRegistryRowLookup & {
       values: Record<string, CustomFieldValue | null>;
+      trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult[]> {
     const registry = await this.requireActiveRegistry(params.registryId, tx);
@@ -152,7 +161,14 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       { target: { kind: 'registry_kind', id: registry.id } },
       tx,
     );
-    const systemActor = { id: params.context.actorId, permissions: [] as string[] };
+    const stepActor = {
+      id: params.context.actorId,
+      permissions: params.context.actorPermissions ?? [],
+    };
+    const trustedFieldIds =
+      params.trustedFieldIds && params.trustedFieldIds.length > 0
+        ? new Set(params.trustedFieldIds)
+        : undefined;
     const patchKeys = Object.keys(params.values);
     // Колонка с формулой привязки на уровне реестра не пишется шагом (решение #660).
     const boundFormulaIds = new Set(
@@ -191,8 +207,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
           target: { kind: 'registry_kind', id: registry.id },
           current: (row.customFields ?? {}) as Record<string, CustomFieldValue>,
           patch: params.values,
-          actor: systemActor,
-          trusted: true,
+          actor: stepActor,
+          ...(trustedFieldIds ? { trustedFieldIds } : {}),
         },
         tx,
       );

@@ -181,19 +181,24 @@ describe('RegistriesService (#636)', () => {
     expect(bus2.emit).toHaveBeenCalledTimes(1);
   });
 
-  it('list: фильтрует недоступные и учитывает includeArchived только для canManage', async () => {
-    const active = makeRecord({ id: REG_ID, name: 'Активный' });
+  it('list: фильтрует недоступные (fail-closed по умолчанию) и учитывает includeArchived только для canManage', async () => {
+    const active = makeRecord({
+      id: REG_ID,
+      name: 'Активный',
+      accessJson: {
+        ...DEFAULT_REGISTRY_ACCESS,
+        view: { mode: 'all', roleIds: [], departmentIds: [], userIds: [] },
+      } as never,
+    });
     const archived = makeRecord({
       id: '00000000-0000-4000-8000-000000000011',
       name: 'Архивный',
       archivedAt: NOW,
     });
+    // Дефолтный DEFAULT_REGISTRY_ACCESS теперь fail-closed — обычный пользователь его не видит.
     const restricted = makeRecord({
       id: '00000000-0000-4000-8000-000000000012',
-      accessJson: {
-        ...DEFAULT_REGISTRY_ACCESS,
-        view: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
-      } as never,
+      accessJson: DEFAULT_REGISTRY_ACCESS as never,
     });
     const { service, repo } = makeDeps([active, restricted]);
     expect(await service.list(regularUser, { includeArchived: true })).toHaveLength(1);
@@ -265,5 +270,32 @@ describe('RegistriesService (#636)', () => {
     const restored = await okSvc.restore(admin, REG_ID);
     expect(restored.archivedAt).toBeNull();
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('create/update: контролирует лимит maxRegistries (409) и привязку titleFieldId/form (422)', async () => {
+    const { repo, access, eventBus } = makeDeps([makeRecord()]);
+    const repoWithCount = { ...repo, countAll: vi.fn(async () => 200) };
+    const cfRegistry = {
+      definitions: vi.fn(async () => [{ id: '11111111-1111-4111-8111-111111111111' }]),
+    };
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+    const svc = new RegistriesService(
+      repoWithCount as unknown as RegistriesRepository,
+      access as unknown as RegistryAccessService,
+      txRunner as unknown as TransactionRunner,
+      eventBus as unknown as EventBus,
+      cfRegistry as never,
+    );
+    await expect(svc.create(admin, { name: 'Лишний' })).rejects.toMatchObject({ httpStatus: 409 });
+    repoWithCount.countAll.mockResolvedValue(1);
+    await expect(
+      svc.create(admin, {
+        name: 'С чужим полем',
+        titleFieldId: '22222222-2222-4222-8222-222222222222',
+      }),
+    ).rejects.toMatchObject({ httpStatus: 422 });
+    await expect(
+      svc.update(admin, REG_ID, { titleFieldId: '22222222-2222-4222-8222-222222222222' }),
+    ).rejects.toMatchObject({ httpStatus: 422 });
   });
 });

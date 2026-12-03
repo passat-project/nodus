@@ -128,7 +128,7 @@ function evaluateNode(
       );
     case 'registry_lookup': {
       const key = evaluateNode(node.lookup, resolver, budget);
-      return evaluateRegistryLookup(node, key, resolver);
+      return evaluateRegistryLookup(node, key, resolver, budget);
     }
   }
 }

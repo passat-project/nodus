@@ -104,7 +104,7 @@ export class ProjectStructureMoveService {
       // Формульное состояние — сразу в DTO переноса: карточка не должна
       // оставаться редактируемой до фонового пересчёта.
       const state = (
-        await this.formulas.stateFor('node', [node.id], tx, new Map([[node.id, node.kindId]]))
+        await this.formulas.stateFor('node', [node.id], tx, new Map([[node.id, node.kindId]]), user)
       ).get(node.id);
       return nodeToDto(moved, null, state);
     });

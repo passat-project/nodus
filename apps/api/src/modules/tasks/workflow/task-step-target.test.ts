@@ -103,8 +103,8 @@ describe('TaskStepTarget: поля шага (#634)', () => {
         customFields: { [fieldId]: 'значение' },
       },
       ['deadline', 'priority'],
-      // Замки записи и формульные ячейки действуют; trustedFields позволяет шагу писать ссылки-записи.
-      { trustedFields: true },
+      // Без trustedFieldIds системный обход не включается — ссылки проверяются по актору (SEC-3).
+      {},
     );
   });
 

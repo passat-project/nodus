@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldType,
@@ -20,7 +19,6 @@ import { FormulaFunctionsPanel } from './formula-functions-panel.js';
 import { FormulaLine } from './formula-line.js';
 import { FormulaLookupDialog } from './formula-lookup-dialog.js';
 import { FormulaPalette } from './formula-palette.js';
-import { nextChipKey } from './formula-text.js';
 import { useTypeFormulaEditor } from './use-type-formula-editor.js';
 
 /**
@@ -64,13 +62,17 @@ export function TypeFormulaDialog({
     empty,
     issues,
     aggregateDialog,
-    setAggregateDialog,
+    openNewAggregate,
+    closeAggregateDialog,
+    applyAggregate,
+    lookupDialog,
+    openNewLookup,
+    closeLookupDialog,
+    applyLookup,
     closeAutocomplete,
     autocomplete,
     insertText,
     insertField,
-    insertChip,
-    insertAggregate,
     applyAutocomplete,
     handleInput,
     handleKeyDown,
@@ -86,7 +88,6 @@ export function TypeFormulaDialog({
     onSave,
     onClose,
   });
-  const [lookupOpen, setLookupOpen] = useState(false);
 
   return (
     <>
@@ -134,15 +135,13 @@ export function TypeFormulaDialog({
                 <FormulaPalette
                   groups={groups}
                   onInsertField={insertField}
-                  onInsertAggregate={(aggregate) =>
-                    setAggregateDialog({ open: true, initial: aggregate, key: null })
-                  }
+                  onInsertAggregate={openNewAggregate}
                 />
               </aside>
               <FormulaFunctionsPanel
                 onInsertText={insertText}
-                onOpenAggregate={() => setAggregateDialog({ open: true, initial: null, key: null })}
-                onOpenLookup={() => setLookupOpen(true)}
+                onOpenAggregate={() => openNewAggregate(null)}
+                onOpenLookup={openNewLookup}
               />
             </div>
           </div>
@@ -172,20 +171,17 @@ export function TypeFormulaDialog({
         hostKind={hostKind}
         definitions={definitions.data ?? []}
         kinds={kinds.data ?? []}
-        onClose={() => setAggregateDialog({ open: false, initial: null, key: null })}
-        onApply={insertAggregate}
+        onClose={closeAggregateDialog}
+        onApply={applyAggregate}
       />
-      {lookupOpen ? (
+      {lookupDialog.open ? (
         <FormulaLookupDialog
           open
-          initial={null}
+          initial={lookupDialog.initial}
           ownDefinitions={ownDefinitions}
           allDefinitions={definitions.data ?? []}
-          onClose={() => setLookupOpen(false)}
-          onApply={(lookup) => {
-            insertChip({ type: 'registry_lookup', key: nextChipKey(), lookup });
-            setLookupOpen(false);
-          }}
+          onClose={closeLookupDialog}
+          onApply={applyLookup}
         />
       ) : null}
     </>

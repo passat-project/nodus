@@ -82,8 +82,18 @@ export async function resolveRowCreateContext(
     projectId = nodeRef.projectId;
   }
 
-  if (projectId) await ports.projects.assertTaskProjectVisible(user, projectId);
-  if (projectId && nodeId) await ports.projects.assertNodeAllowed(projectId, nodeId);
+  // Единый 404 без оракула секретности проекта или принадлежности папки (#636, SEC-7/SEC-8).
+  if (projectId) {
+    const visibleProjects = await ports.projects.refsFor(user, [projectId]);
+    if (visibleProjects.length === 0) throw failScope('Project not accessible');
+  }
+  if (projectId && nodeId) {
+    try {
+      await ports.projects.assertNodeAllowed(projectId, nodeId);
+    } catch {
+      throw failScope('Node not accessible');
+    }
+  }
 
   return { projectId, nodeId, taskId, letterId };
 }

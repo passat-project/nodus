@@ -65,7 +65,7 @@ export function computeRegistryRowDisplayTitle(
   return `${registry.name} #${rowId.slice(0, 8)}`;
 }
 
-/** Собирает id ссылок, реально встречающихся в значениях одной строки, для фильтрации общего пула refs. */
+/** Собирает id ссылок (включая `currencyId` денежных значений) одной строки для фильтрации пула refs. */
 function collectRowRefIds(values: Record<string, CustomFieldValue>): Set<string> {
   const ids = new Set<string>();
   for (const val of Object.values(values)) {
@@ -75,6 +75,13 @@ function collectRowRefIds(values: Record<string, CustomFieldValue>): Set<string>
       for (const item of val) {
         if (typeof item === 'string') ids.add(item);
       }
+    } else if (
+      val &&
+      typeof val === 'object' &&
+      'currencyId' in val &&
+      typeof (val as { currencyId: unknown }).currencyId === 'string'
+    ) {
+      ids.add((val as { currencyId: string }).currencyId);
     }
   }
   return ids;

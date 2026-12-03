@@ -1,7 +1,8 @@
-import { Inject, Injectable, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { isFieldFormSlot, type CustomFieldValue, type RegistryRef } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -22,6 +23,7 @@ import { RegistryRowsRepository } from '../registry-rows.repository.js';
  * Реализация read-порта реестров (`REGISTRY_READER`, #636):
  * обслуживает `custom-fields` (ссылки `registry_row`, usage, очистка форм),
  * `views` (права на реестр) и навигацию (доступность вкладки «Реестры»).
+ * Соблюдает фичефлаг `registries` (I10) — при выключенном модуле отвечает fail-closed.
  */
 @Injectable()
 export class RegistryReaderProvider implements RegistryReader {
@@ -31,9 +33,15 @@ export class RegistryReaderProvider implements RegistryReader {
     private readonly access: RegistryAccessService,
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
 
+  private async isModuleEnabled(): Promise<boolean> {
+    return this.flags ? this.flags.isEnabled('registries') : true;
+  }
+
   async listRefs(ids?: readonly string[], tx?: TransactionClient): Promise<RegistryRef[]> {
+    if (!(await this.isModuleEnabled())) return [];
     const list = await this.registries.findAll({ includeArchived: Boolean(ids), ids }, tx);
     return list.map((r) => ({
       id: r.id,
@@ -45,11 +53,13 @@ export class RegistryReaderProvider implements RegistryReader {
   }
 
   async existsActive(id: string, tx?: TransactionClient): Promise<boolean> {
+    if (!(await this.isModuleEnabled())) return false;
     const reg = await this.registries.findById(id, tx);
     return reg !== null && reg.archivedAt === null;
   }
 
-  countRowsWithField(fieldId: string, tx?: TransactionClient): Promise<number> {
+  async countRowsWithField(fieldId: string, tx?: TransactionClient): Promise<number> {
+    if (!(await this.isModuleEnabled())) return 0;
     return this.rows.countWithField(fieldId, tx);
   }
 
@@ -57,6 +67,7 @@ export class RegistryReaderProvider implements RegistryReader {
     fieldId: string,
     tx?: TransactionClient,
   ): Promise<RegistryFormUsageInfo[]> {
+    if (!(await this.isModuleEnabled())) return [];
     const list = await this.registries.findAll({ includeArchived: true }, tx);
     const result: RegistryFormUsageInfo[] = [];
     for (const reg of list) {
@@ -82,6 +93,7 @@ export class RegistryReaderProvider implements RegistryReader {
     actor: ProjectActor,
     tx?: TransactionClient,
   ): Promise<boolean> {
+    if (!(await this.isModuleEnabled())) return false;
     const reg = await this.registries.findById(registryId, tx);
     if (!reg || reg.archivedAt) return false;
     const accessActor = await this.access.resolveActor(actor, tx);
@@ -98,6 +110,7 @@ export class RegistryReaderProvider implements RegistryReader {
     registryId: string,
     tx?: TransactionClient,
   ): Promise<boolean> {
+    if (!(await this.isModuleEnabled())) return false;
     const reg = await this.registries.findById(registryId, tx);
     if (!reg || reg.archivedAt) return false;
     const row = await this.rows.findById(registryId, rowId, tx);
@@ -109,8 +122,8 @@ export class RegistryReaderProvider implements RegistryReader {
     rowIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<RegistryRowRefInfo[]> {
-    // Fail-closed: без актора ссылки на строки реестров не раскрываются.
-    if (!actor || rowIds.length === 0) return [];
+    // Fail-closed: без актора или при выключенном флаге ссылки на строки не раскрываются.
+    if (!actor || rowIds.length === 0 || !(await this.isModuleEnabled())) return [];
     const foundRows = await this.rows.findManyByIds([...new Set(rowIds)], tx);
     if (foundRows.length === 0) return [];
 
@@ -141,6 +154,7 @@ export class RegistryReaderProvider implements RegistryReader {
   }
 
   async hasAccessibleRegistry(actor: ProjectActor): Promise<boolean> {
+    if (!(await this.isModuleEnabled())) return false;
     const accessActor = await this.access.resolveActor(actor);
     if (accessActor.canManage) return true;
     const regs = await this.registries.findAll({ includeArchived: false });
@@ -148,6 +162,7 @@ export class RegistryReaderProvider implements RegistryReader {
   }
 
   async canViewRegistry(registryId: string, actor: ProjectActor): Promise<boolean> {
+    if (!(await this.isModuleEnabled())) return false;
     const reg = await this.registries.findById(registryId);
     if (!reg) return false;
     const accessActor = await this.access.resolveActor(actor);

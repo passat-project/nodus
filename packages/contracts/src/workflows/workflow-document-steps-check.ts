@@ -154,6 +154,12 @@ export function checkStepProblems(
       ref: { ruleId: rule.id },
       action: true,
       prefix: `${index + 1}.`,
+      host:
+        rule.event.kind === 'registry_row_created' ||
+        rule.event.kind === 'registry_row_updated' ||
+        rule.event.kind === 'registry_row_deleted'
+          ? ('registry_row' as FormulaHostKind)
+          : hostOf(category),
       // «Запись события» (#463): созданная задача у событий «созданная
       // задача получила итог / вернулась в работу».
       eventRecord: (CREATED_RECORD_RULE_EVENTS as readonly string[]).includes(rule.event.kind),
@@ -168,13 +174,14 @@ export function checkStepProblems(
       ref: owner.ref,
       eventRecord: 'eventRecord' in owner && owner.eventRecord === true,
     };
+    const ownerHost = 'host' in owner ? owner.host : hostOf(category);
     owner.steps.forEach((step, index) => {
       // Путь шага — с номером правила у правил (#448). Окна у правила нет:
       // его шаги, как вложенные в цикл, не могут спрашивать ввод (#436).
       checkStep(
         step,
         `${owner.prefix}${index + 1}`,
-        hostOf(category),
+        ownerHost,
         owner.action,
         'ruleId' in owner.ref,
         ctx,
@@ -250,6 +257,13 @@ function checkStep(
   // Словарь категории у переходов проверяет checkCategoryDictionary; у
   // действия — здесь (действие появилось позже словаря).
   if (inAction && !allowed.includes(step.kind)) push(ctx, 'step_not_in_category', path);
+  // Хост-строка реестра не имеет карточки задачи/письма: уведомления, чат и создание задач недоступны.
+  if (
+    host === 'registry_row' &&
+    (step.kind === 'notify' || step.kind === 'post_message' || step.kind === 'create_tasks')
+  ) {
+    push(ctx, 'step_not_in_category', path);
+  }
   if (inAction && (TRANSITION_ONLY_STEP_KINDS as readonly string[]).includes(step.kind)) {
     push(ctx, 'step_not_for_action', path);
   }
@@ -375,6 +389,9 @@ function checkSelection(
   // связи): ошибка даже в маршруте задачи. О неподходящей выборке уже сказано
   // выше — не повторяем тот же код дважды.
   if (supported && targetKind === 'letter' && !LETTER_STEP_KINDS.includes(kind)) {
+    push(ctx, 'step_target_unsupported', path);
+  }
+  if (supported && targetKind === 'registry_row') {
     push(ctx, 'step_target_unsupported', path);
   }
   // Поле-ссылка на проект/узел структуры (#634): шаги меняют задачи и письма,

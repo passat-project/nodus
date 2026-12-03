@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { CustomFieldValues } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type { FormulaRecordData } from '../../custom-fields/ports/record-values.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type {
   RegistryFormulaReadOptions,
   RegistryFormulaValues,
@@ -11,6 +13,12 @@ import type {
 import { RegistriesRepository } from '../registries.repository.js';
 import { parseRegistryAccess, RegistryAccessService } from '../registry-access.service.js';
 import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows.repository.js';
+
+/** Анонимный актор без прав: `viewScopeFor` отдаёт в `hiddenProjectIds` ровно все секретные проекты. */
+const PUBLIC_PROJECTS_PROBE = { id: '00000000-0000-0000-0000-000000000000', permissions: [] };
+
+/** Размер страницы keyset-обхода при выборке строк реестра для ВПР и общей выборки. */
+const FORMULA_SCAN_PAGE = 500;
 
 /** Преобразует запись `registry_rows` в `FormulaRecordData`. */
 function toFormulaRecord(row: RegistryRowRecord): FormulaRecordData {
@@ -33,11 +41,13 @@ function toFormulaRecord(row: RegistryRowRecord): FormulaRecordData {
 
 /**
  * Реализация порта чтения строк реестров для движка формул (#632/#636) и общей выборки (#635).
- * Гарантирует соблюдение прав реестра и контекстной видимости:
+ * Гарантирует соблюдение фичефлага `registries` (I10), прав реестра и контекстной видимости:
  * - с актором: invoker-rights (`canView`, `archivedAt`, скрытые проекты/задачи/письма/папки);
- * - `unrestricted: true` (ТОЛЬКО честный квантор #635): все строки неархивного реестра;
- * - без актора и без `unrestricted` (фоновый пересчёт материализованной ячейки): fail-closed —
- *   только неархивные реестры с `view.mode === 'all'` и строки без контекста задачи/письма.
+ * - `unrestricted: true` (ТОЛЬКО честный квантор #635): строки неархивного реестра
+ *   (с изоляцией чужих проектов при `isolateHostProject`);
+ * - без актора и без `unrestricted` (фоновый пересчёт / `PUT .../formula`): строгий fail-closed —
+ *   только открытый неархивный реестр (`view.mode === 'all'`), без `taskId`/`letterId`/`nodeId`
+ *   и только открытые (не секретные) проекты.
  */
 @Injectable()
 export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
@@ -45,13 +55,28 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     private readonly registries: RegistriesRepository,
     private readonly rows: RegistryRowsRepository,
     private readonly access: RegistryAccessService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
+
+  private async isModuleEnabled(): Promise<boolean> {
+    if (!this.flags) return true;
+    return this.flags.isEnabled('registries');
+  }
+
+  /** Множество секретных проектов портала (fail-closed при отсутствии порта `projects`). */
+  private async secretProjectIds(): Promise<ReadonlySet<string> | null> {
+    if (!this.projects) return null;
+    const scope = await this.projects.viewScopeFor(PUBLIC_PROJECTS_PROBE);
+    return new Set(scope.hiddenProjectIds);
+  }
 
   async record(
     rowId: string,
     opts?: RegistryFormulaReadOptions,
     tx?: TransactionClient,
   ): Promise<FormulaRecordData | null> {
+    if (!(await this.isModuleEnabled())) return null;
     const row = await this.rows.findByRowId(rowId, tx);
     if (!row) return null;
     const reg = await this.registries.findById(row.registryId, tx);
@@ -70,10 +95,14 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       return toFormulaRecord(row);
     }
 
-    // Фоновый режим (без актора): fail-closed — только открытый неархивный реестр
-    // и строки без потенциально ограниченного контекста задачи/письма.
+    // Фоновый режим (без актора): только открытый неархивный реестр, без task/letter/node
+    // и без секретного проекта (SEC-1).
     if (reg.archivedAt || parseRegistryAccess(reg.accessJson).view.mode !== 'all') return null;
-    if (row.taskId !== null || row.letterId !== null) return null;
+    if (row.taskId !== null || row.letterId !== null || row.nodeId !== null) return null;
+    if (row.projectId !== null) {
+      const secrets = await this.secretProjectIds();
+      if (!secrets || secrets.has(row.projectId)) return null;
+    }
     return toFormulaRecord(row);
   }
 
@@ -84,6 +113,7 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     opts?: RegistryFormulaReadOptions & { limit?: number },
     tx?: TransactionClient,
   ): Promise<FormulaRecordData[]> {
+    if (!(await this.isModuleEnabled())) return [];
     const reg = await this.registries.findById(registryId, tx);
     if (!reg) return [];
 
@@ -97,32 +127,74 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       return [];
     }
 
-    const query: Parameters<RegistryRowsRepository['findActiveInScope']>[0] = {
+    const targetLimit = opts?.limit ?? 501;
+    const baseQuery: Omit<Parameters<RegistryRowsRepository['findActiveInScope']>[0], 'after'> = {
       registryId,
-      limit: opts?.limit ?? 501,
-      orderDir: 'asc',
+      limit: Math.min(Math.max(targetLimit, 1), FORMULA_SCAN_PAGE),
+      // Читаем с конца (самые свежие — первыми), чтобы на реестрах >500 строк не терять свежие записи.
+      orderDir: 'desc',
     };
 
     if (scope === 'self') {
-      if (host.hostKind === 'task') query.taskId = host.hostId;
-      else if (host.hostKind === 'letter') query.letterId = host.hostId;
-      else if (host.hostKind === 'node') query.nodeId = host.hostId;
-      else if (host.hostKind === 'project') query.projectId = host.hostId;
+      if (host.hostKind === 'task') baseQuery.taskId = host.hostId;
+      else if (host.hostKind === 'letter') baseQuery.letterId = host.hostId;
+      else if (host.hostKind === 'node') baseQuery.nodeId = host.hostId;
+      else if (host.hostKind === 'project') baseQuery.projectId = host.hostId;
       else return [];
     } else if (scope === 'folder') {
       const folderId = host.hostKind === 'node' ? host.hostId : host.nodeId;
       if (!folderId) return [];
-      query.nodeId = folderId;
+      baseQuery.nodeId = folderId;
     } else if (scope === 'project') {
       const projId = host.hostKind === 'project' ? host.hostId : host.projectId;
       if (!projId) return [];
-      query.projectId = projId;
+      baseQuery.projectId = projId;
     }
 
-    const found = await this.rows.findActiveInScope(query, tx);
+    const hostProject = host.hostKind === 'project' ? host.hostId : host.projectId;
+    const predicate = await this.buildRowPredicate(registryId, scope, hostProject, opts);
+    if (!predicate) return [];
 
+    // Потолок сканирования (защита от DoS при множестве скрытых строк).
+    const maxScan = Math.max(targetLimit * 5, 2500);
+    const collected: RegistryRowRecord[] = [];
+    let scanned = 0;
+    let after: { createdAt: Date; id: string } | undefined;
+
+    while (collected.length < targetLimit && scanned < maxScan) {
+      const page = await this.rows.findActiveInScope({ ...baseQuery, after }, tx);
+      if (page.length === 0) break;
+      scanned += page.length;
+      for (const row of page) {
+        if (!predicate(row)) continue;
+        collected.push(row);
+        if (collected.length >= targetLimit) break;
+      }
+      if (page.length < baseQuery.limit) break;
+      const last = page[page.length - 1]!;
+      after = { createdAt: last.createdAt, id: last.id };
+    }
+
+    // Возвращаем в порядке возрастания createdAt (последняя — самая свежая для evaluateRegistryLookup).
+    return collected.reverse().map(toFormulaRecord);
+  }
+
+  /** Строит предикат видимости строки для выбранного режима (`unrestricted` / `actor` / фон). */
+  private async buildRowPredicate(
+    registryId: string,
+    scope: 'self' | 'folder' | 'project' | 'all',
+    hostProject: string | null,
+    opts?: RegistryFormulaReadOptions,
+  ): Promise<((row: RegistryRowRecord) => boolean) | null> {
     if (opts?.unrestricted) {
-      return found.map(toFormulaRecord);
+      if (opts.isolateHostProject && scope === 'all') {
+        // Изоляция межпроектного оракула при `scope: 'all'` в общей выборке #635.
+        return (row) =>
+          (row.projectId === null || row.projectId === hostProject) &&
+          row.taskId === null &&
+          row.letterId === null;
+      }
+      return () => true;
     }
 
     if (opts?.actor) {
@@ -131,27 +203,24 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       const hiddenTasks = new Set(visibility.hiddenTaskIds);
       const hiddenLetters = new Set(visibility.hiddenLetterIds ?? []);
       const hiddenNodes = new Set(visibility.hiddenNodeIds ?? []);
-      return found
-        .filter((row) => {
-          if (row.projectId && hiddenProjects.has(row.projectId)) return false;
-          if (row.taskId && hiddenTasks.has(row.taskId)) return false;
-          if (row.letterId && hiddenLetters.has(row.letterId)) return false;
-          if (row.nodeId && hiddenNodes.has(row.nodeId)) return false;
-          return true;
-        })
-        .map(toFormulaRecord);
+      return (row) => {
+        if (row.projectId && hiddenProjects.has(row.projectId)) return false;
+        if (row.taskId && hiddenTasks.has(row.taskId)) return false;
+        if (row.letterId && hiddenLetters.has(row.letterId)) return false;
+        if (row.nodeId && hiddenNodes.has(row.nodeId)) return false;
+        return true;
+      };
     }
 
-    // Без актора (материализованная общая ячейка): только строки без проекта или своего проекта,
-    // и без контекста задачи/письма (может быть конфиденциальной/личной).
-    const hostProject = host.hostKind === 'project' ? host.hostId : host.projectId;
-    return found
-      .filter(
-        (row) =>
-          (row.projectId === null || row.projectId === hostProject) &&
-          row.taskId === null &&
-          row.letterId === null,
-      )
-      .map(toFormulaRecord);
+    // Фоновый режим (без актора): только без task/letter/node, в пределах своего/общего открытого проекта.
+    const secrets = await this.secretProjectIds();
+    return (row) => {
+      if (row.taskId !== null || row.letterId !== null || row.nodeId !== null) return false;
+      if (row.projectId !== null) {
+        if (!secrets || secrets.has(row.projectId)) return false;
+        if (row.projectId !== hostProject) return false;
+      }
+      return true;
+    };
   }
 }

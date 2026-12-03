@@ -54,7 +54,7 @@ describe('контекст формул для реестров и ссылок 
       { kind: 'registry_lookup', registryId: REG_ID },
     ];
     const actor = { id: 'u1', permissions: [] };
-    const cache = await preloadRegistryLookups(
+    const { cache, overflowed } = await preloadRegistryLookups(
       port,
       deps,
       'task',
@@ -63,13 +63,14 @@ describe('контекст формул для реестров и ссылок 
       undefined,
     );
 
+    expect(overflowed).toBe(false);
     expect(rowsInScope).toHaveBeenCalledTimes(2);
     expect(rowsInScope).toHaveBeenNthCalledWith(
       1,
       REG_ID,
       'project',
       { hostKind: 'task', hostId: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
-      { actor, limit: FORMULA_LIMITS.selection },
+      { actor, limit: FORMULA_LIMITS.selection + 1 },
       undefined,
     );
     expect(rowsInScope).toHaveBeenNthCalledWith(
@@ -77,11 +78,27 @@ describe('контекст формул для реестров и ссылок 
       REG_ID,
       'all',
       { hostKind: 'task', hostId: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
-      { actor, limit: FORMULA_LIMITS.selection },
+      { actor, limit: FORMULA_LIMITS.selection + 1 },
       undefined,
     );
     expect(cache.get(`${REG_ID}:project`)).toEqual([row]);
     expect(cache.get(`${REG_ID}:all`)).toEqual([row]);
+
+    // Переполнение (> FORMULA_LIMITS.selection) фиксируется флагом overflowed и обрезает кеш.
+    const bigRows = Array.from({ length: FORMULA_LIMITS.selection + 1 }, (_, i) =>
+      makeRecord({ kind: 'registry_row', id: `r-${i}` }),
+    );
+    rowsInScope.mockResolvedValueOnce(bigRows);
+    const over = await preloadRegistryLookups(
+      port,
+      [{ kind: 'registry_lookup', registryId: REG_ID, registryScope: 'project' }],
+      'task',
+      { id: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
+      actor,
+      undefined,
+    );
+    expect(over.overflowed).toBe(true);
+    expect(over.cache.get(`${REG_ID}:project`)).toHaveLength(FORMULA_LIMITS.selection);
 
     const empty = await preloadRegistryLookups(
       undefined,
@@ -91,7 +108,8 @@ describe('контекст формул для реестров и ссылок 
       undefined,
       undefined,
     );
-    expect(empty.size).toBe(0);
+    expect(empty.cache.size).toBe(0);
+    expect(empty.overflowed).toBe(false);
   });
 
   it('folderChainOf, nearestFolderOf и withOverride: обход дерева и подмена папки', () => {
@@ -227,7 +245,8 @@ describe('контекст формул для реестров и ссылок 
         { key: `system:registry_row:${TARGET_ID}`, attrNumber: null },
         { key: `v:task:${relatedRow.id}:7`, attrNumber: 7 },
         { key: `v:node:${NODE_ID}:7`, attrNumber: 7 },
-        { key: `registry:${REG_ID}`, attrNumber: 8 },
+        { key: `registry:${REG_ID}`, attrNumber: null },
+        { key: `registry:${REG_ID}:8`, attrNumber: 8 },
       ]),
     );
   });

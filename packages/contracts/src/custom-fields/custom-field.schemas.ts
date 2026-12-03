@@ -139,14 +139,16 @@ export function isEmployeeOnlyCard(definition: {
   bindings: Pick<
     CustomFieldBindings,
     'employeeCard' | 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds'
-  >;
+  > & { registryIds?: readonly string[] };
 }): boolean {
-  const { employeeCard, processTypeIds, projectTypeIds, nodeKindIds } = definition.bindings;
+  const { employeeCard, processTypeIds, projectTypeIds, nodeKindIds, registryIds } =
+    definition.bindings;
   return (
     employeeCard &&
     processTypeIds.length === 0 &&
     projectTypeIds.length === 0 &&
-    nodeKindIds.length === 0
+    nodeKindIds.length === 0 &&
+    (registryIds?.length ?? 0) === 0
   );
 }
 

@@ -243,4 +243,46 @@ describe('mutation-хуки реестров и строк (#636)', () => {
       queryKey: [...registryKeys.all, 'lookup', REGISTRY_ID],
     });
   });
+
+  it('оптимистично патчит кэш и откатывает его при ошибке мутаций реестра и строк (I4)', async () => {
+    const { client, wrapper } = createWrapper();
+    const listKey = registryKeys.list(false);
+    const detailKey = registryKeys.detail(REGISTRY_ID);
+    const rowsKey = registryKeys.rows(REGISTRY_ID, { limit: 50 });
+    client.setQueryData(listKey, [REGISTRY_FIXTURE]);
+    client.setQueryData(detailKey, REGISTRY_FIXTURE);
+    client.setQueryData(rowsKey, {
+      pages: [{ items: [ROW_FIXTURE], nextCursor: null, totalCount: 1 }],
+      pageParams: [undefined],
+    });
+
+    apiMock.mockRejectedValue(new Error('network error'));
+    const updateReg = renderHook(() => useUpdateRegistry(), { wrapper });
+    const archiveReg = renderHook(() => useArchiveRegistry(), { wrapper });
+    const restoreReg = renderHook(() => useRestoreRegistry(), { wrapper });
+    const updateRow = renderHook(() => useUpdateRegistryRow(REGISTRY_ID), { wrapper });
+    const deleteRow = renderHook(() => useDeleteRegistryRow(REGISTRY_ID), { wrapper });
+
+    await act(async () => {
+      await expect(
+        updateReg.result.current.mutateAsync({ id: REGISTRY_ID, body: { name: 'Сломано' } }),
+      ).rejects.toThrow();
+      await expect(archiveReg.result.current.mutateAsync(REGISTRY_ID)).rejects.toThrow();
+      await expect(restoreReg.result.current.mutateAsync(REGISTRY_ID)).rejects.toThrow();
+      await expect(
+        updateRow.result.current.mutateAsync({
+          rowId: ROW_ID,
+          body: { customFields: { f1: 'x', f2: null } },
+        }),
+      ).rejects.toThrow();
+      await expect(deleteRow.result.current.mutateAsync(ROW_ID)).rejects.toThrow();
+    });
+
+    // После откатов кэш сохранил исходные значения.
+    expect(client.getQueryData(detailKey)).toEqual(REGISTRY_FIXTURE);
+    expect(client.getQueryData(listKey)).toEqual([REGISTRY_FIXTURE]);
+    expect(
+      (client.getQueryData(rowsKey) as { pages: Array<{ items: RegistryRow[] }> }).pages[0]?.items,
+    ).toEqual([ROW_FIXTURE]);
+  });
 });

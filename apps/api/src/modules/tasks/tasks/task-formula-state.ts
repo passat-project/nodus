@@ -27,6 +27,7 @@ export async function withFormulaState(
     items.map((item) => item.id),
     refs?.tx,
     new Map(items.map((item) => [item.id, item.type?.id ?? null])),
+    refs?.actor,
   );
   const merged = items.map((item) => {
     const state = states.get(item.id);

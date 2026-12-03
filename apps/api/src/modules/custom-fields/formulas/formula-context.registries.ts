@@ -18,14 +18,16 @@ export async function preloadRegistryLookups(
   host: Pick<FormulaRecordData, 'id' | 'projectId' | 'nodeId'>,
   actor: ProjectActor | undefined,
   tx: TransactionClient | undefined,
-): Promise<Map<string, FormulaRecordData[]>> {
+): Promise<{ cache: Map<string, FormulaRecordData[]>; overflowed: boolean }> {
   const cache = new Map<string, FormulaRecordData[]>();
-  if (!registries) return cache;
+  let overflowed = false;
+  if (!registries) return { cache, overflowed };
   for (const dep of deps) {
     if (dep.kind !== 'registry_lookup' || !dep.registryId) continue;
     const scope = dep.registryScope ?? 'all';
     const cacheKey = `${dep.registryId}:${scope}`;
     if (cache.has(cacheKey)) continue;
+    // Запрашиваем `selection + 1` для честного обнаружения переполнения (как у aggregates).
     const rows = await registries.rowsInScope(
       dep.registryId,
       scope,
@@ -35,12 +37,17 @@ export async function preloadRegistryLookups(
         projectId: host.projectId,
         nodeId: host.nodeId,
       },
-      { actor, limit: FORMULA_LIMITS.selection },
+      { actor, limit: FORMULA_LIMITS.selection + 1 },
       tx,
     );
-    cache.set(cacheKey, rows);
+    if (rows.length > FORMULA_LIMITS.selection) {
+      overflowed = true;
+      cache.set(cacheKey, rows.slice(rows.length - FORMULA_LIMITS.selection));
+    } else {
+      cache.set(cacheKey, rows);
+    }
   }
-  return cache;
+  return { cache, overflowed };
 }
 
 /** Цепочка предков-папок вида `kindId` от корня к ближайшему предку. */

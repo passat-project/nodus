@@ -48,10 +48,20 @@ export const workflowRuleEventSchema = z.discriminatedUnion('kind', [
     field: customFieldKeySchema,
   }),
   z.object({ kind: z.literal('project_status_changed'), statusId: z.uuid() }),
-  /** Строка добавлена, изменена или удалена в указанном реестре (#636): триггеры правил. */
-  z.object({ kind: z.literal('registry_row_created'), registryId: z.uuid() }),
-  z.object({ kind: z.literal('registry_row_updated'), registryId: z.uuid() }),
-  z.object({ kind: z.literal('registry_row_deleted'), registryId: z.uuid() }),
+  /** Строка добавлена, изменена или удалена в указанном реестре (#636): триггеры правил.
+   *  Пустая строка допустима в черновике редактора; публикация требует UUID (`rule_registry_missing`). */
+  z.object({
+    kind: z.literal('registry_row_created'),
+    registryId: z.union([z.uuid(), z.literal('')]),
+  }),
+  z.object({
+    kind: z.literal('registry_row_updated'),
+    registryId: z.union([z.uuid(), z.literal('')]),
+  }),
+  z.object({
+    kind: z.literal('registry_row_deleted'),
+    registryId: z.union([z.uuid(), z.literal('')]),
+  }),
 ]);
 export type WorkflowRuleEvent = z.infer<typeof workflowRuleEventSchema>;
 export type WorkflowRuleEventKind = WorkflowRuleEvent['kind'];

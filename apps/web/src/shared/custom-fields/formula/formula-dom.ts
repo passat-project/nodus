@@ -218,6 +218,7 @@ export function renderFormulaAstInto(
   chips: Map<string, FormulaChip>,
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
   fieldNames?: ReadonlyMap<number, string>,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
 ): number {
   root.replaceChildren();
   chips.clear();
@@ -231,7 +232,7 @@ export function renderFormulaAstInto(
       token.type === 'field' && !token.name && fieldNames?.has(token.number)
         ? { ...token, name: fieldNames.get(token.number) }
         : token;
-    root.appendChild(createChipElement(named, chips, onAggregateEdit));
+    root.appendChild(createChipElement(named, chips, onAggregateEdit, onLookupEdit));
   }
   return tokens.length;
 }

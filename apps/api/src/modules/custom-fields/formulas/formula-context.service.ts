@@ -185,14 +185,9 @@ export class FormulaContextService {
 
     // Строки реестров для узлов ВПР (`registry_lookup`, #636) — предзагружаем
     // ДО `loadItems`, чтобы значения списков в найденных строках гидрировались по именам.
-    const registryLookupCache = await preloadRegistryLookups(
-      this.registries,
-      deps,
-      hostKind,
-      host,
-      actor,
-      tx,
-    );
+    const { cache: registryLookupCache, overflowed: registryOverflowed } =
+      await preloadRegistryLookups(this.registries, deps, hostKind, host, actor, tx);
+    if (registryOverflowed) overflowed = true;
 
     const company = companyRecord(snapshot);
 

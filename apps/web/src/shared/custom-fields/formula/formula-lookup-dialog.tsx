@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CustomFieldDefinition, FormulaRegistryLookup } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -56,6 +56,8 @@ export function FormulaLookupDialog({
   );
   const [returnAttr, setReturnAttr] = useState(initial ? String(initial.returnAttr) : '');
   const [scope, setScope] = useState<'all' | 'project' | 'folder'>(initial?.scope ?? 'all');
+  const ownDefsRef = useRef(ownDefinitions);
+  ownDefsRef.current = ownDefinitions;
 
   useEffect(() => {
     if (!open) return;
@@ -64,13 +66,13 @@ export function FormulaLookupDialog({
     setKeyAttr(
       initial?.lookup.kind === 'field'
         ? String(initial.lookup.number)
-        : String(ownDefinitions[0]?.number ?? ''),
+        : String(ownDefsRef.current[0]?.number ?? ''),
     );
     setMatchAttr(initial ? String(initial.matchAttr) : '');
     setUpperAttr(initial?.upperAttr !== undefined ? String(initial.upperAttr) : NO_UPPER);
     setReturnAttr(initial ? String(initial.returnAttr) : '');
     setScope(initial?.scope ?? 'all');
-  }, [open, initial, ownDefinitions]);
+  }, [open, initial]);
 
   const registryFields = useMemo(
     () =>

@@ -52,6 +52,10 @@ const extCursorSchema = z.object({
 });
 
 /** Проверяет соответствие элементов курсора `o` типам колонок сортировки (иначе 400). */
+/** Строгий шаблон ISO-8601 (дата или дата-время), совместимый с PostgreSQL `::date`/`::timestamptz`. */
+const ISO_DATE_RE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
 function validateExtCursor(
   cursor: ListExtCursor,
   sorts: readonly ListSort[],
@@ -70,7 +74,7 @@ function validateExtCursor(
     }
     if (
       (cast === 'timestamptz' || cast === 'date') &&
-      (typeof val !== 'string' || val.length > 64 || Number.isNaN(Date.parse(val)))
+      (typeof val !== 'string' || !ISO_DATE_RE.test(val) || Number.isNaN(Date.parse(val)))
     ) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
     }

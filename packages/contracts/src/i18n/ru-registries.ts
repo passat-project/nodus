@@ -177,7 +177,10 @@ export const registriesStrings = {
   },
   /** Запасная подпись строки реестра (когда не задана колонка подписи). */
   rowTitleFallback: (shortId: string): string => `Строка ${shortId}`,
+  /** Заглушка имени недоступного/скрытого реестра в нумераторе и ссылках. */
+  hiddenRegistryName: 'Скрытый реестр',
   formula: {
+    lookupChipPrefix: 'ВПР',
     lookupTitle: 'Поиск по реестру (ВПР)',
     lookupModeLabel: 'Режим поиска',
     lookupModeExact: 'Точное совпадение',

@@ -57,12 +57,17 @@ export async function resolveRefSource(
     }
     case 'registry_row': {
       // Строка реестра по ссылке (#636): общепортальная строка (`projectId === null`)
-      // доступна из любого проекта; проектная строка — только своего проекта (или с актором).
+      // доступна из любого проекта; проектная — только своего проекта (или с актором),
+      // причём без актора (фоновый пересчёт) секретный проект цели закрыт (SEC-1).
       const target = await context.record('registry_row', targetId, actor, tx, cache);
       if (!target) return null;
       const hostProject = host.kind === 'project' ? host.id : host.projectId;
       if (target.projectId !== null && target.projectId !== hostProject && !actor) {
         return null;
+      }
+      if (target.projectId !== null) {
+        const project = await context.record('project', target.projectId, actor, tx, cache);
+        if (!project || (!actor && project.confidential)) return null;
       }
       return target;
     }

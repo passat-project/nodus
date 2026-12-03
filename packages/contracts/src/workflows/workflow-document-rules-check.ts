@@ -41,6 +41,11 @@ export function checkRuleProblems(
 
   for (const rule of rules) {
     const refs = { ruleId: rule.id };
+    const isRegistryRule =
+      rule.event.kind === 'registry_row_created' ||
+      rule.event.kind === 'registry_row_updated' ||
+      rule.event.kind === 'registry_row_deleted';
+    const ruleHost: FormulaHostKind = isRegistryRule ? 'registry_row' : host;
     if (rule.steps.length === 0) {
       problems.push({ code: 'rule_steps_empty', severity: 'error', ...refs });
     }
@@ -51,7 +56,7 @@ export function checkRuleProblems(
         checkQuery(condition.query, refs, opts, definitionsById, problems);
         continue;
       }
-      const issue = checkFormulaShape(condition.formula, host)[0];
+      const issue = checkFormulaShape(condition.formula, ruleHost)[0];
       if (issue) {
         problems.push({
           code: 'formula_invalid',

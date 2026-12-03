@@ -60,6 +60,10 @@ export interface PrepareCreateArgs extends RegistryScoping {
   /** Системная запись шагом процесса: проверяется существование цели-ссылки
    *  и принадлежность реестру без фильтрации по правам актора (#636). */
   trusted?: boolean;
+  /** Точечный список атрибутов, для которых разрешена системная проверка
+   *  существования цели-ссылки (формульные значения и `saveToField`); остальные
+   *  поля проверяются строго по видимости `actor` (#636). */
+  trustedFieldIds?: ReadonlySet<string>;
 }
 
 export interface PrepareUpdateArgs extends RegistryScoping {
@@ -73,6 +77,8 @@ export interface PrepareUpdateArgs extends RegistryScoping {
    *  источниках — повторная проверка видимости актёром-системой невозможна
    *  (у пересчёта нет пользователя). Тип и активность ссылок проверяются. */
   trusted?: boolean;
+  /** Точечный список атрибутов с системной проверкой существования ссылки (#636). */
+  trustedFieldIds?: ReadonlySet<string>;
 }
 
 /** Что читать из реестра: без `target` — весь реестр (карточки, фильтры). */

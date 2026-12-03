@@ -7,10 +7,18 @@ import type {
   NumberSeriesRule,
 } from '@nodus/contracts';
 import { EMPTY_CUSTOM_FIELD_BINDINGS, ui } from '@nodus/contracts';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 import { ArrowRight, CircleAlert } from 'lucide-react';
 
 import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
+import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import {
   SEGMENTED_ACTIVE_TONAL,
   SegmentedControl,
@@ -30,7 +38,7 @@ const REF_TYPE = {
   registry_row: 'registry_row',
 } as const;
 
-function pickerDefinition(kind: NumberHostKind): CustomFieldDefinition {
+function pickerDefinition(kind: NumberHostKind, registryId?: string): CustomFieldDefinition {
   const now = new Date(0).toISOString();
   return {
     id: '00000000-0000-4000-8000-000000000630',
@@ -38,7 +46,7 @@ function pickerDefinition(kind: NumberHostKind): CustomFieldDefinition {
     type: REF_TYPE[kind],
     name: counter.checkKind[kind],
     hint: null,
-    settings: {},
+    settings: kind === 'registry_row' && registryId ? { registryId } : {},
     dictionary: null,
     defaultValue: null,
     defaultRefs: [],
@@ -155,6 +163,7 @@ export function CounterCheck({
   definitionId,
   participantTypeIds,
   kinds,
+  registryIds = [],
   names,
 }: {
   rule: NumberSeriesRule;
@@ -162,12 +171,23 @@ export function CounterCheck({
   participantTypeIds: readonly string[];
   /** Виды записей, которые отмечены в «Кто получает номер». */
   kinds: readonly NumberHostKind[];
+  /** Реестры, отмеченные в «Кто получает номер» (для выбора строки реестра, #636). */
+  registryIds?: readonly string[];
   names: ContainerNames;
 }) {
   const [kind, setKind] = useState<NumberHostKind>(kinds[0] ?? 'task');
+  const [registryId, setRegistryId] = useState<string>(registryIds[0] ?? '');
   const [picked, setPicked] = useState<{ id: string; refs: CustomFieldRef[] } | null>(null);
   const preview = useNumberPreview();
   const active = kinds.includes(kind) ? kind : (kinds[0] ?? 'task');
+  const { data: registries = [] } = useRegistries({ enabled: active === 'registry_row' });
+  const boundRegistries = registries.filter((reg) => registryIds.includes(reg.id));
+  const activeRegistryId =
+    active === 'registry_row'
+      ? registryIds.includes(registryId)
+        ? registryId
+        : (registryIds[0] ?? boundRegistries[0]?.id ?? '')
+      : undefined;
 
   function check(hostId: string) {
     preview.mutate({
@@ -195,10 +215,31 @@ export function CounterCheck({
             }}
           />
         ) : null}
+        {active === 'registry_row' && boundRegistries.length > 1 ? (
+          <Select
+            value={activeRegistryId ?? ''}
+            onValueChange={(nextId) => {
+              setRegistryId(nextId);
+              setPicked(null);
+              preview.reset();
+            }}
+          >
+            <SelectTrigger className="w-44" aria-label={ui.registries.steps.pickRegistry}>
+              <SelectValue placeholder={ui.registries.steps.pickRegistry} />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              {boundRegistries.map((reg) => (
+                <SelectItem key={reg.id} value={reg.id}>
+                  {reg.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
         <div className={cn('min-w-56 flex-1')}>
           <CustomFieldEditor
-            key={active}
-            definition={pickerDefinition(active)}
+            key={`${active}:${activeRegistryId ?? ''}`}
+            definition={pickerDefinition(active, activeRegistryId)}
             value={picked?.id}
             refs={picked?.refs ?? []}
             variant="form"

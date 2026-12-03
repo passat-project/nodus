@@ -85,12 +85,19 @@ export function extractDeps(ast: FormulaNode): FormulaDependency[] {
         return;
       }
       case 'registry_lookup': {
-        add({
-          kind: 'registry_lookup',
-          registryId: node.registryId,
-          registryScope: node.scope ?? 'all',
-          number: node.returnAttr,
-        });
+        // Регистрируем зависимости по всем колонкам ВПР (возвращаемая, ключ поиска, верхняя граница),
+        // чтобы удаление любого атрибута инвалидировало формулу и отражалось в usage (#636).
+        const scope = node.scope ?? 'all';
+        const attrs = new Set<number>([node.returnAttr, node.matchAttr]);
+        if (node.upperAttr !== undefined) attrs.add(node.upperAttr);
+        for (const num of attrs) {
+          add({
+            kind: 'registry_lookup',
+            registryId: node.registryId,
+            registryScope: scope,
+            number: num,
+          });
+        }
         visit(node.lookup, inFilter);
         return;
       }

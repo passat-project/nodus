@@ -27,3 +27,4 @@
 - **События (outbox, `REGISTRY_EVENTS`):** `registry.created`, `registry.updated`, `registry.archived`, `registry.row_created`, `registry.row_updated`, `registry.row_deleted` (триггеры правил #448 с `via`).
 - **Порты (`RegistriesPortsModule`):** `REGISTRY_READER`, `REGISTRY_FORMULA_VALUES`, `REGISTRY_STEP_WRITER` (шаги добавления с `saveToField`, изменения и удаления по ссылке или динамическим условиям), `REGISTRY_LIST_EXPORT_SOURCE`, `RegistryNumberHostProvider` (DiscoveryService).
 - **Feature flag:** `registries` (включён миграцией по умолчанию).
+- **Оптимистичность на клиенте (I4):** правка настроек, архивация/восстановление реестра, правка и удаление строк обновляют кэш оптимистично с откатом при ошибке; создание реестра и строки ждёт серверного ответа (уникальный UUID и выдача серверного номера счётчика #630).

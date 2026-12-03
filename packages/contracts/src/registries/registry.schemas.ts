@@ -60,9 +60,9 @@ export const EMPTY_REGISTRY_ACCESS_RULE: RegistryAccessRule = {
   userIds: [],
 };
 
-/** Дефолтная матрица прав нового реестра: видят все, добавляют/правят/удаляют по настройке. */
+/** Дефолтная матрица прав нового реестра (fail-closed: доступ открывается настройщиком явно). */
 export const DEFAULT_REGISTRY_ACCESS: RegistryAccess = {
-  view: { mode: 'all', roleIds: [], departmentIds: [], userIds: [] },
+  view: EMPTY_REGISTRY_ACCESS_RULE,
   create: EMPTY_REGISTRY_ACCESS_RULE,
   edit: EMPTY_REGISTRY_ACCESS_RULE,
   delete: EMPTY_REGISTRY_ACCESS_RULE,

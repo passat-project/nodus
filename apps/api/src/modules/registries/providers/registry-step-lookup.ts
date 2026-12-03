@@ -7,13 +7,15 @@ import type { RegistryRecord } from '../registries.repository.js';
 import { matchesRegistryRowFilter } from '../registry-row.helpers.js';
 import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows.repository.js';
 
-/** Размер страницы keyset-обхода строк реестра при поиске шагом процесса (10k+). */
+/** Размер страницы keyset-обхода строк реестра при поиске шагом процесса. */
 const STEP_SCAN_PAGE = 500;
+/** Потолок просканированных строк за один синхронный шаг кнопки (защита от DoS-блокировки tx). */
+const STEP_MAX_SCAN = 2000;
 
 /**
  * Находит целевые строки реестра для шагов `update_registry_row` / `delete_registry_row` (#636):
- * - держит границу изоляции проекта (чужой, в т.ч. секретный проект не затрагивается);
- * - обходит таблицу keyset-страницами по `STEP_SCAN_PAGE` без потолка 500 строк;
+ * - держит строгую изоляцию контекста (не трогает строки чужого проекта, чужой задачи/письма или осиротевшей папки);
+ * - обходит keyset-страницами с потолком `STEP_MAX_SCAN` (защита транзакции кнопки от полного скана);
  * - при `match === 'all'` прерывает с `too_many_records` сверх `STEP_LIMITS.records`.
  */
 export async function findStepTargetRows(
@@ -22,13 +24,20 @@ export async function findStepTargetRows(
   registry: RegistryRecord,
   params: StepRegistryRowLookup,
 ): Promise<RegistryRowRecord[]> {
-  const inHostProject = (row: RegistryRowRecord): boolean =>
-    row.projectId === null || row.projectId === params.context.projectId;
+  const isAllowedByContext = (row: RegistryRowRecord): boolean => {
+    if (row.projectId !== null && row.projectId !== params.context.projectId) return false;
+    if (row.taskId !== null && row.taskId !== params.context.taskId) return false;
+    if (row.letterId !== null && row.letterId !== params.context.letterId) return false;
+    if (row.nodeId !== null && row.projectId === null && row.nodeId !== params.context.nodeId) {
+      return false;
+    }
+    return true;
+  };
 
   if (params.scope === 'ref_field') {
     if (!params.refRowId) return [];
     const row = await rows.findById(registry.id, params.refRowId, tx);
-    return row && inHostProject(row) ? [row] : [];
+    return row && isAllowedByContext(row) ? [row] : [];
   }
 
   const baseQuery: Omit<Parameters<RegistryRowsRepository['findActiveInScope']>[0], 'after'> = {
@@ -50,12 +59,14 @@ export async function findStepTargetRows(
   }
 
   const matched: RegistryRowRecord[] = [];
+  let scanned = 0;
   let after: { createdAt: Date; id: string } | undefined;
   for (;;) {
     const page = await rows.findActiveInScope({ ...baseQuery, after }, tx);
     if (page.length === 0) break;
+    scanned += page.length;
     for (const row of page) {
-      if (params.scope === 'all' && !inHostProject(row)) continue;
+      if (!isAllowedByContext(row)) continue;
       const cf = (row.customFields ?? {}) as Record<string, unknown>;
       if (!params.where.every((filter) => matchesRegistryRowFilter(cf, filter))) continue;
       if (params.match === 'latest') return [row];
@@ -70,6 +81,14 @@ export async function findStepTargetRows(
       }
     }
     if (page.length < STEP_SCAN_PAGE) break;
+    if (scanned >= STEP_MAX_SCAN) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Too many registry rows scanned',
+        { reason: 'too_many_records' },
+        422,
+      );
+    }
     const last = page[page.length - 1]!;
     after = { createdAt: last.createdAt, id: last.id };
   }

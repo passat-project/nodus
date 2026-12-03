@@ -76,7 +76,7 @@ export class RegistryAccessService {
     return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor);
   }
 
-  /** Фильтр контекстной видимости (скрытые проекты, задачи, письма и осиротевшие папки). */
+  /** Фильтр контекстной видимости (скрытые проекты, задачи, письма и папки с чанкингом >32k). */
   async resolveVisibilityFilter(
     actor: ProjectActor,
     opts: { fresh?: boolean; registryId?: string } = {},
@@ -85,8 +85,18 @@ export class RegistryAccessService {
       ? this.projects.freshViewScopeFor(actor)
       : this.projects.viewScopeFor(actor);
 
-    // Если известен конкретный реестр — считаем точное множество скрытых taskId/letterId/nodeId
-    // по уникальным контекстам ЭТОГО реестра (100% эквивалентность visibleForMany, без эвристик).
+    // Чанкование по 5000 UUID исключает переполнение лимита bind-параметров PostgreSQL (32 767).
+    const chunkedVisible = async (
+      ids: readonly string[],
+      fn: (chunk: readonly string[]) => Promise<ReadonlySet<string>>,
+    ): Promise<Set<string>> => {
+      const visible = new Set<string>();
+      for (let i = 0; i < ids.length; i += 5000) {
+        for (const id of await fn(ids.slice(i, i + 5000))) visible.add(id);
+      }
+      return visible;
+    };
+
     if (opts.registryId && this.rowsRepo?.distinctContextIds) {
       const [projectScope, ctxIds] = await Promise.all([
         projectScopePromise,
@@ -94,13 +104,15 @@ export class RegistryAccessService {
       ]);
       const [visibleTasks, visibleLetters, visibleNodes] = await Promise.all([
         ctxIds.taskIds.length > 0
-          ? this.tasks.visibleForMany(ctxIds.taskIds, actor)
+          ? chunkedVisible(ctxIds.taskIds, (c) => this.tasks.visibleForMany(c, actor))
           : Promise.resolve(new Set<string>()),
         ctxIds.letterIds.length > 0 && this.letters
-          ? this.letters.visibleForMany(ctxIds.letterIds, actor)
+          ? chunkedVisible(ctxIds.letterIds, (c) => this.letters!.visibleForMany(c, actor))
           : Promise.resolve(new Set<string>()),
         ctxIds.orphanNodeIds.length > 0 && this.nodes
-          ? this.nodes.visibleForMany(ctxIds.orphanNodeIds, actor, { fresh: opts.fresh })
+          ? chunkedVisible(ctxIds.orphanNodeIds, (c) =>
+              this.nodes!.visibleForMany(c, actor, { fresh: opts.fresh }),
+            )
           : Promise.resolve(new Set<string>()),
       ]);
       return {
@@ -144,10 +156,11 @@ export class RegistryAccessService {
         : await this.projects.viewScopeFor(actor);
       if (scope.hiddenProjectIds.includes(row.projectId)) return false;
     }
-    if (row.nodeId && !row.projectId) {
+    // Проверяем любой непустой `nodeId` с пробросом `opts.fresh` (защита от TTL-кэша и рассинхрона projectId/nodeId).
+    if (row.nodeId) {
       if (!this.nodes) return false;
-      const visible = await this.nodes.visibleFor(row.nodeId, actor);
-      if (!visible) return false;
+      const visible = await this.nodes.visibleForMany([row.nodeId], actor, { fresh: opts.fresh });
+      if (!visible.has(row.nodeId)) return false;
     }
     if (row.taskId) {
       const visible = await this.tasks.visibleFor(row.taskId, actor);

@@ -1,4 +1,4 @@
-import { Inject, Injectable, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   listsStrings,
@@ -8,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { formatCfValue } from '../../../core/lists/list-cf-format.js';
 import {
   assertListField,
@@ -47,6 +48,7 @@ export class RegistryListExportSourceProvider implements ListExportSource {
     private readonly hydrator: RegistryRowsHydrator,
     @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
     private readonly cfRegistry: CustomFieldRegistry,
+    @Optional() private readonly flags?: FeatureFlagService,
   ) {}
 
   supports(entity: ListEntity): boolean {
@@ -103,6 +105,10 @@ export class RegistryListExportSourceProvider implements ListExportSource {
   }
 
   private async buildQuery(actor: AuthUser, query: ListExportQuery) {
+    // Фичефлаг `registries` (I10): при выключенном модуле выгрузка недоступна.
+    if (this.flags && !(await this.flags.isEnabled('registries'))) {
+      throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
+    }
     if (query.scope.kind !== 'registry') {
       throw new DomainException(
         ErrorCode.VALIDATION_FAILED,

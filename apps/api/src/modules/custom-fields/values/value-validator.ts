@@ -95,7 +95,7 @@ export class CustomFieldValueValidator {
     values: CustomFieldValues,
     tx?: TransactionClient,
     actor?: ProjectActor,
-    opts?: { trusted?: boolean },
+    opts?: { trusted?: boolean; trustedFieldIds?: ReadonlySet<string> },
   ): Promise<CustomFieldIssue[]> {
     const entries = Object.entries(values);
     if (entries.length === 0) return [];
@@ -120,25 +120,33 @@ export class CustomFieldValueValidator {
       accepted.push({ definition, value });
     }
 
-    issues.push(...(await this.checkReferences(accepted, tx, actor, opts?.trusted === true)));
+    issues.push(
+      ...(await this.checkReferences(
+        accepted,
+        tx,
+        actor,
+        opts?.trusted === true,
+        opts?.trustedFieldIds,
+      )),
+    );
     return issues;
   }
 
-  /** Ссылочная часть: одна пачка на вид ссылки, затем сверка. */
+  /** Ссылочная часть: одна пачка на вид ссылки, затем сверка (с разделением trusted/actor, #636). */
   private async checkReferences(
     accepted: ReadonlyArray<{ definition: DefinitionFacts; value: CustomFieldValue }>,
     tx?: TransactionClient,
     actor?: ProjectActor,
     trusted = false,
+    trustedFieldIds?: ReadonlySet<string>,
   ): Promise<CustomFieldIssue[]> {
-    // Ссылки-записи без актёра и не в trusted-режиме (умолчания, глобальные
-    // значения) отвергаем, но НЕ выходим сразу: остальные виды ссылок в той же
-    // пачке обязаны быть проверены (#646).
+    const isFieldTrusted = (fieldId: string): boolean =>
+      trusted || Boolean(trustedFieldIds?.has(fieldId));
     const recordKinds = ['task', 'letter', 'node', 'project', 'registry_row'] as const;
     const recordIssues: CustomFieldIssue[] = [];
     const checkable = accepted.filter(({ definition }) => {
       if (!(recordKinds as readonly string[]).includes(definition.type)) return true;
-      if (actor || trusted) return true;
+      if (actor || isFieldTrusted(definition.id)) return true;
       recordIssues.push({
         fieldId: definition.id,
         reason: 'not_found',
@@ -148,50 +156,56 @@ export class CustomFieldValueValidator {
     });
     if (checkable.length === 0) return recordIssues;
 
-    const userIds = new Set<string>();
-    const departmentIds = new Set<string>();
-    const itemIds = new Set<string>();
-    const currencyIds = new Set<string>();
-    const counterpartyIds = new Set<string>();
-    const projectIds = new Set<string>();
-    const taskIds = new Set<string>();
-    const letterIds = new Set<string>();
-    const nodeIds = new Set<string>();
+    const sets = {
+      user: new Set<string>(),
+      dept: new Set<string>(),
+      item: new Set<string>(),
+      curr: new Set<string>(),
+      cp: new Set<string>(),
+      proj: new Set<string>(),
+      tProj: new Set<string>(),
+      task: new Set<string>(),
+      tTask: new Set<string>(),
+      letter: new Set<string>(),
+      tLetter: new Set<string>(),
+      node: new Set<string>(),
+      tNode: new Set<string>(),
+    };
     const registryChecks: Array<{ fieldId: string; rowId: string; registryId: string }> = [];
-
     const scalarIds = (value: CustomFieldValue): string[] =>
       Array.isArray(value) ? value : [String(value)];
 
     for (const { definition, value } of checkable) {
+      const fTrusted = isFieldTrusted(definition.id);
       switch (definition.type) {
         case 'user':
         case 'users':
-          for (const id of scalarIds(value)) userIds.add(id);
+          for (const id of scalarIds(value)) sets.user.add(id);
           break;
         case 'department':
-          departmentIds.add(String(value));
+          sets.dept.add(String(value));
           break;
         case 'enum':
         case 'multienum':
-          for (const id of scalarIds(value)) itemIds.add(id);
+          for (const id of scalarIds(value)) sets.item.add(id);
           break;
         case 'money':
-          currencyIds.add((value as { currencyId: string }).currencyId);
+          sets.curr.add((value as { currencyId: string }).currencyId);
           break;
         case 'counterparty':
-          counterpartyIds.add(String(value));
+          sets.cp.add(String(value));
           break;
         case 'project':
-          projectIds.add(String(value));
+          (fTrusted ? sets.tProj : sets.proj).add(String(value));
           break;
         case 'task':
-          taskIds.add(String(value));
+          (fTrusted ? sets.tTask : sets.task).add(String(value));
           break;
         case 'letter':
-          letterIds.add(String(value));
+          (fTrusted ? sets.tLetter : sets.letter).add(String(value));
           break;
         case 'node':
-          nodeIds.add(String(value));
+          (fTrusted ? sets.tNode : sets.node).add(String(value));
           break;
         case 'registry_row':
           if (definition.settings.registryId) {
@@ -207,23 +221,13 @@ export class CustomFieldValueValidator {
       }
     }
 
-    if (
-      userIds.size === 0 &&
-      departmentIds.size === 0 &&
-      itemIds.size === 0 &&
-      currencyIds.size === 0 &&
-      counterpartyIds.size === 0 &&
-      projectIds.size === 0 &&
-      taskIds.size === 0 &&
-      letterIds.size === 0 &&
-      nodeIds.size === 0 &&
-      registryChecks.length === 0
-    ) {
-      return recordIssues; // не-ссылочных проверок нет — порты не нужны
+    if (Object.values(sets).every((s) => s.size === 0) && registryChecks.length === 0) {
+      return recordIssues;
     }
 
     const idsOf = async <T extends { id: string; deleted: boolean }>(p: Promise<T[]>) =>
       new Set((await p).filter((r) => !r.deleted).map((r) => r.id));
+    const empty = Promise.resolve(new Set<string>());
 
     const [
       userRefs,
@@ -233,59 +237,47 @@ export class CustomFieldValueValidator {
       currencies,
       counterparties,
       visibleProjects,
+      trustedProjects,
       visibleTasks,
+      trustedTasks,
       visibleLetters,
+      trustedLetters,
       visibleNodes,
+      trustedNodes,
       visibleRegistryRows,
     ] = await Promise.all([
-      this.users.findRefs([...userIds], tx),
-      this.users.filterActiveUserIds([...userIds], tx),
-      this.org.departmentRefs([...departmentIds], tx),
-      this.dictionaries.itemRefs([...itemIds], tx),
-      this.dictionaries.itemRefs([...currencyIds], tx),
-      this.counterparties.activeRefs([...counterpartyIds]),
-      projectIds.size === 0
-        ? new Set<string>()
-        : trusted
-          ? this.existingProjectIds([...projectIds], tx)
-          : this.visibleProjectIds(actor),
-      taskIds.size === 0
-        ? new Set<string>()
-        : trusted
-          ? idsOf(this.tasks.refs([...taskIds]))
-          : actor
-            ? this.tasks.visibleForMany([...taskIds], actor)
-            : new Set<string>(),
-      letterIds.size === 0
-        ? new Set<string>()
-        : trusted
-          ? idsOf(this.letters.refs([...letterIds]))
-          : actor
-            ? this.letters.visibleForMany([...letterIds], actor)
-            : new Set<string>(),
-      nodeIds.size === 0
-        ? new Set<string>()
-        : trusted
-          ? idsOf(this.nodes.refs([...nodeIds]))
-          : actor
-            ? this.nodes.visibleForMany([...nodeIds], actor, { fresh: true })
-            : new Set<string>(),
-      this.registries && registryChecks.length > 0 && (trusted || actor)
+      this.users.findRefs([...sets.user], tx),
+      this.users.filterActiveUserIds([...sets.user], tx),
+      this.org.departmentRefs([...sets.dept], tx),
+      this.dictionaries.itemRefs([...sets.item], tx),
+      this.dictionaries.itemRefs([...sets.curr], tx),
+      this.counterparties.activeRefs([...sets.cp]),
+      sets.proj.size > 0 ? this.visibleProjectIds(actor) : empty,
+      sets.tProj.size > 0 ? this.existingProjectIds([...sets.tProj], tx) : empty,
+      sets.task.size > 0 && actor ? this.tasks.visibleForMany([...sets.task], actor) : empty,
+      sets.tTask.size > 0 ? idsOf(this.tasks.refs([...sets.tTask])) : empty,
+      sets.letter.size > 0 && actor ? this.letters.visibleForMany([...sets.letter], actor) : empty,
+      sets.tLetter.size > 0 ? idsOf(this.letters.refs([...sets.tLetter])) : empty,
+      sets.node.size > 0 && actor
+        ? this.nodes.visibleForMany([...sets.node], actor, { fresh: true })
+        : empty,
+      sets.tNode.size > 0 ? idsOf(this.nodes.refs([...sets.tNode])) : empty,
+      this.registries && registryChecks.length > 0
         ? Promise.all(
             registryChecks.map(async (item) => {
-              const ok = trusted
+              const ok = isFieldTrusted(item.fieldId)
                 ? Boolean(
                     await this.registries!.rowExistsInRegistry?.(item.rowId, item.registryId, tx),
                   )
-                : await this.registries!.rowVisibleFor(item.rowId, item.registryId, actor!, tx);
+                : actor
+                  ? await this.registries!.rowVisibleFor(item.rowId, item.registryId, actor, tx)
+                  : false;
               return ok ? `${item.fieldId}:${item.rowId}` : null;
             }),
           ).then((list) => new Set(list.filter((v): v is string => v !== null)))
-        : Promise.resolve(new Set<string>()),
+        : empty,
     ]);
 
-    // Валюта — элемент ИМЕННО системного справочника `currency` (Р10):
-    // id чужого справочника значением денег не принимается.
     const currencyDictionaries = await this.dictionaries.dictionaryRefs(
       [...new Set(currencies.map((row) => row.dictionaryId))],
       tx,
@@ -294,29 +286,28 @@ export class CustomFieldValueValidator {
       currencyDictionaries.filter((row) => row.code === CURRENCY_CODE).map((row) => row.id),
     );
 
-    const knownUsers = new Set(userRefs.map((ref) => ref.id));
-    const activeUsers = new Set(activeUserIds);
-    const departmentById = new Map(departments.map((row) => [row.id, row]));
-    const itemById = new Map(items.map((row) => [row.id, row]));
-    const currencyById = new Map(
-      currencies
-        .filter((row) => currencyDictionaryIds.has(row.dictionaryId))
-        .map((row) => [row.id, row]),
-    );
-    const activeCounterparties = new Set(counterparties.map((ref) => ref.id));
-
     const facts = {
       scalarIds,
-      knownUsers,
-      activeUsers,
-      departmentById,
-      itemById,
-      currencyById,
-      activeCounterparties,
+      knownUsers: new Set(userRefs.map((ref) => ref.id)),
+      activeUsers: new Set(activeUserIds),
+      departmentById: new Map(departments.map((row) => [row.id, row])),
+      itemById: new Map(items.map((row) => [row.id, row])),
+      currencyById: new Map(
+        currencies
+          .filter((row) => currencyDictionaryIds.has(row.dictionaryId))
+          .map((row) => [row.id, row]),
+      ),
+      activeCounterparties: new Set(counterparties.map((ref) => ref.id)),
       visibleProjects,
+      trustedProjects,
       visibleTasks,
+      trustedTasks,
       visibleLetters,
+      trustedLetters,
       visibleNodes,
+      trustedNodes,
+      trustedAll: trusted,
+      trustedFieldIds,
       visibleRegistryRows,
     };
 

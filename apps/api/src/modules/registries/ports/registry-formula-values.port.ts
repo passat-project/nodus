@@ -23,8 +23,10 @@ export interface RegistryLookupHostContext {
 
 /** Расширенные опции чтения строк реестра: `unrestricted` — только для честного квантора #635. */
 export interface RegistryFormulaReadOptions extends RecordReadOptions {
-  /** Честный квантор общей выборки (#635): читает все строки активного реестра без actor-фильтра. */
+  /** Честный квантор общей выборки (#635): читает строки активного реестра без actor-фильтра. */
   unrestricted?: boolean;
+  /** Изоляция проекта для `unrestricted` при `scope: 'all'` (без чужих проектов и конфиденциальных контекстов). */
+  isolateHostProject?: boolean;
 }
 
 export interface RegistryFormulaValues {
