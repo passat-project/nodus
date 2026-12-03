@@ -35,9 +35,11 @@ export class SearchIndexRunner {
       case TASK_EVENTS.DELETED:
         return this.one('task', text(payload['taskId']));
 
+      // Правка вопроса/вариантов опроса меняет текст сообщения в индексе.
       case CHAT_EVENTS.MESSAGE_SENT:
       case CHAT_EVENTS.MESSAGE_EDITED:
       case CHAT_EVENTS.MESSAGE_DELETED:
+      case CHAT_EVENTS.POLL_EDITED:
         return this.one('message', text(payload['messageId']));
 
       case CORRESPONDENCE_EVENTS.LETTER_RECEIVED:
@@ -194,6 +196,7 @@ export const SearchIndexMessageHandler = handlerFor('SearchIndexMessageHandler',
   CHAT_EVENTS.MESSAGE_SENT,
   CHAT_EVENTS.MESSAGE_EDITED,
   CHAT_EVENTS.MESSAGE_DELETED,
+  CHAT_EVENTS.POLL_EDITED,
 ]);
 
 export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [

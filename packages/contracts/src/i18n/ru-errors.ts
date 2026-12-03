@@ -66,6 +66,14 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.CHAT_URGENT_GROUP_TOO_LARGE]:
     'Важные сообщения не отправляют в беседы больше 20 участников',
   [ErrorCode.CHAT_MEMBERS_LIMIT_REACHED]: 'В беседе уже максимум участников (200)',
+  [ErrorCode.CHAT_POLL_CLOSED]: 'Опрос уже завершён — голосовать нельзя',
+  [ErrorCode.CHAT_POLL_REVOTE_DISABLED]: 'В этом опросе нельзя менять голос',
+  [ErrorCode.CHAT_POLL_OPTION_INVALID]: 'Выбран недопустимый вариант ответа',
+  [ErrorCode.CHAT_POLL_EDIT_LOCKED]: 'Опрос уже начали — изменить его нельзя',
+  [ErrorCode.CHAT_POLL_OPTIONS_LIMIT]: 'В опросе уже 12 вариантов — больше нельзя',
+  [ErrorCode.CHAT_POLL_OPTION_DUPLICATE]: 'Такой вариант в опросе уже есть',
+  [ErrorCode.CHAT_POLL_USER_OPTIONS_LIMIT]: 'Вы уже добавили 3 варианта в этот опрос',
+  [ErrorCode.CHAT_POLL_FORWARD_FORBIDDEN]: 'Опрос нельзя переслать',
   [ErrorCode.FILE_SIZE_MISMATCH]: 'Файл передался не полностью — попробуйте ещё раз',
   [ErrorCode.FILE_QUARANTINED]: 'Файл заблокирован проверкой безопасности',
   [ErrorCode.FILE_RANGE_NOT_SATISFIABLE]:

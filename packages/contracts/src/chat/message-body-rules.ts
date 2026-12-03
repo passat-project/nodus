@@ -1,0 +1,32 @@
+/** Проверки тела отправки сообщения (#1121): общий контент и опрос-корень. */
+export interface MessageBodyLike {
+  text: string;
+  attachmentIds?: string[];
+  stickerId?: string;
+  poll?: unknown;
+  urgent?: boolean;
+  threadRootId?: string | null;
+  replyToId?: string | null;
+}
+
+/** Текст/вложения/стикер/опрос — хотя бы что-то одно (канон Telegram). */
+export function hasMessageContent(body: MessageBodyLike): boolean {
+  return (
+    body.text.length > 0 ||
+    (body.attachmentIds?.length ?? 0) > 0 ||
+    body.stickerId !== undefined ||
+    body.poll !== undefined
+  );
+}
+
+/** Опрос — корневой пост: не смешивается с вложениями/стикером/ответом (v1). */
+export function isPollStandaloneRoot(body: MessageBodyLike): boolean {
+  if (body.poll === undefined) return true;
+  return (
+    !body.attachmentIds?.length &&
+    body.stickerId === undefined &&
+    !body.urgent &&
+    body.threadRootId == null &&
+    body.replyToId == null
+  );
+}

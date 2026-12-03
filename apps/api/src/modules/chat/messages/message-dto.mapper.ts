@@ -26,18 +26,14 @@ import { toAttachmentDto, type AttachmentDtoRow } from './message-attachment.dto
 import { computeReadAt, computeReadBy, type ReadCursor } from './message-read-receipts.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
+import { PollsRepository, buildPollView } from '../polls/index.js';
 import {
   buildForwardedFrom,
   buildReplyPreview,
   fallbackRef,
   type ReplySnapshotValue,
 } from './message-reply-preview.js';
-
-/** userId упоминаний из JSONB-колонки (снапшот отправки, #100). */
-export function readMentionedUserIds(row: MessageRow): string[] {
-  const raw = (row.mentionedUserIds ?? null) as string[] | null;
-  return Array.isArray(raw) ? raw : [];
-}
+import { readMentionedUserIds } from './message-mentioned.js';
 
 /** Накопительное множество упомянутых за историю сообщения (#239). */
 export function readEverMentionedUserIds(row: MessageRow): string[] {
@@ -80,6 +76,19 @@ function membersFor(ctx: MessageDtoContext, conversationId: string): MemberRow[]
   return ctx.membersByConversation?.get(conversationId) ?? ctx.members;
 }
 
+/** Динамика опроса для строки ленты (#1121); null — не опрос/снимок утрачен. */
+function pollViewFor(
+  row: MessageRow,
+  ctx: MessageDtoContext,
+  polls: ReadonlyMap<string, Parameters<typeof buildPollView>[0]>,
+) {
+  if (row.kind !== 'poll') return null;
+  const snapshot = polls.get(row.id);
+  return snapshot
+    ? buildPollView(snapshot, ctx.viewerId, membersFor(ctx, row.conversationId))
+    : null;
+}
+
 /**
  * Сборка ChatMessage DTO из сырых строк: гидратация авторов через read-порт
  * (ADR-0012), readAt по курсорам участников, реакции/вложения/счётчики треда
@@ -98,6 +107,7 @@ export class MessageDtoMapper {
     private readonly signedUrls: SignedUrlService,
     private readonly linkPreviews: LinkPreviewService,
     @Optional() private readonly voiceListens?: VoiceListenRepository,
+    @Optional() private readonly polls?: PollsRepository,
   ) {}
 
   async toDtos(rows: MessageRow[], ctx: MessageDtoContext): Promise<ChatMessage[]> {
@@ -119,22 +129,23 @@ export class MessageDtoMapper {
       readers: computeReadBy(row, cursorsFor(row), ctx.viewerId),
     }));
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
-    // Реакции читаются ДО refs: их userId попадают в общий батч профилей
-    // (тултип «кто поставил» — users в DTO, вердикт 27.09).
+    // Реакции читаются ДО refs: их userId попадают в общий батч профилей (#100).
     const reactions = await this.reactions.reactionsFor(ids);
     const reactionUserIds = new Set(reactions.map((r) => r.userId));
-    const [refs, attachments, threadCounts, pinnedIds, replyOriginals] = await Promise.all([
+    const [refs, attachments, threadCounts, pinnedIds, replyOriginals, polls] = await Promise.all([
       this.loadRefs(rows, readerIds, reactionUserIds),
       this.messages.attachmentsFor(ids),
       this.messages.threadReplyCounts(rows.filter((r) => r.threadRootId === null).map((r) => r.id)),
       this.pins.pinnedIds(ids),
       replyIds.length > 0 ? this.messages.findByIds(replyIds) : Promise.resolve([]),
+      this.polls
+        ? this.polls.snapshotsForMessages(rows.filter((r) => r.kind === 'poll').map((r) => r.id))
+        : Promise.resolve(new Map()),
     ]);
 
     const reactionsByMessage = groupBy(reactions, (r) => r.messageId);
     const attachmentsByMessage = groupBy(attachments, (a) => a.messageId);
-    // Личный статус прослушивания голосовых (#1172): один батч-запрос только
-    // когда на странице есть чужие сообщения с голосовыми вложениями.
+    // Личный статус голосовых (#1172): батч только при чужих голосовых.
     const incomingVoiceMessageIds = rows
       .filter(
         (r) =>
@@ -150,9 +161,9 @@ export class MessageDtoMapper {
     const threadCountByRoot = new Map(threadCounts.map((t) => [t.rootId, t.count]));
     const originalById = new Map(replyOriginals.map((o) => [o.id, o]));
 
-    // Превью ПЕРВОЙ ссылки сообщения (#212): карточка только первой (канон
-    // TG/Slack), батч кэша на страницу; надгробие карточки не несёт.
-    const firstUrls = rows.map((row) => extractMessageUrls(row.text)[0] ?? null);
+    const firstUrls = rows.map((row) =>
+      row.kind === 'poll' ? null : (extractMessageUrls(row.text)[0] ?? null),
+    );
     const previews = await this.linkPreviews.previewsForUrls(
       firstUrls.filter((url): url is string => url !== null),
     );
@@ -193,6 +204,7 @@ export class MessageDtoMapper {
         mentionedUserIds: tombstone ? [] : readMentionedUserIds(row),
         kind: row.kind as ChatMessage['kind'],
         block: tombstone ? null : this.blockOf(row),
+        poll: tombstone || row.kind !== 'poll' ? null : pollViewFor(row, ctx, polls),
         linkPreview: tombstone
           ? null
           : ((firstUrls[index] ? previews.get(normalizeUrl(firstUrls[index]!) ?? '') : null) ??
@@ -238,6 +250,10 @@ export class MessageDtoMapper {
     const originalById = row.replyToId
       ? new Map(ctx.replyOriginal ? [[ctx.replyOriginal.id, ctx.replyOriginal]] : [])
       : new Map<string, MessageRow>();
+    const pollSnapshot =
+      row.kind === 'poll' && this.polls
+        ? await this.polls.snapshotForMessage(row.id, ctx.tx)
+        : null;
     return {
       id: row.id,
       conversationId: row.conversationId,
@@ -267,6 +283,7 @@ export class MessageDtoMapper {
       mentionedUserIds: readMentionedUserIds(row),
       kind: row.kind as ChatMessage['kind'],
       block: this.blockOf(row),
+      poll: pollSnapshot ? buildPollView(pollSnapshot, ctx.viewerId, ctx.members) : null,
       // Свежая отправка: превью ещё нет (конвейер фоновый, #212) — клиент
       // рисует скелетон по наличию URL и патчит по chat.link_preview_ready.
       linkPreview: null,

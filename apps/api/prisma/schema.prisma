@@ -542,6 +542,7 @@ model Message {
   voiceListens       MessageVoiceListen[]
   favorites          Favorite[]
   links              MessageLink[]
+  poll               MessagePoll?
 
   @@unique([conversationId, seq])
   @@unique([authorId, clientMessageId])
@@ -564,6 +565,65 @@ model MessageReaction {
 
   @@id([messageId, userId, emoji])
   @@map("message_reactions")
+}
+
+/// Опрос в чате (#1121): статический снимок вопроса/настроек. Голоса — в
+/// message_poll_votes; счётчики в DTO считаются батчем, payload сообщения
+/// несёт pollBlockSchema (вопрос/варианты/настройки).
+model MessagePoll {
+  id        String    @id @db.Uuid
+  messageId String    @unique @map("message_id") @db.Uuid
+  question  String
+  multiple  Boolean   @default(false)
+  anonymous Boolean   @default(false)
+  revote    Boolean   @default(true)
+  closesAt  DateTime? @map("closes_at") @db.Timestamptz()
+  closedAt  DateTime? @map("closed_at") @db.Timestamptz()
+  createdBy String    @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  message Message             @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  options MessagePollOption[]
+  votes   MessagePollVote[]
+
+  @@map("message_polls")
+}
+
+/// Вариант ответа опроса: порядок фиксирован (sort_order), ID — из снапшота
+/// payload, чтобы блок и строки БД не расходились.
+model MessagePollOption {
+  id          String  @id @db.Uuid
+  pollId      String  @map("poll_id") @db.Uuid
+  text        String
+  sortOrder   Int     @map("sort_order")
+  /// Кто добавил вариант после создания (null — вариант автора опроса).
+  createdById String? @map("created_by_id") @db.Uuid
+
+  poll  MessagePoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes MessagePollVote[]
+
+  @@unique([pollId, sortOrder])
+  @@index([pollId])
+  @@index([pollId, createdById])
+  @@map("message_poll_options")
+}
+
+/// Голос: уникальность (опрос, сотрудник, вариант) исключает дубли; для
+/// одиночного выбора сервис удаляет прежние строки. userId — без FK к users
+/// (directory-изоляция, как message_reactions).
+model MessagePollVote {
+  pollId    String   @map("poll_id") @db.Uuid
+  optionId  String   @map("option_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  poll   MessagePoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option MessagePollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@id([pollId, userId, optionId])
+  @@index([optionId])
+  @@map("message_poll_votes")
 }
 
 /// Закреп: одно на сообщение (лента закрепов — GET /pins, свежие первыми).

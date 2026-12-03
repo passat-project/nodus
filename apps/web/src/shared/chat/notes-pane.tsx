@@ -38,8 +38,7 @@ import { buildMessageRuns, formatDayLabel, startsNewDay } from './message-groups
 import { splitRun } from './message-run-parts.js';
 import { MessageRunView } from './message-run.js';
 import { FeedWindowBlocks } from './feed-window-blocks.js';
-import { useFeedWindow } from './use-feed-window.js';
-import type { FeedBlock } from './use-feed-window.js';
+import { useFeedWindow, type FeedBlock } from './use-feed-window.js';
 import { notesSelectionIds, mergeNotesFlow, splitNotesSelection } from './notes-flow.js';
 import { reconcileServerDraft } from './draft-sync.js';
 import { useFeedSelection } from './use-feed-selection.js';
@@ -370,8 +369,8 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
         attachmentsEnabled
         selection={selectionBar}
         onSubmit={handleSubmit}
-        // Заметки — чат с собой (#171): молнии и подтверждений здесь нет.
         urgentEnabled={false}
+        pollEnabled={false}
       />
     </div>
   );

@@ -15,6 +15,32 @@ import { REQUEST_USER_KEY } from '../decorators/get-user.decorator.js';
 import { AuditRepository } from '../audit/audit.repository.js';
 import { maskTokenPath } from '../logging/mask-token-path.js';
 
+/** Действия, где личность участника скрывается в анонимном опросе: голос,
+ *  отзыв голоса и свой вариант. Закрытие, правка и выгрузка всегда пишут
+ *  актора — это действия модерации, анонимность голосующих они не раскрывают. */
+const ANONYMOUS_POLL_ACTIONS = new Set([
+  'chat.poll_vote',
+  'chat.poll_vote_withdraw',
+  'chat.poll_option_add',
+]);
+
+/** Ответ-сообщение опроса с anonymous=true. */
+function isAnonymousPollBody(body: unknown): boolean {
+  if (body === null || typeof body !== 'object' || !('poll' in body)) return false;
+  const poll = (body as { poll?: unknown }).poll;
+  return (
+    poll !== null &&
+    typeof poll === 'object' &&
+    (poll as { anonymous?: unknown }).anonymous === true
+  );
+}
+
+/** Скрывать ли актора: только у чувствительных к анонимности действий и
+ *  только если опрос действительно анонимный (#1121). */
+function redactsPollActor(action: string, body: unknown): boolean {
+  return ANONYMOUS_POLL_ACTIONS.has(action) && isAnonymousPollBody(body);
+}
+
 /**
  * Аудит действий (I7): после успешного ответа маршрута с `@Audit(...)`
  * пишет запись в `audit_logs` (актор, действие, ip/user-agent, статус).
@@ -62,21 +88,29 @@ export class AuditInterceptor implements NestInterceptor {
           const params = (request as FastifyRequest & { params?: Record<string, unknown> }).params;
           // Записи времени адресуются параметром `entryId` — без фолбэка
           // журнал терял id сущности у pause/resume/delete (#1049).
+          // Сообщения (#1121): в маршруте есть и id беседы, и messageId —
+          // сущность журнала именно message, поэтому messageId приоритетнее.
           const paramId =
-            typeof params?.id === 'string'
-              ? params.id
-              : typeof params?.entryId === 'string'
-                ? params.entryId
-                : undefined;
+            metadata.entity === 'message' && typeof params?.messageId === 'string'
+              ? params.messageId
+              : typeof params?.id === 'string'
+                ? params.id
+                : typeof params?.entryId === 'string'
+                  ? params.entryId
+                  : undefined;
           const bodyEntryId =
             body !== null && typeof body === 'object' && 'entryId' in body
               ? (body as { entryId?: unknown }).entryId
               : undefined;
           const entityId =
             bodyId ?? (typeof bodyEntryId === 'string' ? bodyEntryId : undefined) ?? paramId;
+          // Анонимный опрос: личность голосующего не пишем ни в actorId,
+          // ни в ip/user-agent (нарушило бы анонимность, #1121). Только для
+          // голоса/отзыва/своего варианта — закрытие и правка пишут актора.
+          const anonymousPoll = redactsPollActor(metadata.action, body);
           this.audit
             .append({
-              actorId: user?.id ?? null,
+              actorId: anonymousPoll ? null : (user?.id ?? null),
               action: metadata.action,
               entityType: metadata.entity,
               entityId,
@@ -87,8 +121,8 @@ export class AuditInterceptor implements NestInterceptor {
                 statusCode: reply.statusCode,
                 traceId: String(request.id),
               },
-              ip: request.ip,
-              userAgent: request.headers['user-agent'],
+              ip: anonymousPoll ? undefined : request.ip,
+              userAgent: anonymousPoll ? undefined : request.headers['user-agent'],
             })
             .catch((error: unknown) =>
               this.logger.error({ err: error, action: metadata.action }, 'Audit write failed'),

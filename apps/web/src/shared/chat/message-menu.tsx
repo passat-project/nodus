@@ -162,6 +162,8 @@ export function MessageMenu({
     ? {
         items: buildSelectionItems({
           hideFavorite,
+          favoriteable: (messagesOfSelection?.() ?? []).every((item) => item.kind !== 'poll'),
+          forwardable: (messagesOfSelection?.() ?? []).every((item) => item.kind !== 'poll'),
           selectionPending,
           onFavoriteSelected: () => {
             // Порядок цепочки = порядок выделения → поток «Избранного» (#171).
@@ -267,7 +269,10 @@ export function MessageMenu({
             focusComposerWhenFree(scope);
           },
           select: () => useSelectionStore.getState().enter(scope, message.clientMessageId),
-          delete: () => useDeleteDialog.getState().ask(conversationId, [message.id]),
+          delete: () =>
+            useDeleteDialog
+              .getState()
+              .ask(conversationId, [message.id], message.kind === 'poll' ? 'poll' : 'message'),
         },
       });
 

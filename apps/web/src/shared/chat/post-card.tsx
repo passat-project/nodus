@@ -22,6 +22,7 @@ import { UrgentChips } from './urgent-chips.js';
 import { hasEntityPreviews, MessageText } from './message-text.js';
 import { linkCardVisible, MessageLinkPreview } from './link-preview-card.js';
 import { ThreadStrip, ThreadStripEnter } from './post-thread-strip.js';
+import { PollCard } from './poll-card.js';
 import { ReactionPicker } from './reaction-picker.js';
 import { StickerGlyph, stickerAttachmentOf, stickerFeedClass } from './sticker-message.js';
 import { StickerWindowTrigger } from './sticker-pack-window.js';
@@ -100,11 +101,11 @@ export function PostCard({
   // сообщений чата), НЕ создают нижний бар внутри карточки.
   const soloMedia = imageOnly && media;
   // Текст с карточками-превью (flex-col) — мета строкой ниже, не уголком.
-  const entityRow = Boolean(message.text && hasEntityPreviews(message.text));
+  const entityRow = Boolean(!message.poll && message.text && hasEntityPreviews(message.text));
   // OG-карточка под текстом — мета строкой ПОД карточкой (#238): булавка
   // (absolute bottom) перекрывала карточку; условие видимости общее с
-  // MessageLinkPreview (#240).
-  const linkRow = linkCardVisible(message.text, message.linkPreview);
+  // MessageLinkPreview (#240). У опроса превью ссылок нет.
+  const linkRow = !message.poll && linkCardVisible(message.text, message.linkPreview);
 
   // Надгробие: контент обнулён сервером (текст/вложения/реакции), действий
   // нет — остаётся шапка автора, строка удаления и полоса обсуждения.
@@ -225,7 +226,11 @@ export function PostCard({
           {/* Плотность (#181): поля карточки одинаковые сверху/слева/справа для
             ВСЕГО контента; медиа — full-bleed без полей (#187); имя → контент
             2px (leading-[19px] короб строки #96). */}
-          {sticker ? (
+          {message.poll ? (
+            <span className={cn('block px-2.5 pb-[2px]', showName ? 'pt-[2px]' : 'pt-2.5')}>
+              <PollCard message={message} disabled={reactionsHidden} />
+            </span>
+          ) : sticker ? (
             <span className={cn('block w-fit px-2.5 pt-2.5', showName && 'pt-[2px]')}>
               <StickerWindowTrigger message={message} attachment={sticker} plate={false}>
                 <StickerGlyph
@@ -273,14 +278,17 @@ export function PostCard({
                     : 'pt-[7px]',
               )}
             >
-              <MessageText text={message.text} />
+              {message.poll ? null : <MessageText text={message.text} />}
               {message.reactions.length > 0 || entityRow || linkRow ? null : (
                 <MetaGhost message={message} mine={mine} onFilled={surface.onFilled} />
               )}
               {/* Карточка первой ссылки ПОД текстом (#212, канон Telegram/
                   Slack — превью «just below the message»); мета — строкой
                   ПОД карточкой (#238). */}
-              <MessageLinkPreview text={message.text} preview={message.linkPreview} />
+              <MessageLinkPreview
+                text={message.poll ? '' : message.text}
+                preview={message.poll ? null : message.linkPreview}
+              />
               {(entityRow || linkRow) && message.reactions.length === 0 ? (
                 <span className="flex justify-end">
                   <MessageMeta message={message} onFilled={surface.onFilled} ticks={mine} />

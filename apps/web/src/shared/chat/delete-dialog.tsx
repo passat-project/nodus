@@ -74,32 +74,37 @@ export function DeleteDialogHost() {
       ? cachedHasLiveReplies(queryClient, request.conversationId, request.messageIds[0])
       : false;
   const singleNote = notesMode && noteIds.length === 1 && cardIds.length === 0;
-  const description = notesMode
-    ? cardIds.length > 0
-      ? noteIds.length > 0
-        ? ui.chat.mixedDeleteHint
-        : ui.chat.unfavoriteHint
-      : ui.chat.notesTracelessHint
-    : isSingle
-      ? traced
-        ? ui.chat.deleteTraced
-        : ui.chat.deleteNoTrace
-      : ui.chat.deleteManyHint;
-  const title = singleNote
-    ? ui.chat.deleteTitle
+  const pollDelete = request?.kind === 'poll' && !notesMode;
+  const description = pollDelete
+    ? ui.chat.poll.deleteBody
     : notesMode
-      ? `${ui.chat.deleteFromFavoritesConfirm} ${count} ${plural(count, [
-          ui.chat.messageOne,
-          ui.chat.messageFew,
-          ui.chat.messageMany,
-        ])}?`
+      ? cardIds.length > 0
+        ? noteIds.length > 0
+          ? ui.chat.mixedDeleteHint
+          : ui.chat.unfavoriteHint
+        : ui.chat.notesTracelessHint
       : isSingle
-        ? ui.chat.deleteTitle
-        : `${ui.chat.deleteConfirm} ${count} ${plural(count, [
+        ? traced
+          ? ui.chat.deleteTraced
+          : ui.chat.deleteNoTrace
+        : ui.chat.deleteManyHint;
+  const title = pollDelete
+    ? ui.chat.poll.deleteTitle
+    : singleNote
+      ? ui.chat.deleteTitle
+      : notesMode
+        ? `${ui.chat.deleteFromFavoritesConfirm} ${count} ${plural(count, [
             ui.chat.messageOne,
             ui.chat.messageFew,
             ui.chat.messageMany,
-          ])}?`;
+          ])}?`
+        : isSingle
+          ? ui.chat.deleteTitle
+          : `${ui.chat.deleteConfirm} ${count} ${plural(count, [
+              ui.chat.messageOne,
+              ui.chat.messageFew,
+              ui.chat.messageMany,
+            ])}?`;
 
   function confirm() {
     if (!request) return;

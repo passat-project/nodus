@@ -21,6 +21,7 @@ export function findLastMine(
       (m) =>
         m.author.id === meId &&
         !m.deletedAt &&
+        m.kind !== 'poll' &&
         (!m.forwardedFrom || m.forwardedFrom.author.id === m.author.id) &&
         m.seq > 0,
     );

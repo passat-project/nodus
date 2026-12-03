@@ -3,8 +3,9 @@
  * — маршруты без права и публичные. Тест-сканер — rbac-inventory.test.ts;
  * реестр только растёт: убранный маршрут валит тест «списки не протухают».
  */
+import { CHAT_MEMBERSHIP, CHAT_POLL_ROUTE_REASONS } from './rbac-inventory.poll-routes.js';
+
 const SELF = 'субъект — сам пользователь (свой аккаунт, профиль, настройки, уведомления)';
-const CHAT_MEMBERSHIP = 'членство и роль в беседе — матрица прав в сервисе чата';
 const OWN_FAVORITES = 'своё «Избранное» — только записи текущего пользователя';
 const STICKER_OWNER = 'владелец личного пака; корпоративный — право sticker.manage в сервисе';
 const TASK_ACCESS = 'участие в задаче — политика доступа задач в сервисе (по задаче)';
@@ -240,6 +241,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'PATCH /chat/conversations/:id/messages/:messageId': CHAT_MEMBERSHIP,
   'DELETE /chat/conversations/:id/messages/:messageId': CHAT_MEMBERSHIP,
   'POST /chat/conversations/:id/messages/batch-delete': CHAT_MEMBERSHIP,
+  ...CHAT_POLL_ROUTE_REASONS,
   'POST /chat/attachments': CHAT_MEMBERSHIP,
   'DELETE /chat/attachments/:id': CHAT_MEMBERSHIP,
   'POST /chat/favorites': OWN_FAVORITES,

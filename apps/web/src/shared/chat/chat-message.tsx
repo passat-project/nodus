@@ -1,7 +1,7 @@
 import { memo, type ReactNode } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
-import { Message, MessageAvatar, MessageContent } from '@nodus/ui/components/message';
+import { MessageAvatar, MessageContent } from '@nodus/ui/components/message';
 import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 
 import { jumpToForwardSource } from './forward-source-jump.js';
@@ -11,11 +11,13 @@ import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attac
 import { BubbleOutline } from './bubble-outline.js';
 import { useChatPrefs } from './chat-prefs.js';
 import { useChatHostNavigation } from './chat-host.js';
+import { ChatMessageRow } from './chat-message-row.js';
 import { useJumpStore } from './jump-store.js';
 import { ForwardedHeader, ReplyHeader } from './message-headers.js';
 import { MessageReactions } from './message-reactions.js';
 import { MessageReplyButton } from './message-reply.js';
 import { MessageMeta } from './message-meta.js';
+import { PollMessageBody, pollBubbleClass, pollBubblePadding } from './poll-message.js';
 import { MessageText } from './message-text.js';
 import { linkCardVisible, MessageLinkPreview } from './link-preview-card.js';
 import { ReactionPicker } from './reaction-picker.js';
@@ -206,7 +208,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const hasReactionsRow = reactionsRow !== undefined || message.reactions.length > 0;
   if (media) {
     return (
-      <Message align={atEnd ? 'end' : 'start'} className="group/msg">
+      <ChatMessageRow atEnd={atEnd} poll={message.poll !== null}>
         {avatarSlot === 'avatar' ? (
           <MessageAvatar className="overflow-visible">
             <MessageAuthorAvatar author={message.author} mine={mine} />
@@ -229,21 +231,21 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {hoverNodes}
           </MediaMessage>
         </MessageContent>
-      </Message>
+      </ChatMessageRow>
     );
   }
 
   // Текст с карточками-превью (flex-col) — мета строкой ниже, не уголком.
-  const entityRow = Boolean(message.text && hasEntityPreviews(message.text));
+  const entityRow = Boolean(!message.poll && message.text && hasEntityPreviews(message.text));
   // Карточка OG-превью — тот же канон (#238): флоат-мета (призрак+булавка)
   // перекрывала карточку; мета становится строкой ПОД карточкой, как у
-  // entity-карточек. Условие видимости — общее с MessageLinkPreview.
-  const linkRow = linkCardVisible(message.text, message.linkPreview);
+  // entity-карточек. У опроса превью ссылок нет (вопрос — не текст-сообщение).
+  const linkRow = !message.poll && linkCardVisible(message.text, message.linkPreview);
   const contentWidth = mediaBubbleWidth(message.attachments, {
     hasTextColumn: true,
   });
   return (
-    <Message align={atEnd ? 'end' : 'start'} className="group/msg">
+    <ChatMessageRow atEnd={atEnd} poll={message.poll !== null}>
       {avatarSlot === 'avatar' ? (
         <MessageAvatar className="overflow-visible">
           <MessageAuthorAvatar author={message.author} mine={mine} />
@@ -261,7 +263,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <Bubble
           variant={variant}
           data-urgent={message.urgent || undefined}
-          className={message.urgent ? 'mb-2' : undefined}
+          className={cn(message.urgent && 'mb-2', pollBubbleClass(message.poll))}
         >
           {/* Контурный слой (#155 р.10-11) — ПОД контентом: единая заливка
               силуэта (CSS-фон пузыря прозрачен); рамка селекта (толстая,
@@ -288,7 +290,10 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               // Важное (#177, ревизия 05.10): pb-14px — резерв под чип на
               // кромке; min-w-28 — чип задаёт ширину ОДНО-СИМВОЛЬНОГО
               // пузыря (не вылезает влево за бордер, вердикт владельца).
-              message.urgent ? 'pb-[14px] min-w-28' : 'pb-[8px]',
+              pollBubblePadding(message.poll, message.urgent),
+              // Опрос: 11–17 см, но не шире ленты. Проценты считаются от
+              // пузыря (w-full), а не от shrink-to-fit контента (#1121).
+              message.poll && 'w-fit min-w-[min(11.5cm,100cqw)] max-w-[min(100%,17cm)]',
               tail && (atEnd ? 'rounded-br-none' : 'rounded-bl-none'),
             )}
             style={contentWidth ? { width: contentWidth, maxWidth: '100%' } : undefined}
@@ -329,28 +334,39 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             {message.attachments.length > 0 ? (
               <MessageAttachments message={message} mine={mine} />
             ) : null}
+            {/* Опрос (#1121): карточка внутри пузыря; текст вопроса живёт в
+                ней, а не отдельной строкой. */}
+            {message.poll ? <PollMessageBody message={message} disabled={reactionsHidden} /> : null}
             {/* Текст + мета: MetaGhost (призрак в потоке — ширина карточки
                 всегда вмещает метку); при entity/OG-карточках призрак и
                 булавка не рисуются — мета строкой ПОД карточками (#238). */}
-            <span
-              className={cn(
-                'block',
-                showName || message.reply || message.forwardedFrom || message.attachments.length > 0
-                  ? ''
-                  : '-mt-[3px]',
-                hasReactionsRow && 'pb-[2px]',
-              )}
-            >
-              {textSlot ?? <MessageText text={message.text} />}
-              {hasReactionsRow || entityRow || linkRow ? null : (
-                <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
-              )}
-            </span>
+            {message.poll ? null : (
+              <span
+                className={cn(
+                  'block',
+                  showName ||
+                    message.reply ||
+                    message.forwardedFrom ||
+                    message.attachments.length > 0
+                    ? ''
+                    : '-mt-[3px]',
+                  hasReactionsRow && 'pb-[2px]',
+                )}
+              >
+                {textSlot ?? <MessageText text={message.text} />}
+                {hasReactionsRow || entityRow || linkRow ? null : (
+                  <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
+                )}
+              </span>
+            )}
             {/* Карточка-цитата первой ссылки (#212): ПОД текстом — сначала
                 сообщение, затем доп-контекст (канон Telegram/Slack: превью
                 «just below the message»); дозревает фоном (WS), скелетон
                 без сдвига макета. */}
-            <MessageLinkPreview text={message.text} preview={message.linkPreview} />
+            <MessageLinkPreview
+              text={message.poll ? '' : message.text}
+              preview={message.poll ? null : message.linkPreview}
+            />
             {hasReactionsRow ? (
               <span className="flex items-end gap-2">
                 {reactionsRow ?? <MessageReactions message={message} onFilled={mine} />}
@@ -392,6 +408,6 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           {hoverNodes}
         </Bubble>
       </MessageContent>
-    </Message>
+    </ChatMessageRow>
   );
 });
