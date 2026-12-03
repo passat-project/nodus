@@ -1,42 +1,58 @@
+import type { PresenceStatus } from '@nodus/contracts';
 import { create } from 'zustand';
 
+/** Элемент снимка присутствия от gateway (пользователь + его актуальный статус). */
+export interface PresenceSnapshotItem {
+  user: { id: string };
+  status: PresenceStatus;
+}
+
 /**
- * Presence (#104, эфемерно): онлайн = есть живые WS-соединения (gateway).
- * Снимок приходит подключению, обновления — всем. В БД не хранится (канон);
- * offline-состояние — отсутствие записи в карте.
+ * Presence (#104, #772, эфемерно): хранит реальные статусы присутствия от
+ * WS-gateway (`online` / `away`; отсутствие записи в карте означает `offline`).
+ * Снимок приходит подключению, обновления — всем. В БД не хранится (канон).
  */
 interface PresenceState {
-  online: Record<string, true | undefined>;
-  applySnapshot: (users: { id: string }[]) => void;
-  setStatus: (userId: string, status: 'online' | 'away' | 'offline') => void;
+  /** Карта активных статусов по `userId` (`offline` в карте не хранится). */
+  statuses: Record<string, 'online' | 'away' | undefined>;
+  /** Полностью заменяет карту статусов данными свежего снимка от gateway. */
+  applySnapshot: (entries: PresenceSnapshotItem[]) => void;
+  /** Обновляет статус одного пользователя (для `offline` удаляет запись). */
+  setStatus: (userId: string, status: PresenceStatus) => void;
+  /** Очищает карту при разрыве/смене сессии. */
   reset: () => void;
 }
 
 export const usePresenceStore = create<PresenceState>((set) => ({
-  online: {},
-  applySnapshot(users) {
-    const online: Record<string, true> = {};
-    for (const user of users) {
-      online[user.id] = true;
+  statuses: {},
+  applySnapshot(entries) {
+    const statuses: Record<string, 'online' | 'away'> = {};
+    for (const item of entries) {
+      if (item.status === 'online' || item.status === 'away') {
+        statuses[item.user.id] = item.status;
+      }
     }
-    set({ online });
+    set({ statuses });
   },
   setStatus(userId, status) {
     set((state) => {
-      const online = { ...state.online };
+      const prev = state.statuses[userId];
       if (status === 'online' || status === 'away') {
-        online[userId] = true;
-      } else {
-        delete online[userId];
+        if (prev === status) return state;
+        return { statuses: { ...state.statuses, [userId]: status } };
       }
-      return { online };
+      if (prev === undefined) return state;
+      const statuses = { ...state.statuses };
+      delete statuses[userId];
+      return { statuses };
     });
   },
   reset() {
-    set({ online: {} });
+    set({ statuses: {} });
   },
 }));
 
-export function useIsOnline(userId: string | null | undefined): boolean {
-  return usePresenceStore((state) => (userId ? state.online[userId] === true : false));
+/** Возвращает актуальный WS-статус присутствия пользователя (`online` | `away` | `offline`). */
+export function usePresenceStatus(userId: string | null | undefined): PresenceStatus {
+  return usePresenceStore((state) => (userId ? (state.statuses[userId] ?? 'offline') : 'offline'));
 }

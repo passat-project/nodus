@@ -55,7 +55,7 @@ export const ui = {
     pickDate: 'Выберите дату',
     online: 'онлайн',
     offline: 'не в сети',
-    away: 'нет на месте',
+    away: 'отошёл',
     empty: 'Пока пусто',
     loading: 'Загрузка…',
     sendError: 'Не удалось отправить, попробуйте ещё раз',

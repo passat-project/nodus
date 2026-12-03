@@ -1238,7 +1238,7 @@ true`), вкладки, поиск и сводка непрочитанных. �
   бесед; в ОКНЕ ТРЕДА — свой индикатор в шапке (`thread-header.tsx`,
   «печатает в обсуждении…»). TTL 4 с в typing-store (ключи: беседа;
   беседа:root для трэдов), свой набор не показывается. Статус собеседника
-  direct-беседы — «онлайн/не в сети» из presence-стора (WS presence).
+  direct-беседы — «онлайн / отошёл / не в сети» из presence-стора (WS presence, #772).
 - **Просмотры = видимость вьюпортом ВСЕЙ строки (#102 р.2 + раунд 3 + #770)**:
   квитанции `POST /chat/conversations/:id/read { upToSeq, threadRootId? }` —
   `use-viewport-read.ts`: ЕДИНЫЙ IntersectionObserver (root=скроллер) по
