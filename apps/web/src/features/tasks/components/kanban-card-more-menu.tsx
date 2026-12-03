@@ -173,21 +173,21 @@ export function KanbanCardMoreMenu({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'min-w-0 overflow-visible rounded-none bg-transparent p-0 shadow-none ring-0',
+          'min-w-0 rounded-lg border border-border/80 bg-popover p-1.5 shadow-lg ring-0',
           !menuWidth && 'w-44',
         )}
       >
         {isPending ? (
-          <div className="flex h-[1.8rem] items-center justify-center gap-1.5 rounded-md border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] px-2 text-xs text-muted-foreground shadow-md">
+          <div className="flex h-[1.8rem] items-center justify-center gap-1.5 rounded-md bg-muted/30 px-2 text-xs text-muted-foreground">
             <Loader2 className="size-[0.8rem] shrink-0 animate-spin" strokeWidth={2} />
             <span className="leading-none pt-px">{ui.common.loading}</span>
           </div>
         ) : isError ? (
-          <div className="flex h-[1.8rem] items-center justify-center rounded-md border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] px-2 text-xs text-muted-foreground shadow-md">
+          <div className="flex h-[1.8rem] items-center justify-center rounded-md bg-muted/30 px-2 text-xs text-muted-foreground">
             {ui.common.loadError}
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex h-[1.8rem] items-center justify-center rounded-md border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] px-2 text-xs text-muted-foreground shadow-md">
+          <div className="flex h-[1.8rem] items-center justify-center rounded-md bg-muted/30 px-2 text-xs text-muted-foreground">
             {ui.common.empty}
           </div>
         ) : (
@@ -216,17 +216,17 @@ export function KanbanCardMoreMenu({
               return (
                 <Fragment key={entry.key}>
                   {index === firstRareIndex && firstRareIndex > 0 ? (
-                    <DropdownMenuSeparator className="mx-1 my-0.5 bg-border/80" />
+                    <DropdownMenuSeparator className="my-0.5 bg-border/60" />
                   ) : null}
                   <DropdownMenuItem
                     data-blocked={entry.blocked || undefined}
                     data-card-more-item={entry.key}
                     title={entry.blocked ? undefined : entry.title}
                     className={cn(
-                      'h-[1.8rem] w-full cursor-pointer justify-center rounded-md px-2 py-0 text-xs font-medium shadow-md transition-colors',
+                      'h-[1.8rem] w-full cursor-pointer justify-center rounded-md px-2 py-0 text-xs font-medium transition-colors',
                       entry.blocked
-                        ? 'border border-border/80 bg-[color-mix(in_srgb,var(--muted)_40%,var(--card))] text-muted-foreground focus:bg-[color-mix(in_srgb,var(--muted)_70%,var(--card))] focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
-                        : 'bg-[color-mix(in_srgb,var(--primary)_12%,var(--card))] text-primary focus:bg-primary focus:text-primary-foreground not-data-[variant=destructive]:focus:**:text-primary-foreground',
+                        ? 'border border-border/60 bg-muted/30 text-muted-foreground focus:bg-muted/60 focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
+                        : 'border border-border/70 bg-muted/40 text-foreground focus:border-primary/30 focus:bg-primary/12 focus:text-primary not-data-[variant=destructive]:focus:**:text-primary',
                     )}
                     onSelect={() => {
                       setOpen(false);

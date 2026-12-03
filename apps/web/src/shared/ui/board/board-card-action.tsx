@@ -134,8 +134,13 @@ export function BoardCardAction({
         onRun();
       }}
       className={cn(
-        'flex items-center justify-center gap-1.5 px-2 text-xs font-medium transition-colors',
-        isSplit ? 'h-full min-w-0 flex-1 rounded-l-md' : 'mt-0.5 h-[1.8rem] w-full rounded-md',
+        'flex items-center justify-center gap-1.5 text-xs font-medium transition-colors',
+        // В split-режиме компенсируем ширину правой стрелочки `1.8rem` левым отступом
+        // (`1.8rem + 0.5rem = 2.3rem`), чтобы название главной кнопки стояло строго по
+        // центру всей карточки — на одной оси с одиночными кнопками и пунктами меню.
+        isSplit
+          ? 'h-full min-w-0 flex-1 rounded-l-md pl-[2.3rem] pr-2'
+          : 'mt-0.5 h-[1.8rem] w-full rounded-md px-2',
         primary.blocked
           ? cn(
               'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70',
