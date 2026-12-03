@@ -75,12 +75,15 @@ export function NodeRail() {
   const canOpenSettings = useAuthStore(
     (s) => s.user?.permissions.includes(Permission.PORTAL_SETTINGS_MANAGE) ?? false,
   );
+  const activeModules = useAuthStore((s) => s.user?.modules);
   const settingsActive = pathname === '/settings' || pathname.startsWith('/settings/');
 
-  const ids = RAIL_MODULES.map((m) => m.id);
+  // Фильтруем модули рейки по активным фичефлагам пользователя (I10, #1208).
+  const enabledRailModules = RAIL_MODULES.filter((m) => !m.enabled || m.enabled(activeModules));
+  const ids = enabledRailModules.map((m) => m.id);
   const order = resolveOrder(ids, personal.navOrder);
   const hidden = resolveHidden(ids, personal.navHidden);
-  const byId = (id: string) => RAIL_MODULES.find((m) => m.id === id);
+  const byId = (id: string) => enabledRailModules.find((m) => m.id === id);
   const defined = (m: NavModuleDef | undefined): m is NavModuleDef => m !== undefined;
   const visibleModules = order
     .filter((id) => !hidden.includes(id))

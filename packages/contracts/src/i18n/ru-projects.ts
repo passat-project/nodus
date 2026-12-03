@@ -54,6 +54,7 @@ export const projectsStrings = {
   tabAbout: 'О проекте',
   tabChannel: 'Канал',
   tabMembers: 'Участники',
+  tabKb: 'База знаний',
   tabHistory: 'История',
   tabsLabel: 'Вкладки проекта',
   tabsManage: 'Вкладки',

@@ -10,6 +10,7 @@ function makeService() {
     { resolve: vi.fn() } as never,
     { viewScopeFor: vi.fn() } as never,
     { readableConversationIds: vi.fn(async () => []) } as never,
+    { readableSpaceIds: vi.fn(async () => []) } as never,
   );
 }
 

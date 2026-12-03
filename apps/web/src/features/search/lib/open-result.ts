@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import type { SearchHit } from '@nodus/contracts';
 
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
@@ -20,6 +21,7 @@ import { useSearchStore } from '../model/search-store.js';
  */
 export function useOpenSearchHit() {
   const close = useSearchStore((state) => state.close);
+  const navigate = useNavigate();
   return useCallback(
     (hit: SearchHit) => {
       close();
@@ -36,6 +38,9 @@ export function useOpenSearchHit() {
         case 'employee':
           openCardViaBridge({ kind: 'employee', id: hit.id });
           return;
+        case 'kb_page':
+          void navigate({ to: '/kb/pages/$pageId', params: { pageId: hit.id } });
+          return;
         case 'message': {
           const { conversationId, messageId, threadRootId } = hit.meta;
           stageMessengerConversation(conversationId);
@@ -46,6 +51,6 @@ export function useOpenSearchHit() {
         }
       }
     },
-    [close],
+    [close, navigate],
   );
 }

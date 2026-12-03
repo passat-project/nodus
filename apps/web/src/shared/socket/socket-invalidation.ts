@@ -28,6 +28,7 @@ import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
+import { pushHomeKeys } from './home-invalidation.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
 import { pushLetterKeys } from './letter-invalidation.js';
 import { pushProjectKeys } from './project-invalidation.js';
@@ -368,6 +369,7 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) return;
           else if (pushProjectKeys(batcher, envelope.type, payload)) return;
           else if (pushAbsenceKeys(batcher, envelope.type)) return;
+          else if (pushHomeKeys(batcher, envelope.type)) return;
           else pushWorkflowKeys(batcher, queryClient, envelope.type, payload);
           return;
       }

@@ -59,6 +59,9 @@ chat.sticker_pack_created / updated / deleted · chat.sticker_added / removed ·
 chat.attachment_updated  # мост file.version_created → беседы с этим вложением (#182)
 file.version_created     # новая версия файла (колбэк ONLYOFFICE, #138)
 notification.dispatch_requested / read  # dispatch — снимок для тоста; read — синхронизация вкладок
+home.dashboard_updated  # Главная (#1201, ADR-0058): {scope, scopeId, revision}, широковещательно в presence — клиенты обновляют корпоративный дашборд без F5
+kb.space.created / updated / access_changed / archived / restored / linked / unlinked  # База знаний (#1208, ADR-0059): {spaceId, projectId?}; archived/restored переиндексируют статьи базы в `search_documents`
+kb.page.created / updated / published / moved / archived / restored / deleted  # База знаний (#1208, ADR-0059): {pageId, spaceId, affectedPageIds}; `SearchIndexKbHandler` обновляет проекцию поиска по `affectedPageIds` (задел под индексатор RAG #1209)
 notification.acked       # выпилено ревизией 05.10 (ack-механика удалена), не эмитится; имя зарезервировано
 
 # Задел (модуль ещё не реализован; имена зарезервированы — уточняются тем же PR, что вводит модуль)

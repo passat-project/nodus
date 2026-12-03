@@ -189,6 +189,15 @@ model User {
   absences            Absence[] @relation("AbsenceUser")
   substitutedAbsences Absence[] @relation("AbsenceSubstitute")
   createdAbsences     Absence[] @relation("AbsenceCreator")
+  /// База знаний (#1208): кураторство, авторство, ревизии и загрузки файлов.
+  curatedKbSpaces     KbSpace[]        @relation("KbSpaceCurator")
+  createdKbSpaces     KbSpace[]        @relation("KbSpaceCreator")
+  createdKbLinks      KbProjectLink[]  @relation("KbProjectLinkCreator")
+  curatedKbPages      KbPage[]         @relation("KbPageCurator")
+  authoredKbPages     KbPage[]         @relation("KbPageAuthor")
+  updatedKbPages      KbPage[]         @relation("KbPageUpdater")
+  authoredKbRevisions KbPageRevision[] @relation("KbRevisionAuthor")
+  uploadedKbFiles     KbPageFile[]     @relation("KbPageFileUploader")
 
   /// Список сотрудников: фильтр по статусу + детерминированная сортировка курсора.
   @@index([status, lastName, firstName, id])
@@ -2984,6 +2993,8 @@ model SearchDocument {
   body       String @default("")
   keywords   String @default("")
   projectId      String? @map("project_id") @db.Uuid
+  /// ID базы знаний для строк `kb_page` (nullable для прочих источников, #1208).
+  spaceId        String? @map("space_id") @db.Uuid
   conversationId String? @map("conversation_id") @db.Uuid
   counterpartyId String? @map("counterparty_id") @db.Uuid
   authorId       String? @map("author_id") @db.Uuid
@@ -3008,6 +3019,7 @@ model SearchDocument {
   @@index([sourceCreatedAt(sort: Desc), sourceType, sourceId], map: "search_documents_created_idx")
   @@index([sourceType, sourceUpdatedAt, sourceId], map: "search_documents_scan_idx")
   @@index([projectId], map: "search_documents_project_id_idx")
+  @@index([spaceId], map: "search_documents_space_id_idx")
   @@index([conversationId], map: "search_documents_conversation_id_idx")
   @@index([counterpartyId], map: "search_documents_counterparty_id_idx")
   @@index([participantIds], type: Gin, map: "search_documents_participant_ids_gin")
@@ -3166,4 +3178,199 @@ model AbsenceHistory {
   @@index([createdAt(sort: Desc)], map: "absence_history_created_idx")
   @@index([absenceId])
   @@map("absence_history")
+}
+
+/// Версионированный документ корпоративного дашборда (#1201, эпик #40, ADR-0058).
+/// Ключ `(scope, scopeId)` позволяет переиспользовать один движок для Главной
+/// (`home/default`), вкладки «Отчёт» проекта (`project/<projectId>`) и будущего
+/// раздела «Отчёты» (`report/<reportId>`). `updatedBy` — plain UUID без FK (I3).
+model Dashboard {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// Область: home | project | report (CHECK в миграции).
+  scope         String
+  /// Идентификатор области ('default' для Главной, UUID проекта/отчёта).
+  scopeId       String   @map("scope_id")
+  /// Версия формата JSON-документа для будущих миграций схемы.
+  schemaVersion Int      @default(1) @map("schema_version")
+  /// Монотонный счётчик правок для оптимистичной блокировки (409 при конфликте).
+  revision      Int      @default(1)
+  /// Конфигурация раскладки и виджетов (`dashboardDocumentSchema`).
+  document      Json
+  updatedBy     String?  @map("updated_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([scope, scopeId], map: "dashboards_scope_scope_id_key")
+  @@index([updatedBy])
+  @@map("dashboards")
+}
+
+// ===== Модуль «База знаний» (kb, #1208, ADR-0059) =====
+// Корпоративные и проектные (1-к-1 с проектом) базы знаний, дерево папок и
+// статей в каноническом GFM Markdown, ревизии, правила доступа и привязка
+// файлов. Изоляция модулей (I3): ссылки на проекты, роли, подразделения и
+// file_objects — plain UUID без FK.
+
+/// База знаний (корпоративная или проектная 1-к-1 с проектом).
+/// Partial UNIQUE по project_id (WHERE project_id IS NOT NULL) и CHECK
+/// (tone BETWEEN 1 AND 6) заданы в миграции 20261205100000_kb_module.
+model KbSpace {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// corporate | project
+  kind            String
+  /// Plain UUID проекта (I3, без FK на projects); NULL для корпоративных баз.
+  projectId       String?   @map("project_id") @db.Uuid
+  name            String
+  slug            String    @unique
+  description     String    @default("")
+  /// Значок из закрытого списка KB_SPACE_ICONS.
+  icon            String    @default("book-open")
+  /// Категориальный тон 1..6 (токены --chart-1..6).
+  tone            Int       @default(1)
+  /// all | restricted (для проектной всегда all — видимость задаёт сам проект).
+  readMode        String    @default("all") @map("read_mode")
+  /// all | restricted
+  editMode        String    @default("restricted") @map("edit_mode")
+  /// participants | managers (режим правки проектной базы).
+  projectEditMode String    @default("participants") @map("project_edit_mode")
+  /// Куратор базы знаний (управление и будущая курация предложений ИИ #1210).
+  curatorId       String?   @map("curator_id") @db.Uuid
+  createdById     String    @map("created_by_id") @db.Uuid
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  curator   User?  @relation("KbSpaceCurator", fields: [curatorId], references: [id], onDelete: SetNull)
+  createdBy User   @relation("KbSpaceCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  accessRules  KbSpaceAccess[]
+  projectLinks KbProjectLink[]
+  pages        KbPage[]
+
+  @@index([kind, archivedAt])
+  @@index([projectId])
+  @@index([curatorId])
+  @@index([createdById])
+  @@map("kb_spaces")
+}
+
+/// Правило доступа корпоративной базы знаний (роль, подразделение с подотделами, сотрудник).
+model KbSpaceAccess {
+  id          String   @id @default(uuid()) @db.Uuid
+  spaceId     String   @map("space_id") @db.Uuid
+  /// role | department | user
+  subjectKind String   @map("subject_kind")
+  /// Plain UUID роли, подразделения или пользователя (I3).
+  subjectId   String   @map("subject_id") @db.Uuid
+  /// read | edit
+  level       String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  space KbSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@unique([spaceId, subjectKind, subjectId, level])
+  @@index([spaceId])
+  @@index([subjectKind, subjectId])
+  @@map("kb_space_access")
+}
+
+/// Ярлык-подключение корпоративной базы знаний ко вкладке «База знаний» проекта.
+model KbProjectLink {
+  /// Plain UUID проекта (I3, без FK на projects).
+  projectId   String   @map("project_id") @db.Uuid
+  spaceId     String   @map("space_id") @db.Uuid
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  space     KbSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("KbProjectLinkCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@id([projectId, spaceId])
+  @@index([spaceId])
+  @@index([createdById])
+  @@map("kb_project_links")
+}
+
+/// Узел дерева базы знаний: папка-раздел (`folder`) или статья (`page`).
+/// SQL CHECK запрещает статус `draft` для папок (`kind <> 'folder' OR status <> 'draft'`).
+model KbPage {
+  id              String    @id @default(uuid()) @db.Uuid
+  spaceId         String    @map("space_id") @db.Uuid
+  parentId        String?   @map("parent_id") @db.Uuid
+  /// folder | page
+  kind            String
+  title           String
+  /// Канонический GFM Markdown (для Tiptap, ридера и будущего RAG-чанкинга #1209).
+  contentMarkdown String    @default("") @map("content_markdown")
+  /// SHA-256 от `title + '\n' + contentMarkdown` (идемпотентность RAG #1209).
+  contentSha      String    @map("content_sha") @db.Char(64)
+  /// draft | published | archived
+  status          String    @default("published")
+  sortOrder       Int       @default(0) @map("sort_order")
+  isPinned        Boolean   @default(false) @map("is_pinned")
+  /// Куратор темы/папки для будущей очереди предложений ИИ (#1210).
+  curatorId       String?   @map("curator_id") @db.Uuid
+  version         Int       @default(1)
+  authorId        String    @map("author_id") @db.Uuid
+  updatedById     String    @map("updated_by_id") @db.Uuid
+  publishedAt     DateTime? @map("published_at") @db.Timestamptz()
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  space     KbSpace  @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  parent    KbPage?  @relation("KbPageTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  KbPage[] @relation("KbPageTree")
+  curator   User?    @relation("KbPageCurator", fields: [curatorId], references: [id], onDelete: SetNull)
+  author    User     @relation("KbPageAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  updatedBy User     @relation("KbPageUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  revisions KbPageRevision[]
+  files     KbPageFile[]
+
+  @@index([spaceId, parentId, sortOrder])
+  @@index([spaceId, status])
+  @@index([spaceId, isPinned])
+  @@index([parentId])
+  @@index([curatorId])
+  @@index([authorId])
+  @@index([updatedById])
+  @@map("kb_pages")
+}
+
+/// Append-only история версий статьи/папки (создаётся при создании и изменении текста/заголовка).
+model KbPageRevision {
+  id              String   @id @default(uuid()) @db.Uuid
+  pageId          String   @map("page_id") @db.Uuid
+  version         Int
+  title           String
+  contentMarkdown String   @map("content_markdown")
+  status          String
+  changeNote      String?  @map("change_note")
+  authorId        String   @map("author_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  page   KbPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  author User   @relation("KbRevisionAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@unique([pageId, version])
+  @@index([pageId, createdAt(sort: Desc)])
+  @@index([authorId])
+  @@map("kb_page_revisions")
+}
+
+/// Привязка файла/изображения к статье БЗ. `fileId` — plain UUID без FK на `file_objects` (I3).
+model KbPageFile {
+  pageId       String   @map("page_id") @db.Uuid
+  fileId       String   @map("file_id") @db.Uuid
+  uploadedById String   @map("uploaded_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  page       KbPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  uploadedBy User   @relation("KbPageFileUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@id([pageId, fileId])
+  @@index([fileId])
+  @@index([uploadedById])
+  @@map("kb_page_files")
 }

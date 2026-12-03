@@ -39,6 +39,7 @@ const LettersPage = pageLoader(PAGE_IMPORTS.letters);
 const CounterpartiesPage = pageLoader(PAGE_IMPORTS.crm);
 const ProjectsPage = pageLoader(PAGE_IMPORTS.projects);
 const ChatPage = pageLoader(PAGE_IMPORTS.chat);
+const KbPage = pageLoader(PAGE_IMPORTS.kb);
 const EmployeesPage = pageLoader(PAGE_IMPORTS.employees);
 const AutomationPage = pageLoader(PAGE_IMPORTS.automation);
 const PortalSettingsPage = pageLoader(PAGE_IMPORTS.settings);
@@ -144,12 +145,14 @@ const indexRoute = createRoute({
   path: '/',
   beforeLoad: () => {
     const { personal } = useUiPrefsStore.getState();
-    const ids = RAIL_MODULES.map((m) => m.id);
+    const activeModules = useAuthStore.getState().user?.modules;
+    const enabledRail = RAIL_MODULES.filter((m) => !m.enabled || m.enabled(activeModules));
+    const ids = enabledRail.map((m) => m.id);
     const order = resolveOrder(ids, personal.navOrder);
     const hidden = resolveHidden(ids, personal.navHidden);
     // Стартовый экран — первый ВИДИМЫЙ модуль (скрытый «с верху» не считается).
     const firstId = order.find((id) => !hidden.includes(id));
-    const first = RAIL_MODULES.find((m) => m.id === firstId);
+    const first = enabledRail.find((m) => m.id === firstId);
     throw redirect({ to: first?.to ?? '/home', replace: true });
   },
   component: () => null,
@@ -194,6 +197,22 @@ const chatConversationRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/chat/$conversationId',
   component: ChatPage,
+});
+
+const kbRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/kb',
+  component: KbPage,
+});
+const kbSpaceRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/kb/spaces/$spaceId',
+  component: KbPage,
+});
+const kbPageRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/kb/pages/$pageId',
+  component: KbPage,
 });
 
 const employeesRoute = createRoute({
@@ -265,6 +284,9 @@ const routeTree = rootRoute.addChildren([
     projectsRoute,
     chatRoute,
     chatConversationRoute,
+    kbRoute,
+    kbSpaceRoute,
+    kbPageRoute,
     employeesRoute,
     automationRoute,
     settingsRoute,

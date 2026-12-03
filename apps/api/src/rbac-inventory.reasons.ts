@@ -1,3 +1,5 @@
+import { KB_WITHOUT_PERMISSION } from './rbac-inventory.kb-reasons.js';
+
 /**
  * Данные RBAC-инвентаризации (I8, #320, #334): причины осознанных исключений
  * — маршруты без права и публичные. Тест-сканер — rbac-inventory.test.ts;
@@ -214,6 +216,12 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /files/:id/office-session': FILE_ACCESS,
   'GET /files/:id/versions': FILE_ACCESS,
   'GET /home/summary': HOME,
+  'GET /home/dashboard':
+    'корпоративная Главная видна всем авторизованным сотрудникам; редактирование закрыто правом home.manage (#1201)',
+  'GET /home/sources':
+    'каталог доступных BI-источников и открытых каналов мессенджера без приватных данных; фильтрация открытых каналов в сервисе (#1201)',
+  'POST /home/widgets/query':
+    'вычисление BI-виджета Главной от имени текущего сотрудника: каждый модульный провайдер применяет свою границу видимости и прав I8 (#1201)',
   'GET /tasks': TASK_VISIBILITY,
   'GET /tasks/stages': TASK_STAGES,
   'GET /workflows/types': CATALOG,
@@ -306,6 +314,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/timer/stop': SELF,
   'POST /tasks/timer/pause': SELF,
   'POST /tasks/timer/resume': SELF,
+  // База знаний (#1208): права уровня базы/проекта проверяет KbAccessService.
+  ...KB_WITHOUT_PERMISSION,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — любой метод. */

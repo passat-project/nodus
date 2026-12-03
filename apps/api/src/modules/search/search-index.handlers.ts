@@ -3,9 +3,11 @@ import {
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
   DIRECTORY_EVENTS,
+  KB_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
   type DomainEvent,
+  type SearchSourceType,
 } from '@nodus/contracts';
 
 import { SearchIndexService } from './search-index.service.js';
@@ -111,21 +113,60 @@ export class SearchIndexRunner {
         return;
       }
 
+      case KB_EVENTS.PAGE_CREATED:
+      case KB_EVENTS.PAGE_UPDATED:
+      case KB_EVENTS.PAGE_PUBLISHED:
+      case KB_EVENTS.PAGE_MOVED:
+      case KB_EVENTS.PAGE_ARCHIVED:
+      case KB_EVENTS.PAGE_RESTORED: {
+        const ids = stringArray(payload['affectedPageIds']);
+        if (ids.length > 0) {
+          await this.index.indexIds('kb_page', ids);
+        } else {
+          await this.one('kb_page', text(payload['pageId']));
+        }
+        return;
+      }
+
+      case KB_EVENTS.PAGE_DELETED: {
+        const ids = stringArray(payload['affectedPageIds']);
+        const pageId = text(payload['pageId']);
+        const toRemove = ids.length > 0 ? ids : pageId ? [pageId] : [];
+        if (toRemove.length > 0) await this.index.removeIds('kb_page', toRemove);
+        return;
+      }
+
+      case KB_EVENTS.SPACE_ARCHIVED: {
+        const spaceId = text(payload['spaceId']);
+        if (spaceId) await this.index.removeBySpace(spaceId);
+        return;
+      }
+
+      case KB_EVENTS.SPACE_RESTORED:
+      case KB_EVENTS.SPACE_UPDATED: {
+        const spaceId = text(payload['spaceId']);
+        if (spaceId) await this.index.indexBySpace(spaceId);
+        return;
+      }
+
       default:
         return;
     }
   }
 
-  private async one(
-    type: 'task' | 'letter' | 'message' | 'project' | 'employee',
-    id: string | null,
-  ): Promise<void> {
+  private async one(type: SearchSourceType, id: string | null): Promise<void> {
     if (id) await this.index.indexIds(type, [id]);
   }
 }
 
 function text(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** Извлекает непустые строки из поля массива payload события. */
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string' && item !== '');
 }
 
 /** Один класс-подписчик на группу типов событий (диспетчер читает
@@ -188,4 +229,18 @@ export const SearchIndexDirectoryHandler = handlerFor('SearchIndexDirectoryHandl
   DIRECTORY_EVENTS.DEPARTMENT_DELETED,
   DIRECTORY_EVENTS.POSITION_UPDATED,
   DIRECTORY_EVENTS.POSITION_DELETED,
+]);
+
+/** Подписчик событий модуля «База знаний» для актуализации поисковой проекции (#1208). */
+export const SearchIndexKbHandler = handlerFor('SearchIndexKbHandler', [
+  KB_EVENTS.PAGE_CREATED,
+  KB_EVENTS.PAGE_UPDATED,
+  KB_EVENTS.PAGE_PUBLISHED,
+  KB_EVENTS.PAGE_MOVED,
+  KB_EVENTS.PAGE_ARCHIVED,
+  KB_EVENTS.PAGE_RESTORED,
+  KB_EVENTS.PAGE_DELETED,
+  KB_EVENTS.SPACE_ARCHIVED,
+  KB_EVENTS.SPACE_RESTORED,
+  KB_EVENTS.SPACE_UPDATED,
 ]);

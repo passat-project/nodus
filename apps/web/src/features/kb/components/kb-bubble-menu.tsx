@@ -1,0 +1,132 @@
+import type { Editor } from '@tiptap/react';
+import { Bold, Code, Heading2, Heading3, Italic, Link2, Strikethrough } from 'lucide-react';
+import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+const t = ui.kb;
+
+/** Координаты плавающей панели форматирования на текстовом выделении. */
+interface BubblePosition {
+  top: number;
+  left: number;
+}
+
+/** Вычисляет безопасную позицию плавающей панели над активным текстовым выделением. */
+function computeBubblePosition(editor: Editor): BubblePosition | null {
+  const { selection } = editor.state;
+  if (selection.empty || editor.isActive('codeBlock')) return null;
+  const selectedText = editor.state.doc.textBetween(selection.from, selection.to, '');
+  if (!selectedText.trim()) return null;
+
+  try {
+    const start = editor.view.coordsAtPos(selection.from);
+    const end = editor.view.coordsAtPos(selection.to);
+    const centerX = (start.left + end.right) / 2;
+    const minLeft = 12;
+    const maxLeft =
+      typeof window !== 'undefined' ? Math.max(minLeft, window.innerWidth - 260) : 600;
+    return {
+      top: Math.max(12, Math.min(start.top, end.top) - 44),
+      left: Math.min(maxLeft, Math.max(minLeft, centerX - 115)),
+    };
+  } catch {
+    return { top: 64, left: 64 };
+  }
+}
+
+/**
+ * Плавающая панель быстрого форматирования при текстовом выделении в редакторе БЗ (#1208).
+ * Не требует дополнительных пакетов Tiptap и соблюдает токены темы «Инструмент».
+ */
+export function KbBubbleMenu({ editor }: { editor: Editor }) {
+  const pos = computeBubblePosition(editor);
+  if (!pos) return null;
+
+  const handleLink = () => {
+    const current = (editor.getAttributes('link').href as string | undefined) ?? '';
+    const href = window.prompt(t.linkPrompt, current);
+    if (href === null) return;
+    const trimmed = href.trim();
+    if (!trimmed) {
+      editor.chain().focus().extendMarkRange('link').unsetLink().run();
+      return;
+    }
+    if (!/^(https?:\/\/|mailto:|\/(?!\/)|\?cards=|#)/i.test(trimmed)) return;
+    editor.chain().focus().extendMarkRange('link').setLink({ href: trimmed }).run();
+  };
+
+  const actions = [
+    {
+      label: t.toolbar.bold,
+      active: editor.isActive('bold'),
+      icon: Bold,
+      run: () => editor.chain().focus().toggleBold().run(),
+    },
+    {
+      label: t.toolbar.italic,
+      active: editor.isActive('italic'),
+      icon: Italic,
+      run: () => editor.chain().focus().toggleItalic().run(),
+    },
+    {
+      label: t.toolbar.strike,
+      active: editor.isActive('strike'),
+      icon: Strikethrough,
+      run: () => editor.chain().focus().toggleStrike().run(),
+    },
+    {
+      label: t.toolbar.code,
+      active: editor.isActive('code'),
+      icon: Code,
+      run: () => editor.chain().focus().toggleCode().run(),
+    },
+    {
+      label: t.toolbar.link,
+      active: editor.isActive('link'),
+      icon: Link2,
+      run: handleLink,
+    },
+    {
+      label: t.toolbar.heading2,
+      active: editor.isActive('heading', { level: 2 }),
+      icon: Heading2,
+      run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+    },
+    {
+      label: t.toolbar.heading3,
+      active: editor.isActive('heading', { level: 3 }),
+      icon: Heading3,
+      run: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
+    },
+  ];
+
+  return (
+    <div
+      role="toolbar"
+      aria-label={t.modeVisual}
+      data-testid="kb-bubble-menu"
+      style={{ top: pos.top, left: pos.left }}
+      className="fixed z-40 flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-md"
+    >
+      {actions.map((action) => {
+        const Icon = action.icon;
+        return (
+          <button
+            key={action.label}
+            type="button"
+            title={action.label}
+            aria-label={action.label}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={action.run}
+            className={cn(
+              'flex size-7 items-center justify-center rounded-md text-foreground/80 transition-colors hover:bg-accent hover:text-foreground',
+              action.active && 'bg-accent text-foreground',
+            )}
+          >
+            <Icon className="size-3.5" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}

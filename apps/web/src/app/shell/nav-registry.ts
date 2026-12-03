@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Building2,
   FolderOpen,
   House,
@@ -8,7 +9,6 @@ import {
   SlidersHorizontal,
   Users,
   Workflow,
-  type LucideIcon,
 } from 'lucide-react';
 import { Permission, permissionsOfModule, ui, type AccessModule } from '@nodus/contracts';
 
@@ -19,53 +19,11 @@ import {
 } from '../../features/directory/lib/employees-tab.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { assistantAvailable } from '../../shared/api/assistant-available.js';
+import { kbAvailableForModules } from '../../shared/api/kb-available.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
-import type { PageImportKey } from '../page-imports.js';
+import type { NavModuleDef, NavTabDef } from './nav-registry.types.js';
 
-/** Вкладка модуля топбара (подмодуль): search-параметр + предикат активности.
- *  `permission` — вкладка видна только держателю права (#55: «Новые» — у
- *  канцелярии); сервер — истина (I8), топбар лишь не показывает лишнее.
- *  Активность может зависеть от прав (вкладка по умолчанию — «Новые» у
- *  канцелярии, «Входящие» у остальных). */
-export interface NavTabDef {
-  id: string;
-  label: string;
-  search: Record<string, string>;
-  permission?: Permission;
-  /** Вкладка только при включённом модуле (реестры, #496). */
-  enabled?: () => boolean;
-  isActive: (search: URLSearchParams, permissions: readonly string[]) => boolean;
-}
-
-/** Вкладки модуля, видимые сотруднику с этими правами. */
-export function visibleNavTabs(module: NavModuleDef, permissions: readonly string[]): NavTabDef[] {
-  return module.tabs.filter(
-    (tab) =>
-      (!tab.permission || permissions.includes(tab.permission)) && (!tab.enabled || tab.enabled()),
-  );
-}
-
-/** Модуль левой рейки: id — ключ персонализации порядка (UiPreferences). */
-export interface NavModuleDef {
-  id: string;
-  to: string;
-  label: string;
-  icon: LucideIcon;
-  /** Активен по точному совпадению пути (Главная) или по префиксу. */
-  exact?: boolean;
-  /** Страница раздела (`app/page-imports.ts`): её чанк грузится заранее —
-   *  при обновлении страницы и в свободное время (`module-warmup.ts`). */
-  page: PageImportKey;
-  /** Источник счётчика-значка (считается в рейке по живым данным). */
-  badge?: 'tasks' | 'letters' | 'chat';
-  /** Окно-сплит (мессенджер, Автоматизация): ось контура идёт до правого
-   *  края рамы — она же верхняя граница окна (канон `references/circuit.md`). */
-  splitWindow?: boolean;
-  /** `false` — техническая страница вне левой рейки: вкладки живут в топбаре
-   *  (Настройки портала, #558), в персональном порядке и «Скрытом» не участвует. */
-  rail?: boolean;
-  tabs: NavTabDef[];
-}
+export { visibleNavTabs, type NavModuleDef, type NavTabDef } from './nav-registry.types.js';
 
 /**
  * ЕДИНЫЙ реестр навигации портала (концепт «Персональный порядок», #4):
@@ -200,6 +158,24 @@ export const NAV_MODULES: NavModuleDef[] = [
         search: { tab: 'settings' },
         isActive: (s) => s.get('tab') === 'settings',
       },
+    ],
+  },
+  {
+    id: 'kb',
+    page: 'kb',
+    to: '/kb',
+    label: ui.nav.kb,
+    icon: BookOpen,
+    splitWindow: true,
+    enabled: kbAvailableForModules,
+    tabs: [
+      {
+        id: 'spaces',
+        label: ui.kb.tabSpaces,
+        search: {},
+        isActive: (s) => s.get('tab') !== 'access',
+      },
+      ...accessTab('kb'),
     ],
   },
   {

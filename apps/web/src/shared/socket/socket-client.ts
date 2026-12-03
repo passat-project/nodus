@@ -12,6 +12,7 @@ import {
   CUSTOM_FIELD_CATALOG_EVENTS,
   CUSTOM_FIELD_EVENTS,
   DICTIONARY_CATALOG_EVENTS,
+  HOME_BROADCAST_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
   WORKFLOW_CATALOG_EVENTS,
@@ -109,6 +110,8 @@ export const DOMAIN_EVENTS = [
   // строки здесь они до роутера инвалидаций не доходят и молча теряются
   // (ловушка #311, проверка — `socket-client.test.ts`).
   ...Object.values(CORRESPONDENCE_EVENTS),
+  // Главная (#1201): обновление корпоративного дашборда у всех сотрудников.
+  ...HOME_BROADCAST_EVENTS,
 ] as const;
 
 let socket: Socket | null = null;

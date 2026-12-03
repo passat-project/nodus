@@ -9,8 +9,10 @@ import { counterpartiesStrings } from './ru-crm.js';
 import { customFieldsStrings } from './ru-custom-fields.js';
 import { formulasStrings } from './ru-formulas.js';
 import { formsStrings } from './ru-forms.js';
+import { homeStrings } from './ru-home.js';
 import { employeesStrings } from './ru-employees.js';
 import { filesStrings } from './ru-files.js';
+import { kbStrings } from './ru-kb.js';
 import { notificationsStrings } from './ru-notifications.js';
 import { taskCreateStrings } from './ru-task-create.js';
 import { tasksStrings } from './ru-tasks.js';
@@ -185,6 +187,7 @@ export const ui = {
     projects: 'Проекты',
     chat: 'Мессенджер',
     employees: 'Сотрудники',
+    kb: 'База знаний',
     automation: 'Автоматизация',
     collapse: 'Свернуть меню',
     expand: 'Развернуть меню',
@@ -237,23 +240,7 @@ export const ui = {
     openInBrowser: 'Открыть в браузере',
     notInstalled: 'Приложение ещё не установлено?',
   },
-  home: {
-    greetMorning: 'Доброе утро',
-    greetAfternoon: 'Добрый день',
-    greetEvening: 'Добрый вечер',
-    greetNight: 'Доброй ночи',
-    statsEmployees: 'Сотрудников',
-    statsProjectsDone: 'Проектов завершено',
-    statsDataNodes: 'Узлов данных накоплено',
-    birthdays: 'Дни рождения',
-    today: 'сегодня',
-    laborTitle: 'Трудозатраты команды',
-    topOvertime: 'Топ по переработкам',
-    hoursShort: 'ч',
-    /** Заглушки блоков без данных: каркас витрины виден всегда (вердикт 01.10). */
-    laborEmpty: 'Появятся с учётом рабочего времени',
-    birthdaysEmpty: 'Дни рождения не заполнены в справочнике',
-  },
+  home: homeStrings,
   tasks: tasksStrings,
   /** Единое окно создания задачи (#432) — своя секция: строки окна общие
    *  для всех входов (страница задач, карточка сотрудника, чат, канбан). */
@@ -275,6 +262,7 @@ export const ui = {
   letters: lettersStrings,
   counterparties: counterpartiesStrings,
   projects: projectsStrings,
+  kb: kbStrings,
   search: searchStrings,
   chat: chatStrings,
   files: filesStrings,

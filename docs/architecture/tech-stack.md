@@ -30,6 +30,8 @@
 | Почта: разбор | `mailparser` 3.x | Событийный разбор RFC822: заголовки раньше вложений (дедуп Message-ID до записи), кодировки windows-1251/koi8-r → UTF-8, имена вложений декодированы |
 | Почта: отправка | `nodemailer` 10.x | SMTP 587 STARTTLS с очередью BullMQ и повторами (транспорт #56 → #464) |
 | Холст схем | `@xyflow/react` 12 (React Flow) | Единый движок редакторов схем: маршруты задач, «Схема маршрута», будущие схемы проектов (ADR-0022); только `base.css` + своя тема на токенах, свои слои раскладки и маршрутизации в `shared/flow` |
+| BI-графики | `echarts` 6.1 (Apache ECharts) | Интерактивные графики корпоративной Главной и будущих отчётов (ADR-0058): tree-shaken `echarts/core` + `CanvasRenderer`, токены `--chart-1..6`, изолированы в ленивом чанке `/home` |
+| Визуальный Markdown-редактор БЗ | Tiptap v3 (`@tiptap/react`, `@tiptap/markdown`, `@tiptap/starter-kit`, `@tiptap/extension-table`, `@tiptap/extension-list`, `@tiptap/extension-image`, `@tiptap/extensions`, MIT) | Редактор статей модуля «База знаний» (ADR-0059, #1208): WYSIWYG без показа сырого Markdown, таблицы, чек-листы, выноски GitHub Alerts, вставка картинок из буфера, хранение в каноническом GFM Markdown; грузится только в lazy-чанке `/kb` и вкладки БЗ проекта |
 
 ## Бэкенд (`apps/api`)
 

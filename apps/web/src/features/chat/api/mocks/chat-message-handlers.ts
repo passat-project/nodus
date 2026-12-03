@@ -6,6 +6,7 @@ import { http, HttpResponse } from 'msw';
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import { demoUserListItems } from '../../../../shared/mocks/data/users.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
+import { decodeSeqCursor, encodeSeqCursor } from './chat-mock-cursor.js';
 import { findSticker } from './sticker-mock-state.js';
 import {
   applyReadReceipt,
@@ -19,22 +20,6 @@ import {
   uploadedAttachments,
   watchThreadMock,
 } from './chat-mock-state.js';
-
-/** Кодирует курсор ленты мока в тот же формат, что серверный `{s: seq}` (base64 JSON). */
-function encodeSeqCursor(seq: number): string {
-  return btoa(JSON.stringify({ s: seq }));
-}
-
-/** Декодирует курсор ленты мока из base64 JSON; при невалидной строке возвращает null. */
-function decodeSeqCursor(raw: string | null): number | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(atob(raw)) as { s?: unknown };
-    return typeof parsed.s === 'number' ? parsed.s : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Мок-хендлеры ленты сообщений, квитанций прочтения, тредов и отправки (вынесено из chat-handlers.ts по I5). */
 export const chatMessageHandlers = [

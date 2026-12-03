@@ -1,5 +1,6 @@
 import {
   BookMarked,
+  BookOpen,
   History,
   Info,
   ListTodo,
@@ -36,6 +37,7 @@ const TAB_META: Record<ProjectTabId, { label: string; icon: LucideIcon }> = {
   structure: { label: ui.projects.tabStructure, icon: ListTree },
   tasks: { label: ui.projects.tabTasks, icon: ListTodo },
   about: { label: ui.projects.tabAbout, icon: Info },
+  kb: { label: ui.projects.tabKb, icon: BookOpen },
   channel: { label: ui.projects.tabChannel, icon: MessagesSquare },
   members: { label: ui.projects.tabMembers, icon: Users },
   history: { label: ui.projects.tabHistory, icon: History },
@@ -72,6 +74,7 @@ export function ProjectTabsTrailing({
   sideOf,
   canToggle,
   viewTabs,
+  availableIds = PROJECT_TAB_IDS,
   onToggle,
   onAddList,
 }: {
@@ -81,6 +84,8 @@ export function ProjectTabsTrailing({
   sideOf: (tabId: string) => string | null;
   canToggle: (tabId: string) => boolean;
   viewTabs: readonly SavedView[];
+  /** Доступные системные вкладки (исключает `kb`, если модуль БЗ выключен, #1208). */
+  availableIds?: readonly ProjectTabId[];
   onToggle: (id: string) => void;
   onAddList: () => void;
 }) {
@@ -130,7 +135,7 @@ export function ProjectTabsTrailing({
           </>
         ) : null}
         <DropdownMenuSeparator />
-        {PROJECT_TAB_IDS.map((id) => {
+        {availableIds.map((id) => {
           const side = sideOf(id);
           return (
             <DropdownMenuCheckboxItem

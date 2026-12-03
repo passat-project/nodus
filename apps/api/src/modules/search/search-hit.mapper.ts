@@ -1,5 +1,6 @@
 import { ui, type SearchHit, type SearchReason, type SearchSourceType } from '@nodus/contracts';
 
+import type { KbSpaceSearchMeta } from '../../core/ports/kb-visibility.port.js';
 import type { ChatConversationRef } from '../chat/membership-reader.port.js';
 import type { SearchResultRow } from './search.repository.js';
 import { snippetAround } from './search-text.js';
@@ -16,6 +17,8 @@ export interface SearchHitContext {
   taskNumbers: ReadonlyMap<string, number>;
   /** Рег. номер письма по id — из своей проекции. */
   letterNumbers: ReadonlyMap<string, string>;
+  /** Метаданные баз знаний по id (#1208). */
+  kbSpaces?: ReadonlyMap<string, KbSpaceSearchMeta>;
 }
 
 const str = (value: unknown): string | null =>
@@ -167,5 +170,22 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
           email: str(row.payload['email']),
         },
       };
+    case 'kb_page': {
+      const spaceId = str(row.payload['spaceId']) ?? '';
+      const space = ctx.kbSpaces?.get(spaceId);
+      const rawKind =
+        space?.kind ?? (row.payload['spaceKind'] === 'project' ? 'project' : 'corporate');
+      return {
+        ...base,
+        type: 'kb_page',
+        meta: {
+          spaceId,
+          spaceName: space?.name ?? ui.search.types.kb_page,
+          spaceKind: rawKind,
+          projectId: space?.projectId ?? str(row.payload['projectId']),
+          pathLabel: str(row.payload['pathLabel']) ?? '',
+        },
+      };
+    }
   }
 }

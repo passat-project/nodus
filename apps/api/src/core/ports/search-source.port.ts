@@ -24,8 +24,15 @@ import { searchSourceTypeSchema, type SearchSourceType } from '@nodus/contracts'
  * Заморожено после P0 (#952 §8): правка структуры — STOP.
  */
 
-/** Вид доступа строки проекции (закрытое множество, #952 Р1). */
-export const searchAclKindSchema = z.enum(['portal', 'project', 'conversation', 'task', 'letter']);
+/** Вид доступа строки проекции (закрытое множество, #952 Р1 + #1208 БЗ). */
+export const searchAclKindSchema = z.enum([
+  'portal',
+  'project',
+  'conversation',
+  'task',
+  'letter',
+  'kb',
+]);
 export type SearchAclKind = z.infer<typeof searchAclKindSchema>;
 
 /** Пределы индексируемого текста (#952 Р15): body 4000, title 500. */
@@ -42,6 +49,8 @@ export const searchSourceRowSchema = z.object({
   body: z.string().max(SEARCH_SOURCE_LIMITS.body),
   keywords: z.string(),
   projectId: z.uuid().nullable(),
+  /** ID базы знаний для строк `kb_page` (nullable/optional для прочих источников, #1208). */
+  spaceId: z.uuid().nullable().optional(),
   conversationId: z.uuid().nullable(),
   counterpartyId: z.uuid().nullable(),
   authorId: z.uuid().nullable(),
@@ -102,4 +111,6 @@ export interface SearchSourceProvider {
   scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage>;
   loadByDepartment?(departmentId: string): Promise<SearchSourceDocument[]>;
   loadByPosition?(positionId: string): Promise<SearchSourceDocument[]>;
+  /** Все страницы базы знаний `spaceId` (обновление/восстановление БЗ, #1208). */
+  loadBySpace?(spaceId: string): Promise<SearchSourceDocument[]>;
 }

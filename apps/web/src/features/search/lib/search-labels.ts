@@ -1,4 +1,12 @@
-import { FolderOpen, ListTodo, Mail, MessageSquare, Users, type LucideIcon } from 'lucide-react';
+import {
+  BookOpen,
+  FolderOpen,
+  ListTodo,
+  Mail,
+  MessageSquare,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import type { SearchSourceType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -9,6 +17,7 @@ export const SEARCH_TYPE_ORDER: readonly SearchSourceType[] = [
   'message',
   'project',
   'employee',
+  'kb_page',
 ];
 
 const ICONS: Record<SearchSourceType, LucideIcon> = {
@@ -17,6 +26,7 @@ const ICONS: Record<SearchSourceType, LucideIcon> = {
   message: MessageSquare,
   project: FolderOpen,
   employee: Users,
+  kb_page: BookOpen,
 };
 
 export function searchTypeIcon(type: SearchSourceType): LucideIcon {

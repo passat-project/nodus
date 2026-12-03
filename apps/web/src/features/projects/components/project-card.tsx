@@ -3,6 +3,8 @@ import { ui } from '@nodus/contracts';
 import type { SavedView } from '@nodus/contracts';
 
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
+import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { useProjectConversation } from '../../../shared/chat/chat-queries.js';
 import { ChatSidePanel, ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { useProjectSavedViews } from '../../../shared/views/list-ext/saved-views-api.js';
@@ -42,10 +44,13 @@ import { isProjectParticipant } from './project-chat.js';
 
 /** Системные вкладки + динамические вкладки-списки (#435): сохранённые виды —
  *  сразу после «Задач» (порядок сервера: общие → списки типов → личные). */
-function stableTabsOf(viewTabs: readonly SavedView[]): string[] {
+function stableTabsOf(
+  availableTabIds: readonly ProjectTabId[],
+  viewTabs: readonly SavedView[],
+): string[] {
   const views = projectViewTabDefs(viewTabs).map((tab) => tab.id);
-  const at = PROJECT_TAB_IDS.indexOf('tasks') + 1;
-  return [...PROJECT_TAB_IDS.slice(0, at), ...views, ...PROJECT_TAB_IDS.slice(at)];
+  const at = availableTabIds.indexOf('tasks') + 1;
+  return [...availableTabIds.slice(0, at), ...views, ...availableTabIds.slice(at)];
 }
 
 /**
@@ -62,7 +67,14 @@ function stableTabsOf(viewTabs: readonly SavedView[]): string[] {
  * #435: вкладки-списки — динамические (GET /views?projectId=, «+» → «Список…»),
  * ленивый рендер `panel()` как у системных.
  */
-export function ProjectCard({ projectId }: { projectId: string }) {
+export function ProjectCard({
+  projectId,
+  renderKbTab,
+}: {
+  projectId: string;
+  /** Слот вкладки «База знаний» проекта (композируется в `card-stack-host.tsx`, I6). */
+  renderKbTab?: (projectId: string) => ReactNode;
+}) {
   const { data: project, isLoading } = useProjectDetail(projectId);
   const participant = project ? isProjectParticipant(project) : false;
   const { data: conversation } = useProjectConversation(projectId, participant);
@@ -71,15 +83,31 @@ export function ProjectCard({ projectId }: { projectId: string }) {
   // список встаёт в неё, а не всегда в первую.
   const [addListGroup, setAddListGroup] = useState<string | null>(null);
   const [placement, setPlacement] = useState<{ groupId: string; tabId: string } | null>(null);
+  const activeModules = useAuthStore((s) => s.user?.modules);
+  const showKbTab = kbAvailableForModules(activeModules) && Boolean(renderKbTab);
+  const availableTabIds = useMemo(
+    () => (showKbTab ? PROJECT_TAB_IDS : PROJECT_TAB_IDS.filter((id) => id !== 'kb')),
+    [showKbTab],
+  );
+  const defaultGroups = useMemo(
+    () =>
+      showKbTab
+        ? PROJECT_DEFAULT_GROUPS
+        : PROJECT_DEFAULT_GROUPS.map((group) => group.filter((id) => id !== 'kb')),
+    [showKbTab],
+  );
   const rowRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
   const viewTabs = useMemo(() => savedViews.data ?? [], [savedViews.data]);
-  const stableTabs = useMemo(() => stableTabsOf(viewTabs), [viewTabs]);
+  const stableTabs = useMemo(
+    () => stableTabsOf(availableTabIds, viewTabs),
+    [availableTabIds, viewTabs],
+  );
   const cardTabs = useCardTabs({
     kind: 'project',
     stableTabs,
     defaultActive: 'structure',
-    defaultGroups: PROJECT_DEFAULT_GROUPS,
+    defaultGroups,
   });
   const { state } = cardTabs;
   // Вкладка нового списка появилась (refetch видов) не в той области —
@@ -96,7 +124,9 @@ export function ProjectCard({ projectId }: { projectId: string }) {
   const visible = new Set(cardTabs.visibleTabs);
   const viewsById = useMemo(() => new Map(viewTabs.map((view) => [view.id, view])), [viewTabs]);
   const tabDefs: CardTabDef[] = [
-    ...PROJECT_TAB_DEFS.filter((tab) => visible.has(tab.id)).map((tab) =>
+    ...PROJECT_TAB_DEFS.filter(
+      (tab) => availableTabIds.includes(tab.id as ProjectTabId) && visible.has(tab.id),
+    ).map((tab) =>
       tab.id === 'channel' && conversation?.unreadCount
         ? { ...tab, badge: conversation.unreadCount }
         : tab,
@@ -147,6 +177,8 @@ export function ProjectCard({ projectId }: { projectId: string }) {
         return <ProjectTasksTab projectId={project.id} />;
       case 'about':
         return <ProjectAboutPanel project={project} />;
+      case 'kb':
+        return renderKbTab ? renderKbTab(project.id) : null;
       case 'channel':
         return <ProjectChannelTab project={project} conversationId={conversationId} />;
       case 'members':
@@ -175,7 +207,9 @@ export function ProjectCard({ projectId }: { projectId: string }) {
             group.tabs.includes('channel') ? (solved.panelRendered ? 280 : 420) : 280
           }
           onHideTab={cardTabs.toggleHidden}
-          canHideTab={() => true}
+          canHideTab={(id) =>
+            isProjectViewTabId(id) || availableTabIds.includes(id as ProjectTabId)
+          }
           trailing={(group) => (
             <ProjectTabsTrailing
               groupTabs={group.tabs}
@@ -184,6 +218,7 @@ export function ProjectCard({ projectId }: { projectId: string }) {
                 toggleTabInGroup(state, cardTabs.hidden, group.id, tabId) !== null
               }
               viewTabs={viewTabs}
+              availableIds={availableTabIds}
               onToggle={(tabId) => cardTabs.toggleInGroup(group.id, tabId)}
               onAddList={() => setAddListGroup(group.id)}
             />

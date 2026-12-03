@@ -22,6 +22,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
 import { GRANTED_ADMIN_PERMISSIONS } from './all-permissions.js';
 import { seedFormulaWorld } from './seed-formulas.js';
+import { seedKb } from './seed-kb.js';
 import { backfillManagerIds } from '../src/modules/directory/manager-derivation.sql.js';
 
 const connectionString = process.env.DATABASE_URL;
@@ -575,6 +576,9 @@ async function main(): Promise<void> {
   // конфиденциальный комплект и секретный проект: критерии 1–5 владельца.
   // Гейт внутри: nodus_night или явный SEED_FORMULA_DEMO=1 (на проде — нет).
   await seedFormulaWorld(prisma, connectionString);
+
+  // Стартовая корпоративная БЗ «Руководство по Nodus» и проектная БЗ (#1208).
+  await seedKb(prisma);
 
   const users = await prisma.user.count();
   const departments = await prisma.department.count();
