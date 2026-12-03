@@ -20,6 +20,7 @@ import { ProjectDtoMapper } from './project-dto.mapper.js';
 import { ProjectsController } from './projects.controller.js';
 import { ProjectsRepository } from './projects.repository.js';
 import { ProjectsQueryService } from './projects-query.service.js';
+import { ProjectsDashboardProvider } from './dashboard/projects-dashboard.provider.js';
 import { ProjectsService } from './projects.service.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { NodeKindsService } from './node-kinds.service.js';
@@ -89,6 +90,8 @@ import {
     ProjectManualMembersService,
     ProjectsService,
     ProjectsQueryService,
+    // BI-источник Главной «проекты» (#1201, ADR-0058).
+    ProjectsDashboardProvider,
     ProjectLifecycleService,
     NodeKindsRepository,
     NodeKindsService,

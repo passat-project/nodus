@@ -1,0 +1,161 @@
+import { Injectable } from '@nestjs/common';
+
+import { PrismaService } from '../../core/database/prisma.service.js';
+import { Prisma } from '../../generated/prisma/client.js';
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
+
+/** Срез правил доступа корпоративной базы для расчёта прав. */
+export interface KbSpaceAccessRuleRow {
+  id: string;
+  subjectKind: string;
+  subjectId: string;
+  level: string;
+}
+
+/** Минимальные поля базы знаний, необходимые для вычисления прав доступа. */
+export interface KbSpaceAccessRecord {
+  id: string;
+  kind: string;
+  projectId: string | null;
+  name: string;
+  readMode: string;
+  editMode: string;
+  projectEditMode: string;
+  curatorId: string | null;
+  createdById: string;
+  archivedAt: Date | null;
+  accessRules: KbSpaceAccessRuleRow[];
+}
+
+/** Запись привязки файла к странице с данными её базы знаний для FileAccessContributor. */
+export interface KbFilePageBinding {
+  pageId: string;
+  status: string;
+  authorId: string;
+  space: KbSpaceAccessRecord;
+}
+
+/** Выборка полей базы знаний с правилами доступа для проверок прав. */
+export const kbSpaceAccessSelect = {
+  id: true,
+  kind: true,
+  projectId: true,
+  name: true,
+  readMode: true,
+  editMode: true,
+  projectEditMode: true,
+  curatorId: true,
+  createdById: true,
+  archivedAt: true,
+  accessRules: {
+    select: { id: true, subjectKind: true, subjectId: true, level: true },
+  },
+} as const;
+
+/**
+ * Репозиторий данных для расчёта прав модуля «База знаний» (#1208).
+ * Выделен отдельно, чтобы `KbAccessCoreModule`, `KbPortsModule` и `KbFileAccessModule`
+ * оставались лёгкими и не тянули контроллеры и сервисы всего модуля.
+ */
+@Injectable()
+export class KbAccessRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** Загружает базу знаний по ID вместе с правилами доступа. */
+  async findSpaceForAccess(
+    spaceId: string,
+    tx?: TransactionClient,
+  ): Promise<KbSpaceAccessRecord | null> {
+    return (tx ?? this.prisma).kbSpace.findUnique({
+      where: { id: spaceId },
+      select: kbSpaceAccessSelect,
+    });
+  }
+
+  /** Возвращает все активные (неархивные) базы знаний с правилами доступа для pre-filter поиска. */
+  async findActiveSpacesForAccess(): Promise<KbSpaceAccessRecord[]> {
+    return this.prisma.kbSpace.findMany({
+      where: { archivedAt: null },
+      select: kbSpaceAccessSelect,
+    });
+  }
+
+  /** Краткие метаданные баз знаний по списку ID (для гидратации карточек поиска). */
+  async findSpaceMetaByIds(
+    ids: readonly string[],
+  ): Promise<{ id: string; name: string; kind: string; projectId: string | null }[]> {
+    if (ids.length === 0) return [];
+    return this.prisma.kbSpace.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, name: true, kind: true, projectId: true },
+    });
+  }
+
+  /**
+   * Находит все привязки файла `fileId` к страницам БЗ вместе с контекстом базы знаний.
+   * Пустой массив означает, что файл не относится к модулю БЗ.
+   */
+  async findPageBindingsByFileId(fileId: string): Promise<KbFilePageBinding[]> {
+    const rows = await this.prisma.kbPageFile.findMany({
+      where: { fileId },
+      select: {
+        page: {
+          select: {
+            id: true,
+            status: true,
+            authorId: true,
+            space: { select: kbSpaceAccessSelect },
+          },
+        },
+      },
+    });
+    return rows.map((row) => ({
+      pageId: row.page.id,
+      status: row.page.status,
+      authorId: row.page.authorId,
+      space: row.page.space,
+    }));
+  }
+
+  /**
+   * Загружает цепочки предков (без самого узла) для пачки страниц одним рекурсивным CTE.
+   * Используется `KbFileAccessContributor`, чтобы вложения опубликованных статей под
+   * черновым или архивным родителем оставались недоступны читателю без `canEdit`.
+   */
+  async findPageAncestorsByIds(
+    pageIds: readonly string[],
+  ): Promise<Map<string, { id: string; status: string; authorId: string }[]>> {
+    const result = new Map<string, { id: string; status: string; authorId: string }[]>();
+    const uniqueIds = [...new Set(pageIds)];
+    if (uniqueIds.length === 0) return result;
+
+    const rows = await this.prisma.$queryRaw<
+      { originId: string; id: string; status: string; authorId: string }[]
+    >(Prisma.sql`
+      WITH RECURSIVE chain(origin_id, id, parent_id, status, author_id, depth, visited) AS (
+        SELECT p.id, p.id, p.parent_id, p.status, p.author_id, 0, ARRAY[p.id]
+        FROM kb_pages p
+        WHERE p.id = ANY(${uniqueIds}::uuid[])
+        UNION ALL
+        SELECT c.origin_id, a.id, a.parent_id, a.status, a.author_id, c.depth + 1, c.visited || a.id
+        FROM kb_pages a
+        JOIN chain c ON a.id = c.parent_id
+        WHERE c.depth < 32 AND NOT (a.id = ANY(c.visited))
+      )
+      SELECT origin_id AS "originId", id, status, author_id AS "authorId"
+      FROM chain
+      WHERE depth > 0
+      ORDER BY depth ASC
+    `);
+
+    for (const row of rows) {
+      let list = result.get(row.originId);
+      if (!list) {
+        list = [];
+        result.set(row.originId, list);
+      }
+      list.push({ id: row.id, status: row.status, authorId: row.authorId });
+    }
+    return result;
+  }
+}

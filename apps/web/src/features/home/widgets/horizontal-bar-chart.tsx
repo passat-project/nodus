@@ -1,0 +1,94 @@
+import type { ChartPoint, ChartTone } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { chartToneVar } from './widget-icons.js';
+
+const valueFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 });
+
+const TONE_CYCLE: readonly ChartTone[] = [
+  'chart-1',
+  'chart-2',
+  'chart-3',
+  'chart-4',
+  'chart-5',
+  'chart-6',
+];
+
+interface HorizontalBarChartProps {
+  points: readonly ChartPoint[];
+  tone: ChartTone;
+  unit: string;
+  canCrossFilter: boolean;
+  activeKey: string | null;
+  onSelectPoint?: (point: ChartPoint, multiSelect: boolean) => void;
+}
+
+/**
+ * Горизонтальная столбчатая диаграмма (#1201): каждая строка (название, значение
+ * и полоса сравнения) — один неразрывный интерактивный элемент без щелей между
+ * подписью и полосой, без мерцания при проведении курсора и с полной шириной под
+ * длинные названия проектов/отделов.
+ */
+export function HorizontalBarChart({
+  points,
+  tone,
+  unit,
+  canCrossFilter,
+  activeKey,
+  onSelectPoint,
+}: HorizontalBarChartProps) {
+  const max = Math.max(...points.map((p) => p.value), 1);
+
+  return (
+    <div className="flex h-full flex-col justify-between gap-1 overflow-y-auto pr-0.5">
+      <div className="flex flex-col gap-1">
+        {points.map((point, idx) => {
+          const pct = Math.max(3, Math.round((point.value / max) * 100));
+          const barColor =
+            points.length <= 6
+              ? chartToneVar(TONE_CYCLE[idx % TONE_CYCLE.length] ?? tone)
+              : chartToneVar(tone);
+          const isSelected = activeKey !== null && point.key === activeKey;
+          const isDimmed = activeKey !== null && point.key !== activeKey;
+
+          return (
+            <button
+              key={point.key}
+              type="button"
+              disabled={!canCrossFilter}
+              aria-pressed={canCrossFilter ? isSelected : undefined}
+              title={`${point.label} — ${valueFormatter.format(point.value)}${unit}`}
+              onClick={(e) => {
+                if (canCrossFilter) onSelectPoint?.(point, e.ctrlKey || e.metaKey);
+              }}
+              className={cn(
+                'flex w-full flex-col gap-1.5 rounded-lg px-2 py-2 text-left transition-colors outline-none',
+                canCrossFilter &&
+                  'cursor-pointer hover:bg-accent/55 focus-visible:ring-1 focus-visible:ring-ring',
+                !canCrossFilter && 'cursor-default',
+                isSelected && 'bg-primary/10 ring-1 ring-primary/35',
+                isDimmed && 'opacity-35 hover:opacity-75',
+              )}
+            >
+              <div className="flex w-full items-baseline justify-between gap-3">
+                <span className="min-w-0 flex-1 truncate text-body-xs font-medium text-foreground">
+                  {point.label}
+                </span>
+                <span className="shrink-0 font-mono text-xs font-semibold text-foreground tabular-nums">
+                  {valueFormatter.format(point.value)}
+                  {unit}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted/80">
+                <div
+                  className="h-full rounded-full transition-[width] duration-300 ease-out"
+                  style={{ width: `${pct}%`, backgroundColor: barColor }}
+                />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

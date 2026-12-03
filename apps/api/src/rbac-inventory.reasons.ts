@@ -62,6 +62,10 @@ const SEARCH_VISIBILITY =
   'проекты/решающий), проектов, бесед (членство без hidden ∪ гейтованный решающий), формула письма ' +
   '(регистратор/адресат/конфиденциальность/«Новые»), directory.read для сотрудников; выключенный ' +
   'модуль не отдаёт свой тип';
+const KB_ACCESS =
+  'база знаний (#1208, ADR-0059): двухслойная политика доступа в KbAccessService — глобальные ' +
+  'права kb.space.create / kb.manage_all + правила уровня корпоративной БЗ (роли, отделы с ' +
+  'подотделами, люди) или видимость/участие/архивность проекта (секретный проект скрыт даже от kb.manage_all)';
 
 export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // Чтение (#334)
@@ -174,6 +178,12 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /files/:id/office-session': FILE_ACCESS,
   'GET /files/:id/versions': FILE_ACCESS,
   'GET /home/summary': HOME,
+  'GET /home/dashboard':
+    'корпоративная Главная видна всем авторизованным сотрудникам; редактирование закрыто правом home.manage (#1201)',
+  'GET /home/sources':
+    'каталог доступных BI-источников и открытых каналов мессенджера без приватных данных; фильтрация открытых каналов в сервисе (#1201)',
+  'POST /home/widgets/query':
+    'вычисление BI-виджета Главной от имени текущего сотрудника: каждый модульный провайдер применяет свою границу видимости и прав I8 (#1201)',
   'GET /tasks': TASK_VISIBILITY,
   'GET /tasks/stages': TASK_STAGES,
   'GET /workflows/types': CATALOG,
@@ -278,6 +288,31 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/personal-stages': PERSONAL_PLAN,
   'PATCH /tasks/personal-stages/:stageId': PERSONAL_PLAN,
   'DELETE /tasks/personal-stages/:stageId': PERSONAL_PLAN,
+  // База знаний (#1208): права уровня базы/проекта проверяет KbAccessService.
+  'GET /kb/spaces': KB_ACCESS,
+  'POST /kb/spaces': KB_ACCESS,
+  'GET /kb/spaces/:spaceId': KB_ACCESS,
+  'PATCH /kb/spaces/:spaceId': KB_ACCESS,
+  'PUT /kb/spaces/:spaceId/access': KB_ACCESS,
+  'POST /kb/spaces/:spaceId/archive': KB_ACCESS,
+  'POST /kb/spaces/:spaceId/restore': KB_ACCESS,
+  'GET /kb/projects/:projectId': KB_ACCESS,
+  'POST /kb/projects/:projectId/links': KB_ACCESS,
+  'DELETE /kb/projects/:projectId/links/:spaceId': KB_ACCESS,
+  'GET /kb/spaces/:spaceId/tree': KB_ACCESS,
+  'GET /kb/spaces/:spaceId/search': KB_ACCESS,
+  'POST /kb/spaces/:spaceId/pages': KB_ACCESS,
+  'GET /kb/pages/:pageId': KB_ACCESS,
+  'PATCH /kb/pages/:pageId': KB_ACCESS,
+  'POST /kb/pages/:pageId/move': KB_ACCESS,
+  'POST /kb/pages/:pageId/archive': KB_ACCESS,
+  'POST /kb/pages/:pageId/restore': KB_ACCESS,
+  'DELETE /kb/pages/:pageId': KB_ACCESS,
+  'GET /kb/pages/:pageId/revisions': KB_ACCESS,
+  'GET /kb/pages/:pageId/revisions/:version': KB_ACCESS,
+  'POST /kb/pages/:pageId/revisions/:version/restore': KB_ACCESS,
+  'POST /kb/pages/:pageId/files': KB_ACCESS,
+  'DELETE /kb/pages/:pageId/files/:fileId': KB_ACCESS,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — любой метод. */

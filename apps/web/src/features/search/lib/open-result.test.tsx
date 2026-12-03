@@ -7,8 +7,12 @@ const mocks = vi.hoisted(() => ({
   openCardViaBridge: vi.fn(),
   stageMessengerConversation: vi.fn(),
   stageMessengerThread: vi.fn(),
+  navigate: vi.fn(),
 }));
 
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => mocks.navigate,
+}));
 vi.mock('../../../shared/lib/card-bridge.js', () => ({
   openCardViaBridge: mocks.openCardViaBridge,
 }));
@@ -59,6 +63,7 @@ beforeEach(() => {
   mocks.openCardViaBridge.mockReset();
   mocks.stageMessengerConversation.mockReset();
   mocks.stageMessengerThread.mockReset();
+  mocks.navigate.mockReset();
   useJumpStore.setState({ target: null });
   useSearchStore.setState({ open: true, query: 'смета' });
 });
@@ -121,5 +126,29 @@ describe('открытие результата поиска (#952 Р12)', () =>
         id: '55555555-5555-4555-8555-555555555555',
       });
     }
+  });
+
+  it('статья базы знаний открывается переходом на маршрут /kb/pages/$pageId (#1208)', () => {
+    const { result } = renderHook(() => useOpenSearchHit());
+    act(() =>
+      result.current({
+        ...base,
+        type: 'kb_page',
+        id: '66666666-6666-4666-8666-666666666666',
+        title: 'Добро пожаловать в Nodus',
+        meta: {
+          spaceId: '77777777-7777-4777-8777-777777777777',
+          spaceName: 'Руководство по Nodus',
+          spaceKind: 'corporate',
+          pathLabel: 'Начало работы',
+          updatedAt: '2026-11-10T09:00:00.000Z',
+        },
+      } as unknown as SearchHit),
+    );
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/kb/pages/$pageId',
+      params: { pageId: '66666666-6666-4666-8666-666666666666' },
+    });
+    expect(useSearchStore.getState()).toMatchObject({ open: false, query: '' });
   });
 });

@@ -24,6 +24,9 @@ async function loginUi(page: Page, email: string, password: string): Promise<voi
   await page.getByLabel('Пароль').fill(password);
   await page.getByRole('button', { name: 'Войти' }).click();
   await expect(page).toHaveURL(/\/home$/);
+  // Дожидаемся монтирования оболочки AppShell (иначе Ctrl+K уйдёт до регистрации
+  // глобального слушателя keydown в useEffect оболочки).
+  await expect(page.locator('[data-topbar]')).toBeVisible();
 }
 
 test.describe('живой поиск по порталу (#952)', () => {

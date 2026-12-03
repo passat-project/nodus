@@ -35,6 +35,14 @@ export interface UserProfileReader {
   /** Все активные сотрудники (#434, источник «Все сотрудники»): снимок
    *  состава на старте сбора; порядок — по ФИО для стабильных отметок. */
   listActiveIds(tx?: TransactionClient): Promise<string[]>;
+
+  /** Ставки сотрудников (`workRate`, по умолчанию 1.0) для расчёта переработок
+   *  на Главной (#1201, ADR-0012): без прямого SELECT users из чужих модулей. */
+  findWorkRates?(userIds: string[]): Promise<Map<string, number>>;
+
+  /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения)
+   *  для кросс-фильтрации BI-виджетов Главной по отделу (#1201, ADR-0012). */
+  findIdsByDepartment?(departmentId: string | null): Promise<string[]>;
 }
 
 /** Профиль для Excel-выгрузки опроса (#1121). */

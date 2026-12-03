@@ -227,6 +227,23 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.ABSENCE_PERIOD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]: HttpStatus.CONFLICT,
+  // Главная (#1201): раскладку обновил другой редактор — 409 Conflict.
+  [ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT]: HttpStatus.CONFLICT,
+  // База знаний (#1208, ADR-0059): конфликты дерева/версий/архива — 409;
+  // негодный родитель/статус папки/субъект доступа — 422; файл > 25 МБ — 413.
+  [ErrorCode.KB_PROJECT_SPACE_EXISTS]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_SPACE_ARCHIVED]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_SPACE_READ_ONLY]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_PAGE_CYCLE]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_DEPTH_LIMIT]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_SPACE_LIMIT]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_PAGE_NOT_EMPTY]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_VERSION_CONFLICT]: HttpStatus.CONFLICT,
+  [ErrorCode.KB_PARENT_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.KB_FOLDER_STATUS_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.KB_ACCESS_SUBJECT_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.KB_FILE_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
+  [ErrorCode.KB_FILE_LIMIT]: HttpStatus.CONFLICT,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

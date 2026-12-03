@@ -168,4 +168,20 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты и время отсутствия',
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]:
     'У сотрудника уже есть отсутствие без даты окончания — сначала укажите, когда оно закончилось',
+  [ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT]:
+    'Главную страницу успел обновить другой редактор — загрузите свежую версию',
+  [ErrorCode.KB_PROJECT_SPACE_EXISTS]: 'У этого проекта уже есть своя база знаний',
+  [ErrorCode.KB_SPACE_ARCHIVED]: 'База знаний в архиве — сначала восстановите её',
+  [ErrorCode.KB_SPACE_READ_ONLY]: 'Проект в архиве — его база знаний открыта только для чтения',
+  [ErrorCode.KB_PAGE_CYCLE]: 'Раздел нельзя перенести внутрь самого себя или своего подраздела',
+  [ErrorCode.KB_DEPTH_LIMIT]: 'Достигнута максимальная глубина вложенности (12 уровней)',
+  [ErrorCode.KB_SPACE_LIMIT]: 'Достигнут предел числа страниц в этой базе знаний',
+  [ErrorCode.KB_PAGE_NOT_EMPTY]:
+    'Нельзя удалить непустой раздел — сначала удалите или перенесите вложенные страницы',
+  [ErrorCode.KB_VERSION_CONFLICT]: 'Статью уже обновил другой сотрудник — загрузите свежую версию',
+  [ErrorCode.KB_PARENT_INVALID]: 'Выбранный родительский раздел недоступен или находится в архиве',
+  [ErrorCode.KB_FOLDER_STATUS_INVALID]: 'Папку нельзя сохранить как черновик',
+  [ErrorCode.KB_ACCESS_SUBJECT_INVALID]: 'Выбранная роль, подразделение или сотрудник недоступны',
+  [ErrorCode.KB_FILE_TOO_LARGE]: 'Файл больше 25 МБ — выберите файл меньшего размера',
+  [ErrorCode.KB_FILE_LIMIT]: 'К одной статье можно прикрепить не больше 100 файлов',
 };

@@ -336,6 +336,35 @@ export const ErrorCode = {
   /** У сотрудника уже есть отсутствие без даты окончания (409;
    *  `details.absenceId`): сначала закройте его. */
   ABSENCE_OPEN_ENDED_CONFLICT: 'ABSENCE_OPEN_ENDED_CONFLICT',
+  /** Раскладку Главной успел сохранить другой редактор (409;
+   *  `details.currentRevision`): нужно обновить документ (#1201). */
+  HOME_DASHBOARD_REVISION_CONFLICT: 'HOME_DASHBOARD_REVISION_CONFLICT',
+  /** У проекта уже создана собственная база знаний (409; `details.spaceId`, #1208). */
+  KB_PROJECT_SPACE_EXISTS: 'KB_PROJECT_SPACE_EXISTS',
+  /** База знаний в архиве — редактирование запрещено (409; #1208). */
+  KB_SPACE_ARCHIVED: 'KB_SPACE_ARCHIVED',
+  /** Проектная база знаний заморожена, так как проект в архиве (409; #1208). */
+  KB_SPACE_READ_ONLY: 'KB_SPACE_READ_ONLY',
+  /** Попытка перенести узел дерева в самого себя или своего потомка (409; #1208). */
+  KB_PAGE_CYCLE: 'KB_PAGE_CYCLE',
+  /** Превышена максимальная глубина вложенности дерева (12 уровней; 409; #1208). */
+  KB_DEPTH_LIMIT: 'KB_DEPTH_LIMIT',
+  /** Достигнут потолок узлов в одной базе знаний (2000; 409; #1208). */
+  KB_SPACE_LIMIT: 'KB_SPACE_LIMIT',
+  /** Нельзя удалить непустую папку/страницу с дочерними узлами (409; #1208). */
+  KB_PAGE_NOT_EMPTY: 'KB_PAGE_NOT_EMPTY',
+  /** Конфликт одновременного редактирования статьи (`expectedVersion` устарела; 409; #1208). */
+  KB_VERSION_CONFLICT: 'KB_VERSION_CONFLICT',
+  /** Родительский узел не существует, в архиве или из другой базы (422; #1208). */
+  KB_PARENT_INVALID: 'KB_PARENT_INVALID',
+  /** Папку нельзя перевести в статус черновика (422; #1208). */
+  KB_FOLDER_STATUS_INVALID: 'KB_FOLDER_STATUS_INVALID',
+  /** Субъект правила доступа (роль, отдел или сотрудник) не найден или неактивен (422; #1208). */
+  KB_ACCESS_SUBJECT_INVALID: 'KB_ACCESS_SUBJECT_INVALID',
+  /** Файл/изображение статьи превышает лимит 25 МБ (413; #1208). */
+  KB_FILE_TOO_LARGE: 'KB_FILE_TOO_LARGE',
+  /** Достигнут предел вложений статьи (100 файлов; 409; #1208). */
+  KB_FILE_LIMIT: 'KB_FILE_LIMIT',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

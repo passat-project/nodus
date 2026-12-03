@@ -94,6 +94,18 @@ export class RoleMembershipProvider implements RoleMembershipReader {
     );
   }
 
+  /** Ссылки на роли по списку ID (#1208): валидация и отображение правил доступа БЗ. */
+  async roleRefs(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<{ id: string; code: string; name: string }[]> {
+    if (ids.length === 0) return [];
+    return this.db(tx).role.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, code: true, name: true },
+    });
+  }
+
   private roleIdsQuery(userId: string): Prisma.Sql {
     return Prisma.sql`
       WITH ${this.roleIdsCte(userId)}

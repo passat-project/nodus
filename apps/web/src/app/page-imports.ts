@@ -34,6 +34,7 @@ export const PAGE_IMPORTS = {
       default: m.ProjectsPage,
     })),
   chat: () => import('../features/chat/pages/chat-page.js').then((m) => ({ default: m.ChatPage })),
+  kb: () => import('./kb-route.js').then((m) => ({ default: m.KbRoute })),
   employees: () => import('./employees-route.js').then((m) => ({ default: m.EmployeesRoute })),
   automation: () => import('./automation-route.js').then((m) => ({ default: m.AutomationRoute })),
   settings: () =>
@@ -56,6 +57,7 @@ const PAGE_BY_SEGMENT: Record<string, PageImportKey> = {
   '/crm': 'crm',
   '/projects': 'projects',
   '/chat': 'chat',
+  '/kb': 'kb',
   '/employees': 'employees',
   '/automation': 'automation',
   '/settings': 'settings',

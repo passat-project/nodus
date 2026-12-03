@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ui } from '@nodus/contracts';
 
 import { AbsenceStatusLine } from '../../shared/absences/absence-badge.js';
@@ -22,6 +22,13 @@ import type { CardRef } from './card-stack.js';
 import { SliderPanel, type SourceRect } from './slider-panel.js';
 import { useShellStore } from './shell-store.js';
 import { useCardStack, useCloseCard } from './use-card-stack.js';
+
+/** Вкладка «База знаний» проекта грузится ленивым чанком, чтобы не тянуть Tiptap в стартовый бандл (#1208). */
+const LazyKbProjectTab = lazy(() =>
+  import('../../features/kb/components/kb-project-tab.js').then((m) => ({
+    default: m.KbProjectTab,
+  })),
+);
 
 /**
  * Хост стека карточек сущностей (ADR-0009): читает стек из `?cards=` и
@@ -73,7 +80,14 @@ function ProjectEntry({ id, source, onClose, dormant }: EntryProps) {
       fadeContent={false}
       dormant={dormant}
     >
-      <ProjectCard projectId={id} />
+      <ProjectCard
+        projectId={id}
+        renderKbTab={(projectId) => (
+          <Suspense fallback={null}>
+            <LazyKbProjectTab projectId={projectId} />
+          </Suspense>
+        )}
+      />
     </SliderPanel>
   );
 }

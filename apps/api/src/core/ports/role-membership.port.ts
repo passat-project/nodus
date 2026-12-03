@@ -27,6 +27,12 @@ export interface RoleMembershipReader {
    *  прямые роли и роли управленческих подразделений (та же семантика, что
    *  `effectivePermissions`, но одним запросом на всех). По ФИО. */
   holdersOf(permission: Permission, tx?: TransactionClient): Promise<PermissionHolder[]>;
+
+  /** Ссылки на роли по списку ID (#1208): для валидации и подписей правил доступа БЗ. */
+  roleRefs?(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<{ id: string; code: string; name: string }[]>;
 }
 
 /** Держатель права: минимальные данные для выбора сотрудника в поле. */

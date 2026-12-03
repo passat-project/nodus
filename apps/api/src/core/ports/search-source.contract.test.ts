@@ -18,6 +18,7 @@ const baseRow: SearchSourceRow = {
   body: 'Описание задачи',
   keywords: 'ПП-123',
   projectId: null,
+  spaceId: null,
   conversationId: null,
   counterpartyId: null,
   authorId: null,
@@ -36,6 +37,7 @@ const ACL_BY_TYPE = {
   message: 'conversation',
   project: 'project',
   employee: 'portal',
+  kb_page: 'kb',
 } as const;
 
 describe('SearchSourceDocument (контракт провайдера источников)', () => {

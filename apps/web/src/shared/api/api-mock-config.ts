@@ -36,6 +36,8 @@ export const API_MOCK_DOMAINS = [
   'search',
   // Отсутствия (#1097): график и значки «в отпуске» — демо без бэкенда.
   'absences',
+  // База знаний (#1208): корпоративные и проектные базы, дерево, статьи.
+  'kb',
 ] as const;
 
 export type ApiMockDomain = (typeof API_MOCK_DOMAINS)[number];

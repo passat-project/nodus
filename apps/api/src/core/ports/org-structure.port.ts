@@ -28,6 +28,11 @@ export interface OrgStructureReader {
    *  null — сотрудник без действующего управленческого подразделения. */
   departmentOf(userId: string, tx?: TransactionClient): Promise<string | null>;
 
+  /** Цепочка активных управленческих подразделений сотрудника снизу вверх
+   *  (сам отдел + все предки, без циклов, глубина ≤ 32; #1208). Пустой массив,
+   *  если у сотрудника нет активного управленческого подразделения. */
+  departmentAncestorIds(userId: string, tx?: TransactionClient): Promise<string[]>;
+
   /** Подразделения по id — пачкой для DTO (Р6); отсутствующие пропущены. */
   departmentRefs(ids: readonly string[], tx?: TransactionClient): Promise<DepartmentRef[]>;
 

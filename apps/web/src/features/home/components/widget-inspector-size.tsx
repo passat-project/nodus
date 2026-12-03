@@ -1,0 +1,110 @@
+import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ui, type DashboardWidget } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Input } from '@nodus/ui/components/input';
+
+import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
+
+const SIZE_PRESETS: readonly { preset: WidgetSizePreset; short: string; title: string }[] = [
+  { preset: 'sm', short: 'S (3)', title: ui.home.dashboard.widgetSizeSmall },
+  { preset: 'md', short: 'M (4)', title: ui.home.dashboard.widgetSizeMedium },
+  { preset: 'lg', short: 'L (6)', title: ui.home.dashboard.widgetSizeLarge },
+  { preset: 'full', short: '12', title: ui.home.dashboard.widgetSizeFull },
+];
+
+interface WidgetInspectorSizeProps {
+  widget: DashboardWidget;
+  onChange: (next: DashboardWidget) => void;
+  onResizePreset?: (id: string, preset: WidgetSizePreset) => void;
+  onMoveStep?: (id: string, dir: 'up' | 'down') => void;
+}
+
+/** Секция геометрии виджета: пресеты ширины, WCAG-сдвиг и ручные колонки/строки (#1201). */
+export function WidgetInspectorSize({
+  widget,
+  onChange,
+  onResizePreset,
+  onMoveStep,
+}: WidgetInspectorSizeProps) {
+  return (
+    <div className="space-y-2.5 pt-2">
+      <div className="text-label font-semibold tracking-[0.08em] uppercase text-muted-foreground">
+        {ui.home.dashboard.inspector.sizeSection}
+      </div>
+      {onResizePreset ? (
+        <div className="grid grid-cols-4 gap-1.5">
+          {SIZE_PRESETS.map((item) => (
+            <Button
+              key={item.preset}
+              type="button"
+              variant="outline"
+              size="sm"
+              title={item.title}
+              onClick={() => onResizePreset(widget.id, item.preset)}
+              className="h-7 px-1.5 font-mono text-xs"
+            >
+              {item.short}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      {onMoveStep ? (
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onMoveStep(widget.id, 'up')}
+          >
+            <ArrowUp className="mr-1.5 size-3.5" />
+            {ui.home.dashboard.widgetMoveUp}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onMoveStep(widget.id, 'down')}
+          >
+            <ArrowDown className="mr-1.5 size-3.5" />
+            {ui.home.dashboard.widgetMoveDown}
+          </Button>
+        </div>
+      ) : null}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <label className="text-xs text-muted-foreground">
+            {ui.home.dashboard.inspector.widthCols}
+          </label>
+          <Input
+            type="number"
+            min={2}
+            max={12}
+            value={widget.layout.w}
+            onChange={(e) => {
+              const w = Math.max(2, Math.min(12, Number(e.target.value) || 4));
+              onChange({
+                ...widget,
+                layout: { ...widget.layout, w, x: Math.min(widget.layout.x, 12 - w) },
+              });
+            }}
+          />
+        </div>
+        <div className="space-y-1">
+          <label className="text-xs text-muted-foreground">
+            {ui.home.dashboard.inspector.heightRows}
+          </label>
+          <Input
+            type="number"
+            min={2}
+            max={20}
+            value={widget.layout.h}
+            onChange={(e) => {
+              const h = Math.max(2, Math.min(20, Number(e.target.value) || 4));
+              onChange({ ...widget, layout: { ...widget.layout, h } });
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
