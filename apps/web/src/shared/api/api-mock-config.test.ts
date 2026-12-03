@@ -43,14 +43,14 @@ describe('parseApiMockEnv (#48)', () => {
     }
   });
 
-  it('домены полей, справочников, CRM, ролей, настроек и поиска доступны для моков', () => {
-    const config = parseApiMockEnv('custom-fields,dictionaries,crm,roles,settings,search');
+  it('домены полей, справочников, CRM, ролей, настроек, поиска и БЗ доступны для моков', () => {
+    const config = parseApiMockEnv('custom-fields,dictionaries,crm,roles,settings,search,kb');
     expect(config.enabled).toBe(true);
     expect(config.domains).toEqual(
-      new Set(['custom-fields', 'dictionaries', 'crm', 'roles', 'settings', 'search']),
+      new Set(['custom-fields', 'dictionaries', 'crm', 'roles', 'settings', 'search', 'kb']),
     );
     // Новые домены — в конце списка: буквальные маршруты писем остаются первыми.
-    expect(API_MOCK_DOMAINS.slice(-8)).toEqual([
+    expect(API_MOCK_DOMAINS.slice(-9)).toEqual([
       'custom-fields',
       'dictionaries',
       'crm',
@@ -59,6 +59,7 @@ describe('parseApiMockEnv (#48)', () => {
       'assistant',
       'search',
       'absences',
+      'kb',
     ]);
   });
 

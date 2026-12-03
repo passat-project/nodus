@@ -52,6 +52,18 @@ export class SearchIndexService {
     await this.apply(await provider.loadByPosition(positionId));
   }
 
+  /** Обновление/восстановление базы знаний: переиндексировать все статьи этой базы (#1208). */
+  async indexBySpace(spaceId: string): Promise<void> {
+    const provider = this.registry.get('kb_page');
+    if (!provider?.loadBySpace) return;
+    await this.apply(await provider.loadBySpace(spaceId));
+  }
+
+  /** Архивация базы знаний: синхронно убрать все её статьи из поисковой выдачи (#1208). */
+  async removeBySpace(spaceId: string): Promise<void> {
+    await this.repository.removeBySpace(spaceId);
+  }
+
   /** Жёсткое удаление источника (#101): строку проекции надо убрать, а не
    *  переиндексировать — `indexIds` для удалённой строки вернёт пусто и
    *  оставит tombstone-документ. */

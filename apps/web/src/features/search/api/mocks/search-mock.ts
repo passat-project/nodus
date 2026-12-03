@@ -1,21 +1,15 @@
 import type {
   SearchFacets,
-  SearchHit,
   SearchMatch,
   SearchReason,
   SearchRequest,
   SearchResponse,
-  SearchSourceType,
 } from '@nodus/contracts';
 import { SEARCH_LIMITS, SEARCH_SNIPPET_END, SEARCH_SNIPPET_START } from '@nodus/contracts';
 
 import type { MockActor } from '../../../../shared/mocks/mock-actor.js';
-import {
-  conversationLabel,
-  HALF_LIFE_DAYS,
-  mockSearchDocuments,
-  type MockDocument,
-} from './search-mock-corpus.js';
+import { HALF_LIFE_DAYS, mockSearchDocuments, type MockDocument } from './search-mock-corpus.js';
+import { buildMockSearchHit, type ScoredMockDocument } from './search-mock-hit.js';
 
 /**
  * Ранжирование мок-поиска (#952, P1): те же правила ответа, что у сервера,
@@ -26,13 +20,6 @@ import {
  * Это НЕ эталон серверного ранжирования (P2 — FTS + trigram + exact):
  * мок воспроизводит форму и правила, чтобы UI не переучивать после бэкенда.
  */
-const TYPE_WEIGHT: Record<SearchSourceType, number> = {
-  project: 1.1,
-  employee: 1.1,
-  task: 1.05,
-  letter: 1.05,
-  message: 0.95,
-};
 const STOPWORDS = new Set(
   'и в во на с со по о об для не что как это а но или из у к же ли бы за от до'.split(' '),
 );
@@ -109,14 +96,7 @@ export function mockSnippet(title: string, body: string, q: string): string {
   return `${start > 0 ? '…' : ''}${before}${SEARCH_SNIPPET_START}${marked}${SEARCH_SNIPPET_END}${after}${end < source.length ? '…' : ''}`;
 }
 
-interface Scored {
-  doc: MockDocument;
-  base: number;
-  match: SearchMatch;
-  reasons: SearchReason[];
-}
-
-function scoreDocument(doc: MockDocument, q: string, tokens: string[]): Scored | null {
+function scoreDocument(doc: MockDocument, q: string, tokens: string[]): ScoredMockDocument | null {
   const title = normalizeSearchText(doc.title);
   const body = normalizeSearchText(doc.body);
   const keywords = normalizeSearchText(doc.keywords);
@@ -167,92 +147,6 @@ function scoreDocument(doc: MockDocument, q: string, tokens: string[]): Scored |
   return { doc, base, match, reasons: [...reasons] };
 }
 
-function participantBoost(scored: Scored, actor: MockActor): number {
-  const { doc } = scored;
-  if (doc.type !== 'task' && doc.type !== 'letter') return 1;
-  if (!doc.participantIds.includes(actor.id)) return 1;
-  if (!scored.reasons.includes('participant')) scored.reasons.push('participant');
-  return 1.1;
-}
-
-function hitOf(scored: Scored, actor: MockActor, q: string): SearchHit {
-  const { doc } = scored;
-  const raw = scored.base * TYPE_WEIGHT[doc.type] * participantBoost(scored, actor);
-  const ageDays = Math.max(0, (Date.now() - Date.parse(doc.sourceCreatedAt)) / 86_400_000);
-  const halfLife = HALF_LIFE_DAYS[doc.type];
-  const recency = halfLife === null ? 1 : 0.7 + 0.3 * Math.exp(-ageDays / halfLife);
-  const score = Math.min(1, Math.round(raw * recency * 10_000) / 10_000);
-  const base = {
-    id: doc.id,
-    title: doc.title,
-    snippet: mockSnippet(doc.title, doc.body, q),
-    score,
-    match: scored.match,
-    reasons: scored.reasons,
-    sourceCreatedAt: doc.sourceCreatedAt,
-  };
-  switch (doc.type) {
-    case 'task':
-      return {
-        ...base,
-        type: 'task',
-        meta: {
-          number: doc.taskNumber ?? null,
-          projectId: doc.projectId,
-          projectName: doc.projectName,
-          deadline: null,
-        },
-      };
-    case 'letter':
-      return {
-        ...base,
-        type: 'letter',
-        meta: {
-          regNumber: doc.regNumber ?? null,
-          counterpartyId: doc.counterpartyId,
-          counterpartyName: doc.counterpartyName,
-          direction: doc.direction ?? 'incoming',
-        },
-      };
-    case 'message': {
-      const conversation = doc.conversation!;
-      return {
-        ...base,
-        type: 'message',
-        meta: {
-          conversationId: conversation.id,
-          conversationType: conversation.type,
-          conversationLabel: conversationLabel(conversation),
-          taskNumber: conversation.task?.number ?? null,
-          regNumber: conversation.letter?.regNumber ?? null,
-          messageId: doc.id,
-          seq: doc.seq ?? 1,
-          threadRootId: doc.threadRootId ?? null,
-          authorId: doc.authorId,
-          authorName: doc.authorName,
-          createdAt: doc.sourceCreatedAt,
-        },
-      };
-    }
-    case 'project':
-      return {
-        ...base,
-        type: 'project',
-        meta: { code: doc.code ?? null, status: doc.status ?? 'active' },
-      };
-    case 'employee':
-      return {
-        ...base,
-        type: 'employee',
-        meta: {
-          positionName: doc.positionName ?? null,
-          departmentName: doc.departmentName ?? null,
-          email: doc.email ?? null,
-        },
-      };
-  }
-}
-
 function inPeriod(doc: MockDocument, request: SearchRequest): boolean {
   if (request.from && doc.sourceCreatedAt.slice(0, 10) < request.from) return false;
   if (request.to && doc.sourceCreatedAt.slice(0, 10) > request.to) return false;
@@ -298,7 +192,7 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
   // что ещё доступно; правило сервера #952).
   const matched = documents
     .map((doc) => scoreDocument(doc, q, tokens))
-    .filter((scored): scored is Scored => scored !== null);
+    .filter((scored): scored is ScoredMockDocument => scored !== null);
   const facets: SearchFacets['types'] = {};
   for (const scored of matched) {
     const type = scored.doc.type;
@@ -308,7 +202,9 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
   const selected = request.types ?? [];
   const hits = matched
     .filter((scored) => selected.length === 0 || selected.includes(scored.doc.type))
-    .map((scored) => hitOf(scored, actor, request.q));
+    .map((scored) =>
+      buildMockSearchHit(scored, actor, mockSnippet(scored.doc.title, scored.doc.body, request.q)),
+    );
 
   if (request.sort === 'newest') {
     hits.sort(

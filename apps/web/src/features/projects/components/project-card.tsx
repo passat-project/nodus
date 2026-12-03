@@ -2,6 +2,8 @@ import { useMemo, useRef, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
+import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { useProjectConversation } from '../../../shared/chat/chat-queries.js';
 import { ChatSidePanel, ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
@@ -40,21 +42,43 @@ import { isProjectParticipant } from './project-chat.js';
  * Вкладки монтируются при первом показе и живут скрытыми (`inert`):
  * прокрутка, фильтры и черновик чата не теряются.
  */
-export function ProjectCard({ projectId }: { projectId: string }) {
+export function ProjectCard({
+  projectId,
+  renderKbTab,
+}: {
+  projectId: string;
+  /** Слот вкладки «База знаний» проекта (композируется в `card-stack-host.tsx`, I6). */
+  renderKbTab?: (projectId: string) => ReactNode;
+}) {
   const { data: project, isLoading } = useProjectDetail(projectId);
   const participant = project ? isProjectParticipant(project) : false;
   const { data: conversation } = useProjectConversation(projectId, participant);
+  const activeModules = useAuthStore((s) => s.user?.modules);
+  const showKbTab = kbAvailableForModules(activeModules) && Boolean(renderKbTab);
+  const availableTabIds = useMemo(
+    () => (showKbTab ? PROJECT_TAB_IDS : PROJECT_TAB_IDS.filter((id) => id !== 'kb')),
+    [showKbTab],
+  );
+  const defaultGroups = useMemo(
+    () =>
+      showKbTab
+        ? PROJECT_DEFAULT_GROUPS
+        : PROJECT_DEFAULT_GROUPS.map((group) => group.filter((id) => id !== 'kb')),
+    [showKbTab],
+  );
   const rowRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
   const cardTabs = useCardTabs({
     kind: 'project',
-    stableTabs: PROJECT_TAB_IDS,
+    stableTabs: availableTabIds,
     defaultActive: 'structure',
-    defaultGroups: PROJECT_DEFAULT_GROUPS,
+    defaultGroups,
   });
   const { state } = cardTabs;
   const visible = new Set(cardTabs.visibleTabs);
-  const tabDefs: CardTabDef[] = PROJECT_TAB_DEFS.filter((tab) => visible.has(tab.id)).map((tab) =>
+  const tabDefs: CardTabDef[] = PROJECT_TAB_DEFS.filter(
+    (tab) => availableTabIds.includes(tab.id as ProjectTabId) && visible.has(tab.id),
+  ).map((tab) =>
     tab.id === 'channel' && conversation?.unreadCount
       ? { ...tab, badge: conversation.unreadCount }
       : tab,
@@ -97,6 +121,8 @@ export function ProjectCard({ projectId }: { projectId: string }) {
         return <ProjectTasksTab projectId={project.id} />;
       case 'about':
         return <ProjectAboutPanel project={project} />;
+      case 'kb':
+        return renderKbTab ? renderKbTab(project.id) : null;
       case 'channel':
         return <ProjectChannelTab project={project} conversationId={conversationId} />;
       case 'members':
@@ -125,11 +151,12 @@ export function ProjectCard({ projectId }: { projectId: string }) {
             group.tabs.includes('channel') ? (solved.panelRendered ? 280 : 420) : 280
           }
           onHideTab={cardTabs.toggleHidden}
-          canHideTab={(id) => PROJECT_TAB_IDS.includes(id as ProjectTabId)}
+          canHideTab={(id) => availableTabIds.includes(id as ProjectTabId)}
           trailing={(group) =>
             group.id === state.groups[0]?.id ? (
               <ProjectTabsTrailing
                 visible={cardTabs.visibleTabs}
+                availableIds={availableTabIds}
                 onToggle={cardTabs.toggleHidden}
               />
             ) : null

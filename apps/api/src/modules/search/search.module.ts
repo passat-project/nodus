@@ -6,6 +6,7 @@ import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { SearchSourceRegistry } from '../../core/ports/search-source.registry.js';
 import { ChatPortsModule } from '../chat/chat-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
+import { KbPortsModule } from '../kb/kb-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { SearchAnalyticsRepository } from './search-analytics.repository.js';
@@ -13,6 +14,7 @@ import { SearchController } from './search.controller.js';
 import { SearchIndexRunner } from './search-index.handlers.js';
 import {
   SearchIndexDirectoryHandler,
+  SearchIndexKbHandler,
   SearchIndexLetterHandler,
   SearchIndexMessageHandler,
   SearchIndexProjectHandler,
@@ -42,6 +44,7 @@ import { SearchVisibilityService } from './search-visibility.service.js';
     ProjectsPortsModule,
     ChatPortsModule,
     CrmPortsModule,
+    KbPortsModule,
   ],
   controllers: [SearchController],
   providers: [
@@ -61,6 +64,7 @@ import { SearchVisibilityService } from './search-visibility.service.js';
     SearchIndexLetterHandler,
     SearchIndexProjectHandler,
     SearchIndexDirectoryHandler,
+    SearchIndexKbHandler,
   ],
 })
 export class SearchModule {}

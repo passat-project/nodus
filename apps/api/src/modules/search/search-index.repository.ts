@@ -25,12 +25,13 @@ export class SearchIndexRepository {
       for (const doc of documents) {
         await tx.$executeRaw(Prisma.sql`
           INSERT INTO search_documents (
-            source_type, source_id, title, body, keywords, project_id, conversation_id,
+            source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
             counterparty_id, author_id, participant_ids, confidential, registered, acl_kind,
             payload, source_created_at, source_updated_at, indexed_at
           ) VALUES (
             ${doc.type}, ${doc.id}::uuid, ${doc.title}, ${doc.body}, ${doc.keywords},
-            ${doc.projectId}::uuid, ${doc.conversationId}::uuid, ${doc.counterpartyId}::uuid,
+            ${doc.projectId}::uuid, ${doc.spaceId ?? null}::uuid, ${doc.conversationId}::uuid,
+            ${doc.counterpartyId}::uuid,
             ${doc.authorId}::uuid, ${this.uuidArray(doc.participantIds)},
             ${doc.confidential}, ${doc.registered}, ${doc.aclKind},
             ${JSON.stringify(doc.payload)}::jsonb, ${doc.sourceCreatedAt}, ${doc.sourceUpdatedAt},
@@ -41,6 +42,7 @@ export class SearchIndexRepository {
             body = EXCLUDED.body,
             keywords = EXCLUDED.keywords,
             project_id = EXCLUDED.project_id,
+            space_id = EXCLUDED.space_id,
             conversation_id = EXCLUDED.conversation_id,
             counterparty_id = EXCLUDED.counterparty_id,
             author_id = EXCLUDED.author_id,
@@ -74,6 +76,14 @@ export class SearchIndexRepository {
     await this.prisma.$executeRaw`
       DELETE FROM search_documents WHERE source_type = ${type}
     `;
+  }
+
+  /** Удаляет все индексированные статьи указанной базы знаний (при архивации БЗ, #1208). */
+  async removeBySpace(spaceId: string): Promise<void> {
+    await this.prisma.$executeRaw(Prisma.sql`
+      DELETE FROM search_documents
+      WHERE source_type = 'kb_page' AND space_id = ${spaceId}::uuid
+    `);
   }
 
   async count(): Promise<number> {

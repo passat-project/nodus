@@ -12,6 +12,7 @@ import { formsStrings } from './ru-forms.js';
 import { homeStrings } from './ru-home.js';
 import { employeesStrings } from './ru-employees.js';
 import { filesStrings } from './ru-files.js';
+import { kbStrings } from './ru-kb.js';
 import { notificationsStrings } from './ru-notifications.js';
 import { taskCreateStrings } from './ru-task-create.js';
 import { tasksStrings } from './ru-tasks.js';
@@ -164,6 +165,7 @@ export const ui = {
     projects: 'Проекты',
     chat: 'Мессенджер',
     employees: 'Сотрудники',
+    kb: 'База знаний',
     automation: 'Автоматизация',
     collapse: 'Свернуть меню',
     expand: 'Развернуть меню',
@@ -238,6 +240,7 @@ export const ui = {
   letters: lettersStrings,
   counterparties: counterpartiesStrings,
   projects: projectsStrings,
+  kb: kbStrings,
   search: searchStrings,
   chat: chatStrings,
   files: filesStrings,

@@ -4,6 +4,10 @@ import { Permission, type AuthUser, type SearchSourceType } from '@nodus/contrac
 import { Prisma } from '../../generated/prisma/client.js';
 import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
 import {
+  KB_VISIBILITY_READER,
+  type KbVisibilityReader,
+} from '../../core/ports/kb-visibility.port.js';
+import {
   CHAT_MEMBERSHIP_READER,
   type ChatMembershipReader,
 } from '../chat/membership-reader.port.js';
@@ -51,11 +55,12 @@ export class SearchVisibilityService {
     @Inject(TASK_VIEWER_READER) private readonly tasks: TaskViewerReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(CHAT_MEMBERSHIP_READER) private readonly chat: ChatMembershipReader,
+    @Inject(KB_VISIBILITY_READER) private readonly kb: KbVisibilityReader,
   ) {}
 
   async build(actor: AuthUser): Promise<SearchVisibility> {
     const enabled = await this.enabledTypes();
-    const [taskScope, projectScope, readableConversations] = await Promise.all([
+    const [taskScope, projectScope, readableConversations, readableKbSpaces] = await Promise.all([
       enabled.includes('task') || enabled.includes('project')
         ? this.tasks.resolve(actor)
         : Promise.resolve(null),
@@ -65,6 +70,7 @@ export class SearchVisibilityService {
       enabled.includes('message')
         ? this.chat.readableConversationIds(actor.id)
         : Promise.resolve<string[]>([]),
+      enabled.includes('kb_page') ? this.kb.readableSpaceIds(actor) : Promise.resolve<string[]>([]),
     ]);
     return {
       enabledTypes: enabled,
@@ -74,6 +80,7 @@ export class SearchVisibilityService {
         visibleProjectIds: projectScope?.visibleProjectIds ?? [],
         hiddenProjectIds: projectScope?.hiddenProjectIds ?? [],
         readableConversations,
+        readableKbSpaces,
       }),
     };
   }
@@ -84,6 +91,7 @@ export class SearchVisibilityService {
     if (await this.flags.isEnabled('correspondence')) enabled.push('letter');
     if (await this.flags.isEnabled('chat')) enabled.push('message');
     if (await this.flags.isEnabled('projects')) enabled.push('project');
+    if (await this.flags.isEnabled('kb')) enabled.push('kb_page');
     return enabled;
   }
 
@@ -95,6 +103,7 @@ export class SearchVisibilityService {
       visibleProjectIds: readonly string[];
       hiddenProjectIds: readonly string[];
       readableConversations: readonly string[];
+      readableKbSpaces: readonly string[];
     },
   ): Prisma.Sql {
     const hasDirectoryRead = actor.permissions.includes(Permission.DIRECTORY_READ);
@@ -104,6 +113,7 @@ export class SearchVisibilityService {
     );
     const projectVisible = this.uuidIn('doc.project_id', ctx.visibleProjectIds);
     const conversationReadable = this.uuidIn('doc.conversation_id', ctx.readableConversations);
+    const kbSpaceReadable = this.uuidIn('doc.space_id', ctx.readableKbSpaces);
 
     // Скрытые секретные проекты гейтят ветви вне «моего участия» — буквально
     // как `notHiddenProjectIds` в visibleTasksWhere (NULL NOT IN — ловушка).
@@ -145,6 +155,7 @@ export class SearchVisibilityService {
         )
       )
       OR (doc.acl_kind = 'task' AND ${taskBranches})
+      OR (doc.acl_kind = 'kb' AND ${kbSpaceReadable})
     )`;
   }
 

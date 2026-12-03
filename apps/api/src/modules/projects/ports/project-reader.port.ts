@@ -135,6 +135,12 @@ export interface ProjectReader {
     nodeKindIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<NumberProjectContexts>;
+
+  /** Состояние проектов для модуля «База знаний» без row lock (#1208):
+   *  видимость, статус (заморозка архива) и название. Пустая Map при выключенном `projects`. */
+  knowledgeStates(
+    projectIds: readonly string[],
+  ): Promise<Map<string, { status: string; visibility: 'open' | 'secret'; name: string }>>;
 }
 
 /**

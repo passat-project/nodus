@@ -7,6 +7,10 @@ import {
   type SearchResponse,
 } from '@nodus/contracts';
 
+import {
+  KB_VISIBILITY_READER,
+  type KbVisibilityReader,
+} from '../../core/ports/kb-visibility.port.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   CHAT_MEMBERSHIP_READER,
@@ -47,6 +51,7 @@ export class SearchService {
     @Inject(COUNTERPARTY_READER) private readonly counterparties: CounterpartyReader,
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Inject(CHAT_MEMBERSHIP_READER) private readonly chat: ChatMembershipReader,
+    @Inject(KB_VISIBILITY_READER) private readonly kb: KbVisibilityReader,
   ) {}
 
   async search(actor: AuthUser, request: SearchRequest): Promise<SearchResponse> {
@@ -148,6 +153,7 @@ export class SearchService {
     const counterpartyIds = new Set<string>();
     const conversationIds = new Set<string>();
     const authorIds = new Set<string>();
+    const kbSpaceIds = new Set<string>();
     for (const row of rows) {
       if (row.source_type === 'task') {
         const id = row.payload['projectId'];
@@ -162,13 +168,18 @@ export class SearchService {
         if (typeof id === 'string') conversationIds.add(id);
         if (row.author_id) authorIds.add(row.author_id);
       }
+      if (row.source_type === 'kb_page') {
+        const id = row.payload['spaceId'];
+        if (typeof id === 'string') kbSpaceIds.add(id);
+      }
     }
 
-    const [projectRefs, counterpartyRefs, authorRefs, conversations] = await Promise.all([
+    const [projectRefs, counterpartyRefs, authorRefs, conversations, kbSpaces] = await Promise.all([
       this.projects.refsFor(actor, [...projectIds]),
       this.counterparties.refs([...counterpartyIds]),
       this.users.findRefs([...authorIds]),
       this.chat.conversationRefs([...conversationIds]),
+      this.kb.spaceMeta([...kbSpaceIds]),
     ]);
     const conversationMap = new Map<string, ChatConversationRef>(
       conversations.map((ref) => [ref.id, ref]),
@@ -201,6 +212,7 @@ export class SearchService {
             : [],
         ),
       ),
+      kbSpaces,
     };
     return rows.map((row) => toSearchHit(row, context));
   }

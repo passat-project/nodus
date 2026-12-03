@@ -1,7 +1,13 @@
-import type { ConversationListItem, LetterDirection, SearchSourceType } from '@nodus/contracts';
+import type {
+  ConversationListItem,
+  KbSpaceKind,
+  LetterDirection,
+  SearchSourceType,
+} from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
+import { mockKbSearchItems } from '../../../../shared/mocks/data/kb.js';
 import { demoLetters } from '../../../../shared/mocks/data/letters.js';
 import { canSeeLetter } from '../../../../shared/mocks/data/letters-model.js';
 import { canSeeProject } from '../../../../shared/mocks/data/project-views.js';
@@ -44,6 +50,10 @@ export interface MockDocument {
   conversation?: ConversationListItem;
   seq?: number;
   threadRootId?: string | null;
+  spaceId?: string;
+  spaceName?: string;
+  spaceKind?: KbSpaceKind;
+  pathLabel?: string;
 }
 
 /** Полураспад свежести: сообщения гаснут быстрее задач и писем (#952 Р7). */
@@ -53,6 +63,7 @@ export const HALF_LIFE_DAYS: Record<SearchSourceType, number | null> = {
   letter: 30,
   project: 90,
   employee: null,
+  kb_page: null,
 };
 
 const EMPLOYEE_CREATED_AT = '2024-01-01T00:00:00.000Z';
@@ -220,7 +231,31 @@ function messageDocs(): MockDocument[] {
   return docs;
 }
 
-/** Проекция мок-мира для актёра (видимость писем/проектов/сотрудников). */
+function kbDocs(): MockDocument[] {
+  return mockKbSearchItems().map((item) => ({
+    type: 'kb_page',
+    id: item.id,
+    title: item.title,
+    body: item.body,
+    keywords: [item.spaceName, item.pathLabel].filter(Boolean).join(' '),
+    identifiers: [],
+    projectId: item.projectId,
+    projectName: null,
+    counterpartyId: null,
+    counterpartyName: null,
+    authorId: item.authorId,
+    authorName: null,
+    participantIds: [],
+    sourceCreatedAt: item.createdAt,
+    sourceUpdatedAt: item.updatedAt,
+    spaceId: item.spaceId,
+    spaceName: item.spaceName,
+    spaceKind: item.spaceKind,
+    pathLabel: item.pathLabel,
+  }));
+}
+
+/** Проекция мок-мира для актёра (видимость писем/проектов/сотрудников/БЗ). */
 export function mockSearchDocuments(actor: MockActor): MockDocument[] {
   return [
     ...taskDocs(),
@@ -228,5 +263,6 @@ export function mockSearchDocuments(actor: MockActor): MockDocument[] {
     ...messageDocs(),
     ...projectDocs(actor),
     ...employeeDocs(),
+    ...kbDocs(),
   ];
 }
