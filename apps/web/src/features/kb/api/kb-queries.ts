@@ -42,13 +42,13 @@ export {
  * React Query хуки дерева, страниц, версий и файлов модуля «База знаний» (I4, #1208).
  */
 
-/** Дерево папок и статей базы знаний (без мигания скелетоном при смене фильтра архива в той же базе). */
+/** Дерево папок и статей базы знаний (сохраняет предыдущее дерево до ответа новой базы, #1215, #1219). */
 export function useKbTree(spaceId: string | null, includeArchived = false) {
   return useQuery({
     queryKey: kbKeys.tree(spaceId ?? '', includeArchived),
     queryFn: () => fetchKbTree(spaceId!, includeArchived),
     enabled: Boolean(spaceId),
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === spaceId ? prev : undefined),
+    placeholderData: (prev) => (spaceId ? prev : undefined),
     staleTime: 60_000,
   });
 }

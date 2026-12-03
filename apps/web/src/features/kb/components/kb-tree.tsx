@@ -77,6 +77,13 @@ export function KbTree({
   const [draftsOnly, setDraftsOnly] = useState(false);
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  // Сбрасываем поиск и фильтры при переключении базы знаний без размонтирования панели (#1219).
+  useEffect(() => {
+    setSearchQuery('');
+    setDraftsOnly(false);
+    setPinnedOnly(false);
+    setCollapsed(new Set());
+  }, [spaceId]);
   /** ID узла, который пользователь сейчас перетаскивает по дереву (`DragOverlay` и подсветка корня). */
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const { data: searchData, isFetching: searching } = useKbSpaceSearch(spaceId, searchQuery);
