@@ -9,9 +9,8 @@ import type {
 /**
  * Порт чтения строк реестров для движка формул (#632/#636) и общей выборки (#635):
  * - `record` — читает одну строку реестра (как хост или цель `ref_field`);
- * - `rowsInScope` — возвращает видимые неаннулированные строки реестра в рамке
- *   (`all` | `project` | `folder` | `self`), используется ВПР (`registry_lookup`)
- *   и субъектом `registry_rows` общей выборки (в т.ч. для показателей папок #865).
+ * - `rowsInScope` — возвращает строки реестра в рамке (`all` | `project` | `folder` | `self`),
+ *   используется ВПР (`registry_lookup`) и субъектом `registry_rows` общей выборки.
  */
 export const REGISTRY_FORMULA_VALUES: InjectionToken = 'REGISTRY_FORMULA_VALUES';
 
@@ -22,20 +21,26 @@ export interface RegistryLookupHostContext {
   nodeId: string | null;
 }
 
+/** Расширенные опции чтения строк реестра: `unrestricted` — только для честного квантора #635. */
+export interface RegistryFormulaReadOptions extends RecordReadOptions {
+  /** Честный квантор общей выборки (#635): читает все строки активного реестра без actor-фильтра. */
+  unrestricted?: boolean;
+}
+
 export interface RegistryFormulaValues {
   /** Одна строка реестра в формате `FormulaRecordData`; невидимая → null. */
   record(
     rowId: string,
-    opts?: RecordReadOptions,
+    opts?: RegistryFormulaReadOptions,
     tx?: TransactionClient,
   ): Promise<FormulaRecordData | null>;
 
-  /** Неаннулированные видимые строки реестра в указанной рамке (по возрастанию createdAt). */
+  /** Строки реестра в указанной рамке (по возрастанию createdAt). */
   rowsInScope(
     registryId: string,
     scope: 'self' | 'folder' | 'project' | 'all',
     host: RegistryLookupHostContext,
-    opts?: RecordReadOptions & { limit?: number },
+    opts?: RegistryFormulaReadOptions & { limit?: number },
     tx?: TransactionClient,
   ): Promise<FormulaRecordData[]>;
 }

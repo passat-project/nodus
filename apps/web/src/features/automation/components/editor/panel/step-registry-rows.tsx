@@ -63,6 +63,13 @@ export function RegistryStepRows({
     [allDefinitions, step.registryId],
   );
 
+  /** Редактируемые колонки выбранного реестра (без счётчиков и формул привязки). */
+  const editableColumns = useMemo(
+    () =>
+      registryColumns.filter((d) => d.type !== 'counter' && !d.bindingFormulas?.[step.registryId]),
+    [registryColumns, step.registryId],
+  );
+
   /** Атрибуты текущей записи типа `registry_row`, указывающие на выбранный реестр. */
   const refFieldsForRegistry = useMemo(
     () =>
@@ -82,7 +89,9 @@ export function RegistryStepRows({
           disabled={readOnly}
           onValueChange={(registryId) => {
             if (step.kind === 'add_registry_row') {
-              onChange({ ...step, registryId, saveToField: null });
+              onChange({ ...step, registryId, saveToField: null, writes: [] });
+            } else if (step.kind === 'update_registry_row') {
+              onChange({ ...step, registryId, refField: null, where: [], writes: [] });
             } else {
               onChange({ ...step, registryId, refField: null, where: [] });
             }
@@ -216,6 +225,8 @@ export function RegistryStepRows({
           <StepWritesEditor
             writes={step.writes}
             category={category}
+            includeSystemFields={false}
+            targetDefinitions={editableColumns}
             readOnly={readOnly}
             onChange={(writes) => onChange({ ...step, writes })}
           />

@@ -105,15 +105,16 @@ describe('SavedViewsService для рамки реестра (#636)', () => {
     ).rejects.toThrow('View level does not match its scope');
   });
 
-  it('list и create работают без порта registries (если опциональный провайдер не подключен)', async () => {
+  it('list и create работают fail-closed без порта registries (возвращают 404)', async () => {
     const repo = {
       create: vi.fn(async () => makeRow()),
       personalInRegistry: vi.fn(async () => [makeRow()]),
     };
     const service = new SavedViewsService(repo as never, {} as never, {} as never);
 
-    const list = await service.list(USER, { kind: 'registry', registryId: REGISTRY_ID });
-    expect(list).toHaveLength(1);
+    await expect(service.list(USER, { kind: 'registry', registryId: REGISTRY_ID })).rejects.toThrow(
+      'Registry not found',
+    );
 
     const body = {
       name: 'Вид',
@@ -124,6 +125,7 @@ describe('SavedViewsService для рамки реестра (#636)', () => {
       totals: [],
       columns: [],
     } as unknown as CreateSavedViewBody;
-    await expect(service.create(USER, body)).resolves.toMatchObject({ id: VIEW_ID });
+    await expect(service.create(USER, body)).rejects.toThrow('Registry not found');
+    expect(repo.create).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CustomFieldDefinition, FormulaRegistryLookup } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -42,20 +42,35 @@ export function FormulaLookupDialog({
   onApply: (lookup: FormulaRegistryLookup) => void;
 }) {
   const { data: registries = [] } = useRegistries({ enabled: open });
-  const initialKeyNumber =
+  const defaultKeyNumber =
     initial?.lookup.kind === 'field'
       ? String(initial.lookup.number)
       : String(ownDefinitions[0]?.number ?? '');
 
   const [registryId, setRegistryId] = useState(initial?.registryId ?? '');
   const [mode, setMode] = useState<'exact' | 'interval'>(initial?.mode ?? 'exact');
-  const [keyAttr, setKeyAttr] = useState(initialKeyNumber);
+  const [keyAttr, setKeyAttr] = useState(defaultKeyNumber);
   const [matchAttr, setMatchAttr] = useState(initial ? String(initial.matchAttr) : '');
   const [upperAttr, setUpperAttr] = useState(
     initial?.upperAttr !== undefined ? String(initial.upperAttr) : NO_UPPER,
   );
   const [returnAttr, setReturnAttr] = useState(initial ? String(initial.returnAttr) : '');
   const [scope, setScope] = useState<'all' | 'project' | 'folder'>(initial?.scope ?? 'all');
+
+  useEffect(() => {
+    if (!open) return;
+    setRegistryId(initial?.registryId ?? '');
+    setMode(initial?.mode ?? 'exact');
+    setKeyAttr(
+      initial?.lookup.kind === 'field'
+        ? String(initial.lookup.number)
+        : String(ownDefinitions[0]?.number ?? ''),
+    );
+    setMatchAttr(initial ? String(initial.matchAttr) : '');
+    setUpperAttr(initial?.upperAttr !== undefined ? String(initial.upperAttr) : NO_UPPER);
+    setReturnAttr(initial ? String(initial.returnAttr) : '');
+    setScope(initial?.scope ?? 'all');
+  }, [open, initial, ownDefinitions]);
 
   const registryFields = useMemo(
     () =>
@@ -103,7 +118,7 @@ export function FormulaLookupDialog({
           <div className="flex flex-col gap-1">
             <span className="text-label text-muted-foreground">{st.pickRegistry}</span>
             <Select
-              value={registryId || undefined}
+              value={registryId}
               onValueChange={(nextId) => {
                 setRegistryId(nextId);
                 setMatchAttr('');
@@ -126,7 +141,7 @@ export function FormulaLookupDialog({
 
           <div className="flex flex-col gap-1">
             <span className="text-label text-muted-foreground">{t.lookupKey}</span>
-            <Select value={keyAttr || undefined} onValueChange={setKeyAttr}>
+            <Select value={keyAttr} onValueChange={setKeyAttr}>
               <SelectTrigger aria-label={t.lookupKey}>
                 <SelectValue placeholder={t.lookupKey} />
               </SelectTrigger>
@@ -142,9 +157,9 @@ export function FormulaLookupDialog({
 
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1">
-              <span className="text-label text-muted-foreground">{t.lookupModeExact}</span>
+              <span className="text-label text-muted-foreground">{t.lookupModeLabel}</span>
               <Select value={mode} onValueChange={(v) => setMode(v as 'exact' | 'interval')}>
-                <SelectTrigger aria-label={t.lookupTitle}>
+                <SelectTrigger aria-label={t.lookupModeLabel}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
@@ -174,7 +189,7 @@ export function FormulaLookupDialog({
           <div className="flex flex-col gap-1">
             <span className="text-label text-muted-foreground">{t.lookupMatchColumn}</span>
             <Select
-              value={matchAttr || undefined}
+              value={matchAttr}
               disabled={registryFields.length === 0}
               onValueChange={setMatchAttr}
             >
@@ -217,7 +232,7 @@ export function FormulaLookupDialog({
           <div className="flex flex-col gap-1">
             <span className="text-label text-muted-foreground">{t.lookupReturnColumn}</span>
             <Select
-              value={returnAttr || undefined}
+              value={returnAttr}
               disabled={registryFields.length === 0}
               onValueChange={setReturnAttr}
             >

@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import type { ListField, ListSort, ListTotal, RegistryRowScopeKind } from '@nodus/contracts';
+import type { ListField, ListSort, ListTotal } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
-import { escapeLikePattern } from '../../core/database/like-pattern.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import {
@@ -14,90 +13,16 @@ import {
   type ListExtCursor,
   type ListSqlContext,
 } from '../../core/lists/list-ext-sql.js';
+import {
+  buildRegistryRowsWhereSql,
+  registryRowListSqlContext,
+  type RegistryVisibilitySqlFilter,
+} from './registry-rows.sql.js';
+
+export { buildRegistryRowsWhereSql, registryRowListSqlContext, type RegistryVisibilitySqlFilter };
 
 /** Строка таблицы `registry_rows` из Prisma. */
 export type RegistryRowRecord = Prisma.RegistryRowGetPayload<Record<string, never>>;
-
-/** Набор скрытых идентификаторов контекста для фильтрации видимости строк. */
-export interface RegistryVisibilitySqlFilter {
-  hiddenProjectIds: readonly string[];
-  hiddenTaskIds: readonly string[];
-}
-
-/** SQL-контекст строк реестра для общих билдеров `core/lists/list-ext-sql.ts`. */
-export function registryRowListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
-  const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
-  const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
-  return {
-    entity: 'registry_row',
-    defs,
-    systemExpr: {
-      createdAt: ts(Prisma.sql`r.created_at`),
-      author: text(Prisma.sql`r.created_by::text`),
-      project: text(Prisma.sql`r.project_id::text`),
-      folder: text(Prisma.sql`r.node_id::text`),
-      task: text(Prisma.sql`r.task_id::text`),
-    },
-    cfColumn: Prisma.sql`r.custom_fields`,
-    idExpr: Prisma.sql`r.id`,
-    systemPredicates: {},
-  };
-}
-
-/** Предикаты контекстной видимости и рамки места для `registry_rows` (invoker-rights). */
-export function buildRegistryRowsWhereSql(params: {
-  registryId: string;
-  visibility: RegistryVisibilitySqlFilter;
-  scope?: { kind: RegistryRowScopeKind; id: string };
-  search?: string;
-  extraFilter?: Prisma.Sql;
-}): Prisma.Sql {
-  const parts: Prisma.Sql[] = [Prisma.sql`r.registry_id = ${params.registryId}::uuid`];
-
-  // Видимость контекста: строки без проекта видны всем с правом на реестр;
-  // строки секретного проекта или скрытой задачи — исключены на уровне SQL.
-  if (params.visibility.hiddenProjectIds.length > 0) {
-    const hidden = params.visibility.hiddenProjectIds.map((id) => Prisma.sql`${id}::uuid`);
-    parts.push(
-      Prisma.sql`(r.project_id IS NULL OR r.project_id NOT IN (${Prisma.join(hidden, ', ')}))`,
-    );
-  }
-  if (params.visibility.hiddenTaskIds.length > 0) {
-    const hiddenTasks = params.visibility.hiddenTaskIds.map((id) => Prisma.sql`${id}::uuid`);
-    parts.push(
-      Prisma.sql`(r.task_id IS NULL OR r.task_id NOT IN (${Prisma.join(hiddenTasks, ', ')}))`,
-    );
-  }
-
-  // Принудительная рамка карточки (#637): клиент снять её фильтрами не может.
-  if (params.scope) {
-    switch (params.scope.kind) {
-      case 'project':
-        parts.push(Prisma.sql`r.project_id = ${params.scope.id}::uuid`);
-        break;
-      case 'node':
-        parts.push(Prisma.sql`r.node_id = ${params.scope.id}::uuid`);
-        break;
-      case 'task':
-        parts.push(Prisma.sql`r.task_id = ${params.scope.id}::uuid`);
-        break;
-      case 'letter':
-        parts.push(Prisma.sql`r.letter_id = ${params.scope.id}::uuid`);
-        break;
-    }
-  }
-
-  if (params.search && params.search.trim().length > 0) {
-    const pattern = `%${escapeLikePattern(params.search.trim())}%`;
-    parts.push(Prisma.sql`r.custom_fields::text ILIKE ${pattern} ESCAPE '\\'`);
-  }
-
-  if (params.extraFilter) {
-    parts.push(params.extraFilter);
-  }
-
-  return Prisma.join(parts, ' AND ');
-}
 
 function aliasAs(expr: Prisma.Sql, alias: string): Prisma.Sql {
   return Prisma.sql`(${expr}) AS ${Prisma.raw(`"${alias}"`)}`;
@@ -218,7 +143,31 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.findUnique({ where: { id: rowId } });
   }
 
-  /** Выборка строк реестра в рамке (для ВПР, общей выборки и шагов процессов). */
+  /** Уникальные контексты строк реестра (для точного invoker-rights фильтра без скана чужих таблиц). */
+  async distinctContextIds(
+    registryId: string,
+    tx?: TransactionClient,
+  ): Promise<{ taskIds: string[]; letterIds: string[]; orphanNodeIds: string[] }> {
+    const db = this.db(tx);
+    const [tasks, letters, nodes] = await Promise.all([
+      db.$queryRaw<{ id: string }[]>`
+        SELECT DISTINCT task_id AS id FROM registry_rows
+        WHERE registry_id = ${registryId}::uuid AND task_id IS NOT NULL`,
+      db.$queryRaw<{ id: string }[]>`
+        SELECT DISTINCT letter_id AS id FROM registry_rows
+        WHERE registry_id = ${registryId}::uuid AND letter_id IS NOT NULL`,
+      db.$queryRaw<{ id: string }[]>`
+        SELECT DISTINCT node_id AS id FROM registry_rows
+        WHERE registry_id = ${registryId}::uuid AND node_id IS NOT NULL AND project_id IS NULL`,
+    ]);
+    return {
+      taskIds: tasks.map((r) => r.id),
+      letterIds: letters.map((r) => r.id),
+      orphanNodeIds: nodes.map((r) => r.id),
+    };
+  }
+
+  /** Выборка строк реестра в рамке с поддержкой keyset-прохода (ВПР, общая выборка и шаги 10k+). */
   findActiveInScope(
     params: {
       registryId: string;
@@ -228,9 +177,26 @@ export class RegistryRowsRepository {
       letterId?: string | null;
       limit: number;
       orderDir?: 'asc' | 'desc';
+      after?: { createdAt: Date; id: string };
     },
     tx?: TransactionClient,
   ): Promise<RegistryRowRecord[]> {
+    const dir = params.orderDir ?? 'asc';
+    const afterWhere = params.after
+      ? dir === 'desc'
+        ? {
+            OR: [
+              { createdAt: { lt: params.after.createdAt } },
+              { createdAt: params.after.createdAt, id: { lt: params.after.id } },
+            ],
+          }
+        : {
+            OR: [
+              { createdAt: { gt: params.after.createdAt } },
+              { createdAt: params.after.createdAt, id: { gt: params.after.id } },
+            ],
+          }
+      : undefined;
     return this.db(tx).registryRow.findMany({
       where: {
         registryId: params.registryId,
@@ -238,8 +204,9 @@ export class RegistryRowsRepository {
         ...(params.nodeId !== undefined ? { nodeId: params.nodeId } : {}),
         ...(params.taskId !== undefined ? { taskId: params.taskId } : {}),
         ...(params.letterId !== undefined ? { letterId: params.letterId } : {}),
+        ...(afterWhere ? { AND: [afterWhere] } : {}),
       },
-      orderBy: [{ createdAt: params.orderDir ?? 'asc' }, { id: params.orderDir ?? 'asc' }],
+      orderBy: [{ createdAt: dir }, { id: dir }],
       take: params.limit,
     });
   }

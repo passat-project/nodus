@@ -135,12 +135,22 @@ function makeHydrator(
   const formulaCells = {
     stateFor: vi.fn(async () => opts.formulaStates ?? new Map()),
   };
+  const nodes = {
+    refs: vi.fn(async () => [{ id: NODE_ID, name: 'Раздел АР', deleted: false }]),
+    visibleForMany: vi.fn(async () => new Set([NODE_ID])),
+  };
+  const letters = {
+    refs: vi.fn(async () => []),
+    visibleForMany: vi.fn(async () => new Set<string>()),
+  };
   const hydrator = new RegistryRowsHydrator(
     profiles as unknown as UserProfileReader,
     projects as unknown as ProjectReader,
     tasks as unknown as TaskRefReader,
     cfRegistry as unknown as CustomFieldRegistry,
     formulaCells as unknown as FormulaCells,
+    nodes as never,
+    letters as never,
   );
   return { hydrator, profiles, projects, tasks, cfRegistry, formulaCells };
 }
@@ -246,7 +256,7 @@ describe('RegistryRowsHydrator (#636)', () => {
     expect(first?.createdBy.displayName).toBe('Иван Петров');
     expect(first?.context).toEqual({
       project: { id: PROJ_ID, name: 'Объект Альфа' },
-      node: { id: NODE_ID, name: '' },
+      node: { id: NODE_ID, name: 'Раздел АР' },
       task: { id: TASK_ID, number: 42, title: 'Проверить узел' },
       letter: null,
     });

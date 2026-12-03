@@ -4,6 +4,7 @@ import { ErrorCode } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type {
   FormulaCellRef,
   FormulaCells,
@@ -50,6 +51,7 @@ export class FormulaCellsService implements FormulaCells {
     hostIds: readonly string[],
     tx?: TransactionClient,
     places?: ReadonlyMap<string, string | null>,
+    actor?: ProjectActor,
   ): Promise<FormulaStateMap> {
     const result: FormulaStateMap = new Map();
     if (hostIds.length === 0) return result;
@@ -72,6 +74,7 @@ export class FormulaCellsService implements FormulaCells {
       hostKind,
       hostIds,
       places,
+      actor,
       snapshot,
       ownByHost,
       result,

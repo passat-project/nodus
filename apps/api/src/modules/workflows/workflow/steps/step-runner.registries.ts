@@ -32,14 +32,26 @@ async function buildRowContext(
   const hostSelection = await runtime.matching({ subject: { kind: 'self' }, where: [] });
   const hostRecord = hostSelection.records[0];
   const hostKind = ctx.host.kind === 'registry_row' ? 'task' : ctx.host.kind;
+  const taskId =
+    ctx.host.kind === 'task'
+      ? ctx.host.id
+      : ctx.host.kind === 'registry_row'
+        ? (hostRecord?.taskId ?? hostRecord?.parentId ?? null)
+        : null;
+  const letterId =
+    ctx.host.kind === 'letter'
+      ? ctx.host.id
+      : ctx.host.kind === 'registry_row'
+        ? (hostRecord?.letterId ?? null)
+        : null;
   return {
     context: {
       hostKind,
       hostId: ctx.host.id,
       projectId: hostRecord?.projectId ?? null,
       nodeId: ctx.host.kind === 'node' ? ctx.host.id : (hostRecord?.nodeId ?? null),
-      taskId: ctx.host.kind === 'task' ? ctx.host.id : null,
-      letterId: ctx.host.kind === 'letter' ? ctx.host.id : null,
+      taskId,
+      letterId,
       actorId: ctx.actor.id,
       via,
     },
@@ -56,18 +68,39 @@ async function resolveRowFilters(
   kind: string,
   ctx: StepRunContext,
 ): Promise<StepRegistryRowFilter[]> {
-  const valueWrites: StepFieldWrite[] = [];
-  const writeIndices = new Map<number, string>();
+  // Группируем фильтры в батчи с уникальными `field`: два условия на одну колонку
+  // (например `>=` и `<=` для диапазона) считаются в разных батчах и не затирают друг друга.
+  const batches: Array<Array<{ idx: number; write: StepFieldWrite }>> = [];
   filters.forEach((filter, idx) => {
     if (filter.op === 'filled' || filter.op === 'not_filled' || !filter.value) return;
-    valueWrites.push({ field: filter.field, value: filter.value });
-    writeIndices.set(idx, filter.field);
+    let targetBatch = batches.find((b) => b.every((item) => item.write.field !== filter.field));
+    if (!targetBatch) {
+      targetBatch = [];
+      batches.push(targetBatch);
+    }
+    targetBatch.push({ idx, write: { field: filter.field, value: filter.value } });
   });
 
-  const computed =
-    valueWrites.length > 0 ? await runner.values(tx, valueWrites, path, kind, ctx) : null;
-  const resolved: StepRegistryRowFilter[] = [];
+  const computedByIdx = new Map<number, CustomFieldValue | null>();
+  for (const batch of batches) {
+    const computed = await runner.values(
+      tx,
+      batch.map((b) => b.write),
+      path,
+      kind,
+      ctx,
+    );
+    for (const item of batch) {
+      const fieldId = customFieldIdOfKey(item.write.field);
+      if (!fieldId) continue;
+      computedByIdx.set(
+        item.idx,
+        (computed.customFields?.[fieldId] ?? null) as CustomFieldValue | null,
+      );
+    }
+  }
 
+  const resolved: StepRegistryRowFilter[] = [];
   for (const [idx, filter] of filters.entries()) {
     const fieldId = customFieldIdOfKey(filter.field);
     if (!fieldId) continue;
@@ -75,11 +108,10 @@ async function resolveRowFilters(
       resolved.push({ fieldId, op: filter.op });
       continue;
     }
-    const raw = writeIndices.has(idx) ? computed?.customFields?.[fieldId] : undefined;
     resolved.push({
       fieldId,
       op: filter.op,
-      value: (raw ?? null) as CustomFieldValue | null,
+      value: computedByIdx.get(idx) ?? null,
     });
   }
   return resolved;

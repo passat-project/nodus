@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   REGISTRY_EVENTS,
@@ -15,6 +15,10 @@ import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import {
+  LETTER_REF_READER,
+  type LetterRefReader,
+} from '../correspondence/ports/letter-ref-reader.port.js';
+import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
@@ -24,12 +28,14 @@ import {
   numberingFailureException,
   type NumberIssue,
 } from '../custom-fields/ports/number-issue.port.js';
+import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { RegistryAccessService } from './registry-access.service.js';
 import {
   assertRequiredFormSlots,
   buildRegistryRowNumberTarget,
+  resolveRowCreateContext,
   stripReadOnlyOnCreate,
 } from './registry-row.helpers.js';
 import { RegistryRowsHydrator } from './registry-rows-hydrator.js';
@@ -56,6 +62,8 @@ export class RegistryRowsService {
     @Inject(NUMBER_ISSUE) private readonly numbering: NumberIssue,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
+    @Optional() @Inject(NODE_REF_READER) private readonly nodes?: NodeRefReader,
+    @Optional() @Inject(LETTER_REF_READER) private readonly letters?: LetterRefReader,
   ) {}
 
   /** Ручное добавление строки реестра с проверкой прав, формы, контекста и выдачей номера. */
@@ -74,24 +82,12 @@ export class RegistryRowsService {
       );
     }
 
-    const projectId = body.projectId ?? null;
-    const nodeId = body.nodeId ?? null;
-    const taskId = body.taskId ?? null;
-    const letterId = body.letterId ?? null;
-
-    if (projectId) await this.projects.assertTaskProjectVisible(user, projectId);
-    if (projectId && nodeId) await this.projects.assertNodeAllowed(projectId, nodeId);
-    if (taskId) {
-      const ok = await this.tasks.visibleFor(taskId, user);
-      if (!ok) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_SCOPE_FORBIDDEN,
-          'Task not accessible',
-          undefined,
-          404,
-        );
-      }
-    }
+    const { projectId, nodeId, taskId, letterId } = await resolveRowCreateContext(user, body, {
+      projects: this.projects,
+      tasks: this.tasks,
+      nodes: this.nodes,
+      letters: this.letters,
+    });
 
     const defs = await this.cfRegistry.definitions({
       target: { kind: 'registry_kind', id: registry.id },
@@ -292,6 +288,7 @@ export class RegistryRowsService {
           404,
         );
       }
+      await this.formulaCells.cleanupHost(tx, 'registry_row', rowId);
       await this.rows.deleteById(rowId, tx);
       await this.eventBus.emit(
         tx,
@@ -304,11 +301,7 @@ export class RegistryRowsService {
           taskId: current.taskId,
           letterId: current.letterId,
         },
-        {
-          actorId: user.id,
-          aggregateType: 'registry_row',
-          aggregateId: current.id,
-        },
+        { actorId: user.id, aggregateType: 'registry_row', aggregateId: current.id },
       );
     });
   }

@@ -51,6 +51,12 @@ import {
   TaskFormulaTreeMovedHandler,
   TaskFormulaTreeRunner,
 } from './events/formula-source-recalc.handler.js';
+import {
+  TaskFormulaRegistryCreatedHandler,
+  TaskFormulaRegistryDeletedHandler,
+  TaskFormulaRegistryRunner,
+  TaskFormulaRegistryUpdatedHandler,
+} from './events/formula-registry-source.handler.js';
 import { OverdueScanner } from './events/overdue.scanner.js';
 import { TaskCountersRepository } from './holders/task-counters.repository.js';
 import { TaskCountersService } from './holders/task-counters.service.js';
@@ -223,6 +229,11 @@ import { TasksDashboardProvider } from './dashboard/tasks-dashboard.provider.js'
     TaskAssignedFormulaHandler,
     // Смена типа: доступность атрибутов места изменилась (Р3/Р13).
     TaskTypeFormulaHandler,
+    // Пересчёт формул задач по событиям строк реестров (#636): ВПР и ссылки.
+    TaskFormulaRegistryRunner,
+    TaskFormulaRegistryCreatedHandler,
+    TaskFormulaRegistryUpdatedHandler,
+    TaskFormulaRegistryDeletedHandler,
   ],
 })
 export class TasksModule {}

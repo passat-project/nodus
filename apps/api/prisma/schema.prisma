@@ -3425,5 +3425,6 @@ model RegistryRow {
   @@index([projectId], map: "registry_rows_project_idx")
   @@index([taskId], map: "registry_rows_task_idx")
   @@index([createdBy], map: "registry_rows_created_by_idx")
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "registry_rows_custom_fields_gin")
   @@map("registry_rows")
 }

@@ -66,7 +66,17 @@ export function RegistryStepFilters({
 
   const update = (index: number, next: RegistryRowFilter) =>
     onChange(filters.map((item, i) => (i === index ? next : item)));
-  const remove = (index: number) => onChange(filters.filter((_, i) => i !== index));
+  const remove = (index: number) => {
+    setPendingFormula((prev) => {
+      const next = new Set<number>();
+      for (const idx of prev) {
+        if (idx < index) next.add(idx);
+        else if (idx > index) next.add(idx - 1);
+      }
+      return next;
+    });
+    onChange(filters.filter((_, i) => i !== index));
+  };
   const firstColumn = registryColumns[0];
 
   return (
@@ -179,7 +189,7 @@ export function RegistryStepFilters({
                     <TypeFormulaControl
                       hostKind={category}
                       definition={definition}
-                      targetType="text"
+                      targetType={definition?.type ?? 'text'}
                       label={definition?.name ?? t.whereLabel}
                       ownDefinitions={[...hostDefinitions]}
                       value={filter.value?.kind === 'formula' ? filter.value.formula : null}

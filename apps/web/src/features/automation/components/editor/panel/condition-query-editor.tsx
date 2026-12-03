@@ -39,7 +39,7 @@ import { ConditionPredicateRow } from './condition-predicate-row.js';
 import { SubjectParams } from './condition-subject-params.js';
 
 /** Атрибуты-ссылки (записи по ссылке из поля): типы, чьё значение — запись. */
-const REF_FIELD_TYPES = new Set(['task', 'letter', 'node', 'project']);
+const REF_FIELD_TYPES = new Set(['task', 'letter', 'node', 'project', 'registry_row']);
 
 /**
  * Конструктор общей выборки (#635, unified-model §7) строками фразы (#1076):
@@ -86,10 +86,26 @@ export function ConditionQueryRows({
       (!typeId || bindingsOf(definition).processTypeIds.includes(typeId)),
   );
   const subjectField = query.subject.kind === 'ref_field' ? query.subject.field : null;
-  const refFieldType = ownDefinitions.find((d) => customFieldKey(d.id) === subjectField)?.type;
-  const module = recordsModuleOf(query.subject, category, refFieldType);
+  const refFieldDef = ownDefinitions.find((d) => customFieldKey(d.id) === subjectField);
+  const module = recordsModuleOf(query.subject, category, refFieldDef?.type);
   const kinds = predicateKindsOf(module);
-  const { data: definitions = [] } = useCustomFieldDefinitions(module ?? category);
+  const { data: moduleDefinitions = [] } = useCustomFieldDefinitions(module ?? category);
+  // Для реестра сужаем список полей до колонок выбранного реестра (#636).
+  const targetRegistryId =
+    query.subject.kind === 'registry_rows'
+      ? query.subject.registryId
+      : refFieldDef?.type === 'registry_row'
+        ? (refFieldDef.settings.registryId ?? '')
+        : null;
+  const definitions = useMemo(
+    () =>
+      module === 'registry'
+        ? targetRegistryId
+          ? moduleDefinitions.filter((d) => d.bindings.registryIds.includes(targetRegistryId))
+          : []
+        : moduleDefinitions,
+    [module, moduleDefinitions, targetRegistryId],
+  );
   const types = useMemo(
     () => (typesQuery.data ?? []).filter((type) => type.category === module),
     [typesQuery.data, module],
@@ -138,14 +154,23 @@ export function ConditionQueryRows({
     onChange(withSubject(query, subject, nextModule !== module));
   };
 
-  /** Частичная правка параметров субъекта (вид связи, тип папки, поле). */
+  /** Частичная правка параметров субъекта (вид связи, тип папки, поле, реестр). */
   const patchSubject = (patch: Record<string, unknown>) => {
     const subject = { ...query.subject, ...patch } as ConditionSubject;
-    const nextType =
+    const nextRefDef =
       subject.kind === 'ref_field'
-        ? ownDefinitions.find((d) => customFieldKey(d.id) === subject.field)?.type
+        ? ownDefinitions.find((d) => customFieldKey(d.id) === subject.field)
         : undefined;
-    onChange(withSubject(query, subject, recordsModuleOf(subject, category, nextType) !== module));
+    const nextRegistryId =
+      subject.kind === 'registry_rows'
+        ? subject.registryId
+        : nextRefDef?.type === 'registry_row'
+          ? (nextRefDef.settings.registryId ?? '')
+          : null;
+    const changed =
+      recordsModuleOf(subject, category, nextRefDef?.type) !== module ||
+      nextRegistryId !== targetRegistryId;
+    onChange(withSubject(query, subject, changed));
   };
 
   /** Заготовка условия вида: первый тип, первый атрибут, первый статус. */

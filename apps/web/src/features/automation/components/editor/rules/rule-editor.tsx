@@ -199,9 +199,7 @@ function RuleEventEditor({
     event.kind === 'registry_row_created' ||
     event.kind === 'registry_row_updated' ||
     event.kind === 'registry_row_deleted';
-  const { data: registries = [] } = useRegistries({
-    enabled: isRegistryEvent,
-  });
+  const { data: registries = [] } = useRegistries({ enabled: !readOnly || isRegistryEvent });
   const stages = doc.stages;
   const make = (kind: (typeof RECORD_RULE_EVENTS)[number]): WorkflowRuleEvent => {
     switch (kind) {
@@ -215,7 +213,7 @@ function RuleEventEditor({
       case 'registry_row_created':
       case 'registry_row_updated':
       case 'registry_row_deleted':
-        return { kind, registryId: '' };
+        return { kind, registryId: registries[0]?.id ?? '' };
       default:
         return { kind };
     }

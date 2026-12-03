@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 
+import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
@@ -14,12 +15,13 @@ import { RegistryRowsService } from './registry-rows.service.js';
 
 /**
  * Модуль «Реестры» (#636, ADR-0037 п.9, ADR-0042 п.8–10):
- * операционные таблицы со своими строками, правами per-registry,
- * режимом «только добавление» и аннулированием, счётчиками и ВПР.
+ * универсальные операционные таблицы со своими строками, правами per-registry
+ * (`view`/`create`/`edit`/`delete`), счётчиками, ВПР и шагами автоматизации.
  */
 @Module({
   imports: [
     RegistriesPortsModule,
+    forwardRef(() => CorrespondencePortsModule),
     forwardRef(() => CustomFieldsPortsModule),
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => TasksPortsModule),

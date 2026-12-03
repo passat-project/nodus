@@ -1,6 +1,8 @@
 import {
   ErrorCode,
   isFieldFormSlot,
+  type AuthUser,
+  type CreateRegistryRowBody,
   type CustomFieldDefinition,
   type CustomFieldValue,
   type RegistryRowFilterOp,
@@ -8,9 +10,83 @@ import {
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import type { LetterRefReader } from '../correspondence/ports/letter-ref-reader.port.js';
+import type { NodeRefReader } from '../projects/ports/node-ref-reader.port.js';
 import type { ProjectReader } from '../projects/ports/project-reader.port.js';
+import type { TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import type { RegistryRecord } from './registries.repository.js';
 import { parseRegistryForm } from './registries.service.js';
+
+/** Нормализованный и проверенный контекст создаваемой строки реестра (#636). */
+export interface ResolvedRowCreateContext {
+  projectId: string | null;
+  nodeId: string | null;
+  taskId: string | null;
+  letterId: string | null;
+}
+
+/**
+ * Проверяет права актора на все переданные контексты строки реестра и согласует
+ * производные ссылки (`taskId` → `projectId`/`nodeId`, `letterId` → `projectId`,
+ * `nodeId` → `projectId`). При отсутствии доступа или конфликте отвечает 404 без оракула.
+ */
+export async function resolveRowCreateContext(
+  user: AuthUser,
+  body: Pick<CreateRegistryRowBody, 'projectId' | 'nodeId' | 'taskId' | 'letterId'>,
+  ports: {
+    projects: ProjectReader;
+    tasks: TaskRefReader;
+    nodes?: NodeRefReader;
+    letters?: LetterRefReader;
+  },
+): Promise<ResolvedRowCreateContext> {
+  let projectId = body.projectId ?? null;
+  let nodeId = body.nodeId ?? null;
+  const taskId = body.taskId ?? null;
+  const letterId = body.letterId ?? null;
+
+  const failScope = (msg: string): DomainException =>
+    new DomainException(ErrorCode.REGISTRY_SCOPE_FORBIDDEN, msg, undefined, 404);
+
+  if (taskId) {
+    if (!(await ports.tasks.visibleFor(taskId, user))) throw failScope('Task not accessible');
+    const [taskRef] = await ports.tasks.refs([taskId]);
+    if (!taskRef || taskRef.deleted) throw failScope('Task not accessible');
+    const taskProject = taskRef.projectId ?? null;
+    const taskNode = taskRef.nodeId ?? null;
+    if (projectId && taskProject !== projectId) throw failScope('Task context mismatch');
+    if (nodeId && taskNode !== nodeId) throw failScope('Task node mismatch');
+    if (!projectId && taskProject) projectId = taskProject;
+    if (!nodeId && taskNode) nodeId = taskNode;
+  }
+
+  if (letterId) {
+    if (!ports.letters || !(await ports.letters.visibleFor(letterId, user))) {
+      throw failScope('Letter not accessible');
+    }
+    const [letterRef] = await ports.letters.refs([letterId]);
+    if (!letterRef || letterRef.deleted) throw failScope('Letter not accessible');
+    const letterProject = letterRef.projectId ?? null;
+    if (projectId && letterProject && letterProject !== projectId) {
+      throw failScope('Letter context mismatch');
+    }
+    if (!projectId && letterProject) projectId = letterProject;
+  }
+
+  if (nodeId && !projectId) {
+    if (!ports.nodes || !(await ports.nodes.visibleFor(nodeId, user))) {
+      throw failScope('Node not accessible');
+    }
+    const [nodeRef] = await ports.nodes.refs([nodeId]);
+    if (!nodeRef?.projectId) throw failScope('Node not accessible');
+    projectId = nodeRef.projectId;
+  }
+
+  if (projectId) await ports.projects.assertTaskProjectVisible(user, projectId);
+  if (projectId && nodeId) await ports.projects.assertNodeAllowed(projectId, nodeId);
+
+  return { projectId, nodeId, taskId, letterId };
+}
 
 /** Отбрасывает значения счётчиков из тела создания строки (номер выдаёт только движок). */
 export function stripReadOnlyOnCreate(
@@ -39,7 +115,12 @@ export function assertRequiredFormSlots(
     const def = defsById.get(slot.fieldId);
     if (!def || def.type === 'counter' || def.bindingFormulas?.[registry.id]) continue;
     const val = values[slot.fieldId];
-    if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
+    if (
+      val === undefined ||
+      val === null ||
+      (typeof val === 'string' && val.trim() === '') ||
+      (Array.isArray(val) && val.length === 0)
+    ) {
       missing.push(slot.fieldId);
     }
   }
@@ -105,6 +186,33 @@ export interface ResolvedRegistryRowFilter {
   value?: CustomFieldValue | null;
 }
 
+/** Признак денежного значения `{ amount, currencyId }`. */
+function isMoneyValue(v: unknown): v is { amount: number; currencyId: string } {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    'amount' in v &&
+    'currencyId' in v &&
+    typeof (v as { amount: unknown }).amount === 'number' &&
+    typeof (v as { currencyId: unknown }).currencyId === 'string'
+  );
+}
+
+/** Сравнивает значение колонки с целевым для `eq`/`ne` с учётом денег и массивов. */
+function equalsValue(raw: unknown, target: unknown): boolean {
+  if (raw === null || raw === undefined || raw === '') return false;
+  if (isMoneyValue(raw) && isMoneyValue(target)) {
+    return raw.amount === target.amount && raw.currencyId === target.currencyId;
+  }
+  if (Array.isArray(raw)) {
+    if (Array.isArray(target)) {
+      return target.every((item) => raw.includes(item)) && raw.length === target.length;
+    }
+    return raw.includes(target);
+  }
+  return raw === target || String(raw) === String(target);
+}
+
 /** Проверяет одно вычисленное условие поиска против JSONB-значений строки реестра. */
 export function matchesRegistryRowFilter(
   values: Record<string, unknown>,
@@ -122,15 +230,15 @@ export function matchesRegistryRowFilter(
   if (filter.op === 'not_filled') return !filled;
 
   const target = filter.value;
-  if (target === null || target === undefined) {
-    return filter.op === 'eq' ? !filled : filled;
+  if (target === null || target === undefined || target === '') {
+    return filter.op === 'eq' ? !filled : filter.op === 'ne' ? filled : false;
   }
 
   switch (filter.op) {
     case 'eq':
-      return raw === target || String(raw ?? '') === String(target);
+      return equalsValue(raw, target);
     case 'ne':
-      return !(raw === target || String(raw ?? '') === String(target));
+      return !equalsValue(raw, target);
     case 'contains':
       return typeof raw === 'string' && typeof target === 'string'
         ? raw.toLowerCase().includes(target.toLowerCase())
@@ -143,6 +251,16 @@ export function matchesRegistryRowFilter(
     case 'gte':
     case 'lt':
     case 'lte': {
+      // Пустое поле не может удовлетворять числовому/строковому неравенству.
+      if (raw === null || raw === undefined || raw === '') return false;
+      if (isMoneyValue(raw) || isMoneyValue(target)) {
+        if (!isMoneyValue(raw) || !isMoneyValue(target)) return false;
+        if (raw.currencyId !== target.currencyId) return false;
+        if (filter.op === 'gt') return raw.amount > target.amount;
+        if (filter.op === 'gte') return raw.amount >= target.amount;
+        if (filter.op === 'lt') return raw.amount < target.amount;
+        return raw.amount <= target.amount;
+      }
       const a = typeof raw === 'number' ? raw : Number(raw);
       const b = typeof target === 'number' ? target : Number(target);
       if (Number.isFinite(a) && Number.isFinite(b)) {
@@ -151,7 +269,7 @@ export function matchesRegistryRowFilter(
         if (filter.op === 'lt') return a < b;
         return a <= b;
       }
-      const sa = String(raw ?? '');
+      const sa = String(raw);
       const sb = String(target);
       if (filter.op === 'gt') return sa > sb;
       if (filter.op === 'gte') return sa >= sb;

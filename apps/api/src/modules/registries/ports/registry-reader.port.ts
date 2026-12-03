@@ -53,6 +53,9 @@ export interface RegistryReader {
     tx?: TransactionClient,
   ): Promise<boolean>;
 
+  /** Проверка существования строки в неархивном реестре без actor-фильтра (системная запись шага/формулы). */
+  rowExistsInRegistry?(rowId: string, registryId: string, tx?: TransactionClient): Promise<boolean>;
+
   /** Батч гидратации ссылок на строки реестров с проверкой прав реестра и контекста. */
   rowRefsFor(
     actor: ProjectActor | undefined,

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   AuthUser,
   CustomFieldDefinition,
@@ -11,10 +11,15 @@ import type {
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
+  LETTER_REF_READER,
+  type LetterRefReader,
+} from '../correspondence/ports/letter-ref-reader.port.js';
+import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../custom-fields/ports/formula-cells.port.js';
+import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import type { RegistryRecord } from './registries.repository.js';
@@ -77,9 +82,8 @@ function collectRowRefIds(values: Record<string, CustomFieldValue>): Set<string>
 
 /**
  * Гидратор DTO строк реестра (#636):
- * - батчево вычисляет свежие формулы колонок через `FORMULA_CELLS.stateFor`
- *   (колонка-формула «из записи по ссылке» всегда свежая без правки строки!);
- * - гидрирует контекст (`project`, `node`, `task`) строго по видимости актора;
+ * - батчево вычисляет свежие формулы колонок через `FORMULA_CELLS.stateFor` глазами зрителя;
+ * - батчево гидрирует контекст (`project`, `node`, `task`, `letter`) строго по видимости актора;
  * - батчево гидрирует `customFieldRefs` через `CUSTOM_FIELD_REGISTRY.refsMany` (без N+1!).
  */
 @Injectable()
@@ -90,6 +94,8 @@ export class RegistryRowsHydrator {
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly cfRegistry: CustomFieldRegistry,
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
+    @Optional() @Inject(NODE_REF_READER) private readonly nodes?: NodeRefReader,
+    @Optional() @Inject(LETTER_REF_READER) private readonly letters?: LetterRefReader,
   ) {}
 
   async hydrateMany(
@@ -103,34 +109,61 @@ export class RegistryRowsHydrator {
 
     const userIds = new Set<string>();
     const projectIds = new Set<string>();
+    const nodeIds = new Set<string>();
     const taskIds = new Set<string>();
+    const letterIds = new Set<string>();
     const places = new Map<string, string | null>();
     for (const row of rows) {
       userIds.add(row.createdBy);
       if (row.projectId) projectIds.add(row.projectId);
+      if (row.nodeId) nodeIds.add(row.nodeId);
       if (row.taskId) taskIds.add(row.taskId);
+      if (row.letterId) letterIds.add(row.letterId);
       places.set(row.id, registry.id);
     }
 
-    const [userRefs, projectRefs, taskRefs, visibleTasks, formulaStates] = await Promise.all([
+    const [
+      userRefs,
+      projectRefs,
+      nodeRefs,
+      visibleNodes,
+      taskRefs,
+      visibleTasks,
+      letterRefs,
+      visibleLetters,
+      formulaStates,
+    ] = await Promise.all([
       this.profiles.findRefs([...userIds], tx),
       projectIds.size > 0 ? this.projects.refsFor(user, [...projectIds]) : Promise.resolve([]),
+      nodeIds.size > 0 && this.nodes ? this.nodes.refs([...nodeIds]) : Promise.resolve([]),
+      nodeIds.size > 0 && this.nodes
+        ? this.nodes.visibleForMany([...nodeIds], user)
+        : Promise.resolve(new Set<string>()),
       taskIds.size > 0 ? this.tasks.refs([...taskIds]) : Promise.resolve([]),
       taskIds.size > 0
         ? this.tasks.visibleForMany([...taskIds], user)
+        : Promise.resolve(new Set<string>()),
+      letterIds.size > 0 && this.letters ? this.letters.refs([...letterIds]) : Promise.resolve([]),
+      letterIds.size > 0 && this.letters
+        ? this.letters.visibleForMany([...letterIds], user)
         : Promise.resolve(new Set<string>()),
       this.formulaCells.stateFor(
         'registry_row',
         rows.map((r) => r.id),
         tx,
         places,
+        user,
       ),
     ]);
 
     const userMap = new Map<string, UserRef>(userRefs.map((u) => [u.id, u]));
     const projectMap = new Map(projectRefs.map((p) => [p.id, p]));
+    const nodeMap = new Map(nodeRefs.filter((n) => visibleNodes.has(n.id)).map((n) => [n.id, n]));
     const taskMap = new Map(
       taskRefs.filter((t) => visibleTasks.has(t.id) && !t.deleted).map((t) => [t.id, t]),
+    );
+    const letterMap = new Map(
+      letterRefs.filter((l) => visibleLetters.has(l.id) && !l.deleted).map((l) => [l.id, l]),
     );
 
     // Сливаем сохранённые значения и свежие формулы привязок/ячеек.
@@ -170,7 +203,9 @@ export class RegistryRowsHydrator {
         avatarUrl: null,
       };
       const proj = row.projectId ? projectMap.get(row.projectId) : undefined;
+      const node = row.nodeId ? nodeMap.get(row.nodeId) : undefined;
       const task = row.taskId ? taskMap.get(row.taskId) : undefined;
+      const letter = row.letterId ? letterMap.get(row.letterId) : undefined;
       const formulaState = formulaStates.get(row.id);
 
       return {
@@ -182,9 +217,15 @@ export class RegistryRowsHydrator {
         letterId: row.letterId,
         context: {
           project: proj ? { id: proj.id, name: proj.name } : null,
-          node: row.nodeId ? { id: row.nodeId, name: '' } : null,
+          node: node ? { id: node.id, name: node.name } : null,
           task: task ? { id: task.id, number: task.number ?? 0, title: task.name } : null,
-          letter: null,
+          letter: letter
+            ? {
+                id: letter.id,
+                regNumber: letter.regNumber ?? null,
+                subject: letter.subject ?? letter.name,
+              }
+            : null,
         },
         customFields: cf,
         customFieldRefs: rowRefs,

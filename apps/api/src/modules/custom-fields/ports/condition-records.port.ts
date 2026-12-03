@@ -63,6 +63,9 @@ export interface ConditionRecordData {
   projectId: string | null;
   parentId: string | null;
   nodeId: string | null;
+  /** Задача и письмо контекста (для строки реестра `registry_row`, #636). */
+  taskId?: string | null;
+  letterId?: string | null;
   /** Запись видна только участникам (#463): поручение из конфиденциального
    *  письма наследует видимость источника. У проекта и папки признака нет. */
   confidential?: boolean;

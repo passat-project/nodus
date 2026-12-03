@@ -112,15 +112,22 @@ function makeProvider(
 }
 
 describe('RegistryFormulaValuesProvider (#636)', () => {
-  it('record: возвращает FormulaRecordData с проверкой прав и контекстной видимости при наличии актора', async () => {
+  it('record: проверяет права/видимость с актором, fail-closed в фоновом режиме и unrestricted для честного квантора', async () => {
     const { provider } = makeProvider();
-    const withoutActor = await provider.record(ROW_ID);
-    expect(withoutActor).toMatchObject({
+    // По умолчанию row имеет taskId — в фоновом режиме без актора fail-closed (null).
+    expect(await provider.record(ROW_ID)).toBeNull();
+    // Без taskId/letterId в открытом реестре фоновый режим разрешён.
+    const { provider: openRow } = makeProvider({
+      rowById: makeRow({ taskId: null, letterId: null }),
+    });
+    expect(await openRow.record(ROW_ID)).toMatchObject({
       kind: 'registry_row',
       id: ROW_ID,
       placeId: REG_ID,
       values: { [FIELD_ID]: 123 },
     });
+    // Честный квантор (`unrestricted: true`) читает любую активную строку реестра.
+    expect(await provider.record(ROW_ID, { unrestricted: true })).toMatchObject({ id: ROW_ID });
 
     const withActor = await provider.record(ROW_ID, { actor });
     expect(withActor?.id).toBe(ROW_ID);
@@ -204,6 +211,10 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
     expect(forActor.map((r) => r.id)).toEqual(['r1', 'r2']);
 
     const background = await provider.rowsInScope(REG_ID, 'all', ctxProj);
-    expect(background.map((r) => r.id)).toEqual(['r1', 'r2', 'r4']);
+    // Без актора (фоновый пересчёт): только строки без ограниченного контекста taskId/letterId и чужого проекта.
+    expect(background.map((r) => r.id)).toEqual(['r2']);
+
+    const honest = await provider.rowsInScope(REG_ID, 'all', ctxProj, { unrestricted: true });
+    expect(honest.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4']);
   });
 });

@@ -6,6 +6,7 @@ import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
@@ -29,6 +30,7 @@ import { RegistryRowsRepository } from './registry-rows.repository.js';
  */
 @Module({
   imports: [
+    forwardRef(() => CorrespondencePortsModule),
     forwardRef(() => CustomFieldsPortsModule),
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => TasksPortsModule),

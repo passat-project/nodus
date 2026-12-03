@@ -95,6 +95,7 @@ export class CustomFieldValueValidator {
     values: CustomFieldValues,
     tx?: TransactionClient,
     actor?: ProjectActor,
+    opts?: { trusted?: boolean },
   ): Promise<CustomFieldIssue[]> {
     const entries = Object.entries(values);
     if (entries.length === 0) return [];
@@ -119,7 +120,7 @@ export class CustomFieldValueValidator {
       accepted.push({ definition, value });
     }
 
-    issues.push(...(await this.checkReferences(accepted, tx, actor)));
+    issues.push(...(await this.checkReferences(accepted, tx, actor, opts?.trusted === true)));
     return issues;
   }
 
@@ -128,16 +129,16 @@ export class CustomFieldValueValidator {
     accepted: ReadonlyArray<{ definition: DefinitionFacts; value: CustomFieldValue }>,
     tx?: TransactionClient,
     actor?: ProjectActor,
+    trusted = false,
   ): Promise<CustomFieldIssue[]> {
-    // Ссылки-записи без актёра (умолчания, глобальные значения) отвергаем,
-    // но НЕ выходим сразу: остальные виды ссылок в той же пачке обязаны
-    // быть проверены (#646). Иначе битый контрагент/вариант проскакивал,
-    // если рядом стояла запись-ссылка.
+    // Ссылки-записи без актёра и не в trusted-режиме (умолчания, глобальные
+    // значения) отвергаем, но НЕ выходим сразу: остальные виды ссылок в той же
+    // пачке обязаны быть проверены (#646).
     const recordKinds = ['task', 'letter', 'node', 'project', 'registry_row'] as const;
     const recordIssues: CustomFieldIssue[] = [];
     const checkable = accepted.filter(({ definition }) => {
       if (!(recordKinds as readonly string[]).includes(definition.type)) return true;
-      if (actor) return true;
+      if (actor || trusted) return true;
       recordIssues.push({
         fieldId: definition.id,
         reason: 'not_found',
@@ -221,6 +222,9 @@ export class CustomFieldValueValidator {
       return recordIssues; // не-ссылочных проверок нет — порты не нужны
     }
 
+    const idsOf = async <T extends { id: string; deleted: boolean }>(p: Promise<T[]>) =>
+      new Set((await p).filter((r) => !r.deleted).map((r) => r.id));
+
     const [
       userRefs,
       activeUserIds,
@@ -239,25 +243,41 @@ export class CustomFieldValueValidator {
       this.org.departmentRefs([...departmentIds], tx),
       this.dictionaries.itemRefs([...itemIds], tx),
       this.dictionaries.itemRefs([...currencyIds], tx),
-      // Пачка «действующих» контрагентов (#646): было N+1 по значению.
       this.counterparties.activeRefs([...counterpartyIds]),
-      projectIds.size === 0 ? new Set<string>() : this.visibleProjectIds(actor),
-      // Батч-видимость (#641): один запрос на вид ссылки вместо запроса на
-      // каждую ссылку; пачки дедуплицированы выше.
-      actor ? this.tasks.visibleForMany([...taskIds], actor) : new Set<string>(),
-      actor ? this.letters.visibleForMany([...letterIds], actor) : new Set<string>(),
-      // Запись значения — без TTL-кэша scope (#646): проект, только что
-      // ушедший в секретные, не должен приниматься из кэша.
-      actor ? this.nodes.visibleForMany([...nodeIds], actor, { fresh: true }) : new Set<string>(),
-      actor && this.registries && registryChecks.length > 0
+      projectIds.size === 0
+        ? new Set<string>()
+        : trusted
+          ? this.existingProjectIds([...projectIds], tx)
+          : this.visibleProjectIds(actor),
+      taskIds.size === 0
+        ? new Set<string>()
+        : trusted
+          ? idsOf(this.tasks.refs([...taskIds]))
+          : actor
+            ? this.tasks.visibleForMany([...taskIds], actor)
+            : new Set<string>(),
+      letterIds.size === 0
+        ? new Set<string>()
+        : trusted
+          ? idsOf(this.letters.refs([...letterIds]))
+          : actor
+            ? this.letters.visibleForMany([...letterIds], actor)
+            : new Set<string>(),
+      nodeIds.size === 0
+        ? new Set<string>()
+        : trusted
+          ? idsOf(this.nodes.refs([...nodeIds]))
+          : actor
+            ? this.nodes.visibleForMany([...nodeIds], actor, { fresh: true })
+            : new Set<string>(),
+      this.registries && registryChecks.length > 0 && (trusted || actor)
         ? Promise.all(
             registryChecks.map(async (item) => {
-              const ok = await this.registries!.rowVisibleFor(
-                item.rowId,
-                item.registryId,
-                actor,
-                tx,
-              );
+              const ok = trusted
+                ? Boolean(
+                    await this.registries!.rowExistsInRegistry?.(item.rowId, item.registryId, tx),
+                  )
+                : await this.registries!.rowVisibleFor(item.rowId, item.registryId, actor!, tx);
               return ok ? `${item.fieldId}:${item.rowId}` : null;
             }),
           ).then((list) => new Set(list.filter((v): v is string => v !== null)))
@@ -316,6 +336,17 @@ export class CustomFieldValueValidator {
     // и папка проверяются одинаково свежо.
     const scope = await this.projects.freshViewScopeFor(actor);
     return new Set(scope.visibleProjectIds);
+  }
+
+  /** Существующие проекты для trusted-записи шага/формулы без проверки видимости актора. */
+  private async existingProjectIds(
+    ids: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<ReadonlySet<string>> {
+    if (ids.length === 0) return new Set();
+    if (typeof this.projects.numberContext !== 'function') return new Set();
+    const ctx = await this.projects.numberContext(ids, [], tx);
+    return new Set(ctx.projects.map((p) => p.id));
   }
 }
 

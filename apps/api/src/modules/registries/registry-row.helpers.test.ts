@@ -160,5 +160,41 @@ describe('registry-row.helpers (#636)', () => {
         value: 'Договор №12',
       }),
     ).toBe(true);
+
+    // Пустое поле не может удовлетворять числовым неравенствам или eq с непустым значением.
+    expect(matchesRegistryRowFilter({}, { fieldId: FIELD_FORMULA, op: 'lt', value: 100 })).toBe(
+      false,
+    );
+    expect(
+      matchesRegistryRowFilter({ [FIELD_TEXT]: '' }, { fieldId: FIELD_TEXT, op: 'eq', value: 'x' }),
+    ).toBe(false);
+    expect(
+      matchesRegistryRowFilter({ [FIELD_TEXT]: '' }, { fieldId: FIELD_TEXT, op: 'ne', value: 'x' }),
+    ).toBe(true);
+
+    // Денежные значения: сравниваются только при совпадении валюты.
+    const money = { [FIELD_FORMULA]: { amount: 500, currencyId: 'byn' } };
+    expect(
+      matchesRegistryRowFilter(money, {
+        fieldId: FIELD_FORMULA,
+        op: 'gte',
+        value: { amount: 400, currencyId: 'byn' },
+      }),
+    ).toBe(true);
+    expect(
+      matchesRegistryRowFilter(money, {
+        fieldId: FIELD_FORMULA,
+        op: 'gte',
+        value: { amount: 400, currencyId: 'usd' },
+      }),
+    ).toBe(false);
+
+    // Множественные значения (массивы): проверка вхождения элемента.
+    expect(
+      matchesRegistryRowFilter(
+        { [FIELD_TEXT]: ['a', 'b'] },
+        { fieldId: FIELD_TEXT, op: 'eq', value: 'b' },
+      ),
+    ).toBe(true);
   });
 });

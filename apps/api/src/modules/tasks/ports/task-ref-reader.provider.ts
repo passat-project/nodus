@@ -22,13 +22,22 @@ export class TaskRefReaderProvider implements TaskRefReader {
     if (taskIds.length === 0) return [];
     const rows = await this.prisma.task.findMany({
       where: { id: { in: [...taskIds] } },
-      select: { id: true, number: true, title: true, deletedAt: true },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        deletedAt: true,
+        projectId: true,
+        nodeId: true,
+      },
     });
     return rows.map((row) => ({
       id: row.id,
       number: row.number,
       name: row.title,
       deleted: row.deletedAt !== null,
+      projectId: row.projectId,
+      nodeId: row.nodeId,
     }));
   }
 
@@ -51,11 +60,16 @@ export class TaskRefReaderProvider implements TaskRefReader {
   async hiddenTaskIdsFor(viewer: TaskRefViewer): Promise<string[]> {
     const resolved = await this.viewers.resolve(viewer);
     const restrictedTypes = resolved.restrictedTypeIds ?? [];
+    const hiddenProjects = resolved.hiddenProjectIds ?? [];
+    // Отбираем потенциально скрытые задачи без фильтра `deletedAt: null`:
+    // конфиденциальные, ограниченные по типу, личные без проекта, из скрытых проектов и удалённые.
     const candidates = await this.prisma.task.findMany({
       where: {
-        deletedAt: null,
         OR: [
           { confidential: true },
+          { projectId: null },
+          { deletedAt: { not: null } },
+          ...(hiddenProjects.length > 0 ? [{ projectId: { in: [...hiddenProjects] } }] : []),
           ...(restrictedTypes.length > 0 ? [{ typeId: { in: [...restrictedTypes] } }] : []),
         ],
       },

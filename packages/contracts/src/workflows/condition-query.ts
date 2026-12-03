@@ -37,7 +37,7 @@ export const CONDITION_LIMITS = {
 /**
  * «Какие записи» — субъект выборки. Имена источников сознательно совпадают с
  * селекторами формул (formula.ts): вычисление читает те же множества через
- * порт RecordValuesReader. `registry_rows` добавит #636.
+ * порт RecordValuesReader (включая `registry_rows`, #636).
  */
 export const conditionSubjectSchema = z.discriminatedUnion('kind', [
   /** Эта запись (задача/письмо). */

@@ -7,6 +7,11 @@ import { ui } from '../i18n/ru.js';
 import type { ConditionSubjectKind } from './condition-query.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { checkQuery } from './workflow-document-condition-check.js';
+import {
+  checkRegistryLinkField,
+  checkRegistryWhere,
+  type RegistryStepCheckDeps,
+} from './workflow-document-registry-check.js';
 import type { WorkflowCheckOptions } from './workflow-document-check.js';
 import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
 import { WORKFLOW_ROLES_BY_CATEGORY } from './workflow-roles.js';
@@ -321,26 +326,27 @@ function checkStep(
       return;
     case 'add_registry_row':
       if (!step.registryId) push(ctx, 'step_empty', path);
+      if (step.saveToField) {
+        checkRegistryLinkField(step.saveToField, step.registryId, path, registryDeps(ctx));
+      }
       checkWrites(step.kind, step.writes, host, 'registry_row', path, ctx);
       return;
     case 'update_registry_row':
       if (!step.registryId || step.writes.length === 0) push(ctx, 'step_empty', path);
-      if (step.scope === 'ref_field' && !step.refField) push(ctx, 'step_empty', path);
-      for (const filter of step.where) {
-        if (filter.value?.kind === 'formula') {
-          checkFormula(filter.value.formula, host, path, ctx);
-        }
+      if (step.scope === 'ref_field') {
+        if (!step.refField) push(ctx, 'step_empty', path);
+        else checkRegistryLinkField(step.refField, step.registryId, path, registryDeps(ctx));
       }
+      checkRegistryWhere(step.where, host, path, registryDeps(ctx));
       checkWrites(step.kind, step.writes, host, 'registry_row', path, ctx);
       return;
     case 'delete_registry_row':
       if (!step.registryId) push(ctx, 'step_empty', path);
-      if (step.scope === 'ref_field' && !step.refField) push(ctx, 'step_empty', path);
-      for (const filter of step.where) {
-        if (filter.value?.kind === 'formula') {
-          checkFormula(filter.value.formula, host, path, ctx);
-        }
+      if (step.scope === 'ref_field') {
+        if (!step.refField) push(ctx, 'step_empty', path);
+        else checkRegistryLinkField(step.refField, step.registryId, path, registryDeps(ctx));
       }
+      checkRegistryWhere(step.where, host, path, registryDeps(ctx));
       return;
     case 'post_message':
       checkText(step.text, host, path, ctx);
@@ -377,7 +383,11 @@ function checkSelection(
   if (subjects && selection.subject.kind === 'ref_field') {
     const fieldId = customFieldIdOfKey(selection.subject.field);
     const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
-    if (definition?.type === 'project' || definition?.type === 'node') {
+    if (
+      definition?.type === 'project' ||
+      definition?.type === 'node' ||
+      definition?.type === 'registry_row'
+    ) {
       push(ctx, 'step_target_unsupported', path);
     }
   }
@@ -390,6 +400,16 @@ function checkSelection(
     ctx.definitionsById,
     ctx.problems,
   );
+}
+
+/** Адаптер контекста для проверок шагов реестров (`workflow-document-registry-check.ts`). */
+function registryDeps(ctx: StepCheckContext): RegistryStepCheckDeps {
+  return {
+    opts: ctx.opts,
+    definitionsById: ctx.definitionsById,
+    push: (code, path) => push(ctx, code, path),
+    checkFormula: (ast, host, path) => checkFormula(ast, host, path, ctx),
+  };
 }
 
 function checkWrites(

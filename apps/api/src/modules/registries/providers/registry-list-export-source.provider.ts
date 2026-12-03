@@ -117,13 +117,13 @@ export class RegistryListExportSourceProvider implements ListExportSource {
     }
     const accessActor = await this.access.resolveActor(actor);
     const viewer = this.access.viewerAccessFor(registry.accessJson, accessActor);
-    if (!viewer.canView) {
+    if (!viewer.canView || (registry.archivedAt && !accessActor.canManage)) {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
 
     const [defs, visibility] = await Promise.all([
       this.cfRegistry.definitions({ target: { kind: 'registry_kind', id: registry.id } }),
-      this.access.resolveVisibilityFilter(actor),
+      this.access.resolveVisibilityFilter(actor, { registryId: registry.id }),
     ]);
     const defsById = new Map(defs.map((d) => [d.id, d]));
     const ctx = registryRowListSqlContext(defsById);

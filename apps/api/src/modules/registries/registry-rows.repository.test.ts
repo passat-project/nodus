@@ -56,20 +56,27 @@ describe('registryRowListSqlContext & buildRegistryRowsWhereSql (#636)', () => {
     expect(ctx.systemExpr.task).toBeDefined();
   });
 
-  it('buildRegistryRowsWhereSql: добавляет секретные проекты/задачи, рамки scope, поиск и extraFilter', () => {
+  it('buildRegistryRowsWhereSql: добавляет секретные проекты/задачи/письма/папки, рамки scope, поиск и extraFilter', () => {
     const scopes = ['project', 'node', 'task', 'letter'] as const;
     for (const kind of scopes) {
       const sql = buildRegistryRowsWhereSql({
         registryId: REG_ID,
-        visibility: { hiddenProjectIds: [PROJ_ID], hiddenTaskIds: [TASK_ID] },
+        visibility: {
+          hiddenProjectIds: [PROJ_ID],
+          hiddenTaskIds: [TASK_ID],
+          hiddenLetterIds: [ROW_ID],
+          hiddenNodeIds: [NODE_ID],
+        },
         scope: { kind, id: NODE_ID },
         search: '100% тест',
         extraFilter: Prisma.sql`1 = 1`,
       });
       const text = sqlText(sql);
       expect(text).toContain('r.registry_id =');
-      expect(text).toContain('r.project_id IS NULL OR r.project_id NOT IN');
-      expect(text).toContain('r.task_id IS NULL OR r.task_id NOT IN');
+      expect(text).toContain('r.project_id IS NULL OR NOT (r.project_id = ANY(');
+      expect(text).toContain('r.task_id IS NULL OR NOT (r.task_id = ANY(');
+      expect(text).toContain('r.letter_id IS NULL OR NOT (r.letter_id = ANY(');
+      expect(text).toContain('r.node_id IS NULL OR NOT (r.node_id = ANY(');
       expect(text).toContain(`r.${kind === 'node' ? 'node_id' : `${kind}_id`} =`);
       expect(text).toContain('r.custom_fields::text ILIKE');
       expect(text).toContain('1 = 1');

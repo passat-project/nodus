@@ -119,6 +119,16 @@ export function RegistrySettingsDialog({
     }
   };
 
+  const handleArchiveToggle = async (restore: boolean) => {
+    setError(null);
+    try {
+      if (restore) await restoreRegistry.mutateAsync(registry.id);
+      else await archiveRegistry.mutateAsync(registry.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : errorMessages.INTERNAL_ERROR);
+    }
+  };
+
   const navItems: { id: SettingsSection; label: string }[] = [
     { id: 'main', label: ui.registries.sections.main },
     { id: 'columns', label: ui.registries.sections.columns },
@@ -217,7 +227,7 @@ export function RegistrySettingsDialog({
                         size="sm"
                         className="gap-1.5"
                         disabled={restoreRegistry.isPending}
-                        onClick={() => void restoreRegistry.mutateAsync(registry.id)}
+                        onClick={() => void handleArchiveToggle(true)}
                       >
                         <ArchiveRestore className="size-3.5" strokeWidth={1.75} />
                         <span className="leading-none pt-px">{ui.registries.restore}</span>
@@ -229,7 +239,7 @@ export function RegistrySettingsDialog({
                         size="sm"
                         className="gap-1.5 text-danger hover:text-danger"
                         disabled={archiveRegistry.isPending}
-                        onClick={() => void archiveRegistry.mutateAsync(registry.id)}
+                        onClick={() => void handleArchiveToggle(false)}
                       >
                         <Archive className="size-3.5" strokeWidth={1.75} />
                         <span className="leading-none pt-px">{ui.registries.archive}</span>
@@ -243,6 +253,16 @@ export function RegistrySettingsDialog({
                 <RegistryColumnsEditor
                   registryId={registry.id}
                   boundDefinitions={boundDefinitions}
+                  onUnbound={(fieldId) => {
+                    // Убираем отвязанное поле из локального черновика формы и заголовка.
+                    setFormValue((prev) => ({
+                      ...prev,
+                      items: prev.items.filter(
+                        (item) => item.kind !== 'field' || item.key !== fieldId,
+                      ),
+                    }));
+                    setTitleFieldId((prev) => (prev === fieldId ? '__auto__' : prev));
+                  }}
                 />
               ) : null}
 

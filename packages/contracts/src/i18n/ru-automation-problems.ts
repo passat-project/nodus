@@ -102,6 +102,7 @@ export const problemStrings = {
   rule_owner_missing: 'У правила нет владельца — об автоотключении никто не узнает',
   rule_overlap:
     'Два включённых правила срабатывают на одно событие, и условия одного входят в условия другого — при таком событии выполнятся оба',
+  rule_registry_missing: 'Выберите реестр для события правила',
   // Решающие (#433): тексты — ru-automation-deciders.ts.
   ...deciderProblemStrings,
   ...stepProblemStrings,

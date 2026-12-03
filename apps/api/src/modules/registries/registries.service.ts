@@ -214,8 +214,10 @@ export class RegistriesService {
       const updated = await this.repo.update(id, { archivedAt }, tx);
       await this.eventBus.emit(
         tx,
-        REGISTRY_EVENTS.ARCHIVED,
-        { registryId: updated.id },
+        archivedAt === null ? REGISTRY_EVENTS.UPDATED : REGISTRY_EVENTS.ARCHIVED,
+        archivedAt === null
+          ? { registryId: updated.id, fields: ['archivedAt'] }
+          : { registryId: updated.id },
         {
           actorId: user.id,
           aggregateType: 'registry',
@@ -229,13 +231,23 @@ export class RegistriesService {
   }
 
   private toDto(row: RegistryRecord, viewer: Registry['viewer']): Registry {
+    const parsedAccess = parseRegistryAccess(row.accessJson);
+    // Обычным зрителям без `canManage` скрываем внутренние списки субъектов доступа.
+    const access = viewer.canManage
+      ? parsedAccess
+      : {
+          view: { mode: parsedAccess.view.mode, roleIds: [], departmentIds: [], userIds: [] },
+          create: { mode: parsedAccess.create.mode, roleIds: [], departmentIds: [], userIds: [] },
+          edit: { mode: parsedAccess.edit.mode, roleIds: [], departmentIds: [], userIds: [] },
+          delete: { mode: parsedAccess.delete.mode, roleIds: [], departmentIds: [], userIds: [] },
+        };
     return {
       id: row.id,
       name: row.name,
       description: row.description,
       icon: row.icon,
       color: row.color,
-      access: parseRegistryAccess(row.accessJson),
+      access,
       form: parseRegistryForm(row.formJson),
       titleFieldId: row.titleFieldId,
       archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,

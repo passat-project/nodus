@@ -21,9 +21,14 @@ export class NodeRefReaderProvider implements NodeRefReader {
     if (nodeIds.length === 0) return [];
     const rows = await this.prisma.projectNode.findMany({
       where: { id: { in: [...nodeIds] } },
-      select: { id: true, name: true },
+      select: { id: true, name: true, projectId: true },
     });
-    return rows.map((row) => ({ id: row.id, name: row.name, deleted: false }));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      deleted: false,
+      projectId: row.projectId,
+    }));
   }
 
   /** Вид папки по имени (#665): первый живой — имена видов не уникальны. */

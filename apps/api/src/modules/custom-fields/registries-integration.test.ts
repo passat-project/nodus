@@ -69,7 +69,7 @@ describe('интеграция реестров в custom-fields (#636)', () => 
       REG_ID,
       'project',
       { hostKind: 'registry_row', hostId: ROW_1, projectId: PROJECT_ID, nodeId: NODE_ID },
-      { limit: 201 },
+      { limit: 201, unrestricted: true },
       TX,
     );
     expect(selRows.records[0]).toMatchObject({ kind: 'registry_row', id: ROW_1, name: 'Строка 1' });

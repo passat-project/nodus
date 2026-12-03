@@ -57,6 +57,9 @@ export interface PrepareCreateArgs extends RegistryScoping {
   /** Актёр запроса (#52, Р5 #631): значения-ссылки на записи проверяются
    *  на видимость актёру (скрытая цель = несуществующая). */
   actor: ProjectActor;
+  /** Системная запись шагом процесса: проверяется существование цели-ссылки
+   *  и принадлежность реестру без фильтрации по правам актора (#636). */
+  trusted?: boolean;
 }
 
 export interface PrepareUpdateArgs extends RegistryScoping {

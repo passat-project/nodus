@@ -186,7 +186,10 @@ function makeService(
       }),
     ),
   };
-  const formulaCells = { lockedFieldIds: vi.fn(async () => opts.locked ?? new Set<string>()) };
+  const formulaCells = {
+    lockedFieldIds: vi.fn(async () => opts.locked ?? new Set<string>()),
+    cleanupHost: vi.fn(async () => undefined),
+  };
   const numbering = {
     planOnCreate: vi.fn(async () => ({
       ok: true,

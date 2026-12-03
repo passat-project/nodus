@@ -7,7 +7,7 @@ CREATE TABLE "registries" (
     "description" TEXT,
     "icon" TEXT,
     "color" TEXT,
-    "access_json" JSONB NOT NULL DEFAULT '{}',
+    "access_json" JSONB NOT NULL DEFAULT '{"view":{"mode":"restricted","roleIds":[],"departmentIds":[],"userIds":[]},"create":{"mode":"restricted","roleIds":[],"departmentIds":[],"userIds":[]},"edit":{"mode":"restricted","roleIds":[],"departmentIds":[],"userIds":[]},"delete":{"mode":"restricted","roleIds":[],"departmentIds":[],"userIds":[]}}',
     "form_json" JSONB NOT NULL DEFAULT '{"fields":[]}',
     "title_field_id" UUID,
     "archived_at" TIMESTAMPTZ(3),

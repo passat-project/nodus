@@ -200,8 +200,8 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
           ? capSelection(await this.letters.conditionReplies(host.id, tx))
           : capSelection([]);
       case 'registry_rows': {
-        // Неаннулированные строки реестра в заданной рамке (#636): потолок
-        // CONDITION_LIMITS.selection + 1 для честного переполнения (fail-closed).
+        // Строки реестра в заданной рамке (#636): честный квантор #635 с потолком
+        // CONDITION_LIMITS.selection + 1 для переполнения (причины фильтрует `visibleOf`).
         if (!this.registries) return capSelection([]);
         const rows = await this.registries.rowsInScope(
           subject.registryId,
@@ -212,7 +212,7 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
             projectId: hostRow.projectId,
             nodeId: host.kind === 'node' ? hostRow.id : hostRow.nodeId,
           },
-          { limit: 201 },
+          { limit: 201, unrestricted: true },
           tx,
         );
         return capSelection(rows.map(fromFormulaRecord));
@@ -281,7 +281,9 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       return row ?? null;
     }
     if (host.kind === 'registry_row') {
-      const row = this.registries ? await this.registries.record(host.id, undefined, tx) : null;
+      const row = this.registries
+        ? await this.registries.record(host.id, { unrestricted: true }, tx)
+        : null;
       return row ? fromFormulaRecord(row) : null;
     }
     return this.letters.conditionLetter(host.id, tx);
@@ -315,7 +317,9 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       case 'node':
         return singleSelection(await this.projects.conditionRecords(targetKind, [value], tx));
       case 'registry_row': {
-        const row = this.registries ? await this.registries.record(value, undefined, tx) : null;
+        const row = this.registries
+          ? await this.registries.record(value, { unrestricted: true }, tx)
+          : null;
         return singleSelection(row ? [fromFormulaRecord(row)] : []);
       }
     }
@@ -336,5 +340,7 @@ function fromFormulaRecord(
     projectId: row.projectId,
     parentId: row.parentId,
     nodeId: row.nodeId,
+    taskId: row.parentId,
+    letterId: row.letterId ?? null,
   };
 }

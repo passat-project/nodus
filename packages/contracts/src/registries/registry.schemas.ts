@@ -68,6 +68,14 @@ export const DEFAULT_REGISTRY_ACCESS: RegistryAccess = {
   delete: EMPTY_REGISTRY_ACCESS_RULE,
 };
 
+/** Закрытая матрица прав (fail-closed fallback при повреждённом JSONB в БД). */
+export const RESTRICTED_REGISTRY_ACCESS: RegistryAccess = {
+  view: EMPTY_REGISTRY_ACCESS_RULE,
+  create: EMPTY_REGISTRY_ACCESS_RULE,
+  edit: EMPTY_REGISTRY_ACCESS_RULE,
+  delete: EMPTY_REGISTRY_ACCESS_RULE,
+};
+
 /** Вычисленные права текущего пользователя на реестр. */
 export const registryViewerAccessSchema = z
   .object({
@@ -187,7 +195,7 @@ export type RegistryRowScopeKind = z.infer<typeof registryRowScopeKindSchema>;
 /** Запрос списка строк реестра (`GET /registries/:id/rows`) — единый механизм #435. */
 export const listRegistryRowsQuerySchema = z
   .object({
-    cursor: z.string().min(1).optional(),
+    cursor: z.string().min(1).max(2048).optional(),
     limit: z.coerce
       .number()
       .int()

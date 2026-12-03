@@ -171,7 +171,7 @@ export class CustomFieldRefsHydrator {
         ? this.letters.visibleForMany([...letterIds], actor, { includeDeleted: true })
         : Promise.resolve(new Set<string>()),
       actor ? this.nodes.visibleForMany([...nodeIds], actor) : Promise.resolve(new Set<string>()),
-      this.registries && registryRowIds.size > 0
+      actor && this.registries && registryRowIds.size > 0
         ? this.registries.rowRefsFor(actor, [...registryRowIds], tx)
         : Promise.resolve([]),
     ]);

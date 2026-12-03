@@ -170,8 +170,16 @@ export const registriesStrings = {
     eventRowUpdated: 'Изменена строка в реестре',
     eventRowDeleted: 'Удалена строка из реестра',
   },
+  /** Служебные сообщения публикатора и нумерации реестров (#636). */
+  publish: {
+    registryMissing: 'Реестр не найден или архивирован',
+    ruleRegistryMissing: 'Реестр события не найден или архивирован',
+  },
+  /** Запасная подпись строки реестра (когда не задана колонка подписи). */
+  rowTitleFallback: (shortId: string): string => `Строка ${shortId}`,
   formula: {
     lookupTitle: 'Поиск по реестру (ВПР)',
+    lookupModeLabel: 'Режим поиска',
     lookupModeExact: 'Точное совпадение',
     lookupModeInterval: 'По интервалу',
     lookupKey: 'Искомое значение',

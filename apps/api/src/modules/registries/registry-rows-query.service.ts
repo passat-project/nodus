@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   toListQueryExt,
@@ -20,14 +20,21 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import {
   assertListField,
   buildStageFlagIndex,
+  fieldSql,
   filterSql,
   type ListExtCursor,
+  type ListSqlContext,
 } from '../../core/lists/list-ext-sql.js';
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
+import {
+  LETTER_REF_READER,
+  type LetterRefReader,
+} from '../correspondence/ports/letter-ref-reader.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { RegistriesRepository, type RegistryRecord } from './registries.repository.js';
@@ -40,9 +47,38 @@ import {
 } from './registry-rows.repository.js';
 
 const extCursorSchema = z.object({
-  o: z.array(z.union([z.string(), z.number()]).nullable()),
-  id: z.string(),
+  o: z.array(z.union([z.string().max(500), z.number().finite()]).nullable()).max(10),
+  id: z.uuid(),
 });
+
+/** Проверяет соответствие элементов курсора `o` типам колонок сортировки (иначе 400). */
+function validateExtCursor(
+  cursor: ListExtCursor,
+  sorts: readonly ListSort[],
+  ctx: ListSqlContext,
+): void {
+  const casts = sorts.length > 0 ? sorts.map((s) => fieldSql(s.field, ctx).cast) : ['timestamptz'];
+  if (cursor.o.length !== casts.length) {
+    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+  }
+  for (let i = 0; i < casts.length; i += 1) {
+    const val = cursor.o[i];
+    if (val === null || val === undefined) continue;
+    const cast = casts[i];
+    if (cast === 'numeric' && (typeof val !== 'number' || !Number.isFinite(val))) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+    }
+    if (
+      (cast === 'timestamptz' || cast === 'date') &&
+      (typeof val !== 'string' || val.length > 64 || Number.isNaN(Date.parse(val)))
+    ) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+    }
+    if (cast === 'text' && typeof val !== 'string') {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+    }
+  }
+}
 
 function totalValue(raw: unknown): string | number | null {
   if (raw === null || raw === undefined) return null;
@@ -67,6 +103,8 @@ export class RegistryRowsQueryService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly cfRegistry: CustomFieldRegistry,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
+    @Optional() @Inject(NODE_REF_READER) private readonly nodes?: NodeRefReader,
+    @Optional() @Inject(LETTER_REF_READER) private readonly letters?: LetterRefReader,
   ) {}
 
   /** Серверный список строк реестра с фильтрацией, сортировкой, группировкой и итогами. */
@@ -82,7 +120,7 @@ export class RegistryRowsQueryService {
 
     const [defs, visibility] = await Promise.all([
       this.cfRegistry.definitions({ target: { kind: 'registry_kind', id: registry.id } }),
-      this.access.resolveVisibilityFilter(user),
+      this.access.resolveVisibilityFilter(user, { registryId: registry.id }),
     ]);
     const defsById = new Map(defs.map((d) => [d.id, d]));
     const ctx = registryRowListSqlContext(defsById);
@@ -110,6 +148,7 @@ export class RegistryRowsQueryService {
     const cursor = q.cursor
       ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
       : undefined;
+    if (cursor) validateExtCursor(cursor, sorts, ctx);
 
     const [page, groupsRow, totalsRow] = await Promise.all([
       this.rows.page(where, sorts, cursor, q.limit, ctx),
@@ -181,7 +220,7 @@ export class RegistryRowsQueryService {
     const { registry } = await this.requireRegistryAccess(user, registryId, 'view');
     const [defs, visibility] = await Promise.all([
       this.cfRegistry.definitions({ target: { kind: 'registry_kind', id: registry.id } }),
-      this.access.resolveVisibilityFilter(user),
+      this.access.resolveVisibilityFilter(user, { registryId: registry.id }),
     ]);
     const defsById = new Map(defs.map((d) => [d.id, d]));
     const ctx = registryRowListSqlContext(defsById);
@@ -234,31 +273,26 @@ export class RegistryRowsQueryService {
     return { registry, viewer };
   }
 
-  /** Проверяет, что запрашиваемая рамка контекста (проект/папка/задача) видима актору. */
+  /** Проверяет, что запрашиваемая рамка контекста (проект/папка/задача/письмо) видима актору. */
   async assertScopeVisible(
     user: AuthUser,
     scopeKind: RegistryRowScopeKind,
     scopeId: string,
   ): Promise<void> {
+    const deny = (msg: string) =>
+      new DomainException(ErrorCode.REGISTRY_SCOPE_FORBIDDEN, msg, undefined, 404);
     if (scopeKind === 'project') {
       const refs = await this.projects.refsFor(user, [scopeId]);
-      if (refs.length === 0) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_SCOPE_FORBIDDEN,
-          'Project scope not visible',
-          undefined,
-          404,
-        );
-      }
+      if (refs.length === 0) throw deny('Project scope not visible');
     } else if (scopeKind === 'task') {
-      const ok = await this.tasks.visibleFor(scopeId, user);
-      if (!ok) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_SCOPE_FORBIDDEN,
-          'Task scope not visible',
-          undefined,
-          404,
-        );
+      if (!(await this.tasks.visibleFor(scopeId, user))) throw deny('Task scope not visible');
+    } else if (scopeKind === 'node') {
+      if (!this.nodes || !(await this.nodes.visibleFor(scopeId, user))) {
+        throw deny('Node scope not visible');
+      }
+    } else if (scopeKind === 'letter') {
+      if (!this.letters || !(await this.letters.visibleFor(scopeId, user))) {
+        throw deny('Letter scope not visible');
       }
     }
   }

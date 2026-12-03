@@ -100,7 +100,12 @@ function makeProvider(
       canDelete: true,
       canManage: opts.canManage ?? false,
     })),
-    isRowContextVisible: vi.fn(async () => opts.rowVisible ?? true),
+    isRowContextVisible: vi.fn(async (row: RegistryRowRecord) => {
+      if (opts.rowVisible !== undefined) return opts.rowVisible;
+      if (row.projectId && (opts.hiddenProjectIds ?? []).includes(row.projectId)) return false;
+      if (row.taskId && (opts.hiddenTaskIds ?? []).includes(row.taskId)) return false;
+      return true;
+    }),
     resolveVisibilityFilter: vi.fn(async () => ({
       hiddenProjectIds: opts.hiddenProjectIds ?? [],
       hiddenTaskIds: opts.hiddenTaskIds ?? [],
@@ -196,7 +201,7 @@ describe('RegistryReaderProvider (#636)', () => {
     expect(await noRow.rowVisibleFor(ROW_ID, REG_ID, actor)).toBe(false);
   });
 
-  it('rowRefsFor: фильтрует по правам и скрытым проектам/задачам с актором и пропускает проверку без актора', async () => {
+  it('rowRefsFor: фильтрует по правам и скрытым контекстам с актором и работает fail-closed без актора', async () => {
     const visibleRow = makeRow({ id: ROW_ID, customFields: { [FIELD_ID]: 'Видимая' } as never });
     const hiddenByProj = makeRow({ id: ROW_HIDDEN_ID, projectId: PROJ_HIDDEN });
     const hiddenByTask = makeRow({
@@ -213,8 +218,16 @@ describe('RegistryReaderProvider (#636)', () => {
     const forActor = await provider.rowRefsFor(actor, [ROW_ID, ROW_HIDDEN_ID, hiddenByTask.id]);
     expect(forActor).toEqual([{ id: ROW_ID, registryId: REG_ID, name: 'Видимая' }]);
 
+    // Fail-closed: без актора ссылки не раскрываются.
     const withoutActor = await provider.rowRefsFor(undefined, [ROW_ID, ROW_HIDDEN_ID]);
-    expect(withoutActor).toHaveLength(2);
+    expect(withoutActor).toEqual([]);
+
+    // rowExistsInRegistry: проверяет существование строки в активном реестре без actor-фильтра.
+    expect(await provider.rowExistsInRegistry(ROW_ID, REG_ID)).toBe(true);
+    const { provider: archived } = makeProvider({
+      registryById: makeRegistry({ archivedAt: NOW }),
+    });
+    expect(await archived.rowExistsInRegistry(ROW_ID, REG_ID)).toBe(false);
   });
 
   it('hasAccessibleRegistry и canViewRegistry: учитывают права просмотра, архив и canManage', async () => {

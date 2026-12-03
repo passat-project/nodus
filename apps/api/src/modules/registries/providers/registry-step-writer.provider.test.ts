@@ -196,4 +196,48 @@ describe('RegistryStepWriterProvider (#636)', () => {
       expect.anything(),
     );
   });
+
+  it('соблюдает изоляцию чужого проекта, keyset-проход по страницам и потолок STEP_LIMITS.records', async () => {
+    const foreignRow = {
+      ...makeRow('00000000-0000-4000-8000-000000000099', 'Удалить'),
+      projectId: '00000000-0000-4000-8000-000000000999',
+    };
+    const { provider: isolated, rows: rowsIso } = makeProvider({ rows: [foreignRow] });
+    // ref_field и scope='all' не трогают строку из чужого проекта.
+    expect(
+      await isolated.deleteMatchingRowsFromStep({} as TransactionClient, {
+        registryId: REG_ID,
+        scope: 'ref_field',
+        refRowId: foreignRow.id,
+        where: [],
+        match: 'latest',
+        context: CTX,
+      }),
+    ).toEqual([]);
+    expect(
+      await isolated.deleteMatchingRowsFromStep({} as TransactionClient, {
+        registryId: REG_ID,
+        scope: 'all',
+        where: [{ fieldId: FIELD_ID, op: 'eq', value: 'Удалить' }],
+        match: 'all',
+        context: CTX,
+      }),
+    ).toEqual([]);
+    expect(rowsIso.deleteById).not.toHaveBeenCalled();
+
+    // Потолок > STEP_LIMITS.records (100) отклоняет массовое удаление с too_many_records.
+    const tooMany = Array.from({ length: 101 }, (_, i) =>
+      makeRow(`00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, 'Удалить'),
+    );
+    const { provider: capped } = makeProvider({ rows: tooMany });
+    await expect(
+      capped.deleteMatchingRowsFromStep({} as TransactionClient, {
+        registryId: REG_ID,
+        scope: 'all',
+        where: [{ fieldId: FIELD_ID, op: 'eq', value: 'Удалить' }],
+        match: 'all',
+        context: CTX,
+      }),
+    ).rejects.toMatchObject({ details: { reason: 'too_many_records' } });
+  });
 });

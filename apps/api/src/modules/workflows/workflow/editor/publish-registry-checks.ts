@@ -1,4 +1,9 @@
-import type { WorkflowDocument, WorkflowProblem, WorkflowStep } from '@nodus/contracts';
+import {
+  ui,
+  type WorkflowDocument,
+  type WorkflowProblem,
+  type WorkflowStep,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
@@ -68,7 +73,7 @@ export async function checkWorkflowRegistries(
         code: 'step_target_unsupported',
         severity: 'error',
         ...ref.owner,
-        detail: 'Реестр не найден или архивирован',
+        detail: ui.registries.publish.registryMissing,
       });
     }
   }
@@ -80,7 +85,7 @@ export async function checkWorkflowRegistries(
         code: 'step_target_unsupported',
         severity: 'error',
         ruleId: ref.ruleId,
-        detail: 'Реестр события не найден или архивирован',
+        detail: ui.registries.publish.ruleRegistryMissing,
       });
     }
   }

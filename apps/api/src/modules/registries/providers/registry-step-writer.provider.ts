@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { ErrorCode, REGISTRY_EVENTS, type CustomFieldValue } from '@nodus/contracts';
 import type { Prisma } from '../../../generated/prisma/client.js';
 
@@ -10,6 +10,7 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
   NUMBER_ISSUE,
   numberingFailureException,
@@ -23,16 +24,17 @@ import type {
   StepRegistryRowResult,
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
-import { buildRegistryRowNumberTarget, matchesRegistryRowFilter } from '../registry-row.helpers.js';
+import { buildRegistryRowNumberTarget } from '../registry-row.helpers.js';
 import { computeRegistryRowDisplayTitle } from '../registry-rows-hydrator.js';
-import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows.repository.js';
+import { RegistryRowsRepository } from '../registry-rows.repository.js';
+import { findStepTargetRows } from './registry-step-lookup.js';
 
 /**
  * Реализация порта записи и удаления строк реестров из шагов процессов (#634/#636):
  * - выполняется от имени системы в транзакции нажатия кнопки/правила;
  * - ставит контекст (`projectId`, `nodeId`, `taskId`/`letterId`, `actorId`, `via`);
- * - поддерживает поиск по ссылке из поля записи (`ref_field`) или по рамке + динамическим фильтрам;
- * - выдаёт счётчик-номер при добавлении и эмитит события с `via` (защита от каскада).
+ * - поддерживает поиск по ссылке из поля записи (`ref_field`) или keyset-обход по рамке + `where`;
+ * - держит границы проекта (чужой проект не затрагивается) и потолок `STEP_LIMITS.records`.
  */
 @Injectable()
 export class RegistryStepWriterProvider implements RegistryStepWriter {
@@ -45,6 +47,9 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     @Inject(forwardRef(() => NUMBER_ISSUE))
     private readonly numbering: NumberIssue,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
+    @Optional()
+    @Inject(forwardRef(() => FORMULA_CELLS))
+    private readonly formulaCells?: FormulaCells,
   ) {}
 
   async addRowFromStep(
@@ -67,6 +72,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
         input: params.values,
         authorId: params.context.actorId,
         actor: systemActor,
+        trusted: true,
       },
       tx,
     );
@@ -138,7 +144,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     },
   ): Promise<StepRegistryRowResult[]> {
     const registry = await this.requireActiveRegistry(params.registryId, tx);
-    const targets = await this.findTargetRows(tx, registry, params);
+    const targets = await findStepTargetRows(this.rows, tx, registry, params);
     if (targets.length === 0) return [];
 
     const defs = await this.cfRegistry.definitions(
@@ -146,9 +152,39 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       tx,
     );
     const systemActor = { id: params.context.actorId, permissions: [] as string[] };
+    const patchKeys = Object.keys(params.values);
+    // Колонка с формулой привязки на уровне реестра не пишется шагом (решение #660).
+    const boundFormulaIds = new Set(
+      defs.filter((d) => Boolean(d.bindingFormulas?.[registry.id])).map((d) => d.id),
+    );
+    const lockedBound = patchKeys.filter((k) => boundFormulaIds.has(k));
+    if (lockedBound.length > 0) {
+      throw new DomainException(
+        ErrorCode.FORMULA_CELL_LOCKED,
+        'Formula cell cannot be overwritten by workflow step',
+        { fieldIds: lockedBound },
+        422,
+      );
+    }
     const results: StepRegistryRowResult[] = [];
 
     for (const row of targets) {
+      if (this.formulaCells && patchKeys.length > 0) {
+        const locked = await this.formulaCells.lockedFieldIds(
+          tx,
+          'registry_row',
+          row.id,
+          patchKeys,
+        );
+        if (locked.size > 0) {
+          throw new DomainException(
+            ErrorCode.FORMULA_CELL_LOCKED,
+            'Formula cell cannot be overwritten by workflow step',
+            { fieldIds: [...locked] },
+            422,
+          );
+        }
+      }
       const { next, changes } = await this.cfRegistry.prepareUpdate(
         {
           target: { kind: 'registry_kind', id: registry.id },
@@ -173,11 +209,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
           fields: changes.map((c) => `cf.${c.fieldId}`),
           via: params.context.via,
         },
-        {
-          actorId: params.context.actorId,
-          aggregateType: 'registry_row',
-          aggregateId: row.id,
-        },
+        { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
       );
       results.push({
         id: row.id,
@@ -192,7 +224,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     params: StepRegistryRowLookup,
   ): Promise<StepRegistryRowResult[]> {
     const registry = await this.requireActiveRegistry(params.registryId, tx);
-    const targets = await this.findTargetRows(tx, registry, params);
+    const targets = await findStepTargetRows(this.rows, tx, registry, params);
     if (targets.length === 0) return [];
 
     const defs = await this.cfRegistry.definitions(
@@ -203,6 +235,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
 
     for (const row of targets) {
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
+      if (this.formulaCells) await this.formulaCells.cleanupHost(tx, 'registry_row', row.id);
       await this.rows.deleteById(row.id, tx);
       await this.eventBus.emit(
         tx,
@@ -216,11 +249,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
           letterId: row.letterId,
           via: params.context.via,
         },
-        {
-          actorId: params.context.actorId,
-          aggregateType: 'registry_row',
-          aggregateId: row.id,
-        },
+        { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
       );
       results.push({
         id: row.id,
@@ -248,43 +277,5 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       );
     }
     return registry;
-  }
-
-  /** Находит целевые строки реестра по ссылке из поля записи либо по рамке и фильтрам. */
-  private async findTargetRows(
-    tx: TransactionClient,
-    registry: RegistryRecord,
-    params: StepRegistryRowLookup,
-  ): Promise<RegistryRowRecord[]> {
-    if (params.scope === 'ref_field') {
-      if (!params.refRowId) return [];
-      const row = await this.rows.findById(registry.id, params.refRowId, tx);
-      return row ? [row] : [];
-    }
-
-    const scopeQuery: Parameters<RegistryRowsRepository['findActiveInScope']>[0] = {
-      registryId: registry.id,
-      limit: 500,
-      orderDir: 'desc',
-    };
-    if (params.scope === 'self') {
-      if (params.context.taskId) scopeQuery.taskId = params.context.taskId;
-      else if (params.context.letterId) scopeQuery.letterId = params.context.letterId;
-      else if (params.context.nodeId) scopeQuery.nodeId = params.context.nodeId;
-      else return [];
-    } else if (params.scope === 'folder') {
-      if (!params.context.nodeId) return [];
-      scopeQuery.nodeId = params.context.nodeId;
-    } else if (params.scope === 'project') {
-      if (!params.context.projectId) return [];
-      scopeQuery.projectId = params.context.projectId;
-    }
-
-    const candidates = await this.rows.findActiveInScope(scopeQuery, tx);
-    const matching = candidates.filter((row) => {
-      const cf = (row.customFields ?? {}) as Record<string, unknown>;
-      return params.where.every((filter) => matchesRegistryRowFilter(cf, filter));
-    });
-    return params.match === 'latest' ? matching.slice(0, 1) : matching;
   }
 }

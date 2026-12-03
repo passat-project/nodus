@@ -94,6 +94,9 @@ export class TaskFieldsWriter {
     opts: {
       formulaWrite?: boolean;
       foreignWrite?: boolean;
+      /** Системная запись шага процесса: ссылки на записи проверяются на
+       *  существование без actor-фильтрации, при сохранении замков/формул (#636). */
+      trustedFields?: boolean;
       /** Ключи окна кнопки, которые оно пишет мимо замка (Р4, В10):
        *  настроенный раздел «Поля» и пустые поля из условия «Заполнены». */
       writableKeys?: ReadonlySet<string>;
@@ -210,7 +213,7 @@ export class TaskFieldsWriter {
           patch: patch.customFields,
           actor,
           target: { kind: 'process_type', id: row.typeId },
-          ...(opts.formulaWrite ? { trusted: true } : {}),
+          ...(opts.formulaWrite || opts.trustedFields ? { trusted: true } : {}),
         },
         tx,
       );

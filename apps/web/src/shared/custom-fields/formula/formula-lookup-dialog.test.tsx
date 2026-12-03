@@ -108,7 +108,7 @@ describe('FormulaLookupDialog (#636)', () => {
     fireEvent.click(screen.getByRole('combobox', { name: st.pickRegistry }));
     fireEvent.click(screen.getByRole('option', { name: 'Справочник коэффициентов' }));
 
-    fireEvent.click(screen.getByRole('combobox', { name: t.lookupTitle }));
+    fireEvent.click(screen.getByRole('combobox', { name: t.lookupModeLabel }));
     fireEvent.click(screen.getByRole('option', { name: t.lookupModeInterval }));
 
     fireEvent.click(screen.getByRole('combobox', { name: t.lookupScope }));

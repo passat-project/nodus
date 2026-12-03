@@ -18,9 +18,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../../shared/registries/api/registries-api.js', () => ({
+  registryKeys: { all: ['registries'] },
   useUpdateRegistry: () => ({ mutateAsync: mocks.updateMutateAsync, isPending: false }),
   useArchiveRegistry: () => ({ mutateAsync: mocks.archiveMutateAsync, isPending: false }),
   useRestoreRegistry: () => ({ mutateAsync: mocks.restoreMutateAsync, isPending: false }),
+}));
+
+vi.mock('../../../../shared/custom-fields/use-can-manage-fields.js', () => ({
+  useCanManageFields: () => true,
 }));
 
 vi.mock('../../../../shared/api-client.js', () => ({

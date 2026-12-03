@@ -92,34 +92,43 @@ export class RegistryReaderProvider implements RegistryReader {
     return this.access.isRowContextVisible(row, actor, { fresh: true });
   }
 
+  /** Проверка существования строки в активном реестре (trusted-запись шага/формулы). */
+  async rowExistsInRegistry(
+    rowId: string,
+    registryId: string,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return false;
+    const row = await this.rows.findById(registryId, rowId, tx);
+    return row !== null;
+  }
+
   async rowRefsFor(
     actor: ProjectActor | undefined,
     rowIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<RegistryRowRefInfo[]> {
-    if (rowIds.length === 0) return [];
+    // Fail-closed: без актора ссылки на строки реестров не раскрываются.
+    if (!actor || rowIds.length === 0) return [];
     const foundRows = await this.rows.findManyByIds([...new Set(rowIds)], tx);
     if (foundRows.length === 0) return [];
 
     const regIds = [...new Set(foundRows.map((r) => r.registryId))];
-    const regs = await this.registries.findAll({ includeArchived: true, ids: regIds }, tx);
+    const [regs, accessActor, allDefs] = await Promise.all([
+      this.registries.findAll({ includeArchived: true, ids: regIds }, tx),
+      this.access.resolveActor(actor, tx),
+      this.cfRegistry.definitions(undefined, tx),
+    ]);
     const regMap = new Map(regs.map((r) => [r.id, r]));
-    const accessActor = actor ? await this.access.resolveActor(actor, tx) : null;
-    const visibility = actor ? await this.access.resolveVisibilityFilter(actor) : null;
-    const hiddenProjects = new Set(visibility?.hiddenProjectIds ?? []);
-    const hiddenTasks = new Set(visibility?.hiddenTaskIds ?? []);
-    const allDefs = await this.cfRegistry.definitions(undefined, tx);
 
     const out: RegistryRowRefInfo[] = [];
     for (const row of foundRows) {
       const reg = regMap.get(row.registryId);
       if (!reg) continue;
-      if (accessActor) {
-        const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
-        if (!viewer.canView) continue;
-        if (row.projectId && hiddenProjects.has(row.projectId)) continue;
-        if (row.taskId && hiddenTasks.has(row.taskId)) continue;
-      }
+      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+      if (!viewer.canView || (reg.archivedAt && !accessActor.canManage)) continue;
+      if (!(await this.access.isRowContextVisible(row, actor))) continue;
       const defsForReg = allDefs.filter((d) => d.bindings.registryIds.includes(reg.id));
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       out.push({

@@ -74,8 +74,10 @@ function makeDeps(
     $queryRaw: vi.fn(async () => [{ count: 7 }]),
   } as unknown as TransactionClient;
 
+  const reg = opts.registry === undefined ? makeRegistry() : opts.registry;
   const registries = {
-    findById: vi.fn(async () => (opts.registry === undefined ? makeRegistry() : opts.registry)),
+    findById: vi.fn(async () => reg),
+    findAll: vi.fn(async () => (reg ? [reg] : [])),
   };
   const rows = {
     findByRowId: vi.fn(async () =>
@@ -84,9 +86,24 @@ function makeDeps(
     updateCustomFields: vi.fn(async (id: string, cf: unknown) => ({ id, customFields: cf })),
   };
   const access = {
+    resolveActor: vi.fn(async () => ({
+      userId: USER_ID,
+      departmentId: null,
+      roleIds: [],
+      canManage: false,
+    })),
+    viewerAccessFor: vi.fn(() => ({
+      canView: true,
+      canCreate: true,
+      canEdit: true,
+      canDelete: true,
+      canManage: false,
+    })),
     resolveVisibilityFilter: vi.fn(async () => ({
       hiddenProjectIds: opts.hiddenProjectIds ?? [],
       hiddenTaskIds: opts.hiddenTaskIds ?? [],
+      hiddenLetterIds: [],
+      hiddenNodeIds: [],
     })),
     isRowContextVisible: vi.fn(async () => opts.rowVisible ?? true),
   };

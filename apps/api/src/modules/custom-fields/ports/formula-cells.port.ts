@@ -98,6 +98,7 @@ export interface FormulaCells {
     hostIds: readonly string[],
     tx?: TransactionClient,
     places?: ReadonlyMap<string, string | null>,
+    actor?: ProjectActor,
   ): Promise<FormulaStateMap>;
 
   /** Эффективная формула ячейки для редактора (GET): своя, иначе формула

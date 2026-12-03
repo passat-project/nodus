@@ -79,7 +79,7 @@ export class SavedViewsService {
       return (await this.repo.typeDefaults([frame.typeId])).map(savedViewDto);
     }
     if (frame.kind === 'registry') {
-      if (this.registries && !(await this.registries.canViewRegistry(frame.registryId, user))) {
+      if (!this.registries || !(await this.registries.canViewRegistry(frame.registryId, user))) {
         throw DomainException.notFound('Registry not found');
       }
       return (await this.repo.personalInRegistry(user.id, frame.registryId)).map(savedViewDto);
@@ -120,7 +120,7 @@ export class SavedViewsService {
     if (body.scope.kind === 'journal') return; // личная в журнале — любой
     if (body.scope.kind === 'registry') {
       if (
-        this.registries &&
+        !this.registries ||
         !(await this.registries.canViewRegistry(body.scope.registryId, user))
       ) {
         throw DomainException.notFound('Registry not found');

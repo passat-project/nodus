@@ -108,7 +108,14 @@ export function RegistryRowDialog({
         const patch: Record<string, CustomFieldValue | null> = {};
         for (const [k, v] of Object.entries(values)) {
           const def = defsById.get(k);
-          if (!def || def.type === 'counter' || def.bindingFormulas?.[registry.id]) continue;
+          if (
+            !def ||
+            def.type === 'counter' ||
+            def.bindingFormulas?.[registry.id] ||
+            row.customFieldFormulas?.[k]
+          ) {
+            continue;
+          }
           patch[k] = v;
         }
         await updateRow.mutateAsync({ rowId: row.id, body: { customFields: patch } });
@@ -202,7 +209,9 @@ export function RegistryRowDialog({
                 if (!def) return null;
 
                 const isCounter = def.type === 'counter';
-                const isFormula = Boolean(def.bindingFormulas?.[registry.id]);
+                const isFormula = Boolean(
+                  def.bindingFormulas?.[registry.id] || row?.customFieldFormulas?.[def.id],
+                );
                 const disabled = isCounter || isFormula;
                 const val = values[def.id] ?? undefined;
 

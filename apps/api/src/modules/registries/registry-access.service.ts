@@ -1,7 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  DEFAULT_REGISTRY_ACCESS,
   Permission,
+  RESTRICTED_REGISTRY_ACCESS,
   registryAccessSchema,
   resolveRegistryViewerAccess,
   type RegistryAccess,
@@ -19,24 +19,30 @@ import {
   type RoleMembershipReader,
 } from '../../core/ports/role-membership.port.js';
 import {
+  LETTER_REF_READER,
+  type LetterRefReader,
+} from '../correspondence/ports/letter-ref-reader.port.js';
+import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-reader.port.js';
+import {
   PROJECT_READER,
   type ProjectActor,
   type ProjectReader,
 } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
-import type { RegistryVisibilitySqlFilter } from './registry-rows.repository.js';
+import { RegistryRowsRepository } from './registry-rows.repository.js';
+import type { RegistryVisibilitySqlFilter } from './registry-rows.sql.js';
 
-/** Безопасный разбор матрицы прав реестра из JSONB (с откатом на дефолт при старой схеме). */
+/** Безопасный fail-closed разбор матрицы прав реестра из JSONB. */
 export function parseRegistryAccess(raw: unknown): RegistryAccess {
   const parsed = registryAccessSchema.safeParse(raw);
-  return parsed.success ? parsed.data : DEFAULT_REGISTRY_ACCESS;
+  return parsed.success ? parsed.data : RESTRICTED_REGISTRY_ACCESS;
 }
 
 /**
  * Сервис расчёта прав на реестры и видимости контекста строк (#636):
  * - объединяет роли (`ROLE_MEMBERSHIP_READER`) и управленческий отдел (`ORG_STRUCTURE_READER`);
  * - вычисляет `RegistryViewerAccess` единой функцией контракта;
- * - строит `RegistryVisibilitySqlFilter` (скрытые секретные проекты + скрытые задачи)
+ * - строит `RegistryVisibilitySqlFilter` (скрытые проекты, задачи, письма и осиротевшие папки)
  *   для invoker-rights фильтрации списков, итогов, CSV, пикеров и ВПР.
  */
 @Injectable()
@@ -46,6 +52,9 @@ export class RegistryAccessService {
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
+    @Optional() @Inject(LETTER_REF_READER) private readonly letters?: LetterRefReader,
+    @Optional() @Inject(NODE_REF_READER) private readonly nodes?: NodeRefReader,
+    @Optional() private readonly rowsRepo?: RegistryRowsRepository,
   ) {}
 
   /** Собирает актора для проверки правил доступа реестра. */
@@ -67,24 +76,65 @@ export class RegistryAccessService {
     return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor);
   }
 
-  /** Фильтр контекстной видимости (скрытые секретные проекты и скрытые задачи актора). */
+  /** Фильтр контекстной видимости (скрытые проекты, задачи, письма и осиротевшие папки). */
   async resolveVisibilityFilter(
     actor: ProjectActor,
-    opts: { fresh?: boolean } = {},
+    opts: { fresh?: boolean; registryId?: string } = {},
   ): Promise<RegistryVisibilitySqlFilter> {
+    const projectScopePromise = opts.fresh
+      ? this.projects.freshViewScopeFor(actor)
+      : this.projects.viewScopeFor(actor);
+
+    // Если известен конкретный реестр — считаем точное множество скрытых taskId/letterId/nodeId
+    // по уникальным контекстам ЭТОГО реестра (100% эквивалентность visibleForMany, без эвристик).
+    if (opts.registryId && this.rowsRepo?.distinctContextIds) {
+      const [projectScope, ctxIds] = await Promise.all([
+        projectScopePromise,
+        this.rowsRepo.distinctContextIds(opts.registryId),
+      ]);
+      const [visibleTasks, visibleLetters, visibleNodes] = await Promise.all([
+        ctxIds.taskIds.length > 0
+          ? this.tasks.visibleForMany(ctxIds.taskIds, actor)
+          : Promise.resolve(new Set<string>()),
+        ctxIds.letterIds.length > 0 && this.letters
+          ? this.letters.visibleForMany(ctxIds.letterIds, actor)
+          : Promise.resolve(new Set<string>()),
+        ctxIds.orphanNodeIds.length > 0 && this.nodes
+          ? this.nodes.visibleForMany(ctxIds.orphanNodeIds, actor, { fresh: opts.fresh })
+          : Promise.resolve(new Set<string>()),
+      ]);
+      return {
+        hiddenProjectIds: projectScope.hiddenProjectIds,
+        hiddenTaskIds: ctxIds.taskIds.filter((id) => !visibleTasks.has(id)),
+        hiddenLetterIds: this.letters
+          ? ctxIds.letterIds.filter((id) => !visibleLetters.has(id))
+          : ctxIds.letterIds,
+        hiddenNodeIds: this.nodes
+          ? ctxIds.orphanNodeIds.filter((id) => !visibleNodes.has(id))
+          : ctxIds.orphanNodeIds,
+      };
+    }
+
     const [projectScope, hiddenTaskIds] = await Promise.all([
-      opts.fresh ? this.projects.freshViewScopeFor(actor) : this.projects.viewScopeFor(actor),
+      projectScopePromise,
       this.tasks.hiddenTaskIdsFor ? this.tasks.hiddenTaskIdsFor(actor) : Promise.resolve([]),
     ]);
     return {
       hiddenProjectIds: projectScope.hiddenProjectIds,
       hiddenTaskIds,
+      hiddenLetterIds: [],
+      hiddenNodeIds: [],
     };
   }
 
-  /** Проверяет видимость конкретной строки по её `projectId` и `taskId` (для одиночного чтения/ссылок). */
+  /** Проверяет видимость конкретной строки по `projectId`, `nodeId`, `taskId` и `letterId`. */
   async isRowContextVisible(
-    row: { projectId: string | null; taskId: string | null },
+    row: {
+      projectId: string | null;
+      nodeId?: string | null;
+      taskId: string | null;
+      letterId?: string | null;
+    },
     actor: ProjectActor,
     opts: { fresh?: boolean } = {},
   ): Promise<boolean> {
@@ -94,8 +144,18 @@ export class RegistryAccessService {
         : await this.projects.viewScopeFor(actor);
       if (scope.hiddenProjectIds.includes(row.projectId)) return false;
     }
+    if (row.nodeId && !row.projectId) {
+      if (!this.nodes) return false;
+      const visible = await this.nodes.visibleFor(row.nodeId, actor);
+      if (!visible) return false;
+    }
     if (row.taskId) {
       const visible = await this.tasks.visibleFor(row.taskId, actor);
+      if (!visible) return false;
+    }
+    if (row.letterId) {
+      if (!this.letters) return false;
+      const visible = await this.letters.visibleFor(row.letterId, actor);
       if (!visible) return false;
     }
     return true;

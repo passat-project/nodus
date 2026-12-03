@@ -105,6 +105,14 @@ function checkRuleEvent(rule: WorkflowRule, ctx: RuleEventContext): void {
   if (event.kind === 'field_changed' && !fieldKnown(event.field, ctx)) {
     ctx.problems.push({ code: 'rule_field_unknown', severity: 'error', ...refs });
   }
+  if (
+    (event.kind === 'registry_row_created' ||
+      event.kind === 'registry_row_updated' ||
+      event.kind === 'registry_row_deleted') &&
+    !UUID_RE.test(event.registryId)
+  ) {
+    ctx.problems.push({ code: 'rule_registry_missing', severity: 'error', ...refs });
+  }
 }
 
 /** Владелец правила (#448): уволенный владелец — ошибка публикации (правило
@@ -142,6 +150,9 @@ function sameEvent(first: WorkflowRuleEvent, second: WorkflowRuleEvent): boolean
   return eventKey(first) === eventKey(second);
 }
 
+/** Регулярка UUID для проверки заполненного реестра в черновике события правила. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function eventKey(event: WorkflowRuleEvent): string {
   return [
     event.kind,
@@ -149,6 +160,7 @@ function eventKey(event: WorkflowRuleEvent): string {
     'field' in event ? event.field : '',
     'kindId' in event ? event.kindId : '',
     'statusId' in event ? event.statusId : '',
+    'registryId' in event ? event.registryId : '',
   ].join('\u0000');
 }
 

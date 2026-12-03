@@ -3,6 +3,7 @@ import {
   CUSTOM_FIELD_EVENTS,
   DEFAULT_REGISTRY_ACCESS,
   Permission,
+  RESTRICTED_REGISTRY_ACCESS,
   type AuthUser,
   type DomainEvent,
 } from '@nodus/contracts';
@@ -41,8 +42,8 @@ const user: AuthUser = {
 } as AuthUser;
 
 describe('RegistryAccessService (#636)', () => {
-  it('parseRegistryAccess возвращает дефолт для битого JSON и исходный объект для валидного', () => {
-    expect(parseRegistryAccess({ invalid: true })).toEqual(DEFAULT_REGISTRY_ACCESS);
+  it('parseRegistryAccess возвращает fail-closed для битого JSON и исходный объект для валидного', () => {
+    expect(parseRegistryAccess({ invalid: true })).toEqual(RESTRICTED_REGISTRY_ACCESS);
     expect(parseRegistryAccess(DEFAULT_REGISTRY_ACCESS)).toEqual(DEFAULT_REGISTRY_ACCESS);
   });
 
@@ -79,10 +80,14 @@ describe('RegistryAccessService (#636)', () => {
     expect(await svc.resolveVisibilityFilter(user)).toEqual({
       hiddenProjectIds: [PROJ_ID],
       hiddenTaskIds: [TASK_ID],
+      hiddenLetterIds: [],
+      hiddenNodeIds: [],
     });
     expect(await svc.resolveVisibilityFilter(user, { fresh: true })).toEqual({
       hiddenProjectIds: [],
       hiddenTaskIds: [TASK_ID],
+      hiddenLetterIds: [],
+      hiddenNodeIds: [],
     });
 
     expect(await svc.isRowContextVisible({ projectId: PROJ_ID, taskId: null }, user)).toBe(false);

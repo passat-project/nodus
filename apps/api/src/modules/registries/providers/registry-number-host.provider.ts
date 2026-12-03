@@ -1,5 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { NumberContainerHit, NumberContainerRef, NumberHostKind } from '@nodus/contracts';
+import {
+  ui,
+  type NumberContainerHit,
+  type NumberContainerRef,
+  type NumberHostKind,
+} from '@nodus/contracts';
 import type { Prisma } from '../../../generated/prisma/client.js';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -11,7 +16,7 @@ import type {
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { RegistriesRepository } from '../registries.repository.js';
 import { RegistryAccessService } from '../registry-access.service.js';
-import { RegistryRowsRepository } from '../registry-rows.repository.js';
+import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows.repository.js';
 
 /**
  * Провайдер носителя счётчиков для строк реестров (#630/#636):
@@ -36,64 +41,56 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     typeIds: readonly string[],
   ): Promise<NumberHostRecord[]> {
     if (typeIds.length === 0) return [];
-    const foundRows = await tx.registryRow.findMany({
-      where: { registryId: { in: [...typeIds] } },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
+    const [regs, foundRows, accessActor] = await Promise.all([
+      this.registries.findAll({ includeArchived: true, ids: [...typeIds] }, tx),
+      tx.registryRow.findMany({
+        where: { registryId: { in: [...typeIds] } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+      this.access.resolveActor(actor, tx),
+    ]);
     if (foundRows.length === 0) return [];
-    const visibility = await this.access.resolveVisibilityFilter(actor);
-    const hiddenProjects = new Set(visibility.hiddenProjectIds);
-    const hiddenTasks = new Set(visibility.hiddenTaskIds);
-    const projectIds = [
-      ...new Set(foundRows.map((r) => r.projectId).filter((v): v is string => Boolean(v))),
-    ];
-    const nodeIds = [
-      ...new Set(foundRows.map((r) => r.nodeId).filter((v): v is string => Boolean(v))),
-    ];
-    const projContexts =
-      projectIds.length > 0 ? await this.projects.numberContext(projectIds, nodeIds, tx) : null;
-    const projMap = new Map((projContexts?.projects ?? []).map((p) => [p.id, p]));
-    const nodeMap = new Map((projContexts?.nodes ?? []).map((n) => [n.id, n]));
 
-    return foundRows.map((row) => {
-      const visible =
-        (!row.projectId || !hiddenProjects.has(row.projectId)) &&
-        (!row.taskId || !hiddenTasks.has(row.taskId));
-      const proj = row.projectId ? projMap.get(row.projectId) : undefined;
-      const folders: { id: string; kindId: string }[] = [];
-      const folderSources: { kindId: string; values: Readonly<Record<string, unknown>> }[] = [];
-      let cur = row.nodeId;
-      const seen = new Set<string>();
-      while (cur && !seen.has(cur)) {
-        seen.add(cur);
-        const node = nodeMap.get(cur);
-        if (!node) break;
-        folders.push({ id: node.id, kindId: node.kindId });
-        folderSources.push({ kindId: node.kindId, values: node.values });
-        cur = node.parentId;
+    const regAllowed = new Set(
+      regs
+        .filter((reg) => {
+          const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+          return viewer.canView && (!reg.archivedAt || accessActor.canManage);
+        })
+        .map((reg) => reg.id),
+    );
+    const visByReg = new Map<
+      string,
+      {
+        projects: Set<string>;
+        tasks: Set<string>;
+        letters: Set<string>;
+        nodes: Set<string>;
       }
-      return {
-        kind: 'registry_row',
-        id: row.id,
-        name: `Строка ${row.id.slice(0, 8)}`,
-        typeId: row.registryId,
-        order: row.createdAt.getTime(),
-        visible,
-        target: {
-          host: 'registry_row',
-          typeId: row.registryId,
-          folders,
-          projectId: row.projectId,
-          portfolioId: proj?.portfolioId ?? null,
-          projectTypeId: proj?.typeId ?? null,
-          parentTaskId: row.taskId,
-          sources: {
-            self: (row.customFields ?? {}) as Record<string, unknown>,
-            project: proj?.values ?? null,
-            folders: folderSources,
-          },
-        },
-      };
+    >();
+    const presentRegIds = [...new Set(foundRows.map((r) => r.registryId))];
+    await Promise.all(
+      presentRegIds.map(async (regId) => {
+        const v = await this.access.resolveVisibilityFilter(actor, { registryId: regId });
+        visByReg.set(regId, {
+          projects: new Set(v.hiddenProjectIds),
+          tasks: new Set(v.hiddenTaskIds),
+          letters: new Set(v.hiddenLetterIds ?? []),
+          nodes: new Set(v.hiddenNodeIds ?? []),
+        });
+      }),
+    );
+
+    const { projMap, nodeMap } = await this.loadProjectContexts(foundRows, tx);
+    return foundRows.map((row) => {
+      const vis = visByReg.get(row.registryId);
+      const visible =
+        regAllowed.has(row.registryId) &&
+        (!row.projectId || !vis?.projects.has(row.projectId)) &&
+        (!row.taskId || !vis?.tasks.has(row.taskId)) &&
+        (!row.letterId || !vis?.letters.has(row.letterId)) &&
+        (!row.nodeId || !vis?.nodes.has(row.nodeId));
+      return this.toHostRecord(row, visible, projMap, nodeMap);
     });
   }
 
@@ -106,10 +103,14 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
     if (kind !== 'registry_row') return null;
     const row = await this.rows.findByRowId(id, tx);
     if (!row) return null;
-    const visible = await this.access.isRowContextVisible(row, actor);
-    if (!visible) return null;
-    const [host] = await this.listHosts(tx, actor, [row.registryId]);
-    return host && host.id === id ? host : null;
+    const reg = await this.registries.findById(row.registryId, tx);
+    if (!reg) return null;
+    const accessActor = await this.access.resolveActor(actor, tx);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    if (!viewer.canView || (reg.archivedAt && !accessActor.canManage)) return null;
+    if (!(await this.access.isRowContextVisible(row, actor))) return null;
+    const { projMap, nodeMap } = await this.loadProjectContexts([row], tx);
+    return this.toHostRecord(row, true, projMap, nodeMap);
   }
 
   async writeNumber(
@@ -149,7 +150,81 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
       SELECT count(*)::int AS count
       FROM registry_rows
       WHERE registry_id = ANY(${[...typeIds]}::uuid[])
-        AND NOT (custom_fields ? ${fieldId})`;
+        AND (NOT (custom_fields ? ${fieldId}) OR custom_fields ->> ${fieldId} = '')`;
     return Number(rows[0]?.count ?? 0);
+  }
+
+  /** Загружает контекст проектов и цепочек папок для набора строк реестра. */
+  private async loadProjectContexts(rows: readonly RegistryRowRecord[], tx: TransactionClient) {
+    const projectIds = [
+      ...new Set(rows.map((r) => r.projectId).filter((v): v is string => Boolean(v))),
+    ];
+    const nodeIds = [...new Set(rows.map((r) => r.nodeId).filter((v): v is string => Boolean(v)))];
+    const projContexts =
+      projectIds.length > 0 ? await this.projects.numberContext(projectIds, nodeIds, tx) : null;
+    return {
+      projMap: new Map((projContexts?.projects ?? []).map((p) => [p.id, p])),
+      nodeMap: new Map((projContexts?.nodes ?? []).map((n) => [n.id, n])),
+    };
+  }
+
+  /** Собирает `NumberHostRecord` для одной строки реестра. */
+  private toHostRecord(
+    row: RegistryRowRecord,
+    visible: boolean,
+    projMap: Map<
+      string,
+      {
+        id: string;
+        portfolioId: string | null;
+        typeId: string | null;
+        values: Readonly<Record<string, unknown>>;
+      }
+    >,
+    nodeMap: Map<
+      string,
+      {
+        id: string;
+        kindId: string;
+        parentId: string | null;
+        values: Readonly<Record<string, unknown>>;
+      }
+    >,
+  ): NumberHostRecord {
+    const proj = row.projectId ? projMap.get(row.projectId) : undefined;
+    const folders: { id: string; kindId: string }[] = [];
+    const folderSources: { kindId: string; values: Readonly<Record<string, unknown>> }[] = [];
+    let cur = row.nodeId;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      const node = nodeMap.get(cur);
+      if (!node) break;
+      folders.push({ id: node.id, kindId: node.kindId });
+      folderSources.push({ kindId: node.kindId, values: node.values });
+      cur = node.parentId;
+    }
+    return {
+      kind: 'registry_row',
+      id: row.id,
+      name: ui.registries.rowTitleFallback(row.id.slice(0, 8)),
+      typeId: row.registryId,
+      order: row.createdAt.getTime(),
+      visible,
+      target: {
+        host: 'registry_row',
+        typeId: row.registryId,
+        folders,
+        projectId: row.projectId,
+        portfolioId: proj?.portfolioId ?? null,
+        projectTypeId: proj?.typeId ?? null,
+        parentTaskId: row.taskId,
+        sources: {
+          self: (row.customFields ?? {}) as Record<string, unknown>,
+          project: proj?.values ?? null,
+          folders: folderSources,
+        },
+      },
+    };
   }
 }

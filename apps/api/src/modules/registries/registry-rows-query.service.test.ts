@@ -161,6 +161,8 @@ function makeDeps(
   };
   const projects = { refsFor: vi.fn(async () => opts.projRefs ?? [{ id: PROJ_ID, name: 'П1' }]) };
   const tasks = { visibleFor: vi.fn(async () => opts.taskVisible ?? true) };
+  const nodes = { visibleFor: vi.fn(async () => true) };
+  const letters = { visibleFor: vi.fn(async () => true) };
 
   const service = new RegistryRowsQueryService(
     registries as unknown as RegistriesRepository,
@@ -170,8 +172,10 @@ function makeDeps(
     cfRegistry as unknown as CustomFieldRegistry,
     projects as unknown as ProjectReader,
     tasks as unknown as TaskRefReader,
+    nodes as never,
+    letters as never,
   );
-  return { service, rows, access, projects, tasks };
+  return { service, rows, access, projects, tasks, nodes, letters };
 }
 
 describe('RegistryRowsQueryService (#636)', () => {
@@ -259,7 +263,7 @@ describe('RegistryRowsQueryService (#636)', () => {
       totals: [{ fn: 'count' }, { field: `cf.${FIELD_NUM}`, fn: 'sum' }],
     });
 
-    expect(access.resolveVisibilityFilter).toHaveBeenCalledWith(user);
+    expect(access.resolveVisibilityFilter).toHaveBeenCalledWith(user, { registryId: REG_ID });
     expect(res.items).toHaveLength(1);
     expect(res.nextCursor).toBeTruthy();
     expect(res.groups).toEqual([

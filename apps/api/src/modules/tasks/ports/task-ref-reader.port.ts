@@ -22,6 +22,9 @@ export interface TaskRefInfo {
   number?: number;
   name: string;
   deleted: boolean;
+  /** Проект и папка задачи (для проверки согласованности контекста реестров #636). */
+  projectId?: string | null;
+  nodeId?: string | null;
 }
 
 export interface TaskRefReader {
