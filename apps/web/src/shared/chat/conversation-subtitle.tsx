@@ -1,9 +1,9 @@
-import type { ConversationListItem } from '@nodus/contracts';
+import type { ConversationListItem, PresenceStatus } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { plural, withoutPatronymic } from '../lib/format.js';
 import { useAuthStore } from '../auth-store.js';
-import { useIsOnline } from '../socket/presence-store.js';
+import { usePresenceStatus } from '../socket/presence-store.js';
 import { useTypingStore } from '../socket/typing-store.js';
 import { conversationSubtitle, directPeer, isNotesConversation } from './conversations.js';
 
@@ -23,6 +23,13 @@ export function memberName(conversation: ConversationListItem, userId: string): 
   return raw ? withoutPatronymic(raw) : null;
 }
 
+/** Возвращает текстовую подпись статуса присутствия для личного чата (#772). */
+function presenceSubtitle(status: PresenceStatus): string {
+  if (status === 'online') return ui.common.online;
+  if (status === 'away') return ui.chat.away;
+  return ui.chat.offline;
+}
+
 /** Подзаголовок: typing > direct presence > «N участников» (кнопка, #186;
  *  без onOpenMembers — статичный текст, ревизия #211 05.10) > типовой. */
 export function buildSubtitle(
@@ -30,7 +37,7 @@ export function buildSubtitle(
   meId: string | undefined,
   live: {
     typingName: string | null;
-    peerOnline: boolean;
+    peerStatus: PresenceStatus;
     onOpenMembers?: () => void;
   },
 ) {
@@ -41,7 +48,7 @@ export function buildSubtitle(
       : `${live.typingName} ${ui.chat.typing}`;
   }
   if (conversation.type === 'direct' && !isNotesConversation(conversation, meId)) {
-    return live.peerOnline ? ui.common.online : ui.chat.offline;
+    return presenceSubtitle(live.peerStatus);
   }
   // Чат задачи — как группа (вердикт владельца 16.10, #252): число участников.
   if (
@@ -80,8 +87,8 @@ export function useConversationSubtitle(conversation: ConversationListItem | nul
   );
   const typingVisible = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
   const peer = conversation && conversation.type === 'direct' ? findPeer(conversation, meId) : null;
-  const peerOnline = useIsOnline(peer?.id);
+  const peerStatus = usePresenceStatus(peer?.id);
   if (!conversation) return '';
   const typingName = typingVisible ? memberName(conversation, typing.userId) : null;
-  return buildSubtitle(conversation, meId, { typingName, peerOnline });
+  return buildSubtitle(conversation, meId, { typingName, peerStatus });
 }

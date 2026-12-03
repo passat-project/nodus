@@ -193,6 +193,20 @@ describe('EmployeeProfileTab: секции и подчинённые (#923)', ()
     expect(screen.getByText(ui.common.online)).not.toBeNull();
   });
 
+  it('presence-чип показывает «отошёл» для статуса away (#772)', () => {
+    render(
+      <EmployeeProfileTab
+        card={card}
+        listItem={listItemOf(card.id)}
+        manager={undefined}
+        subordinates={[]}
+        presenceStatus="away"
+      />,
+    );
+    expect(screen.getByText(ui.common.away)).not.toBeNull();
+    expect(ui.common.away).toBe('отошёл');
+  });
+
   it('кастомные атрибуты (#814): группа внизу, значения видны, пустые — «Не задано»', () => {
     customFieldsState.definitions = [
       employeeField('cf-1', 'Юридическая должность'),

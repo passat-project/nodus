@@ -196,6 +196,52 @@ describe('presenceActive (статус присутствия, #772)', () => {
     const flags = attentionFlags();
     expect(flags).toEqual({ windowAttentive: true, userActive: true, presenceActive: true });
   });
+
+  it('presenceActive истекает через 5 минут по таймеру и уведомляет подписчика', () => {
+    vi.useFakeTimers();
+    resetAttentionForTests({ lastInputAt: Date.now() });
+    const seen: { user: boolean; presence: boolean }[] = [];
+    subscribeAttention(() => seen.push({ user: isUserActive(), presence: isPresenceActive() }));
+
+    // Через 30 с падает только userActive, presenceActive ещё жив.
+    vi.advanceTimersByTime(USER_ACTIVE_WINDOW_MS + 10);
+    expect(isUserActive()).toBe(false);
+    expect(isPresenceActive()).toBe(true);
+    expect(seen).toEqual([{ user: false, presence: true }]);
+
+    // Через 5 минут от последнего ввода падает и presenceActive.
+    vi.advanceTimersByTime(PRESENCE_ACTIVE_WINDOW_MS - USER_ACTIVE_WINDOW_MS);
+    expect(isPresenceActive()).toBe(false);
+    expect(seen).toEqual([
+      { user: false, presence: true },
+      { user: false, presence: false },
+    ]);
+  });
+
+  it('без фокуса окна presenceActive тоже истекает по 5-минутному таймеру', () => {
+    vi.useFakeTimers();
+    resetAttentionForTests({ focused: false, lastInputAt: Date.now() });
+    const seen: boolean[] = [];
+    subscribeAttention(() => seen.push(isPresenceActive()));
+    expect(isPresenceActive()).toBe(true);
+
+    vi.advanceTimersByTime(PRESENCE_ACTIVE_WINDOW_MS + 10);
+    expect(isPresenceActive()).toBe(false);
+    expect(seen).toEqual([false]);
+  });
+
+  it('скрытие в трей/вкладки уведомляет подписчика о потере presenceActive даже без фокуса', () => {
+    resetAttentionForTests({ focused: false, lastInputAt: Date.now() });
+    const seen: boolean[] = [];
+    subscribeAttention(() => seen.push(isPresenceActive()));
+    expect(isPresenceActive()).toBe(true);
+
+    setShellVisible(false);
+    expect(isPresenceActive()).toBe(false);
+    setShellVisible(true);
+    expect(isPresenceActive()).toBe(true);
+    expect(seen).toEqual([false, true]);
+  });
 });
 
 describe('startAttentionTracking: stop (#1032)', () => {

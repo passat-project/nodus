@@ -30,7 +30,7 @@ import {
   useRenameConversation,
   useSetConversationAvatar,
 } from '../../../shared/chat/manage-api.js';
-import { useIsOnline } from '../../../shared/socket/presence-store.js';
+import { usePresenceStatus } from '../../../shared/socket/presence-store.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { NotesGlyph } from '../../../shared/ui/notes-glyph.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
@@ -75,7 +75,7 @@ export function ConversationBar({
   const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
   const typingVisible = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
   const peer = conversation.type === 'direct' ? findPeer(conversation, meId) : null;
-  const peerOnline = useIsOnline(peer?.id);
+  const peerStatus = usePresenceStatus(peer?.id);
 
   const title = conversationTitle(conversation, meId);
   const canEditInfo = canChangeInfo(conversation) && isRenamableConversation(conversation);
@@ -249,7 +249,7 @@ export function ConversationBar({
           >
             {buildSubtitle(conversation, meId, {
               typingName,
-              peerOnline,
+              peerStatus,
               onOpenMembers,
             })}
           </AbsenceStatusOr>

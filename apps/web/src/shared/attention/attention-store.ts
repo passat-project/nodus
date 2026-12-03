@@ -117,31 +117,53 @@ lastNotified = attentionFlags();
 // Активность истекает сама по себе — будильник ставится и на холодном старте.
 scheduleExpiry();
 
-/** Подписка на переходы `windowAttentive`/`userActive` (не каждый ввод). */
+/** Подписка на переходы `windowAttentive`/`userActive`/`presenceActive` (не каждый ввод). */
 export function subscribeAttention(fn: Listener): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
 
+/**
+ * Планирует ближайшую будущую границу истечения активности без новых событий:
+ * 30 с (`userActive`) — при `windowAttentive`; 5 мин (`presenceActive`, #772) —
+ * при видимом приложении (`visible && shellVisible`, фокус не требуется).
+ */
 function scheduleExpiry(): void {
   if (expiryTimer !== null) {
     clearTimeout(expiryTimer);
     expiryTimer = null;
   }
-  // Активность истекает и БЕЗ событий — будильник на границе окна 30 с.
-  if (!state.visible || !state.focused || !state.shellVisible || !state.shellFocused) return;
-  const remaining = state.lastInputAt + USER_ACTIVE_WINDOW_MS - Date.now();
-  if (remaining >= 0) {
-    expiryTimer = setTimeout(refresh, remaining + 1);
+  const now = Date.now();
+  const windowAttentive =
+    state.visible && state.focused && state.shellVisible && state.shellFocused;
+  const presenceVisible = state.visible && state.shellVisible;
+  let nextDelay: number | null = null;
+  if (windowAttentive) {
+    const remainingUser = state.lastInputAt + USER_ACTIVE_WINDOW_MS - now;
+    if (remainingUser >= 0) {
+      nextDelay = remainingUser + 1;
+    }
+  }
+  if (presenceVisible) {
+    const remainingPresence = state.lastInputAt + PRESENCE_ACTIVE_WINDOW_MS - now;
+    if (remainingPresence >= 0) {
+      const delay = remainingPresence + 1;
+      nextDelay = nextDelay === null ? delay : Math.min(nextDelay, delay);
+    }
+  }
+  if (nextDelay !== null) {
+    expiryTimer = setTimeout(refresh, nextDelay);
   }
 }
 
+/** Пересчитывает будильник и уведомляет подписчиков только при смене флагов внимания. */
 function refresh(): void {
   scheduleExpiry();
   const next = attentionFlags();
   if (
     next.windowAttentive === lastNotified.windowAttentive &&
-    next.userActive === lastNotified.userActive
+    next.userActive === lastNotified.userActive &&
+    next.presenceActive === lastNotified.presenceActive
   ) {
     return;
   }
