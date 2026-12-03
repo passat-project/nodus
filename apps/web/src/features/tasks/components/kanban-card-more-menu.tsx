@@ -1,5 +1,5 @@
 import { Fragment, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ChevronDown, Loader2, Lock, Zap } from 'lucide-react';
 import {
   ui,
@@ -20,6 +20,26 @@ import { cn } from '@nodus/ui/lib/utils';
 import { api } from '../../../shared/api-client.js';
 import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
+
+/** Общие параметры запроса меню split-кнопки (используются для загрузки и hover-предзагрузки). */
+export function cardMoreActionsQuery(taskId: string) {
+  return {
+    queryKey: ['tasks', 'card-more-actions', taskId] as const,
+    staleTime: 10_000,
+    queryFn: async () => {
+      const [transitions, actions] = await Promise.all([
+        api<WorkflowTransition[]>(`/tasks/${taskId}/transitions`),
+        api<WorkflowAction[]>(`/tasks/${taskId}/actions`),
+      ]);
+      return { transitions, actions };
+    },
+  };
+}
+
+/** Прогревает меню split-кнопки при наведении на карточку/стрелочку — клик открывает список мгновенно без спиннера. */
+export function prefetchKanbanMoreActions(queryClient: QueryClient, taskId: string): void {
+  void queryClient.prefetchQuery(cardMoreActionsQuery(taskId));
+}
 
 /** Выбранный пункт выпадающего меню split-кнопки карточки канбана (#438). */
 export type KanbanSecondaryItem =
@@ -111,9 +131,10 @@ export function KanbanCardMoreMenu({
   onSelect: (item: KanbanSecondaryItem) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const queryClient = useQueryClient();
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Ширина выпадающего списка всегда равна ширине всей split-кнопки карточки,
-  // чтобы пункты читались как аккуратное раскрывающееся дерево кнопок того же калибра.
+  // чтобы пункты читались как аккуратный раскрытый набор кнопок того же калибра.
   const [menuWidth, setMenuWidth] = useState<number | undefined>(undefined);
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -128,16 +149,8 @@ export function KanbanCardMoreMenu({
   };
 
   const { data, isPending, isError } = useQuery({
-    queryKey: ['tasks', 'card-more-actions', taskId],
+    ...cardMoreActionsQuery(taskId),
     enabled: open,
-    staleTime: 5_000,
-    queryFn: async () => {
-      const [transitions, actions] = await Promise.all([
-        api<WorkflowTransition[]>(`/tasks/${taskId}/transitions`),
-        api<WorkflowAction[]>(`/tasks/${taskId}/actions`),
-      ]);
-      return { transitions, actions };
-    },
   });
 
   const entries = data ? buildMenuEntries(data.transitions, data.actions, primary) : [];
@@ -151,6 +164,7 @@ export function KanbanCardMoreMenu({
         disabled={disabled}
         aria-label={ui.tasks.moreActions}
         title={ui.tasks.moreActions}
+        onPointerEnter={() => prefetchKanbanMoreActions(queryClient, taskId)}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         className={cn(
@@ -176,25 +190,25 @@ export function KanbanCardMoreMenu({
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'min-w-0 rounded-md border border-border/80 bg-popover p-1 shadow-md ring-0',
+          'min-w-0 overflow-hidden rounded-md border border-border/80 bg-popover p-0 shadow-md ring-0',
           !menuWidth && 'w-44',
         )}
       >
         {isPending ? (
-          <div className="flex h-[1.8rem] items-center justify-center gap-1.5 pl-2 pr-[2.3rem] text-xs text-muted-foreground">
+          <div className="flex h-[calc(1.8rem-2px)] items-center justify-center gap-1.5 pl-2 pr-[2.3rem] text-xs text-muted-foreground">
             <Loader2 className="size-[0.8rem] shrink-0 animate-spin" strokeWidth={2} />
             <span className="leading-none pt-px">{ui.common.loading}</span>
           </div>
         ) : isError ? (
-          <div className="flex h-[1.8rem] items-center justify-center pl-2 pr-[2.3rem] text-xs text-muted-foreground">
+          <div className="flex h-[calc(1.8rem-2px)] items-center justify-center pl-2 pr-[2.3rem] text-xs text-muted-foreground">
             {ui.common.loadError}
           </div>
         ) : entries.length === 0 ? (
-          <div className="flex h-[1.8rem] items-center justify-center pl-2 pr-[2.3rem] text-xs text-muted-foreground">
+          <div className="flex h-[calc(1.8rem-2px)] items-center justify-center pl-2 pr-[2.3rem] text-xs text-muted-foreground">
             {ui.common.empty}
           </div>
         ) : (
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col">
             {entries.map((entry, index) => {
               const Icon =
                 entry.item.kind === 'transition'
@@ -218,17 +232,20 @@ export function KanbanCardMoreMenu({
                   ) : null}
                 </div>
               );
+              const isRareBoundary = index === firstRareIndex && firstRareIndex > 0;
               return (
                 <Fragment key={entry.key}>
-                  {index === firstRareIndex && firstRareIndex > 0 ? (
-                    <DropdownMenuSeparator className="my-1 bg-border/60" />
+                  {isRareBoundary ? (
+                    <DropdownMenuSeparator className="my-0 bg-border/80" />
+                  ) : index > 0 ? (
+                    <DropdownMenuSeparator className="my-0 bg-border/40" />
                   ) : null}
                   <DropdownMenuItem
                     data-blocked={entry.blocked || undefined}
                     data-card-more-item={entry.key}
                     title={entry.blocked ? undefined : entry.title}
                     className={cn(
-                      'h-[1.8rem] w-full cursor-pointer justify-center rounded-sm p-0 text-xs font-medium transition-colors',
+                      'h-[calc(1.8rem-2px)] w-full cursor-pointer justify-center rounded-none p-0 text-xs font-medium transition-colors',
                       entry.blocked
                         ? 'text-muted-foreground focus:bg-muted/60 focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
                         : 'text-foreground focus:bg-accent focus:text-accent-foreground not-data-[variant=destructive]:focus:**:text-accent-foreground',

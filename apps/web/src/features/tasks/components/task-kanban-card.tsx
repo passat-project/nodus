@@ -1,10 +1,15 @@
+import { useQueryClient } from '@tanstack/react-query';
 import type { TaskListItem } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { BoardTaskCard } from '../../../shared/ui/board/board-task-card.js';
 import type { FieldDef } from '../../../shared/views/use-view-fields.js';
 import { usePrefetchTask } from '../api/tasks-api.js';
-import { KanbanCardMoreMenu, type KanbanSecondaryItem } from './kanban-card-more-menu.js';
+import {
+  KanbanCardMoreMenu,
+  prefetchKanbanMoreActions,
+  type KanbanSecondaryItem,
+} from './kanban-card-more-menu.js';
 
 /** Карточка канбана задач (#438): общая презентационная `BoardTaskCard` +
  *  открытие карточки в стеке, префетч по ховеру, бейдж статуса (в режиме
@@ -36,6 +41,7 @@ export function TaskKanbanCard({
 }) {
   const openCard = useOpenCard();
   const prefetch = usePrefetchTask();
+  const queryClient = useQueryClient();
 
   return (
     <BoardTaskCard
@@ -46,7 +52,10 @@ export function TaskKanbanCard({
       overlay={overlay}
       placeholder={placeholder}
       showStageBadge={showStageBadge}
-      onHover={(t) => prefetch(t.id)}
+      onHover={(t) => {
+        prefetch(t.id);
+        if (t.primaryAction?.hasMore) prefetchKanbanMoreActions(queryClient, t.id);
+      }}
       onOpen={(t, rect) => openCard({ kind: 'task', id: t.id }, rect)}
       onRunPrimaryAction={onRunPrimaryAction}
       renderMoreActions={
