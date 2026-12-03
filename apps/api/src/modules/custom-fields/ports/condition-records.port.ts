@@ -4,6 +4,7 @@ import { CONDITION_LIMITS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import type { FormulaRecordData } from './record-values.port.js';
 
 /**
  * Порт чтения множеств общей выборки #635 (unified-model §7 «Одна выборка
@@ -92,6 +93,23 @@ export function conditionRecordFromSnapshot(
     nodeId: snapshot.nodeId,
     taskId: snapshot.taskId ?? null,
     letterId: snapshot.letterId ?? null,
+  };
+}
+
+/** Восстановление контекста формулы (`FormulaRecordData`) из снимка удалённой строки реестра (#636). */
+export function formulaHostFromSnapshot(host: ConditionHost): FormulaRecordData | undefined {
+  if (host.kind !== 'registry_row' || !host.snapshot) return undefined;
+  return {
+    kind: 'registry_row',
+    id: host.id,
+    projectId: host.snapshot.projectId,
+    nodeId: host.snapshot.nodeId,
+    parentId: host.snapshot.taskId ?? null,
+    letterId: host.snapshot.letterId ?? null,
+    placeId: host.snapshot.typeId,
+    confidential: false,
+    values: host.snapshot.values,
+    system: {},
   };
 }
 

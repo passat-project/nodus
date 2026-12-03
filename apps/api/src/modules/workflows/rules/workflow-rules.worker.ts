@@ -155,8 +155,11 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     const host: ConditionHost = {
       kind: recordKind,
       id: recordId,
-      // Для `registry.row_deleted` строка уже удалена из БД — передаём снимок контекста из payload (#636).
-      ...(recordKind === 'registry_row' && typeof payload.registryId === 'string'
+      // Для `registry_row_deleted` строка уже удалена из БД — передаём снимок контекста из payload (#636).
+      // Для `created`/`updated` снимок не подставляется, чтобы формулы читали живую строку с `values` и правами актора.
+      ...(recordKind === 'registry_row' &&
+      enabled.event.kind === 'registry_row_deleted' &&
+      typeof payload.registryId === 'string'
         ? {
             snapshot: {
               typeId: payload.registryId,

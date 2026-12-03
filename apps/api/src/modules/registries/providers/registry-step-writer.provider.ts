@@ -24,6 +24,7 @@ import type {
   StepRegistryRowResult,
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
+import { RegistryAccessService } from '../registry-access.service.js';
 import { buildRegistryRowNumberTarget, stripReadOnlyOnCreate } from '../registry-row.helpers.js';
 import { computeRegistryRowDisplayTitle } from '../registry-rows-hydrator.js';
 import { RegistryRowsRepository } from '../registry-rows.repository.js';
@@ -34,7 +35,7 @@ import { findStepTargetRows } from './registry-step-lookup.js';
  * - выполняется от имени системы в транзакции нажатия кнопки/правила;
  * - ставит контекст (`projectId`, `nodeId`, `taskId`/`letterId`, `actorId`, `via`);
  * - поддерживает поиск по ссылке из поля записи (`ref_field`) или keyset-обход по рамке + `where`;
- * - держит границы проекта (чужой проект не затрагивается) и потолок `STEP_LIMITS.records`.
+ * - держит границы проекта (чужой проект не затрагивается) и видимость чужой задачи/письма, а также потолок `STEP_LIMITS.records`.
  */
 @Injectable()
 export class RegistryStepWriterProvider implements RegistryStepWriter {
@@ -50,6 +51,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     @Optional()
     @Inject(forwardRef(() => FORMULA_CELLS))
     private readonly formulaCells?: FormulaCells,
+    @Optional() private readonly access?: RegistryAccessService,
   ) {}
 
   async addRowFromStep(
@@ -154,7 +156,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     },
   ): Promise<StepRegistryRowResult[]> {
     const registry = await this.requireActiveRegistry(params.registryId, tx);
-    const targets = await findStepTargetRows(this.rows, tx, registry, params);
+    const targets = await findStepTargetRows(this.rows, tx, registry, params, this.access);
     if (targets.length === 0) return [];
 
     const defs = await this.cfRegistry.definitions(
@@ -241,7 +243,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     params: StepRegistryRowLookup,
   ): Promise<StepRegistryRowResult[]> {
     const registry = await this.requireActiveRegistry(params.registryId, tx);
-    const targets = await findStepTargetRows(this.rows, tx, registry, params);
+    const targets = await findStepTargetRows(this.rows, tx, registry, params, this.access);
     if (targets.length === 0) return [];
 
     const defs = await this.cfRegistry.definitions(

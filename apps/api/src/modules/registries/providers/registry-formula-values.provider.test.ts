@@ -112,6 +112,10 @@ function makeProvider(
       visibleProjectIds: [],
       hiddenProjectIds: opts.secretProjectIds ?? [],
     })),
+    freshViewScopeFor: vi.fn(async () => ({
+      visibleProjectIds: [],
+      hiddenProjectIds: opts.secretProjectIds ?? [],
+    })),
   };
   const flags = {
     isEnabled: vi.fn(async () => opts.flagEnabled ?? true),
@@ -234,25 +238,26 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
     const hiddenProj = makeRow({ id: 'r3', projectId: PROJ_HIDDEN, taskId: null, nodeId: null });
     const hiddenTask = makeRow({ id: 'r4', projectId: PROJ_A, taskId: TASK_HIDDEN, nodeId: null });
     const ownProjOnly = makeRow({ id: 'r5', projectId: PROJ_A, taskId: null, nodeId: null });
+    const folderRow = makeRow({ id: 'r6', projectId: PROJ_A, taskId: null, nodeId: NODE_ID });
     const { provider } = makeProvider({
       // findActiveInScope вызывается в порядке desc (свежие первыми), затем реверсируется в asc.
-      rowsList: [ownProjOnly, hiddenTask, hiddenProj, portalWide, own],
+      rowsList: [folderRow, ownProjOnly, hiddenTask, hiddenProj, portalWide, own],
       hiddenProjectIds: [PROJ_HIDDEN],
       hiddenTaskIds: [TASK_HIDDEN],
     });
     const ctxProj = { hostKind: 'project' as const, hostId: PROJ_A, projectId: null, nodeId: null };
 
     const forActor = await provider.rowsInScope(REG_ID, 'all', ctxProj, { actor });
-    expect(forActor.map((r) => r.id)).toEqual(['r1', 'r2', 'r5']);
+    expect(forActor.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
 
     const background = await provider.rowsInScope(REG_ID, 'all', ctxProj);
     // Без актора (фоновый пересчёт): только строки без taskId/letterId/nodeId и не из чужого проекта.
     expect(background.map((r) => r.id)).toEqual(['r2', 'r5']);
 
     const honest = await provider.rowsInScope(REG_ID, 'all', ctxProj, { unrestricted: true });
-    expect(honest.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+    expect(honest.map((r) => r.id)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5', 'r6']);
 
-    // isolateHostProject в честном кванторе отсекает чужие проекты и строки с taskId/letterId при scope='all'.
+    // isolateHostProject в честном кванторе отсекает чужие проекты и строки с taskId/letterId/nodeId при scope='all'.
     const isolated = await provider.rowsInScope(REG_ID, 'all', ctxProj, {
       unrestricted: true,
       isolateHostProject: true,

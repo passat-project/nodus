@@ -257,10 +257,15 @@ function checkStep(
   // Словарь категории у переходов проверяет checkCategoryDictionary; у
   // действия — здесь (действие появилось позже словаря).
   if (inAction && !allowed.includes(step.kind)) push(ctx, 'step_not_in_category', path);
-  // Хост-строка реестра не имеет карточки задачи/письма: уведомления, чат и создание задач недоступны.
+  // Хост-строка реестра не имеет карточки задачи/письма: уведомления, чат, создание задач,
+  // связи и смена участников на хосте-строке реестра не поддерживаются (#636).
   if (
     host === 'registry_row' &&
-    (step.kind === 'notify' || step.kind === 'post_message' || step.kind === 'create_tasks')
+    (step.kind === 'notify' ||
+      step.kind === 'post_message' ||
+      step.kind === 'create_tasks' ||
+      step.kind === 'link_records' ||
+      step.kind === 'set_participants')
   ) {
     push(ctx, 'step_not_in_category', path);
   }

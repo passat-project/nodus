@@ -35,7 +35,9 @@ const CTX = {
   via: VIA,
 };
 
-function makeProvider(opts: { rows?: RegistryRowRecord[] } = {}) {
+function makeProvider(
+  opts: { rows?: RegistryRowRecord[]; visibleForeign?: boolean; withAccess?: boolean } = {},
+) {
   const registry: RegistryRecord = {
     id: REG_ID,
     name: 'Журнал',
@@ -86,6 +88,10 @@ function makeProvider(opts: { rows?: RegistryRowRecord[] } = {}) {
     planOnCreate: vi.fn(async () => ({ ok: true, issue: vi.fn(async () => ({})) })),
   };
   const projects = { numberContext: vi.fn(async () => ({ projects: [], nodes: [] })) };
+  const access =
+    opts.withAccess === false
+      ? undefined
+      : { isRowContextVisible: vi.fn(async () => opts.visibleForeign ?? true) };
 
   const provider = new RegistryStepWriterProvider(
     registries as unknown as RegistriesRepository,
@@ -94,8 +100,10 @@ function makeProvider(opts: { rows?: RegistryRowRecord[] } = {}) {
     cfRegistry as unknown as CustomFieldRegistry,
     numbering as unknown as NumberIssue,
     projects as unknown as ProjectReader,
+    undefined,
+    access as never,
   );
-  return { provider, rows, eventBus };
+  return { provider, rows, eventBus, access };
 }
 
 function makeRow(id: string, value: string): RegistryRowRecord {
@@ -239,5 +247,53 @@ describe('RegistryStepWriterProvider (#636)', () => {
         context: CTX,
       }),
     ).rejects.toMatchObject({ details: { reason: 'too_many_records' } });
+  });
+
+  it('кросс-задачный поиск в том же проекте: видимая задача A разрешена, скрытая или без access — блокируется', async () => {
+    const rowFromTaskA = {
+      ...makeRow('00000000-0000-4000-8000-000000000077', 'Черновик'),
+      taskId: '00000000-0000-4000-8000-000000000051',
+    };
+    const lookup = {
+      registryId: REG_ID,
+      scope: 'project' as const,
+      where: [{ fieldId: FIELD_ID, op: 'eq' as const, value: 'Черновик' }],
+      match: 'latest' as const,
+      values: { [FIELD_ID]: 'Утверждено' },
+      context: CTX,
+    };
+
+    // Видимая задача A в том же проекте → строка находится и обновляется (в т.ч. через ref_field).
+    const ok = makeProvider({ rows: [rowFromTaskA], visibleForeign: true });
+    expect(
+      (await ok.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup)).map(
+        (r) => r.id,
+      ),
+    ).toEqual([rowFromTaskA.id]);
+    expect(ok.access?.isRowContextVisible).toHaveBeenCalledWith(
+      rowFromTaskA,
+      { id: CTX.actorId, permissions: [] },
+      { fresh: true },
+    );
+    expect(
+      (
+        await ok.provider.updateMatchingRowsFromStep({} as TransactionClient, {
+          ...lookup,
+          scope: 'ref_field',
+          refRowId: rowFromTaskA.id,
+          where: [],
+        })
+      ).map((r) => r.id),
+    ).toEqual([rowFromTaskA.id]);
+
+    // Скрытая/конфиденциальная задача A → 0 строк; без RegistryAccessService → fail-closed 0 строк.
+    const hidden = makeProvider({ rows: [rowFromTaskA], visibleForeign: false });
+    expect(
+      await hidden.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup),
+    ).toEqual([]);
+    const noAccess = makeProvider({ rows: [rowFromTaskA], withAccess: false });
+    expect(
+      await noAccess.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup),
+    ).toEqual([]);
   });
 });

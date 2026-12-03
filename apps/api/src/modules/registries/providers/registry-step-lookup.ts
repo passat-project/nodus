@@ -4,6 +4,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { StepRegistryRowLookup } from '../ports/registry-step-writer.port.js';
 import type { RegistryRecord } from '../registries.repository.js';
+import type { RegistryAccessService } from '../registry-access.service.js';
 import { matchesRegistryRowFilter } from '../registry-row.helpers.js';
 import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows.repository.js';
 
@@ -14,7 +15,9 @@ const STEP_MAX_SCAN = 2000;
 
 /**
  * Находит целевые строки реестра для шагов `update_registry_row` / `delete_registry_row` (#636):
- * - держит строгую изоляцию контекста (не трогает строки чужого проекта, чужой задачи/письма или осиротевшей папки);
+ * - держит жёсткую проектную границу и границу осиротевшей папки (чужой проект не затрагивается);
+ * - при обращении к строке чужой задачи/письма проверяет видимость контекста глазами актора шага
+ *   (`isRowContextVisible(..., { fresh: true })`, fail-closed без `RegistryAccessService`);
  * - обходит keyset-страницами с потолком `STEP_MAX_SCAN` (защита транзакции кнопки от полного скана);
  * - при `match === 'all'` прерывает с `too_many_records` сверх `STEP_LIMITS.records`.
  */
@@ -23,21 +26,42 @@ export async function findStepTargetRows(
   tx: TransactionClient,
   registry: RegistryRecord,
   params: StepRegistryRowLookup,
+  access?: RegistryAccessService,
 ): Promise<RegistryRowRecord[]> {
-  const isAllowedByContext = (row: RegistryRowRecord): boolean => {
+  const stepActor = {
+    id: params.context.actorId,
+    permissions: params.context.actorPermissions ?? [],
+  };
+  const visibilityCache = new Map<string, boolean>();
+
+  /** Быстрая синхронная проверка жёстких границ проекта и безпроектной папки. */
+  const passesHardBoundary = (row: RegistryRowRecord): boolean => {
     if (row.projectId !== null && row.projectId !== params.context.projectId) return false;
-    if (row.taskId !== null && row.taskId !== params.context.taskId) return false;
-    if (row.letterId !== null && row.letterId !== params.context.letterId) return false;
     if (row.nodeId !== null && row.projectId === null && row.nodeId !== params.context.nodeId) {
       return false;
     }
     return true;
   };
 
+  /** Проверка видимости строки чужой задачи или письма глазами актора шага (fail-closed без `access`). */
+  const isAllowedByContext = async (row: RegistryRowRecord): Promise<boolean> => {
+    if (!passesHardBoundary(row)) return false;
+    const foreignTask = row.taskId !== null && row.taskId !== params.context.taskId;
+    const foreignLetter = row.letterId !== null && row.letterId !== params.context.letterId;
+    if (!foreignTask && !foreignLetter) return true;
+    if (!access) return false;
+    const cacheKey = `${row.projectId ?? ''}:${row.nodeId ?? ''}:${row.taskId ?? ''}:${row.letterId ?? ''}`;
+    const cached = visibilityCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const visible = await access.isRowContextVisible(row, stepActor, { fresh: true });
+    visibilityCache.set(cacheKey, visible);
+    return visible;
+  };
+
   if (params.scope === 'ref_field') {
     if (!params.refRowId) return [];
     const row = await rows.findById(registry.id, params.refRowId, tx);
-    return row && isAllowedByContext(row) ? [row] : [];
+    return row && (await isAllowedByContext(row)) ? [row] : [];
   }
 
   const baseQuery: Omit<Parameters<RegistryRowsRepository['findActiveInScope']>[0], 'after'> = {
@@ -66,9 +90,10 @@ export async function findStepTargetRows(
     if (page.length === 0) break;
     scanned += page.length;
     for (const row of page) {
-      if (!isAllowedByContext(row)) continue;
+      if (!passesHardBoundary(row)) continue;
       const cf = (row.customFields ?? {}) as Record<string, unknown>;
       if (!params.where.every((filter) => matchesRegistryRowFilter(cf, filter))) continue;
+      if (!(await isAllowedByContext(row))) continue;
       if (params.match === 'latest') return [row];
       matched.push(row);
       if (matched.length > STEP_LIMITS.records) {

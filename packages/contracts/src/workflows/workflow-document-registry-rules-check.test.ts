@@ -181,6 +181,23 @@ describe('проверки правил и ссылочных полей рее�
               text: { kind: 'text', text: 'hi' },
             },
             {
+              kind: 'link_records',
+              id: 'lr1',
+              condition: null,
+              target: { subject: { kind: 'project_tasks' }, where: [] },
+              relation: 'relates',
+              direction: 'out',
+            },
+            {
+              kind: 'set_participants',
+              id: 'sp1',
+              condition: null,
+              target: { subject: { kind: 'project_tasks' }, where: [] },
+              assignee: { kind: 'users', userIds: [S1] },
+              coexecutors: null,
+              observers: null,
+            },
+            {
               kind: 'set_fields',
               id: 'sf1',
               condition: null,
@@ -191,7 +208,8 @@ describe('проверки правил и ссылочных полей рее�
         },
       ],
     };
-    const codes = checkWorkflowDocument(doc, opts).map((p) => p.code);
+    const problems = checkWorkflowDocument(doc, opts);
+    const codes = problems.map((p) => p.code);
     expect(codes).toEqual(
       expect.arrayContaining([
         'rule_registry_missing',
@@ -199,5 +217,7 @@ describe('проверки правил и ссылочных полей рее�
         'step_target_unsupported',
       ]),
     );
+    // Все три несовместимых шага (notify, link_records, set_participants) дают step_not_in_category.
+    expect(problems.filter((p) => p.code === 'step_not_in_category')).toHaveLength(3);
   });
 });

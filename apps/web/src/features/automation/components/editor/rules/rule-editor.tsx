@@ -76,13 +76,19 @@ export function RuleEditor({
   const lookups = useStepLookups(doc, rule.steps);
   const types = lookups.types.filter((type) => type.archivedAt === null);
   const allowed = WORKFLOW_STEPS_BY_CATEGORY[category] as readonly string[];
-  // Для событий реестра (`registry_row_*`) хост — строка реестра: шаги
-  // уведомлений, сообщений в чат и создания задач от хоста не поддерживаются (#636).
+  // Для событий реестра (`registry_row_*`) хост — строка реестра: шаги уведомлений,
+  // чата, создания задач, связей и смены участников от хоста не поддерживаются (#636).
   const isRegistryRuleEvent =
     rule.event.kind === 'registry_row_created' ||
     rule.event.kind === 'registry_row_updated' ||
     rule.event.kind === 'registry_row_deleted';
-  const registryBlockedSteps = new Set<CatalogStepKind>(['notify', 'post_message', 'create_tasks']);
+  const registryBlockedSteps = new Set<CatalogStepKind>([
+    'notify',
+    'post_message',
+    'create_tasks',
+    'link_records',
+    'set_participants',
+  ]);
   const availableSteps = STEP_KINDS.filter(
     (kind) => allowed.includes(kind) && (!isRegistryRuleEvent || !registryBlockedSteps.has(kind)),
   );

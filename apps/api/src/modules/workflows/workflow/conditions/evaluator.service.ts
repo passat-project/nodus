@@ -11,6 +11,7 @@ import type { ProjectActor } from '../../../projects/ports/project-reader.port.j
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import {
   CONDITION_RECORDS_READER,
+  formulaHostFromSnapshot,
   type ConditionHost,
   type ConditionRecordData,
   type ConditionRecordsReader,
@@ -156,7 +157,12 @@ export class ConditionEvaluator {
     const evaluateFormula = async (
       ast: Extract<ConditionRule, { kind: 'formula' }>['formula'],
     ): Promise<boolean> => {
-      const result = await this.cells.evaluate(host.kind, host.id, ast, { actor, tx });
+      const hostData = formulaHostFromSnapshot(host);
+      const result = await this.cells.evaluate(host.kind, host.id, ast, {
+        actor,
+        tx,
+        ...(hostData ? { hostData } : {}),
+      });
       return result.error === null && result.value === true;
     };
 

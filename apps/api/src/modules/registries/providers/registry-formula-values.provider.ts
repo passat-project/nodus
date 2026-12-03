@@ -64,10 +64,13 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     return this.flags.isEnabled('registries');
   }
 
-  /** Множество секретных проектов портала (fail-closed при отсутствии порта `projects`). */
+  /** Множество секретных проектов портала (свежее чтение без TTL-кэша, fail-closed без `projects`). */
   private async secretProjectIds(): Promise<ReadonlySet<string> | null> {
     if (!this.projects) return null;
-    const scope = await this.projects.viewScopeFor(PUBLIC_PROJECTS_PROBE);
+    const scope =
+      typeof this.projects.freshViewScopeFor === 'function'
+        ? await this.projects.freshViewScopeFor(PUBLIC_PROJECTS_PROBE)
+        : await this.projects.viewScopeFor(PUBLIC_PROJECTS_PROBE);
     return new Set(scope.hiddenProjectIds);
   }
 
@@ -188,11 +191,12 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
   ): Promise<((row: RegistryRowRecord) => boolean) | null> {
     if (opts?.unrestricted) {
       if (opts.isolateHostProject && scope === 'all') {
-        // Изоляция межпроектного оракула при `scope: 'all'` в общей выборке #635.
+        // Изоляция межпроектного оракула при `scope: 'all'` в общей выборке #635 (симметрия с фоновым режимом).
         return (row) =>
           (row.projectId === null || row.projectId === hostProject) &&
           row.taskId === null &&
-          row.letterId === null;
+          row.letterId === null &&
+          row.nodeId === null;
       }
       return () => true;
     }
