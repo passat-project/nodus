@@ -62,9 +62,11 @@ export function PollOptionResult({
         >
           {option.votes}
         </span>
-        <span className="flex w-7 shrink-0 justify-end" aria-hidden>
-          {avatars.length > 0 ? <PollVoterFaces voters={avatars} /> : null}
-        </span>
+        {avatars.length > 0 ? (
+          <span className="flex w-7 shrink-0 justify-end" aria-hidden>
+            <PollVoterFaces voters={avatars} />
+          </span>
+        ) : null}
       </span>
       <span className="flex h-4 items-center justify-center" aria-hidden>
         <span
