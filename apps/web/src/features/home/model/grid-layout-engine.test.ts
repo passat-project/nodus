@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   compactVertical,
   computeGridRows,
+  getWidgetMinSize,
   moveItemWithSwap,
   rectsOverlap,
   resizeItem,
@@ -145,5 +146,17 @@ describe('grid-layout-engine', () => {
         expect(rectsOverlap(pushed[i]!, pushed[j]!)).toBe(false);
       }
     }
+  });
+
+  it('getWidgetMinSize и resizeItem ограничивают минимальную высоту графиков (minH=4) и KPI (minH=2)', () => {
+    expect(getWidgetMinSize('kpi')).toEqual({ minW: 2, minH: 2 });
+    expect(getWidgetMinSize('banner')).toEqual({ minW: 3, minH: 2 });
+    expect(getWidgetMinSize('chart')).toEqual({ minW: 3, minH: 4 });
+    expect(getWidgetMinSize('news_feed')).toEqual({ minW: 3, minH: 4 });
+
+    const chartGrid: GridRect[] = [{ i: 'c1', x: 0, y: 0, w: 6, h: 6 }];
+    const { minW, minH } = getWidgetMinSize('chart');
+    const resized = resizeItem(chartGrid, 'c1', 1, 2, 12, minW, minH);
+    expect(resized[0]).toMatchObject({ w: 3, h: 4 });
   });
 });

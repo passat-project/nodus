@@ -2,6 +2,7 @@ import type { DashboardPeriod, DashboardWidget } from '@nodus/contracts';
 
 import type { ActiveCrossFilter } from '../model/cross-filter.js';
 import {
+  buildCompactWidgets,
   sortWidgetsReadingOrder,
   type DualWingLayout,
   type WingWidget,
@@ -13,7 +14,7 @@ import { WidgetFrame } from '../widgets/widget-frame.js';
 const noopWidgetAction = () => {};
 
 interface DashboardAdaptiveViewProps {
-  mode: 'dual' | 'stack';
+  mode: 'dual' | 'compact' | 'stack';
   widgets: readonly DashboardWidget[];
   dualLayout: DualWingLayout | null;
   globalPeriod: DashboardPeriod;
@@ -98,6 +99,41 @@ export function DashboardAdaptiveView({
           crossFilters={crossFilters}
           onToggleCrossFilter={onToggleCrossFilter}
         />
+      </div>
+    );
+  }
+
+  if (mode === 'compact') {
+    const compactItems = buildCompactWidgets(widgets);
+    return (
+      <div
+        data-dashboard-layout="compact"
+        className="nodus-dashboard-grid grid min-w-0 flex-1 grid-cols-12 gap-4"
+        style={{ gridAutoRows: `${ROW_HEIGHT_PX}px` }}
+      >
+        {compactItems.map(({ widget, x, y, w, h }) => (
+          <div
+            key={widget.id}
+            data-grid-item-id={widget.id}
+            className="nodus-grid-item relative min-w-0"
+            style={{
+              gridColumn: `${x + 1} / span ${w}`,
+              gridRow: `${y + 1} / span ${h}`,
+            }}
+          >
+            <WidgetFrame
+              widget={widget}
+              globalPeriod={globalPeriod}
+              isEditing={false}
+              isSelected={false}
+              crossFilters={crossFilters}
+              onToggleCrossFilter={onToggleCrossFilter}
+              onSelect={noopWidgetAction}
+              onDuplicate={noopWidgetAction}
+              onRemove={noopWidgetAction}
+            />
+          </div>
+        ))}
       </div>
     );
   }

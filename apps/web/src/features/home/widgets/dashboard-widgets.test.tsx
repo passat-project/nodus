@@ -66,6 +66,31 @@ describe('Dashboard widgets (#1201)', () => {
     expect(mockNavigate).toHaveBeenCalledWith({ href: '/tasks' });
   });
 
+  it('KpiWidget при минимальной высоте h=2 рендерит компактный однострочный режим с дельтой без обрезки', () => {
+    const widget: Extract<DashboardWidget, { kind: 'kpi' }> = {
+      id: 'k-compact',
+      kind: 'kpi',
+      title: 'Входящие письма',
+      layout: { x: 0, y: 0, w: 3, h: 2 },
+      source: 'correspondence',
+      metric: 'letters_incoming',
+      period: '30d',
+      tone: 'chart-4',
+      icon: 'mail',
+    };
+    render(
+      <KpiWidget
+        widget={widget}
+        data={{ kind: 'kpi', value: 12, previousValue: 10, deltaPercent: -15 }}
+        isEditing={false}
+      />,
+    );
+    expect(screen.getByText('12')).toBeTruthy();
+    expect(screen.getByText('-15%')).toBeTruthy();
+    // В компактном режиме длинная подпись «к прошлому периоду» перенесена в title-тултип.
+    expect(screen.queryByText('к прошлому периоду')).toBeNull();
+  });
+
   it('ChartWidget рендерит все 5 типов графиков без ошибок', () => {
     const points = [
       { key: 'a', label: 'В работе', value: 12 },

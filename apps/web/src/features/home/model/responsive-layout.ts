@@ -4,6 +4,13 @@ import type { DashboardWidget } from '@nodus/contracts';
 export const DASHBOARD_STACK_MAX_PX = 760;
 
 /**
+ * Порог ширины контейнера (px) для ноутбуков и экранов с масштабом 125–150%
+ * (1366/1440px, 1920@150%): ниже 1160px ряды из ≥3 узких плиток (`w <= 4`, например
+ * 4 KPI) автоматически перестраиваются в 2×2 (`w = 6`), чтобы заголовки не резались.
+ */
+export const DASHBOARD_COMPACT_MAX_PX = 1160;
+
+/**
  * Порог ширины контейнера (px), начиная с которого включается двухпоточная
  * компоновка («Command Center»: два 12-колоночных крыла рядом) для 2K/Ultrawide.
  * При 2000px каждое крыло получает ~980px — комфортный диапазон 12-колоночной сетки.
@@ -14,7 +21,7 @@ export const DASHBOARD_DUAL_MIN_PX = 2000;
 const DUAL_MIN_TOTAL_ROWS = 12;
 
 /** Режим отображения дашборда в зависимости от ширины рабочей зоны и выбора пользователя. */
-export type DashboardLayoutMode = 'stack' | 'single' | 'dual';
+export type DashboardLayoutMode = 'stack' | 'compact' | 'single' | 'dual';
 
 /** Личное предпочтение отображения на широких экранах (`localStorage`). */
 export type WideLayoutPreference = 'dual' | 'single';
@@ -172,6 +179,70 @@ export function splitWidgetsIntoDualColumns(
   };
 }
 
+/** Виджет с адаптированными координатами `(x, y, w, h)` в компактном ноутбучном режиме. */
+export interface PlacedWidget {
+  readonly widget: DashboardWidget;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+/**
+ * Строит ноутбучную раскладку для рабочей зоны `760–1159 px` (#1201):
+ * перегруженные узкие секции (≥3 карточки шириной `w <= 4`, например 4 KPI в ряд)
+ * автоматически перестраиваются по 2 в ряд (`w = 6`), чтобы текст не обрезался;
+ * графики `8+4` и пары `6+6` сохраняют привычные пропорции.
+ */
+export function buildCompactWidgets(widgets: readonly DashboardWidget[]): PlacedWidget[] {
+  const bands = groupWidgetsIntoBands(widgets);
+  const placed: PlacedWidget[] = [];
+  let cursorY = 0;
+
+  for (const band of bands) {
+    const isDenseNarrowBand =
+      band.widgets.length >= 3 && band.widgets.every((widget) => widget.layout.w <= 4);
+
+    if (isDenseNarrowBand) {
+      for (let idx = 0; idx < band.widgets.length; idx += 2) {
+        const left = band.widgets[idx]!;
+        const right = band.widgets[idx + 1];
+        const rowH = Math.max(left.layout.h, right?.layout.h ?? 0);
+        placed.push({
+          widget: left,
+          x: 0,
+          y: cursorY,
+          w: right ? 6 : 12,
+          h: left.layout.h,
+        });
+        if (right) {
+          placed.push({
+            widget: right,
+            x: 6,
+            y: cursorY,
+            w: 6,
+            h: right.layout.h,
+          });
+        }
+        cursorY += rowH;
+      }
+    } else {
+      for (const widget of band.widgets) {
+        placed.push({
+          widget,
+          x: widget.layout.x,
+          y: cursorY + (widget.layout.y - band.minY),
+          w: widget.layout.w,
+          h: widget.layout.h,
+        });
+      }
+      cursorY += band.height;
+    }
+  }
+
+  return placed;
+}
+
 /**
  * Определяет активный режим раскладки дашборда по ширине контейнера,
  * режиму редактирования, числу секций и личному предпочтению пользователя.
@@ -188,6 +259,7 @@ export function resolveDashboardLayoutMode(params: {
   // В jsdom или до первого измерения DOM (width === 0) оставляем базовые 12 колонок.
   if (containerWidth <= 0) return 'single';
   if (containerWidth < DASHBOARD_STACK_MAX_PX) return 'stack';
+  if (containerWidth < DASHBOARD_COMPACT_MAX_PX) return 'compact';
   if (containerWidth >= DASHBOARD_DUAL_MIN_PX && canSplitDual && widePreference === 'dual') {
     return 'dual';
   }
