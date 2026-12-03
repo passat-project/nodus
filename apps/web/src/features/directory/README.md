@@ -368,8 +368,9 @@ DIRECTORY_POSITION_EXISTS`). В строке «шашка» меню (три г�
 - Эндпоинты — живые (`apps/api/src/modules/directory`): `GET /directory/users?limit=100`
   (курсор, `fetchAllUsers` листает все страницы), `GET /directory/users/:id`
   (UserCard), `GET /directory/presence` (только моки — в живом режиме WS presence
-  возвращает `online` / `away` / `offline`, #772; в списке сотрудников на аватаре
-  рисуется точка `online`/`away`, в профиле — чип «онлайн / отошёл / не в сети»),
+  возвращает `online` / `away` / `offline`, #772; в списке сотрудников и правой
+  панели отдела структуры на аватаре рисуется компактная точка `6 px`
+  `PresenceDot` `online`/`away` (#1225), в профиле — чип «онлайн / отошёл / не в сети»),
   `GET /directory/departments/tree?kind=` (лес корней DepartmentNode; единая
   константа `DEPARTMENTS_TREE_PATH` + страж-тест, моки синхронизированы),
   `POST/PATCH /directory/departments`, `GET/POST/PATCH/DELETE

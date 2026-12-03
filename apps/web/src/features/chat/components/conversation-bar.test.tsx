@@ -252,6 +252,11 @@ describe('ConversationBar — шапка личного чата (#972)', () => 
       </QueryClientProvider>,
     );
     expect(screen.getByText(ui.common.online)).not.toBeNull();
+    // На аватаре шапки личного чата также рендерится декоративная точка 8px (#1225).
+    const dot = document.querySelector('[data-presence="online"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.getAttribute('aria-hidden')).toBe('true');
+    expect(dot?.className).toContain('size-[8px]');
     usePresenceStore.getState().reset();
   });
 });

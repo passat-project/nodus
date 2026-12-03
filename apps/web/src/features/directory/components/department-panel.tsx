@@ -8,9 +8,9 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { structurePanelGroups } from '../lib/department-groups.js';
 import { DepartmentActionsMenu } from './department-actions-menu.js';
+import { EmployeePresenceAvatar } from './employee-presence-avatar.js';
 import { StructurePanelHeader } from './structure-panel-header.js';
 import { StructureSidePanel } from './structure-side-panel.js';
 
@@ -107,11 +107,7 @@ export function DepartmentPanel({
           highlighted && 'bg-accent/60',
         )}
       >
-        <PersonAvatar
-          name={person.displayName}
-          avatarUrl={person.avatarUrl}
-          className="size-6 shrink-0"
-        />
+        <EmployeePresenceAvatar user={person} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">{person.displayName}</span>
           <span className="block truncate text-xs text-muted-foreground">

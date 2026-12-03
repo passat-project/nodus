@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ConversationListItem } from '@nodus/contracts';
 
 import { stubLoadedImage } from '../../test/stub-loaded-image.js';
+import { usePresenceStore } from '../socket/presence-store.js';
 import { ConversationAvatar } from './conversation-avatar.js';
 
 /**
@@ -123,5 +124,40 @@ describe('ConversationAvatar — фото собеседника в личном
     );
     expect(avatarImg(container)).toBeNull();
     expect(fallbackText(container)).toBe('П');
+  });
+
+  it('presenceRing: точка 8px у личного чата, без точки у групп и Избранного (#1225)', () => {
+    usePresenceStore.getState().reset();
+    usePresenceStore.getState().setStatus('peer', 'online');
+    usePresenceStore.getState().setStatus(ME, 'online');
+
+    const direct = render(
+      <ConversationAvatar conversation={conv()} meId={ME} presenceRing="card" />,
+    );
+    const dot = direct.container.querySelector('[data-presence="online"]');
+    expect(dot).not.toBeNull();
+    expect(dot?.className).toContain('size-[8px]');
+    cleanup();
+
+    // Группа — без точки присутствия (там свой глиф типа).
+    const group = render(
+      <ConversationAvatar conversation={conv({ type: 'group' })} meId={ME} presenceRing="card" />,
+    );
+    expect(group.container.querySelector('[data-presence]')).toBeNull();
+    cleanup();
+
+    // «Избранное» (чат с собой) — без точки присутствия.
+    const notes = render(
+      <ConversationAvatar
+        conversation={conv({
+          membersCount: 1,
+          membersPreview: [{ id: ME, displayName: 'Я', avatarUrl: null }],
+        })}
+        meId={ME}
+        presenceRing="card"
+      />,
+    );
+    expect(notes.container.querySelector('[data-presence]')).toBeNull();
+    usePresenceStore.getState().reset();
   });
 });

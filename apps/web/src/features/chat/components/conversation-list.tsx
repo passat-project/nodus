@@ -215,7 +215,12 @@ export function ConversationList({
             active && 'bg-accent/60 hover:bg-accent/60',
           )}
         >
-          <ConversationAvatar conversation={conversation} meId={meId} className="size-9" />
+          <ConversationAvatar
+            conversation={conversation}
+            meId={meId}
+            className="size-9"
+            presenceRing={active ? 'accent' : 'card'}
+          />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1">
