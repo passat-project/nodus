@@ -84,6 +84,16 @@ export function extractDeps(ast: FormulaNode): FormulaDependency[] {
         if (node.filter) visit(node.filter, true);
         return;
       }
+      case 'registry_lookup': {
+        add({
+          kind: 'registry_lookup',
+          registryId: node.registryId,
+          registryScope: node.scope ?? 'all',
+          number: node.returnAttr,
+        });
+        visit(node.lookup, inFilter);
+        return;
+      }
     }
   };
   visit(ast);

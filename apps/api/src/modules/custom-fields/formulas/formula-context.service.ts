@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { FormulaAggregateFrom, FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import { FORMULA_LIMITS } from '@nodus/contracts';
 import type { FormulaRecord, FormulaResolver, FormulaSingleSource } from '@nodus/formula-engine';
@@ -6,6 +6,10 @@ import type { FormulaRecord, FormulaResolver, FormulaSingleSource } from '@nodus
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { DictionaryItemRef } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_FORMULA_VALUES,
+  type RegistryFormulaValues,
+} from '../../registries/ports/registry-formula-values.port.js';
 import {
   RECORD_VALUES_READER,
   type FormulaRecordData,
@@ -16,6 +20,12 @@ import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
 import { buildDepKeys, type FormulaDepKey } from './formula-dep-keys.js';
 import { companyRecord, neededSources, resolveRefSource } from './formula-context.helpers.js';
+import {
+  folderChainOf,
+  nearestFolderOf,
+  preloadRegistryLookups,
+  withOverride,
+} from './formula-context.registries.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 import { FormulaValuesService } from './formula-values.service.js';
 
@@ -70,6 +80,9 @@ export class FormulaContextService {
     @Inject(RECORD_VALUES_READER) private readonly reader: RecordValuesReader,
     @Inject(FORMULA_ENGINE) private readonly engine: FormulaEngine,
     private readonly values: FormulaValuesService,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_FORMULA_VALUES))
+    private readonly registries?: RegistryFormulaValues,
   ) {}
 
   /** Контекст хоста; null — записи нет или она не видна актору (404). */
@@ -150,20 +163,8 @@ export class FormulaContextService {
       related.set(key, rows);
     }
 
-    const company = companyRecord(snapshot);
-
-    // Справочники — одной пачкой по всем записям, которые увидят формулы.
-    const records: Pick<FormulaRecordData, 'values'>[] = [
-      host,
-      ...(project ? [project] : []),
-      ...(parent ? [parent] : []),
-    ];
-    records.push(...nodes.values());
-    for (const rows of related.values()) records.push(...rows);
-    records.push(company);
-    const items = await this.values.loadItems(records, snapshot.byId, tx, cache.items);
-
-    // Цели атрибутов-ссылок — лениво (по номеру), с кэшем на контекст.
+    // Цели атрибутов-ссылок — предзагружаем ДО пачки справочников (иначе
+    // enum/multienum у целевой записи не попадут в items и отдадутся UUID).
     const refCache = new Map<number, FormulaRecordData | null>();
     const refRecord = async (number: number): Promise<FormulaRecordData | null> => {
       const cached = refCache.get(number);
@@ -182,38 +183,41 @@ export class FormulaContextService {
       }
     }
 
+    // Строки реестров для узлов ВПР (`registry_lookup`, #636) — предзагружаем
+    // ДО `loadItems`, чтобы значения списков в найденных строках гидрировались по именам.
+    const registryLookupCache = await preloadRegistryLookups(
+      this.registries,
+      deps,
+      hostKind,
+      host,
+      actor,
+      tx,
+    );
+
+    const company = companyRecord(snapshot);
+
+    // Справочники — одной пачкой по всем записям, которые увидят формулы
+    // (включая предзагруженные цели атрибутов-ссылок и строки реестров ВПР).
+    const records: Pick<FormulaRecordData, 'values'>[] = [
+      host,
+      ...(project ? [project] : []),
+      ...(parent ? [parent] : []),
+    ];
+    records.push(...nodes.values());
+    for (const rows of related.values()) records.push(...rows);
+    for (const rows of registryLookupCache.values()) records.push(...rows);
+    for (const target of refCache.values()) {
+      if (target) records.push(target);
+    }
+    records.push(company);
+    const items = await this.values.loadItems(records, snapshot.byId, tx, cache.items);
+
     const toRecord = (data: FormulaRecordData | null): FormulaRecord | null =>
       data ? this.values.toRecord(data, snapshot.byNumber, items) : null;
     const hostRecord = this.values.toRecord(host, snapshot.byNumber, items);
 
-    const chainOf = (kindId: string): FormulaRecordData[] => {
-      // Цепочка — ПРЕДКИ (сама запись — `self`, Р2/Р6): у папки-хоста
-      // начинается с родителя, у задачи — с её узла.
-      const chain: FormulaRecordData[] = [];
-      let currentId: string | null = hostKind === 'node' ? host.parentId : host.nodeId;
-      const guard = new Set<string>();
-      while (currentId && !guard.has(currentId)) {
-        guard.add(currentId);
-        const node = nodes.get(currentId);
-        if (!node) break;
-        if (node.placeId === kindId) chain.push(node);
-        currentId = node.parentId;
-      }
-      return chain.reverse();
-    };
-
-    const nearestFolder = (kindId: string): FormulaRecordData | null => {
-      let currentId: string | null = hostKind === 'node' ? host.id : host.nodeId;
-      const guard = new Set<string>();
-      while (currentId && !guard.has(currentId)) {
-        guard.add(currentId);
-        const node = nodes.get(currentId);
-        if (!node) return null;
-        if (node.placeId === kindId) return node;
-        currentId = node.parentId;
-      }
-      return null;
-    };
+    const chainOf = (kindId: string) => folderChainOf(hostKind, host, nodes, kindId);
+    const nearestFolder = (kindId: string) => nearestFolderOf(hostKind, host, nodes, kindId);
 
     const visibleParent = (): FormulaRecordData | null => {
       // Р7 (в): родитель — только тот же проект и не конфиденциальный.
@@ -256,6 +260,12 @@ export class FormulaContextService {
             : selector.kind === 'node_tasks'
               ? (related.get('node_tasks') ?? [])
               : (related.get(`relations:${selector.relation}:${selector.direction}`) ?? []);
+        return rows
+          .map((row) => this.values.toRecord(row, snapshot.byNumber, items))
+          .filter((record): record is FormulaRecord => record !== null);
+      },
+      selectRegistry: (registryId: string, scope) => {
+        const rows = registryLookupCache.get(`${registryId}:${scope}`) ?? [];
         return rows
           .map((row) => this.values.toRecord(row, snapshot.byNumber, items))
           .filter((record): record is FormulaRecord => record !== null);
@@ -352,20 +362,4 @@ export class FormulaContextService {
     }
     return kept;
   }
-}
-
-/** Подмена места (move-preview): дерево/узел задачи как после переноса. */
-function withOverride(
-  record: FormulaRecordData,
-  override: FormulaPreviewOverride | undefined,
-): FormulaRecordData {
-  if (!override) return record;
-  const nodeId = override.taskNode?.[record.id];
-  const parentId = override.nodeParent?.[record.id];
-  if (nodeId === undefined && parentId === undefined) return record;
-  return {
-    ...record,
-    ...(nodeId === undefined ? {} : { nodeId }),
-    ...(parentId === undefined ? {} : { parentId }),
-  };
 }

@@ -26,6 +26,7 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
+import { useRegistries } from '../../../../../shared/registries/api/registries-api.js';
 import { PanelField, SwitchRow } from '../../../../../shared/ui/panel/panel-kit.js';
 import { PeopleField } from '../../../../../shared/ui/people-field.js';
 import { newCatalogStep } from '../../../model/step-model.js';
@@ -43,6 +44,8 @@ const STEP_KINDS: readonly CatalogStepKind[] = [
   'notify',
   'post_message',
   'create_tasks',
+  'add_registry_row',
+  'update_registry_row',
 ];
 
 /**
@@ -191,6 +194,9 @@ function RuleEventEditor({
 }) {
   const r = ui.automation.rulesUi;
   const definitions = (useCustomFieldDefinitions(category).data ?? []) as CustomFieldDefinition[];
+  const { data: registries = [] } = useRegistries({
+    enabled: event.kind === 'registry_row_created',
+  });
   const stages = doc.stages;
   const make = (kind: (typeof RECORD_RULE_EVENTS)[number]): WorkflowRuleEvent => {
     switch (kind) {
@@ -201,6 +207,8 @@ function RuleEventEditor({
           kind,
           field: definitions[0] ? customFieldKey(definitions[0].id) : ('cf.' as never),
         };
+      case 'registry_row_created':
+        return { kind, registryId: '' };
       default:
         return { kind };
     }
@@ -258,6 +266,24 @@ function RuleEventEditor({
             {definitions.map((d) => (
               <SelectItem key={d.id} value={customFieldKey(d.id)}>
                 {d.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ) : null}
+      {event.kind === 'registry_row_created' ? (
+        <Select
+          value={event.registryId || undefined}
+          disabled={readOnly}
+          onValueChange={(registryId) => onChange({ kind: 'registry_row_created', registryId })}
+        >
+          <SelectTrigger className="w-56 min-w-0" aria-label={ui.registries.steps.pickRegistry}>
+            <SelectValue placeholder={ui.registries.steps.pickRegistry} />
+          </SelectTrigger>
+          <SelectContent position="popper" className="nokey">
+            {registries.map((reg) => (
+              <SelectItem key={reg.id} value={reg.id}>
+                {reg.name}
               </SelectItem>
             ))}
           </SelectContent>

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   normalizeTypeConfig,
@@ -12,6 +12,7 @@ import {
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -40,6 +41,7 @@ export class SavedViewsService {
     private readonly repo: SavedViewsRepository,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
+    @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
   ) {}
 
   async create(user: AuthUser, body: CreateSavedViewBody): Promise<SavedView> {
@@ -66,7 +68,8 @@ export class SavedViewsService {
     frame:
       | { kind: 'journal'; entity?: ListEntity }
       | { kind: 'project'; projectId: string; entity?: ListEntity }
-      | { kind: 'type'; typeId: string },
+      | { kind: 'type'; typeId: string }
+      | { kind: 'registry'; registryId: string },
   ): Promise<SavedView[]> {
     if (frame.kind === 'journal') {
       return (await this.repo.personalOf(user.id, frame.entity)).map(savedViewDto);
@@ -74,6 +77,12 @@ export class SavedViewsService {
     if (frame.kind === 'type') {
       this.assertWorkflowManage(user);
       return (await this.repo.typeDefaults([frame.typeId])).map(savedViewDto);
+    }
+    if (frame.kind === 'registry') {
+      if (this.registries && !(await this.registries.canViewRegistry(frame.registryId, user))) {
+        throw DomainException.notFound('Registry not found');
+      }
+      return (await this.repo.personalInRegistry(user.id, frame.registryId)).map(savedViewDto);
     }
     const role = await this.frameRole(user, frame.projectId);
     if (role === 'hidden') throw DomainException.notFound('Project not found');
@@ -109,6 +118,15 @@ export class SavedViewsService {
     level: ReturnType<typeof resolveLevel>,
   ): Promise<void> {
     if (body.scope.kind === 'journal') return; // личная в журнале — любой
+    if (body.scope.kind === 'registry') {
+      if (
+        this.registries &&
+        !(await this.registries.canViewRegistry(body.scope.registryId, user))
+      ) {
+        throw DomainException.notFound('Registry not found');
+      }
+      return;
+    }
     if (body.scope.kind === 'type_default') {
       this.assertWorkflowManage(user);
       return;

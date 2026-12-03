@@ -275,10 +275,16 @@ function fieldPredicateSql(
         eq = Prisma.sql`${numericGuard(rawText)} = ${value}::numeric`;
       } else if (def.type === 'bool') {
         if (value !== true) invalid(predicate.field, 'value_type_mismatch');
-        eq = Prisma.sql`${v} = 'true'::jsonb`;
+        // `@>` задействует GIN-индекс `jsonb_path_ops` на больших таблицах (10k+ строк).
+        eq = Prisma.sql`${ctx.cfColumn} @> ${JSON.stringify({ [fieldId]: true })}::jsonb`;
       } else {
         if (typeof value !== 'string') invalid(predicate.field, 'value_type_mismatch');
-        eq = Prisma.sql`${rawText} = ${value}::text`;
+        // Для `eq` по скалярной строке `@>` использует GIN `jsonb_path_ops`;
+        // для `ne` оставляем text-сравнение (отрицание @> всё равно не индексное).
+        eq =
+          predicate.op === 'eq'
+            ? Prisma.sql`${ctx.cfColumn} @> ${JSON.stringify({ [fieldId]: value })}::jsonb`
+            : Prisma.sql`${rawText} = ${value}::text`;
       }
       return predicate.op === 'eq' ? eq : Prisma.sql`(NOT (${filled} AND ${eq}))`;
     }

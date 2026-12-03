@@ -163,6 +163,7 @@ export function draftOf(
       processTypeIds: [...definition.bindings.processTypeIds],
       projectTypeIds: [...definition.bindings.projectTypeIds],
       nodeKindIds: [...definition.bindings.nodeKindIds],
+      registryIds: [...definition.bindings.registryIds],
       employeeCard: definition.bindings.employeeCard,
     },
     bindingFormulas: definition.type === 'counter' ? {} : { ...(definition.bindingFormulas ?? {}) },

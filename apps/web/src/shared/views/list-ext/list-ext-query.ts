@@ -85,4 +85,5 @@ export const GROUPABLE_SYSTEM_FIELDS: Record<ListEntity, readonly ListSystemFiel
     'type',
   ],
   folder: ['name', 'kind', 'createdAt'],
+  registry_row: ['createdAt', 'author', 'project', 'folder', 'task', 'voided'],
 };

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   workflowRuleRunReasonSchema,
   workflowRuleRunStatusSchema,
@@ -16,6 +16,10 @@ import {
   LETTER_REF_READER,
   type LetterRefReader,
 } from '../../correspondence/ports/letter-ref-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import {
@@ -38,6 +42,7 @@ const storedReportSchema = z.array(
 interface RecordNames {
   task: Map<string, string>;
   letter: Map<string, string>;
+  registryRow: Map<string, string>;
 }
 
 /** Запись в деталях отказа шага (`reason.details.record` журнала). */
@@ -74,6 +79,9 @@ export class WorkflowRulesService {
     private readonly txRunner: TransactionRunner,
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Inject(LETTER_REF_READER) private readonly letters: LetterRefReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   /** `GET /workflows/:id/rules/:ruleId/runs` — последние запуски правила. */
@@ -130,9 +138,13 @@ export class WorkflowRulesService {
       recordKind,
       recordId: row.recordId,
       recordName:
-        recordKind === 'task' || recordKind === 'letter'
-          ? (names[recordKind].get(row.recordId) ?? null)
-          : null,
+        recordKind === 'task'
+          ? (names.task.get(row.recordId) ?? null)
+          : recordKind === 'letter'
+            ? (names.letter.get(row.recordId) ?? null)
+            : recordKind === 'registry_row'
+              ? (names.registryRow.get(row.recordId) ?? null)
+              : null,
       eventId: row.eventId,
       status: status.success ? status.data : 'failed',
       reason: reason && reason.success ? this.reasonOf(reason.data, names) : null,
@@ -180,9 +192,11 @@ export class WorkflowRulesService {
   ): Promise<RecordNames> {
     const taskIds = new Set<string>();
     const letterIds = new Set<string>();
+    const registryRowIds = new Set<string>();
     const collect = (kind: string, id: string): void => {
       if (kind === 'task') taskIds.add(id);
       else if (kind === 'letter') letterIds.add(id);
+      else if (kind === 'registry_row') registryRowIds.add(id);
     };
     for (const row of rows) {
       collect(row.recordKind, row.recordId);
@@ -198,25 +212,33 @@ export class WorkflowRulesService {
       }
     }
     const viewer = { id: user.id, permissions: user.permissions };
-    const [taskRefs, taskVisible, letterRefs, letterVisible] = await Promise.all([
+    const [taskRefs, taskVisible, letterRefs, letterVisible, rowRefs] = await Promise.all([
       taskIds.size > 0 ? this.tasks.refs([...taskIds]) : [],
       taskIds.size > 0 ? this.tasks.visibleForMany([...taskIds], viewer) : new Set<string>(),
       letterIds.size > 0 ? this.letters.refs([...letterIds]) : [],
       letterIds.size > 0 ? this.letters.visibleForMany([...letterIds], viewer) : new Set<string>(),
+      registryRowIds.size > 0 && this.registries
+        ? this.registries.rowRefsFor(viewer, [...registryRowIds])
+        : [],
     ]);
-    const names: RecordNames = { task: new Map(), letter: new Map() };
+    const names: RecordNames = { task: new Map(), letter: new Map(), registryRow: new Map() };
     for (const ref of taskRefs) {
       if (taskVisible.has(ref.id)) names.task.set(ref.id, ref.name);
     }
     for (const ref of letterRefs) {
       if (letterVisible.has(ref.id)) names.letter.set(ref.id, ref.name);
     }
+    for (const ref of rowRefs) {
+      names.registryRow.set(ref.id, ref.name);
+    }
     return names;
   }
 }
 
 function namesOfKind(names: RecordNames, kind: string): Map<string, string> {
-  return kind === 'letter' ? names.letter : names.task;
+  if (kind === 'letter') return names.letter;
+  if (kind === 'registry_row') return names.registryRow;
+  return names.task;
 }
 
 function stateOf(row: RuleStateRow): WorkflowRuleState {

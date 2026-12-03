@@ -12,6 +12,7 @@ import { CorrespondencePortsModule } from '../correspondence/correspondence-port
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
+import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { NumberSeriesService } from './numbering/number-series.service.js';
 import { NumberSeriesStoreProvider } from './numbering/number-series.provider.js';
@@ -84,6 +85,7 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     forwardRef(() => TasksPortsModule),
     forwardRef(() => ProjectsPortsModule),
     forwardRef(() => CorrespondencePortsModule),
+    forwardRef(() => RegistriesPortsModule),
   ],
   providers: [
     RoleMembershipProvider,

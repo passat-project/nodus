@@ -61,6 +61,7 @@ const NODE_ATTRIBUTE: CustomFieldDefinition = {
     processTypeIds: [],
     projectTypeIds: [],
     nodeKindIds: [NODE_KIND],
+    registryIds: [],
     employeeCard: false,
   },
   sortOrder: 0,

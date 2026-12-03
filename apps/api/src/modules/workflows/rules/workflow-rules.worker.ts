@@ -162,7 +162,9 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
           // одной записи («оба последних поручения закрылись») идут по
           // очереди — второе видит новый статус и пропускается условием, а не
           // падает на переходе, засчитывая сбой автоотключения.
-          if (recordKind !== 'node') await this.engine.lock(tx, recordId, recordKind);
+          if (recordKind !== 'node' && recordKind !== 'registry_row') {
+            await this.engine.lock(tx, recordId, recordKind);
+          }
           if (await this.repo.findRun(ruleId, recordId, eventId, tx)) return 'duplicate';
           const runtime = await this.conditions.runtime(tx, host, actor);
           for (const [index, condition] of enabled.conditions.entries()) {

@@ -28,6 +28,7 @@ export const customFieldModuleSchema = z.enum([
   'letter',
   'project',
   'node',
+  'registry',
   'company',
   'employee',
 ]);
@@ -57,17 +58,20 @@ export const customFieldTypeSchema = z.enum([
   'task',
   'letter',
   'node',
+  'registry_row',
   'link',
   'counter',
 ]);
 export type CustomFieldType = z.infer<typeof customFieldTypeSchema>;
 
-/** Настройки типа: точность числа, валюта денег, справочник списка. */
+/** Настройки типа: точность числа, валюта денег, справочник списка, целевой реестр. */
 export const customFieldSettingsSchema = z
   .object({
     precision: z.number().int().min(0).max(6).optional(),
     currencyId: z.uuid().nullable().optional(),
     dictionaryId: z.uuid().optional(),
+    /** Идентификатор целевого реестра для типа `registry_row` (#636, неизменен после создания). */
+    registryId: z.uuid().optional(),
   })
   .strict();
 export type CustomFieldSettings = z.infer<typeof customFieldSettingsSchema>;
@@ -109,6 +113,8 @@ export const customFieldBindingsSchema = z
     projectTypeIds: z.array(z.uuid()).max(200),
     /** Виды папок (форма вида, окно создания папки). */
     nodeKindIds: z.array(z.uuid()).max(200),
+    /** Реестры (#636: колонки и формы строк реестров). */
+    registryIds: z.array(z.uuid()).max(200).default([]),
     /** Карточка сотрудника (#814) — место использования без цели: атрибут
      *  появляется у всех сотрудников, значение у каждого своё и вводится
      *  вручную. Один атрибут может стоять и здесь, и в местах-записях:
@@ -122,6 +128,7 @@ export const EMPTY_CUSTOM_FIELD_BINDINGS: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  registryIds: [],
   employeeCard: false,
 };
 
@@ -245,16 +252,18 @@ export const customFieldUsageSchema = z.object({
     counterparty: z.number().int().min(0),
     /** Карточки сотрудников (#814): значения в `users.custom_fields`. */
     employee: z.number().int().min(0),
+    /** Строки реестров (#636): значения в `registry_rows.custom_fields`. */
+    registryRow: z.number().int().min(0).default(0),
   }),
   /** Формы, где атрибут стоит слотом: формы создания типов процессов
-   *  (`task`/`letter`), формы типов проектов и формы видов папок.
+   *  (`task`/`letter`), формы типов проектов, формы видов папок и формы реестров.
    *  `draft` — форма создания непубликуемого черновика процесса: удаление
    *  она не блокирует, но окно последствий обязано её показать (Review
    *  Focus §9 #631). */
   forms: z.array(
     z
       .object({
-        kind: z.enum(['task', 'letter', 'project_type', 'node_kind']),
+        kind: z.enum(['task', 'letter', 'project_type', 'node_kind', 'registry_kind']),
         name: z.string().min(1),
         draft: z.boolean(),
       })
@@ -262,12 +271,13 @@ export const customFieldUsageSchema = z.object({
   ),
   /** Опубликованные маршруты с `cf.<id>` в окне, гейте или условии решающего. */
   workflows: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
-  /** Места привязки (типы задач/писем, типы проектов, виды папок) и
+  /** Места привязки (типы задач/писем, типы проектов, виды папок, реестры) и
    *  «Карточка сотрудника» (#814) — место без цели. */
   bindings: z.object({
     processTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     projectTypes: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
     nodeKinds: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()),
+    registries: z.array(z.object({ id: z.uuid(), name: z.string().min(1) }).strict()).default([]),
     /** Карточка сотрудника отмечена в «Где используется». */
     employeeCard: z.boolean(),
   }),
@@ -374,7 +384,12 @@ export const reorderCustomFieldsBodySchema = z
 export type ReorderCustomFieldsBody = z.infer<typeof reorderCustomFieldsBodySchema>;
 
 /** Вид места привязки в пути API (`PUT/DELETE .../bindings/:kind/:targetId`). */
-export const customFieldBindingKindSchema = z.enum(['process-type', 'project-type', 'node-kind']);
+export const customFieldBindingKindSchema = z.enum([
+  'process-type',
+  'project-type',
+  'node-kind',
+  'registry-kind',
+]);
 export type CustomFieldBindingKind = z.infer<typeof customFieldBindingKindSchema>;
 
 /** `PUT /custom-fields/definitions/:id/company-value` — значение глобальной

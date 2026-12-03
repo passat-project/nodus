@@ -36,6 +36,10 @@ export function formulaHostPath(host: FormulaHost): string {
       if (!host.projectId) throw new Error('formula host node requires projectId');
       return `/projects/${host.projectId}/nodes/${host.id}`;
     }
+    case 'registry_row': {
+      if (!host.projectId) return `/registries/${host.id}`;
+      return `/registries/${host.projectId}/rows/${host.id}`;
+    }
   }
 }
 

@@ -36,7 +36,7 @@ export interface RuleStateRow {
 export interface RuleRunWrite {
   workflowId: string;
   ruleId: string;
-  recordKind: 'task' | 'letter' | 'node';
+  recordKind: 'task' | 'letter' | 'node' | 'registry_row';
   recordId: string;
   eventId: string;
   status: WorkflowRuleRunStatus;
@@ -121,6 +121,24 @@ export class WorkflowRulesRepository {
     for (const row of rows) {
       for (const rule of this.parseRules(row.rules, row.id)) {
         if (nodeKindIdOf(rule.event) === kindId) found.push({ workflowId: row.id, rule });
+      }
+    }
+    return found;
+  }
+
+  /** Правила, слушающие добавление строки в указанный реестр (`registry_row_created`, #636). */
+  async rulesForRegistry(registryId: string, tx?: TransactionClient): Promise<NodeKindRule[]> {
+    const rows = await (tx ?? this.prisma).workflow.findMany({
+      where: { publishedAt: { not: null } },
+      select: { id: true, rules: true },
+      orderBy: { id: 'asc' },
+    });
+    const found: NodeKindRule[] = [];
+    for (const row of rows) {
+      for (const rule of this.parseRules(row.rules, row.id)) {
+        if (rule.event.kind === 'registry_row_created' && rule.event.registryId === registryId) {
+          found.push({ workflowId: row.id, rule });
+        }
       }
     }
     return found;

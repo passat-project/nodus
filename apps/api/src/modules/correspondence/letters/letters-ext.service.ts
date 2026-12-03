@@ -144,12 +144,17 @@ export class LettersExtService {
         ? requiresMyActionSql(user.id, canRegister, journalStages.registrarStageIds)
         : null;
 
+    // Группы и итоги считаем только на первой странице (без курсора).
     const [page, groupsRow, totalsRow] = await Promise.all([
       useDefaultOrder
         ? this.ext.defaultJournalPage(where, prioritySql, cursor, q.limit)
         : this.ext.page(where, sorts, cursor, q.limit, ctx),
-      ext.group ? this.ext.groups(where, ext.group.field, ext.totals, ctx) : Promise.resolve(null),
-      ext.totals.length > 0 ? this.ext.totals(where, ext.totals, ctx) : Promise.resolve(null),
+      !cursor && ext.group
+        ? this.ext.groups(where, ext.group.field, ext.totals, ctx)
+        : Promise.resolve(null),
+      !cursor && ext.totals.length > 0
+        ? this.ext.totals(where, ext.totals, ctx)
+        : Promise.resolve(null),
     ]);
 
     const hasMore = page.ids.length > q.limit;

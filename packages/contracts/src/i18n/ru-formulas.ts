@@ -97,6 +97,12 @@ export const formulasStrings = {
       kind: 'Тип папки',
       createdAt: 'Папка создана',
     },
+    registry_row: {
+      createdAt: 'Строка создана',
+      createdBy: 'Автор строки',
+      voided: 'Аннулирована',
+      voidReason: 'Причина аннулирования',
+    },
   },
   /** Формула типа/вида: блок в настройках места и его диалог. */
   typeFormula: {

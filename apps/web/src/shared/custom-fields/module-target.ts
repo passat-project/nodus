@@ -31,6 +31,8 @@ export function boundToModuleTarget(
         : bindings.projectTypeIds.length > 0;
     case 'node':
       return targetId ? bindings.nodeKindIds.includes(targetId) : bindings.nodeKindIds.length > 0;
+    case 'registry':
+      return targetId ? bindings.registryIds.includes(targetId) : bindings.registryIds.length > 0;
   }
 }
 

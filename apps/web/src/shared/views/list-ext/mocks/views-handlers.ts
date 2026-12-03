@@ -197,7 +197,7 @@ export const viewsHandlers = [
 
   http.post('/api/v1/views/export', async ({ request }) => {
     const body = (await request.json()) as CreateSavedViewBody;
-    const source = await rowsOfExport(body.entity);
+    const source = await rowsOfExport(body.entity === 'registry_row' ? 'task' : body.entity);
     const ext = applyMockExt<FolderListItem>({
       rows: source.items,
       filter: body.filter,

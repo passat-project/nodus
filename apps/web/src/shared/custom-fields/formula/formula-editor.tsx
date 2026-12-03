@@ -15,9 +15,11 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { FormulaAggregateDialog } from './formula-aggregate-dialog.js';
 import { FormulaFunctionsPanel } from './formula-functions-panel.js';
 import { FormulaLine } from './formula-line.js';
+import { FormulaLookupDialog } from './formula-lookup-dialog.js';
 import { FormulaPalette } from './formula-palette.js';
 import { previewText } from './formula-preview.js';
 import { FormulaRemoveDialog } from './formula-remove-dialog.js';
+import { nextChipKey } from './formula-text.js';
 import { useFormulaEditor } from './use-formula-editor.js';
 import type { FormulaHost } from './formula-api.js';
 
@@ -93,6 +95,7 @@ export function FormulaEditor({
     autocomplete,
     insertText,
     insertField,
+    insertChip,
     applyAutocomplete,
     handleInput,
     handleKeyDown,
@@ -110,6 +113,7 @@ export function FormulaEditor({
     onClose,
   });
   const [removeOpen, setRemoveOpen] = useState(false);
+  const [lookupOpen, setLookupOpen] = useState(false);
   // Формула типа/вида наследуется из настроек атрибута: в записи она
   // просматривается (правка «для всех» из записи запрещена, решение владельца
   // по #632), но поверх можно СОЗДАТЬ свою формулу этой записи (Р1: своя
@@ -255,6 +259,7 @@ export function FormulaEditor({
                   <FormulaFunctionsPanel
                     onInsertText={insertText}
                     onOpenAggregate={() => openNewAggregate(null)}
+                    onOpenLookup={() => setLookupOpen(true)}
                   />
                 </div>
               )}
@@ -294,6 +299,19 @@ export function FormulaEditor({
         onClose={closeAggregateDialog}
         onApply={applyAggregate}
       />
+      {lookupOpen ? (
+        <FormulaLookupDialog
+          open
+          initial={null}
+          ownDefinitions={ownDefinitions}
+          allDefinitions={definitions.data ?? []}
+          onClose={() => setLookupOpen(false)}
+          onApply={(lookup) => {
+            insertChip({ type: 'registry_lookup', key: nextChipKey(), lookup });
+            setLookupOpen(false);
+          }}
+        />
+      ) : null}
       <FormulaRemoveDialog
         open={removeOpen}
         pending={remove.isPending}

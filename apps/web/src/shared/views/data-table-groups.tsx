@@ -20,6 +20,7 @@ export function GroupHeaderRow({
   label,
   group,
   totalsDefs,
+  fieldLabels,
   collapsed,
   onToggle,
 }: {
@@ -27,6 +28,8 @@ export function GroupHeaderRow({
   group: ListGroupBucket | undefined;
   /** Описания итогов (подписи fn) в том же порядке. */
   totalsDefs: readonly ListTotal[];
+  /** Карта ключ поля → человекочитаемое название для подписи итогов. */
+  fieldLabels?: Readonly<Record<string, string>>;
   collapsed: boolean;
   onToggle: () => void;
 }) {
@@ -66,7 +69,7 @@ export function GroupHeaderRow({
               key={`${total.fn}-${defField(totalsDefs[i])}`}
               className="font-mono text-label-xs whitespace-nowrap text-muted-foreground tabular-nums"
             >
-              {fnLabel(totalsDefs[i])} {formatTypedTotal(total.value, totalsDefs[i])}
+              {fnLabel(totalsDefs[i], fieldLabels)} {formatTypedTotal(total.value, totalsDefs[i])}
             </span>
           ))}
         </span>
@@ -75,20 +78,24 @@ export function GroupHeaderRow({
   );
 }
 
-/** Подпись агрегата итога (I15 — словарь, не fn-имя). */
-function fnLabel(total: ListTotal | undefined): string {
+/** Подпись агрегата итога (I15 — словарь, не fn-имя), с именем поля если передано. */
+function fnLabel(
+  total: ListTotal | undefined,
+  fieldLabels?: Readonly<Record<string, string>>,
+): string {
   const t = ui.lists.panel;
   if (!total) return '';
-  switch (total.fn) {
-    case 'count':
-      return t.totalCount;
-    case 'sum':
-      return t.sum;
-    case 'min':
-      return t.min;
-    case 'max':
-      return t.max;
-  }
+  const fnText =
+    total.fn === 'count'
+      ? t.totalCount
+      : total.fn === 'sum'
+        ? t.sum
+        : total.fn === 'min'
+          ? t.min
+          : t.max;
+  if (total.fn === 'count') return fnText;
+  const fieldName = fieldLabels?.[total.field];
+  return fieldName ? `${fnText} (${fieldName})` : fnText;
 }
 
 /** Ключ итога (у count поля нет). */
@@ -108,9 +115,12 @@ function formatTypedTotal(value: ListTotalValue['value'], def: ListTotal | undef
 export function TotalsRow({
   totals,
   totalsDefs,
+  fieldLabels,
 }: {
   totals: readonly ListTotalValue[];
   totalsDefs: readonly ListTotal[];
+  /** Карта ключ поля → человекочитаемое название для подписи итогов. */
+  fieldLabels?: Readonly<Record<string, string>>;
 }) {
   if (totals.length === 0) return null;
   return (
@@ -127,7 +137,7 @@ export function TotalsRow({
             key={`${total.fn}-${defField(totalsDefs[i]) || i}`}
             className="font-mono text-label-xs whitespace-nowrap text-foreground tabular-nums"
           >
-            {fnLabel(totalsDefs[i])}: {formatTypedTotal(total.value, totalsDefs[i])}
+            {fnLabel(totalsDefs[i], fieldLabels)}: {formatTypedTotal(total.value, totalsDefs[i])}
           </span>
         ))}
       </span>

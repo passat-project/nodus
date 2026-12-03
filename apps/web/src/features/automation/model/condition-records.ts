@@ -35,6 +35,8 @@ export function recordsModuleOf(
       return 'project';
     case 'project_folders':
       return 'node';
+    case 'replies':
+      return 'letter';
     case 'ref_field':
       return refFieldType ? (REF_FIELD_MODULE[refFieldType] ?? null) : null;
     case 'created_from_this':

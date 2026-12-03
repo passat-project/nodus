@@ -20,6 +20,8 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import { useRegistries } from '../../../../../shared/registries/api/registries-api.js';
+
 const RELATION_KINDS = formulaRelationKindSchema.options;
 const RELATION_DIRECTIONS = formulaRelationDirectionSchema.options;
 const NO_FOLDER_TYPE = '__any__';
@@ -45,6 +47,7 @@ export function SubjectParams({
   patch: (patch: Record<string, unknown>) => void;
 }) {
   const t = ui.automation.condition;
+  const { data: registries = [] } = useRegistries({ enabled: subject.kind === 'registry_rows' });
 
   if (subject.kind === 'relations') {
     return (
@@ -129,6 +132,47 @@ export function SubjectParams({
           ))}
         </SelectContent>
       </Select>
+    );
+  }
+
+  if (subject.kind === 'registry_rows') {
+    const rt = ui.registries.steps;
+    return (
+      <>
+        <Select
+          value={subject.registryId || undefined}
+          disabled={readOnly}
+          onValueChange={(registryId) => patch({ registryId })}
+        >
+          <SelectTrigger className="w-56 min-w-0" aria-label={rt.pickRegistry}>
+            <SelectValue placeholder={rt.pickRegistry} />
+          </SelectTrigger>
+          <SelectContent position="popper" className="nokey">
+            {registries.map((reg) => (
+              <SelectItem key={reg.id} value={reg.id}>
+                {reg.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={subject.scope}
+          disabled={readOnly}
+          onValueChange={(scope) =>
+            patch({ scope: scope as 'self' | 'folder' | 'project' | 'all' })
+          }
+        >
+          <SelectTrigger className="w-44 min-w-0" aria-label={rt.scopeLabel}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" className="nokey">
+            <SelectItem value="self">{rt.scopeSelf}</SelectItem>
+            <SelectItem value="folder">{rt.scopeFolder}</SelectItem>
+            <SelectItem value="project">{rt.scopeProject}</SelectItem>
+            <SelectItem value="all">{rt.scopeAll}</SelectItem>
+          </SelectContent>
+        </Select>
+      </>
     );
   }
 

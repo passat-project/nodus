@@ -36,6 +36,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
       processTypeIds: [LETTER_TYPE],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     },
     processCategories: ['letter'],

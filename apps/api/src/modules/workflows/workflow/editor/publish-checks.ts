@@ -14,10 +14,12 @@ import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type { UserProfileReader } from '../../../../core/ports/user-profile.port.js';
 import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import type { FieldBindingTargetReader } from '../../../projects/ports/field-binding-targets.port.js';
+import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
 import { creationFactsOf } from './creation-facts.js';
 import { customFieldFactsOf } from './custom-field-facts.js';
 import { checkWorkflowFormulas, hasSlotFormulas } from './workflow-formula-checks.js';
 import { conditionFactsOf } from './condition-facts.js';
+import { checkWorkflowRegistries } from './publish-registry-checks.js';
 import { publishRejectionMessage } from './publish-rejection.js';
 import { ProcessTypesRepository } from '../../types/process-types.repository.js';
 import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
@@ -116,6 +118,8 @@ export async function checkDocumentForPublish(
     nodeKinds: FieldBindingTargetReader;
     /** Шаблоны задач (#436): живой ли шаблон шага «Создать задачи по шаблону». */
     templates: TaskTemplatesRepository;
+    /** Реестры (#636): живые реестры и проверка `appendOnly` для шага обновления. */
+    registries?: RegistryReader;
   },
   ctx: {
     document: WorkflowDocument;
@@ -190,6 +194,7 @@ export async function checkDocumentForPublish(
     const definitions = await deps.registry.definitions({}, ctx.tx);
     problems.push(...checkWorkflowFormulas(ctx.document, { category: ctx.category, definitions }));
   }
+  problems.push(...(await checkWorkflowRegistries(deps.registries, ctx.document, ctx.tx)));
   if (problems.some((problem) => problem.severity === 'error')) {
     throw new DomainException(
       ErrorCode.WORKFLOW_INVALID,

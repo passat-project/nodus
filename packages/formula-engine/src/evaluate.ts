@@ -3,6 +3,7 @@ import type { FormulaNode } from '@nodus/contracts';
 import { evaluateAggregate } from './evaluate-aggregate.js';
 import { EvaluationBudget } from './evaluate-budget.js';
 import { evaluateCall } from './evaluate-call.js';
+import { evaluateRegistryLookup } from './evaluate-registry-lookup.js';
 import { arithmetic, asText, compareValues, fail, RuntimeFailure } from './runtime.js';
 import type {
   FormulaCellError,
@@ -125,6 +126,10 @@ function evaluateNode(
       return evaluateAggregate(node, resolver, (child, childResolver) =>
         evaluateNode(child, childResolver, budget),
       );
+    case 'registry_lookup': {
+      const key = evaluateNode(node.lookup, resolver, budget);
+      return evaluateRegistryLookup(node, key, resolver);
+    }
   }
 }
 

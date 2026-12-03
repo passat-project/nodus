@@ -69,10 +69,10 @@ export interface ConditionRecordData {
 }
 
 /** Запись-хост выборки: категория сущности движка маршрутов. `node` — папка
- *  дерева проекта: хост правил `node_created`/`node_field_changed` (#448/#38),
- *  выборка считается по её проекту (у папки нет своих задач и статусов). */
+ *  дерева проекта (`node_created`/`node_field_changed`, #448/#38),
+ *  `registry_row` — строка реестра (`registry_row_created`, #636). */
 export interface ConditionHost {
-  kind: 'task' | 'letter' | 'node';
+  kind: 'task' | 'letter' | 'node' | 'registry_row';
   id: string;
 }
 

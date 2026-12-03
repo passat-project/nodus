@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   PROJECT_EVENTS,
+  REGISTRY_EVENTS,
   TASK_EVENTS,
   type DomainEvent,
   type WorkflowRuleEvent,
@@ -94,7 +95,13 @@ export class RuleEventWriter {
       return;
     }
     const node = nodeFactsOf(event);
-    if (node) await this.writeNode(event, node);
+    if (node) {
+      await this.writeNode(event, node);
+      return;
+    }
+    if (event.type === REGISTRY_EVENTS.ROW_CREATED) {
+      await this.writeRegistryRow(event);
+    }
   }
 
   /** Событие задачи/письма: правила маршрута её типа. */
@@ -201,6 +208,31 @@ export class RuleEventWriter {
       { kind: 'self' },
     );
     return records[0]?.typeId ?? null;
+  }
+
+  /** Событие добавления строки реестра (#636): ищем правила `registry_row_created`
+   *  этого реестра во всех опубликованных маршрутах и ставим задания в очередь. */
+  private async writeRegistryRow(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const registryId = str(event.payload.registryId);
+    const rowId = str(event.payload.rowId);
+    if (!registryId || !rowId) return;
+    const candidates = await this.repo.rulesForRegistry(registryId);
+    const byWorkflow = new Map<string, string[]>();
+    for (const { workflowId, rule } of candidates) {
+      if (rule.enabled === false) continue;
+      const ruleIds = byWorkflow.get(workflowId);
+      if (ruleIds) ruleIds.push(rule.id);
+      else byWorkflow.set(workflowId, [rule.id]);
+    }
+    await this.queue.enqueue(
+      [...byWorkflow].map(([workflowId, ruleIds]) => ({
+        workflowId,
+        ruleIds,
+        recordKind: 'registry_row' as const,
+        recordId: rowId,
+        eventId: event.id,
+      })),
+    );
   }
 }
 
@@ -394,3 +426,5 @@ export class LetterUpdatedRuleHandler extends handlerFor(CORRESPONDENCE_EVENTS.L
 export class NodeCreatedRuleHandler extends handlerFor(PROJECT_EVENTS.NODE_CREATED) {}
 @Injectable()
 export class NodeUpdatedRuleHandler extends handlerFor(PROJECT_EVENTS.NODE_UPDATED) {}
+@Injectable()
+export class RegistryRowCreatedRuleHandler extends handlerFor(REGISTRY_EVENTS.ROW_CREATED) {}

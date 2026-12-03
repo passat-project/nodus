@@ -384,6 +384,22 @@ export const ErrorCode = {
   KB_FILE_TOO_LARGE: 'KB_FILE_TOO_LARGE',
   /** Достигнут предел вложений статьи (100 файлов; 409; #1208). */
   KB_FILE_LIMIT: 'KB_FILE_LIMIT',
+  /** Реестр не найден или недоступен пользователю (404; #636). */
+  REGISTRY_NOT_FOUND: 'REGISTRY_NOT_FOUND',
+  /** Название реестра уже занято (409; #636). */
+  REGISTRY_NAME_TAKEN: 'REGISTRY_NAME_TAKEN',
+  /** Реестр в архиве — добавление и правка строк запрещены (409; #636). */
+  REGISTRY_ARCHIVED: 'REGISTRY_ARCHIVED',
+  /** Реестр в режиме «только добавление» — правка и удаление строк запрещены (409; #636). */
+  REGISTRY_APPEND_ONLY: 'REGISTRY_APPEND_ONLY',
+  /** Строка реестра уже аннулирована (409; #636). */
+  REGISTRY_ROW_ALREADY_VOIDED: 'REGISTRY_ROW_ALREADY_VOIDED',
+  /** Причина аннулирования обязательна (422; #636). */
+  REGISTRY_VOID_REASON_REQUIRED: 'REGISTRY_VOID_REASON_REQUIRED',
+  /** Обязательные поля формы строки реестра не заполнены (422; #636). */
+  REGISTRY_FIELDS_REQUIRED: 'REGISTRY_FIELDS_REQUIRED',
+  /** Рамка контекста строки недоступна пользователю или некорректна (404/422; #636/#637). */
+  REGISTRY_SCOPE_FORBIDDEN: 'REGISTRY_SCOPE_FORBIDDEN',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

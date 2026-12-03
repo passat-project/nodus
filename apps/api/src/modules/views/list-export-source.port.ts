@@ -24,6 +24,7 @@ export const LIST_EXPORT_SOURCE: InjectionToken = 'LIST_EXPORT_SOURCE';
 export const TASK_LIST_EXPORT_SOURCE: InjectionToken = 'TASK_LIST_EXPORT_SOURCE';
 export const LETTER_LIST_EXPORT_SOURCE: InjectionToken = 'LETTER_LIST_EXPORT_SOURCE';
 export const FOLDER_LIST_EXPORT_SOURCE: InjectionToken = 'FOLDER_LIST_EXPORT_SOURCE';
+export const REGISTRY_LIST_EXPORT_SOURCE: InjectionToken = 'REGISTRY_LIST_EXPORT_SOURCE';
 
 export interface ListExportQuery {
   entity: ListEntity;

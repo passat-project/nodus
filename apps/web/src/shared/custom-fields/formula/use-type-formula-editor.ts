@@ -325,6 +325,7 @@ export function useTypeFormulaEditor({
     autocomplete,
     insertText,
     insertField,
+    insertChip,
     insertAggregate,
     applyAutocomplete,
     handleInput,

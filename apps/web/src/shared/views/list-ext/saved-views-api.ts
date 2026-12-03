@@ -18,6 +18,7 @@ export const savedViewsKeys = {
   all: ['views'] as const,
   journal: (entity?: ListEntity) => [...savedViewsKeys.all, 'journal', entity ?? 'any'] as const,
   project: (projectId: string) => [...savedViewsKeys.all, 'project', projectId] as const,
+  registry: (registryId: string) => [...savedViewsKeys.all, 'registry', registryId] as const,
 };
 
 /** Личные виды журнала (сущность — по желанию). */
@@ -26,6 +27,17 @@ export function useJournalSavedViews(entity?: ListEntity) {
     queryKey: savedViewsKeys.journal(entity),
     queryFn: () => api<SavedView[]>(`/views?journal=true${entity ? `&entity=${entity}` : ''}`),
     staleTime: 30_000,
+  });
+}
+
+/** Виды конкретного реестра (#636): личные виды текущего пользователя на этом реестре. */
+export function useRegistrySavedViews(registryId: string | null) {
+  return useQuery({
+    queryKey: savedViewsKeys.registry(registryId ?? ''),
+    queryFn: () => api<SavedView[]>(`/views?registryId=${registryId}`),
+    enabled: Boolean(registryId),
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
   });
 }
 

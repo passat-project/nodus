@@ -155,6 +155,10 @@ function bodyPhrase(step: WorkflowStep, l: StepPhraseLookups): string {
       if (step.untilClosed) parts.push(t.phrase.guard);
       return parts.join(SEP);
     }
+    case 'add_registry_row':
+      return ui.registries.steps.addRow;
+    case 'update_registry_row':
+      return ui.registries.steps.updateRow;
   }
 }
 

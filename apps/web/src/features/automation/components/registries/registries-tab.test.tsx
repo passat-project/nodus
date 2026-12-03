@@ -1,65 +1,112 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ui } from '@nodus/contracts';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ui, type Registry } from '@nodus/contracts';
 
-const r = ui.forms.registries;
-const b = ui.forms.builder;
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+});
 
-const fixtures = vi.hoisted(() => ({
-  definitions: ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'].map(
-    (id, index) => ({
-      id,
-      number: index + 1,
-      type: index === 0 ? 'counterparty' : 'text',
-      name: index === 0 ? 'Заказчик' : 'Комментарий',
-      hint: null,
-      settings: {},
-      dictionary: null,
-      defaultValue: null,
-      defaultRefs: [],
-      reportIndexed: false,
-      isCompany: false,
-      companyValue: null,
-      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
-      sortOrder: index,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-    }),
-  ),
+const EMPTY_RULE = { mode: 'all' as const, roleIds: [], departmentIds: [], userIds: [] };
+
+const REGISTRY_FIXTURE: Registry = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'Журнал выдачи',
+  description: 'Рабочий реестр записей',
+  icon: null,
+  color: null,
+  appendOnly: true,
+  titleFieldId: null,
+  access: { view: EMPTY_RULE, create: EMPTY_RULE, edit: EMPTY_RULE, void: EMPTY_RULE },
+  form: { fields: [] },
+  archivedAt: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  viewer: { canView: true, canCreate: true, canEdit: false, canVoid: true, canManage: false },
+};
+
+const mocks = vi.hoisted(() => ({
+  canManage: true,
+  registries: [] as Registry[],
 }));
 
-vi.mock('../../../../shared/custom-fields/queries.js', () => ({
-  useCustomFieldDefinitions: () => ({ data: fixtures.definitions }),
+vi.mock('../../../../shared/registries/api/registries-api.js', () => ({
+  useRegistryAccessSummary: () => ({
+    data: {
+      canManage: mocks.canManage,
+      hasAnyAccess: mocks.canManage || mocks.registries.length > 0,
+      visibleCount: mocks.registries.length,
+    },
+    isLoading: false,
+  }),
+  useRegistries: () => ({
+    data: mocks.registries,
+    isLoading: false,
+  }),
+  useCreateRegistry: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useUpdateRegistry: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useArchiveRegistry: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useRestoreRegistry: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+}));
+
+vi.mock('../../../../shared/registries/components/registry-table-view.js', () => ({
+  RegistryTableView: ({ registry }: { registry: Registry }) => (
+    <div data-testid="registry-table">{registry.name}</div>
+  ),
 }));
 
 import { RegistriesTab } from './registries-tab.js';
 
-afterEach(cleanup);
+function renderTab() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <RegistriesTab />
+    </QueryClientProvider>,
+  );
+}
 
-describe('вкладка «Реестры»: заготовка окна строки (#496, #636)', () => {
-  it('показывает демо-реестр и открывает окно строки общим редактором', () => {
-    render(<RegistriesTab />);
+afterEach(() => {
+  cleanup();
+  mocks.canManage = true;
+  mocks.registries = [];
+});
 
-    expect(screen.getByText(r.tab)).toBeTruthy();
-    expect(screen.getByText(r.lead)).toBeTruthy();
-    expect(screen.getByText(`${r.rows}: ${r.demoRows}`)).toBeTruthy();
+describe('вкладка «Реестры» (#636)', () => {
+  it('показывает пустое состояние и кнопку создания для настройщика', () => {
+    renderTab();
 
-    fireEvent.click(screen.getByRole('button', { name: r.editRow }));
-    expect(screen.getByText(`${b.titles.registry} · ${r.demoName}`)).toBeTruthy();
-    expect(screen.getByDisplayValue('Данные выдачи')).toBeTruthy();
-    expect(screen.getByText('Заказчик')).toBeTruthy();
+    expect(screen.getAllByText(ui.registries.emptyList).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: ui.registries.create }));
+    expect(screen.getByText(ui.registries.createTitle)).toBeTruthy();
   });
 
-  it('правка строки сохраняется до закрытия вкладки', () => {
-    render(<RegistriesTab />);
+  it('для обычного сотрудника без права управления скрывает кнопку создания и показывает доступный реестр', () => {
+    mocks.canManage = false;
+    mocks.registries = [REGISTRY_FIXTURE];
+    renderTab();
 
-    fireEvent.click(screen.getByRole('button', { name: r.editRow }));
-    fireEvent.click(screen.getByRole('button', { name: `${b.remove}: ${b.decor.heading}` }));
-    fireEvent.click(screen.getByRole('button', { name: b.done }));
-
-    fireEvent.click(screen.getByRole('button', { name: r.editRow }));
-    expect(screen.queryByDisplayValue('Данные выдачи')).toBeNull();
-    expect(screen.getByText('Заказчик')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: ui.registries.create })).toBeNull();
+    expect(screen.getByTestId('registry-table').textContent).toBe('Журнал выдачи');
+    expect(screen.getByText(ui.registries.appendOnlyBadge)).toBeTruthy();
   });
 });

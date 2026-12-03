@@ -34,6 +34,9 @@ const BASE: Record<ListSystemField, string> = {
   spentMinutes: 'Часы',
   name: 'Название',
   kind: 'Вид папки',
+  task: 'Задача',
+  voided: 'Аннулирована',
+  voidReason: 'Причина аннулирования',
 };
 
 /** Переопределения по сущности (одно слово «Ответственный» у письма —
@@ -64,10 +67,12 @@ export const listsStrings = {
   /** Заголовок колонки удалённого атрибута (список не ломается, #435). */
   removedFieldLabel: 'Удалённый атрибут',
   /** Имена сущностей списков (имя файла выгрузки, подписи). */
-  listEntityLabels: { task: 'Задачи', letter: 'Письма', folder: 'Папки' } as Record<
-    ListEntity,
-    string
-  >,
+  listEntityLabels: {
+    task: 'Задачи',
+    letter: 'Письма',
+    folder: 'Папки',
+    registry_row: 'Строки реестра',
+  } as Record<ListEntity, string>,
   /** Панель фильтра с расширением (#435): группировка, итоги, вид, CSV. */
   panel: {
     groupBy: 'Группировка',

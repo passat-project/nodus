@@ -31,7 +31,13 @@ function definition(partial: Partial<CustomFieldDefinition>): CustomFieldDefinit
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      registryIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-10-25T00:00:00.000Z',
     updatedAt: '2026-10-25T00:00:00.000Z',
@@ -159,7 +165,13 @@ describe('черновик окна атрибута (#431, ревизия UI)',
       name: ' Площадь ',
       hint: '  м² ',
       settings: { precision: 2 },
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+      bindings: {
+        processTypeIds: [ID],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: false,
+      },
     };
     const body = createBody(draft, {});
     expect(createCustomFieldBodySchema.safeParse(body).success).toBe(true);
@@ -167,7 +179,13 @@ describe('черновик окна атрибута (#431, ревизия UI)',
       name: 'Площадь',
       hint: 'м²',
       settings: { precision: 2 },
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+      bindings: {
+        processTypeIds: [ID],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: false,
+      },
     });
   });
 
@@ -177,7 +195,13 @@ describe('черновик окна атрибута (#431, ревизия UI)',
       name: 'Срок мобализации, дней',
       isCompany: true,
       companyValue: 14,
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+      bindings: {
+        processTypeIds: [ID],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: false,
+      },
     };
     const body = createBody(draft, {});
     expect(createCustomFieldBodySchema.safeParse(body).success).toBe(true);
@@ -203,12 +227,24 @@ describe('черновик окна атрибута (#431, ревизия UI)',
     const next = {
       ...draft,
       modifier: true,
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+      bindings: {
+        processTypeIds: [ID],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: false,
+      },
     };
     const body = patchBody(saved, next, listDefault(next, 'multienum', new Map()));
     expect(body).toEqual({
       type: 'multienum',
-      bindings: { processTypeIds: [ID], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+      bindings: {
+        processTypeIds: [ID],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: false,
+      },
       defaultValue: { kind: 'static', value: [ITEM_B] },
     });
     expect(updateCustomFieldBodySchema.safeParse(body).success).toBe(true);
@@ -250,7 +286,13 @@ describe('«Карточка сотрудника» (#814): тело созда�
   it('правка: снятие галочки уходит в bindings, механики записей отправляются', () => {
     const saved = definition({
       name: 'Юридическая должность',
-      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: true },
+      bindings: {
+        processTypeIds: [],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: true,
+      },
     });
     const draft = {
       ...employeeDraft,
@@ -259,6 +301,7 @@ describe('«Карточка сотрудника» (#814): тело созда�
         processTypeIds: [ID],
         projectTypeIds: [],
         nodeKindIds: [],
+        registryIds: [],
         employeeCard: false,
       },
       defaultMode: 'static' as const,

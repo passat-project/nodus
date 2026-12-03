@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldType,
@@ -17,7 +18,9 @@ import {
 import { FormulaAggregateDialog } from './formula-aggregate-dialog.js';
 import { FormulaFunctionsPanel } from './formula-functions-panel.js';
 import { FormulaLine } from './formula-line.js';
+import { FormulaLookupDialog } from './formula-lookup-dialog.js';
 import { FormulaPalette } from './formula-palette.js';
+import { nextChipKey } from './formula-text.js';
 import { useTypeFormulaEditor } from './use-type-formula-editor.js';
 
 /**
@@ -66,6 +69,7 @@ export function TypeFormulaDialog({
     autocomplete,
     insertText,
     insertField,
+    insertChip,
     insertAggregate,
     applyAutocomplete,
     handleInput,
@@ -82,6 +86,7 @@ export function TypeFormulaDialog({
     onSave,
     onClose,
   });
+  const [lookupOpen, setLookupOpen] = useState(false);
 
   return (
     <>
@@ -137,6 +142,7 @@ export function TypeFormulaDialog({
               <FormulaFunctionsPanel
                 onInsertText={insertText}
                 onOpenAggregate={() => setAggregateDialog({ open: true, initial: null, key: null })}
+                onOpenLookup={() => setLookupOpen(true)}
               />
             </div>
           </div>
@@ -169,6 +175,19 @@ export function TypeFormulaDialog({
         onClose={() => setAggregateDialog({ open: false, initial: null, key: null })}
         onApply={insertAggregate}
       />
+      {lookupOpen ? (
+        <FormulaLookupDialog
+          open
+          initial={null}
+          ownDefinitions={ownDefinitions}
+          allDefinitions={definitions.data ?? []}
+          onClose={() => setLookupOpen(false)}
+          onApply={(lookup) => {
+            insertChip({ type: 'registry_lookup', key: nextChipKey(), lookup });
+            setLookupOpen(false);
+          }}
+        />
+      ) : null}
     </>
   );
 }

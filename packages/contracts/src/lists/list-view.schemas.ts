@@ -42,8 +42,8 @@ export const CSV_EXPORT = {
   delimiter: ';',
 } as const;
 
-/** Строки списка: задачи, письма, папки (строки реестров добавит #636). */
-export const listEntitySchema = z.enum(['task', 'letter', 'folder']);
+/** Строки списка: задачи, письма, папки и строки реестров (#435, #636). */
+export const listEntitySchema = z.enum(['task', 'letter', 'folder', 'registry_row']);
 export type ListEntity = z.infer<typeof listEntitySchema>;
 
 /** Системные поля списков (сводный словарь; применимость по сущности —
@@ -76,6 +76,9 @@ export const listSystemFieldSchema = z.enum([
   'spentMinutes',
   'name',
   'kind',
+  'task',
+  'voided',
+  'voidReason',
 ]);
 export type ListSystemField = z.infer<typeof listSystemFieldSchema>;
 
@@ -117,6 +120,7 @@ export const LIST_SYSTEM_FIELDS_BY_ENTITY = {
     'stage',
   ],
   folder: ['name', 'kind', 'createdAt'],
+  registry_row: ['createdAt', 'author', 'project', 'folder', 'task', 'voided'],
 } as const satisfies Record<ListEntity, readonly ListSystemField[]>;
 
 /** Поле списка — системный ключ или атрибут `cf.<uuid>`; сортировка,
@@ -187,6 +191,7 @@ export const listViewScopeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('journal') }),
   z.object({ kind: z.literal('project'), projectId: z.uuid() }),
   z.object({ kind: z.literal('type_default'), typeId: z.uuid() }),
+  z.object({ kind: z.literal('registry'), registryId: z.uuid() }),
 ]);
 export type ListViewScope = z.infer<typeof listViewScopeSchema>;
 

@@ -1,6 +1,6 @@
 import { BookMarked, Download, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { ui } from '@nodus/contracts';
+import { LIST_VIEW_LIMITS, ui } from '@nodus/contracts';
 import type { ListField, ListTotal, SavedView } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
@@ -131,14 +131,16 @@ export function FilterPanelExtSections({
           onRemove={() => state.setTotals(state.totals.filter((_, i) => i !== index))}
         />
       ))}
-      <button
-        type="button"
-        onClick={addTotal}
-        className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-body-xs leading-5 text-muted-foreground hover:text-foreground"
-      >
-        <Plus className="size-3.5" strokeWidth={1.75} />
-        {t.addTotal}
-      </button>
+      {state.totals.length < LIST_VIEW_LIMITS.totals ? (
+        <button
+          type="button"
+          onClick={addTotal}
+          className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-body-xs leading-5 text-muted-foreground hover:text-foreground"
+        >
+          <Plus className="size-3.5" strokeWidth={1.75} />
+          {t.addTotal}
+        </button>
+      ) : null}
     </>
   );
 }

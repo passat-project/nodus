@@ -37,6 +37,7 @@ function demoField(
       processTypeIds: bindings.processTypeIds ?? [],
       projectTypeIds: [],
       nodeKindIds: bindings.nodeKindIds ?? [],
+      registryIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

@@ -189,13 +189,32 @@ interface StepCheckContext {
   eventRecord: boolean;
 }
 
-/** Хозяин записей выборки: поле-ссылка на письмо даёт письма, остальные
- *  выборки шага — задачи (вложенный шаг меняет очередную запись цикла). */
+/** Хозяин записей выборки: определяет вид записей, над которыми выполняется
+ *  шаг (`project`, `node`, `letter`, `task` или цель `ref_field`), чтобы
+ *  корректно валидировать системные поля и атрибуты цели. */
 function selectionHost(selection: RecordSelection, ctx: StepCheckContext): FormulaHostKind {
-  if (selection.subject.kind !== 'ref_field') return 'task';
-  const fieldId = customFieldIdOfKey(selection.subject.field);
-  const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
-  return definition?.type === 'letter' ? 'letter' : 'task';
+  switch (selection.subject.kind) {
+    case 'project':
+      return 'project';
+    case 'project_folders':
+      return 'node';
+    case 'replies':
+      return 'letter';
+    case 'ref_field': {
+      const fieldId = customFieldIdOfKey(selection.subject.field);
+      const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
+      if (
+        definition?.type === 'letter' ||
+        definition?.type === 'project' ||
+        definition?.type === 'node'
+      ) {
+        return definition.type;
+      }
+      return 'task';
+    }
+    default:
+      return 'task';
+  }
 }
 
 /** Вид записей цели шага: «эта запись» — хозяин шага (категория кнопки),
@@ -299,6 +318,25 @@ function checkStep(
       if (step.recipients.length === 0) push(ctx, 'step_empty', path);
       for (const people of step.recipients) checkPeople(people, host, path, ctx);
       checkText(step.text, host, path, ctx);
+      return;
+    case 'add_registry_row':
+      if (!step.registryId) push(ctx, 'step_empty', path);
+      checkWrites(step.kind, step.writes, host, 'registry_row', path, ctx);
+      return;
+    case 'update_registry_row':
+      if (!step.registryId || step.writes.length === 0) push(ctx, 'step_empty', path);
+      checkQuery(
+        {
+          subject: { kind: 'registry_rows', registryId: step.registryId, scope: step.scope },
+          where: step.where,
+          quantifier: 'any',
+        },
+        ctx.ref,
+        ctx.opts,
+        ctx.definitionsById,
+        ctx.problems,
+      );
+      checkWrites(step.kind, step.writes, host, 'registry_row', path, ctx);
       return;
     case 'post_message':
       checkText(step.text, host, path, ctx);

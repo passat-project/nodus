@@ -24,6 +24,7 @@ export const rulesUiStrings = {
     project_status_changed: 'Статус проекта сменился',
     created_closed: 'Созданная задача получила итог',
     created_reopened: 'Созданная задача вернулась в работу',
+    registry_row_created: 'Добавлена строка в реестр',
   },
   rowConditions: 'Если',
   conditionsEmpty: 'Без условий — при каждом событии',

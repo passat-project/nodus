@@ -15,6 +15,7 @@ import {
   Mail,
   Network,
   SquareCheck,
+  Table2,
   Timer,
   Type,
   User,
@@ -45,6 +46,7 @@ const TYPE_ICONS: Record<CustomFieldType, LucideIcon> = {
   task: ListTodo,
   letter: Mail,
   node: Folder,
+  registry_row: Table2,
   link: Link2,
   counter: Barcode,
 };

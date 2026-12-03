@@ -37,12 +37,14 @@ const HOST_OF_GROUP: Record<FormulaHostKind, NumberHostKind> = {
   letter: 'letter',
   node: 'node',
   project: 'project',
+  registry_row: 'registry_row',
 };
 
 const idsOf = (bindings: CustomFieldBindings) => [
   ...bindings.processTypeIds,
   ...bindings.projectTypeIds,
   ...bindings.nodeKindIds,
+  ...(bindings.registryIds ?? []),
 ];
 
 /** Атрибуты, которые можно вставить в номер: не счётчики, только значения

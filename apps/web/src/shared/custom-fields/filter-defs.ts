@@ -27,11 +27,18 @@ import { useCustomFieldDefinitions } from './queries.js';
  * сервером по привязкам.
  */
 export function useCustomFieldFilterDefs<T>(
-  module: Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node'>,
+  module: Extract<CustomFieldModule, 'task' | 'letter' | 'project' | 'node' | 'registry'>,
   valuesOf: (item: T) => CustomFieldValues,
+  opts?: { registryId?: string },
 ): FilterFieldDef<T>[] {
   const { data } = useCustomFieldDefinitions(module);
-  const definitions = useMemo(() => data ?? [], [data]);
+  const definitions = useMemo(() => {
+    const list = data ?? [];
+    if (module === 'registry' && opts?.registryId) {
+      return list.filter((d) => d.bindings.registryIds.includes(opts.registryId!));
+    }
+    return list;
+  }, [data, module, opts?.registryId]);
   const { data: users } = useActiveUsersList();
   const departments = useDepartmentsList();
   const projectsAvailableNow = projectsAvailable();
@@ -263,6 +270,7 @@ export function customFieldFilterDef<T>(
     case 'task':
     case 'letter':
     case 'node':
+    case 'registry_row':
       return [];
   }
 }

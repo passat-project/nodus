@@ -23,6 +23,7 @@ export interface ReferenceFacts {
   visibleTasks: ReadonlySet<string>;
   visibleLetters: ReadonlySet<string>;
   visibleNodes: ReadonlySet<string>;
+  visibleRegistryRows?: ReadonlySet<string>;
 }
 
 /** Сверка одного значения с фактами портов. */
@@ -85,6 +86,11 @@ export function checkOne(
       return input.visibleNodes.has(String(value))
         ? null
         : { reason: 'not_found', message: 'Node not found or not visible' };
+    case 'registry_row':
+      // Строка реестра существует, принадлежит целевому реестру и видима актору (#636).
+      return input.visibleRegistryRows?.has(`${definition.id}:${String(value)}`)
+        ? null
+        : { reason: 'not_found', message: 'Registry row not found or not visible' };
     case 'counterparty':
       return input.activeCounterparties.has(String(value))
         ? null

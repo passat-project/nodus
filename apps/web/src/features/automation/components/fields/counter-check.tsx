@@ -22,7 +22,13 @@ import { countTitle, NextNumberEditor, useSaveNext } from './counter-counts.js';
 const counter = ui.customFields.dialog.counter;
 
 /** Тип ref-поля для выбора записи нужного вида. */
-const REF_TYPE = { task: 'task', letter: 'letter', node: 'node', project: 'project' } as const;
+const REF_TYPE = {
+  task: 'task',
+  letter: 'letter',
+  node: 'node',
+  project: 'project',
+  registry_row: 'registry_row',
+} as const;
 
 function pickerDefinition(kind: NumberHostKind): CustomFieldDefinition {
   const now = new Date(0).toISOString();

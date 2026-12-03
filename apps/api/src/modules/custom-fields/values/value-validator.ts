@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { CustomFieldDefinition, CustomFieldValue, CustomFieldValues } from '@nodus/contracts';
 import { customFieldValueSchemaOf, CUSTOM_FIELD_LIMITS } from '@nodus/contracts';
 
@@ -31,6 +31,10 @@ import {
   type LetterRefViewer,
 } from '../../correspondence/ports/letter-ref-reader.port.js';
 import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import {
   DICTIONARY_READER,
   type DictionaryReader,
@@ -75,6 +79,9 @@ export class CustomFieldValueValidator {
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Inject(LETTER_REF_READER) private readonly letters: LetterRefReader,
     @Inject(NODE_REF_READER) private readonly nodes: NodeRefReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   /**
@@ -126,7 +133,7 @@ export class CustomFieldValueValidator {
     // но НЕ выходим сразу: остальные виды ссылок в той же пачке обязаны
     // быть проверены (#646). Иначе битый контрагент/вариант проскакивал,
     // если рядом стояла запись-ссылка.
-    const recordKinds = ['task', 'letter', 'node', 'project'] as const;
+    const recordKinds = ['task', 'letter', 'node', 'project', 'registry_row'] as const;
     const recordIssues: CustomFieldIssue[] = [];
     const checkable = accepted.filter(({ definition }) => {
       if (!(recordKinds as readonly string[]).includes(definition.type)) return true;
@@ -149,6 +156,7 @@ export class CustomFieldValueValidator {
     const taskIds = new Set<string>();
     const letterIds = new Set<string>();
     const nodeIds = new Set<string>();
+    const registryChecks: Array<{ fieldId: string; rowId: string; registryId: string }> = [];
 
     const scalarIds = (value: CustomFieldValue): string[] =>
       Array.isArray(value) ? value : [String(value)];
@@ -184,6 +192,15 @@ export class CustomFieldValueValidator {
         case 'node':
           nodeIds.add(String(value));
           break;
+        case 'registry_row':
+          if (definition.settings.registryId) {
+            registryChecks.push({
+              fieldId: definition.id,
+              rowId: String(value),
+              registryId: definition.settings.registryId,
+            });
+          }
+          break;
         default:
           break;
       }
@@ -198,7 +215,8 @@ export class CustomFieldValueValidator {
       projectIds.size === 0 &&
       taskIds.size === 0 &&
       letterIds.size === 0 &&
-      nodeIds.size === 0
+      nodeIds.size === 0 &&
+      registryChecks.length === 0
     ) {
       return recordIssues; // не-ссылочных проверок нет — порты не нужны
     }
@@ -214,6 +232,7 @@ export class CustomFieldValueValidator {
       visibleTasks,
       visibleLetters,
       visibleNodes,
+      visibleRegistryRows,
     ] = await Promise.all([
       this.users.findRefs([...userIds], tx),
       this.users.filterActiveUserIds([...userIds], tx),
@@ -230,6 +249,19 @@ export class CustomFieldValueValidator {
       // Запись значения — без TTL-кэша scope (#646): проект, только что
       // ушедший в секретные, не должен приниматься из кэша.
       actor ? this.nodes.visibleForMany([...nodeIds], actor, { fresh: true }) : new Set<string>(),
+      actor && this.registries && registryChecks.length > 0
+        ? Promise.all(
+            registryChecks.map(async (item) => {
+              const ok = await this.registries!.rowVisibleFor(
+                item.rowId,
+                item.registryId,
+                actor,
+                tx,
+              );
+              return ok ? `${item.fieldId}:${item.rowId}` : null;
+            }),
+          ).then((list) => new Set(list.filter((v): v is string => v !== null)))
+        : Promise.resolve(new Set<string>()),
     ]);
 
     // Валюта — элемент ИМЕННО системного справочника `currency` (Р10):
@@ -265,6 +297,7 @@ export class CustomFieldValueValidator {
       visibleTasks,
       visibleLetters,
       visibleNodes,
+      visibleRegistryRows,
     };
 
     const issues: CustomFieldIssue[] = [];

@@ -122,10 +122,16 @@ export class TasksExtService {
       : ext.sort;
     const cursor = q.cursor ? (decodeCursor(q.cursor, extCursor) as ListExtCursor) : undefined;
 
+    // Группы и итоги считаем только на первой странице (без курсора): клиент
+    // читает pages[0], повторные GROUP BY на догрузке — лишний full scan.
     const [page, groupsRow, totalsRow] = await Promise.all([
       this.repo.page(where, sorts, cursor, q.limit, ctx),
-      ext.group ? this.repo.groups(where, ext.group.field, ext.totals, ctx) : Promise.resolve(null),
-      ext.totals.length > 0 ? this.repo.totals(where, ext.totals, ctx) : Promise.resolve(null),
+      !cursor && ext.group
+        ? this.repo.groups(where, ext.group.field, ext.totals, ctx)
+        : Promise.resolve(null),
+      !cursor && ext.totals.length > 0
+        ? this.repo.totals(where, ext.totals, ctx)
+        : Promise.resolve(null),
     ]);
 
     const hasMore = page.ids.length > q.limit;

@@ -127,6 +127,9 @@ export function ConditionQueryRows({
       case 'ref_field':
         subject = { kind, field: customFieldKey(refFields[0]!.id) };
         break;
+      case 'registry_rows':
+        subject = { kind, registryId: '', scope: 'project' };
+        break;
       default:
         subject = { kind };
     }

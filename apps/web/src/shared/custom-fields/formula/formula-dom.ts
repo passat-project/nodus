@@ -4,6 +4,7 @@ import {
   aggregateChipLabel,
   astToTokens,
   chipLabel,
+  registryLookupChipLabel,
   systemChipLabel,
   type FormulaChip,
   type FormulaToken,
@@ -70,6 +71,7 @@ export function createChipElement(
   chip: FormulaChip,
   chips: Map<string, FormulaChip>,
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
 ): HTMLElement {
   const element = document.createElement('span');
   element.contentEditable = 'false';
@@ -80,11 +82,16 @@ export function createChipElement(
       ? chipLabel(chip)
       : chip.type === 'system'
         ? systemChipLabel(chip)
-        : aggregateChipLabel(chip);
+        : chip.type === 'registry_lookup'
+          ? registryLookupChipLabel(chip)
+          : aggregateChipLabel(chip);
   element.title = element.textContent;
   chips.set(chip.key, chip);
   if (chip.type === 'aggregate') {
     element.addEventListener('dblclick', () => onAggregateEdit(chip));
+  }
+  if (chip.type === 'registry_lookup' && onLookupEdit) {
+    element.addEventListener('dblclick', () => onLookupEdit(chip));
   }
   return element;
 }
@@ -118,8 +125,9 @@ export function insertChipAtCaret(
   chip: FormulaChip,
   chips: Map<string, FormulaChip>,
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
 ): void {
-  const element = createChipElement(chip, chips, onAggregateEdit);
+  const element = createChipElement(chip, chips, onAggregateEdit, onLookupEdit);
   insertNodeAtCaret(root, element);
   const space = document.createTextNode(' ');
   element.after(space);
@@ -139,11 +147,17 @@ export function replaceChipElement(
   chip: FormulaChip,
   chips: Map<string, FormulaChip>,
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
 ): boolean {
   const element = root.querySelector(`[data-chip-id="${key}"]`);
   if (!element) return false;
   chips.delete(key);
-  const next = createChipElement({ ...chip, key } as FormulaChip, chips, onAggregateEdit);
+  const next = createChipElement(
+    { ...chip, key } as FormulaChip,
+    chips,
+    onAggregateEdit,
+    onLookupEdit,
+  );
   element.replaceWith(next);
   return true;
 }

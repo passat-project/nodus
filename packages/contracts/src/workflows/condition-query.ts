@@ -72,6 +72,12 @@ export const conditionSubjectSchema = z.discriminatedUnion('kind', [
   /** Зарегистрированные письма-ответы на это письмо (связь «ответ на»,
    *  #463): проверка «есть зарегистрированный ответ» перед закрытием. */
   z.object({ kind: z.literal('replies') }),
+  /** Строки реестра (#636): общая выборка с рамкой текущей записи, папки, проекта или всего реестра. */
+  z.object({
+    kind: z.literal('registry_rows'),
+    registryId: z.uuid(),
+    scope: z.enum(['self', 'folder', 'project', 'all']).default('self'),
+  }),
 ]);
 export type ConditionSubject = z.infer<typeof conditionSubjectSchema>;
 export type ConditionSubjectKind = ConditionSubject['kind'];
@@ -92,6 +98,7 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'ref_field',
     'created_from_this',
     'created_source',
+    'registry_rows',
   ],
   letter: [
     'self',
@@ -101,6 +108,7 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'ref_field',
     'created_from_this',
     'replies',
+    'registry_rows',
   ],
 } as const satisfies Record<ProcessCategory, readonly ConditionSubjectKind[]>;
 
@@ -175,7 +183,7 @@ export const DEFAULT_GATE_OVERRIDE: GateOverridePolicy = { mode: 'default', extr
 /** Запись, на которую ссылается причина («Не принято: Задание → КЖ1.1»). */
 export const conditionRecordRefSchema = z.object({
   id: z.uuid(),
-  entityKind: z.enum(['task', 'letter', 'project', 'node']),
+  entityKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
   /** Человекочитаемое имя на момент проверки. */
   name: z.string().min(1).max(300),
 });

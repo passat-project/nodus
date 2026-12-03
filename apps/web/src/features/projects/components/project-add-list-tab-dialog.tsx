@@ -114,7 +114,9 @@ export function ProjectAddListTabDialog({
   const { toolbar } = useEphemeralFilters();
   const ext = useListExt();
   const defs = useFilterDefsOfEntity(entity);
-  const { data: definitions } = useCustomFieldDefinitions(entity === 'folder' ? 'node' : entity);
+  const { data: definitions } = useCustomFieldDefinitions(
+    entity === 'folder' ? 'node' : entity === 'registry_row' ? 'registry' : entity,
+  );
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
   const groupFields = useMemo(
     () => groupFieldOptions(entity, definitionList),

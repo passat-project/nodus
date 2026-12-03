@@ -1,6 +1,6 @@
 import type { WorkflowDraftDocument } from '@nodus/contracts';
 /* eslint-disable nodus-internal/max-lines-warn -- публикация маршрута (#635): одна транзакция плана и применения */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   DEFAULT_TRANSITION_FORM,
   ErrorCode,
@@ -39,6 +39,10 @@ import {
   FIELD_BINDING_TARGET_READER,
   type FieldBindingTargetReader,
 } from '../../../projects/ports/field-binding-targets.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../../registries/ports/registry-reader.port.js';
 import {
   WORKFLOW_PRESS_ROUNDS_READER,
   type WorkflowPressRoundsReader,
@@ -92,6 +96,9 @@ export class WorkflowEditorService {
     /** Шаблоны задач (#436): публикация шага «Создать задачи по шаблону»
      *  проверяет, что шаблон жив. */
     private readonly templates: TaskTemplatesRepository,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   /** GET /workflows/:id — документ живого маршрута + счётчики. Маршрут
@@ -178,6 +185,7 @@ export class WorkflowEditorService {
           workflows: this.workflows,
           nodeKinds: this.nodeKinds,
           templates: this.templates,
+          registries: this.registries,
         },
         {
           document: body.document,

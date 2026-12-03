@@ -167,6 +167,10 @@ export function ProjectViewLettersTable({
               labelOf: (key) => labeler(extParams.group!.field, key),
             }
           : undefined,
+        totals:
+          extParams.totals.length > 0
+            ? { values: query.data?.pages[0]?.totals ?? [], defs: extParams.totals }
+            : undefined,
       }}
     />
   );

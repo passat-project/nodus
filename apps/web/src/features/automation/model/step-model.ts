@@ -132,6 +132,23 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
         mode: { kind: 'single' },
         untilClosed: true,
       };
+    case 'add_registry_row':
+      return {
+        kind,
+        ...base,
+        registryId: '',
+        writes: [],
+      };
+    case 'update_registry_row':
+      return {
+        kind,
+        ...base,
+        registryId: '',
+        scope: 'project',
+        where: [],
+        match: 'latest',
+        writes: [],
+      };
   }
 }
 
