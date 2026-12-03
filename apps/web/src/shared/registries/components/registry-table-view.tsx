@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import {
   ui,
@@ -36,7 +36,7 @@ import { ViewSettings } from '../../views/view-settings.js';
 import { useRegistryRows } from '../api/registries-api.js';
 import { RegistryDeleteDialog } from './registry-delete-dialog.js';
 import { RegistryRowDialog } from './registry-row-dialog.js';
-import { useRegistryTableFields } from './registry-table-fields.js';
+import { buildRegistryRowMenu, useRegistryTableFields } from './registry-table-fields.js';
 
 export interface RegistryTableViewProps {
   registry: Registry;
@@ -127,35 +127,15 @@ export function RegistryTableView({
   /** Пункты штатного контекстного меню строки (`RowMenu` — «шашка» слева). */
   const rowMenu = useMemo(
     () =>
-      canEdit || canDelete
-        ? (row: RegistryRow) => [
-            ...(canEdit
-              ? [
-                  {
-                    id: 'edit',
-                    icon: <Pencil className="size-3.5" strokeWidth={1.75} />,
-                    label: ui.registries.editRow,
-                    onSelect: () => {
-                      setEditingRow(row);
-                      setRowDialogOpen(true);
-                    },
-                  },
-                ]
-              : []),
-            ...(canDelete
-              ? [
-                  {
-                    id: 'delete',
-                    icon: <Trash2 className="size-3.5" strokeWidth={1.75} />,
-                    label: ui.registries.deleteRow,
-                    danger: true,
-                    separatorBefore: canEdit,
-                    onSelect: () => setDeleteTarget(row),
-                  },
-                ]
-              : []),
-          ]
-        : undefined,
+      buildRegistryRowMenu({
+        canEdit,
+        canDelete,
+        onEdit: (row) => {
+          setEditingRow(row);
+          setRowDialogOpen(true);
+        },
+        onDelete: (row) => setDeleteTarget(row),
+      }),
     [canEdit, canDelete],
   );
 

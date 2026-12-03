@@ -1,6 +1,7 @@
-import { Archive, ArchiveRestore, LayoutTemplate } from 'lucide-react';
+import { Archive, ArchiveRestore } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
+  checkFormDecor,
   errorMessages,
   ui,
   type AttributeForm,
@@ -27,7 +28,12 @@ import {
 import { Textarea } from '@nodus/ui/components/textarea';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { AttributeWindowBuilder } from '../../../../shared/forms/attribute-window-builder.js';
+import {
+  attributeFromBuilder,
+  attributeToBuilder,
+  type AttributeExtra,
+} from '../../../../shared/forms/attribute-form-model.js';
+import type { BuilderValue } from '../../../../shared/forms/builder/builder-model.js';
 import {
   useArchiveRegistry,
   useRestoreRegistry,
@@ -35,6 +41,7 @@ import {
 } from '../../../../shared/registries/api/registries-api.js';
 import { RegistryAccessEditor } from './registry-access-editor.js';
 import { RegistryColumnsEditor } from './registry-columns-editor.js';
+import { RegistryFormEditor } from './registry-form-editor.js';
 
 type SettingsSection = 'main' | 'columns' | 'form' | 'access';
 
@@ -48,7 +55,9 @@ interface RegistrySettingsDialogProps {
 /**
  * Диалог настроек реестра (шестерёнка настройщика, #636):
  * 4 раздела — Основное, Колонки, Форма строки и Права доступа;
- * фиксированная высота окна, чтобы при переключении вкладок не прыгали шапка и футер.
+ * фиксированные размеры окна (`sm:max-w-5xl`, `h-[min(44rem,88vh)]`), чтобы
+ * встроенный конструктор формы с палитрой полей открывался сразу без лишнего
+ * модального окна и двойных скроллбаров.
  */
 export function RegistrySettingsDialog({
   open,
@@ -61,7 +70,9 @@ export function RegistrySettingsDialog({
   const [description, setDescription] = useState(registry.description ?? '');
   const [titleFieldId, setTitleFieldId] = useState<string>(registry.titleFieldId ?? '__auto__');
   const [access, setAccess] = useState<RegistryAccess>(registry.access);
-  const [formOpen, setFormOpen] = useState(false);
+  const [formValue, setFormValue] = useState<BuilderValue<AttributeExtra>>(() =>
+    attributeToBuilder(registry.form.fields),
+  );
   const [error, setError] = useState<string | null>(null);
 
   const updateRegistry = useUpdateRegistry();
@@ -74,13 +85,20 @@ export function RegistrySettingsDialog({
     setDescription(registry.description ?? '');
     setTitleFieldId(registry.titleFieldId ?? '__auto__');
     setAccess(registry.access);
+    setFormValue(attributeToBuilder(registry.form.fields));
     setError(null);
   }, [open, registry]);
 
   const handleSave = async () => {
     const trimmed = name.trim();
     if (!trimmed) {
+      setSection('main');
       setError(ui.registries.namePlaceholder);
+      return;
+    }
+    if (checkFormDecor(formValue.items).length > 0) {
+      setSection('form');
+      setError(ui.forms.builder.decorEmpty);
       return;
     }
     setError(null);
@@ -92,6 +110,7 @@ export function RegistrySettingsDialog({
           description: description.trim() || null,
           titleFieldId: titleFieldId === '__auto__' ? null : titleFieldId,
           access,
+          form: { fields: attributeFromBuilder(formValue) } as unknown as AttributeForm,
         },
       });
       onClose();
@@ -108,40 +127,49 @@ export function RegistrySettingsDialog({
   ];
 
   return (
-    <>
-      <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
-        <DialogContent
-          className="flex h-[min(40rem,85vh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
-          onInteractOutside={(e) => e.preventDefault()}
-        >
-          <DialogHeader className="border-b border-border px-5 py-3.5">
-            <DialogTitle>
-              {ui.registries.settings} — {registry.name}
-            </DialogTitle>
-          </DialogHeader>
+    <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
+      <DialogContent
+        className="flex h-[min(44rem,88vh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
+        onInteractOutside={(e) => e.preventDefault()}
+      >
+        <DialogHeader className="shrink-0 border-b border-border px-5 py-3.5">
+          <DialogTitle>
+            {ui.registries.settings} — {registry.name}
+          </DialogTitle>
+        </DialogHeader>
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <nav className="flex w-44 shrink-0 flex-col gap-1 border-r border-border bg-muted/20 p-2">
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  className={cn(
-                    'flex items-center rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors',
-                    section === item.id
-                      ? 'bg-accent text-foreground'
-                      : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
-                  )}
-                >
-                  <span className="leading-none pt-px">{item.label}</span>
-                </button>
-              ))}
-            </nav>
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <nav className="flex w-44 shrink-0 flex-col gap-1 border-r border-border bg-muted/20 p-2">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={cn(
+                  'flex items-center rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                  section === item.id
+                    ? 'bg-accent text-foreground'
+                    : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                )}
+              >
+                <span className="leading-none pt-px">{item.label}</span>
+              </button>
+            ))}
+          </nav>
 
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+          {section === 'form' ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <RegistryFormEditor
+                registryName={name.trim() || registry.name}
+                definitions={boundDefinitions}
+                value={formValue}
+                onChange={setFormValue}
+              />
+            </div>
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto p-5">
               {section === 'main' ? (
-                <>
+                <div className="flex max-w-2xl flex-col gap-4">
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor="reg-set-name" className="text-xs font-medium text-foreground">
                       {ui.registries.nameLabel}
@@ -208,7 +236,7 @@ export function RegistrySettingsDialog({
                       </Button>
                     )}
                   </div>
-                </>
+                </div>
               ) : null}
 
               {section === 'columns' ? (
@@ -218,63 +246,27 @@ export function RegistrySettingsDialog({
                 />
               ) : null}
 
-              {section === 'form' ? (
-                <div className="flex flex-col items-start gap-3">
-                  <p className="text-xs text-muted-foreground">
-                    {ui.forms.builder.titles.registry}: {registry.form.fields.length}
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={() => setFormOpen(true)}
-                  >
-                    <LayoutTemplate className="size-3.5" strokeWidth={1.75} />
-                    <span className="leading-none pt-px">{ui.forms.registries.editRow}</span>
-                  </Button>
-                </div>
-              ) : null}
-
               {section === 'access' ? (
                 <RegistryAccessEditor access={access} onChange={setAccess} />
               ) : null}
-
-              {error ? <p className="text-xs text-danger">{error}</p> : null}
             </div>
-          </div>
+          )}
+        </div>
 
-          <DialogFooter className="border-t border-border px-5 py-3">
-            <Button type="button" variant="outline" onClick={onClose}>
-              <span className="leading-none pt-px">{ui.common.cancel}</span>
-            </Button>
-            <Button
-              type="button"
-              disabled={updateRegistry.isPending}
-              onClick={() => void handleSave()}
-            >
-              <span className="leading-none pt-px">{ui.common.save}</span>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <AttributeWindowBuilder
-        open={formOpen}
-        title={`${ui.forms.builder.titles.registry} · ${registry.name}`}
-        elements={registry.form.fields}
-        definitions={[...boundDefinitions]}
-        formulaHostKind="registry_row"
-        readOnly={false}
-        onDone={(nextFields) => {
-          setFormOpen(false);
-          void updateRegistry.mutateAsync({
-            id: registry.id,
-            body: { form: { fields: nextFields } as unknown as AttributeForm },
-          });
-        }}
-        onClose={() => setFormOpen(false)}
-      />
-    </>
+        <DialogFooter className="shrink-0 items-center border-t border-border px-5 py-3">
+          {error ? <p className="mr-auto text-xs text-danger">{error}</p> : null}
+          <Button type="button" variant="outline" onClick={onClose}>
+            <span className="leading-none pt-px">{ui.common.cancel}</span>
+          </Button>
+          <Button
+            type="button"
+            disabled={updateRegistry.isPending}
+            onClick={() => void handleSave()}
+          >
+            <span className="leading-none pt-px">{ui.common.save}</span>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

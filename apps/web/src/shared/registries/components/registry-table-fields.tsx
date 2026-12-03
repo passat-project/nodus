@@ -1,3 +1,4 @@
+import { Pencil, Trash2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { customFieldKey, ui, type CustomFieldDefinition, type RegistryRow } from '@nodus/contracts';
 
@@ -5,6 +6,44 @@ import { openCardViaBridge } from '../../lib/card-bridge.js';
 import { CustomFieldValueView, refsById } from '../../custom-fields/value-view.js';
 import { PersonAvatar } from '../../ui/person-avatar.js';
 import type { DataTableField } from '../../views/data-table.js';
+import type { RowMenuItem } from '../../views/row-menu.js';
+
+/**
+ * Формирует пункты штатного контекстного меню строки (`RowMenu` — «шашка» слева)
+ * согласно правам правки и удаления реестра.
+ */
+export function buildRegistryRowMenu(opts: {
+  canEdit: boolean;
+  canDelete: boolean;
+  onEdit: (row: RegistryRow) => void;
+  onDelete: (row: RegistryRow) => void;
+}): ((row: RegistryRow) => RowMenuItem[]) | undefined {
+  if (!opts.canEdit && !opts.canDelete) return undefined;
+  return (row) => [
+    ...(opts.canEdit
+      ? [
+          {
+            id: 'edit',
+            icon: <Pencil className="size-3.5" strokeWidth={1.75} />,
+            label: ui.registries.editRow,
+            onSelect: () => opts.onEdit(row),
+          },
+        ]
+      : []),
+    ...(opts.canDelete
+      ? [
+          {
+            id: 'delete',
+            icon: <Trash2 className="size-3.5" strokeWidth={1.75} />,
+            label: ui.registries.deleteRow,
+            danger: true,
+            separatorBefore: opts.canEdit,
+            onSelect: () => opts.onDelete(row),
+          },
+        ]
+      : []),
+  ];
+}
 
 interface UseRegistryTableFieldsArgs {
   definitions: readonly CustomFieldDefinition[];

@@ -180,4 +180,90 @@ describe('RegistriesService (#636)', () => {
     expect(archived.archivedAt).not.toBeNull();
     expect(bus2.emit).toHaveBeenCalledTimes(1);
   });
+
+  it('list: фильтрует недоступные и учитывает includeArchived только для canManage', async () => {
+    const active = makeRecord({ id: REG_ID, name: 'Активный' });
+    const archived = makeRecord({
+      id: '00000000-0000-4000-8000-000000000011',
+      name: 'Архивный',
+      archivedAt: NOW,
+    });
+    const restricted = makeRecord({
+      id: '00000000-0000-4000-8000-000000000012',
+      accessJson: {
+        ...DEFAULT_REGISTRY_ACCESS,
+        view: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
+      } as never,
+    });
+    const { service, repo } = makeDeps([active, restricted]);
+    expect(await service.list(regularUser, { includeArchived: true })).toHaveLength(1);
+    expect(repo.findAll).toHaveBeenLastCalledWith({ includeArchived: false });
+
+    const { service: admSvc, repo: admRepo } = makeDeps([active, archived]);
+    expect(await admSvc.list(admin, { includeArchived: true })).toHaveLength(2);
+    expect(admRepo.findAll).toHaveBeenLastCalledWith({ includeArchived: true });
+  });
+
+  it('getById: 404 при отсутствии записи, архив виден только настройщику', async () => {
+    const { service } = makeDeps([]);
+    await expect(service.getById(admin, REG_ID)).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_NOT_FOUND,
+      httpStatus: 404,
+    });
+
+    const { service: archSvc } = makeDeps([makeRecord({ archivedAt: NOW })]);
+    await expect(archSvc.getById(regularUser, REG_ID)).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_NOT_FOUND,
+      httpStatus: 404,
+    });
+    expect((await archSvc.getById(admin, REG_ID)).archivedAt).toBe(NOW.toISOString());
+  });
+
+  it('update: обновляет метаданные, форму, права и проверяет 404/409', async () => {
+    const { service: emptySvc } = makeDeps([]);
+    await expect(emptySvc.update(admin, REG_ID, { name: 'Новое' })).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_NOT_FOUND,
+      httpStatus: 404,
+    });
+
+    const other = makeRecord({ id: '00000000-0000-4000-8000-000000000011', name: 'Занято' });
+    const { service, eventBus } = makeDeps([makeRecord(), other]);
+    await expect(service.update(admin, REG_ID, { name: 'занято' })).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_NAME_TAKEN,
+      httpStatus: 409,
+    });
+
+    const updated = await service.update(admin, REG_ID, {
+      name: 'Обновлённый',
+      description: 'Описание',
+      icon: 'table',
+      color: '#112233',
+      access: DEFAULT_REGISTRY_ACCESS,
+      form: { fields: [] },
+      titleFieldId: null,
+    });
+    expect(updated.name).toBe('Обновлённый');
+    expect(updated.description).toBe('Описание');
+    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+  });
+
+  it('archive + restore: проверяют 404, конфликт имени при восстановлении и сбрасывают archivedAt', async () => {
+    const { service: missing } = makeDeps([]);
+    await expect(missing.archive(admin, REG_ID)).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_NOT_FOUND,
+    });
+
+    const archived = makeRecord({ name: 'Журнал', archivedAt: NOW });
+    const conflict = makeRecord({ id: '00000000-0000-4000-8000-000000000011', name: 'Журнал' });
+    const { service: conflictSvc } = makeDeps([archived, conflict]);
+    await expect(conflictSvc.restore(admin, REG_ID)).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_NAME_TAKEN,
+      httpStatus: 409,
+    });
+
+    const { service: okSvc, eventBus } = makeDeps([archived]);
+    const restored = await okSvc.restore(admin, REG_ID);
+    expect(restored.archivedAt).toBeNull();
+    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+  });
 });
