@@ -182,6 +182,17 @@ export function removeWordBeforeCaret(root: HTMLElement, length: number): void {
   selection?.addRange(after);
 }
 
+/** Карта `номер атрибута → русское имя` для плашек AST без встроенного `name`. */
+export function fieldNameMapOf(
+  allDefinitions: readonly { number: number; name: string }[] | undefined,
+  ownDefinitions: readonly { number: number; name: string }[],
+): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const def of allDefinitions ?? []) map.set(def.number, def.name);
+  for (const def of ownDefinitions) map.set(def.number, def.name);
+  return map;
+}
+
 /**
  * Заполняет contenteditable-строку редактора плашками и текстом из AST;
  * если у узла поля нет `name`, подставляет человеческое имя из `fieldNames`.

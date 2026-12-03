@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { useNodeKinds } from '../../api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../queries.js';
 import {
+  fieldNameMapOf,
   insertChipAtCaret,
   insertTextAtCaret,
   readTokens,
@@ -72,13 +73,10 @@ export function useTypeFormulaEditor({
   const loadedRef = useRef(false);
   const definitions = useCustomFieldDefinitions();
   const kinds = useNodeKinds();
-  /** Карта номеров атрибутов к их именам, чтобы плашки в AST без `name` показывались по-русски. */
-  const fieldNameByNumber = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const def of definitions.data ?? []) map.set(def.number, def.name);
-    for (const def of ownDefinitions) map.set(def.number, def.name);
-    return map;
-  }, [definitions.data, ownDefinitions]);
+  const fieldNameByNumber = useMemo(
+    () => fieldNameMapOf(definitions.data, ownDefinitions),
+    [definitions.data, ownDefinitions],
+  );
 
   const [parse, setParse] = useState<{ ast: FormulaNode | null; error: string | null }>({
     ast: initial,
