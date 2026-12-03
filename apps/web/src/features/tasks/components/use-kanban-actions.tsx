@@ -22,13 +22,16 @@ import {
   targetStagesForTask,
   type MergedKanbanColumn,
 } from '../../../shared/lib/board/merged-columns.js';
-import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { type TransitionWindowError } from '../../../shared/workflow/transition-window/transition-window.js';
-import { routeTransition } from '../../../shared/workflow/transition-window/window-can-unblock.js';
 import { transitionWindowError } from '../api/transitions-api.js';
-import { runKanbanAction, runKanbanTransition } from '../lib/kanban-action-exec.js';
+import {
+  runKanbanAction,
+  runKanbanStageMove,
+  runKanbanTransition,
+} from '../lib/kanban-action-exec.js';
 import {
   KanbanActionOverlays,
+  type BlockedDialogState,
   type MoveCallbacks,
   type PendingWindowState,
   type TargetPickerState,
@@ -54,6 +57,8 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
   const [windowState, setWindowState] = useState<PendingWindowState | null>(null);
   const [windowSubmitting, setWindowSubmitting] = useState(false);
   const [windowError, setWindowError] = useState<TransitionWindowError | null>(null);
+  const [blockedDialog, setBlockedDialog] = useState<BlockedDialogState | null>(null);
+  const [blockedSubmitting, setBlockedSubmitting] = useState(false);
   const [targetPicker, setTargetPicker] = useState<TargetPickerState | null>(null);
 
   const refreshAfterMutation = useCallback(
@@ -78,68 +83,21 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     [queryClient],
   );
 
+  const openActionWindow = useCallback((state: PendingWindowState) => {
+    setWindowError(null);
+    setWindowState(state);
+  }, []);
+
   /** Выполнить переход к конкретной стадии (используется DnD). */
   const executeStageMove = useCallback(
-    async (task: TaskListItem, targetStageId: string, index: number, dnd: MoveCallbacks) => {
-      // Перестановка внутри той же стадии — обычный PATCH stageOrder.
-      if (task.stage.id === targetStageId) {
-        try {
-          await api(`/tasks/${task.id}`, {
-            method: 'PATCH',
-            body: { stageId: targetStageId, index },
-          });
-          refreshAfterMutation(task.id);
-        } catch (error) {
-          toastApiError(error);
-          dnd.onError();
-        } finally {
-          dnd.onSettled();
-        }
-        return;
-      }
-
-      try {
-        const transitions = await api<WorkflowTransition[]>(`/tasks/${task.id}/transitions`);
-        const match =
-          transitions.find((t) => t.toStageId === targetStageId && t.blockedBy.length === 0) ??
-          transitions.find((t) => t.toStageId === targetStageId);
-        if (!match) {
-          toast.error(ui.tasks.dropNotAllowed);
-          dnd.onError();
-          dnd.onSettled();
-          return;
-        }
-        const detail = await loadDetail(task.id);
-        const route = routeTransition(match, detail.access);
-        const pressReturn = Boolean(
-          detail.press?.completed &&
-          detail.press.entries.length > 0 &&
-          match.toStageId === detail.press.stageId,
-        );
-        if (route === 'window' || pressReturn) {
-          setWindowError(null);
-          setWindowState({ kind: 'transition', task: detail, transition: match, dnd });
-          return;
-        }
-        if (match.blockedBy.length > 0) {
-          toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(match.blockedBy)}`);
-          dnd.onError();
-          dnd.onSettled();
-          return;
-        }
-        await api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${match.id}`, {
-          method: 'POST',
-          body: {},
-        });
-        refreshAfterMutation(task.id);
-        dnd.onSettled();
-      } catch (error) {
-        toastApiError(error);
-        dnd.onError();
-        dnd.onSettled();
-      }
-    },
-    [loadDetail, refreshAfterMutation],
+    (task: TaskListItem, targetStageId: string, index: number, dnd: MoveCallbacks) =>
+      runKanbanStageMove(task, targetStageId, index, dnd, {
+        loadDetail,
+        openWindow: openActionWindow,
+        openBlockedDialog: setBlockedDialog,
+        refresh: refreshAfterMutation,
+      }),
+    [loadDetail, openActionWindow, refreshAfterMutation],
   );
 
   /** Обработчик `onMove` для `useKanbanBoard`. */
@@ -176,11 +134,6 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     [columns, executeStageMove],
   );
 
-  const openActionWindow = useCallback((state: PendingWindowState) => {
-    setWindowError(null);
-    setWindowState(state);
-  }, []);
-
   /** Нажатие встроенной главной кнопки-действия на карточке канбана (#438). */
   const runPrimaryAction = useCallback(
     async (task: TaskListItem) => {
@@ -191,7 +144,12 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         return;
       }
       setBusyTaskId(task.id);
-      const ctx = { loadDetail, openWindow: openActionWindow, refresh: refreshAfterMutation };
+      const ctx = {
+        loadDetail,
+        openWindow: openActionWindow,
+        openBlockedDialog: setBlockedDialog,
+        refresh: refreshAfterMutation,
+      };
       try {
         if (primary.kind === 'transition') {
           if (!primary.needsForm && !primary.blocked) {
@@ -238,7 +196,12 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     async (task: TaskListItem, item: KanbanSecondaryItem) => {
       if (busyTaskId === task.id) return;
       setBusyTaskId(task.id);
-      const ctx = { loadDetail, openWindow: openActionWindow, refresh: refreshAfterMutation };
+      const ctx = {
+        loadDetail,
+        openWindow: openActionWindow,
+        openBlockedDialog: setBlockedDialog,
+        refresh: refreshAfterMutation,
+      };
       try {
         if (item.kind === 'transition') {
           await runKanbanTransition(task.id, item.transition, ctx);
@@ -290,6 +253,32 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
     }
   };
 
+  const closeBlockedDialog = () => {
+    if (blockedDialog?.dnd) {
+      blockedDialog.dnd.onError();
+      blockedDialog.dnd.onSettled();
+    }
+    setBlockedDialog(null);
+  };
+
+  const overrideBlocked = async (vars: { override?: boolean; reason?: string }) => {
+    if (!blockedDialog || blockedSubmitting) return;
+    setBlockedSubmitting(true);
+    try {
+      await api<ExecuteTransitionResult>(
+        `/tasks/${blockedDialog.task.id}/transitions/${blockedDialog.transition.id}`,
+        { method: 'POST', body: vars },
+      );
+      blockedDialog.dnd?.onSettled();
+      refreshAfterMutation(blockedDialog.task.id);
+      setBlockedDialog(null);
+    } catch (error) {
+      toastApiError(error);
+    } finally {
+      setBlockedSubmitting(false);
+    }
+  };
+
   const cancelTargetPicker = () => {
     if (!targetPicker) return;
     targetPicker.dnd.onError();
@@ -307,10 +296,14 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
       windowState={windowState}
       windowSubmitting={windowSubmitting}
       windowError={windowError}
+      blockedDialog={blockedDialog}
+      blockedSubmitting={blockedSubmitting}
       targetPicker={targetPicker}
       definitions={definitions ?? []}
       onCloseWindow={closeWindow}
       onSubmitWindow={(body) => void submitWindow(body)}
+      onCloseBlockedDialog={closeBlockedDialog}
+      onOverrideBlocked={(vars) => void overrideBlocked(vars)}
       onCancelTargetPicker={cancelTargetPicker}
       onPickTargetStage={pickTargetStage}
     />

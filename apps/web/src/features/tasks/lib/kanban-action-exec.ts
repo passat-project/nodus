@@ -3,23 +3,91 @@ import {
   ui,
   type ExecuteTransitionResult,
   type TaskDetail,
+  type TaskListItem,
   type WorkflowAction,
   type WorkflowTransition,
 } from '@nodus/contracts';
 
 import { api } from '../../../shared/api-client.js';
+import { toastApiError } from '../../../shared/api/error-toast.js';
 import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { routeTransition } from '../../../shared/workflow/transition-window/window-can-unblock.js';
-import type { PendingWindowState } from '../components/kanban-action-overlays.js';
+import type {
+  BlockedDialogState,
+  MoveCallbacks,
+  PendingWindowState,
+} from '../components/kanban-action-overlays.js';
 
 /** Зависимости для выполнения перехода или действия карточки канбана (#438). */
 export interface KanbanExecContext {
   loadDetail: (taskId: string) => Promise<TaskDetail>;
   openWindow: (state: PendingWindowState) => void;
+  openBlockedDialog: (state: BlockedDialogState) => void;
   refresh: (taskId: string) => void;
 }
 
-/** Выполняет переход карточки: открывает окно при необходимости, иначе шлёт POST или показывает причину блокировки. */
+/** Перенос карточки канбана (DnD) в конкретную стадию маршрута (#438). */
+export async function runKanbanStageMove(
+  task: TaskListItem,
+  targetStageId: string,
+  index: number,
+  dnd: MoveCallbacks,
+  ctx: KanbanExecContext,
+): Promise<void> {
+  // Перестановка внутри той же стадии — обычный PATCH stageOrder.
+  if (task.stage.id === targetStageId) {
+    try {
+      await api(`/tasks/${task.id}`, { method: 'PATCH', body: { stageId: targetStageId, index } });
+      ctx.refresh(task.id);
+    } catch (error) {
+      toastApiError(error);
+      dnd.onError();
+    } finally {
+      dnd.onSettled();
+    }
+    return;
+  }
+
+  try {
+    const transitions = await api<WorkflowTransition[]>(`/tasks/${task.id}/transitions`);
+    const match =
+      transitions.find((t) => t.toStageId === targetStageId && t.blockedBy.length === 0) ??
+      transitions.find((t) => t.toStageId === targetStageId);
+    if (!match) {
+      toast.error(ui.tasks.dropNotAllowed);
+      dnd.onError();
+      dnd.onSettled();
+      return;
+    }
+    const detail = await ctx.loadDetail(task.id);
+    const route = routeTransition(match, detail.access);
+    const pressReturn = Boolean(
+      detail.press?.completed &&
+      detail.press.entries.length > 0 &&
+      match.toStageId === detail.press.stageId,
+    );
+    if (route === 'window' || pressReturn) {
+      ctx.openWindow({ kind: 'transition', task: detail, transition: match, dnd });
+      return;
+    }
+    if (match.blockedBy.length > 0) {
+      ctx.openBlockedDialog({ task: detail, transition: match, dnd });
+      return;
+    }
+    await api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${match.id}`, {
+      method: 'POST',
+      body: {},
+    });
+    ctx.refresh(task.id);
+    dnd.onSettled();
+  } catch (error) {
+    toastApiError(error);
+    dnd.onError();
+    dnd.onSettled();
+  }
+}
+
+/** Выполняет переход карточки: открывает окно при необходимости, диалог причин/обхода при блокировке без формы, иначе шлёт POST. */
 export async function runKanbanTransition(
   taskId: string,
   transition: WorkflowTransition,
@@ -36,7 +104,7 @@ export async function runKanbanTransition(
     return;
   }
   if (transition.blockedBy.length > 0) {
-    toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(transition.blockedBy)}`);
+    ctx.openBlockedDialog({ task: detail, transition });
     return;
   }
   await api<ExecuteTransitionResult>(`/tasks/${taskId}/transitions/${transition.id}`, {

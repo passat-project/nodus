@@ -17,7 +17,7 @@ import {
   type TransitionWindowError,
   type WindowSource,
 } from '../../../shared/workflow/transition-window/transition-window.js';
-import { windowContextOf } from './task-transition-dialog.js';
+import { TransitionDialog, windowContextOf } from './task-transition-dialog.js';
 
 /** Коллбэки отката/завершения оптимистичного перетаскивания карточки на канбане. */
 export interface MoveCallbacks {
@@ -38,6 +38,13 @@ export type PendingWindowState =
       task: TaskDetail;
       action: WorkflowAction;
     };
+
+/** Состояние диалога блокировки перехода без формы (показывает причины и обход с причиной). */
+export interface BlockedDialogState {
+  task: TaskDetail;
+  transition: WorkflowTransition;
+  dnd?: MoveCallbacks;
+}
 
 /** Состояние диалога выбора целевой стадии при перетаскивании в объединённую колонку. */
 export interface TargetPickerState {
@@ -66,27 +73,36 @@ interface KanbanActionOverlaysProps {
   windowState: PendingWindowState | null;
   windowSubmitting: boolean;
   windowError: TransitionWindowError | null;
+  blockedDialog: BlockedDialogState | null;
+  blockedSubmitting: boolean;
   targetPicker: TargetPickerState | null;
   definitions: readonly CustomFieldDefinition[];
   onCloseWindow: () => void;
   onSubmitWindow: (body: ExecuteTransitionBody | ExecuteActionBody) => void;
+  onCloseBlockedDialog: () => void;
+  onOverrideBlocked: (vars: { override?: boolean; reason?: string }) => void;
   onCancelTargetPicker: () => void;
   onPickTargetStage: (picked: TargetPickerState, stageId: string) => void;
 }
 
 /**
  * Диалоги быстрых действий на канбане (#438):
- * окно перехода/действия (`TransitionWindow`) и выбор целевой стадии при DnD
- * в объединённую колонку.
+ * окно перехода/действия (`TransitionWindow`), диалог блокировки и обхода
+ * (`TransitionDialog` — тот же, что внутри карточки) и выбор целевой стадии
+ * при DnD в объединённую колонку.
  */
 export function KanbanActionOverlays({
   windowState,
   windowSubmitting,
   windowError,
+  blockedDialog,
+  blockedSubmitting,
   targetPicker,
   definitions,
   onCloseWindow,
   onSubmitWindow,
+  onCloseBlockedDialog,
+  onOverrideBlocked,
   onCancelTargetPicker,
   onPickTargetStage,
 }: KanbanActionOverlaysProps) {
@@ -110,7 +126,18 @@ export function KanbanActionOverlays({
           submitting={windowSubmitting}
           error={windowError}
           onCancel={onCloseWindow}
-          onSubmit={onSubmitWindow}
+          onSubmit={(body, override) => onSubmitWindow({ ...body, ...(override ?? {}) })}
+          gate={{ task: windowState.task, definitions }}
+        />
+      ) : null}
+
+      {blockedDialog ? (
+        <TransitionDialog
+          transition={blockedDialog.transition}
+          onClose={onCloseBlockedDialog}
+          onExecute={(vars) => onOverrideBlocked(vars)}
+          executing={blockedSubmitting}
+          gate={{ task: blockedDialog.task, definitions }}
         />
       ) : null}
 
