@@ -72,6 +72,7 @@ export function useGridPointerInteraction(
   baseLayout: readonly GridRect[],
   isEditing: boolean,
   onLayoutChange: (items: readonly GridRect[]) => void,
+  minSizes?: ReadonlyMap<string, { minW: number; minH: number }>,
 ) {
   const [drag, setDrag] = useState<DragSession | null>(null);
   const [resize, setResize] = useState<ResizeSession | null>(null);
@@ -80,9 +81,11 @@ export function useGridPointerInteraction(
   const dragRef = useRef<DragSession | null>(null);
   const resizeRef = useRef<ResizeSession | null>(null);
   const previewRef = useRef<readonly GridRect[] | null>(null);
+  const minSizesRef = useRef(minSizes);
   dragRef.current = drag;
   resizeRef.current = resize;
   previewRef.current = previewLayout;
+  minSizesRef.current = minSizes;
 
   const isInteracting = Boolean(drag?.started || resize);
   const hasPointerSession = drag !== null || resize !== null;
@@ -246,12 +249,15 @@ export function useGridPointerInteraction(
           currentResize.axis === 'e'
             ? currentResize.originRect.h
             : currentResize.originRect.h + Math.round(dy / currentResize.rowStep);
+        const limits = minSizesRef.current?.get(currentResize.id);
         const nextLayout = resizeItem(
           currentResize.originLayout,
           currentResize.id,
           nextW,
           nextH,
           GRID_COLS,
+          limits?.minW,
+          limits?.minH,
         );
         previewRef.current = nextLayout;
         setPreviewLayout(nextLayout);

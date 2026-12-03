@@ -207,7 +207,7 @@ export function HomeDashboardPage() {
                 </Button>
               ) : null}
             </div>
-          ) : layoutMode === 'dual' || layoutMode === 'stack' ? (
+          ) : layoutMode === 'dual' || layoutMode === 'compact' || layoutMode === 'stack' ? (
             <DashboardAdaptiveView
               mode={layoutMode}
               widgets={activeDoc.widgets}

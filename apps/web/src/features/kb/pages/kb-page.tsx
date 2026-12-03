@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { BookOpen, Plus } from 'lucide-react';
 import { Permission, ui } from '@nodus/contracts';
@@ -25,6 +25,8 @@ export function KbPage() {
   const params = useParams({ strict: false }) as { spaceId?: string; pageId?: string };
   const [createOpen, setCreateOpen] = useState(false);
   const [workspaceDirty, setWorkspaceDirty] = useState(false);
+  /** Последняя известная база знаний: удерживает левое дерево от сброса на первую базу при загрузке новой статьи (#1215). */
+  const [lastSpaceId, setLastSpaceId] = useState<string | null>(null);
 
   const canCreateSpace = useAuthStore((s) =>
     Boolean(
@@ -34,19 +36,40 @@ export function KbPage() {
   );
 
   const { data: spacesData, isLoading: spacesLoading } = useKbSpaces();
-  const { data: directPage, isError: directPageError } = useKbPage(params.pageId ?? null);
+  const {
+    data: directPage,
+    isLoading: directPageLoading,
+    isError: directPageError,
+  } = useKbPage(params.pageId ?? null);
 
   const spaces = useMemo(() => spacesData?.items ?? [], [spacesData?.items]);
   const corporateSpaces = useMemo(() => spaces.filter((s) => s.kind === 'corporate'), [spaces]);
   const projectSpaces = useMemo(() => spaces.filter((s) => s.kind === 'project'), [spaces]);
 
-  // Определяем активную базу: по прямой статье → по параметру spaceId → первая доступная корпоративная/проектная.
-  const activeSpaceId =
+  /** Явно определённая база: из загруженной статьи или из URL `/kb/spaces/$spaceId`. */
+  const resolvedSpaceId =
     directPage?.spaceId ??
-    (params.spaceId && spaces.some((s) => s.id === params.spaceId) ? params.spaceId : null) ??
-    corporateSpaces[0]?.id ??
-    projectSpaces[0]?.id ??
-    null;
+    (params.spaceId && spaces.some((s) => s.id === params.spaceId) ? params.spaceId : null);
+
+  useEffect(() => {
+    if (resolvedSpaceId) setLastSpaceId(resolvedSpaceId);
+  }, [resolvedSpaceId]);
+
+  const rememberedSpaceId =
+    lastSpaceId && spaces.some((s) => s.id === lastSpaceId) ? lastSpaceId : null;
+  /** При холодном открытии прямой ссылки `/kb/pages/$pageId` ждём ответ, не подсовывая дерево первой базы. */
+  const waitingInitialDirectPage = Boolean(
+    params.pageId && !resolvedSpaceId && !rememberedSpaceId && directPageLoading,
+  );
+
+  // Определяем активную базу: текущая статья → URL spaceId → последняя открытая база → первая доступная.
+  const activeSpaceId = waitingInitialDirectPage
+    ? null
+    : (resolvedSpaceId ??
+      rememberedSpaceId ??
+      corporateSpaces[0]?.id ??
+      projectSpaces[0]?.id ??
+      null);
 
   const selectedPageId = params.pageId ?? null;
 
@@ -54,6 +77,7 @@ export function KbPage() {
     if (spaceId === activeSpaceId) return;
     if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
     setWorkspaceDirty(false);
+    setLastSpaceId(spaceId);
     void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId } });
   };
 
@@ -89,7 +113,7 @@ export function KbPage() {
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-card">
-      {spacesLoading && !activeSpaceId ? (
+      {(spacesLoading && !activeSpaceId) || waitingInitialDirectPage ? (
         <div className="flex flex-1 gap-4 p-6">
           <div className="w-64 space-y-2">
             <Skeleton className="h-10 w-full" />

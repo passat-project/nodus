@@ -1,3 +1,5 @@
+import type { DashboardWidgetKind } from '@nodus/contracts';
+
 /** Прямоугольник виджета в координатах 12-колоночной сетки полотна (#1201). */
 export interface GridRect {
   readonly i: string;
@@ -12,6 +14,17 @@ export const GRID_COLS = 12;
 export const GRID_MIN_W = 2;
 export const GRID_MIN_H = 2;
 export const GRID_MAX_H = 20;
+
+/**
+ * Возвращает безопасные минимальные габариты виджета по его типу (#1201):
+ * - KPI и баннер поддерживают компактную высоту `h = 2` (108 px);
+ * - графики, рейтинги и списки требуют минимум `h = 4`, чтобы контент не обрезался.
+ */
+export function getWidgetMinSize(kind: DashboardWidgetKind): { minW: number; minH: number } {
+  if (kind === 'kpi') return { minW: 2, minH: 2 };
+  if (kind === 'banner') return { minW: 3, minH: 2 };
+  return { minW: 3, minH: 4 };
+}
 
 /** Ограничивает число интервалом `[min, max]`. */
 function clamp(value: number, min: number, max: number): number {
@@ -301,12 +314,15 @@ export function resizeItem(
   rawW: number,
   rawH: number,
   cols = GRID_COLS,
+  minW = GRID_MIN_W,
+  minH = GRID_MIN_H,
 ): GridRect[] {
   const active = items.find((item) => item.i === activeId);
   if (!active) return [...items];
 
-  const w = clamp(Math.round(rawW), GRID_MIN_W, Math.max(GRID_MIN_W, cols - active.x));
-  const h = clamp(Math.round(rawH), GRID_MIN_H, GRID_MAX_H);
+  const effMinW = Math.min(minW, Math.max(GRID_MIN_W, cols - active.x));
+  const w = clamp(Math.round(rawW), effMinW, Math.max(effMinW, cols - active.x));
+  const h = clamp(Math.round(rawH), minH, GRID_MAX_H);
   if (w === active.w && h === active.h) return [...items];
 
   const resized: GridRect = { ...active, w, h };
