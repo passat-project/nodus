@@ -42,13 +42,14 @@ export {
  * React Query хуки дерева, страниц, версий и файлов модуля «База знаний» (I4, #1208).
  */
 
-/** Дерево папок и статей базы знаний. */
+/** Дерево папок и статей базы знаний (без мигания скелетоном при смене фильтра архива в той же базе). */
 export function useKbTree(spaceId: string | null, includeArchived = false) {
   return useQuery({
     queryKey: kbKeys.tree(spaceId ?? '', includeArchived),
     queryFn: () => fetchKbTree(spaceId!, includeArchived),
     enabled: Boolean(spaceId),
-    staleTime: 15_000,
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === spaceId ? prev : undefined),
+    staleTime: 60_000,
   });
 }
 
@@ -63,13 +64,14 @@ export function useKbSpaceSearch(spaceId: string | null, query: string) {
   });
 }
 
-/** Полная карточка статьи/папки. */
+/** Полная карточка статьи/папки (сохраняет предыдущую статью в `placeholderData` до ответа, без мигания). */
 export function useKbPage(pageId: string | null) {
   return useQuery({
     queryKey: kbKeys.page(pageId ?? ''),
     queryFn: () => fetchKbPage(pageId!),
     enabled: Boolean(pageId),
-    staleTime: 15_000,
+    placeholderData: (prev) => (pageId ? prev : undefined),
+    staleTime: 60_000,
   });
 }
 

@@ -201,6 +201,10 @@ export function KbSpaceWorkspace({
   const treeItems = tree?.items ?? [];
   /** Открытая статья (папки не отображаются справа и автоматически переводятся на первую дочернюю статью). */
   const activePage = page?.kind === 'folder' ? null : (page ?? null);
+  /** Защита от действий по устаревшему `placeholderData`, пока новая выбранная статья ещё грузится (#1215). */
+  const pageMatchesSelection = Boolean(
+    activePage && (!selectedPageId || activePage.id === selectedPageId),
+  );
   const openSettings = () => setSettingsOpen(true);
   const openCreate = (kind: 'folder' | 'page', parentId: string | null) => {
     setNodeDialog({ mode: 'create', kind, parentId });
@@ -249,21 +253,26 @@ export function KbSpaceWorkspace({
             spaceSwitcher={resolvedSpaceSwitcher}
             onSelectBreadcrumb={guardSelectPage}
             onStartEdit={() => {
+              if (!pageMatchesSelection) return;
               setConflict(null);
               setEditing(true);
             }}
             onPublishToggle={() => {
-              if (!activePage) return;
+              if (!activePage || !pageMatchesSelection) return;
               updatePage.mutate({
                 pageId: activePage.id,
                 input: { status: activePage.status === 'published' ? 'draft' : 'published' },
               });
             }}
-            onTogglePin={() => activePage && togglePin(activePage)}
+            onTogglePin={() => activePage && pageMatchesSelection && togglePin(activePage)}
             onToggleRightPanel={() => setRightOpen((prev) => !prev)}
-            onArchive={() => activePage && void handleArchiveItem(activePage)}
-            onRestore={() => activePage && lifecycle.restore.mutate(activePage.id)}
-            onDelete={() => activePage && void handleDeleteItem(activePage)}
+            onArchive={() =>
+              activePage && pageMatchesSelection && void handleArchiveItem(activePage)
+            }
+            onRestore={() =>
+              activePage && pageMatchesSelection && lifecycle.restore.mutate(activePage.id)
+            }
+            onDelete={() => activePage && pageMatchesSelection && void handleDeleteItem(activePage)}
             onOpenSpaceSettings={openSettings}
           />
 
