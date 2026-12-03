@@ -1,0 +1,67 @@
+// Страж инфраструктуры корпоративного Linux-хоста (#1221):
+// проверяет nginx-прокси (нормализованный X-Forwarded-Proto за Caddy),
+// проводку ASSISTANT_CONTEXT_WINDOW_TOKENS, Redis noeviction, профиль caddy
+// и наличие лимитов памяти в compose.prod.yaml.
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+
+const ROOT = new URL('../../', import.meta.url);
+const read = (rel) => readFileSync(new URL(rel, ROOT), 'utf8');
+
+describe('инфраструктура корпоративного хоста (#1221)', () => {
+  it('infra/nginx/web.conf передаёт нормализованный $desktop_scheme в /api/, /socket.io/ и ONLYOFFICE', () => {
+    const conf = read('infra/nginx/web.conf');
+    assert.ok(!conf.includes('X-Forwarded-Proto $scheme;'), 'сырой $scheme ломает API за Caddy');
+    assert.ok(
+      !conf.includes('X-Forwarded-Proto $nodus_proto;'),
+      'сырой $nodus_proto пуст при прямом HTTP — нужен $desktop_scheme',
+    );
+    const hits = conf.match(/proxy_set_header X-Forwarded-Proto \$desktop_scheme;/g) ?? [];
+    assert.equal(
+      hits.length,
+      3,
+      'ожидалось 3 прокси-блока с $desktop_scheme (api, ws, onlyoffice)',
+    );
+    assert.ok(
+      conf.includes('client_max_body_size 200m;'),
+      'потолок загрузок 200m должен сохраняться',
+    );
+  });
+
+  it('docker-compose.yml: проведена ASSISTANT_CONTEXT_WINDOW_TOKENS, Redis noeviction и профиль caddy', () => {
+    const compose = read('docker-compose.yml');
+    assert.ok(
+      compose.includes(
+        'ASSISTANT_CONTEXT_WINDOW_TOKENS: ${ASSISTANT_CONTEXT_WINDOW_TOKENS:-128000}',
+      ),
+      'ASSISTANT_CONTEXT_WINDOW_TOKENS должна быть проведена в api',
+    );
+    assert.ok(
+      compose.includes("'--maxmemory-policy',\n        'noeviction'"),
+      'Redis обязан использовать noeviction для BullMQ и Streams',
+    );
+    assert.ok(compose.includes('container_name: nodus_caddy'), 'отсутствует сервис caddy');
+    assert.ok(compose.includes('profiles: [caddy]'), 'caddy обязан жить в профиле [caddy]');
+    assert.ok(compose.includes('nodus_caddy_data:'), 'отсутствует том nodus_caddy_data');
+  });
+
+  it('compose.prod.yaml задаёт лимиты памяти контейнеров и shm_size для postgres', () => {
+    const prod = read('compose.prod.yaml');
+    for (const key of [
+      'NODUS_WEB_MEM_LIMIT',
+      'NODUS_API_MEM_LIMIT',
+      'NODUS_GATEWAY_MEM_LIMIT',
+      'NODUS_POSTGRES_MEM_LIMIT',
+      'NODUS_POSTGRES_SHM_SIZE',
+      'NODUS_REDIS_MEM_LIMIT',
+      'NODUS_MINIO_MEM_LIMIT',
+      'NODUS_OFFICE_MEM_LIMIT',
+      'NODUS_GOTENBERG_MEM_LIMIT',
+      'NODUS_CADDY_MEM_LIMIT',
+    ]) {
+      assert.ok(prod.includes(key), `в compose.prod.yaml отсутствует ${key}`);
+    }
+  });
+});
