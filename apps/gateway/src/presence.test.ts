@@ -270,19 +270,23 @@ describe('PresenceTracker', () => {
     expect(tracker.handleActivity(unknown, { active: true })).toBe(false);
 
     const s1 = fakeSocket('s1');
+    const s2 = fakeSocket('s2');
     await tracker.connect(s1);
+    await tracker.connect(s2);
     expect(tracker.handleActivity(s1, { active: 'yes' })).toBe(false);
     expect(tracker.handleActivity(s1, null)).toBe(false);
 
-    // Антифлуд: 20 событий в окне 10 с проходят, 21-е режется.
+    // Антифлуд на уровне userId: 20 событий суммарно по всем сокетам в окне 10 с проходят, 21-е режется.
     for (let i = 0; i < 20; i += 1) {
-      expect(tracker.handleActivity(s1, { active: i % 2 === 0 })).toBe(true);
+      const sock = i % 2 === 0 ? s1 : s2;
+      expect(tracker.handleActivity(sock, { active: i % 2 === 0 })).toBe(true);
     }
     expect(tracker.handleActivity(s1, { active: true })).toBe(false);
+    expect(tracker.handleActivity(s2, { active: true })).toBe(false);
 
     // После смены окна события снова принимаются.
     vi.advanceTimersByTime(10_001);
-    expect(tracker.handleActivity(s1, { active: true })).toBe(true);
+    expect(tracker.handleActivity(s2, { active: true })).toBe(true);
   });
 
   it('если профиль недоступен (userRef=null), сокет удаляется и не висит призраком', async () => {

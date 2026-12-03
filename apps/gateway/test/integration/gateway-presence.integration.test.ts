@@ -84,31 +84,44 @@ describe.skipIf(!process.env.DATABASE_URL || !process.env.REDIS_URL || !process.
       return { socket, snapshot: await snapshot };
     }
 
-    it('presence.activity: переключение online ↔ away и снимок со статусом away', async () => {
-      const alice = await connectWithSnapshot(testDb.users[0]!.id);
-      const bob = await connectWithSnapshot(testDb.users[1]!.id);
-
-      const bobSeesAway = new Promise<unknown>((resolve) => {
-        bob.socket.once(REALTIME_EVENTS.PRESENCE_UPDATED, resolve);
+    /** Ожидает событие `presence.updated` строго для указанного `userId` (исключает гонку со своим `online`). */
+    function waitForUserPresence(
+      socket: ClientSocket,
+      userId: string,
+    ): Promise<{ user: { id: string }; status: string }> {
+      return new Promise((resolve) => {
+        const handler = (raw: unknown) => {
+          const payload = raw as { user?: { id?: string }; status?: string };
+          if (payload.user?.id === userId && typeof payload.status === 'string') {
+            socket.off(REALTIME_EVENTS.PRESENCE_UPDATED, handler);
+            resolve({ user: { id: payload.user.id }, status: payload.status });
+          }
+        };
+        socket.on(REALTIME_EVENTS.PRESENCE_UPDATED, handler);
       });
+    }
+
+    it('presence.activity: переключение online ↔ away и снимок со статусом away', async () => {
+      const aliceId = testDb.users[0]!.id;
+      const bobId = testDb.users[1]!.id;
+      const alice = await connectWithSnapshot(aliceId);
+      const bob = await connectWithSnapshot(bobId);
+
+      const bobSeesAway = waitForUserPresence(bob.socket, aliceId);
       alice.socket.emit(REALTIME_EVENTS.PRESENCE_ACTIVITY, { active: false });
-      const awayUpdate = (await bobSeesAway) as { user: { id: string }; status: string };
-      expect(awayUpdate.user.id).toBe(testDb.users[0]!.id);
+      const awayUpdate = await bobSeesAway;
+      expect(awayUpdate.user.id).toBe(aliceId);
       expect(awayUpdate.status).toBe('away');
 
       // Новое подключение получает в snapshot актуальный статус away для alice.
-      const observer = await connectWithSnapshot(testDb.users[1]!.id);
-      const aliceEntry = observer.snapshot.entries.find(
-        (entry) => entry.user.id === testDb.users[0]!.id,
-      );
+      const observer = await connectWithSnapshot(bobId);
+      const aliceEntry = observer.snapshot.entries.find((entry) => entry.user.id === aliceId);
       expect(aliceEntry?.status).toBe('away');
 
-      const bobSeesOnline = new Promise<unknown>((resolve) => {
-        bob.socket.once(REALTIME_EVENTS.PRESENCE_UPDATED, resolve);
-      });
+      const bobSeesOnline = waitForUserPresence(bob.socket, aliceId);
       alice.socket.emit(REALTIME_EVENTS.PRESENCE_ACTIVITY, { active: true });
-      const onlineUpdate = (await bobSeesOnline) as { user: { id: string }; status: string };
-      expect(onlineUpdate.user.id).toBe(testDb.users[0]!.id);
+      const onlineUpdate = await bobSeesOnline;
+      expect(onlineUpdate.user.id).toBe(aliceId);
       expect(onlineUpdate.status).toBe('online');
     });
   },

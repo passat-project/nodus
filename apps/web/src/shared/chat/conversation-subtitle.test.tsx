@@ -12,22 +12,27 @@ import { buildSubtitle, useConversationSubtitle } from './conversation-subtitle.
 const ME = '00000000-0000-4000-8000-000000000001';
 const PEER = '00000000-0000-4000-8000-000000000002';
 
+/** Собирает валидную контрактную фикстуру direct-беседы для тестов подзаголовка. */
 function makeDirect(peerId: string = PEER): ConversationListItem {
   return {
     id: '00000000-0000-4000-8000-000000000010',
     type: 'direct',
     title: null,
     avatarUrl: null,
-    pinned: false,
-    muted: false,
-    unreadCount: 0,
-    lastSeq: 0,
-    lastReadSeq: 0,
-    lastMessage: null,
-    membersCount: peerId === ME ? 1 : 2,
     myRole: 'member',
-    entityType: null,
-    entityId: null,
+    permissions: {
+      changeInfo: 'admin',
+      addMembers: 'member',
+      removeMembers: 'admin',
+      post: 'member',
+      manageSettings: 'owner',
+    },
+    draft: null,
+    visibility: null,
+    description: null,
+    project: null,
+    task: null,
+    letter: null,
     membersPreview:
       peerId === ME
         ? [{ id: ME, displayName: 'Я Сам', avatarUrl: null }]
@@ -35,9 +40,15 @@ function makeDirect(peerId: string = PEER): ConversationListItem {
             { id: ME, displayName: 'Я Сам', avatarUrl: null },
             { id: peerId, displayName: 'Коллега Тестов', avatarUrl: null },
           ],
-    createdAt: '2026-11-01T00:00:00.000Z',
-    updatedAt: '2026-11-01T00:00:00.000Z',
-  } as ConversationListItem;
+    membersCount: peerId === ME ? 1 : 2,
+    lastMessage: null,
+    lastActivityAt: null,
+    unreadCount: 0,
+    myLastReadSeq: 0,
+    pinned: false,
+    muted: false,
+    snoozed: false,
+  };
 }
 
 describe('conversation-subtitle: presence online/away/offline (#772)', () => {
@@ -49,7 +60,6 @@ describe('conversation-subtitle: presence online/away/offline (#772)', () => {
         id: ME,
         email: 'me@nodus.by',
         displayName: 'Я Сам',
-        roles: [],
         permissions: [],
       },
     });

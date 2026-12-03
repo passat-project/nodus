@@ -14,19 +14,23 @@ import { PRESENCE_ROOM } from './rooms.ts';
 export const PRESENCE_AWAY_AFTER_MS = 5 * 60_000;
 /** Период фоновой проверки протухших сокетов (dead-man switch, #772). */
 export const PRESENCE_SWEEP_INTERVAL_MS = 30_000;
-/** Окно антифлуда входящих событий `presence.activity` на один сокет. */
+/** Окно антифлуда входящих событий `presence.activity` на одного пользователя. */
 const ACTIVITY_RATE_WINDOW_MS = 10_000;
-/** Максимум событий `presence.activity` на сокет за окно антифлуда. */
+/** Максимум событий `presence.activity` на пользователя (суммарно по всем сокетам) за окно. */
 const ACTIVITY_RATE_MAX = 20;
 
 /** Состояние активности одного подключённого сокета. */
 interface SocketPresence {
   /** Момент последней активности сокета (ms) или 0 при явном `active: false`. */
   lastActiveAt: number;
-  /** Начало текущего окна антифлуда для входящих сигналов активности. */
-  rateWindowStart: number;
-  /** Счётчик входящих сигналов активности в текущем окне. */
-  rateCount: number;
+}
+
+/** Окно антифлуда входящих событий `presence.activity` на уровне `userId`. */
+interface ActivityRateWindow {
+  /** Начало текущего окна антифлуда (ms). */
+  windowStart: number;
+  /** Число событий от всех сокетов пользователя в текущем окне. */
+  count: number;
 }
 
 /** Настройки трекера присутствия (переопределяются в тестах). */
@@ -54,6 +58,8 @@ export interface PresenceTrackerOptions {
 export class PresenceTracker {
   /** Карта живых сокетов по пользователю: `userId → Map<socketId, SocketPresence>`. */
   private readonly connections = new Map<string, Map<string, SocketPresence>>();
+  /** Окна антифлуда `presence.activity` по `userId` (общие для всех сокетов пользователя). */
+  private readonly activityRates = new Map<string, ActivityRateWindow>();
   /** Последний зафиксированный/разосланный статус (`offline` = отсутствие ключа). */
   private readonly lastStatus = new Map<string, 'online' | 'away'>();
   private readonly store: MembershipStore;
@@ -89,11 +95,8 @@ export class PresenceTracker {
       this.connections.set(userId, sockets);
     }
     if (sockets.has(socket.id)) return;
-    const now = this.now();
     sockets.set(socket.id, {
-      lastActiveAt: now,
-      rateWindowStart: now,
-      rateCount: 0,
+      lastActiveAt: this.now(),
     });
   }
 
@@ -147,12 +150,13 @@ export class PresenceTracker {
       return false;
     }
     const now = this.now();
-    if (now - info.rateWindowStart >= ACTIVITY_RATE_WINDOW_MS) {
-      info.rateWindowStart = now;
-      info.rateCount = 0;
+    let rate = this.activityRates.get(userId);
+    if (!rate || now - rate.windowStart >= ACTIVITY_RATE_WINDOW_MS) {
+      rate = { windowStart: now, count: 0 };
+      this.activityRates.set(userId, rate);
     }
-    info.rateCount += 1;
-    if (info.rateCount > ACTIVITY_RATE_MAX) {
+    rate.count += 1;
+    if (rate.count > ACTIVITY_RATE_MAX) {
       return false;
     }
     info.lastActiveAt = parsed.data.active ? now : 0;
@@ -212,6 +216,7 @@ export class PresenceTracker {
     }
     if (sockets.size === 0) {
       this.connections.delete(userId);
+      this.activityRates.delete(userId);
     }
     return true;
   }
