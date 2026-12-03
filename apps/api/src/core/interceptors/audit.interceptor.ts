@@ -15,12 +15,6 @@ import { REQUEST_USER_KEY } from '../decorators/get-user.decorator.js';
 import { AuditRepository } from '../audit/audit.repository.js';
 import { maskTokenPath } from '../logging/mask-token-path.js';
 
-/**
- * Аудит действий (I7): после успешного ответа маршрута с `@Audit(...)`
- * пишет запись в `audit_logs` (актор, действие, ip/user-agent, статус).
- * Сбой записи аудита не роняет ответ пользователю — ошибка уходит в лог
- * (аудит восстанавливается по event log, I9).
- */
 /** Действия, где личность участника скрывается в анонимном опросе: голос,
  *  отзыв голоса и свой вариант. Закрытие, правка и выгрузка всегда пишут
  *  актора — это действия модерации, анонимность голосующих они не раскрывают. */
@@ -47,6 +41,12 @@ function redactsPollActor(action: string, body: unknown): boolean {
   return ANONYMOUS_POLL_ACTIONS.has(action) && isAnonymousPollBody(body);
 }
 
+/**
+ * Аудит действий (I7): после успешного ответа маршрута с `@Audit(...)`
+ * пишет запись в `audit_logs` (актор, действие, ip/user-agent, статус).
+ * Сбой записи аудита не роняет ответ пользователю — ошибка уходит в лог
+ * (аудит восстанавливается по event log, I9).
+ */
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
   constructor(
