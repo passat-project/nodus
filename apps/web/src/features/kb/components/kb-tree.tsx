@@ -32,6 +32,7 @@ import {
   KbTreeRootDropZone as RootDropZone,
 } from './kb-tree-branch.js';
 import { KbTreeFilterMenu, KbTreeSearchResults } from './kb-tree-filter-menu.js';
+import { KbTreeNodeContextMenu } from './kb-tree-node-context-menu.js';
 
 const t = ui.kb;
 
@@ -155,6 +156,16 @@ export function KbTree({
   );
   const searchActive = searchQuery.trim().length >= 2;
 
+  const menuActions = {
+    canEdit,
+    onCreateNode,
+    onRename,
+    onTogglePin,
+    onArchive,
+    onRestore,
+    onDelete,
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
       <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-2.5">
@@ -237,24 +248,25 @@ export function KbTree({
                 <NodeLabel label={t.pinnedSection} className="mb-1 px-2" />
                 <div className="space-y-0.5">
                   {pinned.map((item) => (
-                    <button
-                      key={`pin-${item.id}`}
-                      type="button"
-                      onClick={() => onSelectPage(item.id)}
-                      className={cn(
-                        'flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors',
-                        selectedPageId === item.id
-                          ? 'bg-accent font-medium text-foreground'
-                          : 'text-foreground/85 hover:bg-accent/50',
-                      )}
-                    >
-                      <span className="flex h-5 shrink-0 items-center">
-                        <Pin className="size-3.5 text-primary" />
-                      </span>
-                      <span className="min-w-0 flex-1 pt-px line-clamp-2 leading-5">
-                        {item.title}
-                      </span>
-                    </button>
+                    <KbTreeNodeContextMenu key={`pin-${item.id}`} item={item} {...menuActions}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectPage(item.id)}
+                        className={cn(
+                          'flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors',
+                          selectedPageId === item.id
+                            ? 'bg-accent font-medium text-foreground'
+                            : 'text-foreground/85 hover:bg-accent/50',
+                        )}
+                      >
+                        <span className="flex h-5 shrink-0 items-center">
+                          <Pin className="size-3.5 text-primary" />
+                        </span>
+                        <span className="min-w-0 flex-1 pt-px line-clamp-2 leading-5">
+                          {item.title}
+                        </span>
+                      </button>
+                    </KbTreeNodeContextMenu>
                   ))}
                 </div>
               </div>
@@ -279,15 +291,9 @@ export function KbTree({
                       reserveChevronSlot={hasRootBranch}
                       selectedPageId={selectedPageId}
                       collapsed={collapsed}
-                      canEdit={canEdit}
                       onToggleCollapse={toggleCollapse}
                       onSelectPage={onSelectPage}
-                      onCreateNode={onCreateNode}
-                      onRename={onRename}
-                      onTogglePin={onTogglePin}
-                      onArchive={onArchive}
-                      onRestore={onRestore}
-                      onDelete={onDelete}
+                      {...menuActions}
                     />
                   ));
                 })()}

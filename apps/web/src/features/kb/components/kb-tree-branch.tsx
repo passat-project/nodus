@@ -1,31 +1,11 @@
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import {
-  Archive,
-  ChevronDown,
-  ChevronRight,
-  FilePlus2,
-  FileText,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  Pencil,
-  Pin,
-  PinOff,
-  RotateCcw,
-  Trash2,
-} from 'lucide-react';
+import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-react';
 import { ui, type KbTreeItem } from '@nodus/contracts';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from '@nodus/ui/components/context-menu';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { KbTreeBranch } from '../lib/kb-tree-utils.js';
+import { KbTreeNodeContextMenu } from './kb-tree-node-context-menu.js';
 
 const t = ui.kb;
 
@@ -240,59 +220,18 @@ export function KbTreeBranchView({
 
   return (
     <div>
-      {canEdit ? (
-        <ContextMenu>
-          <ContextMenuTrigger asChild>{rowContent}</ContextMenuTrigger>
-          <ContextMenuContent className="w-52">
-            {item.status !== 'archived' ? (
-              <>
-                <ContextMenuItem onSelect={() => onCreateNode('page', item.id)}>
-                  <FilePlus2 className="size-4" />
-                  {t.newChildPage}
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => onCreateNode('folder', item.id)}>
-                  <FolderPlus className="size-4" />
-                  {t.newChildFolder}
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => onRename(item)}>
-                  <Pencil className="size-4" />
-                  {t.rename}
-                </ContextMenuItem>
-                {!isFolder ? (
-                  <ContextMenuItem onSelect={() => onTogglePin(item)}>
-                    {item.isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                    {item.isPinned ? t.unpinPage : t.pinPage}
-                  </ContextMenuItem>
-                ) : null}
-                <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => onArchive(item)}>
-                  <Archive className="size-4" />
-                  {t.archivePage}
-                </ContextMenuItem>
-                {item.status === 'draft' ? (
-                  <ContextMenuItem variant="destructive" onSelect={() => onDelete(item)}>
-                    <Trash2 className="size-4" />
-                    {t.deleteDraft}
-                  </ContextMenuItem>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <ContextMenuItem onSelect={() => onRestore(item)}>
-                  <RotateCcw className="size-4" />
-                  {t.restorePage}
-                </ContextMenuItem>
-                <ContextMenuItem variant="destructive" onSelect={() => onDelete(item)}>
-                  <Trash2 className="size-4" />
-                  {t.deleteForever}
-                </ContextMenuItem>
-              </>
-            )}
-          </ContextMenuContent>
-        </ContextMenu>
-      ) : (
-        rowContent
-      )}
+      <KbTreeNodeContextMenu
+        item={item}
+        canEdit={canEdit}
+        onCreateNode={onCreateNode}
+        onRename={onRename}
+        onTogglePin={onTogglePin}
+        onArchive={onArchive}
+        onRestore={onRestore}
+        onDelete={onDelete}
+      >
+        {rowContent}
+      </KbTreeNodeContextMenu>
 
       {hasChildren && isExpanded && children.length > 0 ? (
         <div className="mt-0.5 space-y-0.5">

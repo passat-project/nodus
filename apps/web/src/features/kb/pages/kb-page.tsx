@@ -62,6 +62,14 @@ export function KbPage() {
     if (resolvedSpaceId) setLastSpaceId(resolvedSpaceId);
   }, [resolvedSpaceId]);
 
+  // При уходе со страницы БЗ отменяем летящее асинхронное переключение базы (#1219).
+  useEffect(
+    () => () => {
+      switchSeqRef.current += 1;
+    },
+    [],
+  );
+
   const rememberedSpaceId =
     lastSpaceId && spaces.some((s) => s.id === lastSpaceId) ? lastSpaceId : null;
   /** При холодном открытии прямой ссылки `/kb/pages/$pageId` ждём ответ, не подсовывая дерево первой базы. */
@@ -87,7 +95,10 @@ export function KbPage() {
    * сразу на целевой URL — новая база рендерится с первого кадра целиком.
    */
   const handleSelectSpace = (spaceId: string) => {
-    if (spaceId === activeSpaceId) return;
+    if (spaceId === activeSpaceId) {
+      switchSeqRef.current += 1;
+      return;
+    }
     if (workspaceDirty && !window.confirm(t.unsavedConfirm)) return;
     setWorkspaceDirty(false);
     const seq = ++switchSeqRef.current;
@@ -129,6 +140,7 @@ export function KbPage() {
   };
 
   const handleSelectPage = (pageId: string | null) => {
+    switchSeqRef.current += 1;
     if (!pageId) {
       if (activeSpaceId) {
         void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId: activeSpaceId } });

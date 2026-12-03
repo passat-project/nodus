@@ -173,4 +173,71 @@ describe('Переключение баз знаний без мигания (#1
       });
     });
   });
+
+  it('отменяет летящее переключение базы при размонтировании KbPage (#1219)', async () => {
+    loginKbAdmin();
+    navMocks.params = { pageId: '00000000-0000-4000-8000-00000000b102' };
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('heading', { name: 'Добро пожаловать в Nodus' });
+
+    let releaseTargetTree!: () => void;
+    const targetTreeGate = new Promise<void>((resolve) => {
+      releaseTargetTree = resolve;
+    });
+    server.use(
+      http.get(`/api/v1/kb/spaces/${MOCK_KB_PROJECT_SPACE_ID}/tree`, async ({ request }) => {
+        await targetTreeGate;
+        server.resetHandlers();
+        return fetch(request);
+      }),
+    );
+
+    navMocks.navigate.mockClear();
+    const switcher = screen.getByRole('button', { name: ui.kb.tabSpaces });
+    fireEvent.pointerDown(switcher, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByText(/База знаний:/i));
+
+    // Пользователь уходит из раздела до ответа сервера — navigate не должен вызываться.
+    unmount();
+    releaseTargetTree();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(navMocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it('открывает ПКМ-меню по закреплённой статье в блоке «Закреплённое» и позволяет открепить её', async () => {
+    loginKbAdmin();
+    navMocks.params = { pageId: '00000000-0000-4000-8000-00000000b102' };
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <KbPage />
+      </QueryClientProvider>,
+    );
+
+    // В моковой базе «Добро пожаловать в Nodus» закреплена и отображается первой в блоке «Закреплённое».
+    const pinnedButtons = await screen.findAllByRole('button', {
+      name: 'Добро пожаловать в Nodus',
+    });
+    expect(pinnedButtons.length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.contextMenu(pinnedButtons[0]!);
+    const unpinItem = await screen.findByText(ui.kb.unpinPage);
+    fireEvent.click(unpinItem);
+
+    // После открепления кнопка остаётся только в основном дереве (1 вместо 2).
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Добро пожаловать в Nodus' }).length).toBe(1);
+    });
+  });
 });
