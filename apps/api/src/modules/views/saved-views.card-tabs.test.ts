@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Permission, type AuthUser } from '@nodus/contracts';
 
+import { SavedViewReaderProvider } from './ports/saved-view-reader.provider.js';
 import { SavedViewsService } from './saved-views.service.js';
+import { ViewsController } from './views.controller.js';
 
 const OWNER_ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
@@ -153,5 +155,34 @@ describe('SavedViewsService: чтение и каталог для вкладо�
     ]);
     const catalog = await service.list(OWNER, { kind: 'catalog' });
     expect(catalog.map((v) => v.id)).toEqual(['td-ok', 'p-task']);
+  });
+
+  it('canViewById: личный в проекте/реестре, несуществующий и SavedViewReaderProvider + ViewsController', async () => {
+    const { service, repo } = setup();
+    repo.findById.mockResolvedValue(null);
+    expect(await service.canViewById(OWNER, 'missing')).toBe(false);
+
+    repo.findById.mockResolvedValue(
+      makeRow({ level: 'personal', scopeKind: 'project', projectId: PROJECT_OPEN }),
+    );
+    expect(await service.canViewById(OWNER, 'v-proj')).toBe(true);
+
+    repo.findById.mockResolvedValue(
+      makeRow({ level: 'personal', scopeKind: 'registry', registryId: REG_VISIBLE }),
+    );
+    expect(await service.canViewById(OWNER, 'v-reg')).toBe(true);
+
+    repo.findById.mockResolvedValue(
+      makeRow({ level: 'personal', scopeKind: 'registry', registryId: 'other-reg' }),
+    );
+    expect(await service.canViewById(OWNER, 'v-reg-no')).toBe(false);
+
+    const provider = new SavedViewReaderProvider(service);
+    expect(await provider.canView('v-reg-no', OWNER)).toBe(false);
+
+    const ctrl = new ViewsController(service, {} as never);
+    repo.findById.mockResolvedValue(makeRow());
+    expect((await ctrl.getById(OWNER, 'v1')).name).toBe('Мой список');
+    expect(await ctrl.list(OWNER, { catalog: 'true' })).toEqual([]);
   });
 });

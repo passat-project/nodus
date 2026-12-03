@@ -263,8 +263,8 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
     expect(screen.getByText(ui.cardSourceTabs.relatedChat.noVisibleTasks)).toBeTruthy();
   });
 
-  it('CardSourceTabBody: диспетчеризует registry с правильной рамкой', () => {
-    render(
+  it('CardSourceTabBody: диспетчеризует registry, saved_view, related_chat, related_records и недоступный реестр', () => {
+    const { rerender } = render(
       <CardSourceTabBody
         tab={{
           id: 't1',
@@ -277,5 +277,71 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
     const view = screen.getByTestId('registry-table-view');
     expect(view.textContent).toBe('Выдачи');
     expect(view.dataset.scope).toBe('task:task-42');
+
+    // Недоступный реестр → заглушка без краша.
+    mocks.registries = [];
+    rerender(
+      <CardSourceTabBody
+        tab={{
+          id: 't-miss',
+          title: 'Удалённый',
+          source: {
+            kind: 'registry',
+            registryId: '00000000-0000-4000-8000-000000000099',
+            scope: 'record',
+          },
+        }}
+        host={{ hostKind: 'task', recordId: 'task-42', projectId: 'prj-1' }}
+      />,
+    );
+    expect(screen.getByText(ui.cardSourceTabs.registryUnavailable)).toBeTruthy();
+
+    // related_chat + related_records (задача и письмо).
+    rerender(
+      <CardSourceTabBody
+        tab={{
+          id: 't-chat',
+          title: 'Чат',
+          source: { kind: 'related_chat', relationKind: 'blocks' },
+        }}
+        host={{ hostKind: 'task', recordId: 'task-42', projectId: 'prj-1' }}
+        relatedTasks={[
+          {
+            id: 'r1',
+            number: 5,
+            title: 'Связанная',
+            relationKind: 'blocks',
+            direction: 'outgoing',
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByTestId('conversation-pane').textContent).toBe('conv-1');
+
+    rerender(
+      <CardSourceTabBody
+        tab={{ id: 't-rel', title: 'Связанные', source: { kind: 'related_records' } }}
+        host={{ hostKind: 'task', recordId: 'task-42', projectId: 'prj-1' }}
+        relatedTasks={[]}
+        subtasks={[]}
+      />,
+    );
+    expect(screen.getByText(ui.cardSourceTabs.relatedRecords.emptyTask)).toBeTruthy();
+
+    const emptyLetter = {
+      id: 'l-1',
+      replyTo: null,
+      replies: [],
+      attachedRefs: [],
+    } as unknown as LetterDetail;
+    rerender(
+      <CardSourceTabBody
+        tab={{ id: 't-rel-l', title: 'Связанные', source: { kind: 'related_records' } }}
+        host={{ hostKind: 'letter', recordId: 'l-1', projectId: null }}
+        letter={emptyLetter}
+        assignments={[]}
+      />,
+    );
+    expect(screen.getByText(ui.cardSourceTabs.relatedRecords.emptyLetter)).toBeTruthy();
   });
 });

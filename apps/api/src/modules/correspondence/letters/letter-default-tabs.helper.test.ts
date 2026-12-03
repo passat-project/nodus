@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthUser } from '@nodus/contracts';
 
+import { loadCompanyDefaultSigners, loadLetterResolvers } from './letter-default-signers.helper.js';
 import { resolveLetterDefaultTabs } from './letter-default-tabs.helper.js';
 
 const USER: AuthUser = { id: 'u1', email: 'u1@nodus.by', displayName: 'User', permissions: [] };
@@ -53,5 +54,26 @@ describe('resolveLetterDefaultTabs (#637)', () => {
       deps,
     );
     expect(withoutProject.map((t) => t.id)).toEqual(['r-ok', 'rel']);
+  });
+
+  it('loadLetterResolvers и loadCompanyDefaultSigners возвращают активных сотрудников по порядку', async () => {
+    const resolvers = await loadLetterResolvers(
+      { holdersOf: vi.fn(async () => [{ id: 'u2' }, { id: 'u1' }]) } as never,
+      {
+        findRefs: vi.fn(async () => [
+          { id: 'u2', displayName: 'Яковлев', avatarUrl: null },
+          { id: 'u1', displayName: 'Антонов', avatarUrl: null },
+        ]),
+      } as never,
+    );
+    expect(resolvers.map((u) => u.id)).toEqual(['u1', 'u2']);
+
+    expect(
+      await loadLetterResolvers(
+        { holdersOf: vi.fn(async () => []) } as never,
+        { findRefs: vi.fn() } as never,
+      ),
+    ).toEqual([]);
+    expect(await loadCompanyDefaultSigners(undefined, {} as never)).toEqual([]);
   });
 });

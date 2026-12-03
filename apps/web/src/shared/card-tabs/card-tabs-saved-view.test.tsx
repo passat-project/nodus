@@ -74,6 +74,47 @@ describe('CardSavedViewTab и useCardSourceTabs (#637)', () => {
     });
   });
 
+  it('CardSavedViewTab: рендерит списки писем и папок с колонками вида', async () => {
+    const letterView: SavedView = {
+      ...VIEW_TASK,
+      id: '00000000-0000-4000-8000-000000000022',
+      entity: 'letter',
+      columns: [{ field: 'subject' }],
+    };
+    const folderView: SavedView = {
+      ...VIEW_TASK,
+      id: '00000000-0000-4000-8000-000000000023',
+      entity: 'folder',
+      columns: [{ field: 'name' }],
+    };
+    apiMock.mockImplementation(async (url: string) => {
+      if (url === `/views/${letterView.id}`) return letterView;
+      if (url === `/views/${folderView.id}`) return folderView;
+      if (url.startsWith('/custom-fields/')) return [];
+      if (url.startsWith('/letters')) return { items: [], nextCursor: null };
+      if (url.includes('/folders')) return { items: [], nextCursor: null };
+      return [];
+    });
+
+    const { rerender } = render(
+      withClient(<CardSavedViewTab viewId={letterView.id} scope="project" projectId="p1" />),
+    );
+    await waitFor(() => {
+      const letterCall = apiMock.mock.calls.find(([u]) => String(u).startsWith('/letters'));
+      expect(letterCall?.[0]).toContain('projectId=p1');
+    });
+
+    rerender(
+      withClient(<CardSavedViewTab viewId={folderView.id} scope="project" projectId="p1" />),
+    );
+    await waitFor(() => {
+      const folderCall = apiMock.mock.calls.find(([u]) =>
+        String(u).includes('/projects/p1/folders'),
+      );
+      expect(folderCall).toBeTruthy();
+    });
+  });
+
   it('useCardSourceTabs: объединяет закреплённые и личные вкладки и фильтрует удалённый реестр', async () => {
     const REG_OK = '00000000-0000-4000-8000-000000000010';
     const REG_GONE = '00000000-0000-4000-8000-000000000011';
