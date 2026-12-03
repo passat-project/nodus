@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Loader2, Lock, Zap } from 'lucide-react';
 import {
@@ -111,6 +111,21 @@ export function KanbanCardMoreMenu({
   onSelect: (item: KanbanSecondaryItem) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // Ширина выпадающего списка всегда равна ширине всей split-кнопки карточки,
+  // чтобы пункты читались как аккуратное раскрывающееся дерево кнопок того же калибра.
+  const [menuWidth, setMenuWidth] = useState<number | undefined>(undefined);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      const splitEl = triggerRef.current?.closest('[data-card-primary-split]');
+      if (splitEl) {
+        const width = Math.round(splitEl.getBoundingClientRect().width);
+        if (width > 0) setMenuWidth(width);
+      }
+    }
+    setOpen(nextOpen);
+  };
 
   const { data, isPending, isError } = useQuery({
     queryKey: ['tasks', 'card-more-actions', taskId],
@@ -129,8 +144,9 @@ export function KanbanCardMoreMenu({
   const firstRareIndex = entries.findIndex((entry) => entry.rare);
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenu open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger
+        ref={triggerRef}
         data-card-more-actions=""
         disabled={disabled}
         aria-label={ui.tasks.moreActions}
@@ -152,82 +168,96 @@ export function KanbanCardMoreMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        sideOffset={4}
+        sideOffset={3}
+        style={menuWidth ? { width: `${menuWidth}px` } : undefined}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        className="w-auto! max-w-64 min-w-40"
+        className={cn('min-w-0 rounded-md p-1', !menuWidth && 'w-44')}
       >
         {isPending ? (
-          <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 shrink-0 animate-spin" strokeWidth={1.75} />
-            <span>{ui.common.loading}</span>
+          <div className="flex h-[1.8rem] items-center gap-1.5 px-2 text-xs text-muted-foreground">
+            <Loader2 className="size-[0.8rem] shrink-0 animate-spin" strokeWidth={2} />
+            <span className="leading-none pt-px">{ui.common.loading}</span>
           </div>
         ) : isError ? (
-          <div className="px-2 py-2 text-xs text-muted-foreground">{ui.common.loadError}</div>
+          <div className="flex h-[1.8rem] items-center px-2 text-xs text-muted-foreground">
+            {ui.common.loadError}
+          </div>
         ) : entries.length === 0 ? (
-          <div className="px-2 py-2 text-xs text-muted-foreground">{ui.common.empty}</div>
+          <div className="flex h-[1.8rem] items-center px-2 text-xs text-muted-foreground">
+            {ui.common.empty}
+          </div>
         ) : (
-          entries.map((entry, index) => {
-            const Icon =
-              entry.item.kind === 'transition'
-                ? transitionIconFor(
-                    entry.item.transition.toStageState,
-                    entry.item.transition.toStageOutcome,
-                  )
-                : Zap;
-            const rowContent = (
-              <div className="flex w-full min-w-0 items-center gap-2">
-                <Icon
-                  className={cn(
-                    'size-3.5 shrink-0',
-                    entry.blocked ? 'text-muted-foreground' : 'text-foreground/80',
-                  )}
-                  strokeWidth={1.75}
-                />
-                <span
-                  className={cn(
-                    'min-w-0 truncate font-medium',
-                    entry.blocked && 'text-muted-foreground',
-                  )}
-                >
-                  {entry.name}
-                </span>
-                {entry.blockedText ? (
-                  <Lock
-                    data-card-more-lock=""
-                    className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+          <div className="flex flex-col gap-0.5">
+            {entries.map((entry, index) => {
+              const Icon =
+                entry.item.kind === 'transition'
+                  ? transitionIconFor(
+                      entry.item.transition.toStageState,
+                      entry.item.transition.toStageOutcome,
+                    )
+                  : Zap;
+              const rowContent = (
+                <div className="flex h-full w-full min-w-0 items-center gap-1.5">
+                  <Icon
+                    className={cn(
+                      'size-[0.8rem] shrink-0',
+                      entry.blocked ? 'text-muted-foreground' : 'text-foreground/80',
+                    )}
                     strokeWidth={2}
                   />
-                ) : null}
-              </div>
-            );
-            return (
-              <Fragment key={entry.key}>
-                {index === firstRareIndex && firstRareIndex > 0 ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuItem
-                  data-blocked={entry.blocked || undefined}
-                  data-card-more-item={entry.key}
-                  title={entry.blocked ? undefined : entry.title}
-                  className="h-auto min-h-8 items-center px-2 py-1.5 text-xs"
-                  onSelect={() => {
-                    setOpen(false);
-                    onSelect(entry.item);
-                  }}
-                >
+                  <span
+                    className={cn(
+                      'min-w-0 truncate leading-none pt-px font-medium',
+                      entry.blocked && 'text-muted-foreground',
+                    )}
+                  >
+                    {entry.name}
+                  </span>
                   {entry.blockedText ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>{rowContent}</TooltipTrigger>
-                      <TooltipContent side="right" sideOffset={10}>
-                        {entry.blockedText}
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    rowContent
-                  )}
-                </DropdownMenuItem>
-              </Fragment>
-            );
-          })
+                    <Lock
+                      data-card-more-lock=""
+                      className="ml-auto size-[0.75rem] shrink-0 text-muted-foreground"
+                      strokeWidth={2}
+                    />
+                  ) : null}
+                </div>
+              );
+              return (
+                <Fragment key={entry.key}>
+                  {index === firstRareIndex && firstRareIndex > 0 ? (
+                    <DropdownMenuSeparator className="my-0.5" />
+                  ) : null}
+                  <DropdownMenuItem
+                    data-blocked={entry.blocked || undefined}
+                    data-card-more-item={entry.key}
+                    title={entry.blocked ? undefined : entry.title}
+                    className={cn(
+                      'h-[1.8rem] rounded-[5px] px-2 py-0 text-xs font-medium',
+                      entry.blocked
+                        ? 'text-muted-foreground focus:bg-muted/60 focus:text-muted-foreground not-data-[variant=destructive]:focus:**:text-muted-foreground'
+                        : 'focus:bg-primary/12 focus:text-primary not-data-[variant=destructive]:focus:**:text-primary',
+                    )}
+                    onSelect={() => {
+                      setOpen(false);
+                      onSelect(entry.item);
+                    }}
+                  >
+                    {entry.blockedText ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>{rowContent}</TooltipTrigger>
+                        <TooltipContent side="right" sideOffset={10}>
+                          {entry.blockedText}
+                        </TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      rowContent
+                    )}
+                  </DropdownMenuItem>
+                </Fragment>
+              );
+            })}
+          </div>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
