@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Copy, GripVertical, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import { Copy, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { ui, type DashboardPeriod, type DashboardWidget } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeChip } from '@nodus/ui/components/node-chip';
@@ -153,6 +153,8 @@ export const WidgetFrame = memo(function WidgetFrame({
     return <p className="text-body-xs text-muted-foreground">{ui.home.dashboard.noData}</p>;
   };
 
+  const isCompactKpi = widget.kind === 'kpi' && widget.layout.h <= 2;
+
   return (
     <article
       data-widget-id={widget.id}
@@ -160,86 +162,99 @@ export const WidgetFrame = memo(function WidgetFrame({
         if (isEditing) onSelect(widget.id);
       }}
       className={cn(
-        'group node-panel flex h-full flex-col overflow-hidden transition-colors',
-        widget.kind === 'kpi' ? 'px-4 py-3' : 'p-4',
+        'group node-panel relative flex h-full flex-col overflow-hidden transition-colors',
+        isCompactKpi ? 'px-4 py-2.5' : widget.kind === 'kpi' ? 'px-4 py-3' : 'p-4',
         isEditing && 'cursor-pointer border-dashed hover:border-primary/60',
         isEditing && isSelected && 'border-solid border-primary ring-1 ring-primary/30',
         query.isFetching && !query.isPending && 'opacity-90',
       )}
     >
+      {/* Плавающая панель действий Edit-режима: не крадёт 115px ширины у заголовка карточки */}
+      {isEditing ? (
+        <div
+          className={cn(
+            'absolute top-1.5 right-1.5 z-20 flex items-center gap-0.5 rounded-lg border border-border bg-card/95 p-0.5 backdrop-blur-xs transition-opacity',
+            isSelected
+              ? 'opacity-100'
+              : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100',
+          )}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            title={ui.home.dashboard.widgetConfigure}
+            aria-label={ui.home.dashboard.widgetConfigure}
+            onClick={() => onSelect(widget.id)}
+            className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <Settings2 className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            title={ui.home.dashboard.widgetDuplicate}
+            aria-label={ui.home.dashboard.widgetDuplicate}
+            onClick={() => onDuplicate(widget.id)}
+            className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <Copy className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            title={ui.home.dashboard.widgetDelete}
+            aria-label={ui.home.dashboard.widgetDelete}
+            onClick={() => onRemove(widget.id)}
+            className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-danger-soft hover:text-danger"
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+
       {/* Шапка виджета: в Edit-режиме вся шапка работает как ручка перетаскивания */}
       <header
         onPointerDown={onDragHandlePointerDown}
+        title={isEditing ? ui.home.dashboard.widgetDragHint : undefined}
         className={cn(
           'flex shrink-0 items-start justify-between gap-2',
-          widget.kind === 'kpi' ? 'mb-1.5' : 'mb-3',
+          isCompactKpi ? 'mb-1' : widget.kind === 'kpi' ? 'mb-1.5' : 'mb-3',
           isEditing && 'dashboard-drag-handle cursor-grab active:cursor-grabbing',
         )}
       >
-        <div className="flex min-w-0 items-start gap-1.5">
-          {isEditing ? (
-            <span
-              className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground group-hover:text-foreground"
-              title={ui.home.dashboard.widgetDragHint}
-              aria-label={ui.home.dashboard.widgetDragHint}
+        <div className="min-w-0 flex-1">
+          <h2
+            title={widget.title}
+            className="truncate text-label font-semibold tracking-[0.06em] uppercase text-foreground"
+          >
+            {widget.title}
+          </h2>
+          {widget.subtitle && !isCompactKpi ? (
+            <p
+              title={widget.subtitle}
+              className={cn(
+                'mt-0.5 text-xs text-muted-foreground',
+                widget.kind === 'kpi' ? 'line-clamp-2 leading-snug' : 'truncate',
+              )}
             >
-              <GripVertical className="size-4" />
-            </span>
+              {widget.subtitle}
+            </p>
           ) : null}
-          <div className="min-w-0">
-            <h2 className="truncate text-label font-semibold tracking-[0.06em] uppercase text-foreground">
-              {widget.title}
-            </h2>
-            {widget.subtitle ? (
-              <p className="mt-0.5 truncate text-xs text-muted-foreground">{widget.subtitle}</p>
+        </div>
+
+        {!isEditing &&
+        ((widget.kind === 'absences_today' && query.data?.data?.kind === 'absences_today') ||
+          hasOverridePeriod) ? (
+          <div className="flex shrink-0 items-center gap-1">
+            {widget.kind === 'absences_today' && query.data?.data?.kind === 'absences_today' ? (
+              <NodeChip tone={query.data.data.todayCount > 0 ? 'warning' : 'success'}>
+                {ui.home.dashboard.todayLabel}: {query.data.data.todayCount}
+              </NodeChip>
+            ) : null}
+            {hasOverridePeriod ? (
+              <NodeChip tone="muted">{ui.home.dashboard.periods[widget.period]}</NodeChip>
             ) : null}
           </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {!isEditing &&
-          widget.kind === 'absences_today' &&
-          query.data?.data?.kind === 'absences_today' ? (
-            <NodeChip tone={query.data.data.todayCount > 0 ? 'warning' : 'success'}>
-              {ui.home.dashboard.todayLabel}: {query.data.data.todayCount}
-            </NodeChip>
-          ) : null}
-          {!isEditing && hasOverridePeriod ? (
-            <NodeChip tone="muted">{ui.home.dashboard.periods[widget.period]}</NodeChip>
-          ) : null}
-
-          {isEditing ? (
-            <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                title={ui.home.dashboard.widgetConfigure}
-                aria-label={ui.home.dashboard.widgetConfigure}
-                onClick={() => onSelect(widget.id)}
-                className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <Settings2 className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                title={ui.home.dashboard.widgetDuplicate}
-                aria-label={ui.home.dashboard.widgetDuplicate}
-                onClick={() => onDuplicate(widget.id)}
-                className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <Copy className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                title={ui.home.dashboard.widgetDelete}
-                aria-label={ui.home.dashboard.widgetDelete}
-                onClick={() => onRemove(widget.id)}
-                className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-danger-soft hover:text-danger"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </div>
-          ) : null}
-        </div>
+        ) : null}
       </header>
 
       {/* Тело виджета */}

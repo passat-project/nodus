@@ -197,6 +197,14 @@ describe('HomeDashboardPage (#1201)', () => {
       expect(container.querySelector('[data-dashboard-layout="dual"]')).toBeTruthy();
       unmount();
 
+      // На ноутбуке (1000px) включается компактный режим (4 KPI → 2×2).
+      mockedWidth = 1000;
+      const laptop = renderPage();
+      await waitFor(() => {
+        expect(laptop.container.querySelector('[data-dashboard-layout="compact"]')).toBeTruthy();
+      });
+      laptop.unmount();
+
       // На узком окне (600px) сетка складывается в одну вертикальную колонку (stack).
       mockedWidth = 600;
       const narrow = renderPage();

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultHomeDashboardDocument, type DashboardWidget } from '@nodus/contracts';
 
 import {
+  buildCompactWidgets,
+  DASHBOARD_COMPACT_MAX_PX,
   DASHBOARD_DUAL_MIN_PX,
   DASHBOARD_STACK_MAX_PX,
   groupWidgetsIntoBands,
@@ -101,6 +103,15 @@ describe('responsive-layout (#1201)', () => {
 
     expect(
       resolveDashboardLayoutMode({
+        containerWidth: DASHBOARD_COMPACT_MAX_PX - 1,
+        isEditing: false,
+        canSplitDual: true,
+        widePreference: 'dual',
+      }),
+    ).toBe('compact');
+
+    expect(
+      resolveDashboardLayoutMode({
         containerWidth: 1600,
         isEditing: false,
         canSplitDual: true,
@@ -136,5 +147,23 @@ describe('responsive-layout (#1201)', () => {
         widePreference: 'dual',
       }),
     ).toBe('single');
+  });
+
+  it('buildCompactWidgets перестраивает 4 узких KPI в 2×2 (w=6), сохраняя графики 8+4 и пары 6+6', () => {
+    const doc = defaultHomeDashboardDocument();
+    const placed = buildCompactWidgets(doc.widgets);
+    const kpis = placed.filter((item) => item.widget.kind === 'kpi');
+    expect(kpis).toHaveLength(4);
+    expect(kpis.map((item) => ({ x: item.x, y: item.y, w: item.w }))).toEqual([
+      { x: 0, y: 0, w: 6 },
+      { x: 6, y: 0, w: 6 },
+      { x: 0, y: 3, w: 6 },
+      { x: 6, y: 3, w: 6 },
+    ]);
+    // Графики ниже сдвинулись вниз без перекрытий и сохранили исходную ширину 8 + 4.
+    const labor = placed.find((item) => item.widget.id === 'chart-labor-weeks')!;
+    const status = placed.find((item) => item.widget.id === 'chart-tasks-status')!;
+    expect(labor).toMatchObject({ x: 0, y: 6, w: 8 });
+    expect(status).toMatchObject({ x: 8, y: 6, w: 4 });
   });
 });

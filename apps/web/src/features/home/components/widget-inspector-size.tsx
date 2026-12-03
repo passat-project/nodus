@@ -3,6 +3,7 @@ import { ui, type DashboardWidget } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 
+import { getWidgetMinSize } from '../model/grid-layout-engine.js';
 import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
 
 const SIZE_PRESETS: readonly { preset: WidgetSizePreset; short: string; title: string }[] = [
@@ -26,6 +27,7 @@ export function WidgetInspectorSize({
   onResizePreset,
   onMoveStep,
 }: WidgetInspectorSizeProps) {
+  const { minW, minH } = getWidgetMinSize(widget.kind);
   return (
     <div className="space-y-2.5 pt-2">
       <div className="text-label font-semibold tracking-[0.08em] uppercase text-muted-foreground">
@@ -77,11 +79,11 @@ export function WidgetInspectorSize({
           </label>
           <Input
             type="number"
-            min={2}
+            min={minW}
             max={12}
             value={widget.layout.w}
             onChange={(e) => {
-              const w = Math.max(2, Math.min(12, Number(e.target.value) || 4));
+              const w = Math.max(minW, Math.min(12, Number(e.target.value) || 4));
               onChange({
                 ...widget,
                 layout: { ...widget.layout, w, x: Math.min(widget.layout.x, 12 - w) },
@@ -95,11 +97,11 @@ export function WidgetInspectorSize({
           </label>
           <Input
             type="number"
-            min={2}
+            min={minH}
             max={20}
             value={widget.layout.h}
             onChange={(e) => {
-              const h = Math.max(2, Math.min(20, Number(e.target.value) || 4));
+              const h = Math.max(minH, Math.min(20, Number(e.target.value) || 4));
               onChange({ ...widget, layout: { ...widget.layout, h } });
             }}
           />
