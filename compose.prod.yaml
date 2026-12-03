@@ -18,6 +18,10 @@ services:
     # относительный и уже один раз молча указал в пустую папку (#560).
     volumes: !override
       - '${NODUS_DESKTOP_DIR:?задайте абсолютный NODUS_DESKTOP_DIR в .env прода}:/usr/share/nginx/desktop:ro'
+    # В проде web закрыт на loopback (#1221 security): Docker пробрасывает 0.0.0.0
+    # в обход UFW, а внешний трафик идёт через cloudflared или caddy.
+    ports: !override
+      - '${NODUS_WEB_BIND:-127.0.0.1}:${NODUS_WEB_PORT:-3000}:80'
     deploy:
       resources:
         limits:

@@ -1,7 +1,8 @@
 // Страж инфраструктуры корпоративного Linux-хоста (#1221):
-// проверяет nginx-прокси (нормализованный X-Forwarded-Proto за Caddy),
-// проводку ASSISTANT_CONTEXT_WINDOW_TOKENS, Redis noeviction, профиль caddy
-// и наличие лимитов памяти в compose.prod.yaml.
+// проверяет nginx-прокси (нормализованный X-Forwarded-Proto и X-Real-IP за Caddy),
+// очистку клиентских CF-* заголовков и пин модуля в Caddy, проводку
+// ASSISTANT_CONTEXT_WINDOW_TOKENS, Redis noeviction, профиль caddy и
+// loopback-бинд + лимиты памяти в compose.prod.yaml.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ const ROOT = new URL('../../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, ROOT), 'utf8');
 
 describe('инфраструктура корпоративного хоста (#1221)', () => {
-  it('infra/nginx/web.conf передаёт нормализованный $desktop_scheme в /api/, /socket.io/ и ONLYOFFICE', () => {
+  it('infra/nginx/web.conf передаёт нормализованный $desktop_scheme и поддерживает X-Real-IP за Caddy', () => {
     const conf = read('infra/nginx/web.conf');
     assert.ok(!conf.includes('X-Forwarded-Proto $scheme;'), 'сырой $scheme ломает API за Caddy');
     assert.ok(
@@ -25,8 +26,32 @@ describe('инфраструктура корпоративного хоста (
       'ожидалось 3 прокси-блока с $desktop_scheme (api, ws, onlyoffice)',
     );
     assert.ok(
+      conf.includes('map $http_x_real_ip $nodus_proxy_ip'),
+      'нет чтения X-Real-IP от Caddy',
+    );
+    assert.ok(
       conf.includes('client_max_body_size 200m;'),
       'потолок загрузок 200m должен сохраняться',
+    );
+  });
+
+  it('infra/caddy очищает CF-* заголовки, передаёт X-Real-IP и пинит версию cloudflare-модуля', () => {
+    const caddyfile = read('infra/caddy/Caddyfile.example');
+    assert.ok(
+      caddyfile.includes('header_up -CF-Connecting-Ip'),
+      'Caddy обязан сбрасывать CF-Connecting-Ip',
+    );
+    assert.ok(caddyfile.includes('header_up -CF-Visitor'), 'Caddy обязан сбрасывать CF-Visitor');
+    assert.ok(
+      caddyfile.includes('header_up X-Real-IP {remote_host}'),
+      'Caddy обязан выставлять X-Real-IP',
+    );
+
+    const dockerfile = read('infra/caddy/Dockerfile.cloudflare');
+    assert.match(
+      dockerfile,
+      /github\.com\/caddy-dns\/cloudflare@v\d+\.\d+\.\d+/,
+      'версия модуля cloudflare DNS-01 должна быть запинена @vX.Y.Z',
     );
   });
 
@@ -47,8 +72,14 @@ describe('инфраструктура корпоративного хоста (
     assert.ok(compose.includes('nodus_caddy_data:'), 'отсутствует том nodus_caddy_data');
   });
 
-  it('compose.prod.yaml задаёт лимиты памяти контейнеров и shm_size для postgres', () => {
+  it('compose.prod.yaml закрывает web на loopback, задаёт лимиты памяти и shm_size для postgres', () => {
     const prod = read('compose.prod.yaml');
+    assert.ok(
+      prod.includes(
+        "ports: !override\n      - '${NODUS_WEB_BIND:-127.0.0.1}:${NODUS_WEB_PORT:-3000}:80'",
+      ),
+      'в compose.prod.yaml порт web обязан по умолчанию биндиться на 127.0.0.1',
+    );
     for (const key of [
       'NODUS_WEB_MEM_LIMIT',
       'NODUS_API_MEM_LIMIT',

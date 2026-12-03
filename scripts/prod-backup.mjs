@@ -1,16 +1,19 @@
 #!/usr/bin/env node
-// Резервное копирование прода и проверка восстановления (#472, #1221):
+// Резервное копирование прода и изолированная проверка восстановления (#472, #1221):
 //   node scripts/prod-backup.mjs --mode daily [--prod-dir /srv/nodus] [--dest /mnt/nas/nodus] [--silo-dest /mnt/nas/nodus/silo] [--dry-run]
 //   node scripts/prod-backup.mjs --mode pre-release [--prod-dir /srv/nodus]
-//   node scripts/prod-backup.mjs --mode verify [--prod-dir /srv/nodus] [--dest /mnt/nas/nodus]
+//   node scripts/prod-backup.mjs --mode verify [--prod-dir /srv/nodus] [--dest /mnt/nas/nodus] [--dry-run] [--allow-unverified-hash]
 //
-// Секреты читаются из `<prodDir>/.env` и передаются в контейнеры только через
-// переменные окружения (`docker exec -e`), а не в командной строке. Архивы
-// пишутся атомарно (`.tmp` → rename) с правами 0600.
+// Потоковая запись (без maxBuffer в RAM), локальный реестр SHA-256 (0600),
+// передача секретов строго через env (`-e PGPASSWORD`, `-e MC_HOST_local`),
+// проверка восстановления в эфемерном изолированном контейнере `--network none --user postgres`.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  createReadStream,
+  createWriteStream,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -18,38 +21,56 @@ import {
   renameSync,
   statSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { PassThrough } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip, createGzip } from 'node:zlib';
 
 import {
   assertSafeBucketName,
   assertSafePgIdentifier,
+  buildSiloHostEnvUrl,
+  createByteLimitTransform,
   formatBackupName,
   parseBackupFile,
+  parseMigrationCount,
   planDailyRetention,
   planPreReleaseRetention,
+  verifyChecksumRecord,
 } from './lib/prod-backup.mjs';
+import {
+  fileSha256,
+  readChecksums,
+  safeUnlink,
+  updateChecksums,
+  waitExit,
+} from './lib/prod-backup-io.mjs';
 import { parseEnv } from './lib/prod-deploy.mjs';
 import { sanitizeEnv } from './lib/prod-deploy-io.mjs';
 
 const PG_CONTAINER = 'nodus_postgres';
+const PG_IMAGE = 'postgres:18-alpine';
 const SILO_IMAGE = 'pgsty/silo:RELEASE.2026-09-16T00-00-00Z';
-const VERIFY_DB = 'nodus_backup_verify';
 const MIN_BACKUP_BYTES = 128;
+const MAX_VERIFY_SQL_BYTES = 4 * 1024 * 1024 * 1024; // 4 ГиБ потолок распаковки SQL
 
 const args = parseArgs(process.argv.slice(2));
 
-try {
-  main(args);
-} catch (error) {
+main(args).catch((error) => {
   console.error(`prod-backup: ${error.message}`);
   process.exitCode = 1;
-}
+});
 
 /** Точка входа: маршрутизирует режим daily / pre-release / verify. */
-function main({ mode = 'daily', prodDir, dest, siloDest, dryRun = false }) {
+async function main({
+  mode = 'daily',
+  prodDir,
+  dest,
+  siloDest,
+  dryRun = false,
+  allowUnverifiedHash = false,
+}) {
   const prod = resolve(String(prodDir ?? 'D:/NodusProd'));
   const envPath = join(prod, '.env');
   if (!existsSync(envPath)) fail(`нет ${envPath} — прод-каталог не подготовлен`);
@@ -61,9 +82,16 @@ function main({ mode = 'daily', prodDir, dest, siloDest, dryRun = false }) {
   if (!pgPass) fail(`в ${envPath} не задан POSTGRES_PASSWORD`);
 
   const backupRoot = resolve(String(dest ?? join(prod, 'backup')));
+  const checksumPath = join(prod, 'backup', '.checksums.json');
 
   if (mode === 'verify') {
-    verifyLatestBackup({ backupRoot, pgUser, pgPass });
+    await verifyLatestBackup({
+      backupRoot,
+      checksumPath,
+      pgUser,
+      dryRun: dryRun === true,
+      allowUnverified: allowUnverifiedHash === true,
+    });
     return;
   }
   if (mode !== 'daily' && mode !== 'pre-release') {
@@ -89,14 +117,17 @@ function main({ mode = 'daily', prodDir, dest, siloDest, dryRun = false }) {
     return;
   }
 
-  mkdirSync(targetDir, { recursive: true });
-  dumpPostgres({ pgUser, pgPass, pgDb, outPath });
+  mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+  const sha256 = await dumpPostgresStream({ pgUser, pgPass, pgDb, outPath });
+  updateChecksums(checksumPath, { add: { [filename]: sha256 } });
 
   const files = readdirSync(targetDir);
   const plan = mode === 'daily' ? planDailyRetention(files) : planPreReleaseRetention(files);
   for (const stale of plan.remove) unlinkSync(join(targetDir, stale));
+  if (plan.remove.length > 0) updateChecksums(checksumPath, { remove: plan.remove });
+
   console.log(
-    `prod-backup: сохранён ${outPath}; ротация (${mode}): оставлено ${plan.keep.length}, удалено ${plan.remove.length}`,
+    `prod-backup: сохранён ${outPath} (sha256=${sha256.slice(0, 12)}…); ротация (${mode}): оставлено ${plan.keep.length}, удалено ${plan.remove.length}`,
   );
 
   if (siloDest) {
@@ -104,38 +135,53 @@ function main({ mode = 'daily', prodDir, dest, siloDest, dryRun = false }) {
   }
 }
 
-/** Снимает сжатый дамп PostgreSQL через `docker exec` с атомарной записью 0600. */
-function dumpPostgres({ pgUser, pgPass, pgDb, outPath }) {
-  // Флаг `-e PGPASSWORD` без значения берёт секрет из env процесса — пароль не
-  // попадает в аргументы командной строки (`ps aux`).
-  const result = spawnSync(
+/** Потоковый сжатый дамп PostgreSQL без загрузки в RAM + расчёт SHA-256 на лету. */
+async function dumpPostgresStream({ pgUser, pgPass, pgDb, outPath }) {
+  const tmpPath = `${outPath}.tmp`;
+  const child = spawn(
     'docker',
     ['exec', '-e', 'PGPASSWORD', PG_CONTAINER, 'pg_dump', '-U', pgUser, pgDb],
-    {
-      encoding: 'buffer',
-      maxBuffer: 512 * 1024 * 1024,
-      env: { ...sanitizeEnv(), PGPASSWORD: pgPass },
-    },
+    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...sanitizeEnv(), PGPASSWORD: pgPass } },
   );
-  if (result.error) fail(`ошибка запуска docker exec pg_dump: ${result.error.message}`);
-  if (result.status !== 0) {
-    fail(`pg_dump завершился с кодом ${result.status}: ${String(result.stderr ?? '').trim()}`);
-  }
-  const compressed = gzipSync(result.stdout, { level: 6 });
-  if (compressed.byteLength < MIN_BACKUP_BYTES) {
-    fail(`дамп подозрительно мал (${compressed.byteLength} байт) — сохранение отменено`);
-  }
-  const tmpPath = `${outPath}.tmp`;
-  writeFileSync(tmpPath, compressed, { mode: 0o600 });
+  const stderrChunks = [];
+  child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
+  const exitPromise = waitExit(child);
+
+  const hash = createHash('sha256');
+  const hasher = new PassThrough();
+  hasher.on('data', (chunk) => hash.update(chunk));
+
   try {
-    chmodSync(tmpPath, 0o600);
-  } catch {
-    // Windows ACL наследуется от каталога прод-бэкапов.
+    await pipeline(
+      child.stdout,
+      createGzip({ level: 6 }),
+      hasher,
+      createWriteStream(tmpPath, { mode: 0o600 }),
+    );
+    const code = await exitPromise;
+    if (code !== 0) {
+      fail(
+        `pg_dump завершился с кодом ${code}: ${Buffer.concat(stderrChunks).toString('utf8').trim()}`,
+      );
+    }
+    const size = statSync(tmpPath).size;
+    if (size < MIN_BACKUP_BYTES) {
+      fail(`дамп подозрительно мал (${size} байт) — сохранение отменено`);
+    }
+    try {
+      chmodSync(tmpPath, 0o600);
+    } catch {
+      // Windows ACL наследуется от каталога бэкапов.
+    }
+    renameSync(tmpPath, outPath);
+    return hash.digest('hex');
+  } catch (error) {
+    safeUnlink(tmpPath);
+    throw error;
   }
-  renameSync(tmpPath, outPath);
 }
 
-/** Инкрементально зеркалирует бакет SILO в локальный/смонтированный каталог NAS. */
+/** Инкрементально зеркалирует бакет SILO с правами 0700/0600 и кредами через MC_HOST_local. */
 function mirrorSilo({ env, envPath, siloDest }) {
   const bucket = assertSafeBucketName(env.STORAGE_BUCKET || 'nodus-files');
   const accessKey = String(env.STORAGE_ACCESS_KEY ?? '');
@@ -143,7 +189,13 @@ function mirrorSilo({ env, envPath, siloDest }) {
   if (!accessKey || !secretKey) {
     fail(`для --silo-dest в ${envPath} должны быть заданы STORAGE_ACCESS_KEY и STORAGE_SECRET_KEY`);
   }
-  mkdirSync(siloDest, { recursive: true });
+  mkdirSync(siloDest, { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(siloDest, 0o700);
+  } catch {
+    // Windows ACL не поддерживает POSIX chmod.
+  }
+  const mcHostLocal = buildSiloHostEnvUrl(accessKey, secretKey);
   execFileSync(
     'docker',
     [
@@ -152,9 +204,7 @@ function mirrorSilo({ env, envPath, siloDest }) {
       '--network',
       'nodus_net',
       '-e',
-      'STORAGE_ACCESS_KEY',
-      '-e',
-      'STORAGE_SECRET_KEY',
+      'MC_HOST_local',
       '-e',
       'STORAGE_BUCKET',
       '-v',
@@ -163,23 +213,24 @@ function mirrorSilo({ env, envPath, siloDest }) {
       '/bin/sh',
       SILO_IMAGE,
       '-c',
-      'set -e; mcli alias set local http://nodus-minio:9000 "$STORAGE_ACCESS_KEY" "$STORAGE_SECRET_KEY" >/dev/null; mcli mirror --overwrite "local/$STORAGE_BUCKET" /backup-silo',
+      'set -e; umask 077; mcli mirror --overwrite "local/$STORAGE_BUCKET" /backup-silo',
     ],
     {
       stdio: 'inherit',
-      env: {
-        ...sanitizeEnv(),
-        STORAGE_ACCESS_KEY: accessKey,
-        STORAGE_SECRET_KEY: secretKey,
-        STORAGE_BUCKET: bucket,
-      },
+      env: { ...sanitizeEnv(), MC_HOST_local: mcHostLocal, STORAGE_BUCKET: bucket },
     },
   );
   console.log(`prod-backup: зеркало SILO обновлено в ${siloDest}`);
 }
 
-/** Проверяет целостность последнего дампа и тестово восстанавливает во временную БД. */
-function verifyLatestBackup({ backupRoot, pgUser, pgPass }) {
+/**
+ * Изолированная потоковая проверка восстановления последнего дампа:
+ * 1) сверяет SHA-256 с локальным доверенным реестром (защита от подмены на NAS);
+ * 2) разворачивает SQL в эфемерном контейнере `postgres:18-alpine --network none --user postgres`
+ *    без доступа к живой боевой БД и сети, с лимитом распаковки от gzip-бомбы;
+ * 3) проверяет `SELECT count(*) FROM "_prisma_migrations"` > 0.
+ */
+async function verifyLatestBackup({ backupRoot, checksumPath, pgUser, dryRun, allowUnverified }) {
   const dailyDir = join(backupRoot, 'daily');
   const searchDir = existsSync(dailyDir) ? dailyDir : backupRoot;
   if (!existsSync(searchDir)) fail(`каталог бэкапов ${searchDir} не существует`);
@@ -193,48 +244,79 @@ function verifyLatestBackup({ backupRoot, pgUser, pgPass }) {
   const filePath = join(searchDir, latest.name);
   const size = statSync(filePath).size;
   if (size < MIN_BACKUP_BYTES) fail(`файл ${filePath} слишком мал (${size} байт)`);
-  const sql = gunzipSync(readFileSync(filePath));
 
-  const psql = (db, sqlCommand, input) =>
-    execFileSync(
-      'docker',
-      [
-        'exec',
-        ...(input ? ['-i'] : []),
-        '-e',
-        'PGPASSWORD',
-        PG_CONTAINER,
-        'psql',
-        '-v',
-        'ON_ERROR_STOP=1',
-        '-U',
-        pgUser,
-        '-d',
-        db,
-        ...(sqlCommand ? ['-c', sqlCommand] : []),
-      ],
-      {
-        input,
-        encoding: 'utf8',
-        maxBuffer: 512 * 1024 * 1024,
-        env: { ...sanitizeEnv(), PGPASSWORD: pgPass },
-      },
+  const actualSha256 = await fileSha256(filePath);
+  const registry = readChecksums(checksumPath);
+  const check = verifyChecksumRecord({
+    filename: latest.name,
+    actualSha256,
+    registry,
+    allowUnverified,
+  });
+
+  if (dryRun) {
+    console.log(`prod-backup: dry-run (verify)`);
+    console.log(
+      `  кандидат: ${filePath} (${size} байт, sha256=${actualSha256.slice(0, 12)}…, реестр: ${check.reason})`,
     );
-
-  try {
-    psql('postgres', `DROP DATABASE IF EXISTS "${VERIFY_DB}" WITH (FORCE);`);
-    psql('postgres', `CREATE DATABASE "${VERIFY_DB}" OWNER "${pgUser}";`);
-    psql(VERIFY_DB, null, sql);
-    const migrations = psql(VERIFY_DB, 'SELECT count(*) FROM "_prisma_migrations";').trim();
-    console.log(`prod-backup: проверка восстановления ОК (${latest.name}, ${size} байт)`);
-    console.log(`  таблица _prisma_migrations: ${migrations.split('\n').pop()?.trim()}`);
-  } finally {
-    try {
-      psql('postgres', `DROP DATABASE IF EXISTS "${VERIFY_DB}" WITH (FORCE);`);
-    } catch {
-      // Лучшее усилие при очистке временной БД.
-    }
+    return;
   }
+
+  const verifyScript = [
+    'set -e',
+    'initdb -D /tmp/pgdata >/dev/null 2>&1',
+    'pg_ctl -D /tmp/pgdata -l /tmp/pg.log -o "-k /tmp -c listen_addresses=" start >/dev/null 2>&1',
+    'if [ "$VERIFY_PG_USER" != "postgres" ]; then createuser -h /tmp -s "$VERIFY_PG_USER"; fi',
+    'createdb -h /tmp -O "$VERIFY_PG_USER" verify',
+    'psql -X -q -v ON_ERROR_STOP=1 -h /tmp -d verify >/dev/null',
+    'psql -X -t -A -h /tmp -d verify -c \'SELECT count(*) FROM "_prisma_migrations";\'',
+  ].join('; ');
+
+  const child = spawn(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '-i',
+      '--network',
+      'none',
+      '--user',
+      'postgres',
+      '-e',
+      'VERIFY_PG_USER',
+      '--entrypoint',
+      '/bin/sh',
+      PG_IMAGE,
+      '-c',
+      verifyScript,
+    ],
+    {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...sanitizeEnv(), VERIFY_PG_USER: pgUser },
+    },
+  );
+  const stdoutChunks = [];
+  const stderrChunks = [];
+  child.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+  child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
+  const exitPromise = waitExit(child);
+
+  await pipeline(
+    createReadStream(filePath),
+    createGunzip(),
+    createByteLimitTransform(MAX_VERIFY_SQL_BYTES),
+    child.stdin,
+  );
+  const code = await exitPromise;
+  if (code !== 0) {
+    fail(
+      `изолированное восстановление ${latest.name} провалено (код ${code}): ${Buffer.concat(stderrChunks).toString('utf8').trim()}`,
+    );
+  }
+  const count = parseMigrationCount(Buffer.concat(stdoutChunks).toString('utf8'));
+  console.log(
+    `prod-backup: изолированная проверка восстановления ОК (${latest.name}, ${size} байт, миграций: ${count})`,
+  );
 }
 
 /** Разбор CLI-флагов вида `--key value` и булевых `--flag`. */

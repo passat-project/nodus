@@ -62,10 +62,18 @@ export function validateProdEnv(env, envPath) {
       `в ${envPath} не задан COMPOSE_PROFILES (например office,tunnel или office,caddy) — профили прода задаются явно`,
     );
   }
-  if (profiles.includes('caddy') && !isAbsoluteHostPath(env.NODUS_CADDYFILE)) {
-    throw new Error(
-      `в ${envPath} при профиле caddy требуется абсолютный NODUS_CADDYFILE (например /srv/nodus/caddy/Caddyfile) — относительный путь разъезжается с каталогом kit (#1221)`,
-    );
+  if (profiles.includes('caddy')) {
+    if (!isAbsoluteHostPath(env.NODUS_CADDYFILE)) {
+      throw new Error(
+        `в ${envPath} при профиле caddy требуется абсолютный NODUS_CADDYFILE (например /srv/nodus/caddy/Caddyfile) — относительный путь разъезжается с каталогом kit (#1221)`,
+      );
+    }
+    const webBind = String(env.NODUS_WEB_BIND ?? '').trim();
+    if (webBind !== '' && webBind !== '127.0.0.1' && webBind !== '::1') {
+      throw new Error(
+        `в ${envPath} при профиле caddy NODUS_WEB_BIND должен быть 127.0.0.1 (или пусто для дефолта compose.prod.yaml), иначе порт web открывается в LAN в обход Caddy и UFW (#1221)`,
+      );
+    }
   }
   return profiles;
 }

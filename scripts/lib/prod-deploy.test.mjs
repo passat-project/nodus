@@ -135,6 +135,31 @@ test('validateProdEnv требует абсолютный NODUS_CADDYFILE тол
     ),
     ['office', 'caddy'],
   );
+  assert.throws(
+    () =>
+      validateProdEnv(
+        {
+          NODUS_DESKTOP_DIR: '/srv/nodus/desktop',
+          COMPOSE_PROFILES: 'office,caddy',
+          NODUS_CADDYFILE: '/srv/nodus/caddy/Caddyfile',
+          NODUS_WEB_BIND: '0.0.0.0',
+        },
+        '/srv/nodus/.env',
+      ),
+    /NODUS_WEB_BIND/,
+  );
+  assert.deepEqual(
+    validateProdEnv(
+      {
+        NODUS_DESKTOP_DIR: '/srv/nodus/desktop',
+        COMPOSE_PROFILES: 'office,caddy',
+        NODUS_CADDYFILE: '/srv/nodus/caddy/Caddyfile',
+        NODUS_WEB_BIND: '127.0.0.1',
+      },
+      '/srv/nodus/.env',
+    ),
+    ['office', 'caddy'],
+  );
 });
 
 test('resolveHealthContainers добавляет nodus_caddy при профиле caddy', () => {

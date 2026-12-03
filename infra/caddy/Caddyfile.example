@@ -16,6 +16,10 @@
 #   3) Прямой Let's Encrypt HTTP-01/TLS-ALPN-01 (если корпоративный шлюз
 #      публикует порты 80/443 напрямую на этот хост): просто удалите строку `tls`.
 
+# При публикации через корпоративный шлюз (Split-DNS) при необходимости добавьте
+# глобальный блок `servers { trusted_proxies static <IP_ШЛЮЗА>/32 }`, чтобы
+# `{remote_host}` брался из доверенного шлюза.
+
 {$NODUS_DOMAIN:localhost} {
 	# Режим 1: локальный тест или внутренний корпоративный CA (GPO).
 	tls internal
@@ -26,5 +30,11 @@
 	# 	dns cloudflare {env.CF_DNS_API_TOKEN}
 	# }
 
-	reverse_proxy nodus_web:80
+	reverse_proxy nodus_web:80 {
+		# Сбрасываем клиентские заголовки Cloudflare (#1221 security): без CF Edge
+		# клиент мог бы подделать IP в аудите/rate-limit или схему HTTPS.
+		header_up -CF-Connecting-Ip
+		header_up -CF-Visitor
+		header_up X-Real-IP {remote_host}
+	}
 }

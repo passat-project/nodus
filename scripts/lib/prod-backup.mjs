@@ -1,7 +1,9 @@
 // Чистые функции резервного копирования прода (#472, #1221):
 // именование архивов PostgreSQL, GFS-ротация (7 дневных + 4 недельных + 3 месячных),
-// ротация предрелизных дампов (последние 5) и строгая валидация идентификаторов.
-// Без fs и процессов — для детерминированных юнит-тестов.
+// ротация предрелизных дампов (последние 5), валидация идентификаторов,
+// сверка контрольных сумм SHA-256 и лимит распаковки от gzip-бомбы.
+
+import { Transform } from 'node:stream';
 
 /** Политика ротации GFS по умолчанию: 7 дней + 4 воскресенья + 3 первых числа месяца. */
 export const DEFAULT_GFS_POLICY = Object.freeze({
@@ -16,6 +18,7 @@ export const DEFAULT_PRE_RELEASE_KEEP = 5;
 const BACKUP_FILE_RE = /^(pg|pre)-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})\.sql\.gz$/;
 const SAFE_IDENT_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/;
 const SAFE_BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 
 /** Форматирует имя дампа по UTC-дате: `pg-YYYYMMDD-HHMM.sql.gz` или `pre-…`. */
 export function formatBackupName(prefix, date = new Date()) {
@@ -135,4 +138,67 @@ export function assertSafeBucketName(value) {
     throw new Error(`STORAGE_BUCKET «${value ?? ''}» не соответствует правилам имени S3-бакета`);
   }
   return String(value);
+}
+
+/**
+ * Собирает значение `MC_HOST_local` для mcli (креды уходят через env, а не в argv).
+ * Спецсимволы ключа/секрета URL-кодируются, чтобы не ломать синтаксис URL.
+ */
+export function buildSiloHostEnvUrl(accessKey, secretKey, hostPort = 'nodus-minio:9000') {
+  if (!accessKey || !secretKey) {
+    throw new Error('требуются непустые STORAGE_ACCESS_KEY и STORAGE_SECRET_KEY');
+  }
+  return `http://${encodeURIComponent(accessKey)}:${encodeURIComponent(secretKey)}@${hostPort}`;
+}
+
+/** Сверка SHA-256 архива с локальным доверенным реестром перед исполнением SQL. */
+export function verifyChecksumRecord({
+  filename,
+  actualSha256,
+  registry,
+  allowUnverified = false,
+}) {
+  const expected = registry?.[filename];
+  if (!expected) {
+    if (allowUnverified) return { verified: false, reason: 'unregistered' };
+    throw new Error(
+      `дамп «${filename}» отсутствует в локальном реестре SHA-256 — проверка отклонена (для аварийной проверки внешнего архива передайте --allow-unverified-hash)`,
+    );
+  }
+  if (!SHA256_HEX_RE.test(expected) || expected !== actualSha256) {
+    throw new Error(
+      `несовпадение SHA-256 дампа «${filename}» (файл мог быть подменён в хранилище бэкапов) — проверка остановлена`,
+    );
+  }
+  return { verified: true, reason: 'ok' };
+}
+
+/** Разбирает целое положительное число миграций из вывода `psql -t -A`. */
+export function parseMigrationCount(rawOutput) {
+  const cleaned = String(rawOutput ?? '').trim();
+  if (!/^\d+$/.test(cleaned)) {
+    throw new Error(`неожиданный вывод подсчёта миграций: «${cleaned || 'пусто'}»`);
+  }
+  const count = Number(cleaned);
+  if (count <= 0) {
+    throw new Error(
+      `восстановленная БД не содержит применённых миграций (_prisma_migrations=${count})`,
+    );
+  }
+  return count;
+}
+
+/** Потоковый ограничитель распакованного объёма (защита от gzip-бомбы при verify). */
+export function createByteLimitTransform(maxBytes) {
+  let seen = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      seen += chunk.length;
+      if (seen > maxBytes) {
+        callback(new Error(`превышен лимит распаковки SQL-дампа (${maxBytes} байт)`));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
 }
