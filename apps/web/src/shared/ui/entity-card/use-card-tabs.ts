@@ -184,15 +184,23 @@ export function useCardTabs(options: UseCardTabsOptions) {
 
   // Внешнее обновление prefs (серверный GET после логина, другой таб) может
   // прийти ПОЗЖЕ маунта карточки — тогда локальное состояние уже собрано по
-  // пустым prefs. Применяем новое значение, если оно отличается от текущего:
-  // свои же записи (setCardTabs) сюда возвращаются равными и no-op'ятся.
+  // пустым prefs. Реагируем только на РЕАЛЬНО изменившийся `storedPref`
+  // (отслеживаем через ref), иначе закрытие файла давало бы расхождение
+  // `storedPref` (с `files`) и `currentPrefKey` (без `files`) и вечный цикл.
+  const appliedStoredPrefRef = useRef<string>(initialPref ? JSON.stringify(initialPref) : '');
   const currentPrefKey = useMemo(() => {
     const pref = prefFromState(state, { hidden, widths, panelOpen, customTabs });
     return pref ? JSON.stringify(pref) : '';
   }, [customTabs, hidden, panelOpen, state, widths]);
   useEffect(() => {
-    if (!storedPref) return;
-    if (JSON.stringify(storedPref) === currentPrefKey) return;
+    if (!storedPref) {
+      appliedStoredPrefRef.current = '';
+      return;
+    }
+    const storedKey = JSON.stringify(storedPref);
+    if (storedKey === appliedStoredPrefRef.current) return;
+    appliedStoredPrefRef.current = storedKey;
+    if (storedKey === currentPrefKey) return;
     const nextHidden = hiddenFromPref(storedPref, options.stableTabs);
     setHidden(nextHidden);
     setWidths(storedPref.widths ?? {});
@@ -236,7 +244,10 @@ export function useCardTabs(options: UseCardTabsOptions) {
         panelOpen: nextPanelOpen,
         customTabs: nextCustomTabs,
       });
-      if (pref) setCardTabs(options.kind, pref);
+      if (pref) {
+        appliedStoredPrefRef.current = JSON.stringify(pref);
+        setCardTabs(options.kind, pref);
+      }
     },
     [customTabs, options.kind, setCardTabs],
   );
