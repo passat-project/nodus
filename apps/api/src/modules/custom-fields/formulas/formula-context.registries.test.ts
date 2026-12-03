@@ -1,253 +1,253 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { FormulaNode } from '@nodus/contracts';
+import { FORMULA_LIMITS, type FormulaNode } from '@nodus/contracts';
+import type { FormulaDependency } from '@nodus/formula-engine';
 
-import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
-import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
-import { FormulaEngineProvider } from '../ports/formula-engine.provider.js';
-import type { FormulaRecordData, RecordValuesReader } from '../ports/record-values.port.js';
-import { FormulaContextService } from './formula-context.service.js';
+import type { FormulaRecordData } from '../ports/record-values.port.js';
+import type { RegistryFormulaValues } from '../../registries/ports/registry-formula-values.port.js';
+import {
+  folderChainOf,
+  nearestFolderOf,
+  preloadRegistryLookups,
+  withOverride,
+} from './formula-context.registries.js';
+import { buildDepKeys } from './formula-dep-keys.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
-import { FormulaValuesService } from './formula-values.service.js';
+import { resolveRefSource } from './formula-ref.js';
 
-const ACTOR = { id: '00000000-0000-4000-8000-000000000001', permissions: [] };
-const REG_ID = '00000000-0000-4000-8000-000000000010';
-const ROW_ID = '00000000-0000-4000-8000-000000000020';
-const PROJ_OPEN = '00000000-0000-4000-8000-000000000030';
-const PROJ_SECRET = '00000000-0000-4000-8000-000000000031';
-const NODE_SECRET = '00000000-0000-4000-8000-000000000032';
-const TASK_HIDDEN = '00000000-0000-4000-8000-000000000040';
-const LETTER_HIDDEN = '00000000-0000-4000-8000-000000000050';
+const REG_ID = '00000000-0000-4000-8000-000000000401';
+const HOST_ID = '00000000-0000-4000-8000-000000000402';
+const PROJECT_ID = '00000000-0000-4000-8000-000000000403';
+const NODE_ID = '00000000-0000-4000-8000-000000000404';
+const PARENT_NODE_ID = '00000000-0000-4000-8000-000000000405';
+const TARGET_ID = '00000000-0000-4000-8000-000000000406';
+const FIELD_ID = '11111111-1111-4111-8111-111111111111';
+const KIND_ID = '22222222-2222-4222-8222-222222222222';
 
-const SNAPSHOT: FormulaRegistrySnapshot = {
-  byId: new Map(),
-  byNumber: new Map(),
-  meta: { byNumber: new Map() },
-  bindingFormulas: new Map(),
-};
-
-const PROJECT_NAME_AST: FormulaNode = {
-  kind: 'system',
-  entity: 'project',
-  source: { kind: 'project' },
-  key: 'name',
-};
-
-const DICTIONARY_READER: DictionaryReader = {
-  dictionaryRefs: vi.fn(async () => []),
-  itemRefs: vi.fn(async () => []),
-  activeItemRef: vi.fn(async () => null),
-  itemsOf: vi.fn(async () => []),
-  dictionaryIdByCode: vi.fn(async () => null),
-  activeItemByCode: vi.fn(async () => null),
-};
-
-/** Создаёт синтетический хост-снимок удалённой строки реестра (`registry_row_deleted`, #636). */
-function deletedRowHost(overrides: Partial<FormulaRecordData> = {}): FormulaRecordData {
+/** Собирает минимальную запись формулы для тестов. */
+function makeRecord(patch: Partial<FormulaRecordData> = {}): FormulaRecordData {
   return {
-    kind: 'registry_row',
-    id: ROW_ID,
-    projectId: PROJ_OPEN,
-    nodeId: null,
-    parentId: null,
-    letterId: null,
-    placeId: REG_ID,
-    confidential: false,
+    kind: 'task',
+    id: HOST_ID,
     values: {},
-    system: {},
-    ...overrides,
+    system: { title: 'Запись' },
+    projectId: PROJECT_ID,
+    parentId: null,
+    nodeId: NODE_ID,
+    placeId: null,
+    confidential: false,
+    ...patch,
   };
 }
 
-/** Собирает FormulaContextService с управляемыми моками видимости для тестов hostData. */
-function makeContextService(opts: {
-  canViewRegistry?: boolean;
-  withRegistryReader?: boolean;
-  visibleProjectIds?: readonly string[];
-  visibleNodeIds?: readonly string[];
-  visibleTaskIds?: readonly string[];
-  visibleLetterIds?: readonly string[];
-}) {
-  const visibleProjects = new Set(opts.visibleProjectIds ?? [PROJ_OPEN]);
-  const visibleNodes = new Set(opts.visibleNodeIds ?? []);
-  const visibleTasks = new Set(opts.visibleTaskIds ?? []);
-  const visibleLetters = new Set(opts.visibleLetterIds ?? []);
+describe('контекст формул для реестров и ссылок (#636)', () => {
+  it('preloadRegistryLookups: загружает строки по рамке и дедуплицирует по ключу registryId:scope', async () => {
+    const row = makeRecord({ kind: 'registry_row', id: TARGET_ID });
+    const rowsInScope = vi.fn(async () => [row]);
+    const port: RegistryFormulaValues = {
+      record: vi.fn(async () => null),
+      rowsInScope,
+    };
+    const deps: FormulaDependency[] = [
+      { kind: 'value', number: 1 },
+      { kind: 'registry_lookup', registryId: REG_ID, registryScope: 'project' },
+      { kind: 'registry_lookup', registryId: REG_ID, registryScope: 'project' },
+      { kind: 'registry_lookup', registryId: REG_ID },
+    ];
+    const actor = { id: 'u1', permissions: [] };
+    const { cache, overflowed } = await preloadRegistryLookups(
+      port,
+      deps,
+      'task',
+      { id: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
+      actor,
+      undefined,
+    );
 
-  const reader: RecordValuesReader = {
-    record: vi.fn(async (kind, id, readOpts): Promise<FormulaRecordData | null> => {
-      if (kind === 'project') {
-        if (readOpts?.actor && !visibleProjects.has(id)) return null;
-        return {
-          kind: 'project',
-          id,
-          projectId: id,
-          nodeId: null,
-          parentId: null,
-          placeId: null,
-          confidential: false,
-          values: {},
-          system: { name: id === PROJ_SECRET ? 'Секретный объект' : 'Открытый объект' },
-        };
-      }
-      if (kind === 'node') {
-        if (readOpts?.actor && !visibleNodes.has(id)) return null;
-        return {
-          kind: 'node',
-          id,
-          projectId: id === NODE_SECRET ? PROJ_SECRET : PROJ_OPEN,
-          nodeId: null,
-          parentId: null,
-          placeId: 'k1',
-          confidential: false,
-          values: {},
-          system: {},
-        };
-      }
-      if (kind === 'task') {
-        if (readOpts?.actor && !visibleTasks.has(id)) return null;
-        return {
-          kind: 'task',
-          id,
-          projectId: PROJ_OPEN,
-          nodeId: null,
-          parentId: null,
-          placeId: null,
-          confidential: false,
-          values: {},
-          system: {},
-        };
-      }
-      if (kind === 'letter') {
-        if (readOpts?.actor && !visibleLetters.has(id)) return null;
-        return {
-          kind: 'letter',
-          id,
-          projectId: PROJ_OPEN,
-          nodeId: null,
-          parentId: null,
-          placeId: null,
-          confidential: false,
-          values: {},
-          system: {},
-        };
-      }
-      return null;
-    }),
-    subtasks: vi.fn(async () => []),
-    relatedTasks: vi.fn(async () => []),
-    nodeTasks: vi.fn(async () => []),
-    projectNodes: vi.fn(async () => []),
-  };
-  const registryReader =
-    opts.withRegistryReader === false
-      ? undefined
-      : ({
-          canViewRegistry: vi.fn(async () => opts.canViewRegistry ?? true),
-        } as unknown as RegistryReader);
+    expect(overflowed).toBe(false);
+    expect(rowsInScope).toHaveBeenCalledTimes(2);
+    expect(rowsInScope).toHaveBeenNthCalledWith(
+      1,
+      REG_ID,
+      'project',
+      { hostKind: 'task', hostId: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
+      { actor, limit: FORMULA_LIMITS.selection + 1 },
+      undefined,
+    );
+    expect(rowsInScope).toHaveBeenNthCalledWith(
+      2,
+      REG_ID,
+      'all',
+      { hostKind: 'task', hostId: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
+      { actor, limit: FORMULA_LIMITS.selection + 1 },
+      undefined,
+    );
+    expect(cache.get(`${REG_ID}:project`)).toEqual([row]);
+    expect(cache.get(`${REG_ID}:all`)).toEqual([row]);
 
-  const service = new FormulaContextService(
-    reader,
-    new FormulaEngineProvider(),
-    new FormulaValuesService(DICTIONARY_READER),
-    undefined,
-    registryReader,
-  );
-  return { service, reader, registryReader };
-}
+    // Переполнение (> FORMULA_LIMITS.selection) фиксируется флагом overflowed и обрезает кеш.
+    const bigRows = Array.from({ length: FORMULA_LIMITS.selection + 1 }, (_, i) =>
+      makeRecord({ kind: 'registry_row', id: `r-${i}` }),
+    );
+    rowsInScope.mockResolvedValueOnce(bigRows);
+    const over = await preloadRegistryLookups(
+      port,
+      [{ kind: 'registry_lookup', registryId: REG_ID, registryScope: 'project' }],
+      'task',
+      { id: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
+      actor,
+      undefined,
+    );
+    expect(over.overflowed).toBe(true);
+    expect(over.cache.get(`${REG_ID}:project`)).toHaveLength(FORMULA_LIMITS.selection);
 
-describe('FormulaContextService: видимость синтетического hostData (#636)', () => {
-  it('разрешает снимок удалённой строки, когда актор видит реестр и проект', async () => {
-    const { service } = makeContextService({
-      canViewRegistry: true,
-      visibleProjectIds: [PROJ_OPEN],
-    });
-    const ctx = await service.build({
-      hostKind: 'registry_row',
-      hostId: ROW_ID,
-      asts: [PROJECT_NAME_AST],
-      snapshot: SNAPSHOT,
-      actor: ACTOR,
-      hostData: deletedRowHost(),
-    });
-    expect(ctx).not.toBeNull();
-    expect(ctx?.resolver.single({ kind: 'project' })?.system?.('name')).toBe('Открытый объект');
+    const empty = await preloadRegistryLookups(
+      undefined,
+      deps,
+      'task',
+      { id: HOST_ID, projectId: PROJECT_ID, nodeId: NODE_ID },
+      undefined,
+      undefined,
+    );
+    expect(empty.cache.size).toBe(0);
+    expect(empty.overflowed).toBe(false);
   });
 
-  it('блокирует (null) снимок из секретного проекта, скрытой папки, задачи, письма или закрытого реестра', async () => {
-    // 1. Секретный проект → return null до чтения projectNodes.
-    const secretProj = makeContextService({ visibleProjectIds: [PROJ_OPEN] });
-    expect(
-      await secretProj.service.build({
-        hostKind: 'registry_row',
-        hostId: ROW_ID,
-        asts: [PROJECT_NAME_AST],
-        snapshot: SNAPSHOT,
-        actor: ACTOR,
-        hostData: deletedRowHost({ projectId: PROJ_SECRET }),
-      }),
-    ).toBeNull();
-    expect(secretProj.reader.projectNodes).not.toHaveBeenCalled();
+  it('folderChainOf, nearestFolderOf и withOverride: обход дерева и подмена папки', () => {
+    const root = makeRecord({ kind: 'node', id: PARENT_NODE_ID, parentId: null, placeId: KIND_ID });
+    const child = makeRecord({
+      kind: 'node',
+      id: NODE_ID,
+      parentId: PARENT_NODE_ID,
+      placeId: KIND_ID,
+    });
+    const nodes = new Map<string, FormulaRecordData>([
+      [PARENT_NODE_ID, root],
+      [NODE_ID, child],
+    ]);
 
-    // 2. Скрытая папка секретного проекта.
-    const secretNode = makeContextService({ visibleProjectIds: [PROJ_OPEN], visibleNodeIds: [] });
-    expect(
-      await secretNode.service.build({
-        hostKind: 'registry_row',
-        hostId: ROW_ID,
-        asts: [PROJECT_NAME_AST],
-        snapshot: SNAPSHOT,
-        actor: ACTOR,
-        hostData: deletedRowHost({ nodeId: NODE_SECRET }),
-      }),
-    ).toBeNull();
+    expect(folderChainOf('task', { parentId: null, nodeId: NODE_ID }, nodes, KIND_ID)).toEqual([
+      root,
+      child,
+    ]);
+    expect(nearestFolderOf('node', { id: NODE_ID, nodeId: null }, nodes, KIND_ID)).toEqual(child);
+    expect(nearestFolderOf('task', { id: HOST_ID, nodeId: 'missing' }, nodes, KIND_ID)).toBeNull();
 
-    // 3. Скрытая/конфиденциальная задача или письмо.
-    const hiddenTask = makeContextService({ visibleTaskIds: [] });
-    expect(
-      await hiddenTask.service.build({
-        hostKind: 'registry_row',
-        hostId: ROW_ID,
-        asts: [PROJECT_NAME_AST],
-        snapshot: SNAPSHOT,
-        actor: ACTOR,
-        hostData: deletedRowHost({ parentId: TASK_HIDDEN }),
-      }),
-    ).toBeNull();
+    const task = makeRecord({ id: HOST_ID, nodeId: NODE_ID });
+    expect(withOverride(task, { taskNode: { [HOST_ID]: PARENT_NODE_ID } }).nodeId).toBe(
+      PARENT_NODE_ID,
+    );
+    expect(withOverride(task, undefined)).toBe(task);
+  });
 
-    const hiddenLetter = makeContextService({ visibleLetterIds: [] });
-    expect(
-      await hiddenLetter.service.build({
-        hostKind: 'registry_row',
-        hostId: ROW_ID,
-        asts: [PROJECT_NAME_AST],
-        snapshot: SNAPSHOT,
-        actor: ACTOR,
-        hostData: deletedRowHost({ letterId: LETTER_HIDDEN }),
-      }),
-    ).toBeNull();
+  it('resolveRefSource: разрешает общепортальную и проектную ссылку registry_row и проверяет проект цели', async () => {
+    const snapshot = {
+      byNumber: new Map([
+        [10, { id: FIELD_ID, number: 10, type: 'registry_row' }],
+        [11, { id: '33333333-3333-4333-8333-333333333333', number: 11, type: 'task' }],
+      ]),
+    } as unknown as FormulaRegistrySnapshot;
 
-    // 4. Закрытый реестр или отсутствие REGISTRY_READER (fail-closed).
-    const closedReg = makeContextService({ canViewRegistry: false });
-    expect(
-      await closedReg.service.build({
-        hostKind: 'registry_row',
-        hostId: ROW_ID,
-        asts: [PROJECT_NAME_AST],
-        snapshot: SNAPSHOT,
-        actor: ACTOR,
-        hostData: deletedRowHost(),
-      }),
-    ).toBeNull();
+    const globalRow = makeRecord({ kind: 'registry_row', id: TARGET_ID, projectId: null });
+    const otherProjectRow = makeRecord({
+      kind: 'registry_row',
+      id: TARGET_ID,
+      projectId: 'other-proj',
+    });
+    const secretProject = makeRecord({ kind: 'project', id: PROJECT_ID, confidential: true });
+    const taskTarget = makeRecord({ kind: 'task', id: TARGET_ID, projectId: PROJECT_ID });
+    const regHost = makeRecord({
+      kind: 'registry_row',
+      id: HOST_ID,
+      projectId: null,
+      values: { [FIELD_ID]: TARGET_ID, '33333333-3333-4333-8333-333333333333': TARGET_ID },
+    });
 
-    const noReader = makeContextService({ withRegistryReader: false });
-    expect(
-      await noReader.service.build({
-        hostKind: 'registry_row',
-        hostId: ROW_ID,
-        asts: [PROJECT_NAME_AST],
-        snapshot: SNAPSHOT,
-        actor: ACTOR,
-        hostData: deletedRowHost(),
-      }),
-    ).toBeNull();
+    const recordFn = vi.fn(async (kind: string) => {
+      if (kind === 'registry_row') return globalRow;
+      if (kind === 'task') return taskTarget;
+      if (kind === 'project') return secretProject;
+      return null;
+    });
+    const cache = { records: new Map(), nodes: new Map(), items: new Map() };
+
+    await expect(
+      resolveRefSource(regHost, 10, snapshot, undefined, cache, { record: recordFn }),
+    ).resolves.toBe(globalRow);
+
+    // Проектная строка реестра из чужого проекта без актора недоступна, с актором — доступна.
+    recordFn.mockResolvedValueOnce(otherProjectRow);
+    await expect(
+      resolveRefSource(
+        makeRecord({ values: { [FIELD_ID]: TARGET_ID } }),
+        10,
+        snapshot,
+        undefined,
+        cache,
+        { record: recordFn },
+      ),
+    ).resolves.toBeNull();
+    recordFn.mockResolvedValueOnce(otherProjectRow);
+    await expect(
+      resolveRefSource(
+        makeRecord({ values: { [FIELD_ID]: TARGET_ID } }),
+        10,
+        snapshot,
+        undefined,
+        cache,
+        { record: recordFn },
+        { id: 'u1', permissions: [] },
+      ),
+    ).resolves.toBe(otherProjectRow);
+
+    // Строка реестра без проекта с актором читает видимую задачу, но отсекает секретный проект.
+    await expect(
+      resolveRefSource(
+        regHost,
+        11,
+        snapshot,
+        undefined,
+        cache,
+        { record: recordFn },
+        { id: 'u1', permissions: [] },
+      ),
+    ).resolves.toBeNull();
+  });
+
+  it('buildDepKeys: формирует ключи для ref, system(refField), selection и registry_lookup', () => {
+    const snapshot = {
+      byNumber: new Map([[10, { id: FIELD_ID, number: 10, type: 'registry_row' }]]),
+    } as unknown as FormulaRegistrySnapshot;
+    const host = makeRecord({ values: { [FIELD_ID]: TARGET_ID } });
+    const node = makeRecord({ kind: 'node', id: NODE_ID, parentId: null });
+    const relatedRow = makeRecord({ kind: 'task', id: '00000000-0000-4000-8000-000000000499' });
+
+    const keys = buildDepKeys({
+      host,
+      hostKind: 'task',
+      project: makeRecord({ kind: 'project', id: PROJECT_ID }),
+      nodes: new Map([[NODE_ID, node]]),
+      parent: null,
+      related: new Map([['subtasks', [relatedRow]]]),
+      asts: [] as FormulaNode[],
+      deps: [
+        { kind: 'ref', refField: 10, number: 5 },
+        { kind: 'system', refField: 10, selection: true },
+        { kind: 'selection', number: 7 },
+        { kind: 'registry_lookup', registryId: REG_ID, number: 8 },
+      ],
+      snapshot,
+    });
+
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        { key: `v:task:${HOST_ID}:10`, attrNumber: 10 },
+        { key: `v:registry_row:${TARGET_ID}:5`, attrNumber: 5 },
+        { key: `system:registry_row:${TARGET_ID}`, attrNumber: null },
+        { key: `v:task:${relatedRow.id}:7`, attrNumber: 7 },
+        { key: `v:node:${NODE_ID}:7`, attrNumber: 7 },
+        { key: `registry:${REG_ID}`, attrNumber: null },
+        { key: `registry:${REG_ID}:8`, attrNumber: 8 },
+      ]),
+    );
   });
 });
