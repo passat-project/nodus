@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, CircleSlash, Loader2, Zap } from 'lucide-react';
+import { ChevronDown, Loader2, Lock, Zap } from 'lucide-react';
 import {
   ui,
   type TaskPrimaryAction,
@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../../shared/api-client.js';
@@ -94,9 +95,9 @@ function buildMenuEntries(
  * Правая половинка split-кнопки карточки канбана (`▾`, #438):
  * - при загрузке доски не делает ни одного лишнего запроса;
  * - по клику лениво запрашивает `GET /tasks/:id/transitions` и `/actions`;
- * - показывает все остальные доступные кнопки задачи: видимые сверху,
- *   скрытые (`display === 'menu'`) внизу под разделителем, заблокированные —
- *   с причиной и маркером, в едином стиле с нижней панелью карточки.
+ * - показывает все остальные доступные кнопки задачи компактно: видимые сверху,
+ *   скрытые (`display === 'menu'`) внизу под разделителем; для заблокированных
+ *   рисуется только замочек, а причина блокировки — в тултипе по наведению на него.
  */
 export function KanbanCardMoreMenu({
   taskId,
@@ -154,7 +155,7 @@ export function KanbanCardMoreMenu({
         sideOffset={4}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
-        className="w-auto! max-w-[20rem] min-w-44"
+        className="w-auto! max-w-64 min-w-40"
       >
         {isPending ? (
           <div className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
@@ -175,7 +176,7 @@ export function KanbanCardMoreMenu({
                 <DropdownMenuItem
                   data-blocked={entry.blocked || undefined}
                   data-card-more-item={entry.key}
-                  title={entry.blockedText ?? entry.title}
+                  title={entry.blocked ? undefined : entry.title}
                   className="h-auto min-h-8 items-center gap-2 px-2 py-1.5 text-xs"
                   onSelect={() => {
                     setOpen(false);
@@ -191,23 +192,26 @@ export function KanbanCardMoreMenu({
                   />
                   <span
                     className={cn(
-                      'min-w-0 shrink-0 truncate font-medium',
+                      'min-w-0 truncate font-medium',
                       entry.blocked && 'text-muted-foreground',
                     )}
                   >
                     {entry.name}
                   </span>
                   {entry.blockedText ? (
-                    <span className="ml-auto flex min-w-0 items-center gap-1.5 pl-2">
-                      <span className="truncate text-[11px] text-muted-foreground">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span
+                          data-card-more-lock=""
+                          className="ml-auto inline-flex shrink-0 items-center pl-2 text-muted-foreground"
+                        >
+                          <Lock className="size-3.5 shrink-0" strokeWidth={2} />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent side="right" sideOffset={8}>
                         {entry.blockedText}
-                      </span>
-                      <CircleSlash
-                        className="size-3.5 shrink-0 text-danger"
-                        strokeWidth={1.75}
-                        aria-hidden
-                      />
-                    </span>
+                      </TooltipContent>
+                    </Tooltip>
                   ) : null}
                 </DropdownMenuItem>
               </Fragment>

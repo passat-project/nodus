@@ -8,6 +8,7 @@ import {
   type WorkflowAction,
   type WorkflowTransition,
 } from '@nodus/contracts';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
 vi.mock('../../../shared/api-client.js', () => ({ api: apiMock }));
@@ -97,13 +98,15 @@ function renderMenu(onSelect = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <KanbanCardMoreMenu taskId="task-1" primary={PRIMARY} onSelect={onSelect} />
+      <TooltipProvider>
+        <KanbanCardMoreMenu taskId="task-1" primary={PRIMARY} onSelect={onSelect} />
+      </TooltipProvider>
     </QueryClientProvider>,
   );
 }
 
 describe('KanbanCardMoreMenu (#438)', () => {
-  it('не запрашивает API до открытия; при открытии показывает остальные кнопки и вызывает onSelect', async () => {
+  it('не запрашивает API до открытия; при открытии показывает компактный список без текста блокировки в строке и вызывает onSelect', async () => {
     apiMock.mockImplementation((url: string) =>
       Promise.resolve(url.endsWith('/transitions') ? TRANSITIONS : ACTIONS),
     );
@@ -122,6 +125,9 @@ describe('KanbanCardMoreMenu (#438)', () => {
     expect(screen.queryByText('Согласовать')).toBeNull();
     expect(screen.getByText('Напомнить')).toBeTruthy();
     expect(screen.getByText('Отменить')).toBeTruthy();
+    // Причина блокировки не выводится текстом в строке — только замочек с тултипом.
+    expect(screen.queryByText(ui.tasks.gate.time_logged, { exact: false })).toBeNull();
+    expect(document.querySelector('[data-card-more-lock]')).toBeTruthy();
 
     fireEvent.click(rejectItem);
     await waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
