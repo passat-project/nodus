@@ -99,7 +99,6 @@ export class RegistryRowsQueryService {
     const where = buildRegistryRowsWhereSql({
       registryId: registry.id,
       visibility,
-      voided: q.voided,
       scope: q.scopeKind && q.scopeId ? { kind: q.scopeKind, id: q.scopeId } : undefined,
       search: q.search,
       extraFilter,
@@ -189,7 +188,6 @@ export class RegistryRowsQueryService {
     const where = buildRegistryRowsWhereSql({
       registryId: registry.id,
       visibility,
-      voided: q.includeVoided ? 'all' : 'active',
       search: q.search,
     });
     const page = await this.rows.page(where, [], undefined, q.limit, ctx);
@@ -206,8 +204,7 @@ export class RegistryRowsQueryService {
           id: row.id,
           registryId: row.registryId,
           label: computeRegistryRowDisplayTitle(registry, cf, defs, row.id),
-          subtitle: row.voidedAt ? row.voidReason : null,
-          voidedAt: row.voidedAt ? row.voidedAt.toISOString() : null,
+          subtitle: null,
         };
       }),
     };
@@ -227,11 +224,7 @@ export class RegistryRowsQueryService {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
     const accessActor = await this.access.resolveActor(user);
-    const viewer = this.access.viewerAccessFor(
-      registry.accessJson,
-      accessActor,
-      registry.appendOnly,
-    );
+    const viewer = this.access.viewerAccessFor(registry.accessJson, accessActor);
     if (!viewer.canView || (registry.archivedAt && !accessActor.canManage)) {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }

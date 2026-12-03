@@ -1,6 +1,6 @@
 /**
  * Причины отсутствия глобального `@RequirePermission` на маршрутах реестров (#636):
- * доступ уровня каждого реестра (`view`/`create`/`edit`/`void`) и видимость
+ * доступ уровня каждого реестра (`view`/`create`/`edit`/`delete`) и видимость
  * контекстных записей (секретных проектов/задач) проверяет `RegistryAccessService`.
  */
 export const REGISTRIES_WITHOUT_PERMISSION: Record<string, string> = {
@@ -19,7 +19,7 @@ export const REGISTRIES_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /registries/:registryId/rows':
     'проверка права create конкретного реестра в RegistryRowsService (#636)',
   'PATCH /registries/:registryId/rows/:rowId':
-    'проверка права edit конкретного реестра и режима appendOnly в RegistryRowsService (#636)',
-  'POST /registries/:registryId/rows/:rowId/void':
-    'проверка права void конкретного реестра в RegistryRowsService (#636)',
+    'проверка права edit конкретного реестра в RegistryRowsService (#636)',
+  'DELETE /registries/:registryId/rows/:rowId':
+    'проверка права delete конкретного реестра в RegistryRowsService (#636)',
 };

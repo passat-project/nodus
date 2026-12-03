@@ -288,7 +288,7 @@ export class CustomFieldRefsHydrator {
         id,
         name: regRow ? regRow.name : null,
         avatarUrl: null,
-        archived: regRow?.voided ?? false,
+        archived: !regRow,
       });
     }
 

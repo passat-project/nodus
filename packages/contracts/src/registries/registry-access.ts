@@ -31,25 +31,22 @@ export function matchesRegistryAccessRule(
 /**
  * Вычисляет эффективные права пользователя на реестр:
  * - настройщик (`canManage`, право `workflow.manage`) всегда видит и настраивает реестр;
- * - ручные операции со строками (`create`/`edit`/`void`) требуют права на просмотр
- *   и соответствующего правила реестра (настройщик также может добавлять/править/аннулировать);
- * - режим `appendOnly` запрещает правку (`canEdit = false`) абсолютно всем, включая настройщика.
+ * - ручные операции со строками (`create`/`edit`/`delete`) требуют права на просмотр
+ *   и соответствующего правила реестра (настройщик всегда имеет полный доступ).
  */
 export function resolveRegistryViewerAccess(
   access: RegistryAccess,
   actor: RegistryAccessActor,
-  appendOnly: boolean,
 ): RegistryViewerAccess {
   const canView = actor.canManage || matchesRegistryAccessRule(access.view, actor);
   const canCreate = canView && (actor.canManage || matchesRegistryAccessRule(access.create, actor));
-  const canEdit =
-    !appendOnly && canView && (actor.canManage || matchesRegistryAccessRule(access.edit, actor));
-  const canVoid = canView && (actor.canManage || matchesRegistryAccessRule(access.void, actor));
+  const canEdit = canView && (actor.canManage || matchesRegistryAccessRule(access.edit, actor));
+  const canDelete = canView && (actor.canManage || matchesRegistryAccessRule(access.delete, actor));
   return {
     canView,
     canCreate,
     canEdit,
-    canVoid,
+    canDelete,
     canManage: actor.canManage,
   };
 }

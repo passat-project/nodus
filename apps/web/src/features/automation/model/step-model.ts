@@ -144,10 +144,19 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
         kind,
         ...base,
         registryId: '',
-        scope: 'project',
+        scope: 'self',
         where: [],
         match: 'latest',
         writes: [],
+      };
+    case 'delete_registry_row':
+      return {
+        kind,
+        ...base,
+        registryId: '',
+        scope: 'self',
+        where: [],
+        match: 'latest',
       };
   }
 }

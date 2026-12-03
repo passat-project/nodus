@@ -37,7 +37,7 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
   ): Promise<NumberHostRecord[]> {
     if (typeIds.length === 0) return [];
     const foundRows = await tx.registryRow.findMany({
-      where: { registryId: { in: [...typeIds] }, voidedAt: null },
+      where: { registryId: { in: [...typeIds] } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     if (foundRows.length === 0) return [];
@@ -149,7 +149,6 @@ export class RegistryNumberHostProvider implements NumberHostProvider {
       SELECT count(*)::int AS count
       FROM registry_rows
       WHERE registry_id = ANY(${[...typeIds]}::uuid[])
-        AND voided_at IS NULL
         AND NOT (custom_fields ? ${fieldId})`;
     return Number(rows[0]?.count ?? 0);
   }

@@ -6,7 +6,7 @@ import type { RegistryRecord } from './registries.repository.js';
 import {
   assertRequiredFormSlots,
   buildRegistryRowNumberTarget,
-  matchesFieldPredicate,
+  matchesRegistryRowFilter,
   stripReadOnlyOnCreate,
 } from './registry-row.helpers.js';
 
@@ -131,37 +131,33 @@ describe('registry-row.helpers (#636)', () => {
     ]);
   });
 
-  it('matchesFieldPredicate: поддерживает eq, ne, contains, in_any, сравнения чисел и filled/not_filled', () => {
+  it('matchesRegistryRowFilter: поддерживает eq, ne, contains, сравнения чисел и filled/not_filled', () => {
     const values = { [FIELD_TEXT]: 'Договор №12', [FIELD_FORMULA]: 150 };
     expect(
-      matchesFieldPredicate(values, {
-        kind: 'field',
-        field: `cf.${FIELD_TEXT}`,
+      matchesRegistryRowFilter(values, {
+        fieldId: FIELD_TEXT,
         op: 'contains',
         value: 'договор',
       }),
     ).toBe(true);
     expect(
-      matchesFieldPredicate(values, {
-        kind: 'field',
-        field: `cf.${FIELD_FORMULA}`,
+      matchesRegistryRowFilter(values, {
+        fieldId: FIELD_FORMULA,
         op: 'gte',
         value: 100,
       }),
     ).toBe(true);
     expect(
-      matchesFieldPredicate(values, {
-        kind: 'field',
-        field: `cf.${FIELD_COUNTER}`,
+      matchesRegistryRowFilter(values, {
+        fieldId: FIELD_COUNTER,
         op: 'not_filled',
       }),
     ).toBe(true);
     expect(
-      matchesFieldPredicate(values, {
-        kind: 'field',
-        field: `cf.${FIELD_TEXT}`,
-        op: 'in_any',
-        value: ['Договор №12'],
+      matchesRegistryRowFilter(values, {
+        fieldId: FIELD_TEXT,
+        op: 'eq',
+        value: 'Договор №12',
       }),
     ).toBe(true);
   });

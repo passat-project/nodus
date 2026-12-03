@@ -5,7 +5,8 @@ import { automationViaSchema } from '../workflows/workflow-steps.schemas.js';
 /**
  * Каталог доменных событий модуля `registries` (#636, I9).
  * Каталожные события (`created`/`updated`/`archived`) рассылаются всем;
- * события строк (`row_*`) несут контекст и `via` для правил #448 (защита от каскада).
+ * события строк (`row_created`/`row_updated`/`row_deleted`) несут контекст и `via`
+ * для триггеров правил #448 и защиты от каскада.
  */
 export const REGISTRY_EVENTS = {
   CREATED: 'registry.created',
@@ -13,7 +14,7 @@ export const REGISTRY_EVENTS = {
   ARCHIVED: 'registry.archived',
   ROW_CREATED: 'registry.row_created',
   ROW_UPDATED: 'registry.row_updated',
-  ROW_VOIDED: 'registry.row_voided',
+  ROW_DELETED: 'registry.row_deleted',
 } as const;
 
 export type RegistryEventType = (typeof REGISTRY_EVENTS)[keyof typeof REGISTRY_EVENTS];
@@ -41,7 +42,7 @@ export const registryRowCreatedEventPayloadSchema = z
   .strict();
 export type RegistryRowCreatedEventPayload = z.infer<typeof registryRowCreatedEventPayloadSchema>;
 
-/** Payload обновления колонок строки реестра. */
+/** Payload обновления колонок строки реестра (триггер правил #448). */
 export const registryRowUpdatedEventPayloadSchema = z
   .object({
     registryId: z.uuid(),
@@ -56,8 +57,8 @@ export const registryRowUpdatedEventPayloadSchema = z
   .strict();
 export type RegistryRowUpdatedEventPayload = z.infer<typeof registryRowUpdatedEventPayloadSchema>;
 
-/** Payload аннулирования строки реестра с причиной. */
-export const registryRowVoidedEventPayloadSchema = z
+/** Payload удаления строки реестра (триггер правил #448). */
+export const registryRowDeletedEventPayloadSchema = z
   .object({
     registryId: z.uuid(),
     rowId: z.uuid(),
@@ -65,8 +66,7 @@ export const registryRowVoidedEventPayloadSchema = z
     nodeId: z.uuid().nullable(),
     taskId: z.uuid().nullable(),
     letterId: z.uuid().nullable(),
-    reason: z.string(),
     via: automationViaSchema.optional(),
   })
   .strict();
-export type RegistryRowVoidedEventPayload = z.infer<typeof registryRowVoidedEventPayloadSchema>;
+export type RegistryRowDeletedEventPayload = z.infer<typeof registryRowDeletedEventPayloadSchema>;

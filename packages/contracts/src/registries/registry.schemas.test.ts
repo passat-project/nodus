@@ -6,7 +6,6 @@ import {
   createRegistryBodySchema,
   listRegistryRowsQuerySchema,
   updateRegistryBodySchema,
-  voidRegistryRowBodySchema,
 } from './registry.schemas.js';
 import { resolveRegistryViewerAccess } from './registry-access.js';
 
@@ -19,7 +18,6 @@ describe('registry schemas and access (#636)', () => {
   it('валидирует создание и частичное обновление реестра без лишних defaults', () => {
     const created = createRegistryBodySchema.parse({ name: '  Журнал выдач  ' });
     expect(created.name).toBe('Журнал выдач');
-    expect(created.appendOnly).toBe(false);
 
     const patch = updateRegistryBodySchema.parse({ name: 'Новое имя' });
     expect(patch).toEqual({ name: 'Новое имя' });
@@ -32,50 +30,47 @@ describe('registry schemas and access (#636)', () => {
     ).toBe(true);
   });
 
-  it('требует непустую причину аннулирования', () => {
-    expect(voidRegistryRowBodySchema.safeParse({ reason: '   ' }).success).toBe(false);
-    expect(voidRegistryRowBodySchema.parse({ reason: ' Ошибка ' }).reason).toBe('Ошибка');
-  });
-
-  it('вычисляет права по ролям/отделам/людям и блокирует edit в appendOnly', () => {
+  it('вычисляет CRUD-права по ролям, отделам и сотрудникам', () => {
     const access = {
       view: { mode: 'restricted' as const, roleIds: [R1], departmentIds: [], userIds: [] },
       create: { mode: 'restricted' as const, roleIds: [], departmentIds: [D1], userIds: [] },
       edit: { mode: 'all' as const, roleIds: [], departmentIds: [], userIds: [] },
-      void: { mode: 'restricted' as const, roleIds: [], departmentIds: [], userIds: [U1] },
+      delete: { mode: 'restricted' as const, roleIds: [], departmentIds: [], userIds: [U1] },
     };
 
-    const employee = resolveRegistryViewerAccess(
-      access,
-      { userId: U1, departmentId: D1, roleIds: [R1], canManage: false },
-      true,
-    );
+    const employee = resolveRegistryViewerAccess(access, {
+      userId: U1,
+      departmentId: D1,
+      roleIds: [R1],
+      canManage: false,
+    });
     expect(employee).toEqual({
       canView: true,
       canCreate: true,
-      canEdit: false, // appendOnly запрещает правку всем
-      canVoid: true,
+      canEdit: true,
+      canDelete: true,
       canManage: false,
     });
 
-    const outsider = resolveRegistryViewerAccess(
-      access,
-      { userId: U2, departmentId: null, roleIds: [], canManage: false },
-      false,
-    );
+    const outsider = resolveRegistryViewerAccess(access, {
+      userId: U2,
+      departmentId: null,
+      roleIds: [],
+      canManage: false,
+    });
     expect(outsider.canView).toBe(false);
     expect(outsider.canEdit).toBe(false);
+    expect(outsider.canDelete).toBe(false);
 
     const manager = resolveRegistryViewerAccess(
       { ...DEFAULT_REGISTRY_ACCESS, view: EMPTY_REGISTRY_ACCESS_RULE },
       { userId: U2, departmentId: null, roleIds: [], canManage: true },
-      true,
     );
     expect(manager).toEqual({
       canView: true,
       canCreate: true,
-      canEdit: false,
-      canVoid: true,
+      canEdit: true,
+      canDelete: true,
       canManage: true,
     });
   });

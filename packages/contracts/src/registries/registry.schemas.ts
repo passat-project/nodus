@@ -13,7 +13,7 @@ const customFieldRefsListSchema = z.array(customFieldRefSchema);
 
 /**
  * Контракты реестров (#636, ADR-0037 п.9, ADR-0042 п.8–10):
- * операционные журналы и справочные таблицы со своими строками.
+ * универсальные таблицы и справочники со своими строками.
  * Колонки — портальные атрибуты (`field_bindings.target_kind = 'registry_kind'`),
  * форма строки — единый конструктор форм (`attributeFormSchema`),
  * таблица/фильтры/группировка/итоги/CSV — общий механизм списков (#435).
@@ -23,7 +23,6 @@ const customFieldRefsListSchema = z.array(customFieldRefSchema);
 export const REGISTRY_LIMITS = {
   nameMax: 120,
   descriptionMax: 500,
-  voidReasonMax: 500,
   maxRegistries: 200,
   maxAccessTargets: 200,
   pageLimit: 100,
@@ -42,13 +41,13 @@ export const registryAccessRuleSchema = z
   .strict();
 export type RegistryAccessRule = z.infer<typeof registryAccessRuleSchema>;
 
-/** Матрица прав конкретного реестра (#636): видимость, добавление, правка, аннулирование. */
+/** Матрица прав конкретного реестра (#636): просмотр, добавление, правка, удаление. */
 export const registryAccessSchema = z
   .object({
     view: registryAccessRuleSchema,
     create: registryAccessRuleSchema,
     edit: registryAccessRuleSchema,
-    void: registryAccessRuleSchema,
+    delete: registryAccessRuleSchema,
   })
   .strict();
 export type RegistryAccess = z.infer<typeof registryAccessSchema>;
@@ -61,12 +60,12 @@ export const EMPTY_REGISTRY_ACCESS_RULE: RegistryAccessRule = {
   userIds: [],
 };
 
-/** Дефолтная матрица прав нового реестра: видят все, добавляют/правят/аннулируют по настройке. */
+/** Дефолтная матрица прав нового реестра: видят все, добавляют/правят/удаляют по настройке. */
 export const DEFAULT_REGISTRY_ACCESS: RegistryAccess = {
   view: { mode: 'all', roleIds: [], departmentIds: [], userIds: [] },
   create: EMPTY_REGISTRY_ACCESS_RULE,
   edit: EMPTY_REGISTRY_ACCESS_RULE,
-  void: EMPTY_REGISTRY_ACCESS_RULE,
+  delete: EMPTY_REGISTRY_ACCESS_RULE,
 };
 
 /** Вычисленные права текущего пользователя на реестр. */
@@ -75,7 +74,7 @@ export const registryViewerAccessSchema = z
     canView: z.boolean(),
     canCreate: z.boolean(),
     canEdit: z.boolean(),
-    canVoid: z.boolean(),
+    canDelete: z.boolean(),
     canManage: z.boolean(),
   })
   .strict();
@@ -89,8 +88,6 @@ export const registrySchema = z
     description: z.string().max(REGISTRY_LIMITS.descriptionMax).nullable(),
     icon: z.string().min(1).max(40).nullable(),
     color: z.string().min(1).max(32).nullable(),
-    /** Режим «только добавление»: строки не правятся и не удаляются — только аннулируются с причиной. */
-    appendOnly: z.boolean(),
     access: registryAccessSchema,
     /** Форма создания/правки строки (единый конструктор форм #496). */
     form: attributeFormSchema,
@@ -111,7 +108,6 @@ export const registryRefSchema = z
     name: z.string().min(1),
     icon: z.string().nullable(),
     color: z.string().nullable(),
-    appendOnly: z.boolean(),
     archivedAt: z.iso.datetime().nullable(),
   })
   .strict();
@@ -124,7 +120,6 @@ export const createRegistryBodySchema = z
     description: z.string().trim().max(REGISTRY_LIMITS.descriptionMax).nullable().optional(),
     icon: z.string().trim().min(1).max(40).nullable().optional(),
     color: z.string().trim().min(1).max(32).nullable().optional(),
-    appendOnly: z.boolean().default(false),
     access: registryAccessSchema.optional(),
     form: attributeFormSchema.optional(),
     titleFieldId: z.uuid().nullable().optional(),
@@ -139,7 +134,6 @@ export const updateRegistryBodySchema = z
     description: z.string().trim().max(REGISTRY_LIMITS.descriptionMax).nullable().optional(),
     icon: z.string().trim().min(1).max(40).nullable().optional(),
     color: z.string().trim().min(1).max(32).nullable().optional(),
-    appendOnly: z.boolean().optional(),
     access: registryAccessSchema.optional(),
     form: attributeFormSchema.optional(),
     titleFieldId: z.uuid().nullable().optional(),
@@ -164,7 +158,7 @@ export const registryRowContextSchema = z
   .strict();
 export type RegistryRowContext = z.infer<typeof registryRowContextSchema>;
 
-/** DTO строки реестра: значения колонок, живые формулы, контекст, аннулирование. */
+/** DTO строки реестра: значения колонок, живые формулы и контекст создания. */
 export const registryRowSchema = z
   .object({
     id: z.uuid(),
@@ -182,9 +176,6 @@ export const registryRowSchema = z
     createdBy: userRefSchema,
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
-    voidedAt: z.iso.datetime().nullable(),
-    voidedBy: userRefSchema.nullable(),
-    voidReason: z.string().nullable(),
   })
   .strict();
 export type RegistryRow = z.infer<typeof registryRowSchema>;
@@ -204,8 +195,6 @@ export const listRegistryRowsQuerySchema = z
       .max(REGISTRY_LIMITS.pageLimit)
       .default(REGISTRY_LIMITS.defaultLimit),
     search: z.string().trim().max(200).optional(),
-    /** Фильтр по аннулированию: all (по умолчанию — аннулированные видны с пометкой), active, voided. */
-    voided: z.enum(['all', 'active', 'voided']).default('all'),
     /** Рамка карточки (#637): принудительно накладывается сервером. */
     scopeKind: registryRowScopeKindSchema.optional(),
     scopeId: z.uuid().optional(),
@@ -234,7 +223,7 @@ export const createRegistryRowBodySchema = z
   .strict();
 export type CreateRegistryRowBody = z.infer<typeof createRegistryRowBodySchema>;
 
-/** Правка строки реестра (`PATCH /registries/:id/rows/:rowId`, запрещена в appendOnly). */
+/** Правка строки реестра (`PATCH /registries/:id/rows/:rowId`). */
 export const updateRegistryRowBodySchema = z
   .object({
     customFields: customFieldValuesPatchMapSchema,
@@ -242,23 +231,11 @@ export const updateRegistryRowBodySchema = z
   .strict();
 export type UpdateRegistryRowBody = z.infer<typeof updateRegistryRowBodySchema>;
 
-/** Аннулирование строки с обязательной причиной (`POST /registries/:id/rows/:rowId/void`). */
-export const voidRegistryRowBodySchema = z
-  .object({
-    reason: z.string().trim().min(1).max(REGISTRY_LIMITS.voidReasonMax),
-  })
-  .strict();
-export type VoidRegistryRowBody = z.infer<typeof voidRegistryRowBodySchema>;
-
 /** Поиск строк реестра для выпадающего списка поля-ссылки (`GET /registries/:id/rows/lookup`). */
 export const registryRowLookupQuerySchema = z
   .object({
     search: z.string().trim().max(200).optional(),
     limit: z.coerce.number().int().min(1).max(REGISTRY_LIMITS.lookupLimit).default(25),
-    includeVoided: z
-      .enum(['true', 'false'])
-      .transform((v) => v === 'true')
-      .optional(),
   })
   .strict();
 export type RegistryRowLookupQuery = z.infer<typeof registryRowLookupQuerySchema>;
@@ -270,7 +247,6 @@ export const registryRowLookupItemSchema = z
     registryId: z.uuid(),
     label: z.string(),
     subtitle: z.string().nullable(),
-    voidedAt: z.iso.datetime().nullable(),
   })
   .strict();
 export type RegistryRowLookupItem = z.infer<typeof registryRowLookupItemSchema>;

@@ -126,8 +126,12 @@ export class WorkflowRulesRepository {
     return found;
   }
 
-  /** Правила, слушающие добавление строки в указанный реестр (`registry_row_created`, #636). */
-  async rulesForRegistry(registryId: string, tx?: TransactionClient): Promise<NodeKindRule[]> {
+  /** Правила, слушающие указанное событие строк реестра (`created` / `updated` / `deleted`, #636). */
+  async rulesForRegistry(
+    registryId: string,
+    eventKind: 'registry_row_created' | 'registry_row_updated' | 'registry_row_deleted',
+    tx?: TransactionClient,
+  ): Promise<NodeKindRule[]> {
     const rows = await (tx ?? this.prisma).workflow.findMany({
       where: { publishedAt: { not: null } },
       select: { id: true, rules: true },
@@ -136,7 +140,7 @@ export class WorkflowRulesRepository {
     const found: NodeKindRule[] = [];
     for (const row of rows) {
       for (const rule of this.parseRules(row.rules, row.id)) {
-        if (rule.event.kind === 'registry_row_created' && rule.event.registryId === registryId) {
+        if (rule.event.kind === eventKind && rule.event.registryId === registryId) {
           found.push({ workflowId: row.id, rule });
         }
       }

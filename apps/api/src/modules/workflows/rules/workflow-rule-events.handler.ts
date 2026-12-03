@@ -100,7 +100,11 @@ export class RuleEventWriter {
       return;
     }
     if (event.type === REGISTRY_EVENTS.ROW_CREATED) {
-      await this.writeRegistryRow(event);
+      await this.writeRegistryRow(event, 'registry_row_created');
+    } else if (event.type === REGISTRY_EVENTS.ROW_UPDATED) {
+      await this.writeRegistryRow(event, 'registry_row_updated');
+    } else if (event.type === REGISTRY_EVENTS.ROW_DELETED) {
+      await this.writeRegistryRow(event, 'registry_row_deleted');
     }
   }
 
@@ -210,13 +214,16 @@ export class RuleEventWriter {
     return records[0]?.typeId ?? null;
   }
 
-  /** Событие добавления строки реестра (#636): ищем правила `registry_row_created`
+  /** Событие строки реестра (#636): ищем правила указанного вида (`created`/`updated`/`deleted`)
    *  этого реестра во всех опубликованных маршрутах и ставим задания в очередь. */
-  private async writeRegistryRow(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+  private async writeRegistryRow(
+    event: DomainEvent<Record<string, unknown>>,
+    eventKind: 'registry_row_created' | 'registry_row_updated' | 'registry_row_deleted',
+  ): Promise<void> {
     const registryId = str(event.payload.registryId);
     const rowId = str(event.payload.rowId);
     if (!registryId || !rowId) return;
-    const candidates = await this.repo.rulesForRegistry(registryId);
+    const candidates = await this.repo.rulesForRegistry(registryId, eventKind);
     const byWorkflow = new Map<string, string[]>();
     for (const { workflowId, rule } of candidates) {
       if (rule.enabled === false) continue;
@@ -428,3 +435,7 @@ export class NodeCreatedRuleHandler extends handlerFor(PROJECT_EVENTS.NODE_CREAT
 export class NodeUpdatedRuleHandler extends handlerFor(PROJECT_EVENTS.NODE_UPDATED) {}
 @Injectable()
 export class RegistryRowCreatedRuleHandler extends handlerFor(REGISTRY_EVENTS.ROW_CREATED) {}
+@Injectable()
+export class RegistryRowUpdatedRuleHandler extends handlerFor(REGISTRY_EVENTS.ROW_UPDATED) {}
+@Injectable()
+export class RegistryRowDeletedRuleHandler extends handlerFor(REGISTRY_EVENTS.ROW_DELETED) {}

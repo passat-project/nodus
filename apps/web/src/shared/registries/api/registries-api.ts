@@ -19,7 +19,6 @@ import type {
   RegistryRowLookupResponse,
   UpdateRegistryBody,
   UpdateRegistryRowBody,
-  VoidRegistryRowBody,
 } from '@nodus/contracts';
 
 import { api } from '../../api-client.js';
@@ -39,8 +38,8 @@ export const registryKeys = {
   rowsRoot: (registryId: string) => [...registryKeys.all, 'rows', registryId] as const,
   rows: (registryId: string, params: Record<string, unknown>) =>
     [...registryKeys.rowsRoot(registryId), params] as const,
-  lookup: (registryId: string, search: string, includeVoided = false) =>
-    [...registryKeys.all, 'lookup', registryId, { search, includeVoided }] as const,
+  lookup: (registryId: string, search: string) =>
+    [...registryKeys.all, 'lookup', registryId, { search }] as const,
 };
 
 /** Запасной клиент для изолированных unit-тестов без QueryClientProvider (enabled: false). */
@@ -99,7 +98,7 @@ export function useCreateRegistry() {
   });
 }
 
-/** Обновление настроек реестра (имя, описание, права, форма, appendOnly, колонка подписи). */
+/** Обновление настроек реестра (имя, описание, права, форма, колонка подписи). */
 export function useUpdateRegistry() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -139,7 +138,6 @@ export function useRestoreRegistry() {
 export interface RegistryRowsQueryArgs {
   limit?: number;
   search?: string;
-  voided?: ListRegistryRowsQuery['voided'];
   scopeKind?: ListRegistryRowsQuery['scopeKind'];
   scopeId?: string;
   ext?: ListExtParams;
@@ -150,12 +148,11 @@ export interface RegistryRowsQueryArgs {
 export function useRegistryRows(registryId: string | null, args: RegistryRowsQueryArgs = {}) {
   const limit = args.limit ?? 50;
   const search = args.search?.trim() || undefined;
-  const voided = args.voided ?? 'active';
   const scopeKind = args.scopeKind;
   const scopeId = args.scopeId;
   const ext = args.ext;
 
-  const keyParams = { limit, search, voided, scopeKind, scopeId, ext };
+  const keyParams = { limit, search, scopeKind, scopeId, ext };
 
   return useInfiniteQuery({
     queryKey: registryKeys.rows(registryId ?? '', keyParams),
@@ -163,7 +160,6 @@ export function useRegistryRows(registryId: string | null, args: RegistryRowsQue
     queryFn: ({ pageParam }) => {
       const qs = new URLSearchParams();
       qs.set('limit', String(limit));
-      qs.set('voided', voided);
       if (search) qs.set('search', search);
       if (scopeKind && scopeId) {
         qs.set('scopeKind', scopeKind);
@@ -183,15 +179,13 @@ export function useRegistryRows(registryId: string | null, args: RegistryRowsQue
 export function useRegistryRowLookup(
   registryId: string | null | undefined,
   search: string,
-  opts: { includeVoided?: boolean; enabled?: boolean } = {},
+  opts: { enabled?: boolean } = {},
 ) {
-  const includeVoided = opts.includeVoided ?? false;
   return useQuery({
-    queryKey: registryKeys.lookup(registryId ?? '', search, includeVoided),
+    queryKey: registryKeys.lookup(registryId ?? '', search),
     queryFn: () => {
       const qs = new URLSearchParams();
       if (search.trim()) qs.set('search', search.trim());
-      if (includeVoided) qs.set('includeVoided', 'true');
       return api<RegistryRowLookupResponse>(
         `/registries/${registryId}/rows/lookup${qs.size > 0 ? `?${qs.toString()}` : ''}`,
       );
@@ -228,12 +222,12 @@ export function useUpdateRegistryRow(registryId: string) {
   });
 }
 
-/** Аннулирование строки реестра с обязательной причиной. */
-export function useVoidRegistryRow(registryId: string) {
+/** Удаление строки реестра. */
+export function useDeleteRegistryRow(registryId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ rowId, body }: { rowId: string; body: VoidRegistryRowBody }) =>
-      api<RegistryRow>(`/registries/${registryId}/rows/${rowId}/void`, { method: 'POST', body }),
+    mutationFn: (rowId: string) =>
+      api<void>(`/registries/${registryId}/rows/${rowId}`, { method: 'DELETE' }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: registryKeys.rowsRoot(registryId) });
       void queryClient.invalidateQueries({ queryKey: [...registryKeys.all, 'lookup', registryId] });

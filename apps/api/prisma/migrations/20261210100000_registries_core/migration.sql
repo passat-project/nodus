@@ -7,9 +7,8 @@ CREATE TABLE "registries" (
     "description" TEXT,
     "icon" TEXT,
     "color" TEXT,
-    "append_only" BOOLEAN NOT NULL DEFAULT false,
     "access_json" JSONB NOT NULL DEFAULT '{}',
-    "form_json" JSONB NOT NULL DEFAULT '{"slots":[]}',
+    "form_json" JSONB NOT NULL DEFAULT '{"fields":[]}',
     "title_field_id" UUID,
     "archived_at" TIMESTAMPTZ(3),
     "created_by" UUID NOT NULL,
@@ -37,9 +36,6 @@ CREATE TABLE "registry_rows" (
     "created_by" UUID NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL,
-    "voided_at" TIMESTAMPTZ(3),
-    "voided_by_id" UUID,
-    "void_reason" TEXT,
 
     CONSTRAINT "registry_rows_pkey" PRIMARY KEY ("id")
 );

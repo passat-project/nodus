@@ -48,8 +48,10 @@ export const workflowRuleEventSchema = z.discriminatedUnion('kind', [
     field: customFieldKeySchema,
   }),
   z.object({ kind: z.literal('project_status_changed'), statusId: z.uuid() }),
-  /** Строка добавлена в указанный реестр (#636): триггер для правил. */
+  /** Строка добавлена, изменена или удалена в указанном реестре (#636): триггеры правил. */
   z.object({ kind: z.literal('registry_row_created'), registryId: z.uuid() }),
+  z.object({ kind: z.literal('registry_row_updated'), registryId: z.uuid() }),
+  z.object({ kind: z.literal('registry_row_deleted'), registryId: z.uuid() }),
 ]);
 export type WorkflowRuleEvent = z.infer<typeof workflowRuleEventSchema>;
 export type WorkflowRuleEventKind = WorkflowRuleEvent['kind'];
@@ -63,6 +65,8 @@ export const RECORD_RULE_EVENTS = [
   'created_closed',
   'created_reopened',
   'registry_row_created',
+  'registry_row_updated',
+  'registry_row_deleted',
 ] as const satisfies readonly WorkflowRuleEventKind[];
 
 /** События правил, у которых есть «запись события» — созданная задача (#463). */

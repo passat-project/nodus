@@ -43,7 +43,6 @@ function makeRegistry(overrides: Partial<RegistryRecord> = {}): RegistryRecord {
     description: null,
     icon: null,
     color: null,
-    appendOnly: false,
     accessJson: DEFAULT_REGISTRY_ACCESS as never,
     formJson: { fields: [] } as never,
     titleFieldId: FIELD_TEXT,
@@ -67,9 +66,6 @@ function makeRow(overrides: Partial<RegistryRowRecord> = {}): RegistryRowRecord 
     createdBy: USER_ID,
     createdAt: NOW,
     updatedAt: NOW,
-    voidedAt: null,
-    voidedById: null,
-    voidReason: null,
     ...overrides,
   };
 }
@@ -78,7 +74,12 @@ function makeService(
   opts: {
     registry?: RegistryRecord;
     row?: RegistryRowRecord | null;
-    viewer?: Partial<{ canView: boolean; canCreate: boolean; canEdit: boolean; canVoid: boolean }>;
+    viewer?: Partial<{
+      canView: boolean;
+      canCreate: boolean;
+      canEdit: boolean;
+      canDelete: boolean;
+    }>;
     visible?: boolean;
     locked?: Set<string>;
   } = {},
@@ -88,8 +89,8 @@ function makeService(
   const viewer = {
     canView: true,
     canCreate: true,
-    canEdit: !registry.appendOnly,
-    canVoid: true,
+    canEdit: true,
+    canDelete: true,
     canManage: false,
     ...opts.viewer,
   };
@@ -153,9 +154,7 @@ function makeService(
     updateCustomFields: vi.fn(async (_id: string, cf: unknown) =>
       makeRow({ ...(row ?? {}), customFields: cf as never }),
     ),
-    voidRow: vi.fn(async (_id: string, by: string, reason: string) =>
-      makeRow({ ...(row ?? {}), voidedAt: NOW, voidedById: by, voidReason: reason }),
-    ),
+    deleteById: vi.fn(async () => undefined),
   };
   const access = { isRowContextVisible: vi.fn(async () => opts.visible ?? true) };
   const hydrator = {
@@ -165,7 +164,6 @@ function makeService(
           ({
             id: r.id,
             customFields: r.customFields,
-            voidReason: r.voidReason,
           }) as unknown as RegistryRow,
       ),
     ),
@@ -235,14 +233,12 @@ describe('RegistryRowsService (#636)', () => {
     );
   });
 
-  it('update: запрещён в режиме appendOnly (409 REGISTRY_APPEND_ONLY)', async () => {
-    const { service } = makeService({ registry: makeRegistry({ appendOnly: true }) });
+  it('update: запрещает правку без права edit (403), правку счётчика (422) и формулы (422)', async () => {
+    const { service: noEdit } = makeService({ viewer: { canEdit: false } });
     await expect(
-      service.update(user, REG_ID, ROW_ID, { customFields: { [FIELD_TEXT]: 'Правка' } }),
-    ).rejects.toMatchObject({ code: ErrorCode.REGISTRY_APPEND_ONLY, httpStatus: 409 });
-  });
+      noEdit.update(user, REG_ID, ROW_ID, { customFields: { [FIELD_TEXT]: 'Правка' } }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
 
-  it('update: запрещает ручную правку счётчика (422) и формульной ячейки (422)', async () => {
     const { service } = makeService();
     await expect(
       service.update(user, REG_ID, ROW_ID, { customFields: { [FIELD_COUNTER]: '999' } }),
@@ -254,27 +250,28 @@ describe('RegistryRowsService (#636)', () => {
     ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED, httpStatus: 422 });
   });
 
-  it('voidRow: аннулирует строку с причиной и отвергает повторное аннулирование (409)', async () => {
-    const { service, eventBus } = makeService();
-    const res = await service.voidRow(user, REG_ID, ROW_ID, { reason: 'Ошибочный ввод' });
-    expect(res.voidReason).toBe('Ошибочный ввод');
+  it('deleteRow: удаляет строку с проверкой права delete и эмитит registry.row_deleted', async () => {
+    const { service, rowsRepo, eventBus } = makeService();
+    await service.deleteRow(user, REG_ID, ROW_ID);
+    expect(rowsRepo.deleteById).toHaveBeenCalledWith(ROW_ID, expect.anything());
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
-      REGISTRY_EVENTS.ROW_VOIDED,
-      expect.objectContaining({ reason: 'Ошибочный ввод' }),
+      REGISTRY_EVENTS.ROW_DELETED,
+      expect.objectContaining({ registryId: REG_ID, rowId: ROW_ID }),
       expect.anything(),
     );
 
-    const { service: alreadyVoided } = makeService({ row: makeRow({ voidedAt: NOW }) });
-    await expect(
-      alreadyVoided.voidRow(user, REG_ID, ROW_ID, { reason: 'Дубль' }),
-    ).rejects.toMatchObject({ code: ErrorCode.REGISTRY_ROW_ALREADY_VOIDED, httpStatus: 409 });
+    const { service: noDel } = makeService({ viewer: { canDelete: false } });
+    await expect(noDel.deleteRow(user, REG_ID, ROW_ID)).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
   });
 
-  it('voidRow: строка из скрытого секретного проекта возвращает 404 без оракула', async () => {
+  it('deleteRow: строка из скрытого секретного проекта возвращает 404 без оракула', async () => {
     const { service } = makeService({ visible: false });
-    await expect(
-      service.voidRow(user, REG_ID, ROW_ID, { reason: 'Причина' }),
-    ).rejects.toMatchObject({ code: ErrorCode.REGISTRY_NOT_FOUND, httpStatus: 404 });
+    await expect(service.deleteRow(user, REG_ID, ROW_ID)).rejects.toMatchObject({
+      code: ErrorCode.REGISTRY_NOT_FOUND,
+      httpStatus: 404,
+    });
   });
 });

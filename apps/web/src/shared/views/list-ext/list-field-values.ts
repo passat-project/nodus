@@ -136,8 +136,6 @@ export const registryRowValue: ListRowValueExtractor<RegistryRow> = (row, field:
       return row.nodeId;
     case 'task':
       return row.taskId;
-    case 'voided':
-      return row.voidedAt ? 'true' : 'false';
     default:
       return attributeRaw(row.customFields, field);
   }

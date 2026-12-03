@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  DEFAULT_REGISTRY_ACCESS,
-  ErrorCode,
-  REGISTRY_EVENTS,
-  type AutomationVia,
-} from '@nodus/contracts';
+import { DEFAULT_REGISTRY_ACCESS, REGISTRY_EVENTS, type AutomationVia } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
@@ -29,14 +24,24 @@ const VIA = {
   cascade: false,
 } as const satisfies AutomationVia;
 
-function makeProvider(opts: { appendOnly?: boolean; rows?: RegistryRowRecord[] } = {}) {
+const CTX = {
+  hostKind: 'task' as const,
+  hostId: VIA.sourceId,
+  projectId: '00000000-0000-4000-8000-000000000030',
+  nodeId: null,
+  taskId: VIA.sourceId,
+  letterId: null,
+  actorId: VIA.actorId,
+  via: VIA,
+};
+
+function makeProvider(opts: { rows?: RegistryRowRecord[] } = {}) {
   const registry: RegistryRecord = {
     id: REG_ID,
     name: 'Журнал',
     description: null,
     icon: null,
     color: null,
-    appendOnly: opts.appendOnly ?? false,
     accessJson: DEFAULT_REGISTRY_ACCESS as never,
     formJson: { fields: [] } as never,
     titleFieldId: FIELD_ID,
@@ -45,18 +50,20 @@ function makeProvider(opts: { appendOnly?: boolean; rows?: RegistryRowRecord[] }
     createdAt: NOW,
     updatedAt: NOW,
   };
+  const list = opts.rows ?? [];
   const registries = { findById: vi.fn(async () => registry) };
   const rows = {
     create: vi.fn(async (data: Record<string, unknown>) => ({
       ...data,
       createdAt: NOW,
       updatedAt: NOW,
-      voidedAt: null,
-      voidedById: null,
-      voidReason: null,
     })),
-    findActiveInScope: vi.fn(async () => opts.rows ?? []),
+    findById: vi.fn(
+      async (_regId: string, rowId: string) => list.find((r) => r.id === rowId) ?? null,
+    ),
+    findActiveInScope: vi.fn(async () => list),
     updateCustomFields: vi.fn(async (id: string, cf: unknown) => ({ id, customFields: cf })),
+    deleteById: vi.fn(async () => undefined),
   };
   const eventBus = { emit: vi.fn(async () => undefined) };
   const cfRegistry = {
@@ -91,22 +98,28 @@ function makeProvider(opts: { appendOnly?: boolean; rows?: RegistryRowRecord[] }
   return { provider, rows, eventBus };
 }
 
+function makeRow(id: string, value: string): RegistryRowRecord {
+  return {
+    id,
+    registryId: REG_ID,
+    projectId: CTX.projectId,
+    nodeId: null,
+    taskId: null,
+    letterId: null,
+    customFields: { [FIELD_ID]: value },
+    createdBy: VIA.actorId,
+    createdAt: NOW,
+    updatedAt: NOW,
+  } as unknown as RegistryRowRecord;
+}
+
 describe('RegistryStepWriterProvider (#636)', () => {
   it('addRowFromStep: создаёт строку с контекстом хоста и эмитит событие с via', async () => {
     const { provider, rows, eventBus } = makeProvider();
     const res = await provider.addRowFromStep({} as TransactionClient, {
       registryId: REG_ID,
       values: { [FIELD_ID]: 'Запись шага' },
-      context: {
-        hostKind: 'task',
-        hostId: VIA.sourceId,
-        projectId: '00000000-0000-4000-8000-000000000030',
-        nodeId: null,
-        taskId: VIA.sourceId,
-        letterId: null,
-        actorId: VIA.actorId,
-        via: VIA,
-      },
+      context: CTX,
     });
     expect(res.id).toBeTruthy();
     expect(rows.create).toHaveBeenCalledTimes(1);
@@ -118,64 +131,18 @@ describe('RegistryStepWriterProvider (#636)', () => {
     );
   });
 
-  it('updateMatchingRowsFromStep: запрещён для appendOnly реестра (409)', async () => {
-    const { provider } = makeProvider({ appendOnly: true });
-    await expect(
-      provider.updateMatchingRowsFromStep({} as TransactionClient, {
-        registryId: REG_ID,
-        scope: 'project',
-        where: [],
-        match: 'latest',
-        values: { [FIELD_ID]: 'X' },
-        context: {
-          hostKind: 'task',
-          hostId: VIA.sourceId,
-          projectId: '00000000-0000-4000-8000-000000000030',
-          nodeId: null,
-          taskId: VIA.sourceId,
-          letterId: null,
-          actorId: VIA.actorId,
-          via: VIA,
-        },
-      }),
-    ).rejects.toMatchObject({ code: ErrorCode.REGISTRY_APPEND_ONLY, httpStatus: 409 });
-  });
-
-  it('updateMatchingRowsFromStep: обновляет последнюю подходящую строку (match=latest)', async () => {
-    const row1 = {
-      id: '00000000-0000-4000-8000-000000000021',
-      registryId: REG_ID,
-      projectId: '00000000-0000-4000-8000-000000000030',
-      nodeId: null,
-      taskId: null,
-      letterId: null,
-      customFields: { [FIELD_ID]: 'Черновик' },
-      createdBy: VIA.actorId,
-      createdAt: NOW,
-      updatedAt: NOW,
-      voidedAt: null,
-      voidedById: null,
-      voidReason: null,
-    } as unknown as RegistryRowRecord;
-    const row2 = { ...row1, id: '00000000-0000-4000-8000-000000000022' } as RegistryRowRecord;
+  it('updateMatchingRowsFromStep: обновляет последнюю подходящую строку по условиям (match=latest)', async () => {
+    const row1 = makeRow('00000000-0000-4000-8000-000000000021', 'Черновик');
+    const row2 = makeRow('00000000-0000-4000-8000-000000000022', 'Черновик');
     const { provider, rows, eventBus } = makeProvider({ rows: [row1, row2] });
 
     const res = await provider.updateMatchingRowsFromStep({} as TransactionClient, {
       registryId: REG_ID,
       scope: 'project',
-      where: [{ kind: 'field', field: `cf.${FIELD_ID}`, op: 'eq', value: 'Черновик' }],
+      where: [{ fieldId: FIELD_ID, op: 'eq', value: 'Черновик' }],
       match: 'latest',
       values: { [FIELD_ID]: 'Утверждено' },
-      context: {
-        hostKind: 'task',
-        hostId: VIA.sourceId,
-        projectId: '00000000-0000-4000-8000-000000000030',
-        nodeId: null,
-        taskId: VIA.sourceId,
-        letterId: null,
-        actorId: VIA.actorId,
-        via: VIA,
-      },
+      context: CTX,
     });
     expect(res).toHaveLength(1);
     expect(res[0]?.id).toBe(row1.id);
@@ -183,6 +150,48 @@ describe('RegistryStepWriterProvider (#636)', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       REGISTRY_EVENTS.ROW_UPDATED,
+      expect.objectContaining({ rowId: row1.id, via: VIA }),
+      expect.anything(),
+    );
+  });
+
+  it('updateMatchingRowsFromStep: находит конкретную строку по ссылке из поля записи (scope=ref_field)', async () => {
+    const row1 = makeRow('00000000-0000-4000-8000-000000000021', 'А');
+    const row2 = makeRow('00000000-0000-4000-8000-000000000022', 'Б');
+    const { provider, rows } = makeProvider({ rows: [row1, row2] });
+
+    const res = await provider.updateMatchingRowsFromStep({} as TransactionClient, {
+      registryId: REG_ID,
+      scope: 'ref_field',
+      refRowId: row2.id,
+      where: [],
+      match: 'latest',
+      values: { [FIELD_ID]: 'Аннулировано' },
+      context: CTX,
+    });
+    expect(res).toHaveLength(1);
+    expect(res[0]?.id).toBe(row2.id);
+    expect(rows.findById).toHaveBeenCalledWith(REG_ID, row2.id, expect.anything());
+  });
+
+  it('deleteMatchingRowsFromStep: удаляет подходящие строки и эмитит registry.row_deleted с via', async () => {
+    const row1 = makeRow('00000000-0000-4000-8000-000000000021', 'Удалить');
+    const row2 = makeRow('00000000-0000-4000-8000-000000000022', 'Оставить');
+    const { provider, rows, eventBus } = makeProvider({ rows: [row1, row2] });
+
+    const res = await provider.deleteMatchingRowsFromStep({} as TransactionClient, {
+      registryId: REG_ID,
+      scope: 'all',
+      where: [{ fieldId: FIELD_ID, op: 'eq', value: 'Удалить' }],
+      match: 'all',
+      context: CTX,
+    });
+    expect(res).toHaveLength(1);
+    expect(res[0]?.id).toBe(row1.id);
+    expect(rows.deleteById).toHaveBeenCalledWith(row1.id, expect.anything());
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      REGISTRY_EVENTS.ROW_DELETED,
       expect.objectContaining({ rowId: row1.id, via: VIA }),
       expect.anything(),
     );

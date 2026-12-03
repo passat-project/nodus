@@ -1,12 +1,18 @@
 import type { InjectionToken } from '@nestjs/common';
-import type { AutomationVia, ConditionPredicate, CustomFieldValue } from '@nodus/contracts';
+import type {
+  AutomationVia,
+  CustomFieldValue,
+  RegistryRowFilterOp,
+  RegistryRowStepScope,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 
 /**
- * Порт записи строк реестров из шагов каталога процессов (#634/#636):
+ * Порт записи и удаления строк реестров из шагов каталога процессов (#634/#636):
  * - `addRowFromStep` — шаг «добавить строку в реестр» (с контекстом и счётчиком);
- * - `updateMatchingRowsFromStep` — шаг «изменить найденную строку» (поиск по рамке и условию).
+ * - `updateMatchingRowsFromStep` — шаг «изменить найденную строку» (по ссылке или поиску);
+ * - `deleteMatchingRowsFromStep` — шаг «удалить найденную строку» (по ссылке или поиску).
  */
 export const REGISTRY_STEP_WRITER: InjectionToken = 'REGISTRY_STEP_WRITER';
 
@@ -19,6 +25,24 @@ export interface StepRegistryRowContext {
   letterId: string | null;
   actorId: string;
   via: AutomationVia;
+}
+
+/** Вычисленное условие поиска строки реестра (значение уже посчитано формулой/актором). */
+export interface StepRegistryRowFilter {
+  fieldId: string;
+  op: RegistryRowFilterOp;
+  value?: CustomFieldValue | null;
+}
+
+/** Критерий поиска строк реестра для шагов обновления и удаления. */
+export interface StepRegistryRowLookup {
+  registryId: string;
+  scope: RegistryRowStepScope;
+  /** Конкретный UUID строки, взятый из поля-ссылки (`scope === 'ref_field'`). */
+  refRowId?: string | null;
+  where: readonly StepRegistryRowFilter[];
+  match: 'latest' | 'all';
+  context: StepRegistryRowContext;
 }
 
 export interface StepRegistryRowResult {
@@ -37,16 +61,17 @@ export interface RegistryStepWriter {
     },
   ): Promise<StepRegistryRowResult>;
 
-  /** Найти и обновить неаннулированные строки реестра по рамке и условиям (`latest` или `all`). */
+  /** Найти и обновить строки реестра по ссылке или условиям (`latest` / `all`). */
   updateMatchingRowsFromStep(
     tx: TransactionClient,
-    params: {
-      registryId: string;
-      scope: 'self' | 'folder' | 'project';
-      where: readonly ConditionPredicate[];
-      match: 'latest' | 'all';
+    params: StepRegistryRowLookup & {
       values: Record<string, CustomFieldValue | null>;
-      context: StepRegistryRowContext;
     },
+  ): Promise<StepRegistryRowResult[]>;
+
+  /** Найти и удалить строки реестра по ссылке или условиям (`latest` / `all`). */
+  deleteMatchingRowsFromStep(
+    tx: TransactionClient,
+    params: StepRegistryRowLookup,
   ): Promise<StepRegistryRowResult[]>;
 }

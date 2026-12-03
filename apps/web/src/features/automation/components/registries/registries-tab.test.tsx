@@ -22,14 +22,13 @@ const REGISTRY_FIXTURE: Registry = {
   description: 'Рабочий реестр записей',
   icon: null,
   color: null,
-  appendOnly: true,
   titleFieldId: null,
-  access: { view: EMPTY_RULE, create: EMPTY_RULE, edit: EMPTY_RULE, void: EMPTY_RULE },
+  access: { view: EMPTY_RULE, create: EMPTY_RULE, edit: EMPTY_RULE, delete: EMPTY_RULE },
   form: { fields: [] },
   archivedAt: null,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
-  viewer: { canView: true, canCreate: true, canEdit: false, canVoid: true, canManage: false },
+  viewer: { canView: true, canCreate: true, canEdit: true, canDelete: true, canManage: false },
 };
 
 const mocks = vi.hoisted(() => ({
@@ -96,7 +95,7 @@ describe('вкладка «Реестры» (#636)', () => {
     renderTab();
 
     expect(screen.getAllByText(ui.registries.emptyList).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole('button', { name: ui.registries.create }));
+    fireEvent.click(screen.getAllByRole('button', { name: ui.registries.create })[0]!);
     expect(screen.getByText(ui.registries.createTitle)).toBeTruthy();
   });
 
@@ -107,6 +106,5 @@ describe('вкладка «Реестры» (#636)', () => {
 
     expect(screen.queryByRole('button', { name: ui.registries.create })).toBeNull();
     expect(screen.getByTestId('registry-table').textContent).toBe('Журнал выдачи');
-    expect(screen.getByText(ui.registries.appendOnlyBadge)).toBeTruthy();
   });
 });

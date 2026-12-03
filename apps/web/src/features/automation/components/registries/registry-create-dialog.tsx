@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { errorMessages, ui, type Registry } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -21,20 +20,17 @@ interface RegistryCreateDialogProps {
 }
 
 /**
- * Диалог создания нового реестра (#636):
- * название, краткое описание и переключатель режима «только добавление».
+ * Диалог создания нового реестра (#636): название и краткое описание.
  */
 export function RegistryCreateDialog({ open, onClose, onCreated }: RegistryCreateDialogProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [appendOnly, setAppendOnly] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const createMutation = useCreateRegistry();
 
   const handleClose = () => {
     setName('');
     setDescription('');
-    setAppendOnly(false);
     setError(null);
     onClose();
   };
@@ -51,7 +47,6 @@ export function RegistryCreateDialog({ open, onClose, onCreated }: RegistryCreat
       const created = await createMutation.mutateAsync({
         name: trimmed,
         description: description.trim() || null,
-        appendOnly,
       });
       handleClose();
       onCreated(created);
@@ -91,21 +86,6 @@ export function RegistryCreateDialog({ open, onClose, onCreated }: RegistryCreat
               rows={2}
             />
           </div>
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3">
-            <Checkbox
-              checked={appendOnly}
-              onCheckedChange={(checked) => setAppendOnly(Boolean(checked))}
-              className="mt-0.5"
-            />
-            <span className="flex flex-col gap-0.5">
-              <span className="text-xs font-medium text-foreground">
-                {ui.registries.appendOnlyLabel}
-              </span>
-              <span className="text-[11px] text-muted-foreground">
-                {ui.registries.appendOnlyHint}
-              </span>
-            </span>
-          </label>
           {error ? <p className="text-xs text-danger">{error}</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={handleClose}>

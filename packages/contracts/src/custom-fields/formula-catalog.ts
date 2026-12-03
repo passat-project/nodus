@@ -290,8 +290,6 @@ export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'node', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdAt', type: 'datetime' },
   { entity: 'registry_row', key: 'createdBy', type: 'ref' },
-  { entity: 'registry_row', key: 'voided', type: 'boolean' },
-  { entity: 'registry_row', key: 'voidReason', type: 'string' },
 ];
 
 export const FORMULA_SYSTEM_FIELD_BY_KEY: ReadonlyMap<string, FormulaSystemFieldSpec> = new Map(

@@ -17,7 +17,6 @@ export interface RegistryRowRefInfo {
   id: string;
   registryId: string;
   name: string;
-  voided: boolean;
 }
 
 /** Информация об использовании атрибута в форме реестра (для окна удаления). */

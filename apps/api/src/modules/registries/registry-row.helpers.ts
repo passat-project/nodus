@@ -1,10 +1,9 @@
 import {
   ErrorCode,
-  customFieldIdOfKey,
   isFieldFormSlot,
-  type ConditionPredicate,
   type CustomFieldDefinition,
   type CustomFieldValue,
+  type RegistryRowFilterOp,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
@@ -99,15 +98,19 @@ export async function buildRegistryRowNumberTarget(
   };
 }
 
-/** Проверяет один предикат `field` против JSONB-значений строки реестра (для шагов процессов). */
-export function matchesFieldPredicate(
+/** Вычисленное условие поиска строки реестра в шагах процессов (#636). */
+export interface ResolvedRegistryRowFilter {
+  fieldId: string;
+  op: RegistryRowFilterOp;
+  value?: CustomFieldValue | null;
+}
+
+/** Проверяет одно вычисленное условие поиска против JSONB-значений строки реестра. */
+export function matchesRegistryRowFilter(
   values: Record<string, unknown>,
-  predicate: ConditionPredicate,
+  filter: ResolvedRegistryRowFilter,
 ): boolean {
-  if (predicate.kind !== 'field') return false;
-  const fieldId = customFieldIdOfKey(predicate.field);
-  if (!fieldId) return false;
-  const raw = values[fieldId];
+  const raw = values[filter.fieldId];
   const filled =
     raw !== null &&
     raw !== undefined &&
@@ -115,15 +118,15 @@ export function matchesFieldPredicate(
     raw !== false &&
     (!Array.isArray(raw) || raw.length > 0);
 
-  if (predicate.op === 'filled') return filled;
-  if (predicate.op === 'not_filled') return !filled;
+  if (filter.op === 'filled') return filled;
+  if (filter.op === 'not_filled') return !filled;
 
-  const target = predicate.value;
+  const target = filter.value;
   if (target === null || target === undefined) {
-    return predicate.op === 'eq' ? !filled : filled;
+    return filter.op === 'eq' ? !filled : filled;
   }
 
-  switch (predicate.op) {
+  switch (filter.op) {
     case 'eq':
       return raw === target || String(raw ?? '') === String(target);
     case 'ne':
@@ -136,11 +139,6 @@ export function matchesFieldPredicate(
       return typeof raw === 'string' && typeof target === 'string'
         ? !raw.toLowerCase().includes(target.toLowerCase())
         : true;
-    case 'in_any': {
-      const targetArr = Array.isArray(target) ? target : [target];
-      const rawArr = Array.isArray(raw) ? raw : raw !== undefined && raw !== null ? [raw] : [];
-      return rawArr.some((item) => targetArr.includes(item));
-    }
     case 'gt':
     case 'gte':
     case 'lt':
@@ -148,16 +146,16 @@ export function matchesFieldPredicate(
       const a = typeof raw === 'number' ? raw : Number(raw);
       const b = typeof target === 'number' ? target : Number(target);
       if (Number.isFinite(a) && Number.isFinite(b)) {
-        if (predicate.op === 'gt') return a > b;
-        if (predicate.op === 'gte') return a >= b;
-        if (predicate.op === 'lt') return a < b;
+        if (filter.op === 'gt') return a > b;
+        if (filter.op === 'gte') return a >= b;
+        if (filter.op === 'lt') return a < b;
         return a <= b;
       }
       const sa = String(raw ?? '');
       const sb = String(target);
-      if (predicate.op === 'gt') return sa > sb;
-      if (predicate.op === 'gte') return sa >= sb;
-      if (predicate.op === 'lt') return sa < sb;
+      if (filter.op === 'gt') return sa > sb;
+      if (filter.op === 'gte') return sa >= sb;
+      if (filter.op === 'lt') return sa < sb;
       return sa <= sb;
     }
     default:

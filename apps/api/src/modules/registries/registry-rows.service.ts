@@ -8,7 +8,6 @@ import {
   type CustomFieldValue,
   type RegistryRow,
   type UpdateRegistryRowBody,
-  type VoidRegistryRowBody,
 } from '@nodus/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
 
@@ -41,7 +40,7 @@ import { RegistryRowsRepository } from './registry-rows.repository.js';
  * Сервис строк реестра (#636):
  * - чтения делегируются `RegistryRowsQueryService` (I5);
  * - мутации: ручное добавление с выдачей счётчика (#630) и проверкой формы,
- *   правка (запрещена в `appendOnly` → 409) и аннулирование с причиной.
+ *   правка колонок и удаление строки с проверкой прав реестра и контекстной видимости.
  */
 @Injectable()
 export class RegistryRowsService {
@@ -170,7 +169,7 @@ export class RegistryRowsService {
     });
   }
 
-  /** Правка колонок строки (в режиме `appendOnly` запрещена сервером — 409). */
+  /** Правка колонок строки реестра (счётчики и формульные ячейки защищены сервером). */
   async update(
     user: AuthUser,
     registryId: string,
@@ -182,14 +181,6 @@ export class RegistryRowsService {
       throw new DomainException(
         ErrorCode.REGISTRY_ARCHIVED,
         'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-    if (registry.appendOnly) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_APPEND_ONLY,
-        'Registry is append-only; rows cannot be edited',
         undefined,
         409,
       );
@@ -221,14 +212,6 @@ export class RegistryRowsService {
           'Registry row not found',
           undefined,
           404,
-        );
-      }
-      if (current.voidedAt) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_ROW_ALREADY_VOIDED,
-          'Voided row cannot be edited',
-          undefined,
-          409,
         );
       }
 
@@ -284,21 +267,22 @@ export class RegistryRowsService {
     });
   }
 
-  /** Аннулирование строки с обязательной причиной (номер не освобождается). */
-  async voidRow(
-    user: AuthUser,
-    registryId: string,
-    rowId: string,
-    body: VoidRegistryRowBody,
-  ): Promise<RegistryRow> {
+  /** Удаление строки реестра (номер счётчика в `number_assignments` не освобождается). */
+  async deleteRow(user: AuthUser, registryId: string, rowId: string): Promise<void> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
-    if (!viewer.canVoid) {
-      throw DomainException.forbidden('No void access to registry');
+    if (registry.archivedAt) {
+      throw new DomainException(
+        ErrorCode.REGISTRY_ARCHIVED,
+        'Registry is archived',
+        undefined,
+        409,
+      );
     }
-    const defs = await this.cfRegistry.definitions({
-      target: { kind: 'registry_kind', id: registry.id },
-    });
-    return this.txRunner.run(async (tx) => {
+    if (!viewer.canDelete) {
+      throw DomainException.forbidden('No delete access to registry');
+    }
+
+    await this.txRunner.run(async (tx) => {
       const current = await this.rows.findById(registry.id, rowId, tx);
       if (!current || !(await this.access.isRowContextVisible(current, user, { fresh: true }))) {
         throw new DomainException(
@@ -308,35 +292,24 @@ export class RegistryRowsService {
           404,
         );
       }
-      if (current.voidedAt) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_ROW_ALREADY_VOIDED,
-          'Row is already voided',
-          undefined,
-          409,
-        );
-      }
-      const updated = await this.rows.voidRow(rowId, user.id, body.reason, tx);
+      await this.rows.deleteById(rowId, tx);
       await this.eventBus.emit(
         tx,
-        REGISTRY_EVENTS.ROW_VOIDED,
+        REGISTRY_EVENTS.ROW_DELETED,
         {
           registryId: registry.id,
-          rowId: updated.id,
-          projectId: updated.projectId,
-          nodeId: updated.nodeId,
-          taskId: updated.taskId,
-          letterId: updated.letterId,
-          reason: body.reason,
+          rowId: current.id,
+          projectId: current.projectId,
+          nodeId: current.nodeId,
+          taskId: current.taskId,
+          letterId: current.letterId,
         },
         {
           actorId: user.id,
           aggregateType: 'registry_row',
-          aggregateId: updated.id,
+          aggregateId: current.id,
         },
       );
-      const [dto] = await this.hydrator.hydrateMany(user, registry, [updated], defs, tx);
-      return dto!;
     });
   }
 }

@@ -1,5 +1,5 @@
-import { Plus } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ui,
   type CreateSavedViewBody,
@@ -12,18 +12,11 @@ import {
   type ViewSort,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
 
 import { useCustomFieldFilterDefs } from '../../custom-fields/filter-defs.js';
 import { DataTable } from '../../views/data-table.js';
 import { FilterPanelExtSections } from '../../views/filter-panel-ext.js';
-import { ListToolbar, ListToolbarSummary } from '../../views/list-toolbar.js';
+import { ListToolbar } from '../../views/list-toolbar.js';
 import { listFieldOfColumn, type ListExtParams } from '../../views/list-ext/list-ext-query.js';
 import { registryRowValue } from '../../views/list-ext/list-field-values.js';
 import { groupFieldOptions, numericFieldOptions } from '../../views/list-ext/list-field-options.js';
@@ -41,9 +34,9 @@ import { useListToolbar } from '../../views/use-list-toolbar.js';
 import { useViewFields } from '../../views/use-view-fields.js';
 import { ViewSettings } from '../../views/view-settings.js';
 import { useRegistryRows } from '../api/registries-api.js';
+import { RegistryDeleteDialog } from './registry-delete-dialog.js';
 import { RegistryRowDialog } from './registry-row-dialog.js';
 import { useRegistryTableFields } from './registry-table-fields.js';
-import { RegistryVoidDialog } from './registry-void-dialog.js';
 
 export interface RegistryTableViewProps {
   registry: Registry;
@@ -59,14 +52,17 @@ export interface RegistryTableViewProps {
   };
   /** Скрыть кнопку добавления даже при наличии права (например, в read-only контексте). */
   readOnly?: boolean;
+  /** Показывать заголовок реестра в единой шапке `h-14` (в основном разделе «Реестры»). */
+  showTitle?: boolean;
+  /** Дополнительные действия в правом краю единой шапки (например, иконка настроек реестра). */
+  headerRight?: ReactNode;
 }
 
 /**
  * Переиспользуемая таблица реестра (#636, #637):
  * - серверная keyset-пагинация (10k+ строк), фильтрация, сортировка, группировка, итоги;
  * - общие `ListToolbar`, `FilterPanelExtSections`, сохранённые виды, `ViewSettings` и CSV-экспорт;
- * - фильтр `Действующие / Все / Аннулированные`;
- * - добавление, правка (если не `appendOnly`) и аннулирование с причиной.
+ * - добавление, правка и удаление строк согласно правам реестра.
  */
 export function RegistryTableView({
   registry,
@@ -74,15 +70,16 @@ export function RegistryTableView({
   scope,
   defaultContext,
   readOnly = false,
+  showTitle = false,
+  headerRight,
 }: RegistryTableViewProps) {
   const viewKey = scope
     ? `registry:${registry.id}:${scope.kind}:${scope.id}`
     : `registry:${registry.id}`;
 
-  const [voidedMode, setVoidedMode] = useState<'active' | 'all' | 'voided'>('active');
   const [rowDialogOpen, setRowDialogOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<RegistryRow | null>(null);
-  const [voidTarget, setVoidTarget] = useState<RegistryRow | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<RegistryRow | null>(null);
 
   const toolbar = useListToolbar(viewKey);
   const ext = useListExt();
@@ -112,7 +109,6 @@ export function RegistryTableView({
 
   const rowsQuery = useRegistryRows(registry.id, {
     search: toolbar.query,
-    voided: voidedMode,
     scopeKind: scope?.kind,
     scopeId: scope?.id,
     ext: extParams,
@@ -121,17 +117,47 @@ export function RegistryTableView({
   const rows = useMemo(() => rowsQuery.data?.pages.flatMap((p) => p.items) ?? [], [rowsQuery.data]);
 
   const fields = useRegistryTableFields({
-    registry,
     definitions,
     hideContextProject: scope?.kind === 'project',
-    onEditRow: !readOnly
-      ? (row) => {
-          setEditingRow(row);
-          setRowDialogOpen(true);
-        }
-      : undefined,
-    onVoidRow: !readOnly ? (row) => setVoidTarget(row) : undefined,
   });
+
+  const canEdit = !readOnly && registry.viewer.canEdit && !registry.archivedAt;
+  const canDelete = !readOnly && registry.viewer.canDelete && !registry.archivedAt;
+
+  /** Пункты штатного контекстного меню строки (`RowMenu` — «шашка» слева). */
+  const rowMenu = useMemo(
+    () =>
+      canEdit || canDelete
+        ? (row: RegistryRow) => [
+            ...(canEdit
+              ? [
+                  {
+                    id: 'edit',
+                    icon: <Pencil className="size-3.5" strokeWidth={1.75} />,
+                    label: ui.registries.editRow,
+                    onSelect: () => {
+                      setEditingRow(row);
+                      setRowDialogOpen(true);
+                    },
+                  },
+                ]
+              : []),
+            ...(canDelete
+              ? [
+                  {
+                    id: 'delete',
+                    icon: <Trash2 className="size-3.5" strokeWidth={1.75} />,
+                    label: ui.registries.deleteRow,
+                    danger: true,
+                    separatorBefore: canEdit,
+                    onSelect: () => setDeleteTarget(row),
+                  },
+                ]
+              : []),
+          ]
+        : undefined,
+    [canEdit, canDelete],
+  );
 
   const viewFields = useViewFields(viewKey, fields);
   const labeler = useGroupKeyLabeler('registry_row', definitions);
@@ -187,10 +213,25 @@ export function RegistryTableView({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-border/60 py-1.5">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
+      {/* Единая шапка ровно h-14 (56px) с border-b: совпадает до пикселя с шапкой списка слева. */}
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
+        {showTitle ? (
+          <div
+            className="flex min-w-0 shrink-0 items-center gap-2"
+            title={registry.description ?? registry.name}
+          >
+            <h1 className="max-w-60 truncate text-base font-semibold text-foreground">
+              {registry.name}
+            </h1>
+            <span className="shrink-0 font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
+              {rows.length}
+            </span>
+          </div>
+        ) : null}
+
         <ListToolbar
-          className="px-4"
+          className="h-14 min-w-0 flex-1 px-0"
           toolbar={toolbar}
           defs={filterDefs}
           searchPlaceholder={ui.registries.searchRows}
@@ -213,24 +254,7 @@ export function RegistryTableView({
             ) : undefined
           }
           right={
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Select
-                value={voidedMode}
-                onValueChange={(v) => setVoidedMode(v as 'active' | 'all' | 'voided')}
-              >
-                <SelectTrigger
-                  className="h-8 w-36 text-xs"
-                  aria-label={ui.registries.voidedFilterAll}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectItem value="active">{ui.registries.voidedFilterActive}</SelectItem>
-                  <SelectItem value="all">{ui.registries.voidedFilterAll}</SelectItem>
-                  <SelectItem value="voided">{ui.registries.voidedFilterVoided}</SelectItem>
-                </SelectContent>
-              </Select>
-              <ListToolbarSummary>{rows.length}</ListToolbarSummary>
+            <div className="flex shrink-0 items-center gap-1">
               <ViewSettings viewKey={viewKey} defs={fields} />
             </div>
           }
@@ -252,21 +276,24 @@ export function RegistryTableView({
             onReset: () => ext.reset(),
           }}
         />
-      </div>
+        {headerRight}
+      </header>
 
       <div className="flex min-h-0 flex-1 flex-col">
         <DataTable<RegistryRow>
           viewKey={viewKey}
+          selectable={false}
           defs={fields}
           rows={rows}
           rowKey={(row) => row.id}
           label={registry.name}
+          rowMenu={rowMenu}
           isLoading={rowsQuery.isLoading}
           hasNextPage={rowsQuery.hasNextPage}
           isFetchingNextPage={rowsQuery.isFetchingNextPage}
           onLoadMore={() => void rowsQuery.fetchNextPage()}
           onOpenRow={(row) => {
-            if (!readOnly && registry.viewer.canEdit && !registry.appendOnly && !row.voidedAt) {
+            if (canEdit) {
               setEditingRow(row);
               setRowDialogOpen(true);
             }
@@ -305,12 +332,12 @@ export function RegistryTableView({
         }}
       />
 
-      <RegistryVoidDialog
-        open={voidTarget !== null}
+      <RegistryDeleteDialog
+        open={deleteTarget !== null}
         registryId={registry.id}
-        rowId={voidTarget?.id ?? null}
-        rowTitle={voidTarget?.displayTitle ?? ''}
-        onClose={() => setVoidTarget(null)}
+        rowId={deleteTarget?.id ?? null}
+        rowTitle={deleteTarget?.displayTitle ?? ''}
+        onClose={() => setDeleteTarget(null)}
       />
     </div>
   );

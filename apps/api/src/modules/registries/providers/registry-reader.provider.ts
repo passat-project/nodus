@@ -40,7 +40,6 @@ export class RegistryReaderProvider implements RegistryReader {
       name: r.name,
       icon: r.icon,
       color: r.color,
-      appendOnly: r.appendOnly,
       archivedAt: r.archivedAt ? r.archivedAt.toISOString() : null,
     }));
   }
@@ -86,7 +85,7 @@ export class RegistryReaderProvider implements RegistryReader {
     const reg = await this.registries.findById(registryId, tx);
     if (!reg || reg.archivedAt) return false;
     const accessActor = await this.access.resolveActor(actor, tx);
-    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, reg.appendOnly);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
     if (!viewer.canView) return false;
     const row = await this.rows.findById(registryId, rowId, tx);
     if (!row) return false;
@@ -116,7 +115,7 @@ export class RegistryReaderProvider implements RegistryReader {
       const reg = regMap.get(row.registryId);
       if (!reg) continue;
       if (accessActor) {
-        const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, reg.appendOnly);
+        const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
         if (!viewer.canView) continue;
         if (row.projectId && hiddenProjects.has(row.projectId)) continue;
         if (row.taskId && hiddenTasks.has(row.taskId)) continue;
@@ -127,7 +126,6 @@ export class RegistryReaderProvider implements RegistryReader {
         id: row.id,
         registryId: reg.id,
         name: computeRegistryRowDisplayTitle(reg, cf, defsForReg, row.id),
-        voided: row.voidedAt !== null,
       });
     }
     return out;
@@ -137,16 +135,14 @@ export class RegistryReaderProvider implements RegistryReader {
     const accessActor = await this.access.resolveActor(actor);
     if (accessActor.canManage) return true;
     const regs = await this.registries.findAll({ includeArchived: false });
-    return regs.some(
-      (r) => this.access.viewerAccessFor(r.accessJson, accessActor, r.appendOnly).canView,
-    );
+    return regs.some((r) => this.access.viewerAccessFor(r.accessJson, accessActor).canView);
   }
 
   async canViewRegistry(registryId: string, actor: ProjectActor): Promise<boolean> {
     const reg = await this.registries.findById(registryId);
     if (!reg) return false;
     const accessActor = await this.access.resolveActor(actor);
-    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, reg.appendOnly);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
     return viewer.canView && (!reg.archivedAt || accessActor.canManage);
   }
 }

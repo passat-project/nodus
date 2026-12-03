@@ -77,8 +77,6 @@ export const listSystemFieldSchema = z.enum([
   'name',
   'kind',
   'task',
-  'voided',
-  'voidReason',
 ]);
 export type ListSystemField = z.infer<typeof listSystemFieldSchema>;
 
@@ -120,7 +118,7 @@ export const LIST_SYSTEM_FIELDS_BY_ENTITY = {
     'stage',
   ],
   folder: ['name', 'kind', 'createdAt'],
-  registry_row: ['createdAt', 'author', 'project', 'folder', 'task', 'voided'],
+  registry_row: ['createdAt', 'author', 'project', 'folder', 'task'],
 } as const satisfies Record<ListEntity, readonly ListSystemField[]>;
 
 /** Поле списка — системный ключ или атрибут `cf.<uuid>`; сортировка,

@@ -9,7 +9,6 @@ import {
   type RegistryAccess,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -48,7 +47,8 @@ interface RegistrySettingsDialogProps {
 
 /**
  * Диалог настроек реестра (шестерёнка настройщика, #636):
- * 4 раздела — Основное, Колонки, Форма строки и Права доступа.
+ * 4 раздела — Основное, Колонки, Форма строки и Права доступа;
+ * фиксированная высота окна, чтобы при переключении вкладок не прыгали шапка и футер.
  */
 export function RegistrySettingsDialog({
   open,
@@ -59,7 +59,6 @@ export function RegistrySettingsDialog({
   const [section, setSection] = useState<SettingsSection>('main');
   const [name, setName] = useState(registry.name);
   const [description, setDescription] = useState(registry.description ?? '');
-  const [appendOnly, setAppendOnly] = useState(registry.appendOnly);
   const [titleFieldId, setTitleFieldId] = useState<string>(registry.titleFieldId ?? '__auto__');
   const [access, setAccess] = useState<RegistryAccess>(registry.access);
   const [formOpen, setFormOpen] = useState(false);
@@ -73,7 +72,6 @@ export function RegistrySettingsDialog({
     if (!open) return;
     setName(registry.name);
     setDescription(registry.description ?? '');
-    setAppendOnly(registry.appendOnly);
     setTitleFieldId(registry.titleFieldId ?? '__auto__');
     setAccess(registry.access);
     setError(null);
@@ -92,7 +90,6 @@ export function RegistrySettingsDialog({
         body: {
           name: trimmed,
           description: description.trim() || null,
-          appendOnly,
           titleFieldId: titleFieldId === '__auto__' ? null : titleFieldId,
           access,
         },
@@ -114,7 +111,7 @@ export function RegistrySettingsDialog({
     <>
       <Dialog open={open} onOpenChange={(next) => (!next ? onClose() : undefined)}>
         <DialogContent
-          className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+          className="flex h-[min(40rem,85vh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
           onInteractOutside={(e) => e.preventDefault()}
         >
           <DialogHeader className="border-b border-border px-5 py-3.5">
@@ -184,21 +181,6 @@ export function RegistrySettingsDialog({
                       </SelectContent>
                     </Select>
                   </div>
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/70 bg-muted/20 p-3">
-                    <Checkbox
-                      checked={appendOnly}
-                      onCheckedChange={(checked) => setAppendOnly(Boolean(checked))}
-                      className="mt-0.5"
-                    />
-                    <span className="flex flex-col gap-0.5">
-                      <span className="text-xs font-medium text-foreground">
-                        {ui.registries.appendOnlyLabel}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">
-                        {ui.registries.appendOnlyHint}
-                      </span>
-                    </span>
-                  </label>
                   <div className="border-t border-border/60 pt-3">
                     {registry.archivedAt ? (
                       <Button
@@ -255,11 +237,7 @@ export function RegistrySettingsDialog({
               ) : null}
 
               {section === 'access' ? (
-                <RegistryAccessEditor
-                  access={access}
-                  appendOnly={appendOnly}
-                  onChange={setAccess}
-                />
+                <RegistryAccessEditor access={access} onChange={setAccess} />
               ) : null}
 
               {error ? <p className="text-xs text-danger">{error}</p> : null}

@@ -14,7 +14,6 @@ export interface RegistryCreateData {
   description: string | null;
   icon: string | null;
   color: string | null;
-  appendOnly: boolean;
   accessJson: Prisma.InputJsonValue;
   formJson: Prisma.InputJsonValue;
   titleFieldId: string | null;
@@ -27,7 +26,6 @@ export type RegistryUpdateData = Partial<{
   description: string | null;
   icon: string | null;
   color: string | null;
-  appendOnly: boolean;
   accessJson: Prisma.InputJsonValue;
   formJson: Prisma.InputJsonValue;
   titleFieldId: string | null;

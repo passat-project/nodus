@@ -4,16 +4,16 @@ import type { TransactionClient } from '../../../../core/database/transaction-ru
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
 
 interface RegistryStepRef {
-  kind: 'add_registry_row' | 'update_registry_row';
+  kind: 'add_registry_row' | 'update_registry_row' | 'delete_registry_row';
   registryId: string;
   owner: Pick<WorkflowProblem, 'transitionId' | 'actionId' | 'ruleId'>;
 }
 
 /**
  * Серверная проверка ссылок на реестры при публикации маршрута (#636):
- * - реестр в шагах `add_registry_row` / `update_registry_row` и правиле `registry_row_created`
- *   должен существовать и быть активным (не архивным);
- * - шаг `update_registry_row` запрещён для реестров в режиме «только добавление» (`appendOnly`).
+ * реестр в шагах `add_registry_row` / `update_registry_row` / `delete_registry_row`
+ * и в правилах `registry_row_created` / `registry_row_updated` / `registry_row_deleted`
+ * должен существовать и быть активным (не архивным).
  */
 export async function checkWorkflowRegistries(
   registries: RegistryReader | undefined,
@@ -29,7 +29,11 @@ export async function checkWorkflowRegistries(
     for (const step of steps) {
       if (step.kind === 'for_each') {
         collectSteps(step.steps, owner);
-      } else if (step.kind === 'add_registry_row' || step.kind === 'update_registry_row') {
+      } else if (
+        step.kind === 'add_registry_row' ||
+        step.kind === 'update_registry_row' ||
+        step.kind === 'delete_registry_row'
+      ) {
         stepRefs.push({ kind: step.kind, registryId: step.registryId, owner });
       }
     }
@@ -39,7 +43,11 @@ export async function checkWorkflowRegistries(
   for (const a of document.actions ?? []) collectSteps(a.rules.steps, { actionId: a.id });
   for (const r of document.rules ?? []) {
     collectSteps(r.steps, { ruleId: r.id });
-    if (r.event.kind === 'registry_row_created') {
+    if (
+      r.event.kind === 'registry_row_created' ||
+      r.event.kind === 'registry_row_updated' ||
+      r.event.kind === 'registry_row_deleted'
+    ) {
       ruleRefs.push({ registryId: r.event.registryId, ruleId: r.id });
     }
   }
@@ -61,15 +69,6 @@ export async function checkWorkflowRegistries(
         severity: 'error',
         ...ref.owner,
         detail: 'Реестр не найден или архивирован',
-      });
-      continue;
-    }
-    if (ref.kind === 'update_registry_row' && found.appendOnly) {
-      problems.push({
-        code: 'step_target_unsupported',
-        severity: 'error',
-        ...ref.owner,
-        detail: `Реестр «${found.name}» работает в режиме «только добавление» — строки нельзя изменять`,
       });
     }
   }

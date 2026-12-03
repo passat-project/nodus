@@ -107,7 +107,6 @@ export class RegistryRowsHydrator {
     const places = new Map<string, string | null>();
     for (const row of rows) {
       userIds.add(row.createdBy);
-      if (row.voidedById) userIds.add(row.voidedById);
       if (row.projectId) projectIds.add(row.projectId);
       if (row.taskId) taskIds.add(row.taskId);
       places.set(row.id, registry.id);
@@ -170,13 +169,6 @@ export class RegistryRowsHydrator {
         displayName: '',
         avatarUrl: null,
       };
-      const voidedBy: UserRef | null = row.voidedById
-        ? (userMap.get(row.voidedById) ?? {
-            id: row.voidedById,
-            displayName: '',
-            avatarUrl: null,
-          })
-        : null;
       const proj = row.projectId ? projectMap.get(row.projectId) : undefined;
       const task = row.taskId ? taskMap.get(row.taskId) : undefined;
       const formulaState = formulaStates.get(row.id);
@@ -203,9 +195,6 @@ export class RegistryRowsHydrator {
         createdBy,
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
-        voidedAt: row.voidedAt ? row.voidedAt.toISOString() : null,
-        voidedBy,
-        voidReason: row.voidReason,
       };
     });
   }

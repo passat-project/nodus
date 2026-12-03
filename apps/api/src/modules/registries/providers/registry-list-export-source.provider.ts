@@ -88,8 +88,6 @@ export class RegistryListExportSourceProvider implements ListExportSource {
           project: row.context.project?.name ?? null,
           folder: row.context.node?.name ?? null,
           task: row.context.task ? `#${row.context.task.number} ${row.context.task.title}` : null,
-          voided: row.voidedAt ? listsStrings.boolLabels.true : listsStrings.boolLabels.false,
-          voidReason: row.voidReason,
         };
         for (const def of defs) {
           const raw: CustomFieldValue | undefined = row.customFields[def.id];
@@ -118,11 +116,7 @@ export class RegistryListExportSourceProvider implements ListExportSource {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
     const accessActor = await this.access.resolveActor(actor);
-    const viewer = this.access.viewerAccessFor(
-      registry.accessJson,
-      accessActor,
-      registry.appendOnly,
-    );
+    const viewer = this.access.viewerAccessFor(registry.accessJson, accessActor);
     if (!viewer.canView) {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }

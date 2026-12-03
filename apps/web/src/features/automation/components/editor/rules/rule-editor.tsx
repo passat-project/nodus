@@ -46,6 +46,7 @@ const STEP_KINDS: readonly CatalogStepKind[] = [
   'create_tasks',
   'add_registry_row',
   'update_registry_row',
+  'delete_registry_row',
 ];
 
 /**
@@ -194,8 +195,12 @@ function RuleEventEditor({
 }) {
   const r = ui.automation.rulesUi;
   const definitions = (useCustomFieldDefinitions(category).data ?? []) as CustomFieldDefinition[];
+  const isRegistryEvent =
+    event.kind === 'registry_row_created' ||
+    event.kind === 'registry_row_updated' ||
+    event.kind === 'registry_row_deleted';
   const { data: registries = [] } = useRegistries({
-    enabled: event.kind === 'registry_row_created',
+    enabled: isRegistryEvent,
   });
   const stages = doc.stages;
   const make = (kind: (typeof RECORD_RULE_EVENTS)[number]): WorkflowRuleEvent => {
@@ -208,6 +213,8 @@ function RuleEventEditor({
           field: definitions[0] ? customFieldKey(definitions[0].id) : ('cf.' as never),
         };
       case 'registry_row_created':
+      case 'registry_row_updated':
+      case 'registry_row_deleted':
         return { kind, registryId: '' };
       default:
         return { kind };
@@ -271,11 +278,11 @@ function RuleEventEditor({
           </SelectContent>
         </Select>
       ) : null}
-      {event.kind === 'registry_row_created' ? (
+      {isRegistryEvent ? (
         <Select
           value={event.registryId || undefined}
           disabled={readOnly}
-          onValueChange={(registryId) => onChange({ kind: 'registry_row_created', registryId })}
+          onValueChange={(registryId) => onChange({ kind: event.kind, registryId })}
         >
           <SelectTrigger className="w-56 min-w-0" aria-label={ui.registries.steps.pickRegistry}>
             <SelectValue placeholder={ui.registries.steps.pickRegistry} />

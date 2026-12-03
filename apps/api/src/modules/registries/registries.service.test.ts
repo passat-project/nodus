@@ -32,7 +32,6 @@ function makeRecord(overrides: Partial<RegistryRecord> = {}): RegistryRecord {
     description: null,
     icon: null,
     color: null,
-    appendOnly: false,
     accessJson: DEFAULT_REGISTRY_ACCESS as never,
     formJson: { fields: [] } as never,
     titleFieldId: null,
@@ -75,14 +74,13 @@ function makeDeps(records: RegistryRecord[] = [makeRecord()]) {
       (
         accessRaw: { view?: { mode?: string; userIds?: string[] } },
         actor: { userId: string; canManage: boolean },
-        appendOnly: boolean,
       ) => {
         if (actor.canManage) {
           return {
             canView: true,
             canCreate: true,
-            canEdit: !appendOnly,
-            canVoid: true,
+            canEdit: true,
+            canDelete: true,
             canManage: true,
           };
         }
@@ -93,7 +91,7 @@ function makeDeps(records: RegistryRecord[] = [makeRecord()]) {
           canView,
           canCreate: false,
           canEdit: false,
-          canVoid: false,
+          canDelete: false,
           canManage: false,
         };
       },
@@ -118,7 +116,7 @@ describe('RegistriesService (#636)', () => {
         view: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
         create: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
         edit: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
-        void: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
+        delete: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
       } as never,
     });
     const { service } = makeDeps([restricted]);
@@ -148,7 +146,7 @@ describe('RegistriesService (#636)', () => {
         view: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
         create: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
         edit: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
-        void: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
+        delete: { mode: 'restricted', roleIds: [], departmentIds: [], userIds: [] },
       } as never,
     });
     const { service } = makeDeps([restricted]);
@@ -163,20 +161,18 @@ describe('RegistriesService (#636)', () => {
     await expect(
       service.create(admin, {
         name: 'справочник',
-        appendOnly: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.REGISTRY_NAME_TAKEN, httpStatus: 409 });
   });
 
-  it('create + update + archive: создаёт реестр, обновляет appendOnly и архивирует с событиями outbox', async () => {
+  it('create + archive: создаёт реестр и архивирует его с публикацией событий outbox', async () => {
     const { service, eventBus } = makeDeps([]);
     const created = await service.create(admin, {
       name: 'Реестр выдачи',
-      appendOnly: true,
     });
     expect(created.name).toBe('Реестр выдачи');
-    expect(created.appendOnly).toBe(true);
-    expect(created.viewer.canEdit).toBe(false);
+    expect(created.viewer.canEdit).toBe(true);
+    expect(created.viewer.canDelete).toBe(true);
     expect(eventBus.emit).toHaveBeenCalledTimes(1);
 
     const { service: svc2, eventBus: bus2 } = makeDeps([makeRecord()]);

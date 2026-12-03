@@ -314,6 +314,7 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
       );
     case 'add_registry_row':
     case 'update_registry_row':
+    case 'delete_registry_row':
       return (
         <RegistryStepRows step={step} category={category} readOnly={readOnly} onChange={onChange} />
       );

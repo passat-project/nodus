@@ -159,6 +159,8 @@ function bodyPhrase(step: WorkflowStep, l: StepPhraseLookups): string {
       return ui.registries.steps.addRow;
     case 'update_registry_row':
       return ui.registries.steps.updateRow;
+    case 'delete_registry_row':
+      return ui.registries.steps.deleteRow;
   }
 }
 

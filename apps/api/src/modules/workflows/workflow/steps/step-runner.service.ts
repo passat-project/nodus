@@ -61,7 +61,11 @@ import {
   REGISTRY_STEP_WRITER,
   type RegistryStepWriter,
 } from '../../../registries/ports/registry-step-writer.port.js';
-import { runAddRegistryRowStep, runUpdateRegistryRowStep } from './step-runner.registries.js';
+import {
+  runAddRegistryRowStep,
+  runDeleteRegistryRowStep,
+  runUpdateRegistryRowStep,
+} from './step-runner.registries.js';
 import { runNotifyStep, runPostMessageStep } from './step-runner.notices.js';
 
 /** Перевод записи шагом: движок исполняет кнопку цели от имени системы. */
@@ -194,6 +198,7 @@ export class StepRunner {
             await runAddRegistryRowStep(
               this,
               this.registryWriter,
+              this.targets,
               tx,
               step,
               path,
@@ -205,6 +210,19 @@ export class StepRunner {
         case 'update_registry_row':
           return [
             await runUpdateRegistryRowStep(
+              this,
+              this.registryWriter,
+              tx,
+              step,
+              path,
+              ctx,
+              runtime,
+              via,
+            ),
+          ];
+        case 'delete_registry_row':
+          return [
+            await runDeleteRegistryRowStep(
               this,
               this.registryWriter,
               tx,

@@ -1,5 +1,23 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiNoContentResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiTags,
+} from '@nestjs/swagger';
 import { z } from 'zod';
 import {
   createRegistryRowBodySchema,
@@ -9,13 +27,11 @@ import {
   registryRowLookupResponseSchema,
   registryRowSchema,
   updateRegistryRowBodySchema,
-  voidRegistryRowBodySchema,
   type AuthUser,
   type CreateRegistryRowBody,
   type ListRegistryRowsQuery,
   type RegistryRowLookupQuery,
   type UpdateRegistryRowBody,
-  type VoidRegistryRowBody,
 } from '@nodus/contracts';
 
 import { Audit } from '../../core/decorators/audit.decorator.js';
@@ -31,9 +47,9 @@ const idParamSchema = z.uuid();
 
 /**
  * HTTP-контроллер строк реестра (#636):
- * права (`view`/`create`/`edit`/`void`) и контекстная видимость проверяются
+ * права (`view`/`create`/`edit`/`delete`) и контекстная видимость проверяются
  * per-registry внутри `RegistryRowsQueryService` и `RegistryRowsService`
- * (строки в `rbac-inventory.reasons.ts`).
+ * (строки в `rbac-inventory.registries.ts`).
  */
 @ApiTags('registries')
 @ApiBearerAuth()
@@ -116,7 +132,7 @@ export class RegistryRowsController {
 
   @Patch(':rowId')
   @Audit({ action: 'registry.row_update', entity: 'registry_row' })
-  @ApiOperation({ summary: 'Изменить колонки строки реестра (запрещено в режиме appendOnly)' })
+  @ApiOperation({ summary: 'Изменить колонки строки реестра' })
   @ApiParam({ name: 'registryId', schema: { type: 'string', format: 'uuid' } })
   @ApiParam({ name: 'rowId', schema: { type: 'string', format: 'uuid' } })
   @ApiOkResponse({ standardSchema: registryRowSchema })
@@ -135,25 +151,20 @@ export class RegistryRowsController {
     return this.service.update(user, registryId, rowId, body);
   }
 
-  @Post(':rowId/void')
-  @HttpCode(200)
-  @Audit({ action: 'registry.row_void', entity: 'registry_row' })
-  @ApiOperation({ summary: 'Аннулировать строку реестра с обязательной причиной' })
+  @Delete(':rowId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Audit({ action: 'registry.row_delete', entity: 'registry_row' })
+  @ApiOperation({ summary: 'Удалить строку реестра' })
   @ApiParam({ name: 'registryId', schema: { type: 'string', format: 'uuid' } })
   @ApiParam({ name: 'rowId', schema: { type: 'string', format: 'uuid' } })
-  @ApiOkResponse({ standardSchema: registryRowSchema })
-  @ApiErrors(400, 401, 403, 404, 409, 422)
+  @ApiNoContentResponse()
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
-  voidRow(
+  async deleteRow(
     @GetUser() user: AuthUser,
     @Param('registryId', new ZodValidationPipe(idParamSchema)) registryId: string,
     @Param('rowId', new ZodValidationPipe(idParamSchema)) rowId: string,
-    @Body({
-      schema: voidRegistryRowBodySchema,
-      pipes: [new ZodValidationPipe(voidRegistryRowBodySchema)],
-    })
-    body: VoidRegistryRowBody,
-  ) {
-    return this.service.voidRow(user, registryId, rowId, body);
+  ): Promise<void> {
+    await this.service.deleteRow(user, registryId, rowId);
   }
 }

@@ -297,13 +297,7 @@ describe('«Карточка сотрудника» (#814): тело созда�
     const draft = {
       ...employeeDraft,
       name: 'Юр. должность',
-      bindings: {
-        processTypeIds: [ID],
-        projectTypeIds: [],
-        nodeKindIds: [],
-        registryIds: [],
-        employeeCard: false,
-      },
+      bindings: { ...saved.bindings, processTypeIds: [ID], employeeCard: false },
       defaultMode: 'static' as const,
       defaultValue: { kind: 'static' as const, value: 'Юрист' },
       reportIndexed: true,

@@ -19,6 +19,8 @@ import {
   NodeCreatedRuleHandler,
   NodeUpdatedRuleHandler,
   RegistryRowCreatedRuleHandler,
+  RegistryRowDeletedRuleHandler,
+  RegistryRowUpdatedRuleHandler,
   RuleEventWriter,
   TaskCreatedRuleHandler,
   TaskStageChangedRuleHandler,
@@ -104,8 +106,10 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     // События дерева проекта (#448/#38): хозяин правила — папка вида.
     NodeCreatedRuleHandler,
     NodeUpdatedRuleHandler,
-    // События реестров (#636): новая строка реестра.
+    // События реестров (#636): добавление, изменение и удаление строки реестра.
     RegistryRowCreatedRuleHandler,
+    RegistryRowUpdatedRuleHandler,
+    RegistryRowDeletedRuleHandler,
     // Фоновый перенос сущностей публикации ставится из outbox (at-least-once).
     WorkflowPublishedHandler,
     // Страховка уборки формы создания при удалении атрибута (#646).

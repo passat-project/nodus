@@ -63,12 +63,8 @@ export class RegistryAccessService {
   }
 
   /** Права пользователя на конкретный реестр. */
-  viewerAccessFor(
-    accessRaw: unknown,
-    accessActor: RegistryAccessActor,
-    appendOnly: boolean,
-  ): RegistryViewerAccess {
-    return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor, appendOnly);
+  viewerAccessFor(accessRaw: unknown, accessActor: RegistryAccessActor): RegistryViewerAccess {
+    return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor);
   }
 
   /** Фильтр контекстной видимости (скрытые секретные проекты и скрытые задачи актора). */

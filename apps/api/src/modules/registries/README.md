@@ -1,14 +1,13 @@
 # Модуль `registries` (Реестры, #636)
 
-Операционные журналы и справочные таблицы со своими строками (ADR-0037 п.9, ADR-0042 п.8–10).
+Универсальные таблицы и справочники со своими строками (ADR-0037 п.9, ADR-0042 п.8–10).
 
 ## Назначение и границы
 
-- **Таблицы БД:** `registries` (метаданные, права доступа `access_json`, форма строки `form_json`, режим `append_only`, колонка подписи) и `registry_rows` (значения колонок в JSONB `custom_fields`, контекст создания `project_id`/`node_id`/`task_id`/`letter_id`, аннулирование `voided_at`/`voided_by_id`/`void_reason`).
-- **Колонки реестра:** портальные атрибуты из `custom-fields` (`field_bindings.target_kind = 'registry_kind'`). Строка не копирует карточку: колонки-ссылки и формулы читают актуальные данные связанных записей.
+- **Таблицы БД:** `registries` (метаданные, права доступа `access_json`, форма строки `form_json`, колонка подписи) и `registry_rows` (значения колонок в JSONB `custom_fields`, контекст создания `project_id`/`node_id`/`task_id`/`letter_id`).
+- **Колонки реестра:** портальные атрибуты из `custom-fields` (`field_bindings.target_kind = 'registry_kind'`). Строка не копирует карточку: колонки-ссылки и формулы читают актуальные данные связанных записей. Любой статус/состояние строки — обычный настраиваемый атрибут-список.
 - **Видимость и права:**
-  - Права у каждого реестра свои: `view`, `create`, `edit`, `void` (все или роли/отделы/сотрудники); настройщик (`workflow.manage`) управляет структурой и настройками.
-  - В режиме `append_only` правка (`PATCH`) и удаление строк запрещены сервером (409 `REGISTRY_APPEND_ONLY`) — только аннулирование с обязательной причиной (`POST .../void`); номер счётчика повторно не выдаётся.
+  - Права у каждого реестра свои: `view`, `create`, `edit`, `delete` (общий доступ всем сотрудникам или роли/отделы/сотрудники); настройщик (`workflow.manage`) управляет структурой и настройками.
   - Контекстная видимость (`invoker-rights`): строки секретного проекта и скрытой задачи недоступны посторонним ни в списке, ни в итогах/группировках, ни по прямому `GET` (404 без оракула), ни в выпадающем списке `lookup`, ни в CSV-экспорте, ни в ВПР.
 
 ## Контракты и маршруты
@@ -20,11 +19,11 @@
 - `GET /api/v1/registries/:id/rows/lookup` — поиск видимых строк для поля «ссылка на строку реестра».
 - `GET /api/v1/registries/:id/rows/:rowId` — одна строка.
 - `POST /api/v1/registries/:id/rows` — ручное добавление с выдачей счётчика (#630) и `Idempotency-Key`.
-- `PATCH /api/v1/registries/:id/rows/:rowId` — правка (запрещена в `appendOnly`).
-- `POST /api/v1/registries/:id/rows/:rowId/void` — аннулирование с причиной.
+- `PATCH /api/v1/registries/:id/rows/:rowId` — правка колонок строки.
+- `DELETE /api/v1/registries/:id/rows/:rowId` — удаление строки (номер счётчика повторно не выдаётся).
 
 ## События и порты
 
-- **События (outbox, `REGISTRY_EVENTS`):** `registry.created`, `registry.updated`, `registry.archived`, `registry.row_created` (триггер правил #448 с `via`), `registry.row_updated`, `registry.row_voided`.
-- **Порты (`RegistriesPortsModule`):** `REGISTRY_READER`, `REGISTRY_FORMULA_VALUES`, `REGISTRY_STEP_WRITER`, `REGISTRY_LIST_EXPORT_SOURCE`, `RegistryNumberHostProvider` (DiscoveryService).
+- **События (outbox, `REGISTRY_EVENTS`):** `registry.created`, `registry.updated`, `registry.archived`, `registry.row_created`, `registry.row_updated`, `registry.row_deleted` (триггеры правил #448 с `via`).
+- **Порты (`RegistriesPortsModule`):** `REGISTRY_READER`, `REGISTRY_FORMULA_VALUES`, `REGISTRY_STEP_WRITER` (шаги добавления с `saveToField`, изменения и удаления по ссылке или динамическим условиям), `REGISTRY_LIST_EXPORT_SOURCE`, `RegistryNumberHostProvider` (DiscoveryService).
 - **Feature flag:** `registries` (включён миграцией по умолчанию).

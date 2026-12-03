@@ -196,10 +196,6 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.REGISTRY_NOT_FOUND]: 'Реестр или строка не найдены',
   [ErrorCode.REGISTRY_NAME_TAKEN]: 'Реестр с таким названием уже существует',
   [ErrorCode.REGISTRY_ARCHIVED]: 'Реестр в архиве — сначала восстановите его',
-  [ErrorCode.REGISTRY_APPEND_ONLY]:
-    'Реестр в режиме «только добавление» — строку нельзя изменить или удалить, только аннулировать с причиной',
-  [ErrorCode.REGISTRY_ROW_ALREADY_VOIDED]: 'Строка уже аннулирована',
-  [ErrorCode.REGISTRY_VOID_REASON_REQUIRED]: 'Укажите причину аннулирования строки',
   [ErrorCode.REGISTRY_FIELDS_REQUIRED]: 'Заполните обязательные колонки строки реестра',
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: 'Выбранная рамка контекста недоступна',
 };

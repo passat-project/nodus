@@ -28,8 +28,6 @@ function toFormulaRecord(row: RegistryRowRecord): FormulaRecordData {
     system: {
       createdAt: row.createdAt.toISOString(),
       createdBy: row.createdBy,
-      voided: row.voidedAt !== null,
-      voidReason: row.voidReason,
     },
   };
 }
@@ -57,7 +55,7 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       const reg = await this.registries.findById(row.registryId, tx);
       if (!reg) return null;
       const accessActor = await this.access.resolveActor(opts.actor, tx);
-      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, reg.appendOnly);
+      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
       if (!viewer.canView) return null;
       const visible = await this.access.isRowContextVisible(row, opts.actor);
       if (!visible) return null;
@@ -77,7 +75,7 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
 
     if (opts?.actor) {
       const accessActor = await this.access.resolveActor(opts.actor, tx);
-      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, reg.appendOnly);
+      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
       if (!viewer.canView) return [];
     }
 

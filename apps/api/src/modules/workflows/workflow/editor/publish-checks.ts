@@ -118,7 +118,7 @@ export async function checkDocumentForPublish(
     nodeKinds: FieldBindingTargetReader;
     /** Шаблоны задач (#436): живой ли шаблон шага «Создать задачи по шаблону». */
     templates: TaskTemplatesRepository;
-    /** Реестры (#636): живые реестры и проверка `appendOnly` для шага обновления. */
+    /** Реестры (#636): проверка, что реестры в шагах и правилах существуют и не в архиве. */
     registries?: RegistryReader;
   },
   ctx: {

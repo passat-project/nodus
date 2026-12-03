@@ -36,6 +36,7 @@ const CATALOG_ORDER: readonly CatalogStepKind[] = [
   'create_tasks',
   'add_registry_row',
   'update_registry_row',
+  'delete_registry_row',
 ];
 
 /**

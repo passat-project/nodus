@@ -325,18 +325,22 @@ function checkStep(
       return;
     case 'update_registry_row':
       if (!step.registryId || step.writes.length === 0) push(ctx, 'step_empty', path);
-      checkQuery(
-        {
-          subject: { kind: 'registry_rows', registryId: step.registryId, scope: step.scope },
-          where: step.where,
-          quantifier: 'any',
-        },
-        ctx.ref,
-        ctx.opts,
-        ctx.definitionsById,
-        ctx.problems,
-      );
+      if (step.scope === 'ref_field' && !step.refField) push(ctx, 'step_empty', path);
+      for (const filter of step.where) {
+        if (filter.value?.kind === 'formula') {
+          checkFormula(filter.value.formula, host, path, ctx);
+        }
+      }
       checkWrites(step.kind, step.writes, host, 'registry_row', path, ctx);
+      return;
+    case 'delete_registry_row':
+      if (!step.registryId) push(ctx, 'step_empty', path);
+      if (step.scope === 'ref_field' && !step.refField) push(ctx, 'step_empty', path);
+      for (const filter of step.where) {
+        if (filter.value?.kind === 'formula') {
+          checkFormula(filter.value.formula, host, path, ctx);
+        }
+      }
       return;
     case 'post_message':
       checkText(step.text, host, path, ctx);

@@ -1,11 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, forwardRef } from '@nestjs/common';
-import {
-  ErrorCode,
-  REGISTRY_EVENTS,
-  type ConditionPredicate,
-  type CustomFieldValue,
-} from '@nodus/contracts';
+import { ErrorCode, REGISTRY_EVENTS, type CustomFieldValue } from '@nodus/contracts';
 import type { Prisma } from '../../../generated/prisma/client.js';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -24,17 +19,19 @@ import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project
 import type {
   RegistryStepWriter,
   StepRegistryRowContext,
+  StepRegistryRowLookup,
   StepRegistryRowResult,
 } from '../ports/registry-step-writer.port.js';
-import { RegistriesRepository } from '../registries.repository.js';
-import { buildRegistryRowNumberTarget, matchesFieldPredicate } from '../registry-row.helpers.js';
+import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
+import { buildRegistryRowNumberTarget, matchesRegistryRowFilter } from '../registry-row.helpers.js';
 import { computeRegistryRowDisplayTitle } from '../registry-rows-hydrator.js';
 import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows.repository.js';
 
 /**
- * Реализация порта записи строк реестров из шагов процессов (#634/#636):
+ * Реализация порта записи и удаления строк реестров из шагов процессов (#634/#636):
  * - выполняется от имени системы в транзакции нажатия кнопки/правила;
  * - ставит контекст (`projectId`, `nodeId`, `taskId`/`letterId`, `actorId`, `via`);
+ * - поддерживает поиск по ссылке из поля записи (`ref_field`) или по рамке + динамическим фильтрам;
  * - выдаёт счётчик-номер при добавлении и эмитит события с `via` (защита от каскада).
  */
 @Injectable()
@@ -58,19 +55,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       context: StepRegistryRowContext;
     },
   ): Promise<StepRegistryRowResult> {
-    const registry = await this.registries.findById(params.registryId, tx);
-    if (!registry) {
-      throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
-    }
-    if (registry.archivedAt) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_ARCHIVED,
-        'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-
+    const registry = await this.requireActiveRegistry(params.registryId, tx);
     const defs = await this.cfRegistry.definitions(
       { target: { kind: 'registry_kind', id: registry.id } },
       tx,
@@ -148,60 +133,12 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
 
   async updateMatchingRowsFromStep(
     tx: TransactionClient,
-    params: {
-      registryId: string;
-      scope: 'self' | 'folder' | 'project';
-      where: readonly ConditionPredicate[];
-      match: 'latest' | 'all';
+    params: StepRegistryRowLookup & {
       values: Record<string, CustomFieldValue | null>;
-      context: StepRegistryRowContext;
     },
   ): Promise<StepRegistryRowResult[]> {
-    const registry = await this.registries.findById(params.registryId, tx);
-    if (!registry) {
-      throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
-    }
-    if (registry.archivedAt) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_ARCHIVED,
-        'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-    if (registry.appendOnly) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_APPEND_ONLY,
-        'Cannot update row in append-only registry',
-        undefined,
-        409,
-      );
-    }
-
-    const scopeQuery: Parameters<RegistryRowsRepository['findActiveInScope']>[0] = {
-      registryId: registry.id,
-      limit: 100,
-      orderDir: 'desc',
-    };
-    if (params.scope === 'self') {
-      if (params.context.taskId) scopeQuery.taskId = params.context.taskId;
-      else if (params.context.letterId) scopeQuery.letterId = params.context.letterId;
-      else if (params.context.nodeId) scopeQuery.nodeId = params.context.nodeId;
-      else return [];
-    } else if (params.scope === 'folder') {
-      if (!params.context.nodeId) return [];
-      scopeQuery.nodeId = params.context.nodeId;
-    } else if (params.scope === 'project') {
-      if (!params.context.projectId) return [];
-      scopeQuery.projectId = params.context.projectId;
-    }
-
-    const candidates = await this.rows.findActiveInScope(scopeQuery, tx);
-    const matching: RegistryRowRecord[] = candidates.filter((row) => {
-      const cf = (row.customFields ?? {}) as Record<string, unknown>;
-      return params.where.every((predicate) => matchesFieldPredicate(cf, predicate));
-    });
-    const targets = params.match === 'latest' ? matching.slice(0, 1) : matching;
+    const registry = await this.requireActiveRegistry(params.registryId, tx);
+    const targets = await this.findTargetRows(tx, registry, params);
     if (targets.length === 0) return [];
 
     const defs = await this.cfRegistry.definitions(
@@ -248,5 +185,106 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       });
     }
     return results;
+  }
+
+  async deleteMatchingRowsFromStep(
+    tx: TransactionClient,
+    params: StepRegistryRowLookup,
+  ): Promise<StepRegistryRowResult[]> {
+    const registry = await this.requireActiveRegistry(params.registryId, tx);
+    const targets = await this.findTargetRows(tx, registry, params);
+    if (targets.length === 0) return [];
+
+    const defs = await this.cfRegistry.definitions(
+      { target: { kind: 'registry_kind', id: registry.id } },
+      tx,
+    );
+    const results: StepRegistryRowResult[] = [];
+
+    for (const row of targets) {
+      const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
+      await this.rows.deleteById(row.id, tx);
+      await this.eventBus.emit(
+        tx,
+        REGISTRY_EVENTS.ROW_DELETED,
+        {
+          registryId: registry.id,
+          rowId: row.id,
+          projectId: row.projectId,
+          nodeId: row.nodeId,
+          taskId: row.taskId,
+          letterId: row.letterId,
+          via: params.context.via,
+        },
+        {
+          actorId: params.context.actorId,
+          aggregateType: 'registry_row',
+          aggregateId: row.id,
+        },
+      );
+      results.push({
+        id: row.id,
+        title: computeRegistryRowDisplayTitle(registry, cf, defs, row.id),
+      });
+    }
+    return results;
+  }
+
+  /** Проверяет, что целевой реестр существует и не архивирован. */
+  private async requireActiveRegistry(
+    registryId: string,
+    tx: TransactionClient,
+  ): Promise<RegistryRecord> {
+    const registry = await this.registries.findById(registryId, tx);
+    if (!registry) {
+      throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
+    }
+    if (registry.archivedAt) {
+      throw new DomainException(
+        ErrorCode.REGISTRY_ARCHIVED,
+        'Registry is archived',
+        undefined,
+        409,
+      );
+    }
+    return registry;
+  }
+
+  /** Находит целевые строки реестра по ссылке из поля записи либо по рамке и фильтрам. */
+  private async findTargetRows(
+    tx: TransactionClient,
+    registry: RegistryRecord,
+    params: StepRegistryRowLookup,
+  ): Promise<RegistryRowRecord[]> {
+    if (params.scope === 'ref_field') {
+      if (!params.refRowId) return [];
+      const row = await this.rows.findById(registry.id, params.refRowId, tx);
+      return row ? [row] : [];
+    }
+
+    const scopeQuery: Parameters<RegistryRowsRepository['findActiveInScope']>[0] = {
+      registryId: registry.id,
+      limit: 500,
+      orderDir: 'desc',
+    };
+    if (params.scope === 'self') {
+      if (params.context.taskId) scopeQuery.taskId = params.context.taskId;
+      else if (params.context.letterId) scopeQuery.letterId = params.context.letterId;
+      else if (params.context.nodeId) scopeQuery.nodeId = params.context.nodeId;
+      else return [];
+    } else if (params.scope === 'folder') {
+      if (!params.context.nodeId) return [];
+      scopeQuery.nodeId = params.context.nodeId;
+    } else if (params.scope === 'project') {
+      if (!params.context.projectId) return [];
+      scopeQuery.projectId = params.context.projectId;
+    }
+
+    const candidates = await this.rows.findActiveInScope(scopeQuery, tx);
+    const matching = candidates.filter((row) => {
+      const cf = (row.customFields ?? {}) as Record<string, unknown>;
+      return params.where.every((filter) => matchesRegistryRowFilter(cf, filter));
+    });
+    return params.match === 'latest' ? matching.slice(0, 1) : matching;
   }
 }

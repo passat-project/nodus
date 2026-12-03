@@ -37,7 +37,6 @@ export function registryRowListSqlContext(defs: ListSqlContext['defs']): ListSql
       project: text(Prisma.sql`r.project_id::text`),
       folder: text(Prisma.sql`r.node_id::text`),
       task: text(Prisma.sql`r.task_id::text`),
-      voided: text(Prisma.sql`(CASE WHEN r.voided_at IS NOT NULL THEN 'true' ELSE 'false' END)`),
     },
     cfColumn: Prisma.sql`r.custom_fields`,
     idExpr: Prisma.sql`r.id`,
@@ -49,7 +48,6 @@ export function registryRowListSqlContext(defs: ListSqlContext['defs']): ListSql
 export function buildRegistryRowsWhereSql(params: {
   registryId: string;
   visibility: RegistryVisibilitySqlFilter;
-  voided?: 'all' | 'active' | 'voided';
   scope?: { kind: RegistryRowScopeKind; id: string };
   search?: string;
   extraFilter?: Prisma.Sql;
@@ -69,12 +67,6 @@ export function buildRegistryRowsWhereSql(params: {
     parts.push(
       Prisma.sql`(r.task_id IS NULL OR r.task_id NOT IN (${Prisma.join(hiddenTasks, ', ')}))`,
     );
-  }
-
-  if (params.voided === 'active') {
-    parts.push(Prisma.sql`r.voided_at IS NULL`);
-  } else if (params.voided === 'voided') {
-    parts.push(Prisma.sql`r.voided_at IS NOT NULL`);
   }
 
   // Принудительная рамка карточки (#637): клиент снять её фильтрами не может.
@@ -97,9 +89,7 @@ export function buildRegistryRowsWhereSql(params: {
 
   if (params.search && params.search.trim().length > 0) {
     const pattern = `%${escapeLikePattern(params.search.trim())}%`;
-    parts.push(
-      Prisma.sql`(r.custom_fields::text ILIKE ${pattern} ESCAPE '\\' OR COALESCE(r.void_reason, '') ILIKE ${pattern} ESCAPE '\\')`,
-    );
+    parts.push(Prisma.sql`r.custom_fields::text ILIKE ${pattern} ESCAPE '\\'`);
   }
 
   if (params.extraFilter) {
@@ -228,7 +218,7 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.findUnique({ where: { id: rowId } });
   }
 
-  /** Выборка неаннулированных строк реестра в рамке (для ВПР, общей выборки и шагов). */
+  /** Выборка строк реестра в рамке (для ВПР, общей выборки и шагов процессов). */
   findActiveInScope(
     params: {
       registryId: string;
@@ -244,7 +234,6 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.findMany({
       where: {
         registryId: params.registryId,
-        voidedAt: null,
         ...(params.projectId !== undefined ? { projectId: params.projectId } : {}),
         ...(params.nodeId !== undefined ? { nodeId: params.nodeId } : {}),
         ...(params.taskId !== undefined ? { taskId: params.taskId } : {}),
@@ -284,17 +273,9 @@ export class RegistryRowsRepository {
     });
   }
 
-  /** Пометка строки аннулированной с обязательной причиной. */
-  voidRow(
-    rowId: string,
-    voidedById: string,
-    voidReason: string,
-    tx?: TransactionClient,
-  ): Promise<RegistryRowRecord> {
-    return this.db(tx).registryRow.update({
-      where: { id: rowId },
-      data: { voidedAt: new Date(), voidedById, voidReason },
-    });
+  /** Удаление строки реестра по UUID (выданные номера счётчиков в `number_assignments` сохраняются). */
+  async deleteById(rowId: string, tx?: TransactionClient): Promise<void> {
+    await this.db(tx).registryRow.delete({ where: { id: rowId } });
   }
 
   /** Подсчёт строк реестров с заполненным атрибутом (для окна удаления атрибута). */

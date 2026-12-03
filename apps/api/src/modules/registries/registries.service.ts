@@ -49,7 +49,7 @@ export class RegistriesService {
     const accessActor = await this.access.resolveActor(user);
     const rows = await this.repo.findAll({ includeArchived: false });
     const hasAnyAccess = rows.some(
-      (row) => this.access.viewerAccessFor(row.accessJson, accessActor, row.appendOnly).canView,
+      (row) => this.access.viewerAccessFor(row.accessJson, accessActor).canView,
     );
     return { hasAnyAccess, canManage: false };
   }
@@ -61,7 +61,7 @@ export class RegistriesService {
     const rows = await this.repo.findAll({ includeArchived });
     const result: Registry[] = [];
     for (const row of rows) {
-      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor, row.appendOnly);
+      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor);
       if (viewer.canView) {
         result.push(this.toDto(row, viewer));
       }
@@ -76,7 +76,7 @@ export class RegistriesService {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
     const accessActor = await this.access.resolveActor(user);
-    const viewer = this.access.viewerAccessFor(row.accessJson, accessActor, row.appendOnly);
+    const viewer = this.access.viewerAccessFor(row.accessJson, accessActor);
     if (!viewer.canView || (row.archivedAt && !accessActor.canManage)) {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
@@ -103,7 +103,6 @@ export class RegistriesService {
           description: body.description ?? null,
           icon: body.icon ?? null,
           color: body.color ?? null,
-          appendOnly: body.appendOnly,
           accessJson: (body.access ?? DEFAULT_REGISTRY_ACCESS) as Prisma.InputJsonValue,
           formJson: (body.form ?? EMPTY_FORM) as Prisma.InputJsonValue,
           titleFieldId: body.titleFieldId ?? null,
@@ -122,12 +121,12 @@ export class RegistriesService {
         },
       );
       const accessActor = await this.access.resolveActor(user, tx);
-      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor, row.appendOnly);
+      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor);
       return this.toDto(row, viewer);
     });
   }
 
-  /** Обновление настроек реестра (имя, описание, права, форма, appendOnly, колонка подписи). */
+  /** Обновление настроек реестра (имя, описание, права, форма, колонка подписи). */
   async update(user: AuthUser, id: string, body: UpdateRegistryBody): Promise<Registry> {
     return this.txRunner.run(async (tx) => {
       const current = await this.repo.findById(id, tx);
@@ -155,7 +154,6 @@ export class RegistriesService {
       if (body.description !== undefined) patch.description = body.description;
       if (body.icon !== undefined) patch.icon = body.icon;
       if (body.color !== undefined) patch.color = body.color;
-      if (body.appendOnly !== undefined) patch.appendOnly = body.appendOnly;
       if (body.access !== undefined) patch.accessJson = body.access as Prisma.InputJsonValue;
       if (body.form !== undefined) patch.formJson = body.form as Prisma.InputJsonValue;
       if (body.titleFieldId !== undefined) patch.titleFieldId = body.titleFieldId;
@@ -172,11 +170,7 @@ export class RegistriesService {
         },
       );
       const accessActor = await this.access.resolveActor(user, tx);
-      const viewer = this.access.viewerAccessFor(
-        updated.accessJson,
-        accessActor,
-        updated.appendOnly,
-      );
+      const viewer = this.access.viewerAccessFor(updated.accessJson, accessActor);
       return this.toDto(updated, viewer);
     });
   }
@@ -229,11 +223,7 @@ export class RegistriesService {
         },
       );
       const accessActor = await this.access.resolveActor(user, tx);
-      const viewer = this.access.viewerAccessFor(
-        updated.accessJson,
-        accessActor,
-        updated.appendOnly,
-      );
+      const viewer = this.access.viewerAccessFor(updated.accessJson, accessActor);
       return this.toDto(updated, viewer);
     });
   }
@@ -245,7 +235,6 @@ export class RegistriesService {
       description: row.description,
       icon: row.icon,
       color: row.color,
-      appendOnly: row.appendOnly,
       access: parseRegistryAccess(row.accessJson),
       form: parseRegistryForm(row.formJson),
       titleFieldId: row.titleFieldId,
