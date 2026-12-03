@@ -1,0 +1,45 @@
+name: Setup Node and pnpm
+description: Общая инициализация окружения Node.js, pnpm, зависимостей и опционального кэша Turborepo для джоб CI (#1218).
+
+inputs:
+  turbo-cache:
+    description: 'Режим кэша .turbo/cache: none (не использовать), restore (только чтение), save (чтение + запись)'
+    required: false
+    default: 'none'
+  turbo-cache-prefix:
+    description: 'Префикс ключа кэша .turbo/cache'
+    required: false
+    default: 'turbo'
+
+runs:
+  using: composite
+  steps:
+    # Версия pnpm берётся из поля packageManager в package.json.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version-file: .node-version
+        cache: pnpm
+
+    - name: Установка зависимостей
+      shell: bash
+      run: pnpm install --frozen-lockfile --prefer-offline
+
+    # Чтение+запись кэша turbo (выполняется в одной джобе на прогон, чтобы не тратить время на Post-save во всех шардах).
+    - name: Кэш turbo (чтение + запись)
+      if: inputs.turbo-cache == 'save'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: .turbo/cache
+        key: ${{ inputs.turbo-cache-prefix }}-${{ runner.os }}-${{ github.sha }}
+        restore-keys: ${{ inputs.turbo-cache-prefix }}-${{ runner.os }}-
+
+    # Только чтение кэша turbo без фазы Post-save для ускорения параллельных джоб.
+    - name: Кэш turbo (только чтение)
+      if: inputs.turbo-cache == 'restore'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: .turbo/cache
+        key: ${{ inputs.turbo-cache-prefix }}-${{ runner.os }}-${{ github.sha }}
+        restore-keys: ${{ inputs.turbo-cache-prefix }}-${{ runner.os }}-
