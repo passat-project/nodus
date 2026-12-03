@@ -84,14 +84,19 @@ export function processTypeDto(
 }
 
 /**
- * Скрытые значения формы — служебные (#432, security-ревью): значение
- * пресета ставит СЕРВЕР, клиенту оно не нужно, а в списке типов его видит
- * каждый, кому виден тип. Смотрящему без `workflow.manage` значения
- * заменяются пустой строкой: признак «поле скрыто» (`preset !== null`)
- * сохраняется, поэтому окно создания по-прежнему не рисует эти поля.
+ * Скрытые значения формы и конфигурация вкладок по умолчанию — служебные
+ * (#432, #637, security-ревью): значения пресета ставит СЕРВЕР, а
+ * `defaultTabs` отдаются карточке уже отфильтрованными по правам источников
+ * (в `GET /tasks/:id` и `GET /letters/:id`). Смотрящему без `workflow.manage`
+ * пресеты заменяются пустой строкой, а `config.defaultTabs` очищается, чтобы
+ * `GET /workflows/types` не раскрывал названия и UUID закрытых реестров/видов.
  */
 export function maskCreationPresets(type: ProcessType): ProcessType {
-  return { ...type, creationForm: maskCreationForm(type.creationForm) };
+  return {
+    ...type,
+    config: { ...type.config, defaultTabs: [] },
+    creationForm: maskCreationForm(type.creationForm),
+  };
 }
 
 /** Та же маска на уровне формы: `GET /workflows/:id` отдаёт `document.creation`

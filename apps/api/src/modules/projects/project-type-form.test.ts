@@ -1,11 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ErrorCode,
+  Permission,
   PROJECT_EVENTS,
+  type AuthUser,
   type CustomFieldDefinition,
   type ProjectType,
 } from '@nodus/contracts';
 
+import { ProjectCatalogsController } from './project-catalogs.controller.js';
 import { createProjectType, updateProjectType } from './project-type-form.js';
 
 /**
@@ -250,5 +253,45 @@ describe('создание типа проекта копией (#857)', () => {
       ),
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
     expect(deps.types.create).not.toHaveBeenCalled();
+  });
+
+  it('ProjectCatalogsController.typesList скрывает defaultTabs без project.setup.manage (#637)', async () => {
+    const REG_ID = '33333333-3333-4333-8333-333333333333';
+    const typeWithTabs: ProjectType = {
+      id: 'pt-1',
+      name: 'Проект',
+      icon: 'flag',
+      color: 'blue',
+      form: { fields: [] },
+      kindIds: null,
+      defaultTabs: [
+        {
+          id: 'tab-secret',
+          title: 'Секретный реестр',
+          source: { kind: 'registry', registryId: REG_ID, scope: 'project' },
+        },
+      ],
+      archivedAt: null,
+    };
+    const ctrl = new ProjectCatalogsController(
+      { list: vi.fn(async () => [typeWithTabs]) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const regular: AuthUser = { id: 'u1', email: 'u@x', displayName: 'U', permissions: [] };
+    const admin: AuthUser = {
+      id: 'u2',
+      email: 'a@x',
+      displayName: 'A',
+      permissions: [Permission.PROJECT_SETUP_MANAGE],
+    };
+    const masked = await ctrl.typesList(regular, { includeArchived: 'false' });
+    expect(masked[0]?.defaultTabs).toEqual([]);
+    const full = await ctrl.typesList(admin, { includeArchived: 'false' });
+    expect(full[0]?.defaultTabs).toEqual(typeWithTabs.defaultTabs);
   });
 });

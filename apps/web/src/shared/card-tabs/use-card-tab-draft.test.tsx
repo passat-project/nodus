@@ -91,4 +91,35 @@ describe('useCardTabDraft и suggestTabTitle (#637)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'set-reg' }));
   });
+
+  it('для сохранённых списков letter и folder в задаче ограничивает рамку только проектом (#637)', () => {
+    const letterView = {
+      id: '00000000-0000-4000-8000-000000000022',
+      name: 'Входящие письма',
+      entity: 'letter',
+    } as unknown as SavedView;
+    const folderView = {
+      id: '00000000-0000-4000-8000-000000000023',
+      name: 'Все папки',
+      entity: 'folder',
+    } as unknown as SavedView;
+    let draft!: ReturnType<typeof useCardTabDraft>;
+    function ScopeProbe({ view }: { view: SavedView }) {
+      draft = useCardTabDraft({
+        hostKind: 'task',
+        onlySources: ['saved_view'],
+        registries: [],
+        savedViews: [view],
+      });
+      return null;
+    }
+
+    const { rerender } = render(<ScopeProbe view={letterView} />);
+    expect(draft.validScopes).toEqual(['project']);
+    expect(draft.effectiveScope).toBe('project');
+
+    rerender(<ScopeProbe view={folderView} />);
+    expect(draft.validScopes).toEqual(['project']);
+    expect(draft.effectiveScope).toBe('project');
+  });
 });

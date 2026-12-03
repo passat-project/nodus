@@ -96,13 +96,18 @@ export class ProjectCatalogsController {
   @ApiOperation({ summary: 'Каталог типов проектов (живые; ?includeArchived=true — с архивом)' })
   @ApiOkResponse({ standardSchema: z.array(projectTypeSchema) })
   @ApiErrors(400, 401)
-  typesList(
+  async typesList(
+    @GetUser() user: AuthUser,
     @Query({ schema: listQuerySchema, pipes: [new ZodValidationPipe(listQuerySchema)] })
     query: {
       includeArchived: string;
     },
   ): Promise<ProjectType[]> {
-    return this.types.list(query.includeArchived === 'true');
+    const items = await this.types.list(query.includeArchived === 'true');
+    // Состав закреплённых вкладок типа виден в справочнике только администраторам типов;
+    // рабочие карточки проектов получают уже отфильтрованные вкладки в `GET /projects/:id` (#637).
+    if (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return items;
+    return items.map((item) => ({ ...item, defaultTabs: [] }));
   }
 
   @Post('projects/types')

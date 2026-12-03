@@ -185,4 +185,54 @@ describe('SavedViewsService: чтение и каталог для вкладо�
     expect((await ctrl.getById(OWNER, 'v1')).name).toBe('Мой список');
     expect(await ctrl.list(OWNER, { catalog: 'true' })).toEqual([]);
   });
+
+  it('security: project.manage без видимости секретного проекта получает 404 (Т1) и fail-closed без isTypeVisibleFor', async () => {
+    const { service, repo } = setup();
+    const projectManager: AuthUser = {
+      id: OTHER_ID,
+      email: 'pm@nodus.by',
+      displayName: 'PM',
+      permissions: [Permission.PROJECT_MANAGE],
+    };
+    repo.findById.mockResolvedValue(
+      makeRow({ level: 'project', scopeKind: 'project', projectId: PROJECT_SECRET, ownerId: null }),
+    );
+    await expect(service.getById(projectManager, 'v-sec')).rejects.toThrow(/not found/i);
+    expect(await service.canViewById(projectManager, 'v-sec')).toBe(false);
+
+    // Несогласованная личная строка без projectId/registryId → fail-closed (false).
+    repo.findById.mockResolvedValue(
+      makeRow({ level: 'personal', scopeKind: 'project', projectId: null }),
+    );
+    expect(await service.canViewById(OWNER, 'v-broken')).toBe(false);
+
+    // Отсутствие isTypeVisibleFor на порту каталога → fail-closed (false) для не-админа.
+    const noVisService = new SavedViewsService(
+      repo as never,
+      {
+        rolesIn: vi.fn(async () => ({})),
+        freshViewScopeFor: vi.fn(async () => ({ visibleProjectIds: [] })),
+      } as never,
+      { typeById: vi.fn(async () => ({ id: TYPE_VISIBLE, archivedAt: null })) } as never,
+    );
+    repo.findById.mockResolvedValue(
+      makeRow({
+        level: 'type_default',
+        scopeKind: 'type_default',
+        typeId: TYPE_VISIBLE,
+        ownerId: null,
+      }),
+    );
+    expect(await noVisService.canViewById(OTHER, 'v-td')).toBe(false);
+    repo.allTypeDefaults.mockResolvedValue([
+      makeRow({
+        id: 'td-1',
+        level: 'type_default',
+        scopeKind: 'type_default',
+        typeId: TYPE_VISIBLE,
+        ownerId: null,
+      }),
+    ]);
+    expect(await noVisService.list(OTHER, { kind: 'catalog' })).toEqual([]);
+  });
 });

@@ -267,8 +267,9 @@ export class LettersQueryService {
       },
     );
     // Закреплённые типом вкладки карточки письма фильтруются на сервере по правам источников (#637).
+    // Передаём только видимый зрителю `detail.project?.id`, чтобы не раскрывать привязку к секретному проекту (Т1).
     const defaultTabs = await resolveLetterDefaultTabs(
-      { typeId: row.typeId, projectId: row.projectId },
+      { typeId: row.typeId, projectId: detail.project?.id ?? null },
       user,
       { catalog: this.catalog, registries: this.registries, savedViews: this.savedViews },
     );

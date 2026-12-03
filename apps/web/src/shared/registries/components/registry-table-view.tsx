@@ -236,7 +236,9 @@ export function RegistryTableView({
           onDelete: (view) => deleteView.mutate(view.id),
         },
         onSaveView: handleSaveView,
-        onExportCsv: handleExportCsv,
+        // Внутри вкладки карточки с рамкой экспорт всего реестра в CSV скрыт,
+        // чтобы в выгрузку не попадали строки других проектов и задач (#637).
+        onExportCsv: scope ? undefined : handleExportCsv,
         onReset: () => ext.reset(),
       }}
     />

@@ -63,13 +63,26 @@ export function useCardTabDraft({
   const [title, setTitle] = useState('');
   const [titleEdited, setTitleEdited] = useState(false);
 
-  const validScopes = useMemo(
-    () =>
-      sourceKind === 'registry' || sourceKind === 'saved_view'
-        ? allowedScopesFor(hostKind, sourceKind)
-        : [],
-    [hostKind, sourceKind],
-  );
+  const effectiveRegistryId = activeRegistries.some((r) => r.id === registryId)
+    ? registryId
+    : (activeRegistries[0]?.id ?? '');
+  const effectiveViewId = savedViews.some((v) => v.id === viewId)
+    ? viewId
+    : (savedViews[0]?.id ?? '');
+  const selectedView = savedViews.find((v) => v.id === effectiveViewId);
+
+  const validScopes = useMemo<readonly CardTabScope[]>(() => {
+    if (sourceKind === 'registry') return allowedScopesFor(hostKind, 'registry');
+    if (sourceKind === 'saved_view') {
+      const base = allowedScopesFor(hostKind, 'saved_view');
+      // Списки писем и папок фильтруются только в рамке проекта: у писем нет папки,
+      // а каталог папок проекта не имеет узкой рамки подпапки (#637).
+      return selectedView && selectedView.entity !== 'task'
+        ? base.filter((item) => item === 'project')
+        : base;
+    }
+    return [];
+  }, [hostKind, selectedView, sourceKind]);
   const availableScopes = useMemo(
     () =>
       hostContext
@@ -80,13 +93,6 @@ export function useCardTabDraft({
   const effectiveScope: CardTabScope | null = availableScopes.includes(scope)
     ? scope
     : (availableScopes[0] ?? null);
-
-  const effectiveRegistryId = activeRegistries.some((r) => r.id === registryId)
-    ? registryId
-    : (activeRegistries[0]?.id ?? '');
-  const effectiveViewId = savedViews.some((v) => v.id === viewId)
-    ? viewId
-    : (savedViews[0]?.id ?? '');
 
   const suggestedTitle = useMemo(
     () =>

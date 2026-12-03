@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import {
   CARD_TAB_LIMITS,
@@ -37,8 +38,14 @@ export function CardDefaultTabsEditor({
   readOnly = false,
 }: CardDefaultTabsEditorProps) {
   const { data: registries = [] } = useRegistries();
-  const { data: savedViews = [] } = useCatalogSavedViews();
-  const draft = useCardTabDraft({ hostKind, registries, savedViews });
+  const { data: rawSavedViews = [] } = useCatalogSavedViews();
+  // В настройках типа закрепляем только общие списки: личные виды других
+  // сотрудников сервер скроет по `ownerId !== actor.id` (#637).
+  const sharedSavedViews = useMemo(
+    () => rawSavedViews.filter((view) => view.level !== 'personal'),
+    [rawSavedViews],
+  );
+  const draft = useCardTabDraft({ hostKind, registries, savedViews: sharedSavedViews });
 
   const handleAdd = () => {
     if (readOnly || tabs.length >= CARD_TAB_LIMITS.pinned) return;
@@ -80,7 +87,7 @@ export function CardDefaultTabsEditor({
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-foreground">{tab.title}</div>
                   <div className="truncate text-xs text-muted-foreground">
-                    {describeTabSource(tab.source, hostKind, draft.activeRegistries, savedViews)}
+                    {describeTabSource(tab.source, hostKind, draft.activeRegistries, rawSavedViews)}
                   </div>
                 </div>
                 {!readOnly ? (

@@ -261,4 +261,28 @@ describe('useCardTabs: личные вкладки customTabs (#637)', () => {
     expect(screen.getByTestId('custom-active').textContent).toBe('chat');
     expect(useUiPrefsStore.getState().personal.cardTabs?.task?.customTabs).toBeUndefined();
   });
+
+  it('асинхронная подгрузка pinned:* в 2-областном проекте кладёт её в правую рабочую область и до personal:* (#637)', async () => {
+    const defaultGroups = [['about'], ['structure', 'tasks']];
+    const { rerender } = render(
+      <Harness
+        defaultGroups={defaultGroups}
+        stableTabs={['about', 'structure', 'tasks', 'personal:my-1']}
+      />,
+    );
+    expect(screen.getByTestId('groups').textContent).toBe('about|structure+tasks+personal:my-1');
+
+    // После загрузки детали проекта пришла закреплённая вкладка типа.
+    await act(async () => {
+      rerender(
+        <Harness
+          defaultGroups={defaultGroups}
+          stableTabs={['about', 'structure', 'tasks', 'pinned:p1', 'personal:my-1']}
+        />,
+      );
+    });
+    expect(screen.getByTestId('groups').textContent).toBe(
+      'about|structure+tasks+pinned:p1+personal:my-1',
+    );
+  });
 });

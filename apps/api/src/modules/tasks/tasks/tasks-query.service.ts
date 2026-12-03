@@ -221,9 +221,10 @@ export class TasksQueryService {
     // Проект задачи — ссылка видна только участнику секретного (Т1).
     const projectRefs = await this.projectsRefsFor(user, [row, ...children]);
     const cardConfig = normalizeTypeConfig(type?.config);
+    const visibleProjectId = row.projectId && projectRefs.has(row.projectId) ? row.projectId : null;
     const defaultTabs = await resolveTaskDefaultTabs(
       cardConfig.defaultTabs,
-      { id: row.id, projectId: row.projectId, nodeId: row.nodeId },
+      { id: row.id, projectId: visibleProjectId, nodeId: visibleProjectId ? row.nodeId : null },
       user,
       visibleTasksWhere(viewer, 'all'),
       { relations: this.relations, registries: this.registries, savedViews: this.savedViews },

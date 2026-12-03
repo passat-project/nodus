@@ -110,9 +110,9 @@ export function ListToolbar<T>({
           <div
             ref={anchorRef}
             className={cn(
-              // Сжимается (до min-w-56), а не выталкивает слот `right` за край
-              // рамы, когда шапка тесная (переключатель сущности, #431).
-              'relative min-w-56 shrink transition-[width] duration-200',
+              // Сжимается (до min-w-28 в узких боковых вкладках карточек #637), а не
+              // выталкивает слот `right` (шестерёнку вида) за край рамы.
+              'relative min-w-28 shrink transition-[width] duration-200',
               panelOpen ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
             )}
           >

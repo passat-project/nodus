@@ -1,5 +1,6 @@
 import {
   cardTabsPrefSchema,
+  isPersonalTabId,
   isPinnedTabId,
   type CardKind,
   type CardTabGroupPref,
@@ -31,21 +32,51 @@ export interface GroupsFromPrefOptions {
   hidden?: readonly string[];
   /** Не больше двух областей (v1). */
   maxGroups?: number;
+  /** Системная раскладка областей по умолчанию (проект — 2 области): нужна, чтобы
+   *  новые асинхронные вкладки вставали в рабочую область, а не в левую «О проекте» (#637). */
+  defaultGroups?: readonly (readonly string[])[];
+}
+
+/**
+ * Дописать новые вкладки в существующие области с учётом системной раскладки и
+ * порядка #637: закреплённые типом (`pinned:*`) всегда встают ДО личных (`personal:*`).
+ */
+function insertAddedTabs(
+  resolved: { tabs: string[]; active?: string }[],
+  added: readonly string[],
+  defaultGroups?: readonly (readonly string[])[],
+): void {
+  for (const id of added) {
+    let targetIdx = 0;
+    if (defaultGroups && defaultGroups.length > 0) {
+      const foundIdx = defaultGroups.findIndex((group) => group.includes(id));
+      targetIdx = foundIdx >= 0 ? foundIdx : defaultGroups.length - 1;
+    }
+    const target = resolved[Math.min(targetIdx, resolved.length - 1)]!;
+    if (isPinnedTabId(id)) {
+      const firstPersonal = target.tabs.findIndex(isPersonalTabId);
+      if (firstPersonal >= 0) {
+        target.tabs.splice(firstPersonal, 0, id);
+        continue;
+      }
+    }
+    target.tabs.push(id);
+  }
 }
 
 /**
  * Собрать runtime-группы из личных prefs: `files` → реальные файловые
  * вкладки, неизвестные id отброшены, скрытые не показываются, новые
- * системные вкладки дописаны в первую область (не теряются), активная
- * вкладка — сохранённая или первая видимая. Пустой/битый prefs — одна
- * область в системном порядке.
+ * системные вкладки дописаны в родную/рабочую область (закреплённые типом —
+ * до личных), активная вкладка — сохранённая или первая видимая. Пустой/битый
+ * prefs — одна область в системном порядке.
  */
 export function groupsFromPref(
   pref: CardTabsPref | undefined,
-  { stableTabs, fileTabs = [], hidden = [], maxGroups = 2 }: GroupsFromPrefOptions,
+  { stableTabs, fileTabs = [], hidden = [], maxGroups = 2, defaultGroups }: GroupsFromPrefOptions,
 ): CardTabGroup[] {
   const files = fileTabs.slice();
-  const hiddenSet = new Set(hidden.filter((id) => id !== FILE_TAB_PLACEHOLDER));
+  const hiddenSet = new Set(hidden.filter((id) => id !== FILE_TAB_PLACEHOLDER && !isFileTabId(id)));
   const visibleStable = stableTabs.filter((id) => !hiddenSet.has(id));
   const known = new Set([...visibleStable, ...files, FILE_TAB_PLACEHOLDER]);
   const fileGroupIndex = pref
@@ -75,12 +106,12 @@ export function groupsFromPref(
     resolved.push({ tabs: deduped, active });
   }
 
-  // Новые системные вкладки, которых не было в сохранённом порядке, —
-  // в конец первой области и видимы (иначе они бы «пропали» после релиза).
+  // Новые системные/закреплённые вкладки, которых не было в сохранённом порядке, —
+  // раскладываются по `defaultGroups` (или в первую область), закреплённые — до личных (#637).
   if (resolved.length > 0) {
     const placed = new Set(resolved.flatMap((group) => group.tabs));
     const added = visibleStable.filter((id) => !placed.has(id));
-    if (added.length > 0) resolved[0]!.tabs.push(...added);
+    if (added.length > 0) insertAddedTabs(resolved, added, defaultGroups);
   }
 
   // Файлы открыты, но области файлов в prefs не было — в первую область.
@@ -110,7 +141,7 @@ export function groupsFromPref(
  * Системная раскладка по умолчанию (нет личных prefs): проект открывается
  * двумя областями — «О проекте» слева, остальные вкладки справа (вердикт
  * владельца 11.11.2026). Не указанные в раскладке новые системные вкладки и
- * файлы дописываются в последнюю область и не теряются.
+ * файлы дописываются в последнюю область (закреплённые типом — до личных) и не теряются.
  */
 export function groupsFromDefaultGroups(
   defaults: readonly (readonly string[])[] | undefined,
@@ -118,7 +149,7 @@ export function groupsFromDefaultGroups(
 ): CardTabGroup[] {
   if (!defaults?.length)
     return groupsFromPref(undefined, { stableTabs, fileTabs, hidden, maxGroups });
-  const hiddenSet = new Set(hidden.filter((id) => id !== FILE_TAB_PLACEHOLDER));
+  const hiddenSet = new Set(hidden.filter((id) => id !== FILE_TAB_PLACEHOLDER && !isFileTabId(id)));
   const visibleStable = stableTabs.filter((id) => !hiddenSet.has(id));
   const known = new Set([...visibleStable, ...fileTabs, FILE_TAB_PLACEHOLDER]);
   const placed = new Set<string>();
@@ -147,31 +178,37 @@ export function groupsFromDefaultGroups(
     ...fileTabs.filter((id) => !placed.has(id)),
   ];
   if (rest.length > 0) {
-    if (groups.length > 0) groups[groups.length - 1]!.tabs.push(...rest);
+    if (groups.length > 0) insertAddedTabs(groups, rest, defaults);
     else groups.push({ id: 'area-1', tabs: rest, active: rest[0]! });
   }
   return normalizeGroups(groups, [...visibleStable, ...fileTabs], maxGroups, visibleStable[0]);
 }
 
-/** Скрытые вкладки из prefs (files и закреплённые типом вкладки скрывать нельзя). */
+/** Скрытые вкладки из prefs (files, файловые `file:*` и закреплённые типом скрывать нельзя). */
 export function hiddenFromPref(
   pref: CardTabsPref | undefined,
   stableTabs: readonly string[],
 ): string[] {
   const known = new Set(stableTabs);
   return (pref?.hidden ?? []).filter(
-    (id) => id !== FILE_TAB_PLACEHOLDER && !isPinnedTabId(id) && known.has(toPrefTab(id)),
+    (id) =>
+      id !== FILE_TAB_PLACEHOLDER &&
+      !isFileTabId(id) &&
+      !isPinnedTabId(id) &&
+      known.has(toPrefTab(id)),
   );
 }
 
-/** Включить/выключить вкладку в личном наборе. Последнюю видимую или
+/** Включить/выключить вкладку в личном наборе. Файловую, последнюю видимую или
  *  закреплённую типом вкладку скрыть нельзя — возвращаем прежний список. */
 export function toggleHiddenTab(
   hidden: readonly string[],
   tabId: string,
   stableTabs: readonly string[],
 ): string[] {
-  if (tabId === FILE_TAB_PLACEHOLDER || isPinnedTabId(tabId)) return [...hidden];
+  if (tabId === FILE_TAB_PLACEHOLDER || isFileTabId(tabId) || isPinnedTabId(tabId)) {
+    return [...hidden];
+  }
   if (hidden.includes(tabId)) return hidden.filter((id) => id !== tabId);
   const visible = stableTabs.filter((id) => !hidden.includes(id));
   if (visible.length <= 1) return [...hidden];

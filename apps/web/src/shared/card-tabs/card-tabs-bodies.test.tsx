@@ -5,7 +5,6 @@ import {
   ui,
   type LetterAssignment,
   type LetterDetail,
-  type PinnedCardTab,
   type Registry,
   type SavedView,
   type TaskListItem,
@@ -60,9 +59,6 @@ vi.mock('../lib/card-bridge.js', () => ({
 }));
 
 import { ApiError } from '../api-client.js';
-import { CardAddTabDialog } from './card-add-tab-dialog.js';
-import { CardAddTabPopover } from './card-add-tab-popover.js';
-import { CardDefaultTabsEditor } from './card-default-tabs-editor.js';
 import { CardRelatedChatTab } from './card-related-chat-tab.js';
 import { CardRelatedRecordsTab } from './card-related-records-tab.js';
 import { CardSourceTabBody } from './card-source-tab-body.js';
@@ -73,15 +69,9 @@ const REG_1 = {
   archivedAt: null,
 } as unknown as Registry;
 
-const VIEW_1 = {
-  id: '00000000-0000-4000-8000-000000000020',
-  name: 'Открытые задачи',
-  entity: 'task',
-} as unknown as SavedView;
-
 beforeEach(() => {
   mocks.registries = [REG_1];
-  mocks.savedViews = [VIEW_1];
+  mocks.savedViews = [];
   mocks.conversation = {
     data: { id: 'conv-1', type: 'task', unreadCount: 0 },
     isLoading: false,
@@ -93,94 +83,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-});
-
-describe('CardDefaultTabsEditor (#637)', () => {
-  it('добавляет закреплённую вкладку, меняет порядок и удаляет; в readOnly скрывает управление', () => {
-    const onChange = vi.fn();
-    const initial: PinnedCardTab[] = [
-      {
-        id: 't1',
-        title: 'Первая',
-        source: { kind: 'registry', registryId: REG_1.id, scope: 'record' },
-      },
-      { id: 't2', title: 'Вторая', source: { kind: 'related_records' } },
-    ];
-    const { rerender } = render(
-      <CardDefaultTabsEditor hostKind="task" tabs={initial} onChange={onChange} />,
-    );
-
-    expect(screen.getByText('Первая')).toBeTruthy();
-    expect(screen.getByText('Вторая')).toBeTruthy();
-
-    // Поднять вторую вверх.
-    fireEvent.click(screen.getAllByRole('button', { name: ui.cardSourceTabs.moveUp })[1]!);
-    expect(onChange).toHaveBeenLastCalledWith([initial[1], initial[0]]);
-
-    // Удалить первую.
-    fireEvent.click(screen.getAllByRole('button', { name: ui.cardSourceTabs.removeTab })[0]!);
-    expect(onChange).toHaveBeenLastCalledWith([initial[1]]);
-
-    // Добавить новую (реестр по умолчанию = Выдачи).
-    fireEvent.click(screen.getByRole('button', { name: ui.cardSourceTabs.addTab }));
-    const lastCall = onChange.mock.calls.at(-1)![0] as PinnedCardTab[];
-    expect(lastCall).toHaveLength(3);
-    expect(lastCall[2]!.title).toBe('Выдачи');
-    expect(lastCall[2]!.source).toEqual({
-      kind: 'registry',
-      registryId: REG_1.id,
-      scope: 'record',
-    });
-
-    // readOnly скрывает форму добавления и кнопки удаления.
-    rerender(<CardDefaultTabsEditor hostKind="task" tabs={[]} onChange={onChange} readOnly />);
-    expect(screen.getByText(ui.cardSourceTabs.emptyDefaultTabs)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: ui.cardSourceTabs.addTab })).toBeNull();
-  });
-});
-
-describe('CardAddTabPopover и CardAddTabDialog (#637)', () => {
-  it('показывает подсказки отсутствия проекта/папки и добавляет личную вкладку', () => {
-    const onAdd = vi.fn();
-    render(
-      <CardAddTabPopover
-        host={{ hostKind: 'task', recordId: 't1', projectId: null, nodeId: null }}
-        currentCount={0}
-        open
-        onOpenChange={() => undefined}
-        onAdd={onAdd}
-      />,
-    );
-    expect(screen.getByText(ui.cardSourceTabs.noProjectHint)).toBeTruthy();
-    expect(screen.getByText(ui.cardSourceTabs.noFolderHint)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: ui.cardSourceTabs.openTab }));
-    expect(onAdd).toHaveBeenCalledTimes(1);
-    expect(onAdd.mock.calls[0]![0]).toMatchObject({
-      title: 'Выдачи',
-      source: { kind: 'registry', registryId: REG_1.id, scope: 'record' },
-    });
-  });
-
-  it('CardAddTabDialog открывает личный реестр в рамке проекта', () => {
-    const onAdd = vi.fn();
-    const onOpenChange = vi.fn();
-    render(
-      <CardAddTabDialog
-        open
-        onOpenChange={onOpenChange}
-        host={{ hostKind: 'project', recordId: 'p1', projectId: 'p1' }}
-        currentCount={0}
-        onlySources={['registry']}
-        onAdd={onAdd}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: ui.cardSourceTabs.openTab }));
-    expect(onAdd).toHaveBeenCalledTimes(1);
-    expect(onAdd.mock.calls[0]![0]).toMatchObject({
-      source: { kind: 'registry', registryId: REG_1.id, scope: 'project' },
-    });
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
 });
 
 describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)', () => {
@@ -263,7 +165,7 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
     expect(screen.getByText(ui.cardSourceTabs.relatedChat.noVisibleTasks)).toBeTruthy();
   });
 
-  it('CardSourceTabBody: диспетчеризует registry, saved_view, related_chat, related_records и недоступный реестр', () => {
+  it('CardSourceTabBody: диспетчеризует registry, related_chat, related_records и недоступный реестр', () => {
     const { rerender } = render(
       <CardSourceTabBody
         tab={{
@@ -278,7 +180,6 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
     expect(view.textContent).toBe('Выдачи');
     expect(view.dataset.scope).toBe('task:task-42');
 
-    // Недоступный реестр → заглушка без краша.
     mocks.registries = [];
     rerender(
       <CardSourceTabBody
@@ -296,7 +197,6 @@ describe('CardRelatedRecordsTab, CardRelatedChatTab и CardSourceTabBody (#637)'
     );
     expect(screen.getByText(ui.cardSourceTabs.registryUnavailable)).toBeTruthy();
 
-    // related_chat + related_records (задача и письмо).
     rerender(
       <CardSourceTabBody
         tab={{

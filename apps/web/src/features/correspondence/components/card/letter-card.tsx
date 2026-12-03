@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Waypoints } from 'lucide-react';
-import { isPersonalTabId, isPinnedTabId, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useCloseCard } from '../../../../app/shell/use-card-stack.js';
@@ -228,8 +228,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             onClose={onCloseFile}
             onAddCustomTab={cardTabs.addCustomTab}
             onRemoveCustomTab={cardTabs.removeCustomTab}
-            onHideTab={cardTabs.toggleHidden}
-            canHideTab={(id) => !isPinnedTabId(id) && !isPersonalTabId(id)}
+            canHideTab={() => false}
             onJoin={onJoin}
             onPanelToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
             hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
