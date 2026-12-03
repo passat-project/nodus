@@ -54,6 +54,7 @@ function makeDeps(definitions: CustomFieldDefinition[]) {
     color: 'blue',
     form: { fields: [] },
     kindIds: null,
+    defaultTabs: [],
     archivedAt: null,
   });
   const types = {
@@ -114,6 +115,28 @@ describe('форма типа проекта (#631, #646)', () => {
     await updateProjectType(deps as never, {} as never, 'type-1', { name: 'Новый' }, 'user-1');
     expect(deps.order).toEqual(['lockRegistry', 'lockForms']);
   });
+
+  it('правка defaultTabs: отклоняет рамку record для проекта (422, #637)', async () => {
+    const deps = makeDeps([]);
+    await expect(
+      updateProjectType(
+        deps as never,
+        {} as never,
+        'type-1',
+        {
+          defaultTabs: [
+            {
+              id: 'bad',
+              title: 'Неверная рамка',
+              source: { kind: 'registry', registryId: FIELD, scope: 'record' },
+            },
+          ],
+        },
+        'user-1',
+      ),
+    ).rejects.toThrow(/not allowed/i);
+    expect(deps.types.update).not.toHaveBeenCalled();
+  });
 });
 
 describe('создание типа проекта копией (#857)', () => {
@@ -124,13 +147,23 @@ describe('создание типа проекта копией (#857)', () => {
     color: 'blue',
     form: { fields: [{ fieldId: FIELD, state: 'required' }] },
     kindIds: ['kind-a', 'kind-b'],
+    defaultTabs: [],
     archivedAt: null,
     ...overrides,
   });
 
-  it('форма и kindIds — глубокая копия основы; привязки и оба события', async () => {
+  it('форма, kindIds и defaultTabs — глубокая копия основы; привязки и оба события', async () => {
     const deps = makeDeps([definition(FIELD)]);
-    const base = source({});
+    const REG_ID = '33333333-3333-4333-8333-333333333333';
+    const base = source({
+      defaultTabs: [
+        {
+          id: 'tab-1',
+          title: 'Книга изменений',
+          source: { kind: 'registry', registryId: REG_ID, scope: 'project' },
+        },
+      ],
+    });
     deps.types.findById.mockResolvedValue(base);
     await createProjectType(
       deps as never,
@@ -143,10 +176,12 @@ describe('создание типа проекта копией (#857)', () => {
       name: 'Копия',
       form: { fields: [{ fieldId: FIELD, state: 'required' }] },
       kindIds: ['kind-a', 'kind-b'],
+      defaultTabs: base.defaultTabs,
     });
-    // Глубокая копия: слоты основы не разделяются с новым типом.
+    // Глубокая копия: слоты и вкладки основы не разделяются с новым типом.
     expect(input.form).not.toBe(base.form);
     expect(input.kindIds).not.toBe(base.kindIds);
+    expect(input.defaultTabs).not.toBe(base.defaultTabs);
     expect(deps.registry.syncPlaceBindings).toHaveBeenCalledWith(
       { kind: 'project_type', id: 'type-1' },
       [FIELD],
@@ -163,7 +198,7 @@ describe('создание типа проекта копией (#857)', () => {
       {
         typeId: 'type-1',
         change: 'created',
-        fields: ['name', 'form', 'kindIds'],
+        fields: ['name', 'form', 'kindIds', 'defaultTabs'],
         sourceTypeId: 'source-1',
       },
       { actorId: 'user-1', aggregateType: 'project_type', aggregateId: 'type-1' },

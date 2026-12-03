@@ -2006,8 +2006,10 @@ model ProjectType {
   /// массив — только перечисленные (id строк node_kinds, ≤50 — контракт).
   /// Снятый с типа вид живёт у уже созданных папок; создание/смена вида
   /// вне списка — 422 PROJECT_NODE_KIND_NOT_ALLOWED.
-  kindIds    Json?     @map("kind_ids")
-  archivedAt DateTime? @map("archived_at") @db.Timestamptz()
+  kindIds         Json?     @map("kind_ids")
+  /// Закреплённые типом проекта вкладки карточки (#637, ADR-0037 п.10).
+  defaultTabsJson Json      @default("[]") @map("default_tabs_json")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 

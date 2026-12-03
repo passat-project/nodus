@@ -38,7 +38,17 @@ import { taskModeWhere } from './task-mode-where.js';
 import { TasksQueryRepository, type TaskOrder } from './tasks-query.repository.js';
 import { TasksRepository } from './tasks.repository.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
+import { resolveTaskDefaultTabs } from './task-default-tabs.helper.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
+import { RelationsRepository } from '../activity/relations.repository.js';
 import { ResultsRepository } from '../activity/results.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
@@ -69,6 +79,9 @@ export class TasksQueryService {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly txRunner: TransactionRunner,
     @Optional() private readonly primaryActions?: TaskPrimaryActionService,
+    @Optional() private readonly relations?: RelationsRepository,
+    @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -208,10 +221,18 @@ export class TasksQueryService {
     // Проект задачи — ссылка видна только участнику секретного (Т1).
     const projectRefs = await this.projectsRefsFor(user, [row, ...children]);
     const cardConfig = normalizeTypeConfig(type?.config);
+    const defaultTabs = await resolveTaskDefaultTabs(
+      cardConfig.defaultTabs,
+      { id: row.id, projectId: row.projectId, nodeId: row.nodeId },
+      user,
+      visibleTasksWhere(viewer, 'all'),
+      { relations: this.relations, registries: this.registries, savedViews: this.savedViews },
+    );
     const layout = {
       hiddenBlocks: cardConfig.card.hiddenBlocks,
       roleLabels: cardConfig.card.roleLabels,
       requiredKeys: type ? requiredCreateKeys(type.creationForm) : [],
+      defaultTabs,
     };
     const origin = [
       // Узлы чата строятся только при чтении (по правам смотрящего); старые

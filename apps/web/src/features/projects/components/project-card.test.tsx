@@ -39,6 +39,7 @@ vi.mock('./project-history-tab.js', () => ({ ProjectHistoryTab: () => null }));
 // #435: динамические вкладки-списки — виды рамки проекта (реестр пуст).
 vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
   useProjectSavedViews: () => ({ data: [] }),
+  useCatalogSavedViews: () => ({ data: [], isSuccess: false }),
   useCreateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
 }));

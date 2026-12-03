@@ -98,6 +98,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // Списки и виды (#435): права уровней и видимость рамки — в сервисе views.
   'GET /projects/:id/folders': PROJECT_FOLDERS_LIST,
   'GET /views': SAVED_VIEWS_READ,
+  'GET /views/:id': SAVED_VIEWS_READ,
   'POST /views': SAVED_VIEWS_WRITE,
   'PATCH /views/:id': SAVED_VIEWS_WRITE,
   'DELETE /views/:id': SAVED_VIEWS_WRITE,

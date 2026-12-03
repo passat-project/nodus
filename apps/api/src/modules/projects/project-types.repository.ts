@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
+  parsePinnedCardTabs,
   projectTypeFormOf,
+  type PinnedCardTab,
   type ProjectType,
   type ProjectTypeForm,
   type ProjectTypeUpdateBody,
@@ -18,11 +20,12 @@ const typeSelect = {
   color: true,
   form: true,
   kindIds: true,
+  defaultTabsJson: true,
   archivedAt: true,
 } as const;
 type Row = Prisma.ProjectTypeGetPayload<{ select: typeof typeSelect }>;
 
-/** Справочник типов проектов «Автоматизации» (#52; форма типа — Р10 #631). */
+/** Справочник типов проектов «Автоматизации» (#52; форма типа — Р10 #631; вкладки — #637). */
 @Injectable()
 export class ProjectTypesRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -38,6 +41,7 @@ export class ProjectTypesRepository {
       // толерантное: битая форма → умолчание, а не TypeError (#646).
       form: projectTypeFormOf(row),
       kindIds: Array.isArray(row.kindIds) ? (row.kindIds as string[]) : null,
+      defaultTabs: parsePinnedCardTabs(row.defaultTabsJson),
       archivedAt: row.archivedAt?.toISOString() ?? null,
     };
   }
@@ -98,12 +102,14 @@ export class ProjectTypesRepository {
        *  Валидность id видов — контроллер каталога (копия не перепроверяет:
        *  работает как оригинал). */
       kindIds?: string[] | null;
+      /** Закреплённые вкладки карточки проектов этого типа (#637). */
+      defaultTabs?: PinnedCardTab[];
     },
   ): Promise<ProjectType> {
     // Форма — JSONB; AST формул (#632) несёт optional-поля, которые Prisma
     // JSON-тип не выражает: на границе БД это обычный JSON (undefined не
     // сериализуется), поэтому явный каст к InputJsonValue.
-    const { form, kindIds, ...rest } = data;
+    const { form, kindIds, defaultTabs, ...rest } = data;
     const row = await tx.projectType.create({
       select: typeSelect,
       data: {
@@ -115,13 +121,16 @@ export class ProjectTypesRepository {
               kindIds: kindIds === null ? Prisma.JsonNull : (kindIds as Prisma.InputJsonValue),
             }
           : {}),
+        ...(defaultTabs !== undefined
+          ? { defaultTabsJson: defaultTabs as unknown as Prisma.InputJsonValue }
+          : {}),
       },
     });
     return this.toDto(row);
   }
 
-  /** Правка типа: имя, значок, цвет, форма (слоты атрибутов, Р10) и
-   *  допустимые виды папок (#556). Валидность id видов — контроллер каталога. */
+  /** Правка типа: имя, значок, цвет, форма (слоты атрибутов, Р10),
+   *  допустимые виды папок (#556) и закреплённые вкладки карточки (#637). */
   async update(
     tx: TransactionClient,
     id: string,
@@ -135,6 +144,9 @@ export class ProjectTypesRepository {
     if (patch.kindIds !== undefined) {
       data.kindIds =
         patch.kindIds === null ? Prisma.JsonNull : (patch.kindIds as Prisma.InputJsonValue);
+    }
+    if (patch.defaultTabs !== undefined) {
+      data.defaultTabsJson = patch.defaultTabs as unknown as Prisma.InputJsonValue;
     }
     const result = await tx.projectType.updateMany({ where: { id }, data });
     if (result.count === 0) return null;

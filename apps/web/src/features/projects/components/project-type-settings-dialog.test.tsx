@@ -9,6 +9,39 @@ vi.mock('../api/project-catalog-mutations.js', () => ({
   useUpdateProjectType: vi.fn(),
   useSetProjectTypeArchived: vi.fn(),
 }));
+vi.mock('../../../shared/card-tabs/card-default-tabs-editor.js', () => ({
+  CardDefaultTabsEditor: (props: {
+    hostKind: string;
+    readOnly?: boolean;
+    tabs: unknown[];
+    onChange: (next: unknown[]) => void;
+  }) => (
+    <div
+      data-testid="project-default-tabs-editor"
+      data-host={props.hostKind}
+      data-read-only={props.readOnly ? 'yes' : 'no'}
+    >
+      <button
+        type="button"
+        onClick={() =>
+          props.onChange([
+            {
+              id: 'tab-1',
+              title: 'Книга изменений',
+              source: {
+                kind: 'registry',
+                registryId: '00000000-0000-4000-8000-000000000010',
+                scope: 'project',
+              },
+            },
+          ])
+        }
+      >
+        save-tabs
+      </button>
+    </div>
+  ),
+}));
 
 import {
   useSetProjectTypeArchived,
@@ -54,16 +87,40 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('окно настроек типа проекта — компактное (#857, ревизия UI v3)', () => {
-  it('одна колонка «Основное»: название, значок, цвет; навигации по разделам и «Окна создания» нет', () => {
+describe('окно настроек типа проекта (#857, #637)', () => {
+  it('два раздела в сплите: «Основное» и «Вкладки по умолчанию»; «Окна создания» нет', () => {
     setup();
     expect(screen.getByRole('dialog').textContent).toContain(
       `${ui.common.typeSettings.title.project} · Договор`,
     );
-    expect(screen.queryByRole('tablist', { name: ui.common.sections })).toBeNull();
+    const nav = within(screen.getByRole('tablist', { name: ui.common.sections }));
+    expect(nav.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      ui.automation.entry.settingsSectionMain,
+      ui.cardSourceTabs.sectionTitle,
+    ]);
     expect(screen.queryByText(/Окно создания/)).toBeNull();
     expect(screen.getByLabelText(ui.projects.fieldName)).toBeTruthy();
     expect(colorGroup()).toBeTruthy();
+
+    fireEvent.click(nav.getByRole('tab', { name: ui.cardSourceTabs.sectionTitle }));
+    const editor = screen.getByTestId('project-default-tabs-editor');
+    expect(editor.dataset.host).toBe('project');
+    expect(editor.dataset.readOnly).toBe('no');
+    fireEvent.click(screen.getByRole('button', { name: 'save-tabs' }));
+    expect(api.update).toHaveBeenCalledWith({
+      id: 'p1',
+      defaultTabs: [
+        {
+          id: 'tab-1',
+          title: 'Книга изменений',
+          source: {
+            kind: 'registry',
+            registryId: '00000000-0000-4000-8000-000000000010',
+            scope: 'project',
+          },
+        },
+      ],
+    });
   });
 
   it('имя, значок и цвет-идентичность сохраняются сразу', async () => {

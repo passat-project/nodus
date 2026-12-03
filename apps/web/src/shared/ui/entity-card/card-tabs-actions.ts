@@ -1,3 +1,5 @@
+import { isPinnedTabId } from '@nodus/contracts';
+
 import { splitTab, mergeGroups, type CardTabsState } from './card-tabs-model.js';
 
 /** Разделить активную вкладку фокусной области (кнопка шапки/меню). */
@@ -41,7 +43,7 @@ export function toggleTabInGroup(
     return { tabs: rest, active: active === tabId ? (rest[0] ?? active) : active };
   };
   if (target.tabs.includes(tabId)) {
-    if (target.tabs.length <= 1) return null;
+    if (target.tabs.length <= 1 || isPinnedTabId(tabId)) return null;
     return {
       groups: state.groups.map((group) =>
         group.id === groupId ? { ...group, ...without(group.tabs, group.active) } : group,

@@ -1,15 +1,13 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import {
-  LETTER_LIMITS,
-  Permission,
-  type AuthUser,
-  type CustomFieldValues,
-  type LetterDetail,
-  type LetterListItem,
-  type LetterRef,
-  type ListLettersQuery,
-  type Paginated,
-  type UserRef,
+import type {
+  AuthUser,
+  CustomFieldValues,
+  LetterDetail,
+  LetterListItem,
+  LetterRef,
+  ListLettersQuery,
+  Paginated,
+  UserRef,
 } from '@nodus/contracts';
 import { z } from 'zod';
 
@@ -38,12 +36,25 @@ import {
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
 } from '../../tasks/ports/task-origin-reader.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { canRegisterLetters, canViewLetter, letterAccessOf } from '../access/letter-access.js';
 import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
+import { resolveLetterDefaultTabs } from './letter-default-tabs.helper.js';
 import { LetterAttachedRefsRepository } from './letter-attached-refs.repository.js';
 import { LetterDtoMapper } from './letter-dto.mapper.js';
 import { LetterHoldersRepository } from './letter-holders.repository.js';
@@ -52,11 +63,10 @@ import {
   buildSearchWhere,
   collectRequiresMyAction,
   confidentialityWhere,
-  extractCompanySignerIds,
   filterVisibleLetterIds,
-  orderUsersByIds,
   outgoingVisibilityWhere,
 } from './letter-query-where.js';
+import { loadCompanyDefaultSigners, loadLetterResolvers } from './letter-default-signers.helper.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LetterThreadingService } from './letter-threading.service.js';
 import type { LetterCursor, LetterDetailRow, LetterListRow } from './letter-row.js';
@@ -103,6 +113,10 @@ export class LettersQueryService {
     @Optional()
     @Inject(CHAT_MEMBERSHIP_READER)
     private readonly chatMembership?: ChatMembershipReader,
+    // Закреплённые типом вкладки карточки письма и права их источников (#637).
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
@@ -231,7 +245,7 @@ export class LettersQueryService {
       row.direction === 'outgoing'
         ? await Promise.all([
             this.outgoingMail ? this.outgoingMail.canSend() : Promise.resolve(false),
-            this.companyDefaultSigners(),
+            loadCompanyDefaultSigners(this.customFields, this.profiles),
           ])
         : [false, []];
     const detail = await this.mapper.toDetail(
@@ -252,10 +266,17 @@ export class LettersQueryService {
         defaultSigners,
       },
     );
+    // Закреплённые типом вкладки карточки письма фильтруются на сервере по правам источников (#637).
+    const defaultTabs = await resolveLetterDefaultTabs(
+      { typeId: row.typeId, projectId: row.projectId },
+      user,
+      { catalog: this.catalog, registries: this.registries, savedViews: this.savedViews },
+    );
     // Раунд сбора подмешивает сервис: маппер не ходит в порты движка.
     return {
       ...detail,
       press,
+      defaultTabs,
       ...(formulas ? { customFieldFormulas: formulas.formulas } : {}),
     };
   }
@@ -291,17 +312,6 @@ export class LettersQueryService {
       if (kept.length > 0) result.set(parentId, kept);
     }
     return result;
-  }
-
-  /** Подписанты по умолчанию из глобального атрибута компании `Подписанты исходящих` (#464). */
-  private async companyDefaultSigners(): Promise<UserRef[]> {
-    if (!this.customFields) return [];
-    const ids = extractCompanySignerIds(await this.customFields.definitions());
-    if (ids.length === 0) return [];
-    const active = new Set(await this.profiles.filterActiveUserIds(ids));
-    const activeIds = ids.filter((id) => active.has(id));
-    if (activeIds.length === 0) return [];
-    return orderUsersByIds(activeIds, await this.profiles.findRefs(activeIds));
   }
 
   /** Бейджи «Ответ на» страницы, отфильтрованные видимостью зрителя (#461). */
@@ -340,14 +350,8 @@ export class LettersQueryService {
   }
 
   /** «Принимают решения» (#55): активные держатели `correspondence.resolve`. */
-  async resolvers(): Promise<UserRef[]> {
-    const holders = await this.membership.holdersOf(Permission.CORRESPONDENCE_RESOLVE);
-    if (holders.length === 0) return [];
-    const refs = await this.profiles.findRefs(holders.map((holder) => holder.id));
-    return refs
-      .filter((ref) => holders.some((holder) => holder.id === ref.id))
-      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'))
-      .slice(0, LETTER_LIMITS.resolvers);
+  resolvers(): Promise<UserRef[]> {
+    return loadLetterResolvers(this.membership, this.profiles);
   }
 
   private async searchWhere(search: string | undefined) {

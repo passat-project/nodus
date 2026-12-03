@@ -58,4 +58,34 @@ describe('ProcessTypesService: «где создаётся» у писем (#665
       markCustomized: true,
     });
   });
+
+  it('разрешает defaultTabs для писем без customizedAt и отклоняет несовместимые источники (#637)', async () => {
+    const { service, repo } = setup();
+    const REG_ID = '00000000-0000-4000-8000-000000000055';
+    await service.updateConfig(USER, 'l1', {
+      defaultTabs: [
+        {
+          id: 'tab-1',
+          title: 'Реестр письма',
+          source: { kind: 'registry', registryId: REG_ID, scope: 'record' },
+        },
+        { id: 'tab-2', title: 'Связанные', source: { kind: 'related_records' } },
+      ],
+    } as never);
+    expect(repo.updateConfig).toHaveBeenCalledWith(TX, 'l1', expect.anything(), {
+      markCustomized: false,
+    });
+
+    await expect(
+      service.updateConfig(USER, 'l1', {
+        defaultTabs: [
+          {
+            id: 'bad',
+            title: 'Чат задачи',
+            source: { kind: 'related_chat', relationKind: 'relates' },
+          },
+        ],
+      } as never),
+    ).rejects.toThrow(/not allowed/i);
+  });
 });

@@ -1,6 +1,13 @@
 /* eslint-disable nodus-internal/max-lines-warn -- движок вкладок карточек: маунт/файлы/стабильный состав/prefs-синк в одном месте (#435: пересборка на опоздавшие вкладки-списки) */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CardKind, CardTabsPref } from '@nodus/contracts';
+import {
+  CARD_TAB_LIMITS,
+  extractSourceTabId,
+  personalTabId,
+  type CardKind,
+  type CardTabsPref,
+  type PinnedCardTab,
+} from '@nodus/contracts';
 
 import { useUiPrefsStore } from '../../preferences/ui-prefs-store.js';
 import { toggleTabInGroup } from './card-tabs-actions.js';
@@ -84,6 +91,15 @@ function rebuild(
  * - пересобирает состав при изменении файловых вкладок (id файлов в prefs
  *   не попадают — только плейсхолдер `files`).
  */
+const EMPTY_CUSTOM_TABS: readonly PinnedCardTab[] = [];
+
+/** Личные вкладки-источники карточки, добавленные пользователем через «+» (#637). */
+export function usePersonalCustomTabs(kind: CardKind): readonly PinnedCardTab[] {
+  return (
+    useUiPrefsStore((state) => state.personal.cardTabs?.[kind]?.customTabs) ?? EMPTY_CUSTOM_TABS
+  );
+}
+
 export function useCardTabs(options: UseCardTabsOptions) {
   const storedPref = useUiPrefsStore((state) => state.personal.cardTabs?.[options.kind]);
   const setCardTabs = useUiPrefsStore((state) => state.setCardTabs);
@@ -94,22 +110,24 @@ export function useCardTabs(options: UseCardTabsOptions) {
   );
   const [widths, setWidths] = useState<CardTabsWidths>(() => initialPref?.widths ?? {});
   const [panelOpen, setPanelOpen] = useState<boolean>(() => initialPref?.panelOpen ?? false);
+  const [customTabs, setCustomTabs] = useState<PinnedCardTab[]>(
+    () => initialPref?.customTabs ?? [],
+  );
   const [state, setState] = useState<CardTabsState>(() =>
     rebuild(initialPref, options, hiddenFromPref(initialPref, options.stableTabs)),
   );
 
   // Состав СТАБИЛЬНЫХ вкладок пришёл позже маунта (вкладки-списки проекта
-  // #435 грузятся запросом): пересобрать группы — новые видимые вкладки
-  // добавляются в конец первой области (groupsFromPref), порядок и активная
-  // сохраняются. Без этого опоздавшая вкладка оставалась вне полосы, пока
-  // человек не переключит её видимость вручную.
+  // #435 и вкладки-источники #637 грузятся запросом): пересобрать группы —
+  // новые видимые вкладки добавляются в конец первой области (groupsFromPref),
+  // порядок и активная сохраняются.
   const stableKey = options.stableTabs.join('|');
   const stableKeyRef = useRef(stableKey);
   useEffect(() => {
     if (stableKeyRef.current === stableKey) return;
     stableKeyRef.current = stableKey;
     setState((previous) => {
-      const pref = prefFromState(previous, { hidden, widths, panelOpen }) ?? undefined;
+      const pref = prefFromState(previous, { hidden, widths, panelOpen, customTabs }) ?? undefined;
       const groups = groupsFromPref(pref, {
         stableTabs: options.stableTabs,
         fileTabs: options.fileTabs ?? [],
@@ -131,7 +149,7 @@ export function useCardTabs(options: UseCardTabsOptions) {
     if (fileKeyRef.current === fileKey) return;
     fileKeyRef.current = fileKey;
     setState((previous) => {
-      const pref = prefFromState(previous, { hidden, widths, panelOpen }) ?? undefined;
+      const pref = prefFromState(previous, { hidden, widths, panelOpen, customTabs }) ?? undefined;
       const groups = groupsFromPref(pref, {
         stableTabs: options.stableTabs,
         fileTabs: options.fileTabs ?? [],
@@ -169,9 +187,9 @@ export function useCardTabs(options: UseCardTabsOptions) {
   // пустым prefs. Применяем новое значение, если оно отличается от текущего:
   // свои же записи (setCardTabs) сюда возвращаются равными и no-op'ятся.
   const currentPrefKey = useMemo(() => {
-    const pref = prefFromState(state, { hidden, widths, panelOpen });
+    const pref = prefFromState(state, { hidden, widths, panelOpen, customTabs });
     return pref ? JSON.stringify(pref) : '';
-  }, [hidden, panelOpen, state, widths]);
+  }, [customTabs, hidden, panelOpen, state, widths]);
   useEffect(() => {
     if (!storedPref) return;
     if (JSON.stringify(storedPref) === currentPrefKey) return;
@@ -179,6 +197,7 @@ export function useCardTabs(options: UseCardTabsOptions) {
     setHidden(nextHidden);
     setWidths(storedPref.widths ?? {});
     setPanelOpen(Boolean(storedPref.panelOpen));
+    setCustomTabs(storedPref.customTabs ?? []);
     setState((previous) => {
       const groups = groupsFromPref(storedPref, {
         stableTabs: options.stableTabs,
@@ -209,15 +228,17 @@ export function useCardTabs(options: UseCardTabsOptions) {
       nextHidden: string[],
       nextWidths: CardTabsWidths,
       nextPanelOpen: boolean,
+      nextCustomTabs: readonly PinnedCardTab[] = customTabs,
     ) => {
       const pref = prefFromState(nextState, {
         hidden: nextHidden,
         widths: nextWidths,
         panelOpen: nextPanelOpen,
+        customTabs: nextCustomTabs,
       });
       if (pref) setCardTabs(options.kind, pref);
     },
-    [options.kind, setCardTabs],
+    [customTabs, options.kind, setCardTabs],
   );
 
   const updateState = useCallback(
@@ -300,7 +321,8 @@ export function useCardTabs(options: UseCardTabsOptions) {
       setHidden(nextHidden);
       setState((previous) => {
         const groups = groupsFromPref(
-          prefFromState(previous, { hidden: nextHidden, widths, panelOpen }) ?? undefined,
+          prefFromState(previous, { hidden: nextHidden, widths, panelOpen, customTabs }) ??
+            undefined,
           {
             stableTabs: options.stableTabs,
             fileTabs: options.fileTabs ?? [],
@@ -315,7 +337,7 @@ export function useCardTabs(options: UseCardTabsOptions) {
         return next;
       });
     },
-    [hidden, options, panelOpen, persist, widths],
+    [customTabs, hidden, options, panelOpen, persist, widths],
   );
 
   // «+» области (#1076): своя галочка у каждой области — показать вкладку
@@ -333,6 +355,80 @@ export function useCardTabs(options: UseCardTabsOptions) {
       persist(nextState, next.hidden, widths, panelOpen);
     },
     [hidden, panelOpen, persist, state, widths],
+  );
+
+  /** Добавить личную вкладку-источник через «+» и сразу сделать её активной (#637). */
+  const addCustomTab = useCallback(
+    (tab: PinnedCardTab, groupId?: string) => {
+      const nextCustomTabs = [...customTabs.filter((entry) => entry.id !== tab.id), tab].slice(
+        0,
+        CARD_TAB_LIMITS.personal,
+      );
+      const runtimeId = personalTabId(tab.id);
+      const targetId =
+        groupId && state.groups.some((group) => group.id === groupId)
+          ? groupId
+          : (state.groups[0]?.id ?? 'area-1');
+      const nextGroups =
+        state.groups.length > 0
+          ? state.groups.map((group) =>
+              group.id === targetId
+                ? {
+                    ...group,
+                    tabs: group.tabs.includes(runtimeId) ? group.tabs : [...group.tabs, runtimeId],
+                    active: runtimeId,
+                  }
+                : { ...group, tabs: group.tabs.filter((id) => id !== runtimeId) },
+            )
+          : [{ id: 'area-1', tabs: [runtimeId], active: runtimeId }];
+      const nextHidden = hidden.filter((id) => id !== runtimeId);
+      const nextState = createCardTabsState(nextGroups, {
+        visited: [...Object.keys(state.visited), runtimeId],
+        focusGroupId: targetId,
+      });
+      setCustomTabs(nextCustomTabs);
+      setHidden(nextHidden);
+      setState(nextState);
+      persist(nextState, nextHidden, widths, panelOpen, nextCustomTabs);
+    },
+    [customTabs, hidden, panelOpen, persist, state, widths],
+  );
+
+  /** Закрыть и удалить личную вкладку-источник из личных настроек (#637). */
+  const removeCustomTab = useCallback(
+    (runtimeTabId: string) => {
+      const rawId = extractSourceTabId(runtimeTabId) ?? runtimeTabId;
+      const nextCustomTabs = customTabs.filter((entry) => entry.id !== rawId);
+      const nextHidden = hidden.filter((id) => id !== runtimeTabId);
+      const remainingStable = options.stableTabs.filter(
+        (id) => id !== runtimeTabId && !nextHidden.includes(id),
+      );
+      const strippedGroups = state.groups
+        .map((group) => {
+          const tabs = group.tabs.filter((id) => id !== runtimeTabId);
+          return {
+            ...group,
+            tabs,
+            active: group.active === runtimeTabId ? (tabs[0] ?? '') : group.active,
+          };
+        })
+        .filter((group) => group.tabs.length > 0);
+      const fallbackGroups =
+        strippedGroups.length > 0
+          ? strippedGroups
+          : remainingStable.length > 0
+            ? [{ id: 'area-1', tabs: remainingStable, active: remainingStable[0]! }]
+            : state.groups;
+      const nextState = createCardTabsState(fallbackGroups, {
+        visited: Object.keys(state.visited).filter((id) => id !== runtimeTabId),
+        focusGroupId: state.focusGroupId,
+      });
+      setCustomTabs(nextCustomTabs);
+      setHidden(nextHidden);
+      setState(nextState);
+      persist(nextState, nextHidden, widths, panelOpen, nextCustomTabs);
+    },
+    [customTabs, hidden, options.stableTabs, panelOpen, persist, state, widths],
   );
 
   const visibleTabs = useMemo(
@@ -379,6 +475,9 @@ export function useCardTabs(options: UseCardTabsOptions) {
     setDataWidth,
     panelOpen,
     setPanelOpen: setPanelOpenPersisted,
+    customTabs,
+    addCustomTab,
+    removeCustomTab,
     pref: storedPref,
   };
 }

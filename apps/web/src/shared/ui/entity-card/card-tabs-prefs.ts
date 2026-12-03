@@ -1,8 +1,10 @@
 import {
   cardTabsPrefSchema,
+  isPinnedTabId,
   type CardKind,
   type CardTabGroupPref,
   type CardTabsPref,
+  type PinnedCardTab,
 } from '@nodus/contracts';
 
 import { normalizeGroups, type CardTabGroup, type CardTabsState } from './card-tabs-model.js';
@@ -151,25 +153,25 @@ export function groupsFromDefaultGroups(
   return normalizeGroups(groups, [...visibleStable, ...fileTabs], maxGroups, visibleStable[0]);
 }
 
-/** Скрытые вкладки из prefs (files скрывать нельзя; неизвестные — мимо). */
+/** Скрытые вкладки из prefs (files и закреплённые типом вкладки скрывать нельзя). */
 export function hiddenFromPref(
   pref: CardTabsPref | undefined,
   stableTabs: readonly string[],
 ): string[] {
   const known = new Set(stableTabs);
   return (pref?.hidden ?? []).filter(
-    (id) => id !== FILE_TAB_PLACEHOLDER && known.has(toPrefTab(id)),
+    (id) => id !== FILE_TAB_PLACEHOLDER && !isPinnedTabId(id) && known.has(toPrefTab(id)),
   );
 }
 
-/** Включить/выключить вкладку в личном наборе. Последнюю видимую скрыть
- *  нельзя — возвращаем прежний список. */
+/** Включить/выключить вкладку в личном наборе. Последнюю видимую или
+ *  закреплённую типом вкладку скрыть нельзя — возвращаем прежний список. */
 export function toggleHiddenTab(
   hidden: readonly string[],
   tabId: string,
   stableTabs: readonly string[],
 ): string[] {
-  if (tabId === FILE_TAB_PLACEHOLDER) return [...hidden];
+  if (tabId === FILE_TAB_PLACEHOLDER || isPinnedTabId(tabId)) return [...hidden];
   if (hidden.includes(tabId)) return hidden.filter((id) => id !== tabId);
   const visible = stableTabs.filter((id) => !hidden.includes(id));
   if (visible.length <= 1) return [...hidden];
@@ -177,7 +179,7 @@ export function toggleHiddenTab(
 }
 
 /**
- * Сериализация runtime-состояния в контракт prefs (#745). Файловые вкладки
+ * Сериализация runtime-состояния в контракт prefs (#745, #637). Файловые вкладки
  * схлопываются в один `files`; если файлы оказались в двух областях,
  * плейсхолдер остаётся в ПЕРВОЙ, из второй файлы убираются (пустая область
  * отбрасывается) — контракт запрещает `files` дважды.
@@ -188,6 +190,7 @@ export function prefFromState(
     hidden?: readonly string[];
     widths?: { data?: number; groups?: number[] };
     panelOpen?: boolean;
+    customTabs?: readonly PinnedCardTab[];
   } = {},
 ): CardTabsPref | null {
   const firstFilesGroup = state.groups.findIndex((group) => group.tabs.some(isFileTabId));
@@ -234,6 +237,9 @@ export function prefFromState(
     hidden: [...(options.hidden ?? [])],
     widths,
     panelOpen: options.panelOpen,
+    ...(options.customTabs && options.customTabs.length > 0
+      ? { customTabs: [...options.customTabs] }
+      : {}),
   });
 }
 

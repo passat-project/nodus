@@ -69,6 +69,7 @@ export function useCreateProjectType() {
         color: body.color ?? 'blue',
         form: body.form ?? DEFAULT_PROJECT_TYPE_FORM,
         kindIds: null,
+        defaultTabs: [],
         archivedAt: null,
       };
       patchTypes(queryClient, (items) => [...items, temp]);
@@ -106,6 +107,7 @@ export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}
           ...(vars.color ? { color: vars.color } : {}),
           ...(vars.form !== undefined ? { form: vars.form } : {}),
           ...(vars.kindIds !== undefined ? { kindIds: vars.kindIds } : {}),
+          ...(vars.defaultTabs !== undefined ? { defaultTabs: vars.defaultTabs } : {}),
         },
       }),
     onMutate: async (vars) => {
@@ -122,6 +124,7 @@ export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}
                 ...(vars.color ? { color: vars.color } : {}),
                 ...(vars.form !== undefined ? { form: vars.form } : {}),
                 ...(vars.kindIds !== undefined ? { kindIds: vars.kindIds } : {}),
+                ...(vars.defaultTabs !== undefined ? { defaultTabs: vars.defaultTabs } : {}),
               }
             : row,
         ),

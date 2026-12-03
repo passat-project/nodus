@@ -17,6 +17,7 @@ const task = {
 
 vi.mock('../api/tasks-api.js', () => ({
   useTaskDetail: () => ({ data: task, isLoading: false, error: null }),
+  useTaskRelations: () => ({ data: { items: [], nextCursor: null } }),
 }));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useTaskConversation: () => ({ data: { id: 'conv-1', unreadCount: 1 } }),

@@ -47,6 +47,7 @@ export class TasksQueryRepository {
       });
     }
     if (q.projectId) and.push({ projectId: q.projectId });
+    if (q.nodeId) and.push({ nodeId: q.nodeId });
     if (q.assigneeId) and.push({ assigneeId: q.assigneeId });
     if (q.parentId) and.push({ parentId: q.parentId });
     if (q.typeId) and.push({ typeId: q.typeId });

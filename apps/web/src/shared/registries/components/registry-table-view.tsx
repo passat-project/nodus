@@ -14,6 +14,7 @@ import {
 import { Button } from '@nodus/ui/components/button';
 
 import { useCustomFieldFilterDefs } from '../../custom-fields/filter-defs.js';
+import { CardTabToolbar } from '../../ui/entity-card/card-tab-toolbar.js';
 import { DataTable } from '../../views/data-table.js';
 import { FilterPanelExtSections } from '../../views/filter-panel-ext.js';
 import { ListToolbar } from '../../views/list-toolbar.js';
@@ -192,72 +193,83 @@ export function RegistryTableView({
     });
   };
 
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
-      {/* Единая шапка ровно h-14 (56px) с border-b: совпадает до пикселя с шапкой списка слева. */}
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
-        {showTitle ? (
-          <div
-            className="flex min-w-0 shrink-0 items-center gap-2"
-            title={registry.description ?? registry.name}
+  const toolbarEl = (
+    <ListToolbar
+      className={scope && !showTitle ? 'min-w-0 flex-1 px-0' : 'h-14 min-w-0 flex-1 px-0'}
+      toolbar={toolbar}
+      defs={filterDefs}
+      searchPlaceholder={ui.registries.searchRows}
+      left={
+        canCreate ? (
+          <Button
+            type="button"
+            size="default"
+            className="h-8 shrink-0 gap-1.5"
+            aria-label={ui.registries.addRow}
+            title={ui.registries.addRow}
+            onClick={() => {
+              setEditingRow(null);
+              setRowDialogOpen(true);
+            }}
           >
-            <h1 className="max-w-60 truncate text-base font-semibold text-foreground">
-              {registry.name}
-            </h1>
-            <span className="shrink-0 font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
-              {rows.length}
-            </span>
-          </div>
-        ) : null}
+            <Plus className="size-3.5" strokeWidth={2} />
+            <span className="leading-none pt-px">{ui.common.create}</span>
+          </Button>
+        ) : undefined
+      }
+      right={
+        <div className="flex shrink-0 items-center gap-1">
+          <ViewSettings viewKey={viewKey} defs={fields} />
+        </div>
+      }
+      ext={{
+        sections: (
+          <FilterPanelExtSections
+            state={ext}
+            groupFields={groupOptions}
+            numericFields={numericOptions}
+          />
+        ),
+        savedViews: {
+          views: savedViews,
+          onApply: handleApplyView,
+          onDelete: (view) => deleteView.mutate(view.id),
+        },
+        onSaveView: handleSaveView,
+        onExportCsv: handleExportCsv,
+        onReset: () => ext.reset(),
+      }}
+    />
+  );
 
-        <ListToolbar
-          className="h-14 min-w-0 flex-1 px-0"
-          toolbar={toolbar}
-          defs={filterDefs}
-          searchPlaceholder={ui.registries.searchRows}
-          left={
-            canCreate ? (
-              <Button
-                type="button"
-                size="default"
-                className="h-8 shrink-0 gap-1.5"
-                aria-label={ui.registries.addRow}
-                title={ui.registries.addRow}
-                onClick={() => {
-                  setEditingRow(null);
-                  setRowDialogOpen(true);
-                }}
-              >
-                <Plus className="size-3.5" strokeWidth={2} />
-                <span className="leading-none pt-px">{ui.common.create}</span>
-              </Button>
-            ) : undefined
-          }
-          right={
-            <div className="flex shrink-0 items-center gap-1">
-              <ViewSettings viewKey={viewKey} defs={fields} />
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
+      {scope && !showTitle ? (
+        /* Режим вкладки карточки (#637): единый тулбар `CardTabToolbar` (h-14 px-6 без border-b), как в ProjectViewTab. */
+        <CardTabToolbar>
+          {toolbarEl}
+          {headerRight}
+        </CardTabToolbar>
+      ) : (
+        /* Основной раздел «Реестры»: единая шапка ровно h-14 (56px) с border-b, совпадает со сплитом слева. */
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
+          {showTitle ? (
+            <div
+              className="flex min-w-0 shrink-0 items-center gap-2"
+              title={registry.description ?? registry.name}
+            >
+              <h1 className="max-w-60 truncate text-base font-semibold text-foreground">
+                {registry.name}
+              </h1>
+              <span className="shrink-0 font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
+                {rows.length}
+              </span>
             </div>
-          }
-          ext={{
-            sections: (
-              <FilterPanelExtSections
-                state={ext}
-                groupFields={groupOptions}
-                numericFields={numericOptions}
-              />
-            ),
-            savedViews: {
-              views: savedViews,
-              onApply: handleApplyView,
-              onDelete: (view) => deleteView.mutate(view.id),
-            },
-            onSaveView: handleSaveView,
-            onExportCsv: handleExportCsv,
-            onReset: () => ext.reset(),
-          }}
-        />
-        {headerRight}
-      </header>
+          ) : null}
+          {toolbarEl}
+          {headerRight}
+        </header>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col">
         <DataTable<RegistryRow>

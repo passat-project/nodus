@@ -26,6 +26,7 @@ import {
 } from '../forms/form-layout.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { processTypeIconSchema } from '../workflows/process-type.schemas.js';
+import { pinnedCardTabsSchema } from '../views/card-tabs.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 
 /**
@@ -315,6 +316,8 @@ export const projectDetailSchema = projectListItemSchema.extend({
     nodeCount: z.number().int().min(0),
     hasTaskNodes: z.boolean(),
   }),
+  /** Закреплённые типом проекта вкладки карточки (отфильтрованы сервером по правам, #637). */
+  defaultTabs: pinnedCardTabsSchema.optional(),
   createdAt: z.iso.datetime(),
 });
 
@@ -554,6 +557,8 @@ export const projectTypeSchema = z.object({
    *  PROJECT_NODE_KIND_NOT_ALLOWED; существующие папки не ломаются (снятый
    *  с типа вид живёт у уже созданных папок). */
   kindIds: z.array(z.uuid()).max(50).nullable(),
+  /** Закреплённые типом проекта вкладки карточки из источников (#637). */
+  defaultTabs: pinnedCardTabsSchema.optional(),
   archivedAt: z.iso.datetime().nullable(),
 });
 
@@ -592,6 +597,8 @@ export const projectTypeUpdateBodySchema = z
     form: projectTypeFormSchema.optional(),
     /** Допустимые виды папок типа (#556): null — все, массив — только эти. */
     kindIds: z.array(z.uuid()).max(50).nullable().optional(),
+    /** Закреплённые вкладки карточки проектов этого типа (#637). */
+    defaultTabs: pinnedCardTabsSchema.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
 

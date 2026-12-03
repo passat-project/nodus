@@ -15,6 +15,11 @@ import {
   EMPTY_CUSTOM_FIELD_BINDINGS,
   type CustomFieldBindings,
 } from '../custom-fields/custom-field.schemas.js';
+import {
+  parsePinnedCardTabs,
+  pinnedCardTabsSchema,
+  type PinnedCardTab,
+} from '../views/card-tabs.schemas.js';
 
 /**
  * Конфигурация типа процесса (#432, В6): состав карточки и доступ к типу.
@@ -75,6 +80,8 @@ export const taskCardLayoutSchema = z
     hiddenBlocks: z.array(taskCardBlockSchema).max(taskCardBlockOrder.length),
     roleLabels: roleLabelsSchema,
     requiredKeys: z.array(creationFieldKeySchema).max(30),
+    /** Закреплённые типом вкладки карточки (отфильтрованы сервером по правам, #637). */
+    defaultTabs: pinnedCardTabsSchema.optional(),
   })
   .strict();
 export type TaskCardLayout = z.infer<typeof taskCardLayoutSchema>;
@@ -83,6 +90,7 @@ export const DEFAULT_TASK_CARD_LAYOUT: TaskCardLayout = {
   hiddenBlocks: [],
   roleLabels: {},
   requiredKeys: [],
+  defaultTabs: [],
 };
 
 /** Режим видимости задач этого типа (#437, ADR-0042 п.11):
@@ -119,10 +127,14 @@ export const processTypeConfigSchema = z
     /** Где тип создаётся (#665): исключённые типы проектов, вид папки,
      *  «без проекта». Показывается с двух сторон одной связью. */
     creation: creationScopeSchema,
+    /** Закреплённые типом вкладки карточки из источников (#637). */
+    defaultTabs: pinnedCardTabsSchema.optional(),
     numbering: processTypeNumberingConfigSchema.optional(),
   })
   .strict();
 export type ProcessTypeConfig = z.infer<typeof processTypeConfigSchema>;
+/** Нормализованный конфиг типа с гарантированным массивом `defaultTabs`. */
+export type NormalizedProcessTypeConfig = ProcessTypeConfig & { defaultTabs: PinnedCardTab[] };
 
 /** `PATCH /workflows/types/:id/config` — разделы заменяются ЦЕЛИКОМ;
  *  отсутствующий раздел не трогается. Без `.default()` (gotcha Zod 4
@@ -132,6 +144,7 @@ export const updateProcessTypeConfigBodySchema = z
     card: processTypeCardSchema.optional(),
     access: processTypeAccessSchema.optional(),
     creation: creationScopeSchema.optional(),
+    defaultTabs: pinnedCardTabsSchema.optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
@@ -146,10 +159,11 @@ export const processTypeViewerSchema = z.object({
 export type ProcessTypeViewer = z.infer<typeof processTypeViewerSchema>;
 
 /** Умолчания конфигурации: карточка полная, доступ всем, создание везде. */
-export const DEFAULT_PROCESS_TYPE_CONFIG: ProcessTypeConfig = {
+export const DEFAULT_PROCESS_TYPE_CONFIG: NormalizedProcessTypeConfig = {
   card: { hiddenBlocks: [], roleLabels: {} },
   access: { view: null, create: null },
   creation: DEFAULT_CREATION_SCOPE,
+  defaultTabs: [],
 };
 
 function parseOr<T>(schema: z.ZodType<T>, raw: unknown, fallback: T): T {
@@ -161,7 +175,7 @@ function parseOr<T>(schema: z.ZodType<T>, raw: unknown, fallback: T): T {
  *  раздел → умолчание раздела; остальные разделы не страдают; лишние
  *  ключи отбрасываются). Нумерация (#55) — только валидная: битая или
  *  отсутствующая не попадает в результат (тип «без серии»). */
-export function normalizeTypeConfig(raw: unknown): ProcessTypeConfig {
+export function normalizeTypeConfig(raw: unknown): NormalizedProcessTypeConfig {
   if (raw === null || typeof raw !== 'object') return DEFAULT_PROCESS_TYPE_CONFIG;
   const source = raw as Record<string, unknown>;
   const numbering = processTypeNumberingConfigSchema.safeParse(source.numbering);
@@ -169,6 +183,7 @@ export function normalizeTypeConfig(raw: unknown): ProcessTypeConfig {
     card: parseOr(processTypeCardSchema, source.card, DEFAULT_PROCESS_TYPE_CONFIG.card),
     access: parseOr(processTypeAccessSchema, source.access, DEFAULT_PROCESS_TYPE_CONFIG.access),
     creation: normalizeCreationScope(source.creation),
+    defaultTabs: parsePinnedCardTabs(source.defaultTabs),
     ...(numbering.success ? { numbering: numbering.data } : {}),
   };
 }
@@ -252,7 +267,7 @@ export function hasUnrestrictedTaskTypeAccess(
  * (риски плана §11: «:5173 со старым API»).
  */
 
-export function typeConfigOf(type: { config?: unknown }): ProcessTypeConfig {
+export function typeConfigOf(type: { config?: unknown }): NormalizedProcessTypeConfig {
   return normalizeTypeConfig(type.config);
 }
 

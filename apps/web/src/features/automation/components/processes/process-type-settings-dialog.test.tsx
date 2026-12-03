@@ -17,15 +17,34 @@ vi.mock('../editor/panel/type-settings-card.js', () => ({
     <div data-testid="roles-section" data-read-only={props.readOnly ? 'yes' : 'no'} />
   ),
 }));
+vi.mock('../../../../shared/card-tabs/card-default-tabs-editor.js', () => ({
+  CardDefaultTabsEditor: (props: {
+    hostKind: string;
+    readOnly?: boolean;
+    onChange: (next: unknown[]) => void;
+  }) => (
+    <div
+      data-testid="default-tabs-section"
+      data-host={props.hostKind}
+      data-read-only={props.readOnly ? 'yes' : 'no'}
+    >
+      <button type="button" onClick={() => props.onChange([])}>
+        save-default-tabs
+      </button>
+    </div>
+  ),
+}));
 
 const api = vi.hoisted(() => ({
   update: vi.fn(),
   archive: vi.fn(),
   updateScope: vi.fn(),
+  updateConfig: vi.fn(),
 }));
 vi.mock('../../api/automation-api.js', () => ({
   useUpdateProcessType: vi.fn(() => ({ mutate: api.update })),
   useArchiveProcessType: vi.fn(() => ({ mutate: api.archive })),
+  useUpdateProcessTypeConfig: vi.fn(() => ({ mutate: api.updateConfig })),
 }));
 vi.mock('../../../../shared/api/process-types-api.js', () => ({
   useUpdateTypeCreation: vi.fn(() => ({ mutate: api.updateScope, isPending: false })),
@@ -76,6 +95,7 @@ const SECTION = {
   placement: ui.automation.entry.settingsSectionPlacement,
   access: ui.automation.typeSettings.sections.access,
   card: ui.automation.entry.settingsSectionCard,
+  tabs: ui.cardSourceTabs.sectionTitle,
   roles: ui.automation.entry.settingsSectionRoles,
   templates: ui.automation.templates.section,
   numbering: ui.automation.typeSettings.sections.numbering,
@@ -132,6 +152,7 @@ describe('окно настроек типа процесса — разделы
       SECTION.placement,
       SECTION.access,
       SECTION.card,
+      SECTION.tabs,
       SECTION.roles,
       SECTION.templates,
     ]);
@@ -278,7 +299,20 @@ describe('окно настроек типа процесса — жизненн
       numbering: { seriesId: '33333333-3333-4333-8333-333333333333', prefix: 'Вх', reset: 'year' },
     });
     expect(screen.getByRole('dialog').textContent).toContain(ui.common.typeSettings.title.letter);
-    expect(sectionLabels()).toEqual([SECTION.main, SECTION.access, SECTION.numbering]);
+    expect(sectionLabels()).toEqual([
+      SECTION.main,
+      SECTION.access,
+      SECTION.tabs,
+      SECTION.numbering,
+    ]);
+    // Вкладки по умолчанию редактируются даже у системного письма (#637).
+    openSection(SECTION.tabs);
+    const tabsEditor = screen.getByTestId('default-tabs-section');
+    expect(tabsEditor.dataset.host).toBe('letter');
+    expect(tabsEditor.dataset.readOnly).toBe('no');
+    fireEvent.click(screen.getByRole('button', { name: 'save-default-tabs' }));
+    expect(api.updateConfig).toHaveBeenCalledWith({ defaultTabs: [] });
+    openSection(SECTION.main);
     // Системный каталог (#55): имя и описание только читаются, значок и цвет —
     // как обычные поля, без выбора.
     expect(screen.getByLabelText(ui.automation.fieldName).hasAttribute('disabled')).toBe(true);

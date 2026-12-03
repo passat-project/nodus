@@ -4,6 +4,11 @@ import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
+import type {
+  CardTabHostContext,
+  CardTabRelatedTask,
+} from '../../../shared/card-tabs/card-tabs-model.js';
+import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
 import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
@@ -16,7 +21,7 @@ import {
 import { solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
-import { useTaskDetail } from '../api/tasks-api.js';
+import { useTaskDetail, useTaskRelations } from '../api/tasks-api.js';
 import { useBranchWidth } from '../lib/use-branch-width.js';
 import { useTaskCardLayout } from '../lib/task-card-type-layout.js';
 import { fileTabId, type TaskTabId } from '../lib/task-tabs.js';
@@ -45,6 +50,7 @@ const ABOUT_W = 360;
  */
 export function TaskCard({ taskId }: { taskId: string }) {
   const { data: task, isLoading, error } = useTaskDetail(taskId);
+  const { data: relationsPage } = useTaskRelations(taskId);
   useReadEntityNotifications('task', taskId);
   const { data: conversation } = useTaskConversation(taskId);
   const [branchOpen, setBranchOpen] = useState(false);
@@ -53,6 +59,36 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const replaceTopCard = useReplaceTopCard();
   const [rootId] = useState(taskId);
   const [history, setHistory] = useState<string[]>([]);
+
+  const relatedTasks: CardTabRelatedTask[] | undefined = useMemo(
+    () =>
+      relationsPage?.items.map((rel) => ({
+        id: rel.task.id,
+        number: rel.task.number,
+        title: rel.task.title,
+        relationKind: rel.kind,
+        direction: rel.direction === 'out' ? 'outgoing' : 'incoming',
+      })),
+    [relationsPage],
+  );
+  const tabHost: CardTabHostContext = useMemo(
+    () => ({
+      hostKind: 'task',
+      recordId: taskId,
+      projectId: task?.project?.id ?? null,
+      nodeId: task?.nodeId ?? null,
+    }),
+    [task?.nodeId, task?.project?.id, taskId],
+  );
+  const sourceTabs = useCardSourceTabs({
+    host: tabHost,
+    defaultTabs: task?.layout?.defaultTabs,
+    relatedTasks,
+  });
+  const stableTabs = useMemo(
+    () => [...TASK_STABLE_TABS, ...sourceTabs.runtimeIds],
+    [sourceTabs.runtimeIds],
+  );
 
   const navigateInCard = useCallback(
     (id: string) => {
@@ -88,7 +124,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const fileTabs = tabs.files.map((file) => fileTabId(file.fileId));
   const cardTabs = useCardTabs({
     kind: 'task',
-    stableTabs: TASK_STABLE_TABS,
+    stableTabs,
     fileTabs,
     defaultActive: 'chat',
     requestedActive: tabs.active,
@@ -214,6 +250,9 @@ export function TaskCard({ taskId }: { taskId: string }) {
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <TaskCardSideTabs
               task={task}
+              host={tabHost}
+              sourceTabs={sourceTabs}
+              relatedTasks={relatedTasks ?? []}
               tabs={tabs}
               conversation={conversation}
               aboutOpen={aboutOpen}
@@ -242,6 +281,8 @@ export function TaskCard({ taskId }: { taskId: string }) {
               }
               onActivate={(tab: TaskTabId) => activateTab(tab)}
               onClose={closeFile}
+              onAddCustomTab={cardTabs.addCustomTab}
+              onRemoveCustomTab={cardTabs.removeCustomTab}
               onToggleAbout={() => {
                 setAboutMounted(true);
                 cardTabs.setPanelOpen(!cardTabs.panelOpen);

@@ -165,10 +165,25 @@ describe('hidden / helpers', () => {
     expect(toggleHiddenTab(['tasks'], 'tasks', STABLE)).toEqual([]);
   });
 
-  it('hiddenFromPref фильтрует неизвестные и files', () => {
+  it('hiddenFromPref фильтрует неизвестные, files и закреплённые типом вкладки (#637)', () => {
     expect(
-      hiddenFromPref({ version: 1, groups: [{ tabs: ['a'] }], hidden: ['tasks', 'files'] }, STABLE),
+      hiddenFromPref(
+        { version: 1, groups: [{ tabs: ['a'] }], hidden: ['tasks', 'files', 'pinned:d1'] },
+        [...STABLE, 'pinned:d1'],
+      ),
     ).toEqual(['tasks']);
+    expect(toggleHiddenTab([], 'pinned:d1', [...STABLE, 'pinned:d1'])).toEqual([]);
+  });
+
+  it('prefFromState сохраняет личные customTabs без потерь (#637)', () => {
+    const customTabs = [
+      { id: 'my-1', title: 'Связанные', source: { kind: 'related_records' as const } },
+    ];
+    const pref = prefFromState(
+      { groups: [{ id: 'area-1', tabs: ['chat', 'personal:my-1'], active: 'personal:my-1' }] },
+      { customTabs },
+    );
+    expect(pref?.customTabs).toEqual(customTabs);
   });
 
   it('toPrefTab и firstVisibleTab', () => {
