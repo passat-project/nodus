@@ -75,6 +75,9 @@ export const homeStrings = {
     clearFilter: 'Сбросить фильтр',
     clearAllFilters: 'Сбросить все',
     multiFilterHint: 'Ctrl + клик — добавить ещё фильтр',
+    layoutModeAria: 'Режим ширины дашборда',
+    layoutDual: 'Две колонки',
+    layoutSingle: 'Одна колонка',
     filterDimensions: {
       projectId: 'Проект',
       taskStatus: 'Статус задачи',

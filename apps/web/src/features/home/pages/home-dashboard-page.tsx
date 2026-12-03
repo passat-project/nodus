@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ErrorCode, Permission, ui, type DashboardPeriod } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -12,6 +13,7 @@ import {
   useResetHomeDashboard,
   useSaveHomeDashboard,
 } from '../api/home-dashboard-api.js';
+import { DashboardAdaptiveView } from '../components/dashboard-adaptive-view.js';
 import { DashboardDialogs } from '../components/dashboard-dialogs.js';
 import { DashboardGrid } from '../components/dashboard-grid.js';
 import { DashboardToolbar } from '../components/dashboard-toolbar.js';
@@ -22,7 +24,13 @@ import {
   toggleCrossFilters,
   type ActiveCrossFilter,
 } from '../model/cross-filter.js';
+import {
+  DASHBOARD_DUAL_MIN_PX,
+  resolveDashboardLayoutMode,
+  splitWidgetsIntoDualColumns,
+} from '../model/responsive-layout.js';
 import { useDashboardEditor } from '../model/use-dashboard-editor.js';
+import { useWideLayoutPreference } from '../model/use-wide-layout-preference.js';
 
 /**
  * Корпоративный сайт-дашборд и BI-конструктор Главной (`/home`, #1201,
@@ -53,12 +61,29 @@ export function HomeDashboardPage() {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
 
+  // Измеряем реальную ширину мягкой рамы для клиентского адаптива (1 / 12 / 2×12 колонок).
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const { containerWidth, widePreference, setWidePreference } =
+    useWideLayoutPreference(viewportRef);
+
   const handleToggleCrossFilter = useCallback((next: ActiveCrossFilter, multiSelect: boolean) => {
     setCrossFilters((prev) => toggleCrossFilters(prev, next, multiSelect));
   }, []);
 
   const activeDoc = editor.isEditing && editor.draft ? editor.draft : serverDoc;
   const globalPeriod: DashboardPeriod = periodOverride ?? activeDoc?.defaults.period ?? '30d';
+
+  const dualLayout = useMemo(
+    () => (activeDoc ? splitWidgetsIntoDualColumns(activeDoc.widgets) : null),
+    [activeDoc],
+  );
+  const canUseDual = containerWidth >= DASHBOARD_DUAL_MIN_PX && dualLayout !== null;
+  const layoutMode = resolveDashboardLayoutMode({
+    containerWidth,
+    isEditing: editor.isEditing,
+    canSplitDual: dualLayout !== null,
+    widePreference,
+  });
 
   const handleSave = async () => {
     if (!editor.draft) return;
@@ -91,16 +116,18 @@ export function HomeDashboardPage() {
 
   if (dashboardQuery.isPending) {
     return (
-      <div className="mx-auto w-full max-w-[1600px] space-y-4 p-4">
-        <div className="h-9 w-72 animate-pulse rounded-lg bg-muted" />
-        <div className="grid grid-cols-4 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="node-panel h-28 animate-pulse bg-muted/50" />
-          ))}
-        </div>
-        <div className="grid grid-cols-12 gap-4">
-          <div className="node-panel col-span-8 h-72 animate-pulse bg-muted/50" />
-          <div className="node-panel col-span-4 h-72 animate-pulse bg-muted/50" />
+      <div ref={viewportRef} className="w-full min-w-0">
+        <div className="mx-auto w-full max-w-[1960px] space-y-4 px-4 pb-8 pt-2">
+          <div className="h-9 w-72 animate-pulse rounded-lg bg-muted" />
+          <div className="grid grid-cols-4 gap-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="node-panel h-28 animate-pulse bg-muted/50" />
+            ))}
+          </div>
+          <div className="grid grid-cols-12 gap-4">
+            <div className="node-panel col-span-8 h-72 animate-pulse bg-muted/50" />
+            <div className="node-panel col-span-4 h-72 animate-pulse bg-muted/50" />
+          </div>
         </div>
       </div>
     );
@@ -108,107 +135,132 @@ export function HomeDashboardPage() {
 
   if (dashboardQuery.isError || !activeDoc) {
     return (
-      <div className="mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
-        <p className="text-sm text-muted-foreground">{ui.home.dashboard.loadingError}</p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void dashboardQuery.refetch()}
-        >
-          {ui.home.dashboard.retry}
-        </Button>
+      <div ref={viewportRef} className="w-full min-w-0">
+        <div className="mx-auto flex w-full max-w-xl flex-col items-start gap-3 p-6">
+          <p className="text-sm text-muted-foreground">{ui.home.dashboard.loadingError}</p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void dashboardQuery.refetch()}
+          >
+            {ui.home.dashboard.retry}
+          </Button>
+        </div>
       </div>
     );
   }
 
+  // На ультрашироких экранах 2 крыла занимают всю ширину рамы (до 3200px);
+  // в Edit-режиме с инспектором даём дополнительное место под правую панель, чтобы не сжимать сетку.
+  const containerMaxWidth =
+    layoutMode === 'dual'
+      ? 'max-w-[3200px]'
+      : editor.isEditing && editor.selectedWidget
+        ? 'max-w-[2280px]'
+        : 'max-w-[1960px]';
+
   return (
-    <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-4 pb-8 pt-2">
-      <DashboardToolbar
-        isEditing={editor.isEditing}
-        canEdit={canEdit}
-        hasRemoteUpdate={editor.hasRemoteUpdate}
-        canUndo={editor.canUndo}
-        canRedo={editor.canRedo}
-        saving={saveMutation.isPending}
-        globalPeriod={globalPeriod}
-        crossFilters={crossFilters}
-        onPeriodChange={setPeriodOverride}
-        onRemoveFilter={(dim) => setCrossFilters((prev) => removeCrossFilter(prev, dim))}
-        onClearAllFilters={() => setCrossFilters([])}
-        onEnterEdit={() => {
-          setCrossFilters([]);
-          editor.enterEdit();
-        }}
-        onAddWidget={() => setCatalogOpen(true)}
-        onUndo={editor.undo}
-        onRedo={editor.redo}
-        onReset={() => setResetConfirmOpen(true)}
-        onCancel={editor.cancelEdit}
-        onSave={() => void handleSave()}
-      />
+    <div ref={viewportRef} className="w-full min-w-0">
+      <div className={cn('mx-auto flex w-full flex-col gap-4 px-4 pb-8 pt-2', containerMaxWidth)}>
+        <DashboardToolbar
+          isEditing={editor.isEditing}
+          canEdit={canEdit}
+          hasRemoteUpdate={editor.hasRemoteUpdate}
+          canUndo={editor.canUndo}
+          canRedo={editor.canRedo}
+          saving={saveMutation.isPending}
+          globalPeriod={globalPeriod}
+          crossFilters={crossFilters}
+          showWideToggle={!editor.isEditing && canUseDual}
+          widePreference={widePreference}
+          onWidePreferenceChange={setWidePreference}
+          onPeriodChange={setPeriodOverride}
+          onRemoveFilter={(dim) => setCrossFilters((prev) => removeCrossFilter(prev, dim))}
+          onClearAllFilters={() => setCrossFilters([])}
+          onEnterEdit={() => {
+            setCrossFilters([]);
+            editor.enterEdit();
+          }}
+          onAddWidget={() => setCatalogOpen(true)}
+          onUndo={editor.undo}
+          onRedo={editor.redo}
+          onReset={() => setResetConfirmOpen(true)}
+          onCancel={editor.cancelEdit}
+          onSave={() => void handleSave()}
+        />
 
-      {/* Рабочая зона: 12-колоночная сетка + выдвижной инспектор */}
-      <div className="flex min-w-0 items-start gap-4">
-        {activeDoc.widgets.length === 0 ? (
-          <div className="node-panel flex min-h-[260px] flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-            <h2 className="text-base font-semibold text-foreground">
-              {ui.home.dashboard.emptyCanvasTitle}
-            </h2>
-            <p className="max-w-md text-sm text-muted-foreground">
-              {ui.home.dashboard.emptyCanvasHint}
-            </p>
-            {editor.isEditing ? (
-              <Button type="button" size="sm" onClick={() => setCatalogOpen(true)}>
-                <Plus className="mr-1.5 size-4" />
-                {ui.home.dashboard.addWidget}
-              </Button>
-            ) : null}
-          </div>
-        ) : (
-          <DashboardGrid
-            widgets={activeDoc.widgets}
-            globalPeriod={globalPeriod}
-            isEditing={editor.isEditing}
-            selectedId={editor.selectedId}
-            crossFilters={editor.isEditing ? [] : crossFilters}
-            onToggleCrossFilter={handleToggleCrossFilter}
-            onLayoutChange={editor.applyLayout}
-            onSelect={editor.setSelectedId}
-            onDuplicate={editor.duplicateWidget}
-            onRemove={editor.removeWidget}
+        {/* Рабочая зона: адаптивное полотно (1 / 12 / 2×12 колонок) + выдвижной инспектор */}
+        <div className="flex min-w-0 items-start gap-4">
+          {activeDoc.widgets.length === 0 ? (
+            <div className="node-panel flex min-h-[260px] flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <h2 className="text-base font-semibold text-foreground">
+                {ui.home.dashboard.emptyCanvasTitle}
+              </h2>
+              <p className="max-w-md text-sm text-muted-foreground">
+                {ui.home.dashboard.emptyCanvasHint}
+              </p>
+              {editor.isEditing ? (
+                <Button type="button" size="sm" onClick={() => setCatalogOpen(true)}>
+                  <Plus className="mr-1.5 size-4" />
+                  {ui.home.dashboard.addWidget}
+                </Button>
+              ) : null}
+            </div>
+          ) : layoutMode === 'dual' || layoutMode === 'stack' ? (
+            <DashboardAdaptiveView
+              mode={layoutMode}
+              widgets={activeDoc.widgets}
+              dualLayout={dualLayout}
+              globalPeriod={globalPeriod}
+              crossFilters={crossFilters}
+              onToggleCrossFilter={handleToggleCrossFilter}
+            />
+          ) : (
+            <DashboardGrid
+              widgets={activeDoc.widgets}
+              globalPeriod={globalPeriod}
+              isEditing={editor.isEditing}
+              selectedId={editor.selectedId}
+              crossFilters={editor.isEditing ? [] : crossFilters}
+              onToggleCrossFilter={handleToggleCrossFilter}
+              onLayoutChange={editor.applyLayout}
+              onSelect={editor.setSelectedId}
+              onDuplicate={editor.duplicateWidget}
+              onRemove={editor.removeWidget}
+            />
+          )}
+
+          <WidgetInspectorPanel
+            widget={editor.isEditing ? editor.selectedWidget : null}
+            sources={sourcesQuery.data}
+            onChange={(next) => editor.updateWidget(next.id, next)}
+            onResizePreset={editor.resizePreset}
+            onMoveStep={editor.moveStep}
+            onClose={() => editor.setSelectedId(null)}
           />
-        )}
+        </div>
 
-        <WidgetInspectorPanel
-          widget={editor.isEditing ? editor.selectedWidget : null}
-          sources={sourcesQuery.data}
-          onChange={(next) => editor.updateWidget(next.id, next)}
-          onResizePreset={editor.resizePreset}
-          onMoveStep={editor.moveStep}
-          onClose={() => editor.setSelectedId(null)}
+        <WidgetCatalogDialog
+          open={catalogOpen}
+          onOpenChange={setCatalogOpen}
+          onPick={editor.addWidget}
+        />
+
+        <DashboardDialogs
+          resetOpen={resetConfirmOpen}
+          onResetOpenChange={setResetConfirmOpen}
+          resetPending={resetMutation.isPending}
+          onResetConfirm={() => void handleResetConfirm()}
+          conflictOpen={conflictOpen}
+          onConflictOpenChange={setConflictOpen}
+          onConflictReload={() => {
+            setConflictOpen(false);
+            editor.cancelEdit();
+            void dashboardQuery.refetch();
+          }}
         />
       </div>
-
-      <WidgetCatalogDialog
-        open={catalogOpen}
-        onOpenChange={setCatalogOpen}
-        onPick={editor.addWidget}
-      />
-
-      <DashboardDialogs
-        resetOpen={resetConfirmOpen}
-        onResetOpenChange={setResetConfirmOpen}
-        resetPending={resetMutation.isPending}
-        onResetConfirm={() => void handleResetConfirm()}
-        conflictOpen={conflictOpen}
-        onConflictOpenChange={setConflictOpen}
-        onConflictReload={() => {
-          setConflictOpen(false);
-          editor.cancelEdit();
-          void dashboardQuery.refetch();
-        }}
-      />
     </div>
   );
 }

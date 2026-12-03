@@ -119,6 +119,7 @@ export function DashboardGrid({
   return (
     <div
       ref={gridRef}
+      data-dashboard-layout="single"
       className={cn(
         'nodus-dashboard-grid relative grid min-w-0 flex-1 grid-cols-12 gap-4',
         isEditing && 'is-editing select-none p-2',
