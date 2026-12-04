@@ -147,7 +147,10 @@ export function TaskActionBar({
   };
 
   const transitionItem = (t: WorkflowTransition, main = false): ProcessSlotItem | null => {
-    const isPress = press?.transitionId === t.id;
+    // Коллективной считается только кнопка с НЕЗАВЕРШЁННЫМ сбором: если кворум
+    // закрылся, но автопереход откатился по гейту (SAVEPOINT), возвращаем
+    // обычную кнопку перехода, чтобы задача не застряла без действий.
+    const isPress = Boolean(press && !press.completed && press.transitionId === t.id);
     // Коллективная кнопка: уже нажавшему показываем отзыв, остальным —
     // прогресс в чипе «Статусы участников».
     if (isPress && press) {
@@ -287,7 +290,8 @@ export function TaskStageField({
   const runner = useTransitionRunner(task, onOpenSubtask);
   const [routeOpen, setRouteOpen] = useState(false);
   const tone = stageTone[task.stage.color];
-  const shown = transitions?.filter((t) => t.id !== task.press?.transitionId);
+  const activePressId = task.press && !task.press.completed ? task.press.transitionId : null;
+  const shown = transitions?.filter((t) => t.id !== activePressId);
 
   return (
     <>

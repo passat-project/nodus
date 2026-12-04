@@ -115,10 +115,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       actor.id,
     );
     const pressRoundExists = await this.press.hasOpenRound(tx, 'letter', letterId);
-    const inOpenPress =
-      pressRoundExists && this.press.isParticipantInOpenRound
-        ? await this.press.isParticipantInOpenRound(tx, 'letter', letterId, actor.id)
-        : false;
+    const inOpenPress = this.press.isParticipantInOpenRound
+      ? await this.press.isParticipantInOpenRound(tx, 'letter', letterId, actor.id, letter.stageId)
+      : false;
     return {
       workflowId: letter.workflowId,
       typeId: letter.typeId,

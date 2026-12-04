@@ -81,12 +81,15 @@ export interface WorkflowPress {
   hasOpenRound(tx: TransactionClient, category: PressCategory, recordId: string): Promise<boolean>;
 
   /** Является ли актор действующим участником открытого раунда (`waiting |
-   *  pressed | returned`, #464) — для условия `press_participant`. */
+   *  pressed | returned`, #464) — для условия `press_participant`. Если
+   *  передан `stageId` и открытого раунда нет, проверяет также последний
+   *  завершённый раунд этой же стадии (fallback после отката SAVEPOINT). */
   isParticipantInOpenRound(
     tx: TransactionClient,
     category: PressCategory,
     recordId: string,
     actorId: string,
+    stageId?: string,
   ): Promise<boolean>;
 
   /** Коллективная кнопка, которую актор вправе нажать сейчас. */

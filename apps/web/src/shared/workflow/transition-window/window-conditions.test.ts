@@ -278,4 +278,54 @@ describe('поля процесса в условиях окна (#431, Р7)', (
     });
     expect(filled[0]?.ok).toBe(true);
   });
+
+  it('гейт records «У письма указан проект» снимается после выбора проекта прямо в окне', () => {
+    const letterCtx: TransitionWindowContext = {
+      ...context,
+      fields: {
+        ...context.fields,
+        letter: {
+          resolution: 'В работу',
+          executorId: null,
+          addresseeId: 'u1',
+          projectId: null,
+          observerIds: [],
+          readerIds: [],
+        },
+      },
+    };
+    const t = transition({
+      validators: [
+        {
+          kind: 'records',
+          title: 'У письма указан проект',
+          subject: { kind: 'project' },
+          quantifier: 'some',
+          where: [],
+        },
+      ],
+      blockedBy: [{ kind: 'records', title: 'У письма указан проект' }],
+    });
+    const before = windowConditionLines({
+      transition: t,
+      context: letterCtx,
+      draft: emptyDraft(letterCtx),
+      attachmentCount: 0,
+    });
+    expect(before[0]?.ok).toBe(false);
+
+    const after = windowConditionLines({
+      transition: t,
+      context: letterCtx,
+      draft: {
+        ...emptyDraft(letterCtx),
+        fields: {
+          ...letterCtx.fields,
+          letter: { ...letterCtx.fields.letter!, projectId: 'proj-1' },
+        },
+      },
+      attachmentCount: 0,
+    });
+    expect(after[0]?.ok).toBe(true);
+  });
 });

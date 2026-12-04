@@ -149,7 +149,12 @@ export function LetterActionBar({
   }
 
   const renderButton = (t: WorkflowTransition, main: boolean) => {
-    const round = letter.press?.transitionId === t.id ? letter.press : null;
+    // После завершения раунда (`completed: true`), если автопереход откатился
+    // по гейту, показываем обычный переход, чтобы письмо не застряло на disabled-кнопке.
+    const round =
+      letter.press && !letter.press.completed && letter.press.transitionId === t.id
+        ? letter.press
+        : null;
     if (round) {
       return (
         <LetterPressButton

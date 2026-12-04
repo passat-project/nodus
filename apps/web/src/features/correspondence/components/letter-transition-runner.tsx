@@ -1,6 +1,8 @@
 ﻿import { useState } from 'react';
 import type {
+  CustomFieldDefinition,
   CustomFieldRef,
+  CustomFieldValue,
   ExecuteLetterTransitionResult,
   ExecuteTransitionBody,
   LetterDetail,
@@ -9,6 +11,7 @@ import type {
 import { ErrorCode, OUTGOING_FIELD_IDS, errorMessages, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { TransitionWindow } from '../../../shared/workflow/transition-window/transition-window.js';
 import type { TransitionWindowContext } from '../../../shared/workflow/transition-window/window-context.js';
 import { alreadyRegisteredNumber, registrationIssueOf } from '../api/letters-cache.js';
@@ -18,11 +21,38 @@ import { DeliveryMailSection } from './outgoing/delivery-mail-section.js';
 import { DeliveryOtherSection } from './outgoing/delivery-other-section.js';
 import { RegistrationSection } from './registration/registration-section.js';
 
+/** Префилл окна письма: для исходящих без выбранных подписантов подставляет
+ *  `letter.defaultSigners` в `cf.<signers>`, чтобы `buildExecuteBody` увидел
+ *  отличие от базового `letter.customFields` и отправил подписантов на сервер. */
+export function letterDefaultFormPrefillOf(
+  letter: LetterDetail,
+  existing?: Readonly<Record<string, CustomFieldValue>>,
+): Record<string, CustomFieldValue> | undefined {
+  const base = existing ? { ...existing } : {};
+  const key = `cf.${OUTGOING_FIELD_IDS.signers}`;
+  if (
+    letter.direction === 'outgoing' &&
+    letter.defaultSigners &&
+    letter.defaultSigners.length > 0 &&
+    base[key] === undefined
+  ) {
+    const current = letter.customFields[OUTGOING_FIELD_IDS.signers];
+    const hasSigners = Array.isArray(current) && current.length > 0;
+    if (!hasSigners) {
+      base[key] = letter.defaultSigners.map((u) => u.id);
+    }
+  }
+  return Object.keys(base).length > 0 ? base : undefined;
+}
+
 /** Контекст окна для письма: окно знает только стадию и вложения карточки;
  *  поля задачи (описание, сроки, время) у письма не участвуют. Для исходящих
- *  предзаполняет `OUTGOING_FIELD_IDS.signers` из настройки компании
- *  `letter.defaultSigners`, если поле у письма пусто (#464). */
-export function letterWindowContextOf(letter: LetterDetail): TransitionWindowContext {
+ *  добавляет имена `letter.defaultSigners` в `customFieldRefs`, а само значение
+ *  подставляется через `letterDefaultFormPrefillOf` (#464). */
+export function letterWindowContextOf(
+  letter: LetterDetail,
+  customFieldDefinitions: readonly CustomFieldDefinition[] = [],
+): TransitionWindowContext {
   const customFields = { ...letter.customFields };
   const customFieldRefs: CustomFieldRef[] = [...letter.customFieldRefs];
   if (
@@ -33,7 +63,6 @@ export function letterWindowContextOf(letter: LetterDetail): TransitionWindowCon
     const existing = customFields[OUTGOING_FIELD_IDS.signers];
     const hasSigners = Array.isArray(existing) && existing.length > 0;
     if (!hasSigners) {
-      customFields[OUTGOING_FIELD_IDS.signers] = letter.defaultSigners.map((u) => u.id);
       const seen = new Set(customFieldRefs.map((ref) => `${ref.kind}:${ref.id}`));
       for (const user of letter.defaultSigners) {
         if (seen.has(`user:${user.id}`)) continue;
@@ -75,7 +104,7 @@ export function letterWindowContextOf(letter: LetterDetail): TransitionWindowCon
     access: { canEdit: true, canLogTime: false, canCheck: false },
     submission: null,
     scope: 'entity',
-    customFieldDefinitions: [],
+    customFieldDefinitions: [...customFieldDefinitions],
     customFieldRefs,
   };
 }
@@ -112,6 +141,7 @@ export function useLetterTransitionRunner(
   onDone?: (result: ExecuteLetterTransitionResult) => void,
 ) {
   const execute = useExecuteLetterTransition();
+  const { data: customFieldDefinitions = [] } = useCustomFieldDefinitions('letter');
   const [open, setOpen] = useState<WorkflowTransition | null>(null);
   const issue = registrationIssueOf(execute.error);
 
@@ -138,13 +168,14 @@ export function useLetterTransitionRunner(
     );
   }
 
+  const prefill = letter && open ? letterDefaultFormPrefillOf(letter, open.formPrefill) : undefined;
   const dialog =
     letter && open ? (
       <TransitionWindow
         open
         mode="live"
-        transition={open}
-        context={letterWindowContextOf(letter)}
+        transition={prefill ? { ...open, formPrefill: prefill } : open}
+        context={letterWindowContextOf(letter, customFieldDefinitions)}
         submitting={execute.isPending}
         onCancel={close}
         onSubmit={(body) =>
