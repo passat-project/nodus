@@ -42,7 +42,9 @@
 - **Редактор:** `model/use-dashboard-editor.ts` (черновик, Undo/Redo до 30 шагов,
   защита от затирания при WS-обновлении ревизии), `components/widget-catalog-dialog.tsx`
   (каталог добавления) и `components/widget-inspector-panel.tsx` (выдвижной инспектор на
-  фирменных `Select` из `@nodus/ui`).
+  фирменных `Select` из `@nodus/ui`). `model/widget-metric-text.ts` держит заголовок и
+  подпись BI-виджета в соответствии с показателем (пользовательские тексты не
+  перезаписываются) и чинит сохранённые раскладки с текстом другого показателя (#1231).
 - **Каталог виджетов (`widgets/`):**
   - `kpi-widget.tsx` — KPI-плитка с динамикой к прошлому периоду и переходом;
   - `chart-widget.tsx` + `echarts-canvas.tsx` + `chart-options.ts` + `horizontal-bar-chart.tsx` —
