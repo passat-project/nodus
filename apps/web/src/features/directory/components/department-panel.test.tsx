@@ -3,11 +3,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import type { DepartmentNode, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { usePresenceStore } from '../../../shared/socket/presence-store.js';
 import { DepartmentPanel } from './department-panel.js';
+import {
+  activeIds,
+  DEPUTY_ID,
+  HEAD_ID,
+  node,
+  ORPHAN_ID,
+  users,
+} from './department-panel.test-fixtures.js';
 
 /** Рендер с изолированным QueryClient (EmployeePresenceAvatar читает useEmployeePresence). */
 function render(uiNode: ReactElement) {
@@ -16,64 +23,16 @@ function render(uiNode: ReactElement) {
 }
 
 /**
- * Правая панель подразделения (#768): две группы — «Руководители»
- * (руководитель + зам, даже не члены) и «Подчинённые» (активные члены;
- * в главной карточке — ещё и без подразделения/с архивным). Уволенные в
- * структуре не показываются, секции по managerId нет.
+ * Правая панель подразделения (#768, вердикт 03.12.2026): три группы —
+ * «Руководитель» (один, даже не член), «Заместители» (даже не члены) и
+ * «Подчинённые» (активные члены; в главной карточке — ещё и без
+ * подразделения/с архивным). Подписей ролей справа у строк нет. Уволенные в
+ * структуре не показываются, секции по managerId нет. Действия строки —
+ * отдельный тест `department-panel-row-actions.test.tsx` (#883).
  */
 
 vi.mock('../../../app/shell/use-card-stack.js', () => ({ useOpenCard: () => vi.fn() }));
 
-const DEPARTMENT_ID = '11111111-1111-4111-8111-111111111111';
-const HEAD_ID = '22222222-2222-4222-8222-222222222222';
-const DEPUTY_ID = '33333333-3333-4333-8333-333333333333';
-const ORPHAN_ID = '44444444-4444-4444-8444-444444444444';
-const ARCHIVED_DEPARTMENT_ID = '55555555-5555-4555-8555-555555555555';
-
-const person = (
-  id: string,
-  status: UserListItem['status'],
-  overrides: Partial<UserListItem> = {},
-): UserListItem => ({
-  id,
-  displayName: id,
-  status,
-  avatarUrl: null,
-  positionName: null,
-  departmentName: null,
-  email: `${id}@test.local`,
-  managerId: null,
-  departmentId: null,
-  positionId: null,
-  ...overrides,
-});
-
-const users: UserListItem[] = [
-  person(HEAD_ID, 'active', { departmentId: DEPARTMENT_ID }),
-  person(DEPUTY_ID, 'active'),
-  person('member-active', 'active', { departmentId: DEPARTMENT_ID, managerId: HEAD_ID }),
-  person('member-other', 'active', { departmentId: DEPARTMENT_ID }),
-  person('member-dismissed', 'deactivated', { departmentId: DEPARTMENT_ID }),
-  person(ORPHAN_ID, 'active'),
-  person('archived-member', 'active', { departmentId: ARCHIVED_DEPARTMENT_ID }),
-];
-
-const node: DepartmentNode = {
-  id: DEPARTMENT_ID,
-  name: 'BIM-отдел',
-  kind: 'management',
-  parentId: 'root',
-  headId: HEAD_ID,
-  deputyIds: [DEPUTY_ID],
-  sortOrder: 0,
-  isActive: true,
-  headName: HEAD_ID,
-  deputies: [{ id: DEPUTY_ID, displayName: DEPUTY_ID }],
-  memberCount: 0,
-  children: [],
-};
-
-const activeIds = new Set([DEPARTMENT_ID]);
 const labelText = (label: string) => screen.getByText(label).textContent;
 
 afterEach(() => {
@@ -102,20 +61,27 @@ describe('DepartmentPanel: группы и активные сотрудники
   it('руководители и подчинённые считаются по активным; уволенный не показан', () => {
     mount();
 
-    expect(labelText(ui.employees.panelHeads)).toBe(`${ui.employees.panelHeads}2`);
+    expect(labelText(ui.employees.panelHead)).toBe(ui.employees.panelHead);
+    expect(labelText(ui.employees.deputies)).toBe(`${ui.employees.deputies}1`);
     expect(labelText(ui.employees.subordinates)).toBe(`${ui.employees.subordinates}2`);
     expect(screen.getAllByText('member-active').length).toBeGreaterThan(0);
     expect(screen.queryByText('member-dismissed')).toBeNull();
-    // И руководитель, и зам — в «Руководителях», в «Подчинённых» не дублируются.
+    // И руководитель, и зам — в своих группах, в «Подчинённых» не дублируются.
     expect(screen.getAllByText(HEAD_ID)).toHaveLength(1);
     expect(screen.getAllByText(DEPUTY_ID)).toHaveLength(1);
   });
 
-  it('в «Руководителях» подписаны роли: руководитель и заместитель', () => {
+  it('роль читается из заголовка группы: подписей ролей в строках нет', () => {
     mount();
 
-    expect(screen.getByText(ui.employees.fieldHead)).toBeTruthy();
-    expect(screen.getByText(ui.employees.fieldDeputy)).toBeTruthy();
+    expect(screen.getByText(ui.employees.panelHead)).toBeTruthy();
+    expect(screen.getByText(ui.employees.deputies)).toBeTruthy();
+    expect(screen.getByText(ui.employees.subordinates)).toBeTruthy();
+
+    const headRow = screen.getByText(HEAD_ID).closest('[data-employee-id]') as HTMLElement;
+    expect(headRow.textContent).not.toContain(ui.employees.fieldHead);
+    const deputyRow = screen.getByText(DEPUTY_ID).closest('[data-employee-id]') as HTMLElement;
+    expect(deputyRow.textContent).not.toContain(ui.employees.fieldDeputy);
   });
 
   it('в главной карточке компании в «Подчинённых» — сотрудники без подразделения и с архивным', () => {
