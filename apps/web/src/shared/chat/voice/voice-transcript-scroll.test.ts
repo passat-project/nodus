@@ -50,7 +50,7 @@ describe('computeTranscriptTargetScrollTop (#1241)', () => {
     ).toEqual({ target: 500, snapToBottom: true });
   });
 
-  it('не уводит верх пузыря (кнопку «^») за верхнюю границу ленты', () => {
+  it('низ пузыря главнее верха: лента поднимается на весь выход низа за край (вердикт 05.12)', () => {
     expect(
       computeTranscriptTargetScrollTop({
         bubbleTop: 140,
@@ -60,7 +60,7 @@ describe('computeTranscriptTargetScrollTop (#1241)', () => {
         scrollTop: 100,
         projectedMaxScrollTop: 800,
       }),
-    ).toEqual({ target: 124, snapToBottom: false });
+    ).toEqual({ target: 316, snapToBottom: false });
   });
 
   it('остаток до дна ≤ 8 px забирает в анимацию, чтобы лента потом не прыгнула', () => {

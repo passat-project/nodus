@@ -63,19 +63,14 @@ export function computeTranscriptTargetScrollTop(
   const overflowBottom = metrics.projectedBottom + padding - metrics.viewportBottom;
   if (overflowBottom <= 0.5) return null;
 
-  const maxDownShift = Math.max(0, metrics.bubbleTop - (metrics.viewportTop + padding));
-  const shift = Math.min(overflowBottom, maxDownShift);
-  if (shift <= 0.5) return null;
-
-  const target = Math.min(metrics.projectedMaxScrollTop, metrics.scrollTop + shift);
-  const fullBottomShift = metrics.projectedMaxScrollTop - metrics.scrollTop;
+  // Низ пузыря — главный (вердикт владельца 05.12.2026): лента поднимается ровно
+  // на выход низа за край, даже если верх пузыря уйдёт за верхнюю границу.
+  // Раньше сдвиг ограничивался верхом — на небольшом окне низ уезжал вниз
+  // и хвостик отрывался от sticky-аватара.
+  const target = Math.min(metrics.projectedMaxScrollTop, metrics.scrollTop + overflowBottom);
   const remain = metrics.projectedMaxScrollTop - target;
-  // Остаток ≤ 8 px библиотека всё равно дотянула бы рывком — забираем его в анимацию.
-  if (
-    remain <= FEED_BOTTOM_STICK_PX ||
-    (remain <= SNAP_TO_BOTTOM_EPSILON_PX &&
-      metrics.bubbleTop - fullBottomShift >= metrics.viewportTop + padding)
-  ) {
+  // У дна (остаток ≤ 56 px) — ровно в дно: без зазора и без поздней доводки.
+  if (remain <= SNAP_TO_BOTTOM_EPSILON_PX) {
     return { target: metrics.projectedMaxScrollTop, snapToBottom: true };
   }
   return { target, snapToBottom: false };
