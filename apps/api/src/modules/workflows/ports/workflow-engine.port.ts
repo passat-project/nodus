@@ -64,6 +64,23 @@ export interface WorkflowEnginePort {
     actor: WorkflowActor,
   ): Promise<WorkflowAction[]>;
 
+  /** Батч-вычисление переходов, действий и доступных коллективных кнопок для страницы (PERF-01). */
+  availableBundleBatch?(
+    tx: TransactionClient,
+    entityIds: readonly string[],
+    category: ProcessCategory,
+    actor: WorkflowActor,
+  ): Promise<
+    Map<
+      string,
+      {
+        transitions: WorkflowTransition[];
+        actions: WorkflowAction[];
+        pressTransitionIds: ReadonlySet<string>;
+      }
+    >
+  >;
+
   /** Выполнить переход: замок, условия, форма окна, гейты (обход — флаг +
    *  причина), смена стадии адаптером, запись журнала. Возвращает целевую
    *  стадию и id строки журнала. */

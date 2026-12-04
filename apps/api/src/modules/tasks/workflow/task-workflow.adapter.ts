@@ -46,6 +46,7 @@ import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { StageMover } from './stage-mover.js';
 import { TaskFormApplier } from './task-form.applier.js';
+import { buildTaskSubjectsBatch } from './task-workflow-subject-batch.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -163,14 +164,39 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       facts: {
         ...gateFacts,
         activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
-        resultFileCount: await this.messages.countResultAttachments(
-          taskId,
-          resultMessageIds,
-          resultAttachmentIds,
-          tx,
-        ),
+        resultFileCount:
+          resultMessageIds.length > 0 || resultAttachmentIds.length > 0
+            ? await this.messages.countResultAttachments(
+                taskId,
+                resultMessageIds,
+                resultAttachmentIds,
+                tx,
+              )
+            : 0,
       },
     };
+  }
+
+  /** Батч-чтение субъектов для страницы канбана/списка (PERF-01). */
+  subjectBatch(
+    tx: TransactionClient,
+    taskIds: readonly string[],
+    actor: WorkflowActor,
+  ): Promise<Map<string, WorkflowActorSubject>> {
+    return buildTaskSubjectsBatch(
+      {
+        tasks: this.tasks,
+        facts: this.facts,
+        customFields: this.customFields,
+        deciders: this.deciders,
+        projects: this.projects,
+        press: this.press,
+        messages: this.messages,
+      },
+      tx,
+      taskIds,
+      actor,
+    );
   }
 
   applyForm(

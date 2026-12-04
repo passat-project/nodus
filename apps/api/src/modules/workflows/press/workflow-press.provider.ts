@@ -15,6 +15,7 @@ import { PressAdminService } from './press-admin.service.js';
 import { PressRepository } from './press.repository.js';
 import { PressRosterService } from './press-roster.service.js';
 import { PressRoundsService } from './press-rounds.service.js';
+import { submittableIdsOfRound } from './press-submittable.js';
 import { PressService } from './press.service.js';
 import type { PressStageState, WorkflowPress } from './workflow-press.port.js';
 
@@ -102,6 +103,27 @@ export class WorkflowPressProvider implements WorkflowPress {
     actorId: string,
   ): Promise<Set<string>> {
     return this.rounds.submittableTransitionIds(tx, category, recordId, actorId);
+  }
+
+  async openRoundStatesBatch(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordIds: readonly string[],
+    actorId: string,
+  ): Promise<Map<string, { hasOpenRound: boolean; submittableTransitionIds: Set<string> }>> {
+    const result = new Map<
+      string,
+      { hasOpenRound: boolean; submittableTransitionIds: Set<string> }
+    >();
+    if (recordIds.length === 0) return result;
+    const rounds = await this.repo.findOpenRoundsBatch(tx, category, recordIds);
+    for (const round of rounds) {
+      result.set(round.entityId, {
+        hasOpenRound: true,
+        submittableTransitionIds: submittableIdsOfRound(round, actorId),
+      });
+    }
+    return result;
   }
 
   viewForRecord(

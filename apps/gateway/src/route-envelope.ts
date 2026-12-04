@@ -183,11 +183,19 @@ export async function routeEnvelope(
   // для инвалидации кэша; сужаем payload до `{ letterId }`, чтобы доменные поля
   // (`projectId`, `changes`, `replyToLetterId`) не утекали в `PRESENCE_ROOM`.
   if (envelope.type.startsWith('correspondence.')) {
+    const isBroadcast = payload.realtimeBroadcast === true;
+    // Признак `broadcast: true` помогает клиенту не устраивать шторм `GET /letters/counters`
+    // у всех 170 сотрудников при регистрации обычного письма (PERF-13).
     const safeEnvelope: RealtimeEnvelope = {
       ...envelope,
-      payload: typeof payload.letterId === 'string' ? { letterId: payload.letterId } : {},
+      payload:
+        typeof payload.letterId === 'string'
+          ? isBroadcast
+            ? { letterId: payload.letterId, broadcast: true }
+            : { letterId: payload.letterId }
+          : {},
     };
-    if (payload.realtimeBroadcast === true) {
+    if (isBroadcast) {
       io.to(PRESENCE_ROOM).emit(envelope.type, safeEnvelope);
     } else {
       emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));

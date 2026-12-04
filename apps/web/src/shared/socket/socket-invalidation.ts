@@ -378,9 +378,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // Отсутствия (#1097): значки «в отпуске» и график — у всех без F5.
           if (envelope.type.startsWith('task.'))
             pushTaskKeys(batcher, queryClient, envelope.type, payload);
-          // Живые письма (#463): карточка и журналы — своим роутером; списки
-          // помечаются устаревшими без перезапроса.
-          else if (pushLetterKeys(queryClient, envelope)) return;
+          // Живые письма (#463, #465, PERF-13): карточка и журналы через батчер.
+          else if (pushLetterKeys(batcher, queryClient, envelope)) return;
           else if (pushCustomFieldKeys(batcher, queryClient, envelope.type, payload)) return;
           else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) return;
           else if (pushProjectKeys(batcher, envelope.type, payload)) return;

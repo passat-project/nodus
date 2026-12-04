@@ -100,6 +100,14 @@ export interface WorkflowPress {
     actorId: string,
   ): Promise<Set<string>>;
 
+  /** Батч-состояние открытых раундов для страницы записей (PERF-01): 1 SQL вместо 2×N. */
+  openRoundStatesBatch?(
+    tx: TransactionClient,
+    category: PressCategory,
+    recordIds: readonly string[],
+    actorId: string,
+  ): Promise<Map<string, { hasOpenRound: boolean; submittableTransitionIds: Set<string> }>>;
+
   /** Раунд текущей стадии для карточки (после кворума — последний). */
   viewForRecord(
     category: PressCategory,

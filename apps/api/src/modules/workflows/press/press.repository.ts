@@ -23,6 +23,24 @@ export class PressRepository {
     });
   }
 
+  /** Батч-чтение открытых раундов для страницы записей (убирает N+1 в PERF-01). */
+  findOpenRoundsBatch(
+    tx: TransactionClient | undefined,
+    entityKind: string,
+    entityIds: readonly string[],
+  ) {
+    if (entityIds.length === 0) return Promise.resolve([]);
+    return (tx ?? this.prisma).pressRound.findMany({
+      where: {
+        entityKind,
+        entityId: { in: [...entityIds] },
+        completedAt: null,
+        cancelledAt: null,
+      },
+      include: { entries: { orderBy: [{ order: 'asc' }, { id: 'asc' }] } },
+    });
+  }
+
   async findOpenRoundId(tx: TransactionClient | undefined, entityKind: string, entityId: string) {
     return (tx ?? this.prisma).pressRound.findFirst({
       where: { entityKind, entityId, completedAt: null, cancelledAt: null },

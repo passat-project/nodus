@@ -37,14 +37,14 @@ import {
 } from '../transition-rules.js';
 import { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import { approverContext } from './approver-context.js';
-import { assertGateOverride, engineGates } from './gate-runtime.js';
 import {
-  canShow,
-  actionOptions,
-  transitionOptions,
-  vacancyReasons,
-  type GateRuntime,
-} from './transition-availability.js';
+  computeAvailableActions,
+  computeAvailableBundleBatch,
+  computeAvailableTransitions,
+  type AvailableBundle,
+} from './available-bundle-batch.js';
+import { assertGateOverride, engineGates } from './gate-runtime.js';
+import { canShow, vacancyReasons } from './transition-availability.js';
 import * as exec from './transition-execution-helpers.js';
 import { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 import { StepRunner } from '../steps/step-runner.service.js';
@@ -85,54 +85,37 @@ export class WorkflowEngine implements WorkflowEnginePort {
     return awaitingOf(tx, this.adapters.get(category), this.workflows, entityId);
   }
 
-  async available(
+  available(
     tx: TransactionClient,
     entityId: string,
     category: ProcessCategory,
     actor: WorkflowActor,
   ): Promise<WorkflowTransition[]> {
-    const { workflow, subject } = await this.context(tx, entityId, category, actor);
-    const gates = await engineGates(
-      this.conditions,
-      tx,
-      workflow,
-      subject,
-      entityId,
-      category,
-      actor,
-      true,
-    );
-    // Матрица «актор — утверждающий» (#430) видит живые причины проверок
-    // (#635): непройденная проверка целевой кнопки не делает актора
-    // утверждающим (в available причины уже вычислены).
-    return this.options(
-      workflow,
-      subject,
-      approverContext(workflow, subject, gates.validatorReason),
-      gates,
-    );
+    return computeAvailableTransitions(this.readDeps(), tx, entityId, category, actor);
   }
 
-  /** Действия текущего статуса для панели карточки (#633): видимые актору,
-   *  свои раньше «из любого», окно — если включено. */
-  async availableActions(
+  /** Действия текущего статуса для панели карточки (#633). */
+  availableActions(
     tx: TransactionClient,
     entityId: string,
     category: ProcessCategory,
     actor: WorkflowActor,
   ): Promise<WorkflowAction[]> {
-    const { workflow, subject } = await this.context(tx, entityId, category, actor);
-    const gates = await engineGates(
-      this.conditions,
-      tx,
-      workflow,
-      subject,
-      entityId,
-      category,
-      actor,
-      true,
-    );
-    return actionOptions(workflow, subject, gates);
+    return computeAvailableActions(this.readDeps(), tx, entityId, category, actor);
+  }
+
+  /** Батч-вычисление переходов, действий и кнопок сбора для страницы записей (PERF-01). */
+  availableBundleBatch(
+    tx: TransactionClient,
+    entityIds: readonly string[],
+    category: ProcessCategory,
+    actor: WorkflowActor,
+  ): Promise<Map<string, AvailableBundle>> {
+    return computeAvailableBundleBatch(this.readDeps(), tx, entityIds, category, actor);
+  }
+
+  private readDeps() {
+    return { workflows: this.workflows, adapters: this.adapters, conditions: this.conditions };
   }
 
   async execute(
@@ -550,32 +533,10 @@ export class WorkflowEngine implements WorkflowEnginePort {
     );
   }
 
-  private options(
-    workflow: LoadedWorkflow,
-    subject: EngineSubject,
-    ctx: TargetContext,
-    gates?: GateRuntime,
-  ): WorkflowTransition[] {
-    return transitionOptions(workflow, subject, ctx, (id) => this.stage(workflow, id), gates);
-  }
-
-  /** Условия «кто» без обхода, вакансия и видимость кнопки — в
-   *  transition-availability.ts (#433): движок только применяет. */
-
   private stage(workflow: LoadedWorkflow, id: string): StageRow {
     const stage = workflow.stages.find((s) => s.id === id);
     if (!stage) throw DomainException.notFound('Stage not found');
     return stage;
-  }
-
-  private async context(
-    tx: TransactionClient,
-    entityId: string,
-    category: ProcessCategory,
-    actor: WorkflowActor,
-  ): Promise<{ workflow: LoadedWorkflow; subject: EngineSubject }> {
-    const subject = await this.subjectWithPermissions(tx, entityId, category, actor);
-    return { workflow: await this.workflows.load(subject.workflowId, tx), subject };
   }
 
   /** Субъект адаптера + права актора: условия `permission` проверяет движок,
