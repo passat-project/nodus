@@ -25,7 +25,7 @@ description: "Выпуск релиза Nodus и обновление прода
 | Тег `vX.Y.Z` на `main` | git | Неизменяемый коммит, который **сейчас на проде** (никогда не перезаписывается). Следующий выпуск считается от последнего тега |
 | `releases/<X.Y.Z>.json` | `apps/web/src/features/whats-new/releases/` | Тексты для пользователей; попадают в бандл сборкой, последний по semver = «новое обновление» и источник `/version.json` (#1038). В тихом патче **не** создаётся (поэтому в уже открытых вкладках не сработает ни окно «Что нового», ни плашка «Портал обновился» — обновление подтянется при перезагрузке/следующем входе) |
 | GitHub Release | `gh release` | Технический changelog для разработчиков (все коммиты — создаётся **всегда**, включая тихие патчи) |
-| Прод | docker-контур `nodus_*` на этом хосте, `:3000` + `nodus.by` | Собирается из образов GHCR по тегу; процедура — `docs/runbooks/prod-update.md` |
+| Прод | выделенный Linux-сервер `nodus-server` (`/srv/nodus`), контейнеры `nodus_*` | Собирается из образов GHCR по тегу; выкатка кнопкой `passat-project/nodus-ops` (`deploy-portal.yml`) или по `ssh nodus-server`; процедура — `docs/runbooks/prod-update.md` |
 
 **Версия (semver, ADR-0004):** до пилота `0.x`; в обычном релизе есть хоть одно
 `new` → минор (`0.3.0` → `0.4.0`), только улучшения/исправления → патч
@@ -145,10 +145,7 @@ node .agents/skills/nodus-release/scripts/release-changes.mjs --to v0.2.0 --chan
 
 ### 6. Выкатить — `docs/runbooks/prod-update.md`
 
-Коротко: по тегу CI собрал образы (workflow `images`, три образа в GHCR) →
-`node scripts/prod-deploy.mjs --version X.Y.Z` → миграции БД применяет сам api
-при старте. На хосте ничего не собирается (ADR-0036), выкатка — `pull` + `up`,
-откат — та же команда с предыдущей версией.
+Коротко: по тегу CI собрал образы (workflow `images`, три образа в GHCR) → запуск кнопки `deploy-portal.yml` в приватном `passat-project/nodus-ops` (`gh workflow run deploy-portal.yml -R passat-project/nodus-ops -f version=X.Y.Z`) либо по `ssh nodus-server` команда `node /opt/nodus-repo/scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus` → миграции БД применяет сам api при старте. На сервере ничего не собирается (ADR-0036), выкатка — `pull` + `up`, откат — та же кнопка/команда с предыдущей версией.
 
 ### 7. Смок (только чтение — пробы и создание данных на проде запрещены)
 
