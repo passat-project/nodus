@@ -19,16 +19,16 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
-import { z } from 'zod';
 import {
   departmentNodeSchema,
+  departmentTreeQuerySchema,
   type AuthUser,
   createDepartmentSchema,
   Permission,
   updateDepartmentSchema,
   type CreateDepartmentDto,
   type DepartmentNode,
-  type OrgUnitKind,
+  type DepartmentTreeQuery,
   type UpdateDepartmentDto,
 } from '@nodus/contracts';
 
@@ -40,15 +40,6 @@ import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { DepartmentsService } from './departments.service.js';
 
-const treeQuerySchema = z.object({
-  kind: z.literal('management').default('management'),
-});
-
-/** Создание — только управленческая структура: юридические справочники удалены (#1060). */
-const createBodySchema = createDepartmentSchema.extend({
-  kind: z.literal('management').default('management'),
-});
-
 /** Оргструктура (`/api/v1/directory/departments`): дерево, CRUD, удаление. */
 @ApiTags('directory')
 @ApiBearerAuth()
@@ -58,14 +49,15 @@ export class DepartmentsController {
 
   @Get('tree')
   @RequirePermissions(Permission.DIRECTORY_READ)
-  @ApiOperation({ summary: 'Дерево оргструктуры (управленческое или юридическое)' })
+  @ApiOperation({ summary: 'Дерево управленческой оргструктуры' })
   @ApiOkResponse({ standardSchema: departmentNodeSchema, isArray: true })
   @ApiErrors(400, 401, 403)
   tree(
-    @Query({ schema: treeQuerySchema, pipes: [new ZodValidationPipe(treeQuerySchema)] })
-    query: {
-      kind: OrgUnitKind;
-    },
+    @Query({
+      schema: departmentTreeQuerySchema,
+      pipes: [new ZodValidationPipe(departmentTreeQuerySchema)],
+    })
+    query: DepartmentTreeQuery,
   ): Promise<DepartmentNode[]> {
     return this.departmentsService.getTree(query.kind);
   }
@@ -93,8 +85,8 @@ export class DepartmentsController {
   @ApiIdempotencyKey()
   create(
     @Body({
-      schema: createBodySchema,
-      pipes: [new ZodValidationPipe(createBodySchema)],
+      schema: createDepartmentSchema,
+      pipes: [new ZodValidationPipe(createDepartmentSchema)],
     })
     dto: CreateDepartmentDto,
     @GetUser() actor: AuthUser,

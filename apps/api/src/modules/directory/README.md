@@ -23,9 +23,9 @@
 | `POST/DELETE /users/me/avatar`                                  | auth               | Аватар СВОЕГО профиля: multipart → WebP-дериват (#186)                                       |
 | `POST /users`, `PATCH /users/:id`, `POST /users/:id/deactivate` | directory.manage   | Управление сотрудниками; PATCH принимает частичный `customFields` (null — очистить, #814)    |
 | `POST /users/:id/activate`                                      | directory.manage   | Возврат уволенного в работу (AUD-016)                                                        |
-| `GET /departments/tree?kind=`                                   | directory.read     | Дерево оргструктуры (head/deputy/memberCount)                                                |
+| `GET /departments/tree`                                         | directory.read     | Дерево управленческой оргструктуры (head/deputy/memberCount)                                 |
 | `POST/PATCH/DELETE /departments/:id`                            | directory.manage   | Управление деревом; удаление — с переносом детей и сотрудников                               |
-| `GET /positions?kind=`, `POST`, `PATCH /:id`, `DELETE /:id`     | read / manage      | Справочник должностей                                                                        |
+| `GET /positions`, `POST`, `PATCH /:id`, `DELETE /:id`           | read / manage      | Справочник управленческих должностей                                                         |
 | `POST /positions/:id/reassign`                                  | directory.manage   | Перевести всех сотрудников (перед удалением)                                                 |
 | `GET /roles`, `POST`, `PATCH /:id`, `DELETE /:id`               | read / role.manage | Роли и состав прав                                                                           |
 | `PUT/DELETE /roles/:id/permissions/:permission`                 | role.manage        | Точечная выдача/отзыв права (#379, идемпотентно)                                             |

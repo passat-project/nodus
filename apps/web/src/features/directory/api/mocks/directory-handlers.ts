@@ -3,6 +3,7 @@ import {
   createPositionSchema,
   ErrorCode,
   listUsersQuerySchema,
+  positionListQuerySchema,
   reassignPositionSchema,
   updateMyProfileSchema,
   updatePositionSchema,
@@ -48,8 +49,14 @@ export const directoryHandlers = [
   // до contract-миграции. Удаление/переназначение — как на сервере.
   http.get('/api/v1/directory/positions', ({ request }) => {
     const url = new URL(request.url);
-    const kind = url.searchParams.get('kind') === 'legal' ? 'legal' : 'management';
-    return HttpResponse.json(positionState.filter((position) => position.kind === kind));
+    const query = positionListQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+    if (!query.success) {
+      return HttpResponse.json(
+        { code: 'VALIDATION_FAILED', message: 'Only management positions are supported' },
+        { status: 400 },
+      );
+    }
+    return HttpResponse.json(positionState.filter((position) => position.kind === query.data.kind));
   }),
   http.post('/api/v1/directory/positions', async ({ request }) => {
     const parsed = createPositionSchema.safeParse(await request.json());

@@ -20,11 +20,19 @@ export type Position = z.infer<typeof positionSchema>;
 
 export const createPositionSchema = z.object({
   name: z.string().trim().min(1).max(256),
-  kind: orgUnitKindSchema.default('management'),
+  /** Только управленческая структура: юридические справочники удалены (#1060). */
+  kind: z.literal('management').default('management'),
   sortOrder: z.number().int().min(0).default(0),
 });
 
 export type CreatePositionDto = z.infer<typeof createPositionSchema>;
+
+/** Список должностей — только управленческая структура (#1060). */
+export const positionListQuerySchema = z.object({
+  kind: z.literal('management').default('management'),
+});
+
+export type PositionListQuery = z.infer<typeof positionListQuerySchema>;
 
 /**
  * Правка должности: только присланные поля. Не `createPositionSchema.partial()`

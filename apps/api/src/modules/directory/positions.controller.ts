@@ -11,14 +11,15 @@ import {
 import { z } from 'zod';
 import {
   positionSchema,
+  positionListQuerySchema,
   type AuthUser,
   createPositionSchema,
   Permission,
   reassignPositionSchema,
   updatePositionSchema,
   type CreatePositionDto,
-  type OrgUnitKind,
   type Position,
+  type PositionListQuery,
   type ReassignPositionDto,
   type UpdatePositionDto,
 } from '@nodus/contracts';
@@ -30,15 +31,6 @@ import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { PositionsService } from './positions.service.js';
-
-const listQuerySchema = z.object({
-  kind: z.literal('management').default('management'),
-});
-
-/** Создание — только управленческая структура: юридические справочники удалены (#1060). */
-const createBodySchema = createPositionSchema.extend({
-  kind: z.literal('management').default('management'),
-});
 
 /** Должности (`/api/v1/directory/positions`): справочник, CRUD, удаление. */
 @ApiTags('directory')
@@ -53,10 +45,11 @@ export class PositionsController {
   @ApiOkResponse({ standardSchema: positionSchema, isArray: true })
   @ApiErrors(400, 401, 403)
   list(
-    @Query({ schema: listQuerySchema, pipes: [new ZodValidationPipe(listQuerySchema)] })
-    query: {
-      kind: OrgUnitKind;
-    },
+    @Query({
+      schema: positionListQuerySchema,
+      pipes: [new ZodValidationPipe(positionListQuerySchema)],
+    })
+    query: PositionListQuery,
   ): Promise<Position[]> {
     return this.positionsService.list(query.kind);
   }
@@ -69,7 +62,7 @@ export class PositionsController {
   @ApiErrors(400, 401, 403, 409)
   @ApiIdempotencyKey()
   create(
-    @Body({ schema: createBodySchema, pipes: [new ZodValidationPipe(createBodySchema)] })
+    @Body({ schema: createPositionSchema, pipes: [new ZodValidationPipe(createPositionSchema)] })
     dto: CreatePositionDto,
     @GetUser() actor: AuthUser,
   ): Promise<Position> {
