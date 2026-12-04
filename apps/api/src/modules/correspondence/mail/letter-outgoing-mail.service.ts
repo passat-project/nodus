@@ -1,7 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  CORRESPONDENCE_EVENTS,
   DELIVERY_METHOD_DICTIONARY_CODE,
   DELIVERY_METHOD_EMAIL_CODE,
+  type DomainEvent,
+  type DomainEventHandler,
   type LetterDeliveryMailInput,
 } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
@@ -75,7 +78,8 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
     recordId?: string,
   ): Promise<void> {
     const letter = await this.letters.findDetailById(letterId);
-    if (!letter || letter.deletedAt !== null) return;
+    // DATA-11: защита от повторной отправки уже отправленного письма.
+    if (!letter || letter.deletedAt != null || letter.sentAt != null) return;
     const attachments = await this.letters.attachments(letterId);
     const byId = new Map(attachments.map((a) => [a.id, a]));
     const attachmentFileIds = input.attachmentIds
@@ -127,9 +131,13 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
     await this.txRunner.run(async (tx) => {
       await this.letters.lock(tx, job.letterId!);
       const letter = await this.letters.findDetailById(job.letterId!, tx);
-      if (!letter || letter.deletedAt !== null) return;
+      if (!letter || letter.deletedAt != null || letter.sentAt != null) return;
       const stages = await this.catalog.liveStages(letter.workflowId);
-      const sentStage = stages.find((s) => s.code === 'sent');
+      // DATA-11: сначала системный код `sent`, при переименовании/кастомном маршруте —
+      // fallback на финальную успешную стадию (`closed` + `success`).
+      const sentStage =
+        stages.find((s) => s.code === 'sent') ??
+        stages.find((s) => s.systemState === 'closed' && s.outcome === 'success');
       if (!sentStage || letter.stageId === sentStage.id) return;
 
       await this.letters.update(tx, letter.id, {
@@ -159,7 +167,10 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
       const letter = await this.letters.findDetailById(job.letterId!, tx);
       if (!letter || letter.deletedAt !== null) return;
       const stages = await this.catalog.liveStages(letter.workflowId);
-      const readyStage = stages.find((s) => s.code === 'ready_to_send');
+      // DATA-11: fallback на активную стадию при отсутствии системного кода `ready_to_send`.
+      const readyStage =
+        stages.find((s) => s.code === 'ready_to_send') ??
+        stages.find((s) => s.systemState === 'active' && s.id !== letter.stageId);
       await this.letters.update(tx, letter.id, { sendError: errorMessage });
       if (!readyStage || letter.stageId === readyStage.id) return;
 
@@ -182,5 +193,31 @@ export class LetterOutgoingMailService implements SmtpOutboxCallbacks {
       DELIVERY_METHOD_EMAIL_CODE,
     );
     return item?.id ?? null;
+  }
+}
+
+/** Outbox-страховка постановки исходящего в SMTP-очередь (DATA-11): идемпотентна по jobId. */
+@Injectable()
+export class LetterSendRequestedHandler implements DomainEventHandler<{
+  letterId: string;
+  actorId: string;
+  deliveryMail: LetterDeliveryMailInput;
+  transitionRecordId?: string;
+}> {
+  static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_SEND_REQUESTED;
+
+  constructor(private readonly outgoingMail: LetterOutgoingMailService) {}
+
+  async handle(
+    event: DomainEvent<{
+      letterId: string;
+      actorId: string;
+      deliveryMail: LetterDeliveryMailInput;
+      transitionRecordId?: string;
+    }>,
+  ): Promise<void> {
+    const { letterId, actorId, deliveryMail, transitionRecordId } = event.payload;
+    if (!letterId || !deliveryMail) return;
+    await this.outgoingMail.enqueueForLetter(letterId, actorId, deliveryMail, transitionRecordId);
   }
 }

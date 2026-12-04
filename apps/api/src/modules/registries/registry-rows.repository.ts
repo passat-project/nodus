@@ -129,6 +129,27 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.findMany({ where: { id: { in: [...ids] } } });
   }
 
+  /** Блокировка одной строки реестра `FOR UPDATE` для исключения Lost Update JSONB (DATA-03). */
+  async lockForUpdate(tx: TransactionClient, registryId: string, rowId: string): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM registry_rows
+      WHERE id = ${rowId}::uuid AND registry_id = ${registryId}::uuid
+      FOR UPDATE`;
+    return rows.length > 0;
+  }
+
+  /** Блокировка нескольких строк реестра в стабильном порядке `ORDER BY id ASC` (DATA-03). */
+  async lockManyForUpdate(tx: TransactionClient, rowIds: readonly string[]): Promise<string[]> {
+    const unique = [...new Set(rowIds)].sort();
+    if (unique.length === 0) return [];
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text AS id FROM registry_rows
+      WHERE id = ANY(${unique}::uuid[])
+      ORDER BY id ASC
+      FOR UPDATE`;
+    return rows.map((row) => row.id);
+  }
+
   /** Поиск одной строки по UUID и реестру. */
   findById(
     registryId: string,

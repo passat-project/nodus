@@ -118,6 +118,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       return data.ruleIds.map((ruleId) => ({ ruleId, status: 'duplicate' }));
     }
     const outcomes: RuleRunOutcome[] = [];
+    let transientFailure: unknown = null;
     for (const ruleId of data.ruleIds) {
       try {
         outcomes.push({
@@ -125,13 +126,14 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
           status: await this.runRule(data, ruleId, rules.get(ruleId), payload),
         });
       } catch (error) {
-        // Сбой вне журнала (БД недоступна, сломался откат): остальные правила
-        // события всё равно выполняются — иначе одно правило останавливало бы
-        // настройку целиком.
+        // Сбой вне журнала (БД недоступна, deadlock): даём отработать соседям,
+        // затем пробрасываем для retry BullMQ (выполненные правила пропустятся по findRun, DATA-12).
         this.logger.warn({ ruleId, recordId: data.recordId, err: error }, 'Запуск правила упал');
         outcomes.push({ ruleId, status: 'failed' });
+        transientFailure ??= error;
       }
     }
+    if (transientFailure) throw transientFailure;
     return outcomes;
   }
 

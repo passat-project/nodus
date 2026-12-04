@@ -140,6 +140,9 @@ export class TaskEditService {
       // первым шагом, до строки задачи (единый порядок, иначе deadlock 40P01).
       const lockProjectId = body.projectId !== undefined ? body.projectId : row.projectId;
       if (lockProjectId) await this.projects.lockProject(tx, lockProjectId);
+      // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи (единый
+      // порядок с TaskFieldsWriter — исключает AB-BA deadlock 40P01).
+      if (body.parentId !== undefined) await this.repo.lockTree(tx);
       // Смена ответственного при открытом раунде (#434, security): проверка
       // идёт под FOR UPDATE и по свежей строке — иначе параллельный старт
       // раунда оставит старого ответственного в сборе.
@@ -157,7 +160,10 @@ export class TaskEditService {
       const changingAssignee =
         body.assigneeId !== undefined && body.assigneeId !== fresh.assigneeId;
       if (targetProjectId && (changingProject || changingAssignee)) {
-        if (changingProject) await this.projects.assertTaskProjectVisible(user, body.projectId!);
+        // DATA-02: передаём tx внутрь проверок под FOR UPDATE — не занимаем 2-е соединение пула.
+        if (changingProject) {
+          await this.projects.assertTaskProjectVisible(user, body.projectId!, tx);
+        }
         await this.projects.assertMembersAllowed(
           targetProjectId,
           changingProject
@@ -169,6 +175,7 @@ export class TaskEditService {
                 ...fresh.participants.filter((p) => p.role === 'coexecutor').map((p) => p.userId),
               ]
             : [assigneeAfter],
+          tx,
         );
       }
       if (fields.length > 0 || hasCustomFields) {

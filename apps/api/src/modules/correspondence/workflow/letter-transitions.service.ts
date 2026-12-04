@@ -140,18 +140,32 @@ export class LetterTransitionsService {
           },
         );
         transitionRecordId = execution.recordId;
+        // DATA-11: фиксируем запрос SMTP-отправки в outbox В ТОЙ ЖЕ транзакции,
+        // чтобы рестарт API после коммита или краткий сбой Redis не оставил письмо
+        // зависшим в статусе «Отправляется».
+        if (body.form?.deliveryMail) {
+          await this.eventBus.emit(
+            tx,
+            CORRESPONDENCE_EVENTS.LETTER_SEND_REQUESTED,
+            {
+              letterId,
+              actorId: user.id,
+              deliveryMail: body.form.deliveryMail,
+              transitionRecordId: execution.recordId,
+            },
+            { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
+          );
+        }
       });
     } catch (error) {
       throw await this.explain(user, letterId, body, error);
     }
-    // После коммита перехода «Отправить по почте» ставим задание в BullMQ (#464).
+    // Быстрый путь после коммита с тем же идемпотентным jobId (#464, DATA-11);
+    // при сбое Redis outbox-обработчик LETTER_SEND_REQUESTED повторит постановку.
     if (body.form?.deliveryMail && this.outgoingMail) {
-      await this.outgoingMail.enqueueForLetter(
-        letterId,
-        user.id,
-        body.form.deliveryMail,
-        transitionRecordId,
-      );
+      await this.outgoingMail
+        .enqueueForLetter(letterId, user.id, body.form.deliveryMail, transitionRecordId)
+        .catch(() => undefined);
     }
     const [letter, transitions] = await Promise.all([
       this.query.detail(user, letterId),

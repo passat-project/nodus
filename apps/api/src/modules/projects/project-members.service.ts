@@ -142,16 +142,14 @@ export class ProjectMembersService {
   }
 
   /** Пересчёт источника `task` открытого проекта по событию задачи (Р2);
-   *  идемпотентен, вне транзакции отправителя. */
+   *  идемпотентен, читает состав задач ВНУТРИ транзакции под локом проекта (DATA-08). */
   async recomputeTaskSource(projectId: string): Promise<void> {
-    const project = await this.projects.findById(projectId);
-    if (!project || project.visibility !== 'open') return;
-    const members = await this.tasks.membersOf(projectId);
     await this.txRunner.run(async (tx) => {
       // Под блокировкой: если проект успел уйти в секретный — состав из
-      // задач не возвращаем (иначе re-flip вернул бы всех держателей ролей).
+      // задач не возвращаем; снимок задач читаем в той же tx (без stale read).
       const locked = await this.projects.lockForUpdate(tx, projectId);
       if (!locked || locked.visibility !== 'open') return;
+      const members = await this.tasks.membersOf(projectId, tx);
       const { added, removed } = await this.participants.replaceTaskSource(tx, projectId, members);
       if (added.length > 0 || removed.length > 0) {
         await emitRosterSynced(this.deps, tx, projectId, [...new Set([...added, ...removed])]);

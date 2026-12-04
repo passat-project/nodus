@@ -214,6 +214,19 @@ export class RegistryRowsService {
     }
 
     return this.txRunner.run(async (tx) => {
+      // DATA-03: блокируем строку реестра `FOR UPDATE` до чтения JSONB, чтобы
+      // конкурентные правки разных колонок не затирали значения друг друга.
+      if (typeof this.rows.lockForUpdate === 'function') {
+        const lockedRow = await this.rows.lockForUpdate(tx, registry.id, rowId);
+        if (!lockedRow) {
+          throw new DomainException(
+            ErrorCode.REGISTRY_NOT_FOUND,
+            'Registry row not found',
+            undefined,
+            404,
+          );
+        }
+      }
       const current = await this.rows.findById(registry.id, rowId, tx);
       if (!current || !(await this.access.isRowContextVisible(current, user, { fresh: true }))) {
         throw new DomainException(
@@ -251,7 +264,21 @@ export class RegistryRowsService {
 
       assertRequiredFormSlots(registry, defs, next);
 
-      const updated = await this.rows.updateCustomFields(rowId, next as Prisma.InputJsonValue, tx);
+      let updated: Awaited<ReturnType<typeof this.rows.updateCustomFields>>;
+      try {
+        updated = await this.rows.updateCustomFields(rowId, next as Prisma.InputJsonValue, tx);
+      } catch (error) {
+        // Конкурентное удаление строки (P2025) → штатный 404 вместо 500 (DATA-03).
+        if ((error as { code?: string }).code === 'P2025') {
+          throw new DomainException(
+            ErrorCode.REGISTRY_NOT_FOUND,
+            'Registry row not found',
+            undefined,
+            404,
+          );
+        }
+        throw error;
+      }
       await this.eventBus.emit(
         tx,
         REGISTRY_EVENTS.ROW_UPDATED,

@@ -159,12 +159,12 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     return { visibleProjectIds: [], hiddenProjectIds: secretIds };
   }
 
-  private async buildScope(actor: ProjectActor): Promise<ProjectViewScope> {
-    const myProjectIds = await this.projects.participantProjectIds(actor.id);
+  private async buildScope(actor: ProjectActor, tx?: TransactionClient): Promise<ProjectViewScope> {
+    const myProjectIds = await this.projects.participantProjectIds(actor.id, tx);
     const mine = new Set(myProjectIds);
     const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
-    const openIds = await this.projects.openProjectIds();
-    const secretIds = await this.projects.secretProjectIds();
+    const openIds = await this.projects.openProjectIds(tx);
+    const secretIds = await this.projects.secretProjectIds(tx);
     const visible = seeSecret
       ? [...new Set([...openIds, ...secretIds])]
       : [...new Set([...openIds, ...myProjectIds])];
@@ -219,11 +219,14 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     };
   }
 
-  async assertTaskProjectVisible(actor: ProjectActor, projectId: string): Promise<void> {
+  async assertTaskProjectVisible(
+    actor: ProjectActor,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (!(await this.enabled())) return;
-    // Валидация записи — БЕЗ кэша: «создал проект → сразу задача» не должна
-    // зависеть от TTL/доставки инвалидации (фиды — кэшированный путь).
-    const scope = await this.buildScope(actor);
+    // Валидация записи — БЕЗ кэша; при наличии `tx` читаем внутри транзакции (DATA-02).
+    const scope = await this.buildScope(actor, tx);
     if (!scope.visibleProjectIds.includes(projectId)) {
       // Без оракула секретности: скрытый и несуществующий — один ответ (Т1).
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
@@ -231,7 +234,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
       });
     }
     // Архив — заморозка: новые задачи в архивный проект не создаются (Р1).
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (!project || project.status === 'archived') {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', {
         projectId,
@@ -239,9 +242,9 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async assertProjectAttachable(projectId: string): Promise<void> {
+  async assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void> {
     if (!(await this.enabled())) return;
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (!project) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
         projectId,
@@ -255,9 +258,13 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async assertMembersAllowed(projectId: string, userIds: readonly string[]): Promise<void> {
+  async assertMembersAllowed(
+    projectId: string,
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (!(await this.enabled())) return;
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (!project) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
         projectId,
@@ -272,7 +279,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     if (project.visibility !== 'secret') return;
     const unique = [...new Set(userIds)];
     if (unique.length === 0) return;
-    const rows = await this.participants.rowsOfProject(projectId);
+    const rows = await this.participants.rowsOfProject(projectId, tx);
     // Наблюдатель секретного проекта — только просмотр (Р2): получать задачи
     // (и права правки) он не может; участники для назначения — руководство,
     // member и task-источники.
@@ -289,9 +296,13 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async projectTaskRights(actorId: string, projectId: string): Promise<{ supervisor: boolean }> {
+  async projectTaskRights(
+    actorId: string,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<{ supervisor: boolean }> {
     if (!(await this.enabled())) return { supervisor: false };
-    return { supervisor: await this.participants.isManagement(projectId, actorId) };
+    return { supervisor: await this.participants.isManagement(projectId, actorId, tx) };
   }
 
   async lockProject(
@@ -309,18 +320,22 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     await this.nodes.lockStructure(tx, projectId);
   }
 
-  async assertNodeAllowed(projectId: string, nodeId: string): Promise<void> {
+  async assertNodeAllowed(
+    projectId: string,
+    nodeId: string,
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (!(await this.enabled())) return;
     // Архив — заморозка структуры (симметрично loadForStructureManage):
     // задача не переставляется по зафиксированному дереву. Снятие узла
     // (nodeId=null) сюда не приходит — вынос из структуры не блокируется.
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (project?.status === 'archived') {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', { projectId });
     }
     // Без оракула: чужой проект, чужой узел и несуществующий узел — один
     // ответ (узел структуры не раскрывает соседние проекты).
-    const node = await this.nodes.findById(nodeId);
+    const node = await this.nodes.findById(nodeId, tx);
     if (!node || node.projectId !== projectId) {
       throw new DomainException(ErrorCode.PROJECT_NODE_INVALID, 'Node is not available', {
         nodeId,

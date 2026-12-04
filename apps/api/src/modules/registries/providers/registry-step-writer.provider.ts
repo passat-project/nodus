@@ -186,8 +186,23 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       );
     }
     const results: StepRegistryRowResult[] = [];
+    // DATA-03: блокируем все целевые строки в стабильном порядке `FOR UPDATE` и
+    // перечитываем свежий JSONB, чтобы шаг автоматизации не затирал параллельные правки.
+    let freshTargets = targets;
+    if (typeof this.rows.lockManyForUpdate === 'function') {
+      const lockedIds = await this.rows.lockManyForUpdate(
+        tx,
+        targets.map((row) => row.id),
+      );
+      if (lockedIds.length === 0) return [];
+      const freshRows = await this.rows.findManyByIds(lockedIds, tx);
+      const byId = new Map(freshRows.map((row) => [row.id, row]));
+      freshTargets = lockedIds
+        .map((id) => byId.get(id))
+        .filter((row): row is (typeof targets)[number] => Boolean(row));
+    }
 
-    for (const row of targets) {
+    for (const row of freshTargets) {
       if (this.formulaCells && patchKeys.length > 0) {
         const locked = await this.formulaCells.lockedFieldIds(
           tx,
@@ -251,8 +266,23 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       tx,
     );
     const results: StepRegistryRowResult[] = [];
+    // DATA-03: блокируем все целевые строки в стабильном порядке `FOR UPDATE` и
+    // перечитываем свежий JSONB, чтобы шаг автоматизации не затирал параллельные правки.
+    let freshTargets = targets;
+    if (typeof this.rows.lockManyForUpdate === 'function') {
+      const lockedIds = await this.rows.lockManyForUpdate(
+        tx,
+        targets.map((row) => row.id),
+      );
+      if (lockedIds.length === 0) return [];
+      const freshRows = await this.rows.findManyByIds(lockedIds, tx);
+      const byId = new Map(freshRows.map((row) => [row.id, row]));
+      freshTargets = lockedIds
+        .map((id) => byId.get(id))
+        .filter((row): row is (typeof targets)[number] => Boolean(row));
+    }
 
-    for (const row of targets) {
+    for (const row of freshTargets) {
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (this.formulaCells) await this.formulaCells.cleanupHost(tx, 'registry_row', row.id);
       await this.rows.deleteById(row.id, tx);

@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { FormulaHostKind } from '@nodus/contracts';
 import { CUSTOM_FIELD_EVENTS } from '@nodus/contracts';
 
+import { withSavepoint } from '../../../core/database/savepoint.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
@@ -60,13 +61,16 @@ export class TaskFormulaRecalcService {
       if (!outcome || outcome.silent) continue;
       if (outcome.changed) {
         try {
-          await this.writer.apply(
-            tx,
-            actor,
-            row,
-            { customFields: { [cell.fieldId]: outcome.value } },
-            ['customFields'],
-            { formulaWrite: true, foreignWrite: opts.includeActor !== true },
+          // DATA-16: SAVEPOINT изолирует ошибку БД одной ячейки от внешней транзакции (без 25P02).
+          await withSavepoint(tx, `tf_${cell.fieldId.slice(0, 8)}`, () =>
+            this.writer.apply(
+              tx,
+              actor,
+              row,
+              { customFields: { [cell.fieldId]: outcome.value } },
+              ['customFields'],
+              { formulaWrite: true, foreignWrite: opts.includeActor !== true },
+            ),
           );
         } catch (error) {
           // Сбой одной ячейки не валит партию (Р4): «ядовитая» ячейка не

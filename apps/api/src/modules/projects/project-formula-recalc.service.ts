@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
+import { withSavepoint } from '../../core/database/savepoint.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import {
   FORMULA_CELLS,
@@ -195,21 +196,24 @@ export class ProjectFormulaRecalcService {
     if (outcome.silent) return;
     if (outcome.changed) {
       try {
-        // Каскадный пересчёт: актёр-триггер в аудиторию хоста не входит —
-        // он может не иметь доступа к проекту/папке (security #632).
-        if (cell.hostKind === 'project') {
-          await this.writer.writeProject(tx, actorId, projectId, cell.fieldId, outcome.value);
-        } else {
-          await this.writer.writeNode(
-            tx,
-            actorId,
-            projectId,
-            cell.hostId,
-            cell.fieldId,
-            outcome.value,
-            { includeActor: false },
-          );
-        }
+        // DATA-16: SAVEPOINT не даёт сбою БД одной ячейки перевести батч в 25P02.
+        await withSavepoint(tx, `pf_${cell.fieldId.slice(0, 8)}`, async () => {
+          // Каскадный пересчёт: актёр-триггер в аудиторию хоста не входит —
+          // он может не иметь доступа к проекту/папке (security #632).
+          if (cell.hostKind === 'project') {
+            await this.writer.writeProject(tx, actorId, projectId, cell.fieldId, outcome.value);
+          } else {
+            await this.writer.writeNode(
+              tx,
+              actorId,
+              projectId,
+              cell.hostId,
+              cell.fieldId,
+              outcome.value,
+              { includeActor: false },
+            );
+          }
+        });
       } catch (error) {
         // Изоляция сбоев per-cell (Р4): «ядовитая» ячейка не валит партию.
         this.logger.debug(

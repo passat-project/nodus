@@ -59,12 +59,15 @@ export class ImapFlowMailClientProvider implements MailClient, OnModuleDestroy {
   async close(): Promise<void> {
     const client = this.client;
     this.client = null;
-    this.closeCallback = null;
-    this.existsCallback = null;
+    // DATA-14: НЕ сбрасываем `closeCallback` и `existsCallback` при штатном
+    // переподключении / переключении фичефлага — они регистрируются один раз
+    // при старте MailInboxService и должны продолжить работать после нового connect().
     await client?.logout().catch(() => client?.close());
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.closeCallback = null;
+    this.existsCallback = null;
     await this.close();
   }
 

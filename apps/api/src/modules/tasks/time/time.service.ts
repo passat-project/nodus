@@ -409,6 +409,10 @@ export class TimeService {
   }
 
   private async stopRunning(tx: TransactionClient, userId: string): Promise<boolean> {
+    // DATA-04: advisory-лок на пользователя сериализует конкурентные start/stop таймера.
+    if (typeof this.repo.lockUserTimer === 'function') {
+      await this.repo.lockUserTimer(tx, userId);
+    }
     const running = await this.repo.findRunningTimer(userId, tx);
     if (!running?.startedAt) return false;
     const now = new Date();
@@ -427,7 +431,8 @@ export class TimeService {
       },
       now,
     );
-    await this.repo.closeTimer(tx, running.id, now, minutes);
+    const closed = await this.repo.closeTimer(tx, running.id, now, minutes);
+    if (closed === false) return false;
     if (running.taskId) {
       const number = await this.tasks.numberOf(tx, running.taskId);
       await this.eventBus.emit(

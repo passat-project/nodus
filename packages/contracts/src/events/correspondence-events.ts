@@ -55,6 +55,8 @@ export const CORRESPONDENCE_EVENTS = {
   /** Почтовый ящик не читается после нескольких неудачных попыток
    *  (аккумулятор порога, #56, В4). */
   MAIL_SYNC_FAILED: 'correspondence.mail_sync_failed',
+  /** Запрос на постановку исходящего в SMTP-очередь (outbox-гарантия, DATA-11). */
+  LETTER_SEND_REQUESTED: 'correspondence.letter_send_requested',
   /** Исходящее письмо не отправлено (финальный провал SMTP, #56 Р7 → #464). */
   LETTER_SEND_FAILED: 'correspondence.letter_send_failed',
   /** Исходящее отправлено (почтой или иным способом, #464). */

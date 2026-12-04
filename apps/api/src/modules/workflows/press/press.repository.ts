@@ -194,6 +194,14 @@ export class PressRepository {
     });
   }
 
+  /** Отмена конкретного раунда сбора по id (DATA-07: когда в раунде не осталось активных участников). */
+  cancelRound(tx: TransactionClient, roundId: string, at: Date) {
+    return tx.pressRound.update({
+      where: { id: roundId },
+      data: { cancelledAt: at },
+    });
+  }
+
   cancelOpenRound(tx: TransactionClient, entityKind: string, entityId: string, at: Date) {
     return tx.pressRound.updateMany({
       where: { entityKind, entityId, completedAt: null, cancelledAt: null },

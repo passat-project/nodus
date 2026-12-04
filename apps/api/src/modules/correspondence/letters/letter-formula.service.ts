@@ -7,6 +7,7 @@ import {
   type FormulaResponse,
 } from '@nodus/contracts';
 
+import { withSavepoint } from '../../../core/database/savepoint.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -159,11 +160,14 @@ export class LetterFormulaService {
       if (outcome.silent) continue;
       if (outcome.changed) {
         try {
-          await this.fields.applyFormulaValues(tx, {
-            letterId,
-            values: { [cell.fieldId]: outcome.value },
-            actorId,
-          });
+          // DATA-16: SAVEPOINT изолирует ошибку БД одной формулы от всей партии писем.
+          await withSavepoint(tx, `lf_${cell.fieldId.slice(0, 8)}`, () =>
+            this.fields.applyFormulaValues(tx, {
+              letterId,
+              values: { [cell.fieldId]: outcome.value },
+              actorId,
+            }),
+          );
         } catch (error) {
           // Одна «ядовитая» ячейка не валит партию и не зацикливает событие.
           this.log.warn(

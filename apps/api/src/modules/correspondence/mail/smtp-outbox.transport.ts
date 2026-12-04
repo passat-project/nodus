@@ -213,12 +213,13 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
       }
 
       if (this.callbacks) {
-        await this.callbacks.onSent(job, result).catch((err) => {
-          this.logger.error(
-            { err, letterId: job.letterId ?? null },
-            'Ошибка пост-обработки отправки',
-          );
-        });
+        // DATA-11: email уже ушёл — повторяем запись в БД до 3 раз без повторной
+        // отправки SMTP, чтобы транзиентный сбой БД не оставил письмо в «Отправляется».
+        await this.runCallbackWithRetry(
+          () => this.callbacks!.onSent(job, result),
+          { letterId: job.letterId ?? null, messageId: result.messageId },
+          'Ошибка пост-обработки отправки',
+        );
       }
       return result;
     } catch (error) {
@@ -245,12 +246,11 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
       'Исходящее не отправлено',
     );
     if (this.callbacks) {
-      await this.callbacks.onFailed(job, trimmed).catch((err) => {
-        this.logger.error(
-          { err, letterId: job.letterId ?? null },
-          'Ошибка возврата при провале SMTP',
-        );
-      });
+      await this.runCallbackWithRetry(
+        () => this.callbacks!.onFailed(job, trimmed),
+        { letterId: job.letterId ?? null },
+        'Ошибка возврата при провале SMTP',
+      );
     }
     await this.txRunner
       .run(async (tx) => {
@@ -264,6 +264,30 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
         );
       })
       .catch(() => undefined);
+  }
+
+  /**
+   * Повторяет пост-обработку SMTP в БД до 3 раз с короткой паузой (DATA-11):
+   * письмо уже ушло по сети, поэтому нельзя перезапускать само SMTP-задание,
+   * но транзиентный сбой БД не должен оставлять письмо в «Отправляется».
+   */
+  private async runCallbackWithRetry(
+    fn: () => Promise<void>,
+    meta: Record<string, unknown>,
+    message: string,
+  ): Promise<void> {
+    const delays = [0, 200, 600];
+    let lastError: unknown;
+    for (const delay of delays) {
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      try {
+        await fn();
+        return;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    this.logger.error({ err: lastError, ...meta }, message);
   }
 
   async onModuleDestroy(): Promise<void> {
