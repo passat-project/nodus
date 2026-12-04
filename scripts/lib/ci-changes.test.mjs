@@ -20,6 +20,7 @@ describe('ci-changes (#1218)', () => {
       gateway: false,
       packages: false,
       scripts: false,
+      compose: false,
       e2e: false,
       e2e_formulas: false,
       prettier_full: false,
@@ -214,5 +215,44 @@ describe('ci-changes (#1218)', () => {
     const res = classifyCiChanges(['apps/api/src/foo.md ']);
     assert.equal(res.code, true);
     assert.equal(res.api, true);
+    assert.equal(res.compose, false);
+  });
+
+  it('правки docker-compose/infra/.env.example включают compose и scripts, не трогая тесты приложений (#1245)', () => {
+    for (const file of [
+      'docker-compose.yml',
+      'compose.prod.yaml',
+      'infra/nginx/web.conf',
+      '.env.example',
+    ]) {
+      const res = classifyCiChanges([file]);
+      assert.equal(res.code, true, `${file}: code`);
+      assert.equal(res.compose, true, `${file}: compose`);
+      assert.equal(res.scripts, true, `${file}: scripts`);
+      assert.equal(res.web, false, `${file}: web`);
+      assert.equal(res.api, false, `${file}: api`);
+      assert.equal(res.e2e, false, `${file}: e2e`);
+      assert.equal(res.has_coverage, false, `${file}: has_coverage`);
+    }
+  });
+
+  it('правка Dockerfile внутри приложения включает и слой приложения, и compose (#1245)', () => {
+    const res = classifyCiChanges(['apps/api/Dockerfile']);
+    assert.equal(res.api, true);
+    assert.equal(res.compose, true);
+    assert.equal(res.web, false);
+  });
+
+  it('правка scripts/check-compose.mjs и scripts/prod-deploy.mjs включает compose (#1245)', () => {
+    for (const file of [
+      'scripts/check-compose.mjs',
+      'scripts/lib/check-compose.mjs',
+      'scripts/prod-deploy.mjs',
+    ]) {
+      const res = classifyCiChanges([file]);
+      assert.equal(res.scripts, true, `${file}: scripts`);
+      assert.equal(res.compose, true, `${file}: compose`);
+      assert.equal(res.api, false, `${file}: api`);
+    }
   });
 });

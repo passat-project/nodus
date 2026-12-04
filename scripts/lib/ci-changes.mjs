@@ -25,6 +25,19 @@ const PRETTIER_FULL_PATTERNS = [
   /^pnpm-lock\.yaml$/,
 ];
 
+/** Файлы Docker/Compose/деплоя, правка которых включает точечную джобу `compose-check` (#1245). */
+const COMPOSE_PATTERNS = [
+  /^docker-compose.*\.ya?ml$/,
+  /^compose.*\.ya?ml$/,
+  /(^|\/)Dockerfile(\..+)?$/,
+  /^infra\//,
+  /^\.env\.example$/,
+  /^scripts\/prod-deploy\.mjs$/,
+  /^scripts\/lib\/prod-deploy.*\.mjs$/,
+  /^scripts\/check-compose\.mjs$/,
+  /^scripts\/lib\/check-compose.*\.mjs$/,
+];
+
 /**
  * Изолированные зоны монорепо с явным отображением на затронутые слои CI.
  * Любой кодовый файл, не попавший ни в одно правило ниже, включает полный прогон
@@ -73,6 +86,12 @@ const ISOLATED_ZONES = [
     layers: ['scripts', 'e2e_formulas'],
   },
   {
+    // Инфраструктурные файлы Compose/деплоя (#1245): запускают только scripts и compose-check,
+    // не гоняя тяжёлые тесты приложений и E2E.
+    pattern: /^(docker-compose.*\.ya?ml|compose.*\.ya?ml|infra\/.*|\.env\.example)$/,
+    layers: ['scripts', 'compose'],
+  },
+  {
     pattern: /^scripts\//,
     layers: ['scripts'],
   },
@@ -88,6 +107,7 @@ function fullCodeResult({ data = false } = {}) {
     gateway: true,
     packages: true,
     scripts: true,
+    compose: true,
     e2e: true,
     e2e_formulas: true,
     prettier_full: true,
@@ -105,6 +125,7 @@ function emptyResult({ data = false } = {}) {
     gateway: false,
     packages: false,
     scripts: false,
+    compose: false,
     e2e: false,
     e2e_formulas: false,
     prettier_full: false,
@@ -156,6 +177,7 @@ export function classifyCiChanges(rawFiles, { eventName = 'pull_request' } = {})
     gateway: false,
     packages: false,
     scripts: false,
+    compose: false,
     e2e: false,
     e2e_formulas: false,
     prettier_full: false,
@@ -165,6 +187,9 @@ export function classifyCiChanges(rawFiles, { eventName = 'pull_request' } = {})
   for (const file of codeFiles) {
     if (PRETTIER_FULL_PATTERNS.some((pattern) => pattern.test(file))) {
       result.prettier_full = true;
+    }
+    if (COMPOSE_PATTERNS.some((pattern) => pattern.test(file))) {
+      result.compose = true;
     }
 
     const matchedZone = ISOLATED_ZONES.find((zone) => zone.pattern.test(file));
