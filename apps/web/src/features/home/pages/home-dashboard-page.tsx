@@ -30,6 +30,7 @@ import {
   splitWidgetsIntoDualColumns,
 } from '../model/responsive-layout.js';
 import { useDashboardEditor } from '../model/use-dashboard-editor.js';
+import { normalizeDashboardTexts } from '../model/widget-metric-text.js';
 import { useWideLayoutPreference } from '../model/use-wide-layout-preference.js';
 
 /**
@@ -47,7 +48,12 @@ export function HomeDashboardPage() {
 
   const dashboardQuery = useHomeDashboard();
   const serverData = dashboardQuery.data;
-  const serverDoc = serverData?.document;
+  // Сохранённые раскладки могли остаться со старым заголовком после смены
+  // показателя (#1231): чиним известные тексты показателей при чтении.
+  const serverDoc = useMemo(
+    () => (serverData ? normalizeDashboardTexts(serverData.document) : undefined),
+    [serverData],
+  );
   const serverRevision = serverData?.revision ?? 0;
 
   const editor = useDashboardEditor(serverDoc, serverRevision);

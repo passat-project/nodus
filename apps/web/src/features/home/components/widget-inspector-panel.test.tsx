@@ -82,6 +82,82 @@ describe('WidgetInspectorPanel (#1201)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('при смене показателя рейтинга обновляет заголовок и подпись (#1231)', () => {
+    const onChange = vi.fn();
+    render(
+      <WidgetInspectorPanel
+        widget={{
+          id: 'w-l1',
+          kind: 'leaderboard',
+          title: ui.home.dashboard.templates.leaderboard.title,
+          subtitle: ui.home.dashboard.templates.leaderboard.subtitle,
+          layout: baseLayout,
+          source: 'tasks',
+          metric: 'labor_by_user',
+          period: 'inherit',
+          limit: 6,
+          tone: 'chart-3',
+        }}
+        sources={mockSources}
+        onChange={onChange}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('combobox', { name: ui.home.dashboard.inspector.fieldMetric }),
+    );
+    fireEvent.click(
+      screen.getByRole('option', { name: ui.home.dashboard.metrics.projects_top_tasks }),
+    );
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metric: 'projects_top_tasks',
+        title: ui.home.dashboard.metrics.projects_top_tasks,
+        subtitle: ui.home.dashboard.metricSubtitles.projects_top_tasks,
+      }),
+    );
+  });
+
+  it('не перезаписывает пользовательские заголовок и подпись при смене показателя', () => {
+    const onChange = vi.fn();
+    render(
+      <WidgetInspectorPanel
+        widget={{
+          id: 'w-l2',
+          kind: 'leaderboard',
+          title: 'Мой рейтинг',
+          subtitle: 'Только для отдела',
+          layout: baseLayout,
+          source: 'tasks',
+          metric: 'labor_by_user',
+          period: 'inherit',
+          limit: 6,
+          tone: 'chart-3',
+        }}
+        sources={mockSources}
+        onChange={onChange}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('combobox', { name: ui.home.dashboard.inspector.fieldMetric }),
+    );
+    fireEvent.click(
+      screen.getByRole('option', { name: ui.home.dashboard.metrics.projects_top_tasks }),
+    );
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metric: 'projects_top_tasks',
+        title: 'Мой рейтинг',
+        subtitle: 'Только для отдела',
+      }),
+    );
+  });
+
   it('позволяет выбрать открытый канал новостей через Select и настроить текст баннера', () => {
     const onChange = vi.fn();
     const { rerender } = render(
