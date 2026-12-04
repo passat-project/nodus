@@ -99,10 +99,17 @@ export function departmentHandlers(state: DepartmentMockState) {
     http.get(`/api/v1${DEPARTMENTS_TREE_PATH}`, ({ request }) => {
       const url = new URL(request.url);
       const query = departmentTreeQuerySchema.safeParse(Object.fromEntries(url.searchParams));
-      const kind = query.success ? query.data.kind : 'management';
+      if (!query.success) {
+        return HttpResponse.json(
+          { code: 'VALIDATION_FAILED', message: 'Only management tree is supported' },
+          { status: 400 },
+        );
+      }
       // Дерево — из concept-state, иначе POST/PATCH теряются на рефетче после
       // оптимистичной мутации (валидация 24.09).
-      return HttpResponse.json(buildDepartmentTree(kind, state.getUsers(), state.getDepartments()));
+      return HttpResponse.json(
+        buildDepartmentTree(query.data.kind, state.getUsers(), state.getDepartments()),
+      );
     }),
     http.post('/api/v1/directory/departments', async ({ request }) => {
       const parsed = createDepartmentSchema.safeParse(await request.json());

@@ -233,15 +233,6 @@ describe('DepartmentDialog: фокус и списки (#768)', () => {
     ).toBeTruthy();
   });
 
-  it('юрструктура формальная: подсказки о переводе нет (#946)', async () => {
-    await mount(editing, 'legal');
-
-    fireEvent.click(screen.getByLabelText(ui.employees.fieldHead));
-    fireEvent.click(screen.getByRole('button', { name: /Иванов Иван/ }));
-
-    expect(screen.queryByText(new RegExp(ui.employees.leaderTransferFromOne))).toBeNull();
-  });
-
   it('глава и зам — один сотрудник: сообщение и сохранение заблокировано (#946)', async () => {
     // Состояние узла, где глава уже в списке замов (дефект данных или правка):
     // форма обязана показать причину и заблокировать сохранение (#817).

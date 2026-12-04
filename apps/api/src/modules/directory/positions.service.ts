@@ -95,7 +95,7 @@ export class PositionsService {
       if (!target) this.failReference('targetId', 'not_found');
       if (target.kind !== source.kind) this.failReference('targetId', 'kind_mismatch');
 
-      const reassigned = await this.positions.reassignHolders(id, target.id, source.kind, tx);
+      const reassigned = await this.positions.reassignHolders(id, target.id, tx);
       await this.eventBus.emit(
         tx,
         DIRECTORY_EVENTS.POSITION_UPDATED,
