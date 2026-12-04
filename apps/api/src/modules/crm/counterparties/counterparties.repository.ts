@@ -182,6 +182,18 @@ export class CounterpartiesRepository {
     });
   }
 
+  /** Строки «проект контрагента» страницы (SEC-20): счётчик фильтруется
+   *  правилом видимости секретных проектов. */
+  async projectUsages(
+    counterpartyIds: readonly string[],
+  ): Promise<{ counterpartyId: string; sourceId: string }[]> {
+    if (counterpartyIds.length === 0) return [];
+    return this.prisma.counterpartyUsage.findMany({
+      where: { counterpartyId: { in: [...counterpartyIds] }, sourceKind: 'project' },
+      select: { counterpartyId: true, sourceId: true },
+    });
+  }
+
   /** Есть ли ссылки из писем/проектов (удаление связанной записи запрещено). */
   async hasUsages(id: string): Promise<boolean> {
     const row = await this.prisma.counterpartyUsage.findFirst({

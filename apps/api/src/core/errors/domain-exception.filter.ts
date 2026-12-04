@@ -339,6 +339,33 @@ export class DomainExceptionFilter implements ExceptionFilter {
             traceId,
           },
         };
+      case 'P2023': // невалидный UUID / формат колонки БД (OPS-06)
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          body: {
+            code: ErrorCode.VALIDATION_FAILED,
+            message: 'Invalid identifier format',
+            traceId,
+          },
+        };
+      case 'P2024': // таймаут ожидания соединения из пула БД (OPS-06)
+        return {
+          status: HttpStatus.SERVICE_UNAVAILABLE,
+          body: {
+            code: ErrorCode.INTERNAL_ERROR,
+            message: 'Service temporarily unavailable',
+            traceId,
+          },
+        };
+      case 'P2034': // конфликт сериализации / deadlock транзакции (OPS-06)
+        return {
+          status: HttpStatus.CONFLICT,
+          body: {
+            code: ErrorCode.CONFLICT,
+            message: 'Concurrent update conflict, please retry',
+            traceId,
+          },
+        };
       default:
         this.logger.error({ traceId, err: exception }, 'Unhandled Prisma error');
         return {

@@ -18,8 +18,7 @@ export const customFieldsKeys = {
 };
 
 /** Определения атрибутов портала, отфильтрованные по модулю «Где используется»
- *  (без модуля — весь реестр). Один запрос на операцию: потолок 1000 строк,
- *  кэш не нужен. */
+ *  (без модуля — весь реестр). Живость держат WS-события `custom_field.*` (PERF-15). */
 export function useCustomFieldDefinitions(module?: CustomFieldModule) {
   return useQuery({
     queryKey: customFieldsKeys.definitions(module),
@@ -27,6 +26,8 @@ export function useCustomFieldDefinitions(module?: CustomFieldModule) {
       api<CustomFieldDefinition[]>(
         `/custom-fields/definitions${module ? `?module=${module}` : ''}`,
       ),
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 }
 

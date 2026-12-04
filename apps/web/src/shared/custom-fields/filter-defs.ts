@@ -42,7 +42,12 @@ export function useCustomFieldFilterDefs<T>(
   const { data: users } = useActiveUsersList();
   const departments = useDepartmentsList();
   const projectsAvailableNow = projectsAvailable();
-  const { data: projects } = useProjectsList({ enabled: projectsAvailableNow });
+  // PERF-15: список проектов грузится только когда у модуля реально есть атрибут типа `project`.
+  const hasProjectField = useMemo(
+    () => definitions.some((definition) => definition.type === 'project'),
+    [definitions],
+  );
+  const { data: projects } = useProjectsList({ enabled: projectsAvailableNow && hasProjectField });
   const dictionaryCodes = useMemo(
     () =>
       [

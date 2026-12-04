@@ -15,14 +15,21 @@ const CONV = '00000000-0000-4000-8000-0000000000c1';
 const USER_A = '00000000-0000-4000-8000-0000000000a1';
 const USER_B = '00000000-0000-4000-8000-0000000000a2';
 
-/** io.to(room).emit(type, envelope) → список [room, type]. */
+/** io.to(room).emit(type, envelope) → список [room, type, except?]. */
 function fakeIo() {
-  const calls: { room: string; type: string; envelope: RealtimeEnvelope }[] = [];
+  const calls: { room: string; type: string; envelope: RealtimeEnvelope; except?: string }[] = [];
   const io = {
     to(room: string) {
       return {
         emit(type: string, envelope: RealtimeEnvelope) {
           calls.push({ room, type, envelope });
+        },
+        except(excluded: string) {
+          return {
+            emit(type: string, envelope: RealtimeEnvelope) {
+              calls.push({ room, type, envelope, except: excluded });
+            },
+          };
         },
       };
     },

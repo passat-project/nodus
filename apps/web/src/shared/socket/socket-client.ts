@@ -26,6 +26,7 @@ import { absencesKeys } from '../absences/absences-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { invalidateConversationLists } from '../chat/conversation-list-invalidation.js';
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
 import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js';
 import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
@@ -139,6 +140,16 @@ const conversationRoomRefs = new Map<string, number>();
 
 /** Транспортный фолбэк уже включался (revert делаем один раз за сессию). */
 let revertedToClassicUpgrade = false;
+/** Был ли хотя бы один успешный `connect` в текущей сессии (PERF-14). */
+let hasConnectedOnce = false;
+/** Таймер случайного джиттера реконнект-инвалидаций (против шторма 170 клиентов). */
+let reconnectSyncTimer: ReturnType<typeof setTimeout> | null = null;
+const RECONNECT_JITTER_MAX_MS = 1_500;
+
+function clearReconnectSync(): void {
+  if (reconnectSyncTimer !== null) clearTimeout(reconnectSyncTimer);
+  reconnectSyncTimer = null;
+}
 
 /** Повтор хендшейка, когда refresh не удался, а сессия жива (сервер
  *  недоступен / 429): экспонента 1 → 30 с, сброс на успешном connect. */
@@ -185,29 +196,32 @@ export function connectChatSocket(queryClient: QueryClient): void {
     client.io.engine.once('upgrade', () => {
       wsDebugLog('upgrade →', client.io.engine.transport.name);
     });
-    // Reconnect: догон состояния ТОЧЕЧНО (#100, закрывает «дельта-догрузку»
-    // #119): список бесед + открытые ленты (сервер — истина), полный рефеч
-    // чат-дерева не нужен — ленты применяют события по seq, дыры закрывает
-    // точечная инвалидация только ПОДПИСАННЫХ бесед; прочие кэши свежат
-    // по требованию. Пропущенные уведомления добираются дельтой журнала
-    // (мост получит событие повторной сводки — сводка рефечится в 'feed').
+    // Reconnect (PERF-14): при первом старте SPA кэш и так грузится сам —
+    // делаем только join бесед; при реальном переподключении после обрыва
+    // сглаживаем рефечи случайным джиттером (0–1.5 с) и точечным списком бесед.
+    const isReconnect = hasConnectedOnce;
+    hasConnectedOnce = true;
     invalidator?.flush();
-    void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
     for (const conversationId of joinedConversations) {
-      void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
       emitJoin(conversationId);
     }
-    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    // Таймер учёта времени (#1049): за обрыв его могли поставить на паузу
-    // или продолжить с другого устройства (события личные и пропущены) —
-    // табло и чип перечитывают состояние, не ждут staleTime.
-    void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
-    // Статусы отсутствий (#1097): догоняем пропущенные за обрыв `absence.*` события.
-    void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
-    void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
-    // Реконнект = сервер жив и, возможно, уже обновлён: подписчики реестра
-    // (#1038, детект версии портала) сверяют /version.json со сборкой.
-    notifySocketReconnect();
+    if (isReconnect) {
+      clearReconnectSync();
+      const delay = Math.floor(Math.random() * RECONNECT_JITTER_MAX_MS);
+      reconnectSyncTimer = setTimeout(() => {
+        reconnectSyncTimer = null;
+        if (socket !== client) return;
+        invalidateConversationLists(queryClient);
+        for (const conversationId of joinedConversations) {
+          void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+        }
+        void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+        void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
+        void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
+        void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
+        notifySocketReconnect();
+      }, delay);
+    }
   });
   let pendingReauth = false;
   // SEC-06 / SEC-18: сервер уведомил о смене прав или ротации пароля перед разрывом —
@@ -216,6 +230,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
     pendingReauth = true;
   });
   client.on('disconnect', (reason) => {
+    clearReconnectSync();
     status.setConnected(false);
     presenceReporter?.onDisconnect();
     wsDebugLog('disconnect:', reason);
@@ -392,6 +407,8 @@ export function disconnectChatSocket(): void {
   socket.disconnect();
   socket = null;
   clearAuthRetry();
+  clearReconnectSync();
+  hasConnectedOnce = false;
   authRetryAttempt = 0;
   presenceReporter?.dispose();
   presenceReporter = null;

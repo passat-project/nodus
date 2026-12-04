@@ -158,19 +158,29 @@ function PdfPage({
 
   useEffect(() => {
     const el = canvasRef.current?.closest('[data-pdf-page]') ?? canvasRef.current;
-    if (!el || visible) return;
+    if (!el) return;
+    // PERF-11: держим отрендеренными только страницы в окне ~±2–3 экрана;
+    // ушедшие далеко страницы освобождают битмап (`width = 0; height = 0`).
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+        const intersecting = entries.some((entry) => entry.isIntersecting);
+        setVisible(intersecting);
       },
-      { rootMargin: '600px' },
+      { rootMargin: '1200px 0px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible]);
+  }, []);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      const canvas = canvasRef.current;
+      if (canvas && (canvas.width > 0 || canvas.height > 0)) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      return;
+    }
     let cancelled = false;
     let renderTask: pdfjs.RenderTask | null = null;
     doc

@@ -61,7 +61,12 @@ export const KbMarkdownView = memo(function KbMarkdownView({
       if (trimmed.startsWith(KB_FILE_TOKEN_PREFIX)) {
         return attachmentByToken.get(trimmed)?.url ?? '';
       }
-      if (trimmed.startsWith('//')) {
+      if (
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('\\') ||
+        trimmed.startsWith('/\\') ||
+        trimmed.startsWith('\\/')
+      ) {
         return '';
       }
       if (trimmed.startsWith('/') || trimmed.startsWith('?cards=') || trimmed.startsWith('#')) {

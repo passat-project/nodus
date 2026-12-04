@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+﻿import { lazy, Suspense, useState } from 'react';
 import { Check, ChevronDown, Workflow, X, Zap } from 'lucide-react';
 import type { TaskDetail, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
 import { isFinalState, ui } from '@nodus/contracts';
@@ -16,12 +16,19 @@ import { useSubmitPress, useWithdrawPress } from '../api/press-api.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
 import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
-import { RouteViewDialog } from '../../../shared/workflow/route-view-dialog.js';
 import {
   processSlotLabels,
   ProcessButtonSlot,
   type ProcessSlotItem,
 } from '../../../shared/workflow/process-button-slot.js';
+
+/** PERF-15: ленивая подгрузка диалога «Схема маршрута», чтобы `@xyflow/react`
+ *  не попадал в стартовый бандл карточки задачи. */
+const LazyRouteViewDialog = lazy(() =>
+  import('../../../shared/workflow/route-view-dialog.js').then((m) => ({
+    default: m.RouteViewDialog,
+  })),
+);
 import { PressAnalyticsDialog, PressSubmitDialog, pressHasWindow } from './task-press-dialogs.js';
 import { TaskPressButton, TaskPressStatus } from './task-press-button.js';
 import { pressFirst, withdrawItemOf } from './task-press-withdraw.js';
@@ -296,12 +303,16 @@ export function TaskStageField({
   return (
     <>
       {runner.dialog}
-      <RouteViewDialog
-        open={routeOpen}
-        onClose={() => setRouteOpen(false)}
-        task={task}
-        transitions={transitions}
-      />
+      {routeOpen ? (
+        <Suspense fallback={null}>
+          <LazyRouteViewDialog
+            open={routeOpen}
+            onClose={() => setRouteOpen(false)}
+            task={task}
+            transitions={transitions}
+          />
+        </Suspense>
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger aria-label={ui.tasks.fieldStage} className={cn(valueChip, tone.chip)}>
           <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />

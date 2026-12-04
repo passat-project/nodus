@@ -321,9 +321,17 @@ export async function routeEnvelope(
   if (!conversationId) {
     return; // message_*/reaction/pin/thread_created без беседы — некуда маршрутизировать
   }
-  io.to(convRoom(conversationId)).emit(envelope.type, envelope);
+  const cRoom = convRoom(conversationId);
+  io.to(cRoom).emit(envelope.type, envelope);
   if (LIST_EVENTS.has(envelope.type)) {
-    emitToUsers(io, envelope, await store.memberIds(conversationId));
+    // PERF-14: сокеты, уже подписанные на комнату беседы, событие уже получили —
+    // исключаем `conv:<id>`, чтобы избежать двойной доставки и трафика.
+    const uniqueUsers = new Set(await store.memberIds(conversationId));
+    for (const userId of uniqueUsers) {
+      const target = io.to(userRoom(userId));
+      const emitter = typeof target.except === 'function' ? target.except(cRoom) : target;
+      emitter.emit(envelope.type, envelope);
+    }
   }
 }
 

@@ -61,6 +61,11 @@ export function startRunStream(
   const store = useAssistantStore.getState();
   let lastEventId = 0;
   let finished = false;
+  let networkFailures = 0;
+  let refreshedOn401 = false;
+  const MAX_NETWORK_FAILURES = 5;
+
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const run = async (): Promise<void> => {
     while (!controller.signal.aborted && !finished) {
@@ -75,6 +80,12 @@ export function startRunStream(
           credentials: 'same-origin',
           signal: controller.signal,
         });
+        // OPS-06: если access-токен истёк во время долгого прогона — один прозрачный refresh.
+        if (response.status === 401 && !refreshedOn401) {
+          refreshedOn401 = true;
+          const ok = await useAuthStore.getState().tryRefresh();
+          if (ok && !controller.signal.aborted) continue;
+        }
         if (!response.ok || !response.body) {
           finished = true;
           store.finishLive('error', {
@@ -83,6 +94,8 @@ export function startRunStream(
           });
           break;
         }
+        networkFailures = 0;
+        refreshedOn401 = false;
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         const parser = new SseFrameParser();
@@ -100,10 +113,21 @@ export function startRunStream(
         reader.releaseLock();
         if (finished) break;
         // Поток закрылся без терминального события — восстановление.
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await sleep(400);
       } catch {
         if (controller.signal.aborted) break;
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        networkFailures += 1;
+        // OPS-06: ограниченный exponential backoff при обрыве сети или оффлайне.
+        if (networkFailures >= MAX_NETWORK_FAILURES) {
+          finished = true;
+          store.finishLive('error', {
+            code: 'network_error',
+            message: 'Соединение с потоком ответа прервано',
+          });
+          break;
+        }
+        const delay = Math.min(800 * 2 ** (networkFailures - 1), 10_000);
+        await sleep(delay);
       }
     }
     if (controller.signal === activeStream?.signal) activeStream = null;
