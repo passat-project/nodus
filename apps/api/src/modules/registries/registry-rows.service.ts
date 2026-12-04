@@ -32,7 +32,7 @@ import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { RegistryAccessService } from './registry-access.service.js';
-import { registryRowEventRouting } from './registry-event-routing.js';
+import { emitRegistryRowEvent } from './registry-event-routing.js';
 import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
 import {
   assertRequiredFormSlots,
@@ -157,23 +157,13 @@ export class RegistryRowsService {
         created = { ...created, customFields: materialized.customFields as Prisma.JsonValue };
       }
 
-      await this.eventBus.emit(
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_CREATED,
-        {
-          registryId: registry.id,
-          rowId: created.id,
-          projectId,
-          nodeId,
-          taskId,
-          letterId,
-          ...registryRowEventRouting(registry.accessJson, created, user.id),
-        },
-        {
-          actorId: user.id,
-          aggregateType: 'registry_row',
-          aggregateId: created.id,
-        },
+        registry,
+        created,
+        user.id,
       );
 
       const [dto] = await this.hydrator.hydrateMany(user, registry, [created], defs, tx);
@@ -313,24 +303,14 @@ export class RegistryRowsService {
           ...materialized.changedFields.map((fid) => `cf.${fid}`),
         ]),
       ];
-      await this.eventBus.emit(
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_UPDATED,
-        {
-          registryId: registry.id,
-          rowId: updated.id,
-          projectId: updated.projectId,
-          nodeId: updated.nodeId,
-          taskId: updated.taskId,
-          letterId: updated.letterId,
-          fields: changedKeys,
-          ...registryRowEventRouting(registry.accessJson, updated, user.id),
-        },
-        {
-          actorId: user.id,
-          aggregateType: 'registry_row',
-          aggregateId: updated.id,
-        },
+        registry,
+        updated,
+        user.id,
+        { fields: changedKeys },
       );
 
       const [dto] = await this.hydrator.hydrateMany(user, registry, [updated], defs, tx);
@@ -365,19 +345,13 @@ export class RegistryRowsService {
       }
       await this.formulaCells.cleanupHost(tx, 'registry_row', rowId);
       await this.rows.deleteById(rowId, tx);
-      await this.eventBus.emit(
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_DELETED,
-        {
-          registryId: registry.id,
-          rowId: current.id,
-          projectId: current.projectId,
-          nodeId: current.nodeId,
-          taskId: current.taskId,
-          letterId: current.letterId,
-          ...registryRowEventRouting(registry.accessJson, current, user.id),
-        },
-        { actorId: user.id, aggregateType: 'registry_row', aggregateId: current.id },
+        registry,
+        current,
+        user.id,
       );
     });
   }

@@ -244,42 +244,33 @@ export class FormulaCellsService implements FormulaCells {
     return cell?.recalcDepth ?? null;
   }
 
+  /** Собирает общий набор зависимостей для чистых хелперов формул (I5). */
+  private formulaDeps() {
+    return {
+      repo: this.repo,
+      meta: this.meta,
+      context: this.context,
+      values: this.values,
+      engine: this.engine,
+    };
+  }
+
   async recalc(
     tx: TransactionClient,
     ref: FormulaCellRef,
     depth: number,
   ): Promise<FormulaRecalcOutcome> {
-    return recalcCell(
-      {
-        repo: this.repo,
-        meta: this.meta,
-        context: this.context,
-        values: this.values,
-        engine: this.engine,
-      },
-      tx,
-      ref,
-      depth,
-    );
+    return recalcCell(this.formulaDeps(), tx, ref, depth);
   }
 
-  /**
-   * Вычисление без записи (префилл окна/создания, Р12): контекст хоста,
-   * материализация под тип слота. Ошибка расчёта — пустое значение (Р13).
-   */
+  /** Вычисление без записи (префилл окна/создания, Р12): ошибка расчёта — пустое значение. */
   async evaluate(
     hostKind: FormulaHostKind,
     hostId: string,
     ast: FormulaNode,
     opts: FormulaEvaluateOptions = {},
   ): Promise<FormulaComputation> {
-    return evaluateFormula(
-      { meta: this.meta, context: this.context, values: this.values, engine: this.engine },
-      hostKind,
-      hostId,
-      ast,
-      opts,
-    );
+    return evaluateFormula(this.formulaDeps(), hostKind, hostId, ast, opts);
   }
 
   async cleanupHost(
@@ -297,19 +288,7 @@ export class FormulaCellsService implements FormulaCells {
     hostId: string,
     opts?: { placeId?: string | null },
   ): Promise<BindingValuesComputation> {
-    return computeBindingValues(
-      {
-        repo: this.repo,
-        meta: this.meta,
-        context: this.context,
-        values: this.values,
-        engine: this.engine,
-      },
-      tx,
-      hostKind,
-      hostId,
-      opts,
-    );
+    return computeBindingValues(this.formulaDeps(), tx, hostKind, hostId, opts);
   }
 
   /** Поиск целей привязки, чьи формулы привязки затронуты событием (BIZ-08). */
@@ -326,19 +305,7 @@ export class FormulaCellsService implements FormulaCells {
     override: FormulaPreviewOverride,
     tx?: TransactionClient,
   ): Promise<FormulaPreviewEntry[]> {
-    return previewCells(
-      {
-        repo: this.repo,
-        meta: this.meta,
-        context: this.context,
-        values: this.values,
-        engine: this.engine,
-      },
-      hostKind,
-      hostIds,
-      override,
-      tx,
-    );
+    return previewCells(this.formulaDeps(), hostKind, hostIds, override, tx);
   }
 
   /** Статическая проверка перед записью: блокирующие проблемы — 422 (Р13). */

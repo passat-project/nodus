@@ -20,9 +20,6 @@ import type { RegistryReader } from '../../registries/ports/registry-reader.port
 import { assertTargetsBindable } from './binding-targets.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
-import type { FieldBindingFormCleaner } from '../../projects/ports/field-binding-form-cleaner.port.js';
-import type { ProcessTypeFormCleaner } from '../../workflows/ports/process-type-form-cleaner.port.js';
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -314,47 +311,4 @@ export function nameTaken(definitionId: string, name: string): DomainException {
   });
 }
 
-/** Снятие привязки полным набором: слоты форм мест убираются синхронно
- *  (#646), чтобы required-слот удалённого/снятого атрибута не блокировал
- *  создание записи в окне outbox. */
-export async function cleanRemovedFormSlots(
-  formCleaner: FieldBindingFormCleaner,
-  current: FieldDefinitionRow,
-  next: CustomFieldBindings,
-  actorId: string,
-  tx: TransactionClient,
-  processTypeCleaner?: ProcessTypeFormCleaner,
-  registries?: RegistryReader,
-): Promise<void> {
-  const removed = current.bindings.filter(
-    (binding) =>
-      (binding.targetKind === 'project_type' && !next.projectTypeIds.includes(binding.targetId)) ||
-      (binding.targetKind === 'node_kind' && !next.nodeKindIds.includes(binding.targetId)),
-  );
-  for (const binding of removed) {
-    await formCleaner.removeFieldFromForm(
-      { kind: binding.targetKind as 'project_type' | 'node_kind', id: binding.targetId },
-      current.id,
-      actorId,
-      tx,
-    );
-  }
-  const nextRegistryIds = next.registryIds ?? [];
-  const removedRegistries = current.bindings
-    .filter((b) => b.targetKind === 'registry_kind' && !nextRegistryIds.includes(b.targetId))
-    .map((b) => b.targetId);
-  if (removedRegistries.length > 0 && registries) {
-    await registries.removeFieldFromForms(current.id, removedRegistries, tx);
-  }
-  const removedProcessTypes = current.bindings.some(
-    (b) => b.targetKind === 'process_type' && !next.processTypeIds.includes(b.targetId),
-  );
-  if (removedProcessTypes && processTypeCleaner) {
-    await processTypeCleaner.removeFieldFromCreationForms(
-      current.id,
-      actorId,
-      tx,
-      next.processTypeIds,
-    );
-  }
-}
+export { cleanRemovedFormSlots } from './definition-form-cleanup.js';

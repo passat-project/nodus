@@ -20,6 +20,7 @@ import {
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { taskListInclude, type TaskListRow } from './task-row.js';
+import { mapTaskExportRow, type TaskExportRow } from './tasks-ext.mapper.js';
 
 /** «Кто решил/когда» (#435): последнее решение человека по журналу переходов
  * (общий журнал ADR-0024 п.4 — plain UUID по конструктору сущностей, здесь
@@ -277,24 +278,7 @@ export class TasksExtRepository {
     cursor: ListExtCursor | undefined,
     limit: number,
     ctx: ListSqlContext,
-  ): Promise<{
-    rows: {
-      id: string;
-      number: number;
-      title: string;
-      stageId: string;
-      deadline: Date | null;
-      createdAt: Date;
-      assigneeId: string;
-      typeId: string;
-      projectId: string | null;
-      nodeId: string | null;
-      customFields: unknown;
-      decidedBy: string | null;
-      decidedAt: Date | null;
-    }[];
-    next: ListExtCursor | null;
-  }> {
+  ): Promise<{ rows: TaskExportRow[]; next: ListExtCursor | null }> {
     const order = orderSql(sorts, ctx);
     const keyset = cursor ? keysetAfterSql(cursor, sorts, ctx) : null;
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
@@ -321,21 +305,7 @@ export class TasksExtRepository {
     const page = hasMore ? rows.slice(0, limit) : rows;
     const lastRow = page[page.length - 1];
     return {
-      rows: page.map((row) => ({
-        id: String(row.id),
-        number: Number(row.number),
-        title: String(row.title),
-        stageId: String(row.stageId),
-        deadline: row.deadline instanceof Date ? row.deadline : null,
-        createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(String(row.createdAt)),
-        assigneeId: String(row.assigneeId),
-        typeId: String(row.typeId),
-        projectId: row.projectId === null ? null : String(row.projectId),
-        nodeId: row.nodeId === null ? null : String(row.nodeId),
-        customFields: row.customFields,
-        decidedBy: row.decidedBy === null ? null : String(row.decidedBy),
-        decidedAt: row.decidedAt instanceof Date ? row.decidedAt : null,
-      })),
+      rows: page.map(mapTaskExportRow),
       next:
         hasMore && lastRow
           ? {

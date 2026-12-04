@@ -1,24 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 import {
-  ABSENCE_BROADCAST_EVENTS,
+  CHAT_EVENTS,
   REALTIME_EVENTS,
+  chatMessageSentPayloadSchema,
   presenceStatusSchema,
   realtimeEnvelopeSchema,
   type PresenceStatus,
   type RealtimeEnvelope,
-  CHAT_EVENTS,
-  TASK_EVENTS,
-  CORRESPONDENCE_EVENTS,
-  chatMessageSentPayloadSchema,
-  CUSTOM_FIELD_CATALOG_EVENTS,
-  CUSTOM_FIELD_EVENTS,
-  DICTIONARY_CATALOG_EVENTS,
-  HOME_BROADCAST_EVENTS,
-  PROJECT_AUDIENCE_EVENTS,
-  PROJECT_CATALOG_EVENTS,
-  REGISTRY_EVENTS,
-  WORKFLOW_CATALOG_EVENTS,
 } from '@nodus/contracts';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
@@ -32,6 +21,7 @@ import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js
 import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
 import { notificationDispatched, notificationRead } from './notification-bridge.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
+import { DOMAIN_EVENTS } from './socket-domain-events.js';
 import { notifySocketReconnect } from './socket-reconnect.js';
 import { useSocketStatusStore } from './socket-status-store.js';
 import { useTypingStore } from './typing-store.js';
@@ -46,84 +36,7 @@ import { wsDebugLog } from './ws-debug.js';
  * (точка-индикатор + console-журнал, раунд 2 #104).
  */
 
-export const DOMAIN_EVENTS = [
-  'chat.message_sent',
-  'chat.message_edited',
-  'chat.message_deleted',
-  'chat.message_read',
-  'chat.message_pinned',
-  'chat.message_unpinned',
-  'chat.reaction_added',
-  'chat.reaction_removed',
-  // Опросы (#1121): голос/закрытие/правка — рефеч ленты без нового сообщения.
-  CHAT_EVENTS.POLL_VOTE,
-  CHAT_EVENTS.POLL_CLOSED,
-  CHAT_EVENTS.POLL_EDITED,
-  'chat.thread_created',
-  'chat.conversation_created',
-  // #186/#252: название/состав беседы — список и панель участников у всех
-  // (снятый участник задачи теряет её чат без F5). Были в роутере
-  // инвалидаций, но без подписки — событие до него не доходило (#311).
-  'chat.conversation_updated',
-  'chat.member_added',
-  'chat.member_removed',
-  'chat.member_role_changed',
-  // Новая версия вложения (сохранение ONLYOFFICE, #182): лента + файловые
-  // запросы рефечатся — версия подхватывается без F5.
-  'chat.attachment_updated',
-  // Избранное (#171): личные события владельца (user-комната) — витрины и
-  // звёзды-индикаторы обновляются с другого устройства без F5.
-  'chat.favorite_added',
-  'chat.favorite_removed',
-  'chat.favorite_updated',
-  // Превью ссылки дозрело (#212): карточка патчится в кэше на месте.
-  'chat.link_preview_ready',
-  // Фоновая миниатюра вложения готова (#221): плитка патчится на месте.
-  'chat.attachment_preview_ready',
-  // Стикеры (#318): корпоративные паки — всем, личные — владельцу и
-  // установившим, установка/снятие — своим устройствам (роутинг gateway).
-  CHAT_EVENTS.STICKER_PACK_CREATED,
-  CHAT_EVENTS.STICKER_PACK_UPDATED,
-  CHAT_EVENTS.STICKER_PACK_DELETED,
-  CHAT_EVENTS.STICKER_ADDED,
-  CHAT_EVENTS.STICKER_REMOVED,
-  CHAT_EVENTS.STICKER_PACK_INSTALLED,
-  CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
-  // Голосовое прослушано (#1172): user-комната — точка «не прослушано» гаснет
-  // синхронно на всех вкладках/устройствах пользователя.
-  CHAT_EVENTS.VOICE_LISTENED,
-  // Живые уведомления (#100): user-комната получает весь журнал-будил.
-  'notification.dispatch_requested',
-  'notification.read',
-  // Живые задачи (#311): весь каталог task.* (fanout в user-комнаты
-  // аудитории задачи) — доски/карточки/счётчик комментариев без F5.
-  ...Object.values(TASK_EVENTS),
-  // Каталоги «Полей», справочников, процессов и видов папок (#431/#428/#556):
-  // gateway рассылает их всем в presence, но без строки здесь событие до
-  // роутера инвалидаций не доходит и молча теряется (F6, gotcha #311).
-  ...CUSTOM_FIELD_CATALOG_EVENTS,
-  ...DICTIONARY_CATALOG_EVENTS,
-  ...WORKFLOW_CATALOG_EVENTS,
-  ...PROJECT_CATALOG_EVENTS,
-  ...PROJECT_AUDIENCE_EVENTS,
-  // Формула ячейки поставлена/снята (#632, O4): АДРЕСНОЕ событие (аудитория
-  // хоста), в каталожный список не входит — без строки здесь оно доезжало до
-  // сокета и молча терялось, обработчик `pushFormulaChangedKeys` был мёртв
-  // (A6-1). Ловушка на весь набор — `socket-client.test.ts`.
-  CUSTOM_FIELD_EVENTS.FORMULA_CHANGED,
-  // Отсутствия (#1097): gateway рассылает всем в presence — значки «в
-  // отпуске / на больничном» и график обновляются без перезагрузки.
-  ...ABSENCE_BROADCAST_EVENTS,
-  // Живые письма (#463): весь каталог correspondence.* — карточка и журналы
-  // обновляются сами. Gateway рассылает события аудитории письма, но без
-  // строки здесь они до роутера инвалидаций не доходят и молча теряются
-  // (ловушка #311, проверка — `socket-client.test.ts`).
-  ...Object.values(CORRESPONDENCE_EVENTS),
-  // Главная (#1201): обновление корпоративного дашборда у всех сотрудников.
-  ...HOME_BROADCAST_EVENTS,
-  // Реестры (CTR-05): обновление метаданных и строк реестров без F5.
-  ...Object.values(REGISTRY_EVENTS),
-] as const;
+export { DOMAIN_EVENTS };
 
 let socket: Socket | null = null;
 /** Инвалидатор доменных событий (батчер + локальное применение, раунд 3). */

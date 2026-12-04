@@ -1,7 +1,13 @@
-import type { CustomFieldValues } from '@nodus/contracts';
-import type { FormulaValue } from '@nodus/formula-engine';
-import type { FormulaDependency } from '@nodus/formula-engine';
+import type { CustomFieldValues, FormulaAggregateFrom } from '@nodus/contracts';
+import type {
+  FormulaDependency,
+  FormulaRecord,
+  FormulaResolver,
+  FormulaSingleSource,
+  FormulaValue,
+} from '@nodus/formula-engine';
 
+import type { FormulaRecordData } from '../ports/record-values.port.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 
 /** Что из окружения нужно формуле (по зависимостям AST). */
@@ -110,4 +116,58 @@ export function isSlotOverflowed(
     }
   }
   return false;
+}
+
+/**
+ * Собирает `FormulaResolver` поверх предзагруженных источников хоста (#632).
+ * Вынесено из `formula-context.service.ts` по правилу I5 (≤ 300 строк).
+ */
+export function createFormulaResolver(params: {
+  hostRecord: FormulaRecord;
+  visibleParent: () => FormulaRecordData | null;
+  nearestFolder: (kindId: string) => FormulaRecordData | null;
+  chainOf: (kindId: string) => FormulaRecordData[];
+  project: FormulaRecordData | null;
+  company: FormulaRecord;
+  refCache: ReadonlyMap<number, FormulaRecordData | null>;
+  related: ReadonlyMap<string, FormulaRecordData[]>;
+  registryLookupCache: ReadonlyMap<string, FormulaRecordData[]>;
+  toRecord: (data: FormulaRecordData | null) => FormulaRecord | null;
+}): FormulaResolver {
+  const { toRecord } = params;
+  const mapList = (rows: readonly FormulaRecordData[]): FormulaRecord[] =>
+    rows.map((row) => toRecord(row)).filter((r): r is FormulaRecord => r !== null);
+  return {
+    single: (source: FormulaSingleSource) => {
+      switch (source.kind) {
+        case 'self':
+          return params.hostRecord;
+        case 'parent_task':
+          return toRecord(params.visibleParent());
+        case 'folder_nearest':
+          return toRecord(params.nearestFolder(source.kindId));
+        case 'project':
+          return toRecord(params.project);
+        case 'company':
+          return params.company;
+        case 'ref_field':
+          return toRecord(params.refCache.get(source.field) ?? null);
+        default:
+          return null;
+      }
+    },
+    select: (from: FormulaAggregateFrom) => {
+      if (from.kind === 'folder_chain') return mapList(params.chainOf(from.kindId));
+      const { selector } = from;
+      const key =
+        selector.kind === 'subtasks'
+          ? 'subtasks'
+          : selector.kind === 'node_tasks'
+            ? 'node_tasks'
+            : `relations:${selector.relation}:${selector.direction}`;
+      return mapList(params.related.get(key) ?? []);
+    },
+    selectRegistry: (registryId: string, scope) =>
+      mapList(params.registryLookupCache.get(`${registryId}:${scope}`) ?? []),
+  };
 }

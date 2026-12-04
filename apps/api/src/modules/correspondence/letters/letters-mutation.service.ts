@@ -2,7 +2,6 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
-  OUTGOING_FIELD_IDS,
   sameCustomFieldValue,
   type AuthUser,
   type LetterDetail,
@@ -38,7 +37,7 @@ import {
   hasIncomingOnlyFields,
   registrationValuesOf,
 } from './letter-query-where.js';
-import { roundParticipantIdsFromCustomFields } from './letters-outgoing.service.js';
+import { syncOutgoingRoundParticipants } from './letter-mutation.helpers.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -197,43 +196,16 @@ export class LettersMutationService {
         confidential: body.confidential ?? fresh.confidential,
         addresseeId: (data.addresseeId as string | null | undefined) ?? fresh.addresseeId,
       };
-      if (
-        fresh.direction === 'outgoing' &&
-        (changedFieldIds.includes(OUTGOING_FIELD_IDS.approvers) ||
-          changedFieldIds.includes(OUTGOING_FIELD_IDS.signers))
-      ) {
-        const nextCf = (data.customFields ?? fresh.customFields ?? {}) as Record<string, unknown>;
-        const diff = await this.repo.replaceParticipants(
-          tx,
-          id,
-          'round',
-          roundParticipantIdsFromCustomFields(nextCf),
-        );
-        if (diff.added.length > 0 || diff.removed.length > 0) {
-          // BIZ-05: синхронизируем открытый сбор отметок при смене согласующих/подписантов
-          // (сначала syncAdded, потом syncRemoved — чтобы замена единственного участника не рвала сбор).
-          if (this.press) {
-            for (const userId of diff.added) {
-              await this.press.syncAdded(tx, 'letter', id, userId);
-            }
-            if (diff.removed.length > 0) {
-              await this.press.syncRemoved(tx, 'letter', id, diff.removed, user);
-            }
-          }
-          const partRouting = this.audience
-            ? await this.audience.routingFor(updatedForRouting, tx, [
-                ...diff.added,
-                ...diff.removed,
-              ])
-            : {};
-          await this.eventBus.emit(
-            tx,
-            CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-            { letterId: id, added: diff.added, removed: diff.removed, ...partRouting },
-            { actorId: user.id, aggregateType: 'letter', aggregateId: id },
-          );
-        }
-      }
+      await syncOutgoingRoundParticipants(
+        { repo: this.repo, eventBus: this.eventBus, press: this.press, audience: this.audience },
+        tx,
+        user,
+        id,
+        fresh,
+        updatedForRouting,
+        changedFieldIds,
+        (data.customFields ?? fresh.customFields ?? {}) as Record<string, unknown>,
+      );
       if (attachedRows !== null) await this.attached.replace(tx, id, attachedRows);
       const routing = this.audience ? await this.audience.routingFor(updatedForRouting, tx) : {};
       await this.eventBus.emit(

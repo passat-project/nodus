@@ -1,4 +1,18 @@
+import { REGISTRY_EVENTS } from '@nodus/contracts';
+
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import type { EventBus } from '../../core/events/event-bus.js';
 import { parseRegistryAccess } from './registry-access.service.js';
+import type { RegistryRowsRepository } from './registry-rows.repository.js';
+
+/** Контекстные поля строки реестра для маршрутизации и payload WS-события. */
+export interface RegistryRowEventMeta {
+  id: string;
+  projectId: string | null;
+  nodeId: string | null;
+  taskId: string | null;
+  letterId: string | null;
+}
 
 /**
  * Безопасная WS-маршрутизация события строки реестра (CTR-05):
@@ -7,12 +21,7 @@ import { parseRegistryAccess } from './registry-access.service.js';
  */
 export function registryRowEventRouting(
   accessRaw: unknown,
-  row: {
-    projectId: string | null;
-    nodeId: string | null;
-    taskId: string | null;
-    letterId: string | null;
-  },
+  row: Omit<RegistryRowEventMeta, 'id'>,
   actorId: string,
 ): { realtimeBroadcast?: true; audience?: string[] } {
   const isOpen = parseRegistryAccess(accessRaw).view.mode === 'all';
@@ -20,4 +29,57 @@ export function registryRowEventRouting(
     return { realtimeBroadcast: true };
   }
   return { audience: [actorId] };
+}
+
+/** Единый эмиттер доменных событий `registry.row_*` с безопасной маршрутизацией (I5, CTR-05). */
+export async function emitRegistryRowEvent(
+  eventBus: EventBus,
+  tx: TransactionClient,
+  type:
+    | typeof REGISTRY_EVENTS.ROW_CREATED
+    | typeof REGISTRY_EVENTS.ROW_UPDATED
+    | typeof REGISTRY_EVENTS.ROW_DELETED,
+  registry: { id: string; accessJson: unknown },
+  row: RegistryRowEventMeta,
+  actorId: string,
+  extra?: { fields?: readonly string[]; via?: string },
+): Promise<void> {
+  await eventBus.emit(
+    tx,
+    type,
+    {
+      registryId: registry.id,
+      rowId: row.id,
+      projectId: row.projectId,
+      nodeId: row.nodeId,
+      taskId: row.taskId,
+      letterId: row.letterId,
+      ...(extra?.fields ? { fields: extra.fields } : {}),
+      ...(extra?.via ? { via: extra.via } : {}),
+      ...registryRowEventRouting(registry.accessJson, row, actorId),
+    },
+    { actorId, aggregateType: 'registry_row', aggregateId: row.id },
+  );
+}
+
+/**
+ * Блокирует целевые строки реестра в стабильном порядке `FOR UPDATE` и перечитывает
+ * свежий JSONB, чтобы шаг автоматизации не затирал параллельные правки (DATA-03).
+ */
+export async function lockAndReloadRegistryRows<T extends { id: string }>(
+  rowsRepo: RegistryRowsRepository,
+  tx: TransactionClient,
+  targets: readonly T[],
+): Promise<T[]> {
+  if (typeof rowsRepo.lockManyForUpdate !== 'function') return [...targets];
+  const lockedIds = await rowsRepo.lockManyForUpdate(
+    tx,
+    targets.map((row) => row.id),
+  );
+  if (lockedIds.length === 0) return [];
+  const freshRows = await rowsRepo.findManyByIds(lockedIds, tx);
+  const byId = new Map(freshRows.map((row) => [row.id, row]));
+  return lockedIds
+    .map((id) => byId.get(id) as T | undefined)
+    .filter((row): row is T => Boolean(row));
 }

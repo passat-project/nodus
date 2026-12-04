@@ -25,7 +25,7 @@ import type {
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
 import { RegistryAccessService } from '../registry-access.service.js';
-import { registryRowEventRouting } from '../registry-event-routing.js';
+import { emitRegistryRowEvent, lockAndReloadRegistryRows } from '../registry-event-routing.js';
 import { materializeRegistryRowBindings } from '../events/registry-formula-recalc.handler.js';
 import {
   assertRequiredFormSlots,
@@ -140,24 +140,14 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       finalFields,
     );
 
-    await this.eventBus.emit(
+    await emitRegistryRowEvent(
+      this.eventBus,
       tx,
       REGISTRY_EVENTS.ROW_CREATED,
-      {
-        registryId: registry.id,
-        rowId: created.id,
-        projectId: created.projectId,
-        nodeId: created.nodeId,
-        taskId: created.taskId,
-        letterId: created.letterId,
-        via: params.context.via,
-        ...registryRowEventRouting(registry.accessJson, created, params.context.actorId),
-      },
-      {
-        actorId: params.context.actorId,
-        aggregateType: 'registry_row',
-        aggregateId: created.id,
-      },
+      registry,
+      created,
+      params.context.actorId,
+      { via: params.context.via },
     );
 
     return {
@@ -204,21 +194,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       );
     }
     const results: StepRegistryRowResult[] = [];
-    // DATA-03: блокируем все целевые строки в стабильном порядке `FOR UPDATE` и
-    // перечитываем свежий JSONB, чтобы шаг автоматизации не затирал параллельные правки.
-    let freshTargets = targets;
-    if (typeof this.rows.lockManyForUpdate === 'function') {
-      const lockedIds = await this.rows.lockManyForUpdate(
-        tx,
-        targets.map((row) => row.id),
-      );
-      if (lockedIds.length === 0) return [];
-      const freshRows = await this.rows.findManyByIds(lockedIds, tx);
-      const byId = new Map(freshRows.map((row) => [row.id, row]));
-      freshTargets = lockedIds
-        .map((id) => byId.get(id))
-        .filter((row): row is (typeof targets)[number] => Boolean(row));
-    }
+    const freshTargets = await lockAndReloadRegistryRows(this.rows, tx, targets);
+    if (freshTargets.length === 0) return [];
 
     for (const row of freshTargets) {
       if (this.formulaCells && patchKeys.length > 0) {
@@ -265,21 +242,14 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
           ...materialized.changedFields.map((fid) => `cf.${fid}`),
         ]),
       ];
-      await this.eventBus.emit(
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_UPDATED,
-        {
-          registryId: registry.id,
-          rowId: row.id,
-          projectId: row.projectId,
-          nodeId: row.nodeId,
-          taskId: row.taskId,
-          letterId: row.letterId,
-          fields: changedKeys,
-          via: params.context.via,
-          ...registryRowEventRouting(registry.accessJson, row, params.context.actorId),
-        },
-        { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
+        registry,
+        row,
+        params.context.actorId,
+        { fields: changedKeys, via: params.context.via },
       );
       results.push({
         id: row.id,
@@ -302,40 +272,21 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       tx,
     );
     const results: StepRegistryRowResult[] = [];
-    // DATA-03: блокируем все целевые строки в стабильном порядке `FOR UPDATE` и
-    // перечитываем свежий JSONB, чтобы шаг автоматизации не затирал параллельные правки.
-    let freshTargets = targets;
-    if (typeof this.rows.lockManyForUpdate === 'function') {
-      const lockedIds = await this.rows.lockManyForUpdate(
-        tx,
-        targets.map((row) => row.id),
-      );
-      if (lockedIds.length === 0) return [];
-      const freshRows = await this.rows.findManyByIds(lockedIds, tx);
-      const byId = new Map(freshRows.map((row) => [row.id, row]));
-      freshTargets = lockedIds
-        .map((id) => byId.get(id))
-        .filter((row): row is (typeof targets)[number] => Boolean(row));
-    }
+    const freshTargets = await lockAndReloadRegistryRows(this.rows, tx, targets);
+    if (freshTargets.length === 0) return [];
 
     for (const row of freshTargets) {
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (this.formulaCells) await this.formulaCells.cleanupHost(tx, 'registry_row', row.id);
       await this.rows.deleteById(row.id, tx);
-      await this.eventBus.emit(
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_DELETED,
-        {
-          registryId: registry.id,
-          rowId: row.id,
-          projectId: row.projectId,
-          nodeId: row.nodeId,
-          taskId: row.taskId,
-          letterId: row.letterId,
-          via: params.context.via,
-          ...registryRowEventRouting(registry.accessJson, row, params.context.actorId),
-        },
-        { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
+        registry,
+        row,
+        params.context.actorId,
+        { via: params.context.via },
       );
       results.push({
         id: row.id,

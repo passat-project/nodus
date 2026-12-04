@@ -1,7 +1,7 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import type { FormulaAggregateFrom, FormulaHostKind, FormulaNode } from '@nodus/contracts';
+import type { FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import { FORMULA_LIMITS } from '@nodus/contracts';
-import type { FormulaRecord, FormulaResolver, FormulaSingleSource } from '@nodus/formula-engine';
+import type { FormulaResolver } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { DictionaryItemRef } from '../../dictionaries/ports/dictionary-reader.port.js';
@@ -23,7 +23,12 @@ import {
 import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
 import { buildDepKeys, type FormulaDepKey } from './formula-dep-keys.js';
-import { companyRecord, neededSources, resolveRefSource } from './formula-context.helpers.js';
+import {
+  companyRecord,
+  createFormulaResolver,
+  neededSources,
+  resolveRefSource,
+} from './formula-context.helpers.js';
 import {
   folderChainOf,
   isSyntheticHostVisible,
@@ -276,49 +281,18 @@ export class FormulaContextService {
       return parent;
     };
 
-    const resolver: FormulaResolver = {
-      single: (source: FormulaSingleSource) => {
-        switch (source.kind) {
-          case 'self':
-            return hostRecord;
-          case 'parent_task':
-            return toRecord(visibleParent());
-          case 'folder_nearest':
-            return toRecord(nearestFolder(source.kindId));
-          case 'project':
-            return toRecord(project);
-          case 'company':
-            return this.values.toRecord(company, snapshot.byNumber, items);
-          case 'ref_field':
-            return toRecord(refCache.get(source.field) ?? null);
-          default:
-            return null;
-        }
-      },
-      select: (from: FormulaAggregateFrom) => {
-        if (from.kind === 'folder_chain') {
-          return chainOf(from.kindId)
-            .map((node) => this.values.toRecord(node, snapshot.byNumber, items))
-            .filter((record): record is FormulaRecord => record !== null);
-        }
-        const selector = from.selector;
-        const rows =
-          selector.kind === 'subtasks'
-            ? (related.get('subtasks') ?? [])
-            : selector.kind === 'node_tasks'
-              ? (related.get('node_tasks') ?? [])
-              : (related.get(`relations:${selector.relation}:${selector.direction}`) ?? []);
-        return rows
-          .map((row) => this.values.toRecord(row, snapshot.byNumber, items))
-          .filter((record): record is FormulaRecord => record !== null);
-      },
-      selectRegistry: (registryId: string, scope) => {
-        const rows = registryLookupCache.get(`${registryId}:${scope}`) ?? [];
-        return rows
-          .map((row) => this.values.toRecord(row, snapshot.byNumber, items))
-          .filter((record): record is FormulaRecord => record !== null);
-      },
-    };
+    const resolver = createFormulaResolver({
+      hostRecord,
+      visibleParent,
+      nearestFolder,
+      chainOf,
+      project,
+      company: this.values.toRecord(company, snapshot.byNumber, items),
+      refCache,
+      related,
+      registryLookupCache,
+      toRecord,
+    });
 
     return {
       resolver,
