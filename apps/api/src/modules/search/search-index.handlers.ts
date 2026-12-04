@@ -42,6 +42,11 @@ export class SearchIndexRunner {
       case CHAT_EVENTS.POLL_EDITED:
         return this.one('message', text(payload['messageId']));
 
+      // Готовая расшифровка голосового (#1241) добавляет текст в поиск `Ctrl+K`.
+      case CHAT_EVENTS.VOICE_TRANSCRIBED:
+        if (payload['transcriptStatus'] !== 'ready') return;
+        return this.one('message', text(payload['messageId']));
+
       case CORRESPONDENCE_EVENTS.LETTER_RECEIVED:
       case CORRESPONDENCE_EVENTS.LETTER_REGISTERED:
       case CORRESPONDENCE_EVENTS.LETTER_UPDATED:
@@ -197,6 +202,7 @@ export const SearchIndexMessageHandler = handlerFor('SearchIndexMessageHandler',
   CHAT_EVENTS.MESSAGE_EDITED,
   CHAT_EVENTS.MESSAGE_DELETED,
   CHAT_EVENTS.POLL_EDITED,
+  CHAT_EVENTS.VOICE_TRANSCRIBED,
 ]);
 
 export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [

@@ -20,7 +20,7 @@ const messageSelect = {
   editedAt: true,
   deletedAt: true,
   obliterated: true,
-  attachments: { select: { name: true } },
+  attachments: { select: { name: true, transcriptText: true } },
 } as const;
 
 type MessageRow = Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
@@ -77,7 +77,10 @@ function toDocuments(row: MessageRow): SearchSourceDocument[] {
     const at = row.deletedAt ?? row.editedAt ?? row.createdAt;
     return [{ type: 'message', id: row.id, deleted: true, sourceUpdatedAt: at }];
   }
-  const body = [row.text, ...row.attachments.map((attachment) => attachment.name)]
+  const transcripts = row.attachments
+    .map((attachment) => attachment.transcriptText)
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  const body = [row.text, ...transcripts, ...row.attachments.map((attachment) => attachment.name)]
     .filter(Boolean)
     .join('\n');
   if (body.trim() === '') {

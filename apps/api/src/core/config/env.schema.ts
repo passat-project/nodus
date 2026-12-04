@@ -182,6 +182,33 @@ const envSchema = z
       .string()
       .regex(/^\d+\.\d+\.\d+$/, 'формат major.minor.patch')
       .default('0.0.0'),
+    /** Локальная транскрибация голосовых сообщений (STT, #1241, профиль `ai-stt`):
+     *  выключена по умолчанию, портал целиком работоспособен без GPU (I10). */
+    STT_ENABLED: z.stringbool().optional(),
+    /** Внутренний адрес OpenAI-совместимого STT-сервера (`stt` в `nodus_internal`).
+     *  Пустая строка из compose (`${STT_BASE_URL:-}`) трактуется как дефолт (#580). */
+    STT_BASE_URL: z
+      .preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+        z.url().optional(),
+      )
+      .default('http://stt:9007'),
+    /** Bearer-токен доступа к локальному STT-серверу (опционален). */
+    STT_AUTH_TOKEN: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().min(1).optional(),
+    ),
+    /** Имя модели распознавания, передаваемое в `POST /v1/audio/transcriptions`. */
+    STT_MODEL: z
+      .preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+        z.string().min(1).max(120).optional(),
+      )
+      .default('gigaam-v3-e2e-ctc'),
+    /** Таймаут HTTP-запроса транскрибации (мс): запас под холодный старт + 15 мин аудио. */
+    STT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(90_000),
+    /** Максимальная длительность голосового на авто-расшифровку (мс; вердикт: 15 мин). */
+    STT_MAX_DURATION_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(900_000),
   })
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',

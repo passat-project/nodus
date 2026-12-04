@@ -212,6 +212,30 @@ describe('VoiceMessageBubble: транскрибация (#1241)', () => {
     });
   });
 
+  it('использует fallback execCommand при недоступном navigator.clipboard', async () => {
+    const qc = new QueryClient();
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      configurable: true,
+    });
+    const execSpy = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, 'execCommand', { value: execSpy, configurable: true });
+    const msg = withTranscript('ready', 'Резервное копирование');
+
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={false} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать текст' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Копировать' }));
+    await waitFor(() => {
+      expect(execSpy).toHaveBeenCalledWith('copy');
+      expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy();
+    });
+  });
+
   it('динамически подстраивает высоту без скролла на коротких сообщениях и включает скролл только выше порога', () => {
     const qc = new QueryClient();
     const shortMsg = withTranscript('ready', 'Короткая расшифровка на пару строк.');

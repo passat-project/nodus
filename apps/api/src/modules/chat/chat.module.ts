@@ -38,10 +38,16 @@ import { ThumbnailService } from './messages/thumbnail.service.js';
 import { ThumbnailWorker } from './messages/thumbnail.worker.js';
 import { UrgentPolicyController } from './messages/urgent-policy.controller.js';
 import { UrgentPolicyReader } from './messages/urgent-policy.reader.js';
+import { SttVoiceTranscriber } from './voice/stt-voice-transcriber.js';
 import { VoiceListenRepository } from './voice/voice-listen.repository.js';
 import { VoiceListenService } from './voice/voice-listen.service.js';
 import { VoiceProbeService } from './voice/voice-probe.service.js';
-import { DisabledVoiceTranscriber, VOICE_TRANSCRIBER } from './voice/voice-transcriber.port.js';
+import { VoiceTranscribeOnSentHandler } from './voice/voice-transcribe.handler.js';
+import { VoiceTranscribeQueue } from './voice/voice-transcribe.queue.js';
+import { VoiceTranscribeRepository } from './voice/voice-transcribe.repository.js';
+import { VoiceTranscribeService } from './voice/voice-transcribe.service.js';
+import { VoiceTranscribeWorker } from './voice/voice-transcribe.worker.js';
+import { VOICE_TRANSCRIBER } from './voice/voice-transcriber.port.js';
 import { FileVersionHandler } from './events/file-version.handler.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
@@ -186,12 +192,17 @@ import {
     MessagePinsRepository,
     AttachmentsRepository,
     AttachmentsService,
-    // Голосовые сообщения (#1172): прослушивание, ffprobe-валидация и
-    // точка расширения транскрибации (I13, дефолт — выключена).
+    // Голосовые сообщения (#1172, #1241): прослушивание, ffprobe-валидация и
+    // локальная GPU-транскрибация (SttProvider I13 + BullMQ voice-transcribe).
     VoiceListenRepository,
     VoiceListenService,
     VoiceProbeService,
-    { provide: VOICE_TRANSCRIBER, useClass: DisabledVoiceTranscriber },
+    { provide: VOICE_TRANSCRIBER, useClass: SttVoiceTranscriber },
+    VoiceTranscribeRepository,
+    VoiceTranscribeQueue,
+    VoiceTranscribeService,
+    VoiceTranscribeWorker,
+    VoiceTranscribeOnSentHandler,
     MessageDtoMapper,
     // Опросы в чатах (#1121): хранение/голоса/закрытие/правка/список/Excel.
     PollsRepository,

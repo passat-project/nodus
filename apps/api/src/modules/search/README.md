@@ -85,7 +85,7 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
 ## Индексация (P2)
 
 Обработчики outbox: `task.created/updated/assigned/participants_changed/deleted`,
-`chat.message_sent/edited/deleted`, `correspondence.letter_received/registered/
+`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`, `correspondence.letter_received/registered/
 updated/participants_changed/deleted`, `project.created/updated`,
 `directory.user.created/updated/deactivated/activated`,
 `directory.department.updated/archived`, `directory.position.updated/deleted`,

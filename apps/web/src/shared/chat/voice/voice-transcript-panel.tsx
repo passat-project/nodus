@@ -3,6 +3,8 @@ import { Check, Copy } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { followTranscriptExpand } from './voice-transcript-scroll.js';
+
 /** Максимальная высота видимой области текста при включённом скролле (px). */
 const MAX_TRANSCRIPT_HEIGHT_PX = 320;
 
@@ -69,12 +71,31 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
   const [scrollable, setScrollable] = useState(false);
   const timerRef = useRef<number | null>(null);
   const textRef = useRef<HTMLParagraphElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const wasExpandedRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
+
+  /**
+   * При раскрытии (`false → true`) фиксируем текущую позицию пузыря и
+   * сопровождаем анимацию: верхние/средние пузыри остаются ровно под курсором
+   * (даже при активном `pinBottom` после F5), а самые нижние плавно
+   * докручиваются до полного показа текста без «недокрута».
+   */
+  useLayoutEffect(() => {
+    const prev = wasExpandedRef.current;
+    wasExpandedRef.current = expanded;
+    if (!expanded || prev) return;
+    const panelEl = panelRef.current;
+    if (!panelEl) return;
+    const bubbleEl = panelEl.closest<HTMLElement>('[data-slot="bubble"]') ?? panelEl.parentElement;
+    const anchorTop = bubbleEl?.getBoundingClientRect().top ?? 0;
+    return followTranscriptExpand(panelEl, anchorTop);
+  }, [expanded]);
 
   /** Замер натуральной высоты `<p>` для точного включения скролла без ложных срабатываний. */
   useLayoutEffect(() => {
@@ -113,6 +134,7 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
 
   return (
     <div
+      ref={panelRef}
       id={id}
       role="region"
       aria-label={t.regionLabel}

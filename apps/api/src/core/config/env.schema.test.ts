@@ -127,4 +127,21 @@ describe('validateEnv', () => {
       expect(env.OFFICE_JWT_SECRET).toBe(secret);
     });
   });
+
+  describe('STT (#1241): пустые строки compose и дефолты', () => {
+    it('пустые STT_BASE_URL/STT_AUTH_TOKEN/STT_MODEL из compose не валят старт', () => {
+      const env = validateEnv({
+        ...VALID,
+        STT_ENABLED: 'false',
+        STT_BASE_URL: '',
+        STT_AUTH_TOKEN: '',
+        STT_MODEL: '',
+      });
+      expect(env.STT_ENABLED).toBe(false);
+      expect(env.STT_BASE_URL).toBe('http://stt:9007');
+      expect(env.STT_AUTH_TOKEN).toBeUndefined();
+      expect(env.STT_MODEL).toBe('gigaam-v3-e2e-ctc');
+      expect(env.STT_MAX_DURATION_MS).toBe(900_000);
+    });
+  });
 });

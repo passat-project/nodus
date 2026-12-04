@@ -57,6 +57,7 @@ import { syncEditAttachments } from './messages-edit-attachments.js';
 import { StickersRepository, type StickerAttachmentRow } from '../stickers/stickers.repository.js';
 import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import { PollsRepository } from '../polls/polls.repository.js';
+import { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
 
 const messageCursorSchema = z.object({ s: z.number().int().positive() });
 
@@ -103,6 +104,8 @@ export class MessagesService {
     // #1121: опросы — необязательны для старых юнит-тестов отправки; в
     // приложении ChatModule всегда предоставляет репозиторий.
     @Optional() private readonly polls?: PollsRepository,
+    // #1241: авто-транскрибация голосовых при отправке (опционально для старых юнит-тестов).
+    @Optional() private readonly voiceTranscribe?: VoiceTranscribeService,
   ) {}
 
   // ===== Чтение =====
@@ -399,13 +402,20 @@ export class MessagesService {
                 tx,
                 body.attachmentRenames ?? [],
               );
+      const attachmentsForMessage =
+        this.voiceTranscribe && pollDraft === null && stickerHit === null
+          ? await this.voiceTranscribe.markPendingForSend(
+              claimedAttachments as ClaimedAttachmentRow[],
+              tx,
+            )
+          : claimedAttachments;
       // Витрина #211: проекция ссылок + Δ денормализованных счётчиков (та же
       // tx; стикеры видом 'sticker' в счётчиках не участвуют). Вопрос опроса
       // не даёт превью ссылок — текст для витрины пуст.
       await this.vault.applyMessageSent(
         tx,
         inserted,
-        claimedAttachments,
+        attachmentsForMessage,
         pollDraft === null ? body.text : '',
       );
       // Стикер не гасит черновик композера (keepDraft, #143): набранный текст
@@ -457,7 +467,7 @@ export class MessagesService {
               viewerId: userId,
               members,
               replyOriginal: replyOriginalRow,
-              attachments: claimedAttachments,
+              attachments: attachmentsForMessage,
               tx,
             })
           : null;

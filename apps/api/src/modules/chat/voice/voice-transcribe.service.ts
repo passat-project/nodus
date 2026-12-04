@@ -1,0 +1,210 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { CHAT_EVENTS, type VoiceTranscribeRetryResult } from '@nodus/contracts';
+import { PinoLogger } from 'nestjs-pino';
+
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import { EventBus } from '../../../core/events/event-bus.js';
+import { ConversationsRepository } from '../conversations/conversations.repository.js';
+import type { ClaimedAttachmentRow } from '../messages/message-row.js';
+import { VOICE_TRANSCRIBER, type VoiceTranscriberPort } from './voice-transcriber.port.js';
+import { VoiceTranscribeQueue } from './voice-transcribe.queue.js';
+import { VoiceTranscribeRepository } from './voice-transcribe.repository.js';
+
+/** Дефолтный лимит авто-транскрибации (вердикт владельца 04.12.2026: 15 минут). */
+export const DEFAULT_STT_MAX_DURATION_MS = 15 * 60 * 1000;
+
+/** Читает лимит авто-транскрибации из `STT_MAX_DURATION_MS` с безопасным фолбэком. */
+function readMaxDurationMs(): number {
+  const raw = Number(process.env.STT_MAX_DURATION_MS);
+  if (Number.isFinite(raw) && raw >= 1_000 && raw <= 3_600_000) {
+    return Math.round(raw);
+  }
+  return DEFAULT_STT_MAX_DURATION_MS;
+}
+
+/**
+ * Сервис транскрибации голосовых сообщений (#1241):
+ * - в транзакции отправки (`markPendingForSend`) переводит подходящие голосовые
+ *   вложений (`durationMs <= 15 мин` при включённом STT) в `pending`;
+ * - в воркере (`processJob`) запускает распознавание, обновляет все копии по
+ *   `file_id` и эмитит `chat.voice_transcribed` через outbox (I9);
+ * - при исчерпании попыток (`markFailedByFileId`) переводит в `failed` + событие;
+ * - на ручном повторе (`retry`) проверяет членство (I8), делает атомарный CAS
+ *   и ставит задачу в очередь BullMQ.
+ */
+@Injectable()
+export class VoiceTranscribeService {
+  constructor(
+    @Inject(VOICE_TRANSCRIBER) private readonly transcriber: VoiceTranscriberPort,
+    private readonly repo: VoiceTranscribeRepository,
+    private readonly conversations: ConversationsRepository,
+    private readonly queue: VoiceTranscribeQueue,
+    private readonly txRunner: TransactionRunner,
+    private readonly eventBus: EventBus,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(VoiceTranscribeService.name);
+  }
+
+  /** Включена ли транскрибация на сервере. */
+  isAvailable(): boolean {
+    return this.transcriber.isAvailable();
+  }
+
+  /** Подходит ли вложение под автоматическую транскрибацию при отправке. */
+  shouldAutoTranscribe(att: { kind: string; durationMs: number | null }): boolean {
+    if (!this.transcriber.isAvailable()) return false;
+    if (att.kind !== 'voice') return false;
+    const maxMs = readMaxDurationMs();
+    return att.durationMs === null || att.durationMs <= maxMs;
+  }
+
+  /**
+   * Помечает голосовые вложения сообщения как `pending` внутри транзакции
+   * отправки и возвращает обновлённый список строк для DTO и `chat.message_sent`.
+   */
+  async markPendingForSend(
+    attachments: ClaimedAttachmentRow[],
+    tx: TransactionClient,
+  ): Promise<ClaimedAttachmentRow[]> {
+    const eligibleIds = attachments
+      .filter((att) => this.shouldAutoTranscribe(att))
+      .map((att) => att.id);
+    if (eligibleIds.length === 0) return attachments;
+
+    await this.repo.markAttachmentsPending(eligibleIds, tx);
+    const pendingSet = new Set(eligibleIds);
+    return attachments.map((att) =>
+      pendingSet.has(att.id) ? { ...att, transcriptStatus: 'pending', transcriptText: null } : att,
+    );
+  }
+
+  /** Основной шаг воркера BullMQ: распознать аудио и разослать событие по беседам. */
+  async processJob(attachmentId: string, fileId: string): Promise<void> {
+    if (!this.transcriber.isAvailable()) {
+      this.logger.info({ attachmentId, fileId }, 'STT выключен — пропуск задачи транскрибации');
+      return;
+    }
+
+    const target = await this.repo.findAttachmentForTranscription(attachmentId);
+    if (!target || target.deleted) return;
+    if (target.transcriptStatus === 'ready') return;
+
+    const result = await this.transcriber.transcribe({
+      fileId: target.fileId,
+      mime: target.mime,
+      durationMs: target.durationMs,
+      language: 'ru',
+    });
+
+    await this.txRunner.run(async (tx) => {
+      const updated = await this.repo.applyTranscriptionByFileId(
+        target.fileId,
+        'ready',
+        result.text,
+        tx,
+      );
+      for (const row of updated) {
+        await this.eventBus.emit(
+          tx,
+          CHAT_EVENTS.VOICE_TRANSCRIBED,
+          {
+            conversationId: row.conversationId,
+            messageId: row.messageId,
+            attachmentId: row.attachmentId,
+            transcriptStatus: 'ready',
+            transcriptText: result.text,
+            transcriptionMs: result.transcriptionMs ?? null,
+          },
+          { aggregateType: 'conversation', aggregateId: row.conversationId },
+        );
+      }
+    });
+
+    this.logger.info(
+      {
+        attachmentId,
+        fileId: target.fileId,
+        transcriptionMs: result.transcriptionMs,
+        textLength: result.text.length,
+      },
+      'Голосовое сообщение расшифровано',
+    );
+  }
+
+  /** Фиксация окончательного сбоя после исчерпания попыток BullMQ. */
+  async markFailedByFileId(fileId: string): Promise<void> {
+    await this.txRunner.run(async (tx) => {
+      const updated = await this.repo.applyTranscriptionByFileId(fileId, 'failed', null, tx);
+      for (const row of updated) {
+        await this.eventBus.emit(
+          tx,
+          CHAT_EVENTS.VOICE_TRANSCRIBED,
+          {
+            conversationId: row.conversationId,
+            messageId: row.messageId,
+            attachmentId: row.attachmentId,
+            transcriptStatus: 'failed',
+            transcriptText: null,
+            transcriptionMs: null,
+          },
+          { aggregateType: 'conversation', aggregateId: row.conversationId },
+        );
+      }
+    });
+  }
+
+  /** Ручной перезапуск транскрибации участником беседы (`POST .../transcribe`). */
+  async retry(
+    userId: string,
+    conversationId: string,
+    messageId: string,
+    attachmentId: string,
+  ): Promise<VoiceTranscribeRetryResult> {
+    const member = await this.conversations.findMembership(conversationId, userId);
+    if (!member) {
+      throw DomainException.notFound('Conversation not found');
+    }
+    if (!this.transcriber.isAvailable()) {
+      throw DomainException.conflict('Voice transcription is disabled');
+    }
+
+    const mark = await this.txRunner.run(async (tx) => {
+      const res = await this.repo.tryMarkForRetry(conversationId, messageId, attachmentId, tx);
+      if (res.kind === 'ok' && res.changed) {
+        await this.eventBus.emit(
+          tx,
+          CHAT_EVENTS.VOICE_TRANSCRIBED,
+          {
+            conversationId,
+            messageId,
+            attachmentId: res.attachmentId,
+            transcriptStatus: 'pending',
+            transcriptText: null,
+            transcriptionMs: null,
+          },
+          { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+        );
+      }
+      return res;
+    });
+
+    if (mark.kind === 'not_found') {
+      throw DomainException.notFound('Voice attachment not found');
+    }
+
+    if (mark.changed) {
+      await this.queue.enqueueRetry(mark.attachmentId, mark.fileId);
+    }
+
+    return {
+      attachmentId: mark.attachmentId,
+      transcriptStatus: mark.transcriptStatus,
+      ...(mark.transcriptStatus === 'ready' ? { transcriptText: mark.transcriptText } : {}),
+    };
+  }
+}

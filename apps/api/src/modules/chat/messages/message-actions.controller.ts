@@ -21,6 +21,7 @@ import {
   threadStateListSchema,
   threadWatchResultSchema,
   voiceListenedResultSchema,
+  voiceTranscribeRetryResultSchema,
   type ChatMessage,
   type ForwardMessagesBody,
   type MessagePin,
@@ -30,6 +31,7 @@ import {
   type ThreadStateList,
   type ThreadWatchResult,
   type VoiceListenedResult,
+  type VoiceTranscribeRetryResult,
 } from '@nodus/contracts';
 
 import { Audit } from '../../../core/decorators/audit.decorator.js';
@@ -45,6 +47,7 @@ import { ThreadWatchService } from './thread-watch.service.js';
 import { MessageDtoMapper } from './message-dto.mapper.js';
 import { MessagesService } from './messages.service.js';
 import { VoiceListenService } from '../voice/voice-listen.service.js';
+import { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
 
 const uuidSchema = z.uuid();
 
@@ -66,6 +69,7 @@ export class MessageActionsController {
     private readonly mapper: MessageDtoMapper,
     private readonly messages: MessagesService,
     private readonly voiceListens: VoiceListenService,
+    private readonly voiceTranscribe: VoiceTranscribeService,
   ) {}
 
   // ===== Квитанции просмотров =====
@@ -210,6 +214,24 @@ export class MessageActionsController {
     @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
   ): Promise<VoiceListenedResult> {
     return this.voiceListens.markListened(user.id, conversationId, messageId);
+  }
+
+  @Post('messages/:messageId/attachments/:attachmentId/transcribe')
+  @HttpCode(200)
+  @Audit({ action: 'chat.voice_transcribe_retry', entity: 'message' })
+  @ApiOperation({
+    summary: 'Повторно запустить транскрибацию голосового сообщения после ошибки (идемпотентно)',
+  })
+  @ApiOkResponse({ standardSchema: voiceTranscribeRetryResultSchema })
+  @ApiErrors(400, 401, 404, 409)
+  @ApiIdempotencyKey()
+  retryVoiceTranscribe(
+    @GetUser() user: { id: string },
+    @Param('id', new ZodValidationPipe(uuidSchema)) conversationId: string,
+    @Param('messageId', new ZodValidationPipe(uuidSchema)) messageId: string,
+    @Param('attachmentId', new ZodValidationPipe(uuidSchema)) attachmentId: string,
+  ): Promise<VoiceTranscribeRetryResult> {
+    return this.voiceTranscribe.retry(user.id, conversationId, messageId, attachmentId);
   }
 
   // ===== Пересылка =====

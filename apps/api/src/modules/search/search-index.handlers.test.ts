@@ -124,4 +124,19 @@ describe('обработчики outbox → проекция поиска (#952)
     expect(index.removeBySpace).toHaveBeenCalledWith('s1');
     expect(index.indexBySpace).toHaveBeenCalledWith('s1');
   });
+
+  it('chat.voice_transcribed (#1241): переиндексирует сообщение только при ready', async () => {
+    expect(SearchIndexMessageHandler.eventTypes).toContain(CHAT_EVENTS.VOICE_TRANSCRIBED);
+    const { index, runner } = runnerWith();
+    await runner.run(
+      event(CHAT_EVENTS.VOICE_TRANSCRIBED, { messageId: 'm-1', transcriptStatus: 'pending' }),
+    );
+    await runner.run(
+      event(CHAT_EVENTS.VOICE_TRANSCRIBED, { messageId: 'm-1', transcriptStatus: 'failed' }),
+    );
+    await runner.run(
+      event(CHAT_EVENTS.VOICE_TRANSCRIBED, { messageId: 'm-1', transcriptStatus: 'ready' }),
+    );
+    expect(index.indexIds.mock.calls).toEqual([['message', ['m-1']]]);
+  });
 });
