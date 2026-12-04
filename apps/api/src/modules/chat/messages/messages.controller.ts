@@ -131,10 +131,13 @@ export class MessagesController {
   ): Promise<ChatMessage> {
     const key = readIdempotencyKey(request);
     const result = await this.messages.send(user, conversationId, dto, key);
-    return this.mapper.toDto(result.message, {
+    const messageDto = await this.mapper.toDto(result.message, {
       viewerId: user.id,
       members: result.members,
     });
+    return result.mentionInvite
+      ? { ...messageDto, mentionInvite: result.mentionInvite }
+      : messageDto;
   }
 
   @Patch(':messageId')

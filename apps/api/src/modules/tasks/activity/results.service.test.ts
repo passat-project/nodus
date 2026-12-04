@@ -51,6 +51,7 @@ describe('ResultsService: результат карточки и отметка 
     expect(result.text).toBe('Итог');
     expect(press.syncResult).toHaveBeenCalledWith(
       {},
+      'task',
       't1',
       'u1',
       expect.objectContaining({
@@ -107,6 +108,7 @@ describe('ResultsService: результат карточки и отметка 
     );
     expect(press.syncResult).toHaveBeenCalledWith(
       {},
+      'task',
       't1',
       'u1',
       expect.objectContaining({ attachmentIds: [attachmentId] }),

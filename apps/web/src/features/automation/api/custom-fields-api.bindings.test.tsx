@@ -41,6 +41,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
       processTypeIds: [TYPE_TASK],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -55,6 +56,7 @@ const BINDINGS_TWO = {
   processTypeIds: [TYPE_TASK, TYPE_TASK_2],
   projectTypeIds: [],
   nodeKindIds: [],
+  registryIds: [],
   employeeCard: false,
 };
 
@@ -144,6 +146,7 @@ describe('useBindFieldTarget / useUnbindFieldTarget (Р3)', () => {
               processTypeIds: [TYPE_TASK],
               projectTypeIds: [TYPE_PROJECT],
               nodeKindIds: [],
+              registryIds: [],
               employeeCard: false,
             },
           }),
@@ -175,6 +178,7 @@ describe('useBindFieldTarget / useUnbindFieldTarget (Р3)', () => {
               processTypeIds: [],
               projectTypeIds: [],
               nodeKindIds: [],
+              registryIds: [],
               employeeCard: false,
             },
           }),
@@ -207,7 +211,13 @@ describe('useSetCompanyValue (Р7)', () => {
   it('значение глобальной переменной применяется оптимистично и подтверждается', async () => {
     const global = definition({
       isCompany: true,
-      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+      bindings: {
+        processTypeIds: [],
+        projectTypeIds: [],
+        nodeKindIds: [],
+        registryIds: [],
+        employeeCard: false,
+      },
     });
     server.use(
       http.put('/api/v1/custom-fields/definitions/:id/company-value', () =>

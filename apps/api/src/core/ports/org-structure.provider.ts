@@ -90,6 +90,29 @@ export class OrgStructureProvider implements OrgStructureReader {
     });
   }
 
+  /** Руководители подразделений пачкой (#436): то же поле, что берёт
+   *  `managerChainOf` (`head_id`), но без подъёма по дереву — «руководитель
+   *  отмеченного подразделения». Архивное подразделение и уволенный
+   *  руководитель пары не дают: задачу такому исполнителю не назначить. */
+  async headsOf(
+    departmentIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Map<string, string>> {
+    if (departmentIds.length === 0) return new Map();
+    const rows = await this.db(tx).department.findMany({
+      where: {
+        id: { in: [...new Set(departmentIds)] },
+        isActive: true,
+        // Только оргструктура компании: у юридических лиц «руководителя
+        // подразделения» как получателя задания нет (как managerChainOf).
+        kind: 'management',
+        head: { is: { status: 'active' } },
+      },
+      select: { id: true, headId: true },
+    });
+    return new Map(rows.flatMap((row) => (row.headId ? [[row.id, row.headId] as const] : [])));
+  }
+
   /**
    * Цепочка руководителей вверх (#441, ADR-0025 §3) — один рекурсивный CTE:
    * `dept_heads` для каждого подразделения даёт ближайшего руководителя вверх

@@ -7,8 +7,11 @@ import { taskRefSchema } from '../tasks/task.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { chatMessageBlockSchema, chatMessageKindSchema } from './chat-block.schemas.js';
 import { attachmentRenameSchema, messageAttachmentSchema } from './chat-attachment.schemas.js';
+import { messageMentionInviteSchema } from './mention-invite.schema.js';
 import { pollCreateSchema, pollViewSchema } from './poll.schemas.js';
 import { hasMessageContent, isPollStandaloneRoot } from './message-body-rules.js';
+
+export { messageMentionInviteSchema, type MessageMentionInvite } from './mention-invite.schema.js';
 
 /** Контракты модуля чата (chat.Conversation/Message). */
 
@@ -149,6 +152,9 @@ export const messageSchema = z.object({
   kind: chatMessageKindSchema.optional(),
   /** Данные блока (по виду); null — обычное сообщение или payload не разобрался. */
   block: chatMessageBlockSchema.nullable().optional(),
+  /** Подсказка приглашения не-участников после @упоминания в чате задачи или письма (#440):
+   *  отдаётся только в ответе POST отправки сообщения; в ленте и WS отсутствует. */
+  mentionInvite: messageMentionInviteSchema.optional(),
   /** Динамическое состояние опроса (#1121); null/undefined — не опрос.
    *  Optional — толерантность к старым записям events-лога и кэшам. */
   poll: pollViewSchema.nullable().optional(),
@@ -554,17 +560,13 @@ export type ThreadState = z.infer<typeof threadStateSchema>;
 /** GET /chat/conversations/:id/threads/state — снимок состояний всех трэдов
  *  беседы, где текущий пользователь — наблюдатель (не пагинируется: объём
  *  ограничен числом трэдов беседы у одного пользователя). */
-export const threadStateListSchema = z.object({
-  items: z.array(threadStateSchema),
-});
+export const threadStateListSchema = z.object({ items: z.array(threadStateSchema) });
 export type ThreadStateList = z.infer<typeof threadStateListSchema>;
 
 /** POST /chat/conversations/:id/threads/:rootId/watch — toggle наблюдения
  *  (идемпотентный: повтор с тем же Idempotency-Key возвращает первый результат).
  *  Watching=false снимает наблюдение кнопкой (реплай/@ добавят снова). */
-export const threadWatchResultSchema = z.object({
-  watching: z.boolean(),
-});
+export const threadWatchResultSchema = z.object({ watching: z.boolean() });
 export type ThreadWatchResult = z.infer<typeof threadWatchResultSchema>;
 
 /** POST /chat/conversations/:id/messages/:messageId/listened — отметка о

@@ -22,8 +22,9 @@ import { FileServersSection } from '../components/file-servers-section.js';
  */
 export function PortalSettingsPage() {
   const search = useSearch({ strict: false }) as { tab?: string };
-  const permissions = useAuthStore((s) => s.user?.permissions ?? []);
-  const canManage = permissions.includes(Permission.PORTAL_SETTINGS_MANAGE);
+  // Возвращаем ссылку из стора без создания нового массива `[]` на каждом рендере (PERF-07).
+  const canManage =
+    useAuthStore((s) => s.user?.permissions)?.includes(Permission.PORTAL_SETTINGS_MANAGE) ?? false;
 
   if (!canManage) {
     return (

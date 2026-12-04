@@ -1,7 +1,7 @@
-﻿import { useState } from 'react';
-import { Check, ChevronDown, Play, Send, Undo2, Workflow, X, Zap } from 'lucide-react';
+﻿import { lazy, Suspense, useState } from 'react';
+import { Check, ChevronDown, Workflow, X, Zap } from 'lucide-react';
 import type { TaskDetail, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
-import { isFinalState, isReviewState, ui } from '@nodus/contracts';
+import { isFinalState, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,19 +10,25 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
-import type { LucideIcon } from 'lucide-react';
 
 import { gateReasonsText, useWorkflowTransitions } from '../api/transitions-api.js';
 import { useSubmitPress, useWithdrawPress } from '../api/press-api.js';
-import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
-import { RouteViewDialog } from '../../../shared/workflow/route-view-dialog.js';
+import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
 import {
   processSlotLabels,
   ProcessButtonSlot,
   type ProcessSlotItem,
 } from '../../../shared/workflow/process-button-slot.js';
+
+/** PERF-15: ленивая подгрузка диалога «Схема маршрута», чтобы `@xyflow/react`
+ *  не попадал в стартовый бандл карточки задачи. */
+const LazyRouteViewDialog = lazy(() =>
+  import('../../../shared/workflow/route-view-dialog.js').then((m) => ({
+    default: m.RouteViewDialog,
+  })),
+);
 import { PressAnalyticsDialog, PressSubmitDialog, pressHasWindow } from './task-press-dialogs.js';
 import { TaskPressButton, TaskPressStatus } from './task-press-button.js';
 import { pressFirst, withdrawItemOf } from './task-press-withdraw.js';
@@ -39,17 +45,9 @@ import { useTransitionRunner } from './task-transition-dialog.js';
 const valueChip =
   'inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded border px-1.5 font-mono text-label font-medium tracking-[0.08em] transition-colors hover:brightness-125 data-[state=open]:brightness-125';
 
-/** Иконка кнопки — по этапу цели (#378): вперёд/пауза/на утверждение/
- *  итог (✓ выполнена, ✕ отменена)/возврат в ожидание. */
-export function transitionIcon(t: WorkflowTransition): LucideIcon | typeof PauseGlyph {
-  if (t.toStageState === 'active') return Play;
-  if (t.toStageState === 'paused') return PauseGlyph;
-  if (isReviewState(t.toStageState)) return Send;
-  if (isFinalState(t.toStageState)) {
-    return t.toStageOutcome === 'success' ? Check : X;
-  }
-  return Undo2;
-}
+/** Иконка кнопки — по этапу цели (#378): делегирует в общий `transitionIconFor`. */
+export const transitionIcon = (t: WorkflowTransition) =>
+  transitionIconFor(t.toStageState, t.toStageOutcome);
 
 /**
  * Панель процесса — замоноличенный нижний бар карточки (модель Битрикса):
@@ -156,7 +154,10 @@ export function TaskActionBar({
   };
 
   const transitionItem = (t: WorkflowTransition, main = false): ProcessSlotItem | null => {
-    const isPress = press?.transitionId === t.id;
+    // Коллективной считается только кнопка с НЕЗАВЕРШЁННЫМ сбором: если кворум
+    // закрылся, но автопереход откатился по гейту (SAVEPOINT), возвращаем
+    // обычную кнопку перехода, чтобы задача не застряла без действий.
+    const isPress = Boolean(press && !press.completed && press.transitionId === t.id);
     // Коллективная кнопка: уже нажавшему показываем отзыв, остальным —
     // прогресс в чипе «Статусы участников».
     if (isPress && press) {
@@ -207,8 +208,6 @@ export function TaskActionBar({
   const secondaryItems = secondary
     .map((t) => transitionItem(t))
     .filter((item): item is ProcessSlotItem => item !== null);
-  const noButtons =
-    orderedActions.length === 0 && primaryItem === null && secondaryItems.length === 0 && !press;
 
   return (
     <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5">
@@ -278,11 +277,6 @@ export function TaskActionBar({
           onOpenStatuses={() => setAnalyticsOpen(true)}
         />
       ) : null}
-      {noButtons ? (
-        <span className="px-1 text-sm text-muted-foreground">
-          {task.access.canEdit ? ui.tasks.processNoActions : ui.tasks.processObserving}
-        </span>
-      ) : null}
       <span className="ml-auto" />
       {showTime ? <TaskTimerButton task={task} /> : null}
     </div>
@@ -303,17 +297,22 @@ export function TaskStageField({
   const runner = useTransitionRunner(task, onOpenSubtask);
   const [routeOpen, setRouteOpen] = useState(false);
   const tone = stageTone[task.stage.color];
-  const shown = transitions?.filter((t) => t.id !== task.press?.transitionId);
+  const activePressId = task.press && !task.press.completed ? task.press.transitionId : null;
+  const shown = transitions?.filter((t) => t.id !== activePressId);
 
   return (
     <>
       {runner.dialog}
-      <RouteViewDialog
-        open={routeOpen}
-        onClose={() => setRouteOpen(false)}
-        task={task}
-        transitions={transitions}
-      />
+      {routeOpen ? (
+        <Suspense fallback={null}>
+          <LazyRouteViewDialog
+            open={routeOpen}
+            onClose={() => setRouteOpen(false)}
+            task={task}
+            transitions={transitions}
+          />
+        </Suspense>
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger aria-label={ui.tasks.fieldStage} className={cn(valueChip, tone.chip)}>
           <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />

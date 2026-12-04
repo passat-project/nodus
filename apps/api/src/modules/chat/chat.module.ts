@@ -53,6 +53,7 @@ import {
   LetterDeletedChatHandler,
   LetterParticipantsChatHandler,
   LetterRegisteredChatHandler,
+  LetterRoleAccessChatHandler,
   LetterUpdatedChatHandler,
 } from './letter-chat/letter-chat.handlers.js';
 import { LetterChatRepository } from './letter-chat/letter-chat.repository.js';
@@ -86,6 +87,8 @@ import { TaskTransitionBlockHandler } from './task-chat/task-transition-block.ha
 import { TaskTransitionBlockService } from './task-chat/task-transition-block.service.js';
 import { TaskActionBlockHandler } from './task-chat/task-action-block.handler.js';
 import { TaskActionBlockService } from './task-chat/task-action-block.service.js';
+import { WorkflowStepMessageHandler } from './task-chat/workflow-step-message.handler.js';
+import { WorkflowStepMessageService } from './task-chat/workflow-step-message.service.js';
 import {
   TaskPressReturnedBlockHandler,
   TaskPressSubmittedBlockHandler,
@@ -243,6 +246,10 @@ import {
     // Блок действия без смены статуса (#633): kind='task_action'.
     TaskActionBlockService,
     TaskActionBlockHandler,
+    // Шаг «Написать в чат» кнопки или правила (#634): workflow.step_message →
+    // kind='step_message' в чат записи или канал проекта.
+    WorkflowStepMessageService,
+    WorkflowStepMessageHandler,
     // Блоки отметок сбора (#434): kind='task_press' — сдача/возврат.
     TaskPressBlockService,
     TaskPressSubmittedBlockHandler,
@@ -273,6 +280,7 @@ import {
     LetterParticipantsChatHandler,
     LetterDeletedChatHandler,
     LetterUpdatedChatHandler,
+    LetterRoleAccessChatHandler,
   ],
 })
 export class ChatModule {}

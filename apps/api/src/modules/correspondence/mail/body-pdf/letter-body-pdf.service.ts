@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 
@@ -17,6 +17,7 @@ import {
 } from '../../../../core/ports/file-object-reader.port.js';
 import { FILE_STORAGE, type FileStorage } from '../../../../core/ports/file-storage.port.js';
 import { LettersRepository } from '../../letters/letters.repository.js';
+import { LetterAudienceService } from '../../events/letter-audience.service.js';
 import type { LetterAttachmentRow } from '../../letters/letter-row.js';
 import { MAIL_SYSTEM_USER_ID } from '../mail-letter-writer.js';
 
@@ -71,6 +72,7 @@ export class LetterBodyPdfService {
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
     @Inject(DOCUMENT_CONVERTER) private readonly converter: DocumentConverter,
     private readonly logger: PinoLogger,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {
     this.logger.setContext(LetterBodyPdfService.name);
   }
@@ -114,12 +116,14 @@ export class LetterBodyPdfService {
           await this.repo.update(tx, letterId, { mailBodyPdfIssue: false });
         }
         if (becomesMain) {
+          const routing = this.audience ? await this.audience.routingFor(letter, tx) : {};
           await this.eventBus.emit(
             tx,
             CORRESPONDENCE_EVENTS.LETTER_UPDATED,
             {
               letterId,
               changes: [{ field: 'mainDocument', from: null, to: BODY_PDF_NAME }],
+              ...routing,
             },
             { aggregateType: 'letter', aggregateId: letterId },
           );

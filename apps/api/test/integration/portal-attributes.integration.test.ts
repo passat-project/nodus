@@ -163,9 +163,11 @@ describe.skipIf(!process.env.DATABASE_URL)(
           body: { value },
         });
       // Пустое глобальное значение — DTO null (Review Focus §9, формулы #632).
+      // В каталоге компании бывают и нечисловые атрибуты (например, «Подписанты
+      // исходящих» #464 с массивом userId), поэтому валидируем общее поле.
       const before = await cf.fx.api(cf.admin, 'GET', '/custom-fields/definitions?module=company');
       const beforeList = z
-        .array(z.object({ id: z.uuid(), companyValue: z.number().nullable() }))
+        .array(z.object({ id: z.uuid(), companyValue: z.unknown() }))
         .parse(await before.json());
       expect(beforeList.find((entry) => entry.id === global.id)?.companyValue).toBeNull();
       expect((await put(14)).status).toBe(200);
@@ -181,7 +183,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const asPlain = await cf.fx.api(cf.plain, 'GET', '/custom-fields/definitions?module=company');
       expect(asPlain.status).toBe(200);
       const list = z
-        .array(z.object({ id: z.uuid(), companyValue: z.number().nullable() }))
+        .array(z.object({ id: z.uuid(), companyValue: z.unknown() }))
         .parse(await asPlain.json());
       expect(list.find((entry) => entry.id === global.id)?.companyValue).toBe(21);
 

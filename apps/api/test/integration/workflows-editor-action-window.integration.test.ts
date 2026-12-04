@@ -34,7 +34,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       rules: {
         conditions: [{ kind: 'role_in', roles: ['assignee'] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
       form,
       steps: [],

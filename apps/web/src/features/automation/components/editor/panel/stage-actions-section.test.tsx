@@ -37,10 +37,9 @@ const action = (id: string, extra: Partial<WorkflowDraftAction> = {}): WorkflowD
   rules: {
     conditions: [{ kind: 'role_in', roles: ['assignee'] }],
     validators: [],
-    postFunctions: [],
+    steps: [],
   },
   form: { enabled: true, sections: [] },
-  steps: [],
   ...extra,
 });
 

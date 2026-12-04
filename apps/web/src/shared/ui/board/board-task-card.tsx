@@ -1,5 +1,5 @@
 import { CornerDownRight, Flag, Mail, MessageSquare } from 'lucide-react';
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import type { TaskListItem } from '@nodus/contracts';
 import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -17,6 +17,7 @@ import { PersonAvatar } from '../person-avatar.js';
 import { DeadlineChip } from '../deadline-chip.js';
 import { identityTone } from '../identity-tone.js';
 import { ProcessTypeGlyph } from '../../workflow/process-type-icon.js';
+import { BoardCardAction } from './board-card-action.js';
 import { stageTone } from './stage-tone.js';
 
 /** Карточка задачи канбан-доски (общая оболочка борда, второй потребитель —
@@ -40,8 +41,12 @@ function BoardTaskCardInner({
   fields,
   overlay = false,
   placeholder = false,
+  showStageBadge = false,
   onOpen,
   onHover,
+  onRunPrimaryAction,
+  renderMoreActions,
+  primaryActionPending = false,
 }: {
   task: TaskListItem;
   parentNumber?: number;
@@ -50,10 +55,18 @@ function BoardTaskCardInner({
   fields?: readonly FieldDef[];
   overlay?: boolean;
   placeholder?: boolean;
+  /** Компактный бейдж реального статуса процесса (режим «Все типы», #438). */
+  showStageBadge?: boolean;
   /** Клик по карточке: фича решает, куда открыть (слайдер) и прокидывает rect. */
   onOpen: (task: TaskListItem, rect: DOMRect) => void;
   /** Ховер: префетч детали/обсуждения (опционально). */
   onHover?: (task: TaskListItem) => void;
+  /** Нажатие встроенной главной кнопки-действия на карточке (#438). */
+  onRunPrimaryAction?: (task: TaskListItem) => void;
+  /** Правая половинка split-кнопки (`▾` с меню остальных действий, #438). */
+  renderMoreActions?: (task: TaskListItem) => ReactNode;
+  /** Главная кнопка прямо сейчас выполняется (защита от двойного клика). */
+  primaryActionPending?: boolean;
 }) {
   // Приоритет — только когда он что-то меняет в поведении: «обычный» и
   // «низкий» на узкой карточке не занимают места (как в превью ссылки).
@@ -74,13 +87,23 @@ function BoardTaskCardInner({
   );
   const refs = useMemo(() => attributeRefs(task), [task]);
 
+  const primary = !overlay && onRunPrimaryAction ? (task.primaryAction ?? null) : null;
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onPointerEnter={() => onHover?.(task)}
       onClick={(e) => onOpen(task, e.currentTarget.getBoundingClientRect())}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onOpen(task, e.currentTarget.getBoundingClientRect());
+        }
+      }}
       className={cn(
-        'node-panel relative flex w-full flex-col gap-1.5 overflow-hidden p-2 text-left transition-colors hover:border-input',
+        'node-panel relative flex w-full cursor-pointer flex-col gap-1.5 overflow-hidden p-2 text-left transition-colors hover:border-input focus-visible:outline-2 focus-visible:outline-ring',
         overlay && 'cursor-grabbing border-input shadow-[0_0_12px_var(--glow)] hover:border-input',
         placeholder && 'border-dashed opacity-60 hover:border-input',
       )}
@@ -137,6 +160,21 @@ function BoardTaskCardInner({
         </span>
       ) : null}
       <span className="line-clamp-2 text-body-xs font-medium">{task.title}</span>
+      {showStageBadge ? (
+        <span
+          data-card-stage-badge=""
+          className={cn(
+            'inline-flex w-fit max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium',
+            stageTone[task.stage.color].chip,
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn('size-1.5 shrink-0 rounded-full', stageTone[task.stage.color].dot)}
+          />
+          <span className="truncate leading-none pt-px">{task.stage.name}</span>
+        </span>
+      ) : null}
       {isVisible('project') && task.project ? (
         <span className="flex min-w-0 items-center gap-1 text-label-sm text-info/80">
           <span
@@ -217,17 +255,24 @@ function BoardTaskCardInner({
           </span>
         </span>
       ) : null}
-    </button>
+      {primary ? (
+        <BoardCardAction
+          taskId={task.id}
+          primary={primary}
+          pending={primaryActionPending}
+          onRun={() => onRunPrimaryAction?.(task)}
+          moreAction={primary.hasMore ? renderMoreActions?.(task) : undefined}
+        />
+      ) : null}
+    </div>
   );
 }
 
 /**
  * memo карточки канбана (A6-4, #632): рендер борда (смена состава колонок,
  * drag-состояние, фильтр) перерисовывал ВСЕ карточки, хотя менялись единицы.
- * `onOpen`/`onHover` в сравнении не участвуют: потребители передают стрелки
- * заново на каждый свой рендер, а внутри — стабильные хуки (`useOpenCard`,
- * `usePrefetchTask`); обработчик вызывается только из события, поэтому
- * «протухшая» ссылка ведёт себя ровно так же.
+ * `onOpen`/`onHover`/`onRunPrimaryAction` в сравнении не участвуют: обработчики
+ * вызываются только из события.
  */
 export const BoardTaskCard = memo(
   BoardTaskCardInner,
@@ -237,5 +282,7 @@ export const BoardTaskCard = memo(
     prev.isVisible === next.isVisible &&
     prev.fields === next.fields &&
     prev.overlay === next.overlay &&
-    prev.placeholder === next.placeholder,
+    prev.placeholder === next.placeholder &&
+    prev.showStageBadge === next.showStageBadge &&
+    prev.primaryActionPending === next.primaryActionPending,
 );

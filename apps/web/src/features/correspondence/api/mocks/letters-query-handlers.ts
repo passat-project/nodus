@@ -9,6 +9,7 @@ import { Permission, SystemDictionary, listLettersQuerySchema } from '@nodus/con
 import { http, HttpResponse } from 'msw';
 
 import { itemsOf } from '../../../../shared/mocks/data/dictionaries.js';
+import { letterAssignmentsOf } from '../../../../shared/mocks/data/letter-assignments.js';
 import {
   boxOf,
   canRegisterLetters,
@@ -27,12 +28,18 @@ import {
   mockPermissionsOfRoleIds,
 } from '../../../../shared/mocks/data/roles.js';
 import { demoUserListItems } from '../../../../shared/mocks/data/users.js';
+import { demoCustomFieldDefinitions } from '../../../../shared/mocks/data/custom-fields.js';
 import { counterpartyMatcher } from '../../../../shared/mocks/live-counterparty.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import {
   letterListItemWithFormulas,
   letterWithFormulas,
 } from '../../../../shared/custom-fields/formula/formula-dto.js';
+import { letterRowValue } from '../../../../shared/views/list-ext/list-field-values.js';
+import {
+  applyMockExt,
+  parseMockExt,
+} from '../../../../shared/views/list-ext/mocks/mock-list-ext.js';
 import { apiError, notFound } from './letters-mock-checks.js';
 
 /** Чтение писем (#55, §6.2): списки вкладок курсором, держатели решений,
@@ -71,13 +78,15 @@ export const lettersQueryHandlers = [
     const raw = Object.fromEntries(new URL(request.url).searchParams);
     const parsed = listLettersQuerySchema.safeParse(raw);
     if (!parsed.success) return apiError(400, 'VALIDATION_FAILED');
-    const { box, counterpartyId, search, cursor, limit } = parsed.data;
+    const { box, counterpartyId, projectId, search, cursor, limit } = parsed.data;
     const actor = getMockActor();
     // «Новые» — только канцелярии (Р7): без права — 403, не пустой список.
     if (box === 'new' && !canRegisterLetters(actor)) return apiError(403, 'FORBIDDEN');
     let items = demoLetters
       .filter((letter) => canSeeLetter(letter, actor))
-      .filter((letter) => (box ? boxOf(letter) === box : letter.registeredAt !== null));
+      .filter((letter) => (box ? boxOf(letter) === box : letter.registeredAt !== null))
+      // Рамка проекта вкладки-списка (#435): серверный ?projectId=.
+      .filter((letter) => (projectId ? letter.project?.id === projectId : true));
     if (counterpartyId) {
       const matches = await counterpartyMatcher(counterpartyId, request);
       items = items.filter((letter) => matches(letter.counterparty));
@@ -85,24 +94,56 @@ export const lettersQueryHandlers = [
     items = items
       .filter((letter) => matchesSearch(letter, search))
       .sort(byDesc(box === 'new' ? 'receivedAt' : 'registeredAt'));
-    return HttpResponse.json(
-      page<LetterListItem>(
-        // «Я открывал» — личный признак (редизайн #56): точка в «Новых».
-        // Значения атрибутов, имена ссылок и формульное состояние (#632, Р9)
-        // приезжают строкой списка — колонки атрибутов и значок fx.
-        items.map((letter) =>
-          letterListItemWithFormulas(
-            letterListItemOf(
-              letter,
-              viewedLetterIds.has(letter.id) || letter.registeredAt !== null,
-            ),
-            letter.customFields,
-          ),
-        ),
-        cursor,
-        limit ?? 50,
+    // Расширение списка (#435): предикаты/сортировка/группировка/итоги —
+    // движок-зеркало серверного конвейера на демо-письмах.
+    const ext = parseMockExt(new URL(request.url));
+    const hasExt =
+      ext.filter.length > 0 ||
+      ext.sort.length > 0 ||
+      ext.group !== undefined ||
+      ext.totals.length > 0;
+    // «Я открывал» — личный признак (редизайн #56): точка в «Новых».
+    // Значения атрибутов, имена ссылок и формульное состояние (#632, Р9)
+    // приезжают строкой списка — колонки атрибутов и значок fx.
+    const rows: LetterListItem[] = items.map((letter) =>
+      letterListItemWithFormulas(
+        letterListItemOf(letter, viewedLetterIds.has(letter.id) || letter.registeredAt !== null),
+        letter.customFields,
       ),
     );
+    const extResult = hasExt
+      ? applyMockExt({
+          rows,
+          ...ext,
+          entity: 'letter',
+          valueOf: letterRowValue,
+          definitions: demoCustomFieldDefinitions,
+        })
+      : null;
+    const result = extResult ? extResult.items : rows;
+    const start = cursor ? Number(cursor) || 0 : 0;
+    const slice = result.slice(start, start + (limit ?? 50));
+    const next = start + (limit ?? 50) < result.length ? String(start + (limit ?? 50)) : null;
+    return HttpResponse.json({
+      items: slice,
+      nextCursor: next,
+      ...(extResult?.groups ? { groups: extResult.groups } : {}),
+      ...(extResult?.totals ? { totals: extResult.totals } : {}),
+    });
+  }),
+
+  /** Счётчики раздела «Корреспонденция» (#465): «требует моего действия» и «Новые». */
+  http.get('/api/v1/letters/counters', () => {
+    const actor = getMockActor();
+    const canReg = canRegisterLetters(actor);
+    const visible = demoLetters.filter((letter) => canSeeLetter(letter, actor));
+    const newIncoming = canReg ? visible.filter((letter) => boxOf(letter) === 'new').length : 0;
+    return HttpResponse.json({
+      actionRequired: newIncoming,
+      newIncoming,
+      incomingActionRequired: 0,
+      outgoingActionRequired: 0,
+    });
   }),
 
   /** Держатели `correspondence.resolve` по алфавиту (Р13): группа
@@ -144,6 +185,14 @@ export const lettersQueryHandlers = [
     const tree = letterTreeOf(String(params.id), actor);
     if (!tree) return notFound();
     return HttpResponse.json(tree);
+  }),
+
+  /** Поручения письма (#463): задачи, созданные кнопками письма, и итог
+   *  блока; невидимое письмо — 404 без оракула (как карточка). */
+  http.get('/api/v1/letters/:id/assignments', ({ params }) => {
+    const letter = findLetter(String(params.id));
+    if (!letter || !canSeeLetter(letter, getMockActor())) return notFound();
+    return HttpResponse.json(letterAssignmentsOf(letter.id));
   }),
 
   http.get('/api/v1/letters/:id/history', ({ params, request }) => {

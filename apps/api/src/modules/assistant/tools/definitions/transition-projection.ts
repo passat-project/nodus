@@ -18,6 +18,9 @@ const SECTION_LABELS: Record<TransitionFormSectionKind, string> = {
   result_files: 'Файлы итога (приложить в портале)',
   result_messages: 'Сообщения итога (id)',
   comment: 'Комментарий',
+  delivery_mail: 'Отправка по электронной почте',
+  delivery_other: 'Отправка иным способом',
+  confirm_actor: 'Подтверждение подписавшего',
 };
 
 /** Подписи системных полей раздела «Поля». */

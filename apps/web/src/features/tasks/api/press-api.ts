@@ -13,6 +13,13 @@ import { api } from '../../../shared/api-client.js';
 import { markFreshFromMutation } from '../../../shared/api/fresh-from-mutation.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
+import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
+
+/** Тост ошибки коллективного нажатия: отказ шага кнопки (#634) — заголовком
+ *  и описанием, прочее — причиной из словаря. */
+function pressErrorToast(error: unknown): void {
+  if (!toastStepFailure(error)) toast.error(transitionErrorText(error));
+}
 
 /** Коллективная кнопка (#434): сдача и отзыв своей отметки. Сдача —
  *  ПЕССИМИСТИЧНАЯ, как окно перехода (#380, Р7): кольцо и счётчик меняются
@@ -50,7 +57,7 @@ export function useSubmitPress(taskId: string) {
       toast.success(ui.tasks.press.saved);
     },
     onError: (error) => {
-      toast.error(transitionErrorText(error));
+      pressErrorToast(error);
     },
   });
 }
@@ -61,7 +68,7 @@ export function useWithdrawPress(taskId: string) {
     mutationFn: () =>
       api<PressExecuteResult>(`/tasks/${taskId}/press/withdraw`, { method: 'POST' }),
     onSuccess: (result) => patchPress(queryClient, taskId, result),
-    onError: (error) => toast.error(transitionErrorText(error)),
+    onError: pressErrorToast,
   });
 }
 
@@ -76,7 +83,7 @@ export function useReturnPress(taskId: string) {
       patchPress(queryClient, taskId, result);
       toast.success(ui.tasks.press.returnedToast);
     },
-    onError: (error) => toast.error(transitionErrorText(error)),
+    onError: pressErrorToast,
   });
 }
 
@@ -90,6 +97,6 @@ export function useExcludePress(taskId: string) {
       patchPress(queryClient, taskId, result);
       toast.success(ui.tasks.press.excludedToast);
     },
-    onError: (error) => toast.error(transitionErrorText(error)),
+    onError: pressErrorToast,
   });
 }

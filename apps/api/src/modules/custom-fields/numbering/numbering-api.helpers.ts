@@ -18,6 +18,7 @@ export function participantsOf(definition: FieldDefinitionRow): string[] {
     ...definition.bindings.filter((b) => b.targetKind === 'process_type').map((b) => b.targetId),
     ...definition.bindings.filter((b) => b.targetKind === 'project_type').map((b) => b.targetId),
     ...definition.bindings.filter((b) => b.targetKind === 'node_kind').map((b) => b.targetId),
+    ...definition.bindings.filter((b) => b.targetKind === 'registry_kind').map((b) => b.targetId),
   ];
 }
 

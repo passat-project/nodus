@@ -1,5 +1,10 @@
 import { Lock, Paperclip } from 'lucide-react';
-import type { CustomFieldDefinition, LetterBox, LetterListItem } from '@nodus/contracts';
+import type {
+  CustomFieldDefinition,
+  LetterBox,
+  LetterListItem,
+  ProcessTypeIcon,
+} from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { cn } from '@nodus/ui/lib/utils';
@@ -10,28 +15,49 @@ import { formatDateTimeShort } from '../lib/format.js';
 import { monoCell, PersonCell } from '../ui/person-cell.js';
 import { ProjectIdentityIcon } from '../ui/project-identity-icon.js';
 import { StageChip } from '../ui/stage-chip.js';
+import { ProcessTypeGlyph } from '../workflow/process-type-icon.js';
 import { attributeColumnFields } from './attribute-fields.js';
 import type { DataTableField } from './data-table.js';
 
-import { dash, ResponseDeadline, theirReference } from './letter-table-cells.js';
+import {
+  dash,
+  RequiresActionDot,
+  ResponseDeadline,
+  theirReference,
+  UnreadChatDot,
+} from './letter-table-cells.js';
+import { makeLetterExtraFields } from './letter-table-extra-fields.js';
+
+/** Значок типа письма для строки журнала (#463): тип выбирает канцелярия,
+ *  и по значку видно, какой это маршрут (обычное / информационное). */
+export interface LetterTypeGlyph {
+  icon: string;
+  name: string;
+}
 
 export function makeLetterTableFields({
   counterpartyVisible = true,
   box,
   definitions,
+  typeGlyphs,
+  showClosedReason = false,
 }: {
   counterpartyVisible?: boolean;
   box?: LetterBox;
   definitions?: readonly CustomFieldDefinition[];
+  typeGlyphs?: ReadonlyMap<string, LetterTypeGlyph>;
+  /** Показывать колонку «Причина закрытия» по умолчанию (для «Закрытых без регистрации», #465). */
+  showClosedReason?: boolean;
 } = {}): DataTableField<LetterListItem>[] {
   const fresh = box === 'new';
+  const outgoing = box === 'outgoing';
   const fields: DataTableField<LetterListItem>[] = [
     {
       id: 'regNumber',
       label: ui.letters.fields.regNumber,
       defaultVisible: !fresh,
-      defaultWidth: 124,
-      minWidth: 96,
+      defaultWidth: 108,
+      minWidth: 92,
       maxWidth: 200,
       render: (letter) => (
         <span className="truncate font-mono text-label-sm text-foreground tabular-nums">
@@ -44,8 +70,8 @@ export function makeLetterTableFields({
       id: 'regDate',
       label: ui.letters.fields.regDate,
       defaultVisible: !fresh,
-      defaultWidth: 140,
-      minWidth: 104,
+      defaultWidth: 106,
+      minWidth: 96,
       render: (letter) =>
         letter.regDate ? <span className={monoCell}>{formatIsoDate(letter.regDate)}</span> : dash,
       sortValue: (letter) => letter.registeredAt,
@@ -84,8 +110,8 @@ export function makeLetterTableFields({
       // две колонки канцелярия берёт шестерёнкой (иначе полезные уезжают за
       // горизонтальный скролл).
       defaultVisible: counterpartyVisible && !fresh,
-      defaultWidth: 220,
-      minWidth: 140,
+      defaultWidth: 170,
+      minWidth: 128,
       maxWidth: 420,
       render: (letter) =>
         letter.counterparty ? (
@@ -101,8 +127,8 @@ export function makeLetterTableFields({
       id: 'subject',
       label: ui.letters.fields.subject,
       defaultVisible: true,
-      defaultWidth: 360,
-      minWidth: 180,
+      defaultWidth: 270,
+      minWidth: 160,
       maxWidth: 640,
       locked: true,
       render: (letter) => {
@@ -114,8 +140,19 @@ export function makeLetterTableFields({
         // почтовому паттерну: необработанная строка читается весом, открытая
         // стихает до обычного medium.
         const unread = fresh && !letter.viewed;
+        const needsAction = !fresh && Boolean(letter.requiresMyAction);
+        const glyph = typeGlyphs?.get(letter.typeId) ?? null;
         return (
           <span className="min-w-0 truncate text-sm" title={letter.subject ?? undefined}>
+            {needsAction ? <RequiresActionDot /> : null}
+            {/* Тип письма — значком перед темой, как тип задачи в её списке. */}
+            {glyph ? (
+              <ProcessTypeGlyph
+                icon={glyph.icon as ProcessTypeIcon}
+                className="mr-1.5 inline size-3.5 shrink-0 align-middle text-muted-foreground"
+                label={glyph.name}
+              />
+            ) : null}
             {/* «Конфиденциально» (#461): бейдж-замок только видящим письмо —
                 остальным строки нет вовсе (списки фильтрует сервер). */}
             {letter.confidential ? (
@@ -135,7 +172,7 @@ export function makeLetterTableFields({
               className={cn(
                 'truncate',
                 letter.subject
-                  ? unread
+                  ? unread || needsAction
                     ? 'font-semibold'
                     : 'font-medium'
                   : 'text-muted-foreground',
@@ -143,17 +180,48 @@ export function makeLetterTableFields({
             >
               {letter.subject ?? ui.letters.noSubject}
             </span>
+            {letter.hasUnreadChat ? <UnreadChatDot /> : null}
           </span>
         );
       },
       sortValue: (letter) => letter.subject,
     },
     {
+      id: 'stage',
+      label: ui.letters.fields.stage,
+      defaultVisible: !fresh,
+      defaultWidth: 148,
+      minWidth: 112,
+      render: (letter) => <StageChip name={letter.stage.name} color={letter.stage.color} />,
+      // order стадии — по ходу маршрута, а не по алфавиту.
+      sortValue: (letter) => letter.stage.order,
+    },
+    {
+      id: 'responseDeadline',
+      label: ui.letters.fields.responseDeadline,
+      defaultVisible: !fresh && !outgoing,
+      defaultWidth: 116,
+      minWidth: 100,
+      render: (letter) => (
+        <ResponseDeadline deadline={letter.responseDeadline} state={letter.stage.systemState} />
+      ),
+      sortValue: (letter) => letter.responseDeadline,
+    },
+    {
+      id: 'addressee',
+      label: ui.letters.fields.addressee,
+      defaultVisible: !fresh && !outgoing,
+      defaultWidth: 168,
+      minWidth: 120,
+      render: (letter) => <PersonCell user={letter.addressee} />,
+      sortValue: (letter) => letter.addressee?.displayName ?? null,
+    },
+    {
       id: 'theirNumber',
       label: ui.letters.fields.theirNumberAndDate,
-      defaultVisible: !fresh,
-      defaultWidth: 188,
-      minWidth: 128,
+      defaultVisible: !fresh && !outgoing,
+      defaultWidth: 172,
+      minWidth: 120,
       maxWidth: 300,
       render: (letter) => {
         const reference = theirReference(letter);
@@ -166,36 +234,6 @@ export function makeLetterTableFields({
         );
       },
       sortValue: (letter) => letter.theirDate,
-    },
-    {
-      id: 'addressee',
-      label: ui.letters.fields.addressee,
-      defaultVisible: !fresh,
-      defaultWidth: 184,
-      minWidth: 120,
-      render: (letter) => <PersonCell user={letter.addressee} />,
-      sortValue: (letter) => letter.addressee?.displayName ?? null,
-    },
-    {
-      id: 'stage',
-      label: ui.letters.fields.stage,
-      defaultVisible: !fresh,
-      defaultWidth: 172,
-      minWidth: 120,
-      render: (letter) => <StageChip name={letter.stage.name} color={letter.stage.color} />,
-      // order стадии — по ходу маршрута, а не по алфавиту.
-      sortValue: (letter) => letter.stage.order,
-    },
-    {
-      id: 'responseDeadline',
-      label: ui.letters.fields.responseDeadline,
-      defaultVisible: !fresh,
-      defaultWidth: 136,
-      minWidth: 112,
-      render: (letter) => (
-        <ResponseDeadline deadline={letter.responseDeadline} state={letter.stage.systemState} />
-      ),
-      sortValue: (letter) => letter.responseDeadline,
     },
     {
       id: 'receiptMethod',
@@ -265,12 +303,10 @@ export function makeLetterTableFields({
       sortValue: (letter) => letter.project?.code ?? null,
     });
   }
-  // Атрибутные колонки (#632, Р9) — после системных, скрыты по умолчанию:
-  // значение по грамматике типа, имена ссылок — из среза списка, формульное
-  // состояние — значком fx и бейджем ошибки (общая фабрика с задачами).
-  return [...fields, ...attributeColumnFields<LetterListItem>({ definitions, module: 'letter' })];
+  // Дополнительные системные колонки журналов (#464, #465) и атрибуты (#632).
+  return [
+    ...fields,
+    ...makeLetterExtraFields({ box, showClosedReason }),
+    ...attributeColumnFields<LetterListItem>({ definitions, module: 'letter' }),
+  ];
 }
-
-/** Реестр колонок списка писем с атрибутами портала (#632, Р9): определения
- *  грузятся один раз на операцию (кэш query), колонки — мемо-производная,
- *  поэтому реестр живёт вместе с реестром атрибутов. */

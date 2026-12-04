@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 import type { Notification } from '@nodus/contracts';
 
+import { router } from '../../../app/router.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import type { SourceRect } from '../../../app/shell/slider-panel.js';
 import { requestMessageJump } from '../../../shared/chat/jump-store.js';
@@ -68,6 +69,21 @@ export function openNotificationReader(
   snapshot?: Notification,
 ): void {
   useNotificationDetailStore.getState().open(id, fromList, snapshot ?? null);
+}
+
+/** Раздел-источник уведомления, у которого нет карточки: маршрут процесса
+ *  (#448, правило отключилось после сбоев) — «Автоматизация»: её вкладка
+ *  «Процессы» и есть вход к настройке типа. Типа в уведомлении нет (источник
+ *  — маршрут), поэтому раздел открывается без выбора типа. */
+export function sourceSectionOf(item: Pick<Notification, 'sourceType'>): '/automation' | null {
+  return item.sourceType === 'workflow' ? '/automation' : null;
+}
+
+/** Переход к разделу-источнику (ссылка ридера: карточки у него нет). */
+export function openSourceSection(item: Pick<Notification, 'sourceType'>): void {
+  const section = sourceSectionOf(item);
+  if (!section || router.state.location.pathname === section) return;
+  void router.navigate({ to: section });
 }
 
 /** Карточка-источник уведомления; null — источника нет (встроенный ридер).

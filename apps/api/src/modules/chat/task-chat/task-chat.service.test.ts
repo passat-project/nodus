@@ -44,6 +44,7 @@ function setup(opts: {
     canView: vi.fn().mockResolvedValue(opts.canView ?? true),
     isDecider: vi.fn().mockResolvedValue(false),
     deciderTaskIds: vi.fn().mockResolvedValue([]),
+    canInviteObservers: vi.fn().mockResolvedValue(false),
   };
   const txRunner = {
     run: (fn: (tx: unknown) => unknown) => {

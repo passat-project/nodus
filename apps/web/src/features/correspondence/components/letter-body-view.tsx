@@ -1,7 +1,9 @@
-import { FileX2 } from 'lucide-react';
+import { useState } from 'react';
+import { Eye, FileX2, Pencil } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { LetterAttachment, LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 
 import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
 import type { ViewerTarget } from '../../../shared/files/viewer-store.js';
@@ -19,12 +21,10 @@ export function viewerTargetOf(attachment: LetterAttachment): ViewerTarget {
 }
 
 /**
- * Вкладка «Письмо» (#55, Р8; «Основной документ письма» #56): документ во
- * вьювере по ширине панели — выбор канцелярии (звезда) или PDF-копия текста
- * письма. Текст почты сам по себе НЕ показывается нигде — только PDF-копией
- * (вердикт владельца 28.10: «текст письма только pdf всегда»); конвертация
- * в полёте или отказала — пусто, отказ подсвечен флагом в полях карточки.
- * `attachmentId` — конкретное вложение (вкладка карточки).
+ * Вкладка «Письмо» (#55, Р8; #56; #464 — исходящие):
+ * - в черновике исходящего (`access.canEditFiles`) для офисного файла
+ *   предоставляет переключение в режим редактирования ONLYOFFICE (`mode="edit"`);
+ * - после выхода из черновика файлы заморожены (`mode="view"`).
  */
 export function LetterBodyView({
   letter,
@@ -37,21 +37,68 @@ export function LetterBodyView({
   empty?: ReactNode;
 }) {
   const byId = (id: string) => letter.attachments.find((a) => a.id === id);
+  const canEditDraft = Boolean(letter.access.canEditFiles);
 
   if (attachmentId) {
     const attachment = byId(attachmentId);
-    return attachment ? <AttachmentView attachment={attachment} /> : null;
+    return attachment ? <AttachmentView attachment={attachment} canEdit={canEditDraft} /> : null;
   }
   if (letter.body.kind === 'none') {
     return <>{empty ?? <BodyEmpty title={ui.letters.body.none} />}</>;
   }
   const main = byId(letter.body.attachmentId);
   if (!main) return <>{empty ?? <BodyEmpty title={ui.letters.body.none} />}</>;
-  return <AttachmentView attachment={main} />;
+  return <AttachmentView attachment={main} canEdit={canEditDraft} />;
 }
 
-function AttachmentView({ attachment }: { attachment: LetterAttachment }) {
-  return <FileViewerBody key={attachment.fileId} target={viewerTargetOf(attachment)} fit="width" />;
+function AttachmentView({
+  attachment,
+  canEdit,
+}: {
+  attachment: LetterAttachment;
+  canEdit: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [engineFailed, setEngineFailed] = useState(false);
+  const allowOfficeEdit = canEdit && attachment.previewKind === 'office' && !engineFailed;
+  const effectiveMode = allowOfficeEdit && editing ? 'edit' : 'view';
+
+  return (
+    <div className="flex size-full min-h-0 flex-col">
+      {allowOfficeEdit ? (
+        <div className="flex h-9 shrink-0 items-center justify-end gap-2 border-b border-border px-3">
+          <Button
+            type="button"
+            size="sm"
+            variant={effectiveMode === 'edit' ? 'secondary' : 'outline'}
+            onClick={() => setEditing((prev) => !prev)}
+            className="h-7 text-xs"
+          >
+            {effectiveMode === 'edit' ? (
+              <>
+                <Eye className="size-3.5" data-icon="inline-start" />
+                {ui.common.close}
+              </>
+            ) : (
+              <>
+                <Pencil className="size-3.5" data-icon="inline-start" />
+                {ui.letters.outgoing.editInOffice}
+              </>
+            )}
+          </Button>
+        </div>
+      ) : null}
+      <div className="min-h-0 flex-1">
+        <FileViewerBody
+          key={`${attachment.fileId}:${effectiveMode}`}
+          target={viewerTargetOf(attachment)}
+          mode={effectiveMode}
+          fit="width"
+          onEngineError={() => setEngineFailed(true)}
+        />
+      </div>
+    </div>
+  );
 }
 
 export function BodyEmpty({ title, hint }: { title: string; hint?: string }) {

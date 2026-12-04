@@ -37,7 +37,7 @@ function transition(overrides: Partial<WorkflowDraftTransition['form']> = {}) {
     display: 'button',
     intent: 'action',
     sortOrder: 0,
-    rules: { conditions: [], validators: [], postFunctions: [] },
+    rules: { conditions: [], validators: [], steps: [] },
     form: {
       enabled: true,
       title: 'Выдача',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkflowPostFunction } from '@nodus/contracts';
+import type { WorkflowStep } from '@nodus/contracts';
 
 import {
   matchesChoice,
@@ -33,7 +33,7 @@ const stages: StageDef[] = [
   },
 ];
 
-const transition = (postFunctions: WorkflowPostFunction[]) =>
+const transition = (steps: WorkflowStep[]) =>
   ({
     id: 'tr',
     name: 'Завершить',
@@ -42,7 +42,7 @@ const transition = (postFunctions: WorkflowPostFunction[]) =>
     display: 'primary',
     intent: 'action',
     sortOrder: 0,
-    rules: parseRules({ postFunctions }),
+    rules: parseRules({ steps }),
   }) as TransitionDef;
 
 describe('potentialTargetId: DnD в колонку (#402/#430)', () => {

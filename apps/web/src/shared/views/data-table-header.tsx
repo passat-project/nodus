@@ -44,6 +44,7 @@ export function DataTableHeader({
   onAutoFit,
   onCycleSort,
   onReorder,
+  isSortable,
 }: {
   fields: HeaderField[];
   sort?: ViewSort;
@@ -62,6 +63,9 @@ export function DataTableHeader({
   onCycleSort: (fieldId: string) => void;
   /** Коммит порядка на отпускании: ПОЛНЫЙ порядок видимых полей. */
   onReorder: (ids: string[]) => void;
+  /** Переопределение сортируемости (#435): ext-режим решает сервер —
+   *  кликабельность колонки по карте полей списка, не по sortValue. */
+  isSortable?: (field: HeaderField) => boolean;
 }) {
   const headerRef = useRef<HTMLDivElement>(null);
   // Состояние живого перетаскивания (ref — перерисовок во время drag нет).
@@ -202,8 +206,10 @@ export function DataTableHeader({
       scope?.classList.remove('nodus-coldrag');
       if (!d) return;
       if (!d.active) {
-        // Клик без движения — сортировка.
-        if (commit && field.sortValue !== undefined) onCycleSort(field.id);
+        // Клик без движения — сортировка (в ext-режиме #435 кликабельность
+        // решает карта полей списка, а не sortValue реестра).
+        const sortable = isSortable ? isSortable(field) : field.sortValue !== undefined;
+        if (commit && sortable) onCycleSort(field.id);
         return;
       }
       if (commit) {
@@ -229,7 +235,7 @@ export function DataTableHeader({
     <div
       ref={headerRef}
       role="row"
-      className="sticky top-0 z-10 grid w-max min-w-full items-center gap-3 border-b border-border bg-card px-4 py-2"
+      className="sticky top-0 z-10 grid h-10 w-max min-w-full items-center gap-3 border-b border-border bg-card px-4"
       style={style}
     >
       {/* Транзишены разъезда соседних колонок — только в живом drag;
@@ -251,7 +257,7 @@ export function DataTableHeader({
       {afterLeading ?? null}
       {fields.map((field, index) => {
         const sorted = sort?.field === field.id ? sort.dir : undefined;
-        const sortable = field.sortValue !== undefined;
+        const sortable = isSortable ? isSortable(field) : field.sortValue !== undefined;
         return (
           // columnheader: единственная роль, где aria-sort валиден (аудит
           // #45 — был span role=button, невалидный ARIA). Клик/Enter —

@@ -25,6 +25,8 @@ export class TaskViewerProvider implements TaskViewerReader {
         hiddenProjectIds: [],
         deciderTaskIds: [],
         pressTaskIds: [],
+        restrictedTypeIds: [],
+        typeRoleAllowedTypeIds: [],
         viewAll: false,
       };
     }
@@ -36,6 +38,8 @@ export class TaskViewerProvider implements TaskViewerReader {
       hiddenProjectIds: [...viewer.hiddenProjectIds],
       deciderTaskIds: [...(viewer.deciderTaskIds ?? [])],
       pressTaskIds: [...(viewer.pressTaskIds ?? [])],
+      restrictedTypeIds: [...(viewer.restrictedTypeIds ?? [])],
+      typeRoleAllowedTypeIds: [...(viewer.typeRoleAllowedTypeIds ?? [])],
       viewAll: viewer.permissions.includes(Permission.TASK_VIEW_ALL),
     };
   }

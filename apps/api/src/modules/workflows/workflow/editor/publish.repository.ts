@@ -24,10 +24,11 @@ export interface ActionRow {
   name: string;
   stageId: string | null;
   display: string;
+  /** Смысл действия (#438/#633): action | service. */
+  intent: string;
   sortOrder: number;
   rules: Prisma.InputJsonValue;
   form: Prisma.InputJsonValue;
-  steps: Prisma.InputJsonValue;
 }
 
 /**
@@ -58,6 +59,7 @@ export class WorkflowPublishRepository {
         color: update.color,
         systemState: update.systemState,
         outcome: update.outcome,
+        resultIssued: update.resultIssued,
         isInitial: update.isInitial,
         sortOrder: update.sortOrder,
       },
@@ -128,7 +130,8 @@ export class WorkflowPublishRepository {
   }
 
   /** Новая версия маршрута + раскладка холста (общая для всех) + форма
-   *  создания (#432): всё это части одного документа публикации. */
+   *  создания (#432) + правила процесса (#448): всё это части одного
+   *  документа публикации. `undefined` — раздел не пришёл, не трогаем. */
   async bumpVersion(
     tx: TransactionClient,
     workflowId: string,
@@ -137,6 +140,7 @@ export class WorkflowPublishRepository {
       at: Date;
       layout: Prisma.InputJsonValue;
       creation?: Prisma.InputJsonValue | null;
+      rules?: Prisma.InputJsonValue;
     },
   ): Promise<number> {
     const published = await tx.workflow.update({
@@ -150,6 +154,7 @@ export class WorkflowPublishRepository {
         ...(by.creation === undefined
           ? {}
           : { creation: by.creation === null ? Prisma.DbNull : by.creation }),
+        ...(by.rules === undefined ? {} : { rules: by.rules }),
       },
       select: { version: true },
     });

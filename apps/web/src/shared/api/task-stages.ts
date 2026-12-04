@@ -1,31 +1,68 @@
-import { queryOptions, useQuery } from '@tanstack/react-query';
-import type { TaskStageWithCount } from '@nodus/contracts';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
+import type { TaskListMode, TaskStageWithCount } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 
+/** Параметры каталога стадий `GET /tasks/stages` (#438). */
+export interface TaskStagesFilter {
+  typeId?: string;
+  mode?: TaskListMode;
+  role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider';
+  projectId?: string;
+  scope?: 'mine' | 'all';
+  recentClosedDays?: number;
+}
+
 /** Каталог стадий со счётчиками колонок (шапки канбанов, сводка страницы
  *  задач). Общий: потребители — задачи (страница, карточка) и проектная
- *  доска (колонки = стадии схемы проекта, ADR-0008). Ключ совпадает с
- *  tasksKeys.stages() — общий кэш; каталог одного типа — подключ (сброс
- *  префиксом задевает оба). */
+ *  доска. Ключ совпадает с `tasksKeys.stages()` — общий префикс инвалидации. */
 export const taskStagesKey = ['tasks', 'stages'] as const;
 
-/** Без typeId — статусы всех живых типов (подписи «Тип · Статус» там, где
- *  типов больше одного); с typeId — статусы маршрута одного типа (колонки
- *  доски, массовая смена стадии). */
-export function taskStagesOptions(typeId?: string) {
+/** Нормализует перегрузку `(typeId?: string | TaskStagesFilter)` к объекту параметров. */
+function normalizeFilter(input?: string | TaskStagesFilter): TaskStagesFilter {
+  if (typeof input === 'string') return { typeId: input };
+  return input ?? {};
+}
+
+/** URL запроса `/tasks/stages` с переданными параметрами. */
+function stagesUrl(filter: TaskStagesFilter): string {
+  const params = new URLSearchParams();
+  if (filter.typeId) params.set('typeId', filter.typeId);
+  if (filter.mode) params.set('mode', filter.mode);
+  if (filter.role) params.set('role', filter.role);
+  if (filter.projectId) params.set('projectId', filter.projectId);
+  if (filter.scope) params.set('scope', filter.scope);
+  if (filter.recentClosedDays) params.set('recentClosedDays', String(filter.recentClosedDays));
+  const qs = params.toString();
+  return qs ? `/tasks/stages?${qs}` : '/tasks/stages';
+}
+
+/** Без параметров — статусы всех живых типов (счётчики по текущему пользователю);
+ *  с `TaskStagesFilter` — точный срез под режим доски (`my_actions`/`all_mine`/`all`,
+ *  роль, проект, тип, срез «Итог» за 14 дней). */
+export function taskStagesOptions(input?: string | TaskStagesFilter) {
+  const filter = normalizeFilter(input);
+  const hasParams = Object.values(filter).some((v) => v !== undefined);
   return queryOptions({
-    queryKey: typeId ? [...taskStagesKey, typeId] : taskStagesKey,
-    queryFn: () =>
-      api<TaskStageWithCount[]>(
-        typeId ? `/tasks/stages?typeId=${encodeURIComponent(typeId)}` : '/tasks/stages',
-      ),
-    // Справочник: редко меняется в сессии — без staleTime каждый маунт доски
-    // переспрашивал стадии (аудит #45: 301 запрос на 50 переключений вида).
-    staleTime: 60_000,
+    queryKey: hasParams
+      ? typeof input === 'string'
+        ? ([...taskStagesKey, input] as const)
+        : ([...taskStagesKey, filter] as const)
+      : taskStagesKey,
+    queryFn: () => api<TaskStageWithCount[]>(stagesUrl(filter)),
+    // Справочник + счётчики: 30с переживают быстрые переключения видов без лавины запросов.
+    staleTime: 30_000,
   });
 }
 
-export function useTaskStages(typeId?: string, options?: { enabled?: boolean }) {
-  return useQuery({ ...taskStagesOptions(typeId), enabled: options?.enabled ?? true });
+/** React Query хук каталога стадий со счётчиками.
+ *  `keepPreviousData` удерживает предыдущие стадии/счётчики при смене режима
+ *  (`Мои действия` / `Все мои` / `Все задачи`), чтобы метка просроченных и
+ *  шапки колонок не мигали в пустоту до первого ответа на холодном кэше. */
+export function useTaskStages(input?: string | TaskStagesFilter, options?: { enabled?: boolean }) {
+  return useQuery({
+    ...taskStagesOptions(input),
+    enabled: options?.enabled ?? true,
+    placeholderData: keepPreviousData,
+  });
 }

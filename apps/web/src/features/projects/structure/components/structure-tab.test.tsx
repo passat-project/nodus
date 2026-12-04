@@ -183,6 +183,7 @@ function nodeDefinition(id: string, name: string): CustomFieldDefinition {
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: KINDS.map((k) => k.id),
+      registryIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

@@ -1,15 +1,17 @@
-import { Inject, Injectable } from '@nestjs/common';
-import type {
-  CustomFieldRef,
-  ProjectDetail,
-  ProjectListItem,
-  ProjectMyMembership,
-  ProjectTypeRef,
-  ProjectVisibility,
-  ProjectStatus,
-  UserRef,
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  parsePinnedCardTabs,
+  type CustomFieldRef,
+  type ProjectDetail,
+  type ProjectListItem,
+  type ProjectMyMembership,
+  type ProjectTypeRef,
+  type ProjectVisibility,
+  type ProjectStatus,
+  type UserRef,
 } from '@nodus/contracts';
 
+import { filterVisibleDefaultTabs } from '../../core/lists/card-default-tabs.helper.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   COUNTERPARTY_READER,
@@ -24,10 +26,12 @@ import {
   type FormulaCells,
   type FormulaHostState,
 } from '../custom-fields/ports/formula-cells.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
 import { ProjectNodesRepository } from './project-nodes.repository.js';
 import {
   myMembership,
@@ -74,6 +78,9 @@ export class ProjectDtoMapper {
     @Inject(TASK_PROJECT_READER) private readonly taskReader: TaskProjectReader,
     // Формульное состояние ячеек карточки (#632, Р9): значок fx/ошибка.
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
+    // Проверка прав источников закреплённых вкладок карточки (#637).
+    @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
   ) {}
 
   async toListItems(inputs: ProjectDtoInput[]): Promise<ProjectListItem[]> {
@@ -90,6 +97,7 @@ export class ProjectDtoMapper {
       inputs.map(({ row }) => row.id),
       undefined,
       new Map(inputs.map(({ row }) => [row.id, row.typeId])),
+      inputs[0]!.viewer,
     );
     // Заказчик — по ЭФФЕКТИВНОМУ значению: формула типа может считать его,
     // и тогда в сырой строке его нет (иначе client=null при видимой колонке).
@@ -141,6 +149,7 @@ export class ProjectDtoMapper {
       [row.id],
       undefined,
       new Map([[row.id, row.typeId]]),
+      viewer,
     );
     const state = states.get(row.id);
     // Эффективные значения: формулы типа/вида считаны на чтении (Р6).
@@ -172,6 +181,15 @@ export class ProjectDtoMapper {
     // запрос не нужен.
     const nodeCount = await this.nodes.countByProject(row.id);
     const hasTaskNodes = nodeCount > 0 ? await this.taskReader.hasNodeTasks(row.id) : false;
+    const rawTabs = parsePinnedCardTabs(row.type?.defaultTabsJson);
+    const defaultTabs = await filterVisibleDefaultTabs(rawTabs, 'project', viewer, {
+      canViewRegistry: this.registries
+        ? (registryId, actor) => this.registries!.canViewRegistry(registryId, actor)
+        : undefined,
+      canViewSavedView: this.savedViews
+        ? (viewId, actor) => this.savedViews!.canView(viewId, actor)
+        : undefined,
+    });
     return {
       ...item,
       description: row.description,
@@ -192,6 +210,7 @@ export class ProjectDtoMapper {
       ...(state ? { customFieldFormulas: state.formulas } : {}),
       access: projectAccess(toFacts(row), membership, viewer.permissions),
       structureSummary: { nodeCount, hasTaskNodes },
+      defaultTabs,
       createdAt: row.createdAt.toISOString(),
     };
   }

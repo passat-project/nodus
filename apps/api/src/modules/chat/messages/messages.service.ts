@@ -7,6 +7,7 @@ import {
   type ChatMessage,
   type EditMessageBody,
   type ListMessagesQuery,
+  type MessageMentionInvite,
   type Paginated,
   type ReadConversationResult,
   type SendMessageBody,
@@ -28,13 +29,22 @@ import { ConversationMembersRepository } from '../conversations/conversation-mem
 import { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
 import { can, parsePermissions } from '../permissions.js';
 import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper.js';
 import { readMentionedUserIds } from './message-mentioned.js';
-import { addMentionWatchers, mentionTokenIds, resolveMentionTargets } from './mentions.js';
+import {
+  addMentionWatchers,
+  everMentionedFromMatches,
+  resolveEntityMentionInvite,
+  resolveMentionTargets,
+} from './mentions.js';
 import { assertUrgentSendAllowedBy } from './send-urgent.policy.js';
 import type { ClaimedAttachmentRow, MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
@@ -64,6 +74,8 @@ export interface SendResult {
   message: MessageRow;
   members: MemberRow[];
   replayed: boolean;
+  /** Подсказка приглашения не-участников после @упоминания в чате задачи/письма (#440). */
+  mentionInvite?: MessageMentionInvite;
 }
 
 // >300 строк — обоснование (I5): транзакция отправки (идемпотентность+seq+вложения+побочные+события)
@@ -98,8 +110,9 @@ export class MessagesService {
     private readonly thumbnailQueue: ThumbnailQueue,
     @Inject(PROJECT_CHAT_READER) private readonly projectChat: ProjectChatReader,
     // #433: необязателен для юнит-тестов сообщений; в приложении ChatModule
-    // импортирует TasksPortsModule и токен есть.
+    // импортирует TasksPortsModule и CorrespondencePortsModule.
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     // #1121: опросы — необязательны для старых юнит-тестов отправки; в
     // приложении ChatModule всегда предоставляет репозиторий.
     @Optional() private readonly polls?: PollsRepository,
@@ -266,7 +279,11 @@ export class MessagesService {
     const mentionMatches = body.poll
       ? []
       : await this.resolveMentions(conversationId, body.text, userId);
-    return this.txRunner.run(async (tx) => {
+    const everMentioned = body.poll
+      ? []
+      : everMentionedFromMatches(body.text, userId, mentionMatches);
+    let entityRef: { type: 'task' | 'letter'; id: string } | null = null;
+    const txResult = await this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
 
@@ -285,6 +302,11 @@ export class MessagesService {
 
       const conversation = await this.conversations.findTypeAndPermissions(conversationId, tx);
       if (!conversation) throw DomainException.notFound('Conversation not found');
+      if (conversation.type === 'task' && conversation.taskId) {
+        entityRef = { type: 'task', id: conversation.taskId };
+      } else if (conversation.type === 'letter' && conversation.letterId) {
+        entityRef = { type: 'letter', id: conversation.letterId };
+      }
       const permissions = parsePermissions(conversation.permissions);
       // Опрос (#1121): черновик собирается после типа беседы (в личной
       // анонимность принудительно выключается). Опрос — корневой пост.
@@ -353,7 +375,7 @@ export class MessagesService {
           fwd: null,
           urgent,
           mentionedUserIds: mentionMatches,
-          everMentionedUserIds: pollDraft === null ? mentionTokenIds(body.text, userId) : [],
+          everMentionedUserIds: pollDraft === null ? everMentioned : [],
           createdAt: new Date(),
           kind: pollDraft === null ? 'text' : 'poll',
           payload: pollDraft === null ? null : buildPollBlock(pollDraft),
@@ -479,6 +501,25 @@ export class MessagesService {
       );
       return { message: inserted, members, replayed: false };
     });
+
+    // Подсказка приглашения не-участников (#440): вне tx (чтения портов не
+    // занимают второе соединение пула внутри транзакции отправки).
+    if (!txResult.replayed && entityRef && !body.poll) {
+      const mentionInvite = await resolveEntityMentionInvite(
+        {
+          userProfiles: this.userProfiles,
+          conversations: this.conversations,
+          taskChat: this.taskChat,
+          letterChat: this.letterChat,
+        },
+        actor,
+        conversationId,
+        entityRef,
+        body.text,
+      );
+      if (mentionInvite) return { ...txResult, mentionInvite };
+    }
+    return txResult;
   }
 
   // ===== Правка =====
@@ -528,8 +569,9 @@ export class MessagesService {
       // только ПЕРВЫЕ личные тэги; broadcast в истории личный тэг не глушит
       // (вердикт владельца 10.10: «@Все → @Анна — Анне высший»).
       const previousEver = readEverMentionedUserIds(message);
-      // Токены НОВОЙ версии: личные id + сентинел «Все».
-      const tokenIds = mentionTokenIds(body.text, userId);
+      // Токены НОВОЙ версии: сентинел «Все» + только реально уведомлённые личные
+      // адресаты (#239, #440: не-участники в ever не попадают).
+      const tokenIds = everMentionedFromMatches(body.text, userId, mentionMatches);
       const directNewMentioned = tokenIds.filter((id) => id !== MENTION_ALL_ID);
       let updated = message;
       if (message.text !== body.text || attachmentsChanged.changed) {

@@ -144,7 +144,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   if (
     (message.kind === 'task_transition' ||
       message.kind === 'letter_transition' ||
-      message.kind === 'task_action') &&
+      message.kind === 'task_action' ||
+      message.kind === 'step_message') &&
     message.block
   ) {
     return (

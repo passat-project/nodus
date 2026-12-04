@@ -1,5 +1,6 @@
 import type { CustomFieldValue } from '../custom-fields/custom-field-values.js';
 import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
+import { DEFAULT_COMPANY_TIMEZONE, isDateBeforeCompanyToday } from '../time/company-time.js';
 import type { CreateTaskBody, TaskPriority } from './task.schemas.js';
 import {
   creationSlots,
@@ -113,4 +114,24 @@ export function clearedRequiredKeys(
   values: Readonly<Record<string, unknown>>,
 ): CreationFieldKey[] {
   return requiredKeys.filter((key) => key in values && !isCreationValueFilled(key, values[key]));
+}
+
+/**
+ * Ключи слотов формы создания с правилом `minDate: 'today'` (#437), у которых
+ * переданное значение лежит строго раньше «сегодня компании» (`timeZone`).
+ * Одна чистая проверка для окна создания, моков и сервера (`TaskCreatePolicy`).
+ */
+export function pastDateCreateFields(
+  form: CreationForm,
+  body: CreateTaskBody,
+  now: Date = new Date(),
+  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
+): CreationFieldKey[] {
+  return creationSlots(form)
+    .filter((slot) => slot.minDate === 'today')
+    .map((slot) => slot.key)
+    .filter((key) => {
+      const value = createBodyValue(key, body);
+      return typeof value === 'string' && isDateBeforeCompanyToday(value, now, timeZone);
+    });
 }

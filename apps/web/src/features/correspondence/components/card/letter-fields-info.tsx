@@ -1,4 +1,14 @@
-import { AtSign, CalendarCheck, Mail, ScanLine, Shapes, UserPen } from 'lucide-react';
+import {
+  AtSign,
+  CalendarCheck,
+  FileSignature,
+  Mail,
+  ScanLine,
+  Send,
+  Shapes,
+  StickyNote,
+  UserPen,
+} from 'lucide-react';
 import type { LetterDetail, UserRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -8,7 +18,7 @@ import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
 import { mono, notSet } from './letter-value-bits.js';
 
-function Person({ user }: { user: UserRef | null }) {
+function Person({ user }: { user: UserRef | null | undefined }) {
   if (!user) return notSet;
   return (
     <>
@@ -20,13 +30,99 @@ function Person({ user }: { user: UserRef | null }) {
 
 /**
  * Читательские строки доски реквизитов письма (пара к `letter-fields-board`):
- * факт поступления, отправитель почты, тип письма и — у зарегистрированного —
- * дата регистрации и регистратор (до регистрации эти две строки гарантированно
- * пустые и форму не засоряют). Порядок строк доски = порядок этого реестра
- * после редактируемых полей формы.
+ * - у входящего: дата регистрации, регистратор, поступление, отправитель почты, тип;
+ * - у исходящего (#464): автор, кто/когда/как подписал, дата/способ/адресаты
+ *   отправки, дата регистрации и регистратор, тип.
  */
 export function infoFieldDefs(letter: LetterDetail, unregistered: boolean): EntityFieldDef[] {
+  const isOutgoing = letter.direction === 'outgoing';
+  const out = ui.letters.outgoing;
+  const emailList = letter.sentToEmails
+    ? [...letter.sentToEmails.to, ...(letter.sentToEmails.cc ?? [])]
+    : [];
+
   return [
+    ...(isOutgoing && letter.author
+      ? [
+          {
+            key: 'author',
+            icon: <UserPen className="size-3.5" />,
+            label: out.authorLabel,
+            render: () => <Person user={letter.author} />,
+          },
+        ]
+      : []),
+    ...(isOutgoing && letter.signedBy
+      ? [
+          {
+            key: 'signedBy',
+            icon: <FileSignature className="size-3.5" />,
+            label: out.signedByLabel,
+            render: () => (
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="flex min-w-0 items-center gap-2">
+                  <Person user={letter.signedBy} />
+                </span>
+                <span className="truncate text-label-sm text-muted-foreground">
+                  {[
+                    letter.signMethod === 'paper'
+                      ? out.signedOnPaper
+                      : letter.signMethod === 'esign'
+                        ? out.signedByEsign
+                        : null,
+                    letter.signedAt ? formatDateTimeShort(letter.signedAt) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(isOutgoing && (letter.sentAt || letter.sendMethod)
+      ? [
+          {
+            key: 'sentInfo',
+            icon: <Send className="size-3.5" />,
+            label: out.sentAtLabel,
+            render: () => (
+              <span className="flex min-w-0 flex-col gap-0.5">
+                {letter.sentAt ? mono(formatDateTimeShort(letter.sentAt)) : notSet}
+                {letter.sendMethod ? (
+                  <span className="truncate text-label-sm text-muted-foreground">
+                    {letter.sendMethod.name}
+                  </span>
+                ) : null}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(isOutgoing && emailList.length > 0
+      ? [
+          {
+            key: 'sentToEmails',
+            icon: <AtSign className="size-3.5" />,
+            label: out.sendMailTo,
+            render: () => (
+              <span className="truncate font-mono text-label-sm text-muted-foreground">
+                {emailList.join(', ')}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(isOutgoing && letter.sendNote
+      ? [
+          {
+            key: 'sendNote',
+            icon: <StickyNote className="size-3.5" />,
+            label: out.sendNoteLabel,
+            render: () => <span className="break-words text-sm">{letter.sendNote}</span>,
+          },
+        ]
+      : []),
     ...(unregistered
       ? []
       : [
@@ -43,20 +139,22 @@ export function infoFieldDefs(letter: LetterDetail, unregistered: boolean): Enti
             render: () => <Person user={letter.registrar} />,
           },
         ]),
-    {
-      key: 'received',
-      icon:
-        letter.source === 'manual' ? (
-          <ScanLine className="size-3.5" />
-        ) : (
-          <Mail className="size-3.5" />
-        ),
-      label: ui.letters.fields.receivedAt,
-      // Комментарий источника не показываем (приёмка 28.10: «Получено
-      // почтой» не влезает) — источник и так в полосе цепочки карточки.
-      render: () => mono(formatDateTimeShort(letter.receivedAt)),
-    },
-    ...(letter.mail
+    ...(!isOutgoing
+      ? [
+          {
+            key: 'received',
+            icon:
+              letter.source === 'manual' ? (
+                <ScanLine className="size-3.5" />
+              ) : (
+                <Mail className="size-3.5" />
+              ),
+            label: ui.letters.fields.receivedAt,
+            render: () => mono(formatDateTimeShort(letter.receivedAt)),
+          },
+        ]
+      : []),
+    ...(!isOutgoing && letter.mail
       ? [
           {
             key: 'sender',

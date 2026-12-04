@@ -76,6 +76,7 @@ export interface Mocks {
   warnLog: ReturnType<typeof vi.fn>;
   filterActiveUserIds: ReturnType<typeof vi.fn>;
   editorsOf: ReturnType<typeof vi.fn>;
+  accessCheck: ReturnType<typeof vi.fn>;
 }
 
 export interface Harness {
@@ -112,6 +113,7 @@ export function makeHarness(
     warnLog: vi.fn(),
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
     editorsOf: vi.fn(async () => [] as string[]),
+    accessCheck: vi.fn(async () => null),
   };
   const repo = mocks as unknown as FilesRepository;
   const driver = mocks as unknown as MinioStorageDriver;
@@ -147,6 +149,9 @@ export function makeHarness(
       info: vi.fn(),
       warn: mocks.warnLog,
     } as unknown as PinoLogger,
+    {
+      contributors: () => [{ fileAccessContext: 'letter', check: mocks.accessCheck }],
+    } as never,
   );
   return { service, tokens, mocks, tx };
 }

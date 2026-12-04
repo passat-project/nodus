@@ -1,3 +1,6 @@
+import { KB_WITHOUT_PERMISSION } from './rbac-inventory.kb-reasons.js';
+import { REGISTRIES_WITHOUT_PERMISSION } from './rbac-inventory.registries.js';
+
 /**
  * Данные RBAC-инвентаризации (I8, #320, #334): причины осознанных исключений
  * — маршруты без права и публичные. Тест-сканер — rbac-inventory.test.ts;
@@ -9,15 +12,11 @@ const SELF = 'субъект — сам пользователь (свой ак�
 const OWN_FAVORITES = 'своё «Избранное» — только записи текущего пользователя';
 const STICKER_OWNER = 'владелец личного пака; корпоративный — право sticker.manage в сервисе';
 const TASK_ACCESS = 'участие в задаче — политика доступа задач в сервисе (по задаче)';
-const PERSONAL_PLAN = 'личная схема «Моего плана» — только свои стадии';
 const CATALOG = 'общий справочник/каталог для всех сотрудников, без персональных данных (I15)';
 const ABSENCE_OWNER =
-  'своё отсутствие ведёт сам сотрудник; чужие — права absence.manage (все) и ' +
-  'absence.manage_subordinates (подчинённые по оргструктуре) проверяет сервис по записи';
+  'своё отсутствие ведёт сам сотрудник; чужие — absence.manage и absence.manage_subordinates';
 const COUNTERPARTIES =
-  'общий справочник контрагентов: на него ссылаются письма и проекты, читают все сотрудники; ' +
-  'карточка отдаёт контакты ВНЕШНИХ лиц (ФИО/телефон/почта) — осознанное решение ADR-0033; ' +
-  'мутации — crm.create/crm.manage';
+  'общий справочник контрагентов (контакты внешних лиц — ADR-0033); мутации — crm.create/crm.manage';
 const CUSTOM_FIELDS =
   'реестр определений атрибутов — общий каталог без персональных данных: нужен карточкам, ' +
   'фильтрам и окнам переходов каждому сотруднику; мутации — custom_field.manage (#431)';
@@ -63,10 +62,14 @@ const SEARCH_VISIBILITY =
   'проекты/решающий), проектов, бесед (членство без hidden ∪ гейтованный решающий), формула письма ' +
   '(регистратор/адресат/конфиденциальность/«Новые»), directory.read для сотрудников; выключенный ' +
   'модуль не отдаёт свой тип';
-const KB_ACCESS =
-  'база знаний (#1208, ADR-0059): двухслойная политика доступа в KbAccessService — глобальные ' +
-  'права kb.space.create / kb.manage_all + правила уровня корпоративной БЗ (роли, отделы с ' +
-  'подотделами, люди) или видимость/участие/архивность проекта (секретный проект скрыт даже от kb.manage_all)';
+const PROJECT_FOLDERS_LIST =
+  'список папок проекта (#435): та же видимость, что у дерева структуры (#467) — секретный не-участнику 404';
+const SAVED_VIEWS_READ =
+  'сохранённые настройки списков (#435): чтение — видимость рамки (проект — участию, журнал — свой набор, чужие личные не отдаются)';
+const SAVED_VIEWS_WRITE =
+  'сохранённые настройки списков (#435): права уровней в сервисе — личную правит владелец, проектную руководство проекта, списка типа workflow.manage; чужую — 404';
+const LIST_EXPORT =
+  'выгрузка CSV списка (#435): та же видимость строк, что у списка (рамка+фильтр+видимость), файл — подписанной ссылкой';
 
 export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // Чтение (#334)
@@ -93,6 +96,15 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /projects/:id/leave': PROJECT_MEMBERSHIP,
   // Дерево проекта (#467)
   'GET /projects/:id/structure': PROJECT_STRUCTURE,
+  // Списки и виды (#435): права уровней и видимость рамки — в сервисе views.
+  'GET /projects/:id/folders': PROJECT_FOLDERS_LIST,
+  'GET /views': SAVED_VIEWS_READ,
+  'GET /views/:id': SAVED_VIEWS_READ,
+  'POST /views': SAVED_VIEWS_WRITE,
+  'PATCH /views/:id': SAVED_VIEWS_WRITE,
+  'DELETE /views/:id': SAVED_VIEWS_WRITE,
+  'POST /views/export': LIST_EXPORT,
+  'GET /views/export/:id': LIST_EXPORT,
   // Формулы ячеек атрибутов (#632): чтение — видимость проекта/папки,
   // мутации — право правки записи в сервисе (структура/карточка).
   'GET /projects/:id/custom-fields/:fieldId/formula': PROJECT_VISIBILITY,
@@ -137,6 +149,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /chat/conversations/by-project/:projectId': TASK_ACCESS,
   'GET /chat/conversations/by-letter/:letterId': LETTER_CHAT,
   'GET /letters': LETTER_VISIBILITY,
+  'GET /letters/counters': LETTER_VISIBILITY,
   'GET /letters/resolvers': LETTER_RESOLVERS,
   'GET /letters/:id': LETTER_VISIBLE_ONE,
   // Формулы ячеек атрибутов письма (#632): чтение — видимость письма,
@@ -147,6 +160,13 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /letters/:id/view': LETTER_VISIBLE_ONE,
   'POST /letters/:id/join': LETTER_VISIBLE_ONE,
   'GET /letters/:id/transitions': LETTER_VISIBLE_ONE,
+  // Поручения и сбор отметок письма (#463): видимость письма (404 без
+  // оракула) + права кнопки/хоста сбора проверяет сервис.
+  'GET /letters/:id/assignments': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/submit': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/withdraw': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/return': LETTER_VISIBLE_ONE,
+  'POST /letters/:id/press/exclude': LETTER_VISIBLE_ONE,
   'POST /letters/:id/transitions/:transitionId': LETTER_VISIBLE_ONE,
   // Действия письма без смены статуса (#633, аудит В1): та же граница, что у
   // кнопок перехода — видимость письма проверяет сервис (404 чужому).
@@ -156,6 +176,23 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // Дерево «ёлочки» (#461, Р2): видимость письма в сервисе, невидимый корень —
   // 404 без оракула; дочерние узлы фильтруются той же функцией.
   'GET /letters/:id/tree': LETTER_VISIBLE_ONE,
+  // Исходящие письма (#464): создать черновик может любой сотрудник (доступ типа
+  // проверяет каталог «Процессов»); правка, файлы, связи и приглашение в черновике
+  // доступны автору/участникам обсуждения и канцелярии — матрица прав в сервисах.
+  'POST /letters/outgoing':
+    'создание исходящего письма доступно любому сотруднику с доступом к типу в каталоге «Процессов» (#464)',
+  'PATCH /letters/:id':
+    'правка реквизитов письма в сервисе: канцелярия всегда, автор/участники обсуждения — в черновике исходящего (#464)',
+  'POST /letters/:id/attachments':
+    'загрузка файлов письма в сервисе: автор/участники в черновике исходящего (main/attachment) или канцелярия после регистрации (signed_scan) (#464)',
+  'DELETE /letters/:id/attachments/:attachmentId':
+    'удаление файла письма в сервисе: автор/участники в черновике исходящего или канцелярия для signed_scan (#464)',
+  'POST /letters/:id/participants':
+    'приглашение в обсуждение в сервисе: канцелярия всегда, автор — в черновике исходящего (#464)',
+  'POST /letters/:id/relations':
+    'связи писем в сервисе: канцелярия всегда, автор — в черновике исходящего (#464)',
+  'DELETE /letters/:id/relations/:relationId':
+    'снятие связи письма в сервисе: канцелярия всегда, автор — в черновике исходящего (#464)',
   'GET /chat/favorites': OWN_FAVORITES,
   'GET /chat/favorites/labels': OWN_FAVORITES,
   'GET /chat/favorites/sources': OWN_FAVORITES,
@@ -210,7 +247,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'PUT /tasks/:id/custom-fields/:fieldId/formula': TASK_ACCESS,
   'DELETE /tasks/:id/custom-fields/:fieldId/formula': TASK_ACCESS,
   'POST /tasks/:id/move-preview': TASK_ACCESS,
-  'GET /tasks/personal-stages': PERSONAL_PLAN,
+  'GET /tasks/counters': TASK_VISIBILITY,
   // Изменения (#320)
   'POST /auth/logout-all': SELF,
   'DELETE /auth/sessions/:id': SELF,
@@ -278,34 +315,9 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/timer/stop': SELF,
   'POST /tasks/timer/pause': SELF,
   'POST /tasks/timer/resume': SELF,
-  'POST /tasks/personal-stages': PERSONAL_PLAN,
-  'PATCH /tasks/personal-stages/:stageId': PERSONAL_PLAN,
-  'DELETE /tasks/personal-stages/:stageId': PERSONAL_PLAN,
-  // База знаний (#1208): права уровня базы/проекта проверяет KbAccessService.
-  'GET /kb/spaces': KB_ACCESS,
-  'POST /kb/spaces': KB_ACCESS,
-  'GET /kb/spaces/:spaceId': KB_ACCESS,
-  'PATCH /kb/spaces/:spaceId': KB_ACCESS,
-  'PUT /kb/spaces/:spaceId/access': KB_ACCESS,
-  'POST /kb/spaces/:spaceId/archive': KB_ACCESS,
-  'POST /kb/spaces/:spaceId/restore': KB_ACCESS,
-  'GET /kb/projects/:projectId': KB_ACCESS,
-  'POST /kb/projects/:projectId/links': KB_ACCESS,
-  'DELETE /kb/projects/:projectId/links/:spaceId': KB_ACCESS,
-  'GET /kb/spaces/:spaceId/tree': KB_ACCESS,
-  'GET /kb/spaces/:spaceId/search': KB_ACCESS,
-  'POST /kb/spaces/:spaceId/pages': KB_ACCESS,
-  'GET /kb/pages/:pageId': KB_ACCESS,
-  'PATCH /kb/pages/:pageId': KB_ACCESS,
-  'POST /kb/pages/:pageId/move': KB_ACCESS,
-  'POST /kb/pages/:pageId/archive': KB_ACCESS,
-  'POST /kb/pages/:pageId/restore': KB_ACCESS,
-  'DELETE /kb/pages/:pageId': KB_ACCESS,
-  'GET /kb/pages/:pageId/revisions': KB_ACCESS,
-  'GET /kb/pages/:pageId/revisions/:version': KB_ACCESS,
-  'POST /kb/pages/:pageId/revisions/:version/restore': KB_ACCESS,
-  'POST /kb/pages/:pageId/files': KB_ACCESS,
-  'DELETE /kb/pages/:pageId/files/:fileId': KB_ACCESS,
+  // База знаний (#1208) и реестры (#636): доступ уровня базы/реестра проверяют сервисы.
+  ...KB_WITHOUT_PERMISSION,
+  ...REGISTRIES_WITHOUT_PERMISSION,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — любой метод. */

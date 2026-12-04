@@ -17,6 +17,8 @@ import {
   isLockedLetterType,
   letterCatalogLocked,
 } from './automation-type-handlers.js';
+import { taskTemplateHandlers } from './task-template-handlers.js';
+import { ruleHandlers } from './rule-handlers.js';
 import { placeOfTask, segmentReaderOfTask } from '../../../../shared/mocks/data/numbering-store.js';
 import { planOnCreate } from '../../../../shared/mocks/data/numbering-create.js';
 import { numberingFailureResponse } from '../../../../shared/custom-fields/mocks/numbering-responses.js';
@@ -46,6 +48,10 @@ function findTask(id: unknown) {
 
 export const automationHandlers = [
   ...automationTypeHandlers,
+  // Раздел «Шаблоны» типа задачи (#436): до параметрического `workflows/:id`.
+  ...taskTemplateHandlers,
+  // Журнал правил процесса (#448): адреса глубже `workflows/:id`.
+  ...ruleHandlers,
 
   http.get('/api/v1/workflows/stage-names', ({ request }) => {
     const exclude = new URL(request.url).searchParams.get('excludeWorkflowId');
@@ -87,7 +93,10 @@ export const automationHandlers = [
     }
     // Тип-владелец маршрута: его привязки атрибутов и категория (Р8, #432).
     const type = mockTypes.find((entry) => entry.workflowId === detail.id);
-    const problems = checkWorkflowDocument(document, documentFacts(type, type?.category ?? 'task'));
+    const problems = checkWorkflowDocument(
+      document,
+      documentFacts(type, type?.category ?? 'task', document),
+    );
     if (hasBlockingProblems(problems)) {
       return invalid(422, 'WORKFLOW_INVALID', { problems });
     }

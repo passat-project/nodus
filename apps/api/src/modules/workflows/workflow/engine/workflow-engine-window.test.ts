@@ -143,6 +143,136 @@ describe('WorkflowEngine — окно перехода (#380)', () => {
     expect(records.insert).not.toHaveBeenCalled();
   });
 
+  it('перевод шагом: окно пишется от имени системы (meta.automation)', async () => {
+    const { engine, adapter } = setup([
+      transition({
+        form: parseForm({
+          enabled: true,
+          sections: [{ kind: 'fields', fields: ['description'] }],
+        }),
+      }),
+    ]);
+    const form = { fields: { description: 'заполнено' } };
+
+    await engine.execute(
+      TX,
+      't1',
+      'task',
+      USER,
+      { transitionId: 'tr' },
+      {
+        form,
+        automation: { depth: 1, runSteps: false },
+      },
+    );
+    expect(adapter.applyForm).toHaveBeenCalledWith(
+      TX,
+      't1',
+      USER,
+      form,
+      expect.objectContaining({ automation: true }),
+    );
+  });
+
+  it('нажатие человеком: отметки автоматизации в meta нет', async () => {
+    const { engine, adapter } = setup([
+      transition({
+        form: parseForm({
+          enabled: true,
+          sections: [{ kind: 'fields', fields: ['description'] }],
+        }),
+      }),
+    ]);
+
+    await engine.execute(
+      TX,
+      't1',
+      'task',
+      USER,
+      { transitionId: 'tr' },
+      {
+        form: { fields: { description: 'заполнено' } },
+      },
+    );
+    expect(adapter.applyForm).toHaveBeenCalledWith(
+      TX,
+      't1',
+      USER,
+      { fields: { description: 'заполнено' } },
+      expect.not.objectContaining({ automation: true }),
+    );
+  });
+
+  it('DnD с формой: лишнее поле — 422 до applyForm', async () => {
+    const { engine, adapter } = setup([
+      transition({
+        form: parseForm({
+          enabled: true,
+          sections: [{ kind: 'fields', fields: ['description'] }],
+        }),
+      }),
+    ]);
+
+    await expect(
+      engine.execute(
+        TX,
+        't1',
+        'task',
+        USER,
+        { stageId: DONE },
+        {
+          form: { fields: { plannedMinutes: 30 } },
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      details: { unexpected: ['fields.plannedMinutes'], missing: [] },
+    });
+    expect(adapter.applyForm).not.toHaveBeenCalled();
+  });
+
+  it('DnD с формой: поле окна принимается', async () => {
+    const { engine, adapter } = setup([
+      transition({
+        form: parseForm({
+          enabled: true,
+          sections: [{ kind: 'fields', fields: ['description'] }],
+        }),
+      }),
+    ]);
+
+    await engine.execute(
+      TX,
+      't1',
+      'task',
+      USER,
+      { stageId: DONE },
+      {
+        form: { fields: { description: 'заполнено' } },
+      },
+    );
+    expect(adapter.applyForm).toHaveBeenCalled();
+  });
+
+  it('«завершить с итогом» с формой: лишнее поле — 422 (шаг получит window_incomplete)', async () => {
+    const { engine, adapter } = setup([transition({})]);
+
+    await expect(
+      engine.execute(
+        TX,
+        't1',
+        'task',
+        USER,
+        { systemState: 'closed', outcome: 'success' },
+        { form: { fields: { description: 'x' } }, automation: { depth: 1, runSteps: false } },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      details: { unexpected: ['fields.description'] },
+    });
+    expect(adapter.applyForm).not.toHaveBeenCalled();
+  });
+
   it('available отдаёт окно и валидаторы кнопки', async () => {
     const { engine } = setup([
       transition({

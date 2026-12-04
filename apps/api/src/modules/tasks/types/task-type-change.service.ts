@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   TASK_EVENTS,
@@ -14,18 +14,25 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { actorRoles, audienceIds, planHolderIds, taskAccess } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { StageMover } from '../workflow/stage-mover.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskCreationScope } from '../tasks/task-creation-scope.service.js';
 import {
   NUMBER_ISSUE,
   numberingFailureException,
   type NumberIssue,
 } from '../../custom-fields/ports/number-issue.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
+import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
+import { TaskFormulaService } from '../tasks/task-formula.service.js';
 
 /**
  * Смена типа задачи (#378): право правки (постановщик / исполнитель /
@@ -41,12 +48,17 @@ export class TaskTypeChangeService {
     private readonly query: TasksQueryService,
     private readonly tasks: TasksRepository,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
-    private readonly placements: Placements,
     private readonly mover: StageMover,
     private readonly eventBus: EventBus,
     private readonly taskService: TasksService,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    private readonly scope: TaskCreationScope,
+    @Optional() private readonly holders?: TaskHoldersService,
+    @Optional() private readonly taskFormulas?: TaskFormulaService,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
@@ -79,11 +91,15 @@ export class TaskTypeChangeService {
     const target = stages.find((s) => s.id === stageId);
     if (!target) throw DomainException.notFound('Stage not found');
 
-    await this.placements.prepare(planHolderIds(row));
-
     await this.txRunner.run(async (tx) => {
       await this.tasks.lock(tx, taskId);
       const task = await this.tasks.findWithParticipants(taskId, tx);
+      // «Где создаётся» (#665): тип, запрещённый в текущем проекте/папке,
+      // не ставится и существующей задаче (старые записи живут).
+      await this.scope.assertCreate(nextType, {
+        projectId: task.projectId,
+        nodeId: task.nodeId,
+      });
       // Стадию перечитываем в транзакции: параллельная публикация могла
       // архивировать её после проверки выше (security #378, целостность).
       const freshTarget = await this.catalog.findLiveStage(stageId);
@@ -114,7 +130,7 @@ export class TaskTypeChangeService {
       }
       // Смена типа могла сменить маршрут/стадию: старый раунд закрывается,
       // новый стартует по кнопке новой стадии (или не стартует — обычная).
-      await this.press.ensureForStage(tx, taskId, {
+      await this.press.ensureForStage(tx, 'task', taskId, {
         notify: true,
         actorId: user.id,
       });
@@ -124,6 +140,20 @@ export class TaskTypeChangeService {
           customFields: { ...(task.customFields as Record<string, unknown>), ...numbers } as never,
         });
       }
+      // BIZ-08 + BIZ-16: материализуем формулы привязки нового типа и пересчитываем скрытое автоназвание.
+      await this.taskFormulas?.materializeBindings(tx, user.id, taskId, {
+        placeId: nextType.id,
+        includeActor: true,
+      });
+      await recomputeHiddenTaskTitle({
+        tx,
+        repo: this.tasks,
+        catalog: this.catalog,
+        titleEvaluator: this.titleEvaluator,
+        taskId,
+        typeId: nextType.id,
+        actor: user,
+      });
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TYPE_CHANGED,
@@ -141,6 +171,8 @@ export class TaskTypeChangeService {
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: task.id },
       );
+      // #438: пересчёт держателей после смены типа/маршрута до ответа клиенту.
+      if (this.holders) await this.holders.recompute(tx, taskId);
     });
     return this.taskService.listItem(user, taskId);
   }

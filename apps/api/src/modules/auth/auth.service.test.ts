@@ -96,6 +96,8 @@ describe('AuthService', () => {
         displayName: 'Иванов Иван',
         permissions: ['directory.read'],
         modules: ['tasks', 'projects'],
+        companyTimezone: 'Europe/Minsk',
+        departmentId: null,
       });
     });
   });

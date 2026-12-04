@@ -148,6 +148,8 @@ export function FormulaCell({
           definition={definition}
           ownDefinitions={ownDefinitions}
           hostContext={hostContext}
+          initialValue={frozen ? (shownValue ?? null) : null}
+          initialError={info?.error ? ui.formulas.errors[info.error.code] : null}
           readOnly={!canEdit}
           onClose={() => setEditorOpen(false)}
         />

@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
-import type { EffectiveSection, LetterRegistrationInput } from '@nodus/contracts';
+import type {
+  EffectiveSection,
+  LetterConfirmActorInput,
+  LetterDeliveryMailInput,
+  LetterDeliveryOtherInput,
+  LetterRegistrationInput,
+} from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import type { TimeEntryDraft } from '../../tasks/time-entry-fields.js';
@@ -12,16 +18,22 @@ import { ResultMessagesSection } from './sections/result-messages-section.js';
 import { ResultSection } from './sections/result-section.js';
 import { TimeSection } from './sections/time-section.js';
 
-/** Управление разделом, который рисует хост (`renderSection`, #55): окно
+/** Управление разделом, который рисует хост (`renderSection`, #55, #464): окно
  *  отдаёт блокировку и принимает итог ввода, форму держит хост. */
 export interface WindowSectionControl {
   disabled: boolean;
   /** Ввод раздела «Регистрация»: валидный — значение, неполный — null. */
   setRegistration: (value: LetterRegistrationInput | null) => void;
+  /** Ввод раздела «Отправка по почте» (#464). */
+  setDeliveryMail: (value: LetterDeliveryMailInput | null) => void;
+  /** Ввод раздела «Отправка иным способом» (#464). */
+  setDeliveryOther: (value: LetterDeliveryOtherInput | null) => void;
+  /** Ввод раздела «Подтверждение подписавшего» (#464). */
+  setConfirmActor: (value: LetterConfirmActorInput | null) => void;
 }
 
-/** Раздел, специфичный для сущности (регистрация письма): хост рисует сам,
- *  undefined — окно рисует свой (общий) раздел. */
+/** Раздел, специфичный для сущности (регистрация/отправка/подпись письма):
+ *  хост рисует сам, undefined — окно рисует свой (общий) раздел. */
 export type RenderWindowSection = (
   section: EffectiveSection,
   ctl: WindowSectionControl,
@@ -48,6 +60,9 @@ export interface WindowSectionApi {
   ) => void;
   toggleMessage: (messageId: string) => void;
   setRegistration: (value: LetterRegistrationInput | null) => void;
+  setDeliveryMail: (value: LetterDeliveryMailInput | null) => void;
+  setDeliveryOther: (value: LetterDeliveryOtherInput | null) => void;
+  setConfirmActor: (value: LetterConfirmActorInput | null) => void;
   renderSection?: RenderWindowSection;
   /** Ключи, которые кнопка закрепит после нажатия, и её название (#496). */
   lockKeys?: readonly string[];
@@ -55,8 +70,8 @@ export interface WindowSectionApi {
 }
 
 /** Реестр разделов: вид → компонент. Исчерпывающий switch — новый вид
- *  раздела (#381 questions, #436 next_task) ломает компиляцию, а не тихо
- *  исчезает из окна (закрытый реестр ADR-0020). */
+ *  раздела (#381 questions, #436 next_task, #464 delivery/confirm) ломает
+ *  компиляцию, а не тихо исчезает из окна (закрытый реестр ADR-0020). */
 export function WindowSection({
   section,
   api,
@@ -67,14 +82,26 @@ export function WindowSection({
   const custom = api.renderSection?.(section, {
     disabled: api.disabled,
     setRegistration: api.setRegistration,
+    setDeliveryMail: api.setDeliveryMail,
+    setDeliveryOther: api.setDeliveryOther,
+    setConfirmActor: api.setConfirmActor,
   });
   if (custom !== undefined) return custom;
   switch (section.kind) {
     case 'registration':
+    case 'delivery_mail':
+    case 'delivery_other':
+    case 'confirm_actor':
       // Без хоста (предпросмотр редактора маршрутов) — состав раздела словами.
       return (
         <p className="rounded-[10px] border border-dashed border-border px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-          {ui.automation.window.registrationHint}
+          {section.kind === 'registration'
+            ? ui.automation.window.registrationHint
+            : section.kind === 'delivery_mail'
+              ? ui.letters.outgoing.sendMailTitle
+              : section.kind === 'delivery_other'
+                ? ui.letters.outgoing.sendMethodLabel
+                : ui.letters.outgoing.signMethodLabel}
         </p>
       );
     case 'fields':

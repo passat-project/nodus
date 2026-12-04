@@ -49,6 +49,9 @@ function makeService(opts: { kind?: string; layout?: unknown } = {}) {
     { effectiveRoles: vi.fn(async () => []) } as never,
     { findByIds: vi.fn(async () => []) } as never,
     { openTransitionIds: vi.fn(async () => new Set<string>()) } as never,
+    { nodeKinds: vi.fn(async () => []) } as never,
+    // Шаблоны задач (#436): раскладка холста их не читает.
+    { findById: vi.fn(async () => null) } as never,
   );
   return { service, calls };
 }

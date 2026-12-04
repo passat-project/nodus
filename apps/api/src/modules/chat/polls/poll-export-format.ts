@@ -107,10 +107,9 @@ export function formatDateTime(at: Date): string {
   }).format(at);
 }
 
-/** Excel Formula Injection: текст, начинающийся с = + - @ (в т.ч. после
- *  пробелов/табов и полноширинных форм), исполняется как формула. Все
- *  пользовательские строки выгружаем как текст с ведущей кавычкой. */
-const FORMULA_START = /^[\t\r\n]*[=+\-@＝＋－＠]/u;
+/** Excel Formula Injection (SEC-13): текст, начинающийся с = + - @ | (в т.ч. после
+ *  пробелов/табов/переводов строк и полноширинных форм), исполняется как формула. */
+const FORMULA_START = /^[\t\r\n ]*[=+\-@|＝＋－＠]/u;
 
 export function excelSafeText(value: string): string {
   return FORMULA_START.test(value) ? `'${value}` : value;

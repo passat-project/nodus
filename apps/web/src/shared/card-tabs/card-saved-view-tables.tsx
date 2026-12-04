@@ -1,0 +1,220 @@
+import { useMemo } from 'react';
+import {
+  listsStrings,
+  type FolderListItem,
+  type LetterListItem,
+  type TaskListItem,
+  type ViewSort,
+} from '@nodus/contracts';
+
+import { letterRows, useLettersInfinite } from '../api/letters-list.js';
+import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
+import { customFieldValuesOf, useCustomFieldDefinitions } from '../custom-fields/queries.js';
+import { openCardViaBridge } from '../lib/card-bridge.js';
+import { DataTable } from '../views/data-table.js';
+import { useFolderTableFields } from '../views/folder-table-fields.js';
+import { useLetterFilterDefs } from '../views/letter-filter-fields.js';
+import { useLetterTableFields } from '../views/letter-table-fields.js';
+import { listFieldOfColumn, type ListExtParams } from '../views/list-ext/list-ext-query.js';
+import {
+  folderRowValue,
+  letterRowValue,
+  taskRowValue,
+} from '../views/list-ext/list-field-values.js';
+import { useListExt } from '../views/list-ext/use-list-ext.js';
+import { useGroupKeyLabeler } from '../views/list-ext/use-list-lookups.js';
+import type { FilterState } from '../views/list-filters.js';
+import { useTaskFilterDefs } from '../views/task-filter-fields.js';
+import { useTaskTableFields } from '../views/task-table-fields.js';
+import { useFilteredList } from '../views/use-list-toolbar.js';
+import { useScopedFolderPages, useScopedTaskPages } from './card-saved-view-queries.js';
+
+/** Общие пропсы таблиц вкладки «Сохранённый список» в принудительной рамке (#637). */
+export interface ScopedViewTableProps {
+  projectId: string | null;
+  nodeId?: string | null;
+  search?: string;
+  extParams: ListExtParams;
+  viewKey: string;
+  serverSort: ViewSort | null;
+  ext: ReturnType<typeof useListExt>;
+  clientDefs: readonly { id: string }[];
+  filterState: FilterState;
+}
+
+/** Таблица задач внутри принудительной рамки проекта и/или папки. */
+export function ScopedTasksTable({
+  projectId,
+  nodeId,
+  search,
+  extParams,
+  viewKey,
+  serverSort,
+  ext,
+  clientDefs,
+  filterState,
+}: ScopedViewTableProps) {
+  const query = useScopedTaskPages({ projectId, nodeId }, search, extParams);
+  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const defs = useTaskFilterDefs({ projectVisible: false });
+  const rows = useFilteredList<TaskListItem>(items, {
+    defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),
+    state: filterState,
+    query: '',
+  });
+  const fields = useTaskTableFields({ projectVisible: false });
+  const { data: definitions } = useCustomFieldDefinitions('task');
+  const labeler = useGroupKeyLabeler('task', definitions);
+
+  return (
+    <DataTable
+      viewKey={viewKey}
+      selectable={false}
+      defs={fields}
+      rows={rows}
+      rowKey={(task) => task.id}
+      isLoading={query.isLoading}
+      hasNextPage={query.hasNextPage}
+      isFetchingNextPage={query.isFetchingNextPage}
+      onLoadMore={() => void query.fetchNextPage()}
+      onOpenRow={(task, rowEl) =>
+        openCardViaBridge({ kind: 'task', id: task.id }, rowEl.getBoundingClientRect())
+      }
+      ext={{
+        serverSort,
+        onServerSortCycle: (fieldId) =>
+          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'task')),
+        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'task') !== null,
+        groups: extParams.group
+          ? {
+              buckets: query.data?.pages[0]?.groups ?? [],
+              keyOf: (task) => taskRowValue(task, extParams.group!.field),
+              labelOf: (key) => labeler(extParams.group!.field, key),
+            }
+          : undefined,
+        totals:
+          extParams.totals.length > 0
+            ? { values: query.data?.pages[0]?.totals ?? [], defs: extParams.totals }
+            : undefined,
+      }}
+    />
+  );
+}
+
+/** Таблица писем внутри принудительной рамки проекта. */
+export function ScopedLettersTable({
+  projectId,
+  search,
+  extParams,
+  viewKey,
+  serverSort,
+  ext,
+  clientDefs,
+  filterState,
+}: ScopedViewTableProps) {
+  const query = useLettersInfinite(
+    null,
+    { projectId: projectId ?? undefined, search: search || undefined },
+    { ext: extParams, enabled: Boolean(projectId) },
+  );
+  const serverRows = useMemo(() => letterRows(query.data), [query.data]);
+  const defs = useLetterFilterDefs(serverRows, {});
+  const rows = useFilteredList<LetterListItem>(serverRows, {
+    defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),
+    state: filterState,
+    query: '',
+  });
+  const fields = useLetterTableFields({});
+  const { data: definitions } = useCustomFieldDefinitions('letter');
+  const labeler = useGroupKeyLabeler('letter', definitions);
+
+  return (
+    <DataTable
+      viewKey={viewKey}
+      selectable={false}
+      defs={fields}
+      rows={rows}
+      rowKey={(letter) => letter.id}
+      isLoading={query.isLoading}
+      hasNextPage={query.hasNextPage}
+      isFetchingNextPage={query.isFetchingNextPage}
+      onLoadMore={() => void query.fetchNextPage()}
+      onOpenRow={(letter, rowEl) =>
+        openCardViaBridge({ kind: 'letter', id: letter.id }, rowEl.getBoundingClientRect())
+      }
+      ext={{
+        serverSort,
+        onServerSortCycle: (fieldId) =>
+          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'letter')),
+        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'letter') !== null,
+        groups: extParams.group
+          ? {
+              buckets: query.data?.pages[0]?.groups ?? [],
+              keyOf: (letter) => letterRowValue(letter, extParams.group!.field),
+              labelOf: (key) => labeler(extParams.group!.field, key),
+            }
+          : undefined,
+        totals:
+          extParams.totals.length > 0
+            ? { values: query.data?.pages[0]?.totals ?? [], defs: extParams.totals }
+            : undefined,
+      }}
+    />
+  );
+}
+
+/** Таблица папок внутри принудительной рамки проекта. */
+export function ScopedFoldersTable({
+  projectId,
+  extParams,
+  viewKey,
+  serverSort,
+  ext,
+  clientDefs,
+  filterState,
+}: ScopedViewTableProps) {
+  const query = useScopedFolderPages(projectId, extParams);
+  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const defs = useCustomFieldFilterDefs('node', customFieldValuesOf);
+  const rows = useFilteredList<FolderListItem>(items, {
+    defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),
+    state: filterState,
+    query: '',
+  });
+  const fields = useFolderTableFields();
+  const { data: definitions } = useCustomFieldDefinitions('node');
+  const labeler = useGroupKeyLabeler('folder', definitions);
+
+  return (
+    <DataTable
+      viewKey={viewKey}
+      selectable={false}
+      defs={fields}
+      rows={rows}
+      rowKey={(folder) => folder.id}
+      isLoading={query.isLoading}
+      hasNextPage={query.hasNextPage}
+      isFetchingNextPage={query.isFetchingNextPage}
+      onLoadMore={() => void query.fetchNextPage()}
+      onOpenRow={() => undefined}
+      label={listsStrings.listEntityLabels.folder}
+      ext={{
+        serverSort,
+        onServerSortCycle: (fieldId) =>
+          ext.cycleColumnSort(fieldId, (id) => listFieldOfColumn(id, 'folder')),
+        isServerSortable: (field: { id: string }) => listFieldOfColumn(field.id, 'folder') !== null,
+        groups: extParams.group
+          ? {
+              buckets: query.data?.pages[0]?.groups ?? [],
+              keyOf: (folder) => folderRowValue(folder, extParams.group!.field),
+              labelOf: (key) => labeler(extParams.group!.field, key),
+            }
+          : undefined,
+        totals:
+          extParams.totals.length > 0
+            ? { values: query.data?.pages[0]?.totals ?? [], defs: extParams.totals }
+            : undefined,
+      }}
+    />
+  );
+}

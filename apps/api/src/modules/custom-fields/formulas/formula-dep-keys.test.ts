@@ -154,7 +154,10 @@ describe('buildDepKeys: что должно измениться для пере
       deps: [{ kind: 'ref', refField: 7, number: 2 }],
       snapshot: snapshot([refDefinition]),
     });
-    expect(keys).toEqual([{ key: 'v:task:target1:2', attrNumber: 2 }]);
+    expect(keys).toEqual([
+      { key: 'v:task:task1:7', attrNumber: 7 },
+      { key: 'v:task:target1:2', attrNumber: 2 },
+    ]);
   });
 
   it('пустой список зависимостей — пустые ключи', () => {

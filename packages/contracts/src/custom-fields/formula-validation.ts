@@ -201,8 +201,16 @@ function walk(
         }
       }
       if (node.filter) {
-        walk(node.filter, `${path}.filter`, depth + 1, hostKind, issues, counters);
+        // Фильтр агрегата проверяется относительно сущности ВЫБОРКИ
+        // (`node` для цепочки папок, `task` для связанных задач), а не хоста.
+        const filterHostKind: FormulaHostKind = node.from.kind === 'folder_chain' ? 'node' : 'task';
+        walk(node.filter, `${path}.filter`, depth + 1, filterHostKind, issues, counters);
       }
+      return;
+    }
+    case 'registry_lookup': {
+      counters.sources += 1;
+      walk(node.lookup, `${path}.lookup`, depth + 1, hostKind, issues, counters);
       return;
     }
   }

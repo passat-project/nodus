@@ -3,6 +3,7 @@ import type {
   TransitionDisplay,
   WorkflowDraftAction,
   WorkflowDraftDocument,
+  WorkflowTransitionIntent,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
@@ -22,12 +23,17 @@ import {
   Segmented,
   focusName,
 } from '../../../../../shared/ui/panel/panel-kit.js';
-import { rolesSummary, windowSummary } from './transition-panel.js';
+import { stepsSummary, type SettingsSection } from './element-settings-sections.js';
+import {
+  checksSummary,
+  rolesSummary,
+  showConditionsSummary,
+  windowSummary,
+} from './transition-panel.js';
 
 const ANY = 'any';
 const DISPLAYS: readonly TransitionDisplay[] = ['primary', 'button', 'menu'];
-/** Подписи шагов (#633): в каталоге пока только пост-функции ядра. */
-const STEP_LABELS: Record<string, string> = { ...ui.automation.postFunctions };
+const INTENTS: readonly WorkflowTransitionIntent[] = ['action', 'service'];
 
 /**
  * Панель действия (#633) — кнопка маршрута без смены статуса. Та же
@@ -48,7 +54,8 @@ export function ActionPanel({
   readOnly: boolean;
   category?: ProcessCategory;
   autoFocusName: boolean;
-  onOpenSection: (section: 'roles' | 'window') => void;
+  /** Строка раздела открывает окно настроек действия на разделе (#1076). */
+  onOpenSection: (section: SettingsSection) => void;
 }) {
   const store = useRouteDocStore.getState;
   const patch = (value: Partial<Omit<WorkflowDraftAction, 'id' | 'sortOrder'>>) =>
@@ -57,7 +64,7 @@ export function ActionPanel({
     id === null
       ? ui.automation.panel.actionAtAny
       : (doc.stages.find((s) => s.id === id)?.name ?? '');
-  const needsWindowOrSteps = !action.form.enabled && action.steps.length === 0;
+  const needsWindowOrSteps = !action.form.enabled && action.rules.steps.length === 0;
   // Окно включено, а разделов нет: окно откроется пустым и каждое нажатие
   // штампует запись в журнал — публикация будет отклонена сервером. Подсказка
   // видна в панели, кнопка «Опубликовать» уже заблокирована ошибкой чипа.
@@ -125,12 +132,51 @@ export function ActionPanel({
         />
       </PanelField>
 
+      <PanelField
+        label={ui.automation.panel.intent}
+        hint={
+          (action.intent ?? 'service') === 'action'
+            ? ui.automation.panel.intentActionHint
+            : ui.automation.panel.intentServiceHint
+        }
+      >
+        <Segmented
+          value={action.intent ?? 'service'}
+          disabled={readOnly}
+          options={INTENTS.map((intent) => ({
+            value: intent,
+            label: ui.automation.panel.intentSegments[intent],
+          }))}
+          onChange={(intent) => patch({ intent })}
+        />
+      </PanelField>
+
       <div className="flex min-w-0 flex-col">
         <SectionLink
           title={ui.automation.panel.sectionWhoSees}
           summary={rolesSummary(action.rules, category)}
           onClick={() => onOpenSection('roles')}
         />
+        <SectionLink
+          title={ui.automation.settings.showConditions}
+          summary={showConditionsSummary(action.rules)}
+          onClick={() => onOpenSection('conditions')}
+        />
+        <SectionLink
+          title={ui.automation.settings.checks}
+          summary={checksSummary(action.rules, category)}
+          onClick={() => onOpenSection('checks')}
+        />
+        <SectionLink
+          title={ui.automation.steps.section}
+          summary={stepsSummary(action.rules)}
+          onClick={() => onOpenSection('steps')}
+        />
+        {needsWindowOrSteps ? (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {ui.automation.panel.actionNeedsFormOrSteps}
+          </p>
+        ) : null}
         <SectionLink
           title={ui.automation.panel.actionWindow}
           summary={
@@ -146,28 +192,6 @@ export function ActionPanel({
           </p>
         ) : null}
       </div>
-
-      {/* Шаги: показываем только когда есть что показать (шаги) или когда
-          без них действие не опубликуется — поле без содержимого и без
-          возможности настроить было тупиком. */}
-      {action.steps.length > 0 || needsWindowOrSteps ? (
-        <PanelField
-          label={ui.automation.panel.actionSteps}
-          hint={needsWindowOrSteps ? ui.automation.panel.actionNeedsFormOrSteps : undefined}
-        >
-          {action.steps.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{ui.automation.panel.actionStepsEmpty}</p>
-          ) : (
-            <ul className="flex min-w-0 flex-col gap-1 text-sm">
-              {action.steps.map((step, index) => (
-                <li key={`${step.kind}-${index}`} className="truncate">
-                  {STEP_LABELS[step.kind] ?? step.kind}
-                </li>
-              ))}
-            </ul>
-          )}
-        </PanelField>
-      ) : null}
 
       {!readOnly ? (
         <PanelDanger onClick={() => store().removeAction(action.id)}>

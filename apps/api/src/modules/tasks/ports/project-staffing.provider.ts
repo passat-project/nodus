@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { TASK_EVENTS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -8,6 +8,12 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { audienceIds } from '../access/task-access.js';
 import type { DeciderTaskRow } from '../access/task-decider-facts.js';
 import { TaskDeciderRecipients } from '../access/task-decider-recipients.service.js';
+import {
+  ViewerResolver,
+  visibleTasksSql,
+  visibleTasksWhere,
+  type Viewer,
+} from '../access/task-visibility.js';
 import type {
   ProjectTaskHolder,
   ProjectTaskHolderRole,
@@ -26,16 +32,25 @@ export class ProjectStaffingProvider {
     private readonly prisma: PrismaService,
     private readonly deciders: TaskDeciderRecipients,
     private readonly events: EventBus,
+    @Optional() private readonly viewers?: ViewerResolver,
   ) {}
 
   async staffingOf(
     projectId: string,
-    opts: { viewerId?: string; tx?: TransactionClient } = {},
+    opts: { viewer?: { id: string; permissions: readonly string[] }; tx?: TransactionClient } = {},
   ): Promise<ProjectTaskStaffing> {
+    // Разрешаем единый срез видимости один раз для всех трёх выборок превью (#437/#461).
+    const resolvedViewer =
+      opts.viewer && this.viewers ? await this.viewers.resolve(opts.viewer) : null;
+    const scope = {
+      ...(opts.viewer ? { viewer: opts.viewer } : {}),
+      ...(resolvedViewer ? { resolvedViewer } : {}),
+      ...(opts.tx ? { tx: opts.tx } : {}),
+    };
     const [holders, observers, tasks] = await Promise.all([
-      this.holdersOf(projectId, opts),
-      this.observersOf(projectId, opts),
-      this.deciderCandidatesOf(projectId, opts),
+      this.holdersOf(projectId, scope),
+      this.observersOf(projectId, scope),
+      this.deciderCandidatesOf(projectId, scope),
     ]);
     const holderIds = new Set(holders.map((holder) => holder.userId));
     const deciderIds = new Set<string>();
@@ -109,12 +124,19 @@ export class ProjectStaffingProvider {
     }
   }
 
-  /** Фильтр конфиденциальных задач для превью (#461): чужую конфиденциальную
-   *  задачу не раскрывает даже руководству проекта. При конвертации
-   *  (`viewerId` нет) фильтр пуст — держатели ролей не теряют работу. */
-  private confidentialFilter(viewerId: string | undefined, alias: 'tasks' | 't'): Prisma.Sql {
-    if (!viewerId) return Prisma.empty;
+  /** Фильтр видимости задач для превью (#461, #437): чужие конфиденциальные и
+   *  задачи ограниченных типов не раскрываются даже руководству проекта. При
+   *  конвертации (`viewer` нет) фильтр пуст — держатели ролей не теряют работу. */
+  private visibilityFilter(
+    scope: { viewer?: { id: string; permissions: readonly string[] }; resolvedViewer?: Viewer },
+    alias: 'tasks' | 't',
+  ): Prisma.Sql {
+    if (scope.resolvedViewer) {
+      return Prisma.sql`AND ${visibleTasksSql(scope.resolvedViewer, 'all', alias)}`;
+    }
+    if (!scope.viewer) return Prisma.empty;
     const table = Prisma.raw(alias);
+    const viewerId = scope.viewer.id;
     return Prisma.sql`AND (${table}.confidential = false
       OR ${table}.creator_id = ${viewerId}::uuid
       OR ${table}.assignee_id = ${viewerId}::uuid
@@ -125,11 +147,15 @@ export class ProjectStaffingProvider {
   /** Носители ролей задач проекта: роли и число задач на человека (#541). */
   private async holdersOf(
     projectId: string,
-    opts: { viewerId?: string; tx?: TransactionClient },
+    opts: {
+      viewer?: { id: string; permissions: readonly string[] };
+      resolvedViewer?: Viewer;
+      tx?: TransactionClient;
+    },
   ): Promise<ProjectTaskHolder[]> {
     const db = opts.tx ?? this.prisma;
-    const byTasks = this.confidentialFilter(opts.viewerId, 'tasks');
-    const byT = this.confidentialFilter(opts.viewerId, 't');
+    const byTasks = this.visibilityFilter(opts, 'tasks');
+    const byT = this.visibilityFilter(opts, 't');
     const rows = await db.$queryRaw<
       {
         user_id: string;
@@ -175,10 +201,14 @@ export class ProjectStaffingProvider {
   /** Наблюдатели задач проекта с числом задач (#541). */
   private async observersOf(
     projectId: string,
-    opts: { viewerId?: string; tx?: TransactionClient },
+    opts: {
+      viewer?: { id: string; permissions: readonly string[] };
+      resolvedViewer?: Viewer;
+      tx?: TransactionClient;
+    },
   ): Promise<{ userId: string; taskCount: number }[]> {
     const db = opts.tx ?? this.prisma;
-    const filter = this.confidentialFilter(opts.viewerId, 't');
+    const filter = this.visibilityFilter(opts, 't');
     const rows = await db.$queryRaw<{ user_id: string; task_count: number }[]>`
       SELECT tp.user_id, COUNT(DISTINCT t.id)::int AS task_count
       FROM task_participants tp
@@ -195,22 +225,29 @@ export class ProjectStaffingProvider {
    *  «тихого» лимита — иначе решающий по старой задаче теряет кнопку). */
   private async deciderCandidatesOf(
     projectId: string,
-    opts: { viewerId?: string; tx?: TransactionClient },
+    opts: {
+      viewer?: { id: string; permissions: readonly string[] };
+      resolvedViewer?: Viewer;
+      tx?: TransactionClient;
+    },
   ): Promise<DeciderTaskRow[]> {
     const db = opts.tx ?? this.prisma;
-    const where = {
-      projectId,
-      deletedAt: null,
-      ...(opts.viewerId
+    const visibilityWhere: Prisma.TaskWhereInput = opts.resolvedViewer
+      ? visibleTasksWhere(opts.resolvedViewer, 'all')
+      : opts.viewer
         ? {
             OR: [
               { confidential: false },
-              { creatorId: opts.viewerId },
-              { assigneeId: opts.viewerId },
-              { participants: { some: { userId: opts.viewerId } } },
+              { creatorId: opts.viewer.id },
+              { assigneeId: opts.viewer.id },
+              { participants: { some: { userId: opts.viewer.id } } },
             ],
           }
-        : {}),
+        : {};
+    const where: Prisma.TaskWhereInput = {
+      projectId,
+      deletedAt: null,
+      ...(opts.viewer ? { AND: [visibilityWhere] } : {}),
     };
     const all: DeciderTaskRow[] = [];
     let cursor: string | null = null;

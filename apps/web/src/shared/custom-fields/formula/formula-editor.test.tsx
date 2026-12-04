@@ -52,7 +52,9 @@ afterEach(() => {
   if (original) komplektTask.customFields = original;
 });
 
-function mountEditor(options: { readOnly?: boolean; fieldId?: string } = {}) {
+function mountEditor(
+  options: { readOnly?: boolean; fieldId?: string; initialValue?: string | number | null } = {},
+) {
   const onClose = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
@@ -64,6 +66,7 @@ function mountEditor(options: { readOnly?: boolean; fieldId?: string } = {}) {
         definition={cipherDefinition}
         ownDefinitions={ownDefinitions}
         hostContext={{ parentId: null, projectId: '41000000-0000-4000-8000-000000000001' }}
+        initialValue={options.initialValue ?? null}
         readOnly={options.readOnly ?? false}
         onClose={onClose}
       />
@@ -196,6 +199,12 @@ describe('FormulaEditor: своя формула и ошибки загрузк�
 
     fireEvent.click(screen.getByRole('button', { name: ui.formulas.editor.cancel }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('с initialValue показывает результат сразу при открытии без мигания «Пусто»', async () => {
+    mountEditor({ initialValue: 'КЖ-42' });
+    await waitFor(() => expect(screen.getByText(ui.formulas.editor.typeReadonly)).toBeTruthy());
+    expect(screen.getByText('КЖ-42')).toBeTruthy();
   });
 
   it('своя поверх типовой: «Сохранить формулу» пишет PUT и закрывает окно', async () => {

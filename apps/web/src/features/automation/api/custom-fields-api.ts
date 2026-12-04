@@ -168,7 +168,9 @@ function bindingListOf(definition: CustomFieldDefinition, kind: CustomFieldBindi
     ? bindings.processTypeIds
     : kind === 'project-type'
       ? bindings.projectTypeIds
-      : bindings.nodeKindIds;
+      : kind === 'registry-kind'
+        ? bindings.registryIds
+        : bindings.nodeKindIds;
 }
 
 function withBindingList(
@@ -183,6 +185,7 @@ function withBindingList(
       processTypeIds: kind === 'process-type' ? list : bindings.processTypeIds,
       projectTypeIds: kind === 'project-type' ? list : bindings.projectTypeIds,
       nodeKindIds: kind === 'node-kind' ? list : bindings.nodeKindIds,
+      registryIds: kind === 'registry-kind' ? list : bindings.registryIds,
       employeeCard: bindings.employeeCard,
     },
   };

@@ -19,4 +19,12 @@ export class TransactionRunner {
   run<T>(fn: (tx: TransactionClient) => Promise<T>): Promise<T> {
     return this.prisma.$transaction(fn, { timeout: 10_000 });
   }
+
+  /**
+   * Выполняет read-only операцию напрямую на пуле без открытия интерактивной транзакции
+   * (не удерживает соединение БД между шагами, PERF-01).
+   */
+  read<T>(fn: (db: TransactionClient) => Promise<T>): Promise<T> {
+    return fn(this.prisma);
+  }
 }

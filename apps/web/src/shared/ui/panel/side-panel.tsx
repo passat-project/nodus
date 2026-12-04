@@ -3,7 +3,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
-import { ArrowLeft, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 import { useFrameReady } from '../use-frame-ready.js';
 import { hasOpenPopperLayer } from '../../lib/overlay-layers.js';
@@ -25,15 +25,15 @@ function overlayOpen(): boolean {
  * двигается, край холста его просто обрезает. Обёртка монтирована всегда
  * (w-0), класс раскрытия — после двух кадров (`useFrameReady`): первое
  * открытие после перезагрузки тоже плавное (закон выдвижных поверхностей).
- * Прокрутка только вертикальная. Esc: сначала «назад» из раздела, потом
- * закрыть.
+ * Прокрутка только вертикальная. Esc закрывает панель (если не открыт
+ * оверлей). Вложенных страниц у панели нет (#1076): настройка разделов —
+ * окно по центру, панель — навигация.
  */
 export function SidePanel({
   open,
   title,
   leading,
   onClose,
-  onBack,
   children,
 }: {
   open: boolean;
@@ -41,8 +41,6 @@ export function SidePanel({
   /** Плитка идентичности перед заголовком (значок сущности в цвете). */
   leading?: React.ReactNode;
   onClose: () => void;
-  /** Раздел внутри панели: стрелка «назад» в шапке (и первый Esc). */
-  onBack?: () => void;
   children: React.ReactNode;
 }) {
   const ready = useFrameReady();
@@ -52,12 +50,11 @@ export function SidePanel({
     const handler = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen()) return;
       event.preventDefault();
-      if (onBack) onBack();
-      else onClose();
+      onClose();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [open, onBack, onClose]);
+  }, [open, onClose]);
 
   return (
     <div
@@ -72,18 +69,6 @@ export function SidePanel({
           удаляют выделенное на холсте (фильтр клавиш React Flow). */}
       <aside className="nokey flex h-full w-[384px] flex-col border-l border-border bg-card">
         <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-3">
-          {onBack ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0 hover:bg-accent"
-              onClick={onBack}
-              aria-label={ui.common.back}
-              title={ui.common.back}
-            >
-              <ArrowLeft />
-            </Button>
-          ) : null}
           {leading ? <span className="shrink-0">{leading}</span> : null}
           <NodeLabel label={title} className="min-w-0 truncate pl-1" />
           <Button

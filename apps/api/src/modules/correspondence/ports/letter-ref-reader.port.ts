@@ -13,6 +13,10 @@ export interface LetterRefInfo {
   /** «Вх-2026/118 · ПассатПроект» — номер и корреспондент строкой. */
   name: string;
   deleted: boolean;
+  /** Регистрационный номер, тема и проект письма (для контекста строк реестра #636). */
+  regNumber?: string | null;
+  subject?: string;
+  projectId?: string | null;
 }
 
 export interface LetterRefViewer {

@@ -14,17 +14,18 @@ const P1 = '00000000-0000-4000-8000-000000000411';
 const P2 = '00000000-0000-4000-8000-000000000412';
 
 function make(
-  rows: { id: string; name: string }[],
+  rows: { id: string; name: string; projectId?: string }[],
   nodes: { id: string; projectId: string }[],
   visible: string[],
 ) {
   const prisma = {
     projectNode: {
-      // `refs` выбирает id+name, `visibleForMany` — id+projectId (#641).
-      findMany: vi.fn(async (args: { select?: { projectId?: boolean } }) =>
-        args?.select?.projectId ? nodes : rows,
+      // `refs` выбирает id+name+projectId, `visibleForMany` — только id+projectId (#641/#636).
+      findMany: vi.fn(async (args: { select?: { name?: boolean } }) =>
+        args?.select?.name ? rows : nodes,
       ),
     },
+    nodeKind: { findFirst: vi.fn(async (): Promise<{ id: string } | null> => null) },
   };
   const scope = () => ({ visibleProjectIds: visible, hiddenProjectIds: [] });
   const projects = {
@@ -53,6 +54,18 @@ describe('NodeRefReaderProvider.refs (Р5 #631)', () => {
       { id: N1, name: 'Раздел 1', deleted: false },
       { id: N2, name: 'Комплект 2', deleted: false },
     ]);
+  });
+});
+
+describe('NodeRefReaderProvider.kindIdByName (#665)', () => {
+  it('живой вид по имени, иначе null', async () => {
+    const { provider, prisma } = make([], [], []);
+    prisma.nodeKind.findFirst.mockResolvedValueOnce({ id: 'k-1' });
+    expect(await provider.kindIdByName('Комплект')).toBe('k-1');
+    expect(prisma.nodeKind.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { name: 'Комплект', archivedAt: null } }),
+    );
+    expect(await provider.kindIdByName('Нет такого')).toBeNull();
   });
 });
 

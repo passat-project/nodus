@@ -16,12 +16,10 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
+import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import { assertTargetsBindable } from './binding-targets.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
-import type { FieldBindingFormCleaner } from '../../projects/ports/field-binding-form-cleaner.port.js';
-import type { ProcessTypeFormCleaner } from '../../workflows/ports/process-type-form-cleaner.port.js';
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -50,8 +48,9 @@ export async function assertBindingsUsable(
     processTypeIds: readonly string[];
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
+    registryIds?: readonly string[];
   },
-  opts: { allowArchivedProcessTypeIds?: ReadonlySet<string> } = {},
+  opts: { allowArchivedProcessTypeIds?: ReadonlySet<string>; registries?: RegistryReader } = {},
 ): Promise<void> {
   await assertTargetsBindable(catalog, targets, 'process-type', bindings.processTypeIds, {
     ...(opts.allowArchivedProcessTypeIds
@@ -60,12 +59,18 @@ export async function assertBindingsUsable(
   });
   await assertTargetsBindable(catalog, targets, 'project-type', bindings.projectTypeIds);
   await assertTargetsBindable(catalog, targets, 'node-kind', bindings.nodeKindIds);
+  if (bindings.registryIds && bindings.registryIds.length > 0) {
+    await assertTargetsBindable(catalog, targets, 'registry-kind', bindings.registryIds, {
+      registries: opts.registries,
+    });
+  }
 }
 
 const EMPTY_BINDINGS: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  registryIds: [],
   employeeCard: false,
 };
 
@@ -79,6 +84,7 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
     (requested.processTypeIds.length > 0 ||
       requested.projectTypeIds.length > 0 ||
       requested.nodeKindIds.length > 0 ||
+      (requested.registryIds?.length ?? 0) > 0 ||
       requested.employeeCard);
   if (bound) {
     throw new DomainException(
@@ -90,19 +96,22 @@ export function createBindings(dto: CreateCustomFieldBody): CustomFieldBindings 
   return EMPTY_BINDINGS;
 }
 
-/** Замена всех трёх наборов привязок (тело с `bindings`). */ export async function replaceBindings(
+/** Замена всех наборов привязок (тело с `bindings`). */
+export async function replaceBindings(
   definitions: DefinitionsRepository,
   id: string,
   bindings: {
     processTypeIds: readonly string[];
     projectTypeIds: readonly string[];
     nodeKindIds: readonly string[];
+    registryIds?: readonly string[];
   },
   tx: Parameters<DefinitionsRepository['replaceTargets']>[3],
 ): Promise<void> {
   await definitions.replaceTargets(id, 'process_type', bindings.processTypeIds, tx);
   await definitions.replaceTargets(id, 'project_type', bindings.projectTypeIds, tx);
   await definitions.replaceTargets(id, 'node_kind', bindings.nodeKindIds, tx);
+  await definitions.replaceTargets(id, 'registry_kind', bindings.registryIds ?? [], tx);
 }
 
 /** Статическое умолчание проверяется тем же валидатором, что и значения:
@@ -126,12 +135,17 @@ export async function assertDefaultUsable(
   }
 }
 
-/** Справочник списка и валюта денег обязаны существовать и быть активными. */
+/** Справочник списка, валюта денег и реестр ссылки обязаны существовать и быть активными.
+ *  BIZ-16: `allowUnchanged` разрешает сохранять неизменённые ссылки на заархивированную
+ *  валюту или архивный реестр при правке прочих свойств определения (имя, подсказка, привязки). */
 export async function assertSettingsUsable(
   dictionaries: DictionaryReader,
   type: string,
   dictionaryId: string | undefined,
   currencyId: string | null | undefined,
+  registryId?: string | undefined,
+  registries?: RegistryReader,
+  allowUnchanged?: { currencyId?: string | null; registryId?: string },
 ): Promise<void> {
   if ((type === 'enum' || type === 'multienum') && dictionaryId) {
     const [dictionary] = await dictionaries.dictionaryRefs([dictionaryId]);
@@ -141,12 +155,25 @@ export async function assertSettingsUsable(
       });
     }
   }
-  if (type === 'money' && currencyId) {
+  if (type === 'money' && currencyId && currencyId !== allowUnchanged?.currencyId) {
     const [item] = await dictionaries.itemRefs([currencyId]);
     const [dictionary] = item ? await dictionaries.dictionaryRefs([item.dictionaryId]) : [];
     if (!item?.isActive || dictionary?.code !== SystemDictionary.CURRENCY) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Currency not found', {
         currencyId,
+      });
+    }
+  }
+  if (
+    type === 'registry_row' &&
+    registryId &&
+    registries &&
+    registryId !== allowUnchanged?.registryId
+  ) {
+    const active = await registries.existsActive(registryId);
+    if (!active) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Registry not found or archived', {
+        registryId,
       });
     }
   }
@@ -195,6 +222,7 @@ export async function assertUpdateAllowed(
     dictionaries: DictionaryReader;
     catalog: ProcessCatalogReader;
     targets: FieldBindingTargetReader;
+    registries?: RegistryReader;
   },
   id: string,
   current: FieldDefinitionRow,
@@ -227,11 +255,18 @@ export async function assertUpdateAllowed(
       issues: shape,
     });
   }
+  const currentSettings = (current.settings ?? {}) as CustomFieldDefinition['settings'];
   await assertSettingsUsable(
     ctx.dictionaries,
     nextType,
     nextSettings.dictionaryId,
     nextSettings.currencyId,
+    nextSettings.registryId,
+    ctx.registries,
+    {
+      currencyId: currentSettings.currencyId,
+      registryId: currentSettings.registryId,
+    },
   );
   if (dto.bindings !== undefined) {
     if (current.isCompany) {
@@ -250,6 +285,7 @@ export async function assertUpdateAllowed(
     );
     await assertBindingsUsable(ctx.catalog, ctx.targets, dto.bindings, {
       allowArchivedProcessTypeIds,
+      registries: ctx.registries,
     });
   }
   if (nextDefault?.kind === 'static') {
@@ -275,44 +311,4 @@ export function nameTaken(definitionId: string, name: string): DomainException {
   });
 }
 
-/** Снятие привязки полным набором: слоты форм мест убираются синхронно
- *  (#646), чтобы required-слот удалённого/снятого атрибута не блокировал
- *  создание записи в окне outbox. */
-export async function cleanRemovedFormSlots(
-  formCleaner: FieldBindingFormCleaner,
-  current: FieldDefinitionRow,
-  next: CustomFieldBindings,
-  actorId: string,
-  tx: TransactionClient,
-  processTypeCleaner?: ProcessTypeFormCleaner,
-): Promise<void> {
-  const removed = current.bindings.filter(
-    (binding) =>
-      (binding.targetKind === 'project_type' && !next.projectTypeIds.includes(binding.targetId)) ||
-      (binding.targetKind === 'node_kind' && !next.nodeKindIds.includes(binding.targetId)),
-  );
-  for (const binding of removed) {
-    await formCleaner.removeFieldFromForm(
-      { kind: binding.targetKind as 'project_type' | 'node_kind', id: binding.targetId },
-      current.id,
-      actorId,
-      tx,
-    );
-  }
-  // Снятие привязки к типу процесса снимает и слот из формы создания
-  // маршрута (#646): иначе required-слот отвязанного атрибута блокирует
-  // создание задачи типа (значение подать нельзя — not_in_type).
-  // Слоты маршрутов, у которых остался привязанный тип, сохраняются.
-  const removedProcessTypes = current.bindings.some(
-    (binding) =>
-      binding.targetKind === 'process_type' && !next.processTypeIds.includes(binding.targetId),
-  );
-  if (removedProcessTypes && processTypeCleaner) {
-    await processTypeCleaner.removeFieldFromCreationForms(
-      current.id,
-      actorId,
-      tx,
-      next.processTypeIds,
-    );
-  }
-}
+export { cleanRemovedFormSlots } from './definition-form-cleanup.js';

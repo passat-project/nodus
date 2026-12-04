@@ -23,6 +23,7 @@ import { ComposerClipMenu } from './composer-clip-menu.js';
 import { ComposerSendButton } from './composer-send-button.js';
 import { ComposerStatusLine } from './composer-status-line.js';
 import { ComposerTextField } from './composer-text-field.js';
+import { MentionInviteBanner } from './mention-invite-banner.js';
 import { flushDraftSync } from './draft-sync.js';
 import { ForwardBanner } from './forward-banner.js';
 import { useForwardPending } from './forward-pending.js';
@@ -416,6 +417,7 @@ export function ChatComposer({
                 текст остаётся в поле/черновике (серверный 422 не наступает).
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
+            <MentionInviteBanner scope={focusId} conversationId={conversationId} />
             {voice.isRecording ? (
               <VoiceRecordingRow
                 durationMs={voice.durationMs}

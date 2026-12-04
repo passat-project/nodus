@@ -1,7 +1,10 @@
 import type {
+  DeciderSource,
   FormLock,
   NumberHostKind,
+  ProjectRole,
   TransitionFormInput,
+  WorkflowActorRole,
   WorkflowDeciderFacts,
 } from '@nodus/contracts';
 
@@ -49,6 +52,11 @@ export interface WorkflowGateFacts {
   /** Все id атрибутов области, включая скрытые: скрытый в условии гейта
    *  допустим, а неизвестный/удалённый ключ перехода не блокирует. */
   activeCustomFieldIds: ReadonlySet<string>;
+  /** Заполненность полей категории сверх задачных (письмо, #463: текст
+   *  резолюции, исполнитель письма, проект, получатели, адресат). */
+  filledFields?: Readonly<
+    Partial<Record<'resolution' | 'executor' | 'project' | 'readers' | 'addressee', boolean>>
+  >;
 }
 
 /** Кто актор относительно сущности и что ему можно в маршруте. */
@@ -82,9 +90,16 @@ export interface WorkflowActorSubject {
    *  показывается независимо от условий «кто» — источник сбора сам определяет
    *  участников; выполнить её напрямую движок не даст (pressCompletion). */
   pressTransitionIds?: ReadonlySet<string>;
+  /** Роли актора в проекте записи (#635): политика обхода проверок «руководство
+   *  проекта» (руководитель/помощники) и «роль в проекте». Запись без проекта
+   *  (или модуль проектов выключен) — пусто/нет. */
+  projectRoles?: ReadonlySet<ProjectRole>;
   /** Есть ли у сущности открытый раунд сбора (#434): false — источники не
    *  дали участников, коллективная кнопка работает как обычная (fallback). */
   pressRoundExists?: boolean;
+  /** Актор — действующий участник открытого раунда сбора текущей стадии
+   *  (`waiting | pressed | returned`, #464): для условия `press_participant`. */
+  inOpenPress?: boolean;
   facts: WorkflowGateFacts;
 }
 
@@ -185,6 +200,11 @@ export interface WorkflowFormMeta {
   /** Завершение раунда сбора (#434): право записать итог даёт сама отметка,
    *  а не роль задачи (участник из «Все сотрудники» не соисполнитель). */
   pressCompletion?: boolean;
+  /** Окно записано шагом кнопки/правила (#634): движок исполняет перевод от
+   *  имени системы, поэтому раздел «Поля» применяется без права правки
+   *  нажавшего — настройку задал автор маршрута. Остальные правила данных
+   *  (формульные ячейки, замки, активные сотрудники) действуют как обычно. */
+  automation?: true;
 }
 
 /** Нажатая кнопка для замков (#496, Р4): имя на момент нажатия — подпись
@@ -207,6 +227,13 @@ export interface WorkflowEntityAdapter {
     entityId: string,
     actor: WorkflowActor,
   ): Promise<WorkflowActorSubject>;
+
+  /** Батч-чтение субъектов и фактов для страницы записей без N+1 (PERF-01). */
+  subjectBatch?(
+    tx: TransactionClient,
+    entityIds: readonly string[],
+    actor: WorkflowActor,
+  ): Promise<Map<string, WorkflowActorSubject>>;
 
   /** Применить смену стадии в транзакции вызывающего (события, денормализации,
    *  проекции модуля-владельца — его забота). */
@@ -241,6 +268,28 @@ export interface WorkflowEntityAdapter {
   ): Promise<void>;
 
   /** Сколько сущностей в каждой из стадий (диалог публикации, мета списка). */
+  /** Люди ролей записи (#463): обратная сторона `subject().roles` —
+   *  держатели «требует моего действия» и источник сбора `role`. */
+  peopleOfRoles?(
+    tx: TransactionClient,
+    entityId: string,
+    roles: readonly string[],
+  ): Promise<string[]>;
+
+  /** Роль-держатель по умолчанию для action-кнопок без явных условий «кто видит» (#438):
+   *  у задач — `'assignee'`, у писем — не задана (условие роли обязательно). */
+  readonly defaultActionRole?: WorkflowActorRole;
+
+  /** Живые и видящие запись решающие по источникам `decider_in` (#438). */
+  decidersOf?(
+    tx: TransactionClient,
+    entityId: string,
+    sources: readonly DeciderSource[],
+  ): Promise<string[]>;
+
+  /** Ожидающие отметки открытого сбора (по очереди — только чья очередь). */
+  pressWaiting?(tx: TransactionClient, entityId: string): Promise<string[]>;
+
   countByStages(
     stageIds: readonly string[],
     tx?: TransactionClient,

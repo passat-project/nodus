@@ -236,6 +236,7 @@ export function CounterRuleDialog({
               definitionId={definition?.id ?? null}
               participantTypeIds={participantTypeIds}
               kinds={hostKinds}
+              registryIds={bindings.registryIds}
               names={kit.names}
             />
           ) : null}

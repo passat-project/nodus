@@ -23,6 +23,14 @@ export interface ReferenceFacts {
   visibleTasks: ReadonlySet<string>;
   visibleLetters: ReadonlySet<string>;
   visibleNodes: ReadonlySet<string>;
+  /** Системно-доверенные множества существующих записей для точечных полей (#636). */
+  trustedAll?: boolean;
+  trustedFieldIds?: ReadonlySet<string>;
+  trustedProjects?: ReadonlySet<string>;
+  trustedTasks?: ReadonlySet<string>;
+  trustedLetters?: ReadonlySet<string>;
+  trustedNodes?: ReadonlySet<string>;
+  visibleRegistryRows?: ReadonlySet<string>;
 }
 
 /** Сверка одного значения с фактами портов. */
@@ -33,6 +41,7 @@ export function checkOne(
   } & ReferenceFacts,
 ): Pick<CustomFieldIssue, 'reason' | 'message'> | null {
   const { definition, value, scalarIds } = input;
+  const fieldTrusted = Boolean(input.trustedAll || input.trustedFieldIds?.has(definition.id));
   switch (definition.type) {
     case 'user':
     case 'users': {
@@ -65,26 +74,36 @@ export function checkOne(
       if (!currency) return { reason: 'not_found', message: 'Currency not found' };
       return currency.isActive ? null : { reason: 'inactive', message: 'Currency archived' };
     }
-    case 'project':
-      // Видимый актёру проект (открытый/участие/view_secret; #52 Р13) —
-      // без оракула секретности: скрытый = несуществующий.
-      return input.visibleProjects.has(String(value))
+    case 'project': {
+      // Видимый актёру проект (или существующий для доверенного поля, #636) — без оракула секретности.
+      const set = fieldTrusted ? input.trustedProjects : input.visibleProjects;
+      return set?.has(String(value))
         ? null
         : { reason: 'not_found', message: 'Project not found or not visible' };
-    case 'task':
-      // Существует, не удалена; конфиденциальная — участник (Р5 #631).
-      return input.visibleTasks.has(String(value))
+    }
+    case 'task': {
+      const set = fieldTrusted ? input.trustedTasks : input.visibleTasks;
+      return set?.has(String(value))
         ? null
         : { reason: 'not_found', message: 'Task not found or not visible' };
-    case 'letter':
-      return input.visibleLetters.has(String(value))
+    }
+    case 'letter': {
+      const set = fieldTrusted ? input.trustedLetters : input.visibleLetters;
+      return set?.has(String(value))
         ? null
         : { reason: 'not_found', message: 'Letter not found or not visible' };
-    case 'node':
-      // Узел существует и проект виден актёру (критерий project-значений).
-      return input.visibleNodes.has(String(value))
+    }
+    case 'node': {
+      const set = fieldTrusted ? input.trustedNodes : input.visibleNodes;
+      return set?.has(String(value))
         ? null
         : { reason: 'not_found', message: 'Node not found or not visible' };
+    }
+    case 'registry_row':
+      // Строка реестра существует, принадлежит целевому реестру и видима актору (#636).
+      return input.visibleRegistryRows?.has(`${definition.id}:${String(value)}`)
+        ? null
+        : { reason: 'not_found', message: 'Registry row not found or not visible' };
     case 'counterparty':
       return input.activeCounterparties.has(String(value))
         ? null

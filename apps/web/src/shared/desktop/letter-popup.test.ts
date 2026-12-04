@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NotificationSnapshot } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
-import { notifyDesktopLetter } from './letter-popup.js';
+import { notifyDesktopLetter, notifyDesktopLetterNotice } from './letter-popup.js';
 
 /**
  * Попап «Поступило письмо» (#618): только в оболочке, только свои будила,
@@ -88,6 +88,36 @@ describe('notifyDesktopLetter (#618)', () => {
     const bridge = installBridge();
     notifyDesktopLetter(snapshot({ kind: 'task.completed' }));
     notifyDesktopLetter(snapshot({ kind: 'urgent.message' }));
+    expect(bridge.showPopup).not.toHaveBeenCalled();
+  });
+});
+
+describe('notifyDesktopLetterNotice (#463)', () => {
+  beforeEach(() => {
+    delete window.nodusDesktop;
+    useAuthStore.setState({ user: { id: ME } as never });
+  });
+
+  it('шаг «Уведомить» по письму — попап письма: текст шага заголовком, нажавший ниже', async () => {
+    const bridge = installBridge();
+    notifyDesktopLetterNotice(
+      snapshot({
+        kind: 'step_notice',
+        preview: 'Поступило письмо на резолюцию',
+        actorName: 'Секретарь Ирина',
+      }),
+    );
+    await Promise.resolve();
+    const payload = (bridge.showPopup.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
+    expect(payload.letterId).toBe(LETTER_ID);
+    expect(payload.title).toBe('Поступило письмо на резолюцию');
+    expect(payload.preview).toBe('Секретарь Ирина');
+  });
+
+  it('шаг по задаче и чужие будила — тишина', () => {
+    const bridge = installBridge();
+    notifyDesktopLetterNotice(snapshot({ kind: 'step_notice', sourceType: 'task' }));
+    notifyDesktopLetterNotice(snapshot({ kind: 'step_notice', userId: OTHER }));
     expect(bridge.showPopup).not.toHaveBeenCalled();
   });
 });

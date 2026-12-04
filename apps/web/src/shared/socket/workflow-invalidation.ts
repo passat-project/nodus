@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { WORKFLOW_EVENTS } from '@nodus/contracts';
 
 import { automationKeys } from '../api/automation-keys.js';
+import { lettersKeys } from '../api/letters-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { workflowKeys } from '../workflow/workflow-api.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
@@ -39,11 +40,17 @@ export function pushWorkflowKeys(
     batcher.push(workflowKeys.all, 'list');
     batcher.push(tasksKeys.stages(), 'list');
     batcher.push([tasksKeys.all[0], 'transitions'], 'list');
+    batcher.push([tasksKeys.all[0], 'actions'], 'list');
     batcher.push(tasksKeys.listPages(), 'list');
+    // CTR-07: обновление типов/маршрутов также меняет кнопки, действия и типы писем.
+    batcher.push(lettersKeys.types(), 'list');
+    batcher.push([lettersKeys.all[0], 'transitions'], 'list');
+    batcher.push([lettersKeys.all[0], 'actions'], 'list');
     // Настройки типа (#432) меняют состав карточки (`layout` в детали):
-    // открытые карточки задач перечитываются, а не живут со старым составом.
+    // открытые карточки задач и писем перечитываются, а не живут со старым составом.
     if (type === WORKFLOW_EVENTS.TYPE_UPDATED) {
       batcher.push(tasksKeys.detailsAll(), 'list');
+      batcher.push([lettersKeys.all[0], 'detail'], 'list');
     }
     return true;
   }

@@ -114,6 +114,7 @@
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-danger: var(--danger);
+  --color-danger-foreground: var(--destructive-foreground);
   --color-danger-soft: var(--danger-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
@@ -336,9 +337,11 @@
   --sidebar-foreground: #43454a;
   --sidebar-primary: #4b57c8;
   --sidebar-primary-foreground: #fbfaf8;
-  /* Ховер/активный ряд рейки — тёплый почти-белый (реф команды: белая плашка
-     по серому шеллу; чистый #FFF не нужен — плашка мала, но блик ни к чему). */
-  --sidebar-accent: #f7f6f4;
+  /* Активный ряд и ховер рейки в светлой теме (канон Notion / Linear / Apple HIG
+     для тёплых серых поверхностей): тон на ступень глубже подложки `#f4f2f0`
+     (прежний `#f7f6f4` давал 1.2% сдвига и сливался с фоном); текст `#26272a`
+     даёт контраст 11.5:1 (WCAG AAA), ховер — `bg-sidebar-accent/60`. */
+  --sidebar-accent: #e6e3de;
   --sidebar-accent-foreground: #26272a;
   --sidebar-border: rgb(0 0 0 / 0.07);
   --sidebar-ring: #4b57c8;

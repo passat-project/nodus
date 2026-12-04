@@ -282,9 +282,12 @@ export class NumberIssueService implements NumberIssue {
   }
 }
 
-function targetKindOf(host: NumberHostKind): 'process_type' | 'project_type' | 'node_kind' {
+function targetKindOf(
+  host: NumberHostKind,
+): 'process_type' | 'project_type' | 'node_kind' | 'registry_kind' {
   if (host === 'node') return 'node_kind';
   if (host === 'project') return 'project_type';
+  if (host === 'registry_row') return 'registry_kind';
   return 'process_type';
 }
 

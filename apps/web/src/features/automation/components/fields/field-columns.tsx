@@ -10,6 +10,7 @@ import { SystemDictionary, ui } from '@nodus/contracts';
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
+import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { useProcessTypes } from '../../api/automation-api.js';
 import { CustomFieldTypeIcon } from '../../../../shared/custom-fields/field-type-icon.js';
 import { CompanyValueEditor } from './field-company-value-editor.js';
@@ -58,6 +59,13 @@ function CurrencyName({ id }: { id: string | null | undefined }) {
   return <span className={monoCell}>{name ?? '—'}</span>;
 }
 
+/** Название целевого реестра для атрибута типа «Строка реестра». */
+function RegistryName({ id }: { id: string | null | undefined }) {
+  const { data: registries = [] } = useRegistries({ includeArchived: true, enabled: Boolean(id) });
+  const name = registries.find((reg) => reg.id === id)?.name;
+  return <span className="truncate text-sm text-secondary-foreground">{name ?? '—'}</span>;
+}
+
 function SettingsCell({ definition }: { definition: CustomFieldDefinition }) {
   if (definition.dictionary && (definition.type === 'enum' || definition.type === 'multienum')) {
     return <OptionsSummary code={definition.dictionary.code} />;
@@ -71,6 +79,9 @@ function SettingsCell({ definition }: { definition: CustomFieldDefinition }) {
     );
   }
   if (definition.type === 'money') return <CurrencyName id={definition.settings.currencyId} />;
+  if (definition.type === 'registry_row') {
+    return <RegistryName id={definition.settings.registryId} />;
+  }
   return <span className={muted}>—</span>;
 }
 
@@ -100,6 +111,10 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
   const { data: processTypes } = useProcessTypes();
   const { data: projectTypes } = useProjectTypes(true);
   const { data: nodeKinds } = useNodeKinds();
+  const { data: registries } = useRegistries({
+    includeArchived: true,
+    enabled: definition.bindings.registryIds.length > 0,
+  });
 
   if (definition.isCompany) {
     return (
@@ -140,6 +155,14 @@ function UsageCell({ definition }: { definition: CustomFieldDefinition }) {
       .filter((name): name is string => Boolean(name));
     parts.push(
       `${ui.customFields.moduleNames.node} · ${names.length > 0 ? names.join(', ') : bindings.nodeKindIds.length}`,
+    );
+  }
+  if (bindings.registryIds.length > 0) {
+    const names = bindings.registryIds
+      .map((id) => (registries ?? []).find((reg) => reg.id === id)?.name)
+      .filter((name): name is string => Boolean(name));
+    parts.push(
+      `${ui.customFields.moduleNames.registry} · ${names.length > 0 ? names.join(', ') : bindings.registryIds.length}`,
     );
   }
   // «Карточка сотрудника» (#814) — место без цели: значение у каждого своё,
@@ -222,6 +245,7 @@ export function fieldColumns(
           : definition.bindings.processTypeIds.length +
             definition.bindings.projectTypeIds.length +
             definition.bindings.nodeKindIds.length +
+            definition.bindings.registryIds.length +
             (definition.bindings.employeeCard ? 1 : 0),
     },
     {
@@ -280,14 +304,14 @@ export function fieldColumns(
   ];
 }
 
-/** Фильтр-модули реестра: Все + модули «Где используется» (В6: «Реестры»
- *  до #636 не показываются). */
+/** Фильтр-модули реестра: Все + модули «Где используется» (#631, #636). */
 export const FIELD_MODULES: Array<CustomFieldModule | 'all'> = [
   'all',
   'task',
   'letter',
   'project',
   'node',
+  'registry',
   'employee',
   'company',
 ];

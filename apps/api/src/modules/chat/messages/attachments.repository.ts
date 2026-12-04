@@ -66,11 +66,18 @@ export class AttachmentsRepository {
     });
   }
 
-  async deleteUnclaimedByIds(ownerId: string, ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.prisma.messageAttachment.deleteMany({
-      where: { id: { in: ids }, ownerId, messageId: null },
-    });
+  /** Удаляет только ещё непривязанные вложения владельца и возвращает file_id
+   *  реально удалённых строк, чтобы гонка с отправкой сообщения не сносила файл из S3. */
+  async deleteUnclaimedByIds(ownerId: string, ids: string[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.prisma.$queryRaw<{ file_id: string }[]>(Prisma.sql`
+      DELETE FROM message_attachments
+      WHERE owner_id = ${ownerId}::uuid
+        AND message_id IS NULL
+        AND id = ANY(${ids}::uuid[])
+      RETURNING file_id::text AS file_id
+    `);
+    return rows.map((row) => row.file_id);
   }
 
   async insertAttachment(

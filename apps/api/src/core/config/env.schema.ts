@@ -46,6 +46,14 @@ function isValidTimeZone(value: string): boolean {
   }
 }
 
+/** Признаки незаменённых шаблонных секретов из `.env.example` (OPS-02). */
+const PLACEHOLDER_SECRET_RE = /замените-на-|сгенерируйте-случайную-строку|change-?me|placeholder/i;
+
+/** Проверяет, не содержит ли секрет незаменённый плейсхолдер из шаблона. */
+function looksLikePlaceholder(value: string | undefined): boolean {
+  return typeof value === 'string' && PLACEHOLDER_SECRET_RE.test(value);
+}
+
 /**
  * Валидация env при старте (config-no-secrets: fail-fast, без секретов в коде).
  * Вызывается в main.ts до создания приложения: кривое окружение = понятная
@@ -186,6 +194,36 @@ const envSchema = z
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',
     path: ['OFFICE_JWT_SECRET'],
+  })
+  .superRefine((env, ctx) => {
+    // OPS-02: в production запрещаем запуск с незаменёнными плейсхолдерами из `.env.example`
+    // и с совпадающими секретами JWT и подписи файловых ссылок.
+    if (env.NODE_ENV !== 'production') return;
+    const secretFields = [
+      'DATABASE_URL',
+      'REDIS_URL',
+      'JWT_SECRET',
+      'SECRETS_ENCRYPTION_KEY',
+      'STORAGE_SECRET_KEY',
+      'STORAGE_URL_SECRET',
+      'OFFICE_JWT_SECRET',
+    ] as const;
+    for (const key of secretFields) {
+      if (looksLikePlaceholder(env[key])) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'в production нельзя использовать шаблонный плейсхолдер из .env.example',
+        });
+      }
+    }
+    if (env.JWT_SECRET === env.STORAGE_URL_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STORAGE_URL_SECRET'],
+        message: 'в production STORAGE_URL_SECRET должен отличаться от JWT_SECRET',
+      });
+    }
   });
 
 export type Env = z.infer<typeof envSchema>;

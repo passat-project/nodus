@@ -3,8 +3,10 @@ import type { CustomFieldType, FormulaHostKind } from '@nodus/contracts';
 import { FORMULA_LIMITS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaStateMap } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
+import { isSlotOverflowed } from './formula-context.helpers.js';
 import type { FormulaContextCache, FormulaContextService } from './formula-context.service.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 import type { FormulaValuesService } from './formula-values.service.js';
@@ -17,6 +19,8 @@ export async function applyTypeFormulas(args: {
   hostIds: readonly string[];
   /** hostId → место (typeId/kindId): без формулы места хост не читается. */
   places?: ReadonlyMap<string, string | null>;
+  /** Зритель запроса (invoker-rights для ВПР и ссылок в строках реестров #636). */
+  actor?: ProjectActor;
   snapshot: FormulaRegistrySnapshot;
   ownByHost: ReadonlyMap<string, readonly string[]>;
   result: FormulaStateMap;
@@ -30,6 +34,7 @@ export async function applyTypeFormulas(args: {
     hostKind,
     hostIds,
     places,
+    actor,
     snapshot,
     ownByHost,
     result,
@@ -50,7 +55,7 @@ export async function applyTypeFormulas(args: {
       if (!place) continue;
       if ((snapshot.bindingFormulas.get(place) ?? []).length === 0) continue;
     }
-    const host = await context.record(hostKind, hostId, undefined, tx, cache);
+    const host = await context.record(hostKind, hostId, actor, tx, cache);
     if (!host?.placeId) continue;
     const slots = snapshot.bindingFormulas.get(host.placeId) ?? [];
     if (slots.length === 0) continue;
@@ -62,7 +67,7 @@ export async function applyTypeFormulas(args: {
     const state = result.get(hostId) ?? { values: {}, formulas: {} };
     const evaluate = pending;
     const ctx = await context.build(
-      { hostKind, hostId, asts: evaluate.map((slot) => slot.ast), snapshot },
+      { hostKind, hostId, asts: evaluate.map((slot) => slot.ast), snapshot, actor },
       tx,
       cache,
     );
@@ -70,7 +75,13 @@ export async function applyTypeFormulas(args: {
     for (const slot of evaluate) {
       const definition = snapshot.byId.get(slot.definitionId);
       const evaluation = engine.evaluate(slot.ast, ctx.resolver);
-      if (ctx.overflowed) {
+      // BIZ-12: ошибка `selection_limit` ставится только тем слотам, чьи зависимости
+      // используют переполнившуюся выборку (остальные формулы карточки не ломаются).
+      const slotOverflowed =
+        ctx.overflowedSources && typeof engine.extractDeps === 'function'
+          ? isSlotOverflowed(engine.extractDeps(slot.ast), ctx.overflowedSources)
+          : ctx.overflowed;
+      if (slotOverflowed) {
         state.formulas[slot.definitionId] = {
           origin: 'type',
           error: {
@@ -92,6 +103,8 @@ export async function applyTypeFormulas(args: {
           settings: (definition.settings ?? {}) as never,
         },
         evaluation.value,
+        tx,
+        cache,
       );
       if (materialized !== null) {
         state.values[slot.definitionId] = materialized;

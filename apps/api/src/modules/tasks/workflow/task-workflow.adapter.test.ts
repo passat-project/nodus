@@ -2,123 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { Permission } from '@nodus/contracts';
 
 import { TaskWorkflowAdapter } from './task-workflow.adapter.js';
+import {
+  FROM,
+  makeAdapter,
+  sampleFacts as facts,
+  sampleTask as task,
+  TASK,
+  TO,
+} from './task-workflow-adapter.fixtures.js';
 
 /** Адаптер задач для движка «Процессов» (ADR-0024): роли и флаги прав,
- *  смена стадии через StageMover, перенос/пересчёт публикации пачками с
- *  подготовкой личных маршрутов. БД мокается. */
-
-const FROM = '00000000-0000-4000-8000-0000000000a1';
-const TO = '00000000-0000-4000-8000-0000000000a2';
-const TASK = '00000000-0000-4000-8000-0000000000b1';
-
-const task = {
-  id: TASK,
-  number: 7,
-  workflowId: '00000000-0000-4000-8000-0000000000f1',
-  stageId: FROM,
-  systemState: 'paused',
-  creatorId: 'u1',
-  assigneeId: 'u2',
-  completedAt: null,
-  participants: [{ userId: 'u3', role: 'coexecutor' }],
-};
-
-const facts = {
-  stageId: FROM,
-  acceptRequired: false,
-  creatorIsAssignee: false,
-  openSubtasks: 0,
-  reviewSubtasks: 0,
-  checklistDone: 0,
-  checklistTotal: 0,
-  spentMinutes: 0,
-  description: '',
-  deadline: null,
-  assigneeId: 'u2',
-  plannedMinutes: null,
-  hasResult: false,
-  resultMessageIds: [] as string[],
-  resultAttachmentIds: [] as string[],
-};
-
-function makeAdapter() {
-  const mover = { apply: vi.fn(async () => void 0), restate: vi.fn(async () => void 0) };
-  const tasks = {
-    lock: vi.fn(async () => void 0),
-    findWithParticipants: vi.fn(async () => task),
-    findLiveRoster: vi.fn(async () => task),
-    idsByStage: vi.fn(),
-    idsToRestate: vi.fn(),
-    countByStages: vi.fn(async () => [
-      { stageId: FROM, count: 2 },
-      { stageId: TO, count: 0 },
-    ]),
-    updateFields: vi.fn(async () => void 0),
-  };
-  const factRepo = { gateFacts: vi.fn(async () => facts) };
-  const placements = { prepare: vi.fn(async () => void 0) };
-  const forms = { apply: vi.fn() };
-  const messages = {
-    countAttachments: vi.fn(async () => 0),
-    countResultAttachments: vi.fn(async () => 0),
-  };
-  const customFields = { definitions: vi.fn(async () => []) };
-  const deciders = {
-    contextFor: vi.fn(async () => undefined),
-    idsForStage: vi.fn(async () => [] as string[]),
-    insertObserverIfAbsent: vi.fn(async () => false),
-  };
-  const events = { emit: vi.fn(async () => void 0) };
-  const query = {
-    customFieldsOf: vi.fn(async () => new Map([['parent', { f: 'P' }]])),
-  };
-  const projects = {
-    numberContext: vi.fn(async () => ({
-      projects: [
-        {
-          id: 'project',
-          name: 'Дом',
-          typeId: 'pt',
-          portfolioId: 'pf',
-          values: {},
-          createdAt: new Date('2026-01-01T00:00:00Z'),
-        },
-      ],
-      nodes: [
-        {
-          id: 'node',
-          name: 'КЖ-01',
-          kindId: 'kind',
-          projectId: 'project',
-          parentId: null,
-          values: {},
-          createdAt: new Date('2026-01-01T00:00:00Z'),
-        },
-      ],
-    })),
-  };
-  const adapter = new TaskWorkflowAdapter(
-    { run: vi.fn(async (fn: (t: unknown) => unknown) => fn({})) } as never,
-    tasks as never,
-    factRepo as never,
-    placements as never,
-    mover as never,
-    forms as never,
-    messages as never,
-    customFields as never,
-    { supplement: vi.fn(async (roles: Set<string>) => roles) } as never,
-    deciders as never,
-    events as never,
-    query as never,
-    projects as never,
-    {
-      submittableTransitionIds: vi.fn(async () => new Set<string>()),
-      hasOpenRound: vi.fn(async () => false),
-      ensureForStage: vi.fn(async () => void 0),
-    } as never,
-  );
-  return { adapter, mover, tasks, placements, deciders, events, query, projects, messages };
-}
+ *  смена стадии через StageMover, перенос/пересчёт публикации пачками. БД мокается. */
 
 describe('TaskWorkflowAdapter (#428, ADR-0024)', () => {
   it('категория — task (ключ реестра адаптеров)', () => {
@@ -241,12 +135,10 @@ describe('TaskWorkflowAdapter (#428, ADR-0024)', () => {
       null,
       { transitionId: null, cause: 'workflow_migration' },
     );
-    // Личные маршруты держателей — до транзакции (постановщик, исполнитель, соисполнитель).
-    expect(made.placements.prepare).toHaveBeenCalledWith(['u1', 'u2', 'u3']);
     await expect(made.adapter.migrateStage(FROM, target)).resolves.toBe(0);
   });
 
-  it('смена группы статуса: StageMover.restate каждой задаче («Мой план» переезжает)', async () => {
+  it('смена группы статуса: StageMover.restate каждой задаче', async () => {
     const made = makeAdapter();
     made.tasks.idsToRestate.mockResolvedValueOnce([{ id: TASK }]).mockResolvedValue([]);
     await expect(made.adapter.restateStage(FROM, 'active')).resolves.toBe(1);

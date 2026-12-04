@@ -1,4 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import type { WorkflowDraftDocument } from '@nodus/contracts';
+/* eslint-disable nodus-internal/max-lines-warn -- публикация маршрута (#635): одна транзакция плана и применения */
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   DEFAULT_TRANSITION_FORM,
   ErrorCode,
@@ -34,6 +36,14 @@ import {
   type CustomFieldRegistry,
 } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import {
+  FIELD_BINDING_TARGET_READER,
+  type FieldBindingTargetReader,
+} from '../../../projects/ports/field-binding-targets.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../../registries/ports/registry-reader.port.js';
+import {
   WORKFLOW_PRESS_ROUNDS_READER,
   type WorkflowPressRoundsReader,
 } from '../../ports/workflow-press-rounds.port.js';
@@ -54,11 +64,12 @@ import {
 } from './publish-planner.js';
 import { WorkflowPublishRepository } from './publish.repository.js';
 import { ProcessTypesRepository } from '../../types/process-types.repository.js';
+import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import { WorkflowRepository, type LoadedWorkflow } from '../workflow.repository.js';
 import { assertWorkflowVisible } from './workflow-visibility.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
 
-const NO_RULES = { conditions: [], validators: [], postFunctions: [] };
+const NO_RULES = { conditions: [], validators: [], steps: [] };
 
 /**
  * Чтение и публикация маршрута (#378, ADR-0021; «Процессы» — ADR-0024).
@@ -81,6 +92,13 @@ export class WorkflowEditorService {
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     private readonly types: ProcessTypesRepository,
     @Inject(WORKFLOW_PRESS_ROUNDS_READER) private readonly pressRounds: WorkflowPressRoundsReader,
+    @Inject(FIELD_BINDING_TARGET_READER) private readonly nodeKinds: FieldBindingTargetReader,
+    /** Шаблоны задач (#436): публикация шага «Создать задачи по шаблону»
+     *  проверяет, что шаблон жив. */
+    private readonly templates: TaskTemplatesRepository,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   /** GET /workflows/:id — документ живого маршрута + счётчики. Маршрут
@@ -102,16 +120,25 @@ export class WorkflowEditorService {
     const refs = workflow.publishedById
       ? await this.profiles.findRefs([workflow.publishedById], undefined)
       : [];
+    // Скрытые значения формы и настройка обхода проверок (#635) — только
+    // настройщикам процессов; читателю отдаются маскированными.
+    const reader = !user.permissions.includes(Permission.WORKFLOW_MANAGE);
     return {
       id: workflowId,
       typeIds,
       version: workflow.version,
       publishedAt: workflow.publishedAt?.toISOString() ?? null,
       publishedBy: refs[0] ?? null,
-      // Значения скрытых полей формы — только настройщикам процессов.
-      document: documentOf(row, workflow.layout, workflow.creation, {
-        maskPresets: !user.permissions.includes(Permission.WORKFLOW_MANAGE),
-      }),
+      document: documentOf(
+        row,
+        workflow.layout,
+        workflow.creation,
+        {
+          maskPresets: reader,
+          maskOverride: reader,
+        },
+        workflow.rules,
+      ),
       stageEntityCounts,
     };
   }
@@ -151,7 +178,15 @@ export class WorkflowEditorService {
         typeRows.length > 0 &&
         typeRows.every((row) => Boolean(normalizeTypeConfig(row.config).numbering));
       const loaded = await assertPublishable(
-        { registry: this.customFields, profiles: this.profiles },
+        {
+          registry: this.customFields,
+          profiles: this.profiles,
+          types: this.types,
+          workflows: this.workflows,
+          nodeKinds: this.nodeKinds,
+          templates: this.templates,
+          registries: this.registries,
+        },
         {
           document: body.document,
           category,
@@ -206,6 +241,13 @@ export class WorkflowEditorService {
         // Форма создания — часть документа: публикуется тем же шагом, что
         // стадии и кнопки (ADR-0024 п.5). null — форма по умолчанию.
         creation: (body.document.creation ?? null) as Prisma.InputJsonValue | null,
+        // Правила процесса (#448) — тоже часть документа: без раздела
+        // («старый» клиент, скрипт по API) опубликованные правила не трогаем.
+        ...(body.document.rules === undefined
+          ? {}
+          : {
+              rules: resolveRuleRefs(body.document.rules, created.resolve) as Prisma.InputJsonValue,
+            }),
       });
       const moves = plan.moves.map((m) => ({
         fromStageId: m.fromStageId,
@@ -350,4 +392,21 @@ export class WorkflowEditorService {
     }
     return workflow;
   }
+}
+
+/** Ссылки правил на новые статусы черновика (`new:*`) → созданные id: иначе
+ *  правило «статус достигнут» на только что добавленный статус не сработает
+ *  (#448). Шаги правила ссылок на статусы не несут (ветвления у правила нет). */
+function resolveRuleRefs(
+  rules: NonNullable<WorkflowDraftDocument['rules']>,
+  resolve: (docId: string) => string | undefined,
+): NonNullable<WorkflowDraftDocument['rules']> {
+  return rules.map((rule) =>
+    rule.event.kind === 'stage_reached'
+      ? {
+          ...rule,
+          event: { ...rule.event, stageId: resolve(rule.event.stageId) ?? rule.event.stageId },
+        }
+      : rule,
+  );
 }

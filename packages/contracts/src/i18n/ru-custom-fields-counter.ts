@@ -100,8 +100,8 @@ export const customFieldCounterStrings = {
   containerMax: 'Не больше трёх условий сразу',
   containers: {
     company: 'Не делить — сквозная нумерация',
-    folder: 'Каждой папки вида «{name}»',
-    folderGroup: 'Каждой папки вида…',
+    folder: 'Каждой папки типа «{name}»',
+    folderGroup: 'Каждой папки типа…',
     parent_folder: 'Каждой папки, в которой лежит запись',
     project: 'Каждого проекта',
     project_type: 'Каждого типа проекта',
@@ -118,8 +118,8 @@ export const customFieldCounterStrings = {
   coverageNone: 'Сейчас ни одна из {total} не лежит там, где ведётся счёт — номер никто не получит',
   coverageEmpty: 'Таких записей пока нет — проверьте правило на первой созданной',
   coverageHidden: 'и ещё {count} в проектах, которые вам не видны',
-  folderKindPick: 'Вид папки',
-  folderKindSearch: 'Найти вид папки',
+  folderKindPick: 'Тип папки',
+  folderKindSearch: 'Найти тип папки',
   fieldPick: 'Поле',
   fieldSearch: 'Найти поле',
   pickEmpty: 'Ничего не найдено',
@@ -140,7 +140,7 @@ export const customFieldCounterStrings = {
   /** Путь, по которому система находит значение условия у записи. */
   containerPath: {
     parent_folder:
-      'Папка, в которой лежит задача или папка, — любого вида; в корне проекта — сам проект',
+      'Папка, в которой лежит задача или папка, — любого типа; в корне проекта — сам проект',
     company: 'Все номера идут подряд одной очередью: 1, 2, 3…',
     folder:
       'Задача — её папка или ближайшая папка «{name}» выше по дереву; папка — ближайшая «{name}» выше неё',
@@ -185,6 +185,7 @@ export const customFieldCounterStrings = {
     letter: 'Письмо',
     node: 'Папка',
     project: 'Проект',
+    registry_row: 'Строка реестра',
   },
   checkResult: '{host} → {container} → следующий номер: {next}',
   checkCompany: 'сквозная нумерация',
@@ -193,7 +194,7 @@ export const customFieldCounterStrings = {
     'Поле «{names}» у записи пустое — при выдаче спросим, выдать ли номер без него',
   checkReasons: {
     unreachable: 'Такие записи не лежат там, где ведётся счёт — номер не будет выдан',
-    no_folder: 'Запись не лежит в папке вида «{name}» — номер не будет выдан',
+    no_folder: 'Запись не лежит в папке типа «{name}» — номер не будет выдан',
     no_project: 'Запись не лежит в проекте — номер не будет выдан',
     no_portfolio: 'У проекта записи не указан портфель — номер не будет выдан',
     no_parent: 'Это не подзадача — номер не будет выдан',

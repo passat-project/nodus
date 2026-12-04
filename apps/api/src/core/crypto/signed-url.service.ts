@@ -5,6 +5,8 @@ import { Injectable, Optional } from '@nestjs/common';
 import { contentResourceId } from './content-resource.js';
 
 const DEFAULT_TTL_SECONDS = 86_400; // 24 ч
+/** Короткий срок жизни подписанной ссылки для редактируемых документов, ONLYOFFICE и CSV (SEC-07). */
+export const DOCUMENT_URL_TTL_SECONDS = 1_800; // 30 мин
 
 /** Бакет округления exp (#150): подпись детерминирована в пределах часа —
  *  рефечи ленты и ws-инвалидации выдают ТОТ ЖЕ URL файла, поэтому кэш
@@ -12,6 +14,8 @@ const DEFAULT_TTL_SECONDS = 86_400; // 24 ч
  *  на каждый перевыпуск DTO. Без бакета новые exp/sig на каждом рефече
  *  меняли src всех <img> — лента «моргала». */
 const EXP_BUCKET_SECONDS = 3_600;
+/** Бакет округления для коротких документных ссылок (5 мин): ссылка стабильна на рефечах, но не раздувается до часа. */
+const SHORT_EXP_BUCKET_SECONDS = 300;
 
 /**
  * Подпись ссылок отдачи файлов (ADR-0013): GET /files/:id/content открывается
@@ -44,34 +48,55 @@ export class SignedUrlService {
 
   /** Относительный URL контента файла для DTO вложений (same-origin — без CORS).
    *  `office: true` — ветка нормализации UTF-8+BOM для ONLYOFFICE: флаг входит
-   *  в подписываемый ресурс, поэтому к обычной ссылке его не добавить (#1007). */
-  fileContentUrl(fileId: string, options: { office?: boolean } = {}): string {
-    const { exp, sig } = this.sign(contentResourceId(fileId, { office: options.office }));
+   *  в подписываемый ресурс (#1007).
+   *  `version` — закрепляет версию `?v=N` в подписи (SEC-07: старая ссылка не
+   *  раскроет новые версии документа после исключения пользователя).
+   *  `ttlSeconds` — укороченный срок жизни для документов/CSV (30 мин), тогда
+   *  как медиа-кэш по умолчанию сохраняет 24 ч (ADR-0013). */
+  fileContentUrl(
+    fileId: string,
+    options: { office?: boolean; version?: number; ttlSeconds?: number } = {},
+  ): string {
+    const resourceId = contentResourceId(fileId, {
+      version: options.version,
+      office: options.office,
+    });
+    const { exp, sig } = this.sign(resourceId, options.ttlSeconds);
+    const v = options.version !== undefined ? `v=${options.version}&` : '';
     const office = options.office ? '&office=1' : '';
-    return `/api/v1/files/${fileId}/content?exp=${exp}&sig=${sig}${office}`;
+    return `/api/v1/files/${fileId}/content?${v}exp=${exp}&sig=${sig}${office}`;
   }
 
   /** URL КОНКРЕТНОЙ версии (history просмотрщика, #138): ресурс подписи —
-   * `${fileId}:v{N}`, поэтому старые ссылки не открывают новый контент. */
+   * `${fileId}:v{N}`, с коротким документным TTL (SEC-07). */
   fileVersionUrl(fileId: string, version: number): string {
-    const { exp, sig } = this.sign(contentResourceId(fileId, { version }));
+    const ttl = Math.min(this.ttlSeconds, DOCUMENT_URL_TTL_SECONDS);
+    const { exp, sig } = this.sign(contentResourceId(fileId, { version }), ttl);
     return `/api/v1/files/${fileId}/content?v=${version}&exp=${exp}&sig=${sig}`;
   }
 
   /** URL производной файла (конвейер #139): подпись детерминирована от
-   * (fileId, kind) — ссылка выдаётся в DTO без похода в БД; неготовая
-   * производная отвечает 404 по этой же ссылке. */
+   * (fileId, kind) — ссылка выдаётся в DTO без похода в БД; короткий
+   * документный TTL (SEC-07). */
   fileDerivativeUrl(fileId: string, kind: 'pdf'): string {
-    const { exp, sig } = this.sign(`${fileId}:deriv:${kind}`);
+    const ttl = Math.min(this.ttlSeconds, DOCUMENT_URL_TTL_SECONDS);
+    const { exp, sig } = this.sign(`${fileId}:deriv:${kind}`, ttl);
     return `/api/v1/files/${fileId}/derivative/${kind}?exp=${exp}&sig=${sig}`;
   }
 
-  sign(resourceId: string): { exp: number; sig: string } {
-    // Округление ВВЕРХ до часового бакета: все вызовы в пределах часа дают
-    // один и тот же exp → одна и та же подпись → один и тот же URL. Реальное
-    // время жизни ссылки — от ttl до ttl+бакет (до 25 ч), verify не меняется.
-    const exp =
-      Math.ceil((Date.now() / 1000 + this.ttlSeconds) / EXP_BUCKET_SECONDS) * EXP_BUCKET_SECONDS;
+  sign(resourceId: string, overrideTtlSeconds?: number): { exp: number; sig: string } {
+    // Для медиа по умолчанию — часовой бакет (URL стабилен на рефечах, кэш
+    // браузера попадает). Для явно запрошенного короткого TTL (документы/CSV,
+    // SEC-07) используем 5-минутный бакет, чтобы не раздувать 30 мин до 1.5 ч.
+    const ttl =
+      overrideTtlSeconds !== undefined && overrideTtlSeconds >= 60
+        ? Math.min(overrideTtlSeconds, this.ttlSeconds)
+        : this.ttlSeconds;
+    const bucket =
+      overrideTtlSeconds !== undefined && ttl < EXP_BUCKET_SECONDS
+        ? SHORT_EXP_BUCKET_SECONDS
+        : EXP_BUCKET_SECONDS;
+    const exp = Math.ceil((Date.now() / 1000 + ttl) / bucket) * bucket;
     return { exp, sig: this.hmac(resourceId, exp) };
   }
 

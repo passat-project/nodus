@@ -26,6 +26,10 @@ export interface TaskSearchScope {
   hiddenProjectIds: string[];
   deciderTaskIds: string[];
   pressTaskIds: string[];
+  /** Типы задач с ограниченной видимостью, к которым нет допуска по роли (#437). */
+  restrictedTypeIds?: string[];
+  /** Типы задач с ограниченной видимостью, к которым ЕСТЬ допуск по роли/админу (#437). */
+  typeRoleAllowedTypeIds?: string[];
   viewAll: boolean;
 }
 

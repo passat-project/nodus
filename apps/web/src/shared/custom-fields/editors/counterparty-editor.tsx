@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import { Building2, Check, Search } from 'lucide-react';
 import { useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
@@ -12,8 +12,9 @@ import { EditorTrigger, type EditorProps } from './editor-kit.js';
 
 /**
  * Контрагент: выбор из живого справочника CRM (порт работает и при
- * выключенном флаге модуля, Р11). Создания «на лету» здесь нет — значение
- * поля ссылается на существующую запись; архивные не выбираются.
+ * выключенном флаге модуля, Р11) в едином стандарте выпадающих пикеров
+ * (`ProjectPicker` / `CounterpartyCombobox`): поиск в шапке, просторные строки
+ * с иконкой и УНП, ширина строго по полю в формах и `22rem` в карточках.
  */
 export function CounterpartyEditor(props: EditorProps) {
   const [open, setOpen] = useState(false);
@@ -43,23 +44,31 @@ export function CounterpartyEditor(props: EditorProps) {
           />
         </EditorTrigger>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-1.5">
-        <div className="relative mb-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={ui.counterparties.searchPlaceholder}
-            aria-label={ui.common.search}
-            className="h-8 pl-8 text-sm"
-            autoFocus
-          />
+      <PopoverContent
+        align="start"
+        className={cn(
+          'p-0',
+          props.variant === 'form' ? 'w-[var(--radix-popover-trigger-width)]' : 'w-[22rem]',
+        )}
+      >
+        <div className="border-b border-border p-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={ui.counterparties.searchPlaceholder}
+              aria-label={ui.common.search}
+              className="h-8 pl-8 text-sm"
+              autoFocus
+            />
+          </div>
         </div>
-        <div className="h-64 overflow-y-auto" data-no-scrollbar>
+        <div className="max-h-72 overflow-y-auto p-1.5" data-no-scrollbar>
           {options.length === 0 ? (
-            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-              {ui.counterparties.empty}
-            </p>
+            <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+              {query ? ui.filters.notFound : ui.counterparties.empty}
+            </div>
           ) : (
             options.map((counterparty) => {
               const on = props.value === counterparty.id;
@@ -83,15 +92,19 @@ export function CounterpartyEditor(props: EditorProps) {
                     setText('');
                   }}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm hover:bg-accent/60',
-                    on ? 'text-port' : 'text-secondary-foreground',
+                    'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-accent',
+                    on && 'bg-accent/60',
                   )}
                 >
+                  <Building2 className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1 truncate">{counterparty.shortName}</span>
                   {counterparty.unp ? (
                     <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
                       {counterparty.unp}
                     </span>
+                  ) : null}
+                  {on ? (
+                    <Check className="size-3.5 shrink-0 text-primary" strokeWidth={1.75} />
                   ) : null}
                 </button>
               );

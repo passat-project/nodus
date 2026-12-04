@@ -19,8 +19,11 @@ export class ResultsRepository {
   }
 
   /** Текущий результат (последняя ревизия) или null. */
-  findCurrent(taskId: string) {
-    return this.prisma.taskResult.findFirst({ where: { taskId }, orderBy: { createdAt: 'desc' } });
+  findCurrent(taskId: string, tx?: TransactionClient) {
+    return (tx ?? this.prisma).taskResult.findFirst({
+      where: { taskId },
+      orderBy: { createdAt: 'desc' },
+    });
   }
 
   create(

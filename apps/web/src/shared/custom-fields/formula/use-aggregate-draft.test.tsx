@@ -16,8 +16,8 @@ import { useAggregateDraft } from './use-aggregate-draft.js';
 
 const STAMP = '2026-11-01T00:00:00.000Z';
 
-function definition(id: string, number: number, name: string): CustomFieldDefinition {
-  return {
+const def = (id: string, number: number, name: string, nodeKindIds: string[] = []) =>
+  ({
     id,
     number,
     type: 'number',
@@ -30,12 +30,17 @@ function definition(id: string, number: number, name: string): CustomFieldDefini
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds,
+      registryIds: [],
+      employeeCard: false,
+    },
     sortOrder: number,
     createdAt: STAMP,
     updatedAt: STAMP,
-  };
-}
+  }) as CustomFieldDefinition;
 
 function nodeKind(id: string, name: string): NodeKind {
   return {
@@ -55,18 +60,9 @@ const KINDS = [
   nodeKind('44000000-0000-4000-8000-0000000000b2', 'Раздел'),
 ];
 const DEFINITIONS = [
-  definition('a0000000-0000-4000-8000-000000000001', 28, 'Номер комплекта'),
-  definition('a0000000-0000-4000-8000-000000000002', 29, 'Часы'),
-  {
-    ...definition('a0000000-0000-4000-8000-000000000003', 30, 'Папочная'),
-    isCompany: false,
-    bindings: {
-      processTypeIds: [],
-      projectTypeIds: [],
-      nodeKindIds: [KIND_BUILDING],
-      employeeCard: false,
-    },
-  },
+  def('a0000000-0000-4000-8000-000000000001', 28, 'Номер комплекта'),
+  def('a0000000-0000-4000-8000-000000000002', 29, 'Часы'),
+  def('a0000000-0000-4000-8000-000000000003', 30, 'Папочная', [KIND_BUILDING]),
 ];
 
 function mount(initial: FormulaAggregate | null, hostKind: 'task' | 'node' | 'letter' = 'task') {

@@ -92,7 +92,7 @@ export class ProjectStructureService {
     await this.projects.assertVisible(user, projectId);
     const [rows, rollups, kinds] = await Promise.all([
       this.nodes.listByProject(projectId),
-      this.taskReader.nodeRollups(projectId),
+      this.taskReader.nodeRollups(projectId, user),
       this.kinds.list(),
     ]);
     const byNode = new Map(rollups.map((rollup) => [rollup.nodeId, rollup]));
@@ -104,6 +104,7 @@ export class ProjectStructureService {
       rows.map((row) => row.id),
       undefined,
       new Map(rows.map((row) => [row.id, row.kindId])),
+      user,
     );
     const customFieldRefs = await this.registry.refsMany(
       rows.map((row) => ({ ...valuesOf(row), ...(formulas.get(row.id)?.values ?? {}) })),
@@ -211,6 +212,15 @@ export class ProjectStructureService {
           });
           node.customFields = withNumbers as never;
         }
+        // BIZ-08: материализуем формулы привязки вида сразу при создании папки.
+        await this.formulaRecalc.materializeBindings?.(
+          tx,
+          user.id,
+          'node',
+          projectId,
+          node.id,
+          node.kindId,
+        );
         created.push(node);
         await this.eventBus.emit(
           tx,
@@ -232,6 +242,7 @@ export class ProjectStructureService {
         created.map((node) => node.id),
         tx,
         new Map(created.map((node) => [node.id, node.kindId])),
+        user,
       );
       return created.map((node) => nodeToDto(node, null, states.get(node.id)));
     });
@@ -377,7 +388,7 @@ export class ProjectStructureService {
       );
       // Формульное состояние папки для DTO (значок fx и бейдж ошибки, Р9).
       const formulas = (
-        await this.formulas.stateFor('node', [node.id], tx, new Map([[node.id, node.kindId]]))
+        await this.formulas.stateFor('node', [node.id], tx, new Map([[node.id, node.kindId]]), user)
       ).get(node.id);
       return nodeToDto({ ...node, ...patch } as ProjectNodeRow, null, formulas);
     });

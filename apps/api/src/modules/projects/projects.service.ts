@@ -98,9 +98,15 @@ export class ProjectsService {
     // только явный выбор в форме.
     const visibility = body.visibility ?? DEFAULT_VISIBILITY;
     const id = await this.txRunner.run(async (tx) => {
-      // Шифр/заказчик — атрибуты (Р9 #631): legacy-поля тела переводятся в
-      // значения системных атрибутов (десктоп), явное customFields важнее.
-      const input = legacyToAttributes(body, body.customFields ?? {});
+      // Загружаем определения типа ДО подмешивания legacy-полей (BIZ-14): если
+      // посевной атрибут `projectCode`/`projectClient` удалён — он не попадёт в `input`.
+      const boundDefinitions = await this.customFields.definitions(
+        { target: { kind: 'project_type', id: body.typeId } },
+        tx,
+      );
+      const allowedFieldIds =
+        boundDefinitions.length > 0 ? new Set(boundDefinitions.map((d) => d.id)) : undefined;
+      const input = legacyToAttributes(body, body.customFields ?? {}, allowedFieldIds);
       const customFields = await this.customFields.prepareCreate(
         {
           input,
@@ -113,10 +119,6 @@ export class ProjectsService {
       // Обязательные слоты формы типа — после умолчаний (Р10): сервер —
       // истина, как у задач и папок. Форма — эффективная: слот удалённого
       // атрибута не блокирует создание (#646).
-      const boundDefinitions = await this.customFields.definitions(
-        { target: { kind: 'project_type', id: body.typeId } },
-        tx,
-      );
       const missing = missingProjectFields(effectiveProjectTypeForm(type, boundDefinitions), {
         customFields,
       });
@@ -176,6 +178,15 @@ export class ProjectsService {
           customFields: { ...customFields, ...numbers } as Prisma.InputJsonValue,
         });
       }
+      // BIZ-08: материализуем формулы привязки типа при создании проекта.
+      await this.formulaRecalc.materializeBindings?.(
+        tx,
+        user.id,
+        'project',
+        row.id,
+        row.id,
+        row.typeId,
+      );
       await this.members.syncManagement(tx, row.id, { managerId, assistantIds }, { notify: false });
       if (observerIds.length > 0) {
         await this.participantsRepo.add(
@@ -264,10 +275,12 @@ export class ProjectsService {
         built.patch.visibility === 'secret' ? await this.members.staffingOf(id, tx) : null;
       const next = await this.repo.update(tx, id, built.patch);
       if (built.assistantIds !== null) {
-        await this.members.syncManagement(tx, id, {
-          managerId: next.managerId,
-          assistantIds: built.assistantIds,
-        });
+        await this.members.syncManagement(
+          tx,
+          id,
+          { managerId: next.managerId, assistantIds: built.assistantIds },
+          { visibility: next.visibility, actor: user },
+        );
       }
       if (secretStaffing) {
         await this.members.convertForSecret(tx, id, secretStaffing);

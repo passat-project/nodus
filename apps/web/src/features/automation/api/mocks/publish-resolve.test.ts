@@ -17,6 +17,7 @@ describe('resolvePublishedDocument — мок публикации как сер
           systemState: 'active',
           outcome: null,
           isInitial: true,
+          resultIssued: false,
           sortOrder: 0,
         },
         {
@@ -27,6 +28,7 @@ describe('resolvePublishedDocument — мок публикации как сер
           systemState: 'closed',
           outcome: 'success',
           isInitial: false,
+          resultIssued: false,
           sortOrder: 0,
         },
       ],
@@ -43,7 +45,7 @@ describe('resolvePublishedDocument — мок публикации как сер
           rules: {
             conditions: [],
             validators: [],
-            postFunctions: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:a' }],
+            steps: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:a' }],
           },
           form: { enabled: false, sections: [] },
         },
@@ -62,9 +64,32 @@ describe('resolvePublishedDocument — мок публикации как сер
     expect(stageId.startsWith('new:')).toBe(false);
     expect(out.stages[0]!.id).toBe(OLD);
     expect(transition.toStageId).toBe(stageId);
-    expect(transition.rules.postFunctions[0]).toMatchObject({ toStageId: stageId });
+    expect(transition.rules.steps[0]).toMatchObject({ toStageId: stageId });
     expect(out.layout?.stages[stageId]).toEqual({ x: 10, y: 20 });
     expect(out.layout?.transitions[transition.id]).toEqual({ labelT: 0.3 });
     expect(migrations).toEqual([{ fromStageId: OLD, toStageId: stageId }]);
+  });
+
+  it('правила процесса (#448) переживают публикацию: раздел документа не теряется', () => {
+    const document: WorkflowDocument = {
+      stages: [],
+      transitions: [],
+      rules: [
+        {
+          id: '00000000-0000-4000-8000-0000000000a1',
+          name: 'Напомнить о сроке',
+          enabled: true,
+          ownerId: null,
+          event: { kind: 'record_created' },
+          conditions: [],
+          steps: [],
+          onAutomation: false,
+        },
+      ],
+    };
+
+    const { document: out } = resolvePublishedDocument(document, [], () => 'unused');
+
+    expect(out.rules).toEqual(document.rules);
   });
 });

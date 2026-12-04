@@ -29,7 +29,7 @@ export function resolvePublishedDocument(
     toStageId: resolve(t.toStageId),
     rules: {
       ...t.rules,
-      postFunctions: t.rules.postFunctions.map((p) =>
+      steps: t.rules.steps.map((p) =>
         p.kind === 'route_if' ? { ...p, toStageId: resolve(p.toStageId) } : p,
       ),
     },
@@ -43,7 +43,10 @@ export function resolvePublishedDocument(
     ),
   };
   return {
-    document: { stages, transitions, ...(layout ? { layout } : {}) },
+    // Остальные разделы документа (правила #448, действия #633, форма
+    // создания #432) публикуются как пришли — как на сервере; резолвятся
+    // только идентификаторы стадий и кнопок.
+    document: { ...document, stages, transitions, ...(layout ? { layout } : {}) },
     migrations: migrations.map((m) => ({ ...m, toStageId: resolve(m.toStageId) })),
   };
 }

@@ -1,5 +1,9 @@
 import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
-import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
+import type {
+  WorkflowDraftDocument,
+  WorkflowDraftTransition,
+  WorkflowProblem,
+} from './workflow-document.schemas.js';
 
 /**
  * Проверки источников решающих (#433): ошибки запрещают публикацию.
@@ -13,8 +17,11 @@ export interface DeciderCheckOptions {
   definitions?: readonly { id: string; type: string }[];
 }
 
-function error(code: WorkflowProblem['code'], transitionId: string): WorkflowProblem {
-  return { code, severity: 'error', transitionId };
+function error(
+  code: WorkflowProblem['code'],
+  refs: Pick<WorkflowProblem, 'transitionId' | 'actionId'>,
+): WorkflowProblem {
+  return { code, severity: 'error', ...refs };
 }
 
 /** Гейты и разделы окна, для которых нужны права участника задачи
@@ -36,8 +43,19 @@ export function checkDeciderRules(
 ): void {
   const definitions = new Map((opts.definitions ?? []).map((d) => [d.id, d.type]));
 
-  for (const t of doc.transitions) {
-    const deciders = t.rules.conditions.filter((c) => c.kind === 'decider_in');
+  // Решающие есть и у действия без смены статуса (#633/#634): источник,
+  // окно и права проверяются теми же правилами, что у перехода.
+  const owners: {
+    rules: WorkflowDraftTransition['rules'];
+    form: WorkflowDraftTransition['form'];
+    ref: Pick<WorkflowProblem, 'transitionId' | 'actionId'>;
+  }[] = [
+    ...doc.transitions.map((t) => ({ rules: t.rules, form: t.form, ref: { transitionId: t.id } })),
+    ...(doc.actions ?? []).map((a) => ({ rules: a.rules, form: a.form, ref: { actionId: a.id } })),
+  ];
+
+  for (const owner of owners) {
+    const deciders = owner.rules.conditions.filter((c) => c.kind === 'decider_in');
     if (deciders.length === 0) continue;
 
     for (const condition of deciders) {
@@ -48,24 +66,24 @@ export function checkDeciderRules(
         if (definitions.size > 0) {
           const type = definitions.get(fieldId);
           if (type !== 'user' && type !== 'users') {
-            problems.push(error('decider_field_not_user', t.id));
+            problems.push(error('decider_field_not_user', owner.ref));
           }
         }
       }
       if (source.kind === 'employees' && source.userIds.length === 0) {
-        problems.push(error('decider_source_empty', t.id));
+        problems.push(error('decider_source_empty', owner.ref));
       }
     }
 
     // Кнопка, доступная ТОЛЬКО решающим, не должна требовать прав участника:
     // иначе решающий увидит кнопку, но окно вернёт 403 (O4).
-    const onlyDeciders = t.rules.conditions.every((c) => c.kind === 'decider_in');
-    const sections = t.form?.enabled ? t.form.sections : [];
+    const onlyDeciders = owner.rules.conditions.every((c) => c.kind === 'decider_in');
+    const sections = owner.form?.enabled ? owner.form.sections : [];
     const needsParticipantRights =
-      t.rules.validators.some((v) => RIGHTS_VALIDATORS.has(v.kind)) ||
+      owner.rules.validators.some((v) => RIGHTS_VALIDATORS.has(v.kind)) ||
       sections.some((s) => RIGHTS_SECTIONS.has(s.kind));
     if (onlyDeciders && needsParticipantRights) {
-      problems.push(error('decider_window_needs_rights', t.id));
+      problems.push(error('decider_window_needs_rights', owner.ref));
     }
   }
 }

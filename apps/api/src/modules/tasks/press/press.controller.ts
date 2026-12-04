@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, Inject, Param, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
@@ -21,18 +21,21 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TaskTransitionsService } from '../workflow/task-transitions.service.js';
-import { PressAdminService } from './press-admin.service.js';
-import { PressService } from './press.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
+
+/** Категория записи: сбор отметок живёт в движке «Процессы» (#463). */
+const CATEGORY = 'task';
 
 /**
  * Сбор отметок (#434): сдача своей отметки и отзыв. Тело — личные разделы
  * окна кнопки (TransitionFormInput), ответ — карточка с новым прогрессом и
  * пересчитанными кнопками. Кворум проверяется в той же транзакции; при нём
  * движок выполняет обычный переход кнопки, поэтому `press` в ответе — null.
+ * Цикл раунда — порт `WORKFLOW_PRESS` движка «Процессов» (категория `task`).
  */
 @ApiTags('tasks')
 @ApiBearerAuth()
@@ -40,8 +43,7 @@ const uuid = new ZodValidationPipe(z.uuid());
 @Controller('tasks')
 export class TaskPressController {
   constructor(
-    private readonly press: PressService,
-    private readonly admin: PressAdminService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly query: TasksQueryService,
     private readonly transitions: TaskTransitionsService,
   ) {}
@@ -71,14 +73,14 @@ export class TaskPressController {
       row.assigneeId !== user.id &&
       !row.participants.some((participant) => participant.userId === user.id);
     const before = mayLoseVisibility ? await this.query.detail(user, id) : null;
-    await this.press.submit(user, id, body);
+    await this.press.submit(user, CATEGORY, id, body);
     try {
       return await this.result(user, id);
     } catch (error) {
       if (!before || !(error instanceof DomainException) || error.code !== ErrorCode.NOT_FOUND) {
         throw error;
       }
-      const press = await this.press.latestView(user.id, id);
+      const press = await this.press.latestView(user.id, CATEGORY, id);
       return { press, task: { ...before, press }, transitions: [] };
     }
   }
@@ -95,7 +97,7 @@ export class TaskPressController {
     @Param('id', uuid) id: string,
   ): Promise<PressExecuteResult> {
     await this.query.visibleRow(user, id);
-    await this.press.withdraw(user, id);
+    await this.press.withdraw(user, CATEGORY, id);
     return this.result(user, id);
   }
 
@@ -116,7 +118,7 @@ export class TaskPressController {
     body: PressReturnBody,
   ): Promise<PressExecuteResult> {
     await this.query.visibleRow(user, id);
-    await this.admin.returnEntries(user, id, body);
+    await this.press.returnEntries(user, CATEGORY, id, body);
     return this.result(user, id);
   }
 
@@ -137,7 +139,7 @@ export class TaskPressController {
     body: PressExcludeBody,
   ): Promise<PressExecuteResult> {
     await this.query.visibleRow(user, id);
-    await this.admin.excludeEntries(user, id, body);
+    await this.press.excludeEntries(user, CATEGORY, id, body);
     return this.result(user, id);
   }
 

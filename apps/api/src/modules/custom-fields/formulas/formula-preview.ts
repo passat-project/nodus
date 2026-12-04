@@ -47,13 +47,12 @@ export async function previewCells(
     // Место хоста нужно до сборки контекста: формулы типа живут на привязке.
     const base = await deps.context.record(hostKind, hostId, undefined, tx, cache);
     if (!base) continue;
+    // Своя формула ячейки сильнее формулы типа/вида (Р1); значения-подавления нет —
+    // формульная ячейка руками не пишется (#660), а после материализации формул
+    // привязки (BIZ-08) в `base.values` уже хранится вычисленное значение этой формулы.
     const placeFormulas = (
       base.placeId ? (snapshot.bindingFormulas.get(base.placeId) ?? []) : []
-    ).filter(
-      (entry) =>
-        !own.some((cell) => cell.fieldId === entry.definitionId) &&
-        base.values[entry.definitionId] === undefined,
-    );
+    ).filter((entry) => !own.some((cell) => cell.fieldId === entry.definitionId));
     const asts: FormulaNode[] = [
       ...own.map((cell) => cell.ast as FormulaNode),
       ...placeFormulas.map((entry) => entry.ast),

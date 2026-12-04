@@ -61,6 +61,8 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
         break;
       case 'ref': {
         if (dep.refField === undefined) break;
+        // Смена самого поля-ссылки хоста меняет цель и обязана пересчитать ячейку.
+        add(`v:${args.hostKind}:${args.host.id}:${dep.refField}`, dep.refField);
         const definition = args.snapshot.byNumber.get(dep.refField);
         const raw = definition ? args.host.values[definition.id] : undefined;
         if (definition && raw !== undefined && raw !== null && !Array.isArray(raw)) {
@@ -144,6 +146,8 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
           currentId = node.parentId;
         }
         if (dep.refField !== undefined) {
+          // Смена самого поля-ссылки хоста меняет системные поля цели ссылки.
+          add(`v:${args.hostKind}:${args.host.id}:${dep.refField}`, dep.refField);
           const definition = args.snapshot.byNumber.get(dep.refField);
           const raw = definition ? args.host.values[definition.id] : undefined;
           if (definition && raw !== undefined && raw !== null && !Array.isArray(raw)) {
@@ -167,6 +171,15 @@ export function buildDepKeys(args: FormulaDepArgs): FormulaDepKey[] {
           if (!node) break;
           add(`v:node:${node.id}:${dep.number ?? 0}`, dep.number ?? null);
           currentId = node.parentId;
+        }
+        break;
+      }
+      case 'registry_lookup': {
+        if (dep.registryId) {
+          add(`registry:${dep.registryId}`, null);
+          if (dep.number !== undefined) {
+            add(`registry:${dep.registryId}:${dep.number}`, dep.number);
+          }
         }
         break;
       }

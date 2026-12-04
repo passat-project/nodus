@@ -1,6 +1,7 @@
-import { Permission, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
+import type { TaskProjectReader } from '../tasks/ports/task-project-reader.port.js';
 import type {
   ParticipantRow,
   ProjectParticipantsRepository,
@@ -54,4 +55,52 @@ export async function assertManageMembers(
     throw DomainException.forbidden('Only project management can manage members');
   }
   return project;
+}
+
+/**
+ * Запрет снятия держателя ролей задач секретного проекта (#541, SEC-04):
+ * перечисляет задачи, удерживающие сотрудника (невидимые актору маскируются).
+ */
+export async function assertNoTaskRoles(
+  tasks: TaskProjectReader,
+  projectId: string,
+  targetId: string,
+  actor: AuthUser,
+): Promise<void> {
+  const held = await tasks.roleTasksOf(projectId, targetId, actor);
+  if (held.length === 0) return;
+  throw new DomainException(
+    ErrorCode.PROJECT_MEMBER_HAS_TASKS,
+    'Remove the employee from the project tasks first',
+    { userId: targetId, tasks: held },
+    422,
+  );
+}
+
+/**
+ * Проверка при снятии помощников секретного проекта (SEC-04):
+ * помощник, не остающийся в рабочей роли (`manager`/`assistant`/`member`), не может
+ * потерять доступ, пока имеет активные роли в задачах этого проекта.
+ */
+export async function assertSecretAssistantsRemovable(
+  tasks: TaskProjectReader,
+  projectId: string,
+  rows: readonly ParticipantRow[],
+  nextManagement: { managerId: string; assistantIds: readonly string[] },
+  actor: AuthUser,
+): Promise<void> {
+  const nextAssistants = new Set(nextManagement.assistantIds);
+  const removedAssistants = [
+    ...new Set(
+      rows
+        .filter((row) => row.source === 'assistant' && !nextAssistants.has(row.userId))
+        .map((row) => row.userId),
+    ),
+  ];
+  for (const userId of removedAssistants) {
+    if (userId === nextManagement.managerId) continue;
+    const keepsWorkRole = rows.some((row) => row.userId === userId && row.source === 'member');
+    if (keepsWorkRole) continue;
+    await assertNoTaskRoles(tasks, projectId, userId, actor);
+  }
 }

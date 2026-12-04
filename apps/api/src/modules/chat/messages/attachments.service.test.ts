@@ -38,7 +38,7 @@ function makeService(
     countUnclaimed: vi.fn(async () => 0),
     lockPendingLimit: vi.fn(async () => undefined),
     findStaleUnclaimed: vi.fn(async () => []),
-    deleteUnclaimedByIds: vi.fn(async () => undefined),
+    deleteUnclaimedByIds: vi.fn(async () => []),
     insertAttachment: vi.fn(async (row: AttachmentRow): Promise<AttachmentRow> => row),
     findAnyById: vi.fn(async (id: string): Promise<AttachmentRow | null> => ({
       id,

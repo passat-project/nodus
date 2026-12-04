@@ -43,10 +43,14 @@ export interface FormulaRecordData {
   parentId: string | null;
   /** Узел структуры задачи (task) — источник «папка». */
   nodeId: string | null;
+  /** Письмо-источник контекста (для строки реестра `registry_row`, #636). */
+  letterId?: string | null;
   /** Место записи: тип процесса (task/letter), тип проекта, вид папки. */
   placeId: string | null;
   /** Конфиденциальность (task/letter): в выборки агрегатов не попадает (В1). */
   confidential: boolean;
+  /** Признак задачи типа с ограниченной видимостью (`taskVisibility: 'restricted'`, SEC-08). */
+  restricted?: boolean;
 }
 
 export interface RecordReadOptions {

@@ -130,6 +130,7 @@ export const widgetQueryStatusSchema = z.enum([
   'empty',
   'module_disabled',
   'channel_unavailable',
+  'no_access',
 ]);
 export type WidgetQueryStatus = z.infer<typeof widgetQueryStatusSchema>;
 

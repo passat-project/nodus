@@ -32,6 +32,7 @@ export async function letterListAttributes(
     rows.map((row) => row.id),
     undefined,
     new Map(rows.map((row) => [row.id, row.typeId])),
+    actor,
   );
   const refs = await registry.refsMany(
     rows.map(

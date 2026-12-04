@@ -1,7 +1,6 @@
 import { FileText, History, Loader2, MessageSquare, MessagesSquare } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { LetterDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { isPersonalTabId, ui, type LetterDetail, type PinnedCardTab } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Empty,
@@ -13,6 +12,10 @@ import {
 } from '@nodus/ui/components/empty';
 import { Spinner } from '@nodus/ui/components/spinner';
 
+import { CardAddTabPopover } from '../../../../shared/card-tabs/card-add-tab-popover.js';
+import { CardSourceTabBody } from '../../../../shared/card-tabs/card-source-tab-body.js';
+import type { CardTabHostContext } from '../../../../shared/card-tabs/card-tabs-model.js';
+import type { CardSourceTabsBundle } from '../../../../shared/card-tabs/use-card-source-tabs.js';
 import { useLetterConversation } from '../../../../shared/chat/chat-queries.js';
 import { ChatPanelToggle } from '../../../../shared/chat/chat-side-panel.js';
 import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
@@ -23,6 +26,7 @@ import type {
   CardTabGroup,
   CardTabsState,
 } from '../../../../shared/ui/entity-card/card-tabs-model.js';
+import { useLetterAssignments } from '../../api/letters-queries.js';
 import {
   fileIdOf,
   fileTabId,
@@ -102,6 +106,30 @@ function LetterChatTab({
   );
 }
 
+/** Ленивая обёртка для вкладки-источника письма: грузит поручения только для `related_records`. */
+function LetterSourceTabPanel({
+  letter,
+  host,
+  tab,
+}: {
+  letter: LetterDetail;
+  host: CardTabHostContext;
+  tab: PinnedCardTab;
+}) {
+  const { data: assignmentsPage } = useLetterAssignments(
+    letter.id,
+    tab.source.kind === 'related_records',
+  );
+  return (
+    <CardSourceTabBody
+      tab={tab}
+      host={host}
+      letter={letter}
+      assignments={assignmentsPage?.items ?? []}
+    />
+  );
+}
+
 /**
  * Правая панель карточки письма (#55, #56; области вкладок — #746):
  * «Письмо», «Чат» и «История» + закрываемые вложения. Движок общий с
@@ -111,6 +139,8 @@ function LetterChatTab({
  */
 export function LetterSideTabs({
   letter,
+  host,
+  sourceTabs,
   tabs,
   joining,
   panelOpen,
@@ -125,12 +155,16 @@ export function LetterSideTabs({
   layoutButton,
   onActivate,
   onClose,
+  onAddCustomTab,
+  onRemoveCustomTab,
   onJoin,
   onPanelToggle,
   onHideTab,
   canHideTab,
 }: {
   letter: LetterDetail;
+  host?: CardTabHostContext;
+  sourceTabs?: CardSourceTabsBundle;
   tabs: LetterTabsState;
   joining: boolean;
   panelOpen: boolean;
@@ -147,6 +181,8 @@ export function LetterSideTabs({
   layoutButton?: ReactNode;
   onActivate: (tab: LetterTabId) => void;
   onClose: (attachmentId: string) => void;
+  onAddCustomTab?: (tab: PinnedCardTab, groupId?: string) => void;
+  onRemoveCustomTab?: (runtimeTabId: string) => void;
   onJoin: () => void;
   onPanelToggle: () => void;
   onHideTab?: (tabId: string) => void;
@@ -162,6 +198,7 @@ export function LetterSideTabs({
       badge: conversation?.unreadCount,
     },
     { id: 'history', label: ui.letters.card.history, icon: <History className="size-3.5" /> },
+    ...(sourceTabs?.tabDefs ?? []),
     ...tabs.files.flatMap((fileId) => {
       const file = letter.attachments.find((a) => a.id === fileId);
       return file
@@ -177,11 +214,15 @@ export function LetterSideTabs({
         : [];
     }),
   ];
-  const panel = (tab: LetterTabId): ReactNode => {
+  const panel = (tab: string): ReactNode => {
     if (tab === 'body') return <LetterBodyView letter={letter} />;
     if (tab === 'chat') return <LetterChatTab letter={letter} joining={joining} onJoin={onJoin} />;
     if (tab === 'history') return <LetterHistory letterId={letter.id} />;
-    const fileId = fileIdOf(tab);
+    const sourceEntry = sourceTabs?.byRuntimeId.get(tab);
+    if (sourceEntry && host) {
+      return <LetterSourceTabPanel letter={letter} host={host} tab={sourceEntry.tab} />;
+    }
+    const fileId = fileIdOf(tab as LetterTabId);
     return fileId ? <LetterBodyView letter={letter} attachmentId={fileId} /> : null;
   };
 
@@ -198,14 +239,29 @@ export function LetterSideTabs({
             next.groups.find((entry) => entry.id === next.focusGroupId) ?? next.groups[0];
           if (group) onActivate(group.active as LetterTabId);
         }}
-        renderPanel={(tabId) => panel(tabId as LetterTabId)}
+        renderPanel={panel}
         groupW={groupW}
         collapsedGroupId={collapsedGroupId}
         onGroupWidthsChange={onGroupWidthsChange}
         groupMin={groupMin}
         hintText={hintText}
         layoutButton={layoutButton}
+        trailing={
+          host && sourceTabs && onAddCustomTab
+            ? (group) => (
+                <CardAddTabPopover
+                  host={host}
+                  currentCount={sourceTabs.customCount}
+                  onAdd={(tab) => onAddCustomTab(tab, group.id)}
+                />
+              )
+            : undefined
+        }
         onCloseTab={(tabId) => {
+          if (isPersonalTabId(tabId)) {
+            onRemoveCustomTab?.(tabId);
+            return;
+          }
           const fileId = fileIdOf(tabId as LetterTabId);
           if (fileId) onClose(fileId);
         }}

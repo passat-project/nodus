@@ -21,7 +21,14 @@ export class LetterRefReaderProvider implements LetterRefReader {
     if (letterIds.length === 0) return [];
     const rows = await this.prisma.letter.findMany({
       where: { id: { in: [...letterIds] } },
-      select: { id: true, regNumber: true, counterpartyId: true, deletedAt: true },
+      select: {
+        id: true,
+        regNumber: true,
+        subject: true,
+        projectId: true,
+        counterpartyId: true,
+        deletedAt: true,
+      },
     });
     const counterpartyIds = [
       ...new Set(rows.map((row) => row.counterpartyId).filter((id): id is string => id !== null)),
@@ -40,6 +47,9 @@ export class LetterRefReaderProvider implements LetterRefReader {
         .filter((part) => part !== '')
         .join(' · '),
       deleted: row.deletedAt !== null,
+      regNumber: row.regNumber,
+      subject: row.subject ?? '',
+      projectId: row.projectId,
     }));
   }
 

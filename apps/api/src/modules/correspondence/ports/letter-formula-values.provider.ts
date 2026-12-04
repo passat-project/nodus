@@ -3,12 +3,15 @@ import type { CustomFieldValues } from '@nodus/contracts';
 import type { FormulaValue } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { ConditionRecordData } from '../../custom-fields/ports/condition-records.port.js';
 import type {
   FormulaRecordData,
   RecordReadOptions,
 } from '../../custom-fields/ports/record-values.port.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import { canViewLetter } from '../access/letter-access.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
+import { LetterRelationsRepository } from '../letters/letter-relations.repository.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type { LetterFormulaValues } from './letter-formula-values.port.js';
 
@@ -24,6 +27,11 @@ function systemOf(row: LetterDetailRow): Record<string, FormulaValue | undefined
     correspondent: row.counterpartyId,
     theirNumber: row.theirNumber,
     theirDate: isoDate(row.theirDate),
+    resolution: row.resolution,
+    deadline: isoDate(row.responseDeadline),
+    addressee: row.addresseeId,
+    executor: row.executorId,
+    resolver: row.resolverId,
   };
 }
 
@@ -43,7 +51,59 @@ const isoDate = (value: Date | null): string | null =>
  */
 @Injectable()
 export class LetterFormulaValuesProvider implements LetterFormulaValues {
-  constructor(private readonly letters: LettersRepository) {}
+  constructor(
+    private readonly letters: LettersRepository,
+    private readonly relations: LetterRelationsRepository,
+  ) {}
+
+  async conditionReplies(letterId: string, tx?: TransactionClient): Promise<ConditionRecordData[]> {
+    const ids = await this.relations.registeredReplyIds(letterId, tx);
+    const rows = await Promise.all(ids.map((id) => this.conditionLetter(id, tx)));
+    return rows.filter((row): row is ConditionRecordData => row !== null);
+  }
+
+  /** Письмо полной выборки условий (#635): без фильтра видимости — квантор
+   *  «все» не врёт из-за невидимых записей; видимость фильтрует причина. */
+  async conditionLetter(id: string, tx?: TransactionClient): Promise<ConditionRecordData | null> {
+    const row = await this.letters.findDetailById(id, tx);
+    if (!row || row.deletedAt !== null) return null;
+    return {
+      kind: 'letter',
+      id: row.id,
+      // Тема письма необязательна — у безымянного причина покажет рег. номер.
+      name: row.subject ?? `№ ${row.regNumber ?? row.id}`,
+      typeId: row.typeId,
+      stageId: row.stageId,
+      values: (row.customFields ?? {}) as CustomFieldValues,
+      projectId: row.projectId,
+      // Письмо не живёт в дереве: родителя и узла у него нет.
+      parentId: null,
+      nodeId: null,
+      // Поручение из конфиденциального письма (#463) наследует видимость.
+      confidential: row.confidential,
+    };
+  }
+
+  /** Видимость писем — та же функция, что у карточки и реестра (#635, #464):
+   *  состав обсуждения читается для конфиденциальных и незарегистрированных исходящих. */
+  async visibleLetterIds(
+    ids: readonly string[],
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<ReadonlySet<string>> {
+    const visible = new Set<string>();
+    for (const id of ids) {
+      const row = await this.letters.findDetailById(id, tx);
+      if (!row || row.deletedAt !== null) continue;
+      const needMembers =
+        row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+      const members = needMembers
+        ? new Set((await this.letters.participants(id, tx)).map((p) => p.userId))
+        : undefined;
+      if (canViewLetter(actor, row, members)) visible.add(id);
+    }
+    return visible;
+  }
 
   async record(
     id: string,
@@ -53,9 +113,11 @@ export class LetterFormulaValuesProvider implements LetterFormulaValues {
     const row = await this.letters.findDetailById(id, tx);
     if (!row || row.deletedAt !== null) return null;
     if (opts.actor) {
-      // Состав обсуждения читается только для конфиденциальных — как в
-      // реестре и карточке (лишний запрос на каждое обычное письмо не нужен).
-      const members = row.confidential
+      // Состав обсуждения читается для конфиденциальных и незарегистрированных
+      // исходящих — как в реестре и карточке (#464).
+      const needMembers =
+        row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+      const members = needMembers
         ? new Set(
             (await this.letters.participants(id, tx)).map((participant) => participant.userId),
           )

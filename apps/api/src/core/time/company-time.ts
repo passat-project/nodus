@@ -107,6 +107,15 @@ function timeZoneOffsetMs(at: Date, timeZone: string): number {
   return asUtc - Math.floor(at.getTime() / 1000) * 1000;
 }
 
+/** Конец дня `YYYY-MM-DD` в поясе компании как ISO-момент (#463): срок-дата
+ *  (срок письма) становится сроком задачи «до конца этого дня по Минску», а
+ *  не полуночью UTC. Смещение пояса берётся на сам день (Intl). */
+export function companyDayEnd(date: string, timeZone: string = companyTimeZone()): string {
+  const utcEnd = Date.parse(`${date}T23:59:59.999Z`);
+  const offsetMs = timeZoneOffsetMs(new Date(utcEnd), timeZone);
+  return new Date(utcEnd - offsetMs).toISOString();
+}
+
 /** UTC-момент локальной полуночи `YYYY-MM-DD 00:00:00.000` в указанном поясе
  *  (два прохода уточняют границу перевода часов для поясов с DST). */
 function companyMidnight(date: string, timeZone: string): Date {

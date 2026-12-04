@@ -1,10 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 import { ProjectCatalogsController } from './project-catalogs.controller.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectHistoryRepository } from './project-history.repository.js';
@@ -46,10 +48,20 @@ import {
   TaskDeletedProjectFormulaHandler,
   TaskUpdatedProjectFormulaHandler,
 } from './events/formula-task-source.handler.js';
+import {
+  ProjectFormulaRegistryCreatedHandler,
+  ProjectFormulaRegistryDeletedHandler,
+  ProjectFormulaRegistryRunner,
+  ProjectFormulaRegistryUpdatedHandler,
+} from './events/formula-registry-source.handler.js';
 import { ProjectStructureController } from './project-structure.controller.js';
+import { ProjectFoldersController } from './project-folders.controller.js';
+import { ProjectFoldersRepository } from './project-folders.repository.js';
+import { ProjectFoldersService } from './project-folders.service.js';
 import { ProjectStructureService } from './project-structure.service.js';
 import { ProjectStructureMoveService } from './project-structure-move.service.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
+import { NodeStepTarget, ProjectStepTarget } from './ports/project-step-target.provider.js';
 import {
   TaskAssignedProjectHandler,
   TaskCreatedProjectHandler,
@@ -68,13 +80,20 @@ import {
  * ProjectsPortsModule (I3/I6).
  */
 @Module({
-  imports: [CrmPortsModule, CustomFieldsPortsModule, TasksPortsModule],
+  imports: [
+    CrmPortsModule,
+    CustomFieldsPortsModule,
+    TasksPortsModule,
+    forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => ViewsPortsModule),
+  ],
   controllers: [
     ProjectsController,
     ProjectMembersController,
     ProjectCatalogsController,
     ProjectNodeKindsController,
     ProjectStructureController,
+    ProjectFoldersController,
   ],
   providers: [
     UserProfileProvider,
@@ -99,9 +118,16 @@ import {
     ProjectNodesRepository,
     ProjectStructureService,
     ProjectStructureMoveService,
+    // Список папок проекта с расширением (#435).
+    ProjectFoldersRepository,
+    ProjectFoldersService,
     // Формулы ячеек атрибутов (#632): сервис формул проекта/папки и писатель
     // значений (материализация результата — штатным путём, Р4).
     ProjectValuesWriter,
+    // Цели шагов кнопок «Процессов» для проекта и папки (#634): шаг меняет
+    // записи через порт, реализации реестр находит по `stepRecordKind`.
+    ProjectStepTarget,
+    NodeStepTarget,
     ProjectFormulaEvents,
     ProjectFormulaService,
     ProjectFormulaRecalcService,
@@ -122,6 +148,11 @@ import {
     ProjectFormulaTaskSystemHandler,
     TaskCreatedProjectFormulaHandler,
     TaskDeletedProjectFormulaHandler,
+    // Пересчёт формул проектов/папок по событиям строк реестров (#636): ВПР и ссылки.
+    ProjectFormulaRegistryRunner,
+    ProjectFormulaRegistryCreatedHandler,
+    ProjectFormulaRegistryUpdatedHandler,
+    ProjectFormulaRegistryDeletedHandler,
     // Проекция участия «из задач» (Р2): события task.*.
     TaskParticipantsProjectionRunner,
     TaskCreatedProjectHandler,

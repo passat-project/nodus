@@ -15,6 +15,7 @@ import { PeopleEditor } from './editors/people-editor.js';
 import { ProjectEditor } from './editors/project-editor.js';
 import { LetterEditor, NodeEditor, TaskEditor } from './editors/record-editors.js';
 import { TextEditor } from './editors/text-editor.js';
+import { RegistryRowEditor } from '../registries/components/registry-row-picker.js';
 
 export interface CustomFieldEditorProps {
   definition: CustomFieldDefinition;
@@ -22,6 +23,8 @@ export interface CustomFieldEditorProps {
   refs: readonly CustomFieldRef[];
   disabled?: boolean;
   variant: EditorVariant;
+  /** Нижняя граница выбора дня (`YYYY-MM-DD`) для полей даты/времени (#437). */
+  minDate?: string;
   /** Значение или `null` (очистить); `refs` — ссылка выбора для мгновенного
    *  показа имени до ответа сервера (Р6). */
   onCommit: (value: CustomFieldValue | null, refs?: CustomFieldRef[]) => void;
@@ -57,6 +60,7 @@ export function CustomFieldEditor(props: CustomFieldEditorProps) {
     refs: props.refs,
     disabled,
     variant: props.variant,
+    minDate: props.minDate,
     onCommit: props.onCommit,
   };
   switch (props.definition.type) {
@@ -91,6 +95,8 @@ export function CustomFieldEditor(props: CustomFieldEditorProps) {
       return <LetterEditor {...editorProps} />;
     case 'node':
       return <NodeEditor {...editorProps} />;
+    case 'registry_row':
+      return <RegistryRowEditor {...editorProps} />;
     case 'link':
       return <LinkEditor {...editorProps} />;
     case 'counter':

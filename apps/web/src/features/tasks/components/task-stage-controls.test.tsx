@@ -116,7 +116,7 @@ describe('TaskActionBar: итог «Отклонена» (#430)', () => {
   it('закрытая задача с итогом rejected показывает отказ, а не успех', () => {
     render(<TaskActionBar task={task} showTime={false} />);
     expect(screen.getByText('Отклонена')).toBeTruthy();
-    expect(screen.getByText('Нет доступных действий')).toBeTruthy();
+    expect(screen.queryByText('Нет доступных действий')).toBeNull();
   });
 
   it('коллективная кнопка: нажатие без окна и статус после сдачи', () => {
@@ -197,7 +197,6 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     );
     // Стрелки слота нет: одна кнопка — без списка.
     expect(screen.queryByRole('button', { name: ui.tasks.actionsMenu })).toBeNull();
-    expect(screen.queryByText(ui.tasks.processNoActions)).toBeNull();
   });
 
   it('два действия — первая нажимается сразу, у стрелки — список остальных', async () => {
@@ -312,5 +311,27 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     // Главная подпись не прячется в узком контейнере.
     expect(main.textContent).toContain('Коллективное согласование');
     expect(screen.getByRole('group', { name: ui.tasks.actionsMenu })).toBeTruthy();
+  });
+
+  it('после завершённого раунда сбора без перехода (completed=true, canSubmit=false) оставляет обычную кнопку перехода', () => {
+    const completedPressTask = {
+      ...activeTask,
+      press: {
+        transitionId: 't1',
+        transitionName: 'Завершить',
+        pressed: 2,
+        total: 2,
+        canSubmit: false,
+        completed: true,
+        entries: [],
+        form: { enabled: false, sections: [] },
+      },
+    } as unknown as TaskDetail;
+    mocks.transitions = [transitionOf('t1', 'Завершить', 'primary')];
+    render(<TaskActionBar task={completedPressTask} showTime={false} />);
+
+    const btn = screen.getByRole('button', { name: 'Завершить' });
+    fireEvent.click(btn);
+    expect(mocks.transitionRun).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
   });
 });

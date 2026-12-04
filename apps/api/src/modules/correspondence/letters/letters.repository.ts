@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import { Injectable } from '@nestjs/common';
 import type { LetterBox, LetterRef } from '@nodus/contracts';
 
@@ -5,6 +6,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { LetterParticipantRole } from './letter-participant-role.js';
 import {
   letterAttachmentSelect,
   letterDetailSelect,
@@ -15,9 +17,10 @@ import {
   type LetterListRow,
 } from './letter-row.js';
 
-/** Ось списка: «Новые» — по поступлению, остальные — по регистрации. */
+/** Ось списка: «Новые» и «Исходящие» (где есть черновики без даты регистрации,
+ *  #464) — по `receivedAt` (всегда не null), «Входящие» и общий поиск — по `registeredAt`. */
 export function listOrderOf(box: LetterBox | undefined): 'receivedAt' | 'registeredAt' {
-  return box === 'new' ? 'receivedAt' : 'registeredAt';
+  return box === 'new' || box === 'outgoing' ? 'receivedAt' : 'registeredAt';
 }
 
 /**
@@ -54,6 +57,14 @@ export class LettersRepository {
     });
   }
 
+  /** Строки по id (гидратация ext-страницы #435; порядок выравнивает сервис). */
+  rowsByIds(ids: readonly string[]): Promise<LetterListRow[]> {
+    return this.prisma.letter.findMany({
+      where: { id: { in: [...ids] } },
+      select: letterListSelect,
+    });
+  }
+
   findDetail(where: Prisma.LetterWhereInput): Promise<LetterDetailRow | null> {
     return this.prisma.letter.findFirst({ where, select: letterDetailSelect });
   }
@@ -67,28 +78,74 @@ export class LettersRepository {
     await tx.$queryRaw`SELECT id FROM letters WHERE id = ${id}::uuid FOR UPDATE`;
   }
 
-  /** Участники пачкой по письмам страницы. */
-  participantsOf(letterIds: readonly string[]): Promise<{ letterId: string; userId: string }[]> {
-    if (letterIds.length === 0) return Promise.resolve([]);
-    return this.prisma.letterParticipant.findMany({
+  /** Участники пачкой по письмам страницы — без дублей пары: у человека
+   *  может быть несколько ролей (#463), для видимости он один. */
+  async participantsOf(
+    letterIds: readonly string[],
+  ): Promise<{ letterId: string; userId: string }[]> {
+    if (letterIds.length === 0) return [];
+    const rows = await this.prisma.letterParticipant.findMany({
       where: { letterId: { in: [...letterIds] } },
       select: { letterId: true, userId: true },
     });
+    const unique = new Map(rows.map((row) => [`${row.letterId}:${row.userId}`, row]));
+    return [...unique.values()];
   }
 
   /** Участники одного письма (деталь, состав чата) — по времени прихода:
    *  первый участник незарегистрированного обсуждения — его создатель.
    *  `tx` — чтение в транзакции вызывающего (адресаты адресного события
-   *  формулы видят тот же состав, что и коммит, #632 O4). */
+   *  формулы видят тот же состав, что и коммит, #632 O4). Роли (#463) —
+   *  по строке на роль: `participant` — обсуждение, `reader` — ознакомление,
+   *  `task` — поручение; видимость и состав чата роли не различают. */
   participants(
     letterId: string,
     tx?: TransactionClient,
-  ): Promise<{ userId: string; role: string; createdAt: Date }[]> {
-    return (tx ?? this.prisma).letterParticipant.findMany({
-      where: { letterId },
-      orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
-      select: { userId: true, role: true, createdAt: true },
+  ): Promise<{ userId: string; role: LetterParticipantRole }[]> {
+    return (tx ?? this.prisma).letterParticipant
+      .findMany({
+        where: { letterId },
+        orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+        select: { userId: true, role: true },
+      })
+      .then((rows) =>
+        rows.map((row) => ({ userId: row.userId, role: row.role as LetterParticipantRole })),
+      );
+  }
+
+  /** Замена набора участников одной роли (#463): дифф к текущему составу —
+   *  лишние строки роли удаляются, недостающие вставляются (дубли входа
+   *  схлопываются). Роль `participant` ведётся вставками `addParticipant`
+   *  («Присоединиться», приглашение), производные роли (task/reader/observer)
+   *  пересобираются набором. Возвращает изменения — вызывающий эмитит
+   *  событие состава. */
+  async replaceParticipants(
+    tx: TransactionClient,
+    letterId: string,
+    role: Exclude<LetterParticipantRole, 'participant'>,
+    userIds: readonly string[],
+  ): Promise<{ added: string[]; removed: string[] }> {
+    const desired = [...new Set(userIds)];
+    const desiredSet = new Set(desired);
+    const existing = await tx.letterParticipant.findMany({
+      where: { letterId, role },
+      select: { userId: true },
     });
+    const current = new Set(existing.map((row) => row.userId));
+    const removed = [...current].filter((userId) => !desiredSet.has(userId));
+    const added = desired.filter((userId) => !current.has(userId));
+    if (removed.length > 0) {
+      await tx.letterParticipant.deleteMany({
+        where: { letterId, role, userId: { in: removed } },
+      });
+    }
+    if (added.length > 0) {
+      await tx.letterParticipant.createMany({
+        data: added.map((userId) => ({ letterId, userId, role })),
+        skipDuplicates: true,
+      });
+    }
+    return { added, removed };
   }
 
   /** Личный признак «просмотрено» (редизайн #56): вставка идемпотентна —
@@ -205,80 +262,65 @@ export class LettersRepository {
     await tx.letter.update({ where: { id }, data });
   }
 
-  /** Письма, в которых лежит файл, — видимость для контрибьютора прав
-   *  файлов (#55, B5; #461 — конфиденциальность). Файл может быть приложен
-   *  к нескольким письмам; состав обсуждения читается только для
-   *  конфиденциальных (иначе — лишний запрос на каждый файл). */
-  async visibilityByFile(fileId: string): Promise<
-    {
-      registeredAt: Date | null;
-      /** Надгробие: файл удалённого письма закрыт для всех (Р13). */
-      deletedAt: Date | null;
-      confidential: boolean;
-      registrarId: string | null;
-      addresseeId: string | null;
-      participants: string[];
-    }[]
-  > {
-    const rows = await this.prisma.letterAttachment.findMany({
-      where: { fileId },
-      select: {
-        letter: {
-          select: {
-            id: true,
-            registeredAt: true,
-            deletedAt: true,
-            confidential: true,
-            registrarId: true,
-            addresseeId: true,
-          },
-        },
-      },
-    });
-    const confidentialIds = rows
-      .filter((row) => row.letter.confidential)
-      .map((row) => row.letter.id);
-    const participants = await this.participantsOf(confidentialIds);
-    return rows.map(({ letter }) => ({
-      registeredAt: letter.registeredAt,
-      deletedAt: letter.deletedAt,
-      confidential: letter.confidential,
-      registrarId: letter.registrarId,
-      addresseeId: letter.addresseeId,
-      participants: participants
-        .filter((participant) => participant.letterId === letter.id)
-        .map((participant) => participant.userId),
-    }));
-  }
-
   /** Файлы письма для удаления объектов хранилища (спам, Р12). */
-  fileIds(letterId: string): Promise<string[]> {
-    return this.prisma.letterAttachment
+  fileIds(letterId: string, tx?: TransactionClient): Promise<string[]> {
+    return (tx ?? this.prisma).letterAttachment
       .findMany({ where: { letterId }, select: { fileId: true } })
       .then((rows) => rows.map((row) => row.fileId));
   }
 
-  /** Присоединение к обсуждению — идемпотентно (PK письмо+сотрудник). */
-  async addParticipant(tx: TransactionClient, letterId: string, userId: string): Promise<boolean> {
-    const existing = await tx.letterParticipant.findUnique({
-      where: { letterId_userId: { letterId, userId } },
+  /** Присоединение к обсуждению или добавление наблюдателя — идемпотентно
+   *  (ключ письмо+сотрудник+роль, #463, #440). */
+  async addParticipant(
+    tx: TransactionClient,
+    letterId: string,
+    userId: string,
+    role: 'participant' | 'observer' = 'participant',
+  ): Promise<boolean> {
+    const existing = await tx.letterParticipant.findFirst({
+      where: { letterId, userId, role },
       select: { userId: true },
     });
     if (existing) return false;
-    await tx.letterParticipant.create({ data: { letterId, userId } });
+    await tx.letterParticipant.create({ data: { letterId, userId, role } });
     return true;
   }
 
-  /** Состав чата: адресат + участники (регистратор в чат не входит — В2). */
+  /** Состав чата: адресат, исполнитель письма и расписавший (#463);
+   *  у исходящего (#464) — автор и подписавший; регистратор в чат не входит (В2). */
   async chatRoster(letterId: string): Promise<{
+    direction: string;
+    createdBy: string;
+    signedById: string | null;
     addresseeId: string | null;
+    executorId: string | null;
+    resolverId: string | null;
     registeredAt: Date | null;
     deletedAt: Date | null;
   } | null> {
     return this.prisma.letter.findUnique({
       where: { id: letterId },
-      select: { addresseeId: true, registeredAt: true, deletedAt: true },
+      select: {
+        direction: true,
+        createdBy: true,
+        signedById: true,
+        addresseeId: true,
+        executorId: true,
+        resolverId: true,
+        registeredAt: true,
+        deletedAt: true,
+      },
     });
+  }
+
+  /** projectId живого письма (#634): канал проекта записи у шага «Написать
+   *  в чат». null — письма нет (удалено) или оно вне проекта. */
+  async projectIdOf(letterId: string): Promise<string | null> {
+    const row = await this.prisma.letter.findUnique({
+      where: { id: letterId },
+      select: { projectId: true, deletedAt: true },
+    });
+    return row && row.deletedAt === null ? row.projectId : null;
   }
 
   /** Ссылки на письма пачкой (чат, превью). */
@@ -360,10 +402,15 @@ export class LettersRepository {
       select: {
         id: true,
         direction: true,
+        systemState: true,
+        createdBy: true,
         registeredAt: true,
         confidential: true,
         registrarId: true,
         addresseeId: true,
+        executorId: true,
+        resolverId: true,
+        signedById: true,
       },
     });
   }
@@ -457,10 +504,16 @@ export class LettersRepository {
   visibilityRows(letterIds: readonly string[]): Promise<
     {
       id: string;
+      direction: string;
+      systemState: string;
+      createdBy: string;
       registeredAt: Date | null;
       confidential: boolean;
       registrarId: string | null;
       addresseeId: string | null;
+      executorId: string | null;
+      resolverId: string | null;
+      signedById: string | null;
       deletedAt: Date | null;
     }[]
   > {
@@ -469,10 +522,16 @@ export class LettersRepository {
       where: { id: { in: [...letterIds] } },
       select: {
         id: true,
+        direction: true,
+        systemState: true,
+        createdBy: true,
         registeredAt: true,
         confidential: true,
         registrarId: true,
         addresseeId: true,
+        executorId: true,
+        resolverId: true,
+        signedById: true,
         deletedAt: true,
       },
     });
@@ -486,11 +545,15 @@ export class LettersRepository {
       theirNumber: string | null;
       subject: string | null;
       direction: string;
+      createdBy: string;
       systemState: string;
       confidential: boolean;
       registeredAt: Date | null;
       registrarId: string | null;
       addresseeId: string | null;
+      executorId: string | null;
+      resolverId: string | null;
+      signedById: string | null;
       deletedAt: Date | null;
     }[]
   > {
@@ -503,11 +566,15 @@ export class LettersRepository {
         theirNumber: true,
         subject: true,
         direction: true,
+        createdBy: true,
         systemState: true,
         confidential: true,
         registeredAt: true,
         registrarId: true,
         addresseeId: true,
+        executorId: true,
+        resolverId: true,
+        signedById: true,
         deletedAt: true,
       },
     });

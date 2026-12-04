@@ -18,6 +18,8 @@ export interface PlannerStage {
   color: string;
   systemState: string;
   outcome: string | null;
+  /** «Результат выдан» (#635, §11). */
+  resultIssued: boolean;
   isInitial: boolean;
   sortOrder: number;
 }
@@ -55,10 +57,11 @@ export interface PlannerAction {
   /** null — «в любом статусе». */
   stageId: string | null;
   display: string;
+  /** Смысл действия (#438/#633): action | service. */
+  intent?: WorkflowTransitionIntent;
   sortOrder: number;
   rules?: unknown;
   form: unknown;
-  steps: unknown;
 }
 
 export interface StageCreate {
@@ -67,6 +70,8 @@ export interface StageCreate {
   color: string;
   systemState: string;
   outcome: string | null;
+  /** «Результат выдан» (#635, §11). */
+  resultIssued: boolean;
   isInitial: boolean;
   sortOrder: number;
 }
@@ -77,6 +82,8 @@ export interface StageUpdate {
   color: string;
   systemState: string;
   outcome: string | null;
+  /** «Результат выдан» (#635, §11). */
+  resultIssued: boolean;
   isInitial: boolean;
   sortOrder: number;
   /** Сменился этап — денормализация задач («Мой план» обновится). */
@@ -106,10 +113,11 @@ export interface ActionWrite {
   /** docId стадии, null — «любой статус» (в service мапится в uuid). */
   stageId: string | null;
   display: string;
+  /** Смысл действия (#438/#633): action | service. */
+  intent: WorkflowTransitionIntent;
   sortOrder: number;
   rules: unknown;
   form: unknown;
-  steps: unknown;
 }
 
 export interface WorkflowPublishPlan {
@@ -152,6 +160,7 @@ export function planWorkflowPublish(
       color: stage.color,
       systemState: stage.systemState,
       outcome: stage.outcome,
+      resultIssued: stage.resultIssued,
       isInitial: stage.isInitial,
       sortOrder: stage.sortOrder,
     };
@@ -166,6 +175,7 @@ export function planWorkflowPublish(
       existing.color === fields.color &&
       existing.systemState === fields.systemState &&
       existing.outcome === fields.outcome &&
+      existing.resultIssued === fields.resultIssued &&
       existing.isInitial === fields.isInitial &&
       existing.sortOrder === fields.sortOrder;
     if (!unchanged) stageUpdates.push({ stageId: stage.id, ...fields, restated });
@@ -231,10 +241,10 @@ export function planWorkflowPublish(
       name: a.name,
       stageId: a.stageId,
       display: a.display,
+      intent: a.intent ?? 'service',
       sortOrder: a.sortOrder,
       rules: a.rules,
       form: a.form,
-      steps: a.steps,
     };
     if (isNew(a.id) || !currentActionsById.has(a.id)) {
       actionCreates.push(write);
@@ -245,10 +255,10 @@ export function planWorkflowPublish(
       existing.name === write.name &&
       existing.stageId === write.stageId &&
       existing.display === write.display &&
+      (existing.intent ?? 'service') === write.intent &&
       existing.sortOrder === write.sortOrder &&
       sameRules(existing.rules, a.rules) &&
-      sameForm(existing.form, write.form) &&
-      JSON.stringify(existing.steps) === JSON.stringify(write.steps);
+      sameForm(existing.form, write.form);
     if (!unchanged) actionUpdates.push(write);
   }
   const docActionIds = new Set((document.actions ?? []).map((a) => a.id));
@@ -322,11 +332,11 @@ export function resolveDocId(docId: string, createdIds: Map<string, string>): st
 /** Правила перехода к публикации: цели route_if `new:*` резолвятся в
  *  созданные uuid — иначе опубликованная схема ≠ исполняемая (security
  *  #378, целостность: пост-функция молча не находила цель). */
-export function resolveRules<T extends { postFunctions: readonly unknown[] }>(
+export function resolveRules<T extends { steps: readonly unknown[] }>(
   rules: T,
   createdIds: Map<string, string>,
 ): T {
-  const posts = rules.postFunctions as readonly { kind?: string; toStageId?: string }[];
+  const posts = rules.steps as readonly { kind?: string; toStageId?: string }[];
   const needsResolve = posts.some(
     (pf) =>
       pf.kind === 'route_if' && typeof pf.toStageId === 'string' && pf.toStageId.startsWith('new:'),
@@ -334,7 +344,7 @@ export function resolveRules<T extends { postFunctions: readonly unknown[] }>(
   if (!needsResolve) return rules;
   return {
     ...rules,
-    postFunctions: (posts as readonly Record<string, unknown>[]).map((pf) =>
+    steps: (posts as readonly Record<string, unknown>[]).map((pf) =>
       pf.kind === 'route_if' && typeof pf.toStageId === 'string'
         ? { ...pf, toStageId: resolveDocId(pf.toStageId, createdIds) ?? pf.toStageId }
         : pf,

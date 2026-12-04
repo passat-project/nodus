@@ -16,7 +16,12 @@ import {
   useReadNotification,
 } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
-import { sourceCardOf, openSourceCard } from '../model/open-notification.js';
+import {
+  sourceCardOf,
+  openSourceCard,
+  openSourceSection,
+  sourceSectionOf,
+} from '../model/open-notification.js';
 
 /**
  * Встроенная панель просмотра уведомления (#244, #1199): открывается
@@ -154,6 +159,8 @@ function PlainBody({ item, onCloseAll }: { item: Notification; onCloseAll: () =>
   const read = useReadNotification();
   const openCard = useOpenCard();
   const source = sourceCardOf(item);
+  // У источника без карточки (маршрут процесса, #448) ссылка ведёт в раздел.
+  const section = sourceSectionOf(item);
 
   // Один вызов на запись: ремаунты (StrictMode) и рефетчи не дёргают повторно.
   const firedFor = useRef<string | null>(null);
@@ -173,13 +180,17 @@ function PlainBody({ item, onCloseAll }: { item: Notification; onCloseAll: () =>
           {bodyText}
         </p>
       </div>
-      {source ? (
+      {source || section ? (
         <footer className="shrink-0 border-t border-border px-6 py-3.5">
           <div className="flex items-center justify-end gap-2">
             <Button
               size="sm"
               onClick={() => {
                 onCloseAll();
+                if (!source) {
+                  openSourceSection(item);
+                  return;
+                }
                 // Уведомление об ответе в треде — источник с окном треда (#300).
                 openSourceCard(openCard, source, item.threadRootId, undefined, item.messageId);
               }}

@@ -167,7 +167,8 @@ export class TaskDtoMapper {
       title: r.title,
       type: catalog.types.get(r.typeId) ?? UNKNOWN_TYPE(r.typeId),
       stage: stageDto(catalog.stages.get(r.stageId) ?? UNKNOWN_STAGE(r.stageId)),
-      personalStageId: r.placements[0]?.stageId ?? null,
+      // Поле оставлено в контракте как null до фазы contract (#439) после снятия «Моего плана» (#438).
+      personalStageId: null,
       priority: r.priority as TaskPriority,
       deadline: r.deadline?.toISOString() ?? null,
       creator: this.ref(map, r.creatorId),

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthUser } from '@nodus/contracts';
+import { Permission, type AuthUser } from '@nodus/contracts';
 
 import type { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
@@ -10,6 +10,13 @@ const viewer: AuthUser = {
   id: '00000000-0000-4000-8000-000000000001',
   email: 'user@nodus.local',
   displayName: 'Сотрудник',
+  permissions: [Permission.DIRECTORY_READ],
+};
+
+const restrictedViewer: AuthUser = {
+  id: '00000000-0000-4000-8000-000000000002',
+  email: 'guest@nodus.local',
+  displayName: 'Подрядчик',
   permissions: [],
 };
 
@@ -40,6 +47,17 @@ describe('AbsencesDashboardProvider (#1201)', () => {
     );
     expect(res.status).toBe('module_disabled');
     expect(res.data).toBeNull();
+  });
+
+  it('возвращает no_access без права directory.read и не читает отсутствия (S1A-10)', async () => {
+    const { provider, queryService } = makeProvider({ items: [] });
+    const res = await provider.execute(
+      { kind: 'absences_today', showUpcoming: false, limit: 10 },
+      restrictedViewer,
+    );
+    expect(res.status).toBe('no_access');
+    expect(res.data).toBeNull();
+    expect(queryService.current).not.toHaveBeenCalled();
   });
 
   it('считает только активных отсутствующих сегодня и строит распределение по причинам', async () => {

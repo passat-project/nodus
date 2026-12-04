@@ -354,6 +354,7 @@ describe('Поиск по порталу (#952, P2)', () => {
       hiddenProjectIds: scope.hiddenProjectIds,
       deciderTaskIds: scope.deciderTaskIds,
       pressTaskIds: scope.pressTaskIds,
+      restrictedTypeIds: scope.restrictedTypeIds,
     };
     const rows = await prisma.task.findMany({
       where: {
@@ -414,6 +415,8 @@ describe('Поиск по порталу (#952, P2)', () => {
         confidential: true,
         registrarId: alice.id as string | null,
         addresseeId: bob.id as string | null,
+        executorId: null as string | null,
+        resolverId: null as string | null,
       },
       {
         id: letterIds.unregistered,
@@ -421,6 +424,8 @@ describe('Поиск по порталу (#952, P2)', () => {
         confidential: false,
         registrarId: null as string | null,
         addresseeId: null as string | null,
+        executorId: null as string | null,
+        resolverId: null as string | null,
       },
     ];
     const participants = new Set([carol.id]);
@@ -435,6 +440,8 @@ describe('Поиск по порталу (#952, P2)', () => {
               confidential: row.confidential,
               registrarId: row.registrarId,
               addresseeId: row.addresseeId,
+              executorId: row.executorId,
+              resolverId: row.resolverId,
             },
             participants,
           ),

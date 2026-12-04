@@ -187,6 +187,7 @@ export const FORMULA_FIELD_TYPE_COMPAT: Readonly<
   task: ['ref'],
   letter: ['ref'],
   node: ['ref'],
+  registry_row: ['ref'],
   /** Счётчик (#630, Р10): формулой не заполняется — номер пишет только
    *  движок; чужие формулы читать значение могут (строка). */
   counter: [],
@@ -210,6 +211,7 @@ export const FORMULA_SOURCE_MATRIX: Readonly<
   node: ['self', 'folder_nearest', 'folder_chain', 'project', 'company', 'ref_field', 'related'],
   project: ['self', 'company', 'ref_field'],
   letter: ['self', 'company', 'ref_field'],
+  registry_row: ['self', 'project', 'folder_nearest', 'company', 'ref_field'],
 };
 
 /** Матрица «носитель → допустимые селекторы связанных записей». */
@@ -220,6 +222,7 @@ export const FORMULA_RELATED_MATRIX: Readonly<
   node: ['node_tasks'],
   project: [],
   letter: [],
+  registry_row: [],
 };
 
 /** Вложенная формула типа/вида (вычисляется на чтении, Р6): источники
@@ -271,6 +274,12 @@ export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'letter', key: 'correspondent', type: 'ref' },
   { entity: 'letter', key: 'theirNumber', type: 'string' },
   { entity: 'letter', key: 'theirDate', type: 'date' },
+  // Реквизиты резолюции (#463): шаблон поручения берёт текст и срок письма.
+  { entity: 'letter', key: 'resolution', type: 'string' },
+  { entity: 'letter', key: 'deadline', type: 'date' },
+  { entity: 'letter', key: 'addressee', type: 'ref' },
+  { entity: 'letter', key: 'executor', type: 'ref' },
+  { entity: 'letter', key: 'resolver', type: 'ref' },
   { entity: 'project', key: 'name', type: 'string' },
   { entity: 'project', key: 'status', type: 'string' },
   { entity: 'project', key: 'startDate', type: 'date' },
@@ -279,6 +288,8 @@ export const FORMULA_SYSTEM_FIELDS: readonly FormulaSystemFieldSpec[] = [
   { entity: 'node', key: 'name', type: 'string' },
   { entity: 'node', key: 'kind', type: 'string' },
   { entity: 'node', key: 'createdAt', type: 'datetime' },
+  { entity: 'registry_row', key: 'createdAt', type: 'datetime' },
+  { entity: 'registry_row', key: 'createdBy', type: 'ref' },
 ];
 
 export const FORMULA_SYSTEM_FIELD_BY_KEY: ReadonlyMap<string, FormulaSystemFieldSpec> = new Map(

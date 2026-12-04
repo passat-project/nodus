@@ -79,6 +79,11 @@ export const formulasStrings = {
       correspondent: 'Корреспондент',
       theirNumber: 'Их номер',
       theirDate: 'Их дата',
+      resolution: 'Текст резолюции',
+      deadline: 'Срок письма',
+      addressee: 'Адресат письма',
+      executor: 'Исполнитель письма',
+      resolver: 'Расписавший',
     },
     project: {
       name: 'Название проекта',
@@ -89,8 +94,12 @@ export const formulasStrings = {
     },
     node: {
       name: 'Название папки',
-      kind: 'Вид папки',
+      kind: 'Тип папки',
       createdAt: 'Папка создана',
+    },
+    registry_row: {
+      createdAt: 'Строка создана',
+      createdBy: 'Автор строки',
     },
   },
   /** Формула типа/вида: блок в настройках места и его диалог. */
@@ -122,7 +131,7 @@ export const formulasStrings = {
     parent: 'Родительская задача',
     folderNearest: 'Ближайшая папка',
     folderChain: 'Цепочка папок',
-    folderKind: 'Вид папки',
+    folderKind: 'Тип папки',
     project: 'Проект записи',
     company: 'Компания',
     refField: 'Запись по ссылке',

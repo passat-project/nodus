@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   LETTER_LIMITS,
@@ -25,6 +25,7 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterBodyPdfQueue } from './body-pdf/letter-body-pdf.queue.js';
 import { LetterThreadingService } from '../letters/letter-threading.service.js';
 import { LettersRepository } from '../letters/letters.repository.js';
@@ -67,6 +68,7 @@ export class MailLetterWriter {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(DICTIONARY_READER) private readonly dictionaries: DictionaryReader,
     private readonly bodyPdf: LetterBodyPdfQueue,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async write(
@@ -249,6 +251,7 @@ export class MailLetterWriter {
           await this.repo.linkReplyTo(tx, letterId, replyTarget.id, 'auto');
         }
         await onLastUid(tx, uid);
+        const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
@@ -259,6 +262,7 @@ export class MailLetterWriter {
             source: 'mail',
             subject: mail.subject,
             fileIds: saved.slice(0, LETTER_LIMITS.mailFiles + 2),
+            ...routing,
           },
           { aggregateType: 'letter', aggregateId: letterId },
         );

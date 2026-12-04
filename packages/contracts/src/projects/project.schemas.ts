@@ -26,6 +26,7 @@ import {
 } from '../forms/form-layout.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { processTypeIconSchema } from '../workflows/process-type.schemas.js';
+import { pinnedCardTabsSchema } from '../views/card-tabs.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 
 /**
@@ -315,6 +316,8 @@ export const projectDetailSchema = projectListItemSchema.extend({
     nodeCount: z.number().int().min(0),
     hasTaskNodes: z.boolean(),
   }),
+  /** Закреплённые типом проекта вкладки карточки (отфильтрованы сервером по правам, #637). */
+  defaultTabs: pinnedCardTabsSchema.optional(),
   createdAt: z.iso.datetime(),
 });
 
@@ -554,18 +557,34 @@ export const projectTypeSchema = z.object({
    *  PROJECT_NODE_KIND_NOT_ALLOWED; существующие папки не ломаются (снятый
    *  с типа вид живёт у уже созданных папок). */
   kindIds: z.array(z.uuid()).max(50).nullable(),
+  /** Закреплённые типом проекта вкладки карточки из источников (#637). */
+  defaultTabs: pinnedCardTabsSchema.optional(),
   archivedAt: z.iso.datetime().nullable(),
 });
 
 export type ProjectType = z.infer<typeof projectTypeSchema>;
 
-export const projectTypeCreateBodySchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  icon: processTypeIconSchema.optional(),
-  color: projectColorSchema.optional(),
-  /** Слоты атрибутов нового типа (Р10). */
-  form: projectTypeFormSchema.optional(),
-});
+/** Основа при создании типа (#857): копия живого типа (форма и допустимые
+ *  виды папок едут вместе — зеркало `processTypeBaseSchema`) или «с нуля». */
+export const projectTypeBaseSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('copy'), typeId: z.uuid() }),
+  z.object({ kind: z.literal('simple') }),
+]);
+export type ProjectTypeBase = z.infer<typeof projectTypeBaseSchema>;
+
+export const projectTypeCreateBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    icon: processTypeIconSchema.optional(),
+    color: projectColorSchema.optional(),
+    /** Слоты атрибутов нового типа (Р10); при копировании — форма основы. */
+    form: projectTypeFormSchema.optional(),
+    /** Основа копии (#857): без `base` — то же, что `simple`. */
+    base: projectTypeBaseSchema.optional(),
+  })
+  .refine((v) => !(v.base?.kind === 'copy' && v.form !== undefined), {
+    message: 'form is copied from the base type',
+  });
 
 export type ProjectTypeCreateBody = z.infer<typeof projectTypeCreateBodySchema>;
 
@@ -578,6 +597,8 @@ export const projectTypeUpdateBodySchema = z
     form: projectTypeFormSchema.optional(),
     /** Допустимые виды папок типа (#556): null — все, массив — только эти. */
     kindIds: z.array(z.uuid()).max(50).nullable().optional(),
+    /** Закреплённые вкладки карточки проектов этого типа (#637). */
+    defaultTabs: pinnedCardTabsSchema.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
 

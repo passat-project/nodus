@@ -15,7 +15,6 @@ const action = (partial: Partial<ActionDef> = {}): ActionDef => ({
   sortOrder: 0,
   rules: parseRules({ conditions: [{ kind: 'role_in', roles: ['assignee'] }] }),
   form: parseForm({}),
-  steps: [],
   ...partial,
 });
 
@@ -52,15 +51,30 @@ describe('WorkflowEngine — действие без смены статуса (
     );
   });
 
-  it('действие с шагами отклоняется WORKFLOW_INVALID — «нажал и ничего» не бывает', async () => {
-    const { engine, adapter, records } = setup([], undefined, [
-      action({ steps: [{ kind: 'assign_number' }] }),
+  it('действие с шагами нажимается: шаги исполняются владельцем-кнопкой действия (#634)', async () => {
+    const { engine, adapter, records, steps } = setup([], undefined, [
+      action({
+        rules: parseRules({
+          conditions: [{ kind: 'role_in', roles: ['assignee'] }],
+          steps: [{ kind: 'assign_number' }],
+        }),
+      }),
     ]);
-    await expect(engine.pressAction(TX, 't1', 'task', USER, 'act')).rejects.toMatchObject({
-      code: ErrorCode.WORKFLOW_INVALID,
-    });
-    expect(adapter.applyForm).not.toHaveBeenCalled();
-    expect(records.insert).not.toHaveBeenCalled();
+    await engine.pressAction(TX, 't1', 'task', USER, 'act');
+    expect(adapter.applyStage).not.toHaveBeenCalled();
+    expect(records.insert).toHaveBeenCalled();
+    expect(steps.run).toHaveBeenCalledWith(
+      TX,
+      [{ kind: 'assign_number' }],
+      expect.objectContaining({
+        host: { kind: 'task', id: 't1' },
+        owner: { kind: 'button', buttonKind: 'action', id: 'act', name: 'Запросить уточнение' },
+        depth: 0,
+      }),
+    );
+    expect(records.insert.mock.invocationCallOrder[0]).toBeLessThan(
+      steps.run.mock.invocationCallOrder[0]!,
+    );
   });
 
   it('чужой статус и невидимая роль — WORKFLOW_TRANSITION_NOT_ALLOWED', async () => {

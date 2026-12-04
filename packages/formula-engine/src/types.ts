@@ -39,6 +39,11 @@ export interface FormulaResolver {
   single(source: FormulaSingleSource): FormulaRecord | null;
   /** Выборка агрегата в порядке «последняя — в конце». */
   select(from: FormulaAggregateFrom): readonly FormulaRecord[];
+  /** Выборка видимых строк реестра для ВПР (#636). */
+  selectRegistry?(
+    registryId: string,
+    scope: 'all' | 'project' | 'folder',
+  ): readonly FormulaRecord[];
 }
 
 /** Ошибка ячейки (runtime): ячейка показывает пусто и бейдж, работа идёт. */
@@ -128,8 +133,13 @@ export interface FormulaDependency {
     | 'related'
     | 'node_tasks'
     | 'system'
-    | 'selection';
+    | 'selection'
+    | 'registry_lookup';
   number?: number;
+  /** Идентификатор реестра (для `registry_lookup`, #636). */
+  registryId?: string;
+  /** Рамка поиска реестра (для `registry_lookup`, #636). */
+  registryScope?: 'all' | 'project' | 'folder';
   /** Номер атрибута-ссылки (для `ref`). */
   refField?: number;
   /** Вид папки (для `folder`/`folder_chain`). */

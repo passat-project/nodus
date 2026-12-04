@@ -107,7 +107,7 @@ test.describe('действие без смены статуса (#633)', () => 
           rules: {
             conditions: [{ kind: 'role_in', roles: ['assignee', 'creator'] }],
             validators: [],
-            postFunctions: [],
+            steps: [],
           },
           form: {
             enabled: true,

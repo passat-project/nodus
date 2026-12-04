@@ -169,7 +169,7 @@ export class DefinitionsRepository {
   /** Привязка к месту — идемпотентна: повтор не ошибка (Р3). */
   async bindTarget(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     tx: TransactionClient,
   ): Promise<void> {
@@ -186,7 +186,7 @@ export class DefinitionsRepository {
    *  разрешено всегда, опубликованные маршруты не блокируются). */
   async unbindTarget(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     tx: TransactionClient,
   ): Promise<boolean> {
@@ -200,7 +200,7 @@ export class DefinitionsRepository {
    *  null — формулы нет. Привязки нет — false (404 на уровне сервиса). */
   async setBindingFormula(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     ast: Prisma.InputJsonValue | null,
     tx: TransactionClient,
@@ -216,7 +216,7 @@ export class DefinitionsRepository {
    *  `bindings`, формы вида/типа: слот И ЕСТЬ привязка — Р3/Р10). */
   async replaceTargets(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetIds: readonly string[],
     tx: TransactionClient,
   ): Promise<void> {
@@ -241,7 +241,7 @@ export class DefinitionsRepository {
    *  трогаются. Один вызов на запись формы (форма и привязки — одна
    *  операция в транзакции записи формы). */
   async syncTargets(
-    targetKind: 'project_type' | 'node_kind',
+    targetKind: 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     fieldIds: readonly string[],
     removedFieldIds: readonly string[],
@@ -252,6 +252,22 @@ export class DefinitionsRepository {
         where: { targetKind, targetId, definitionId: { in: [...removedFieldIds] } },
       });
     }
+    if (fieldIds.length === 0) return;
+    await this.db(tx).fieldBinding.createMany({
+      data: fieldIds.map((definitionId) => ({ definitionId, targetKind, targetId })),
+      skipDuplicates: true,
+    });
+  }
+
+  /** Идемпотентная привязка системных атрибутов к месту (в т.ч. `process_type`,
+   *  #464): добавляет недостающие строки в `field_bindings`, существующие
+   *  и ручные привязки не трогает. */
+  async ensureBindings(
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetId: string,
+    fieldIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (fieldIds.length === 0) return;
     await this.db(tx).fieldBinding.createMany({
       data: fieldIds.map((definitionId) => ({ definitionId, targetKind, targetId })),

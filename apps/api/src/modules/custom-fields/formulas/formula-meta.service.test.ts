@@ -19,8 +19,12 @@ const ROW_B = {
   type: 'multienum',
   settings: { dictionaryId: 'dict-1' },
   bindings: [
-    { targetId: 'place-1', defaultFormula: { kind: 'literal', value: 1 } },
-    { targetId: 'place-2', defaultFormula: null },
+    {
+      targetKind: 'process_type',
+      targetId: 'place-1',
+      defaultFormula: { kind: 'literal', value: 1 },
+    },
+    { targetKind: 'process_type', targetId: 'place-2', defaultFormula: null },
   ],
 };
 
@@ -34,7 +38,12 @@ describe('FormulaMetaService.snapshot (#632, Р2/Р6)', () => {
     expect(snapshot.byNumber.get(2)?.id).toBe(ROW_B.id);
     expect(snapshot.byId.get(ROW_B.id)?.number).toBe(2);
     expect(snapshot.bindingFormulas.get('place-1')).toEqual([
-      { definitionId: ROW_B.id, ast: { kind: 'literal', value: 1 } },
+      {
+        definitionId: ROW_B.id,
+        ast: { kind: 'literal', value: 1 },
+        targetKind: 'process_type',
+        targetId: 'place-1',
+      },
     ]);
     expect(snapshot.bindingFormulas.has('place-2')).toBe(false);
     expect(snapshot.bindingFormulas.size).toBe(1);

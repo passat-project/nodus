@@ -547,6 +547,7 @@ model Message {
   @@unique([conversationId, seq])
   @@unique([authorId, clientMessageId])
   @@index([conversationId, seq(sort: Desc)])
+  @@index([conversationId, editedAt(sort: Desc)])
   @@index([authorId, createdAt])
   @@index([threadRootId])
   @@index([replyToId])
@@ -1182,8 +1183,45 @@ model ProcessType {
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   schemeEntries WorkflowSchemeEntry[]
+  taskTemplates TaskTemplate[]
 
   @@map("process_types")
+}
+
+/// Шаблон задачи у типа процесса (#436, ADR-0037 п.6): раздел «Шаблоны» в
+/// настройке типа. Один шаблон используют несколько кнопок и веток — он
+/// описывает, ЧТО заполнить в создаваемой задаче (тип, название-формулу,
+/// поля, исполнителя, срок), а где и в каком режиме её создать, решает шаг
+/// «Создать задачи по шаблону» (`rules.steps`). Удаление — архивация: на
+/// шаблон ссылаются кнопки и ветки маршрутов.
+model TaskTemplate {
+  id          String    @id @default(uuid()) @db.Uuid
+  typeId      String    @map("type_id") @db.Uuid
+  /// Имя шаблона в разделе «Шаблоны» (не название создаваемой задачи).
+  name        String
+  /// Название создаваемой задачи — формула с подстановками (FormulaNode,
+  /// contracts `taskTemplateBodySchema`); считается по исходной записи.
+  title       Json
+  /// Описание создаваемой задачи — текст/формула того же вида, что название
+  /// (#463); null — описания нет.
+  description Json?
+  /// Поля шаблона (StepFieldWrite[]): срок, приоритет, значения атрибутов.
+  fields      Json      @default("[]")
+  /// Исполнитель (TaskTemplateAssignee) или null — постановщик.
+  assignee    Json?
+  /// Срок (StepValue) или null — без срока.
+  deadline    Json?
+  sortOrder   Int       @default(0) @map("sort_order")
+  /// Архив шаблона: ссылки кнопок и веток переживают удаление.
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  type ProcessType @relation(fields: [typeId], references: [id], onDelete: Cascade)
+
+  /// Раздел «Шаблоны» типа — порядок показа.
+  @@index([typeId, sortOrder])
+  @@map("task_templates")
 }
 
 /// Маршрут: стадии + переходы. kind: task (маршрут типа задачи) | personal
@@ -1214,6 +1252,11 @@ model Workflow {
   /// Форма создания — окно узла «Создание» (#432): слоты и чипы. null —
   /// форма по умолчанию (нынешняя экспресс-форма). Публикуется версией.
   creation        Json?
+  /// Правила процесса (#448): опубликованный раздел документа `rules` —
+  /// «событие → условия → шаги» (схема `workflowRuleSchema`). Часть версии
+  /// маршрута, как форма создания: публикуется одним шагом, читается
+  /// обработчиками событий и журналом запусков.
+  rules           Json      @default("[]")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -1221,9 +1264,54 @@ model Workflow {
   transitions   WorkflowTransition[]
   actions       WorkflowAction[]
   schemeEntries WorkflowSchemeEntry[]
+  ruleRuns      WorkflowRuleRun[]
+  ruleStates    WorkflowRuleState[]
 
   @@index([kind, ownerId])
   @@map("workflows")
+}
+
+/// Запуск правила (#448): журнал отвечает «почему не сработало». Один запуск
+/// на ключ (rule_id, record_id, event_id) — повтор события (at-least-once
+/// outbox) и повтор задания очереди не дают второго запуска.
+model WorkflowRuleRun {
+  id         String   @id @default(uuid()) @db.Uuid
+  workflowId String   @map("workflow_id") @db.Uuid
+  /// id правила из документа маршрута (строка, не uuid: редактор выдаёт
+  /// устойчивый ключ правила).
+  ruleId     String   @map("rule_id")
+  /// task | letter (проектные записи — #38/#856).
+  recordKind String   @map("record_kind")
+  recordId   String   @map("record_id") @db.Uuid
+  /// Событие-источник запуска: id строки `events`.
+  eventId    String   @map("event_id") @db.Uuid
+  /// done | skipped | failed (workflowRuleRunStatusSchema).
+  status     String
+  /// Почему не сработало или упало (workflowRuleRunReasonSchema) — null у done.
+  reason     Json?
+  /// Что сделали шаги: номер шага и затронутые записи (StepReportEntry[]).
+  report     Json     @default("[]")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, recordId, eventId])
+  @@index([workflowId, ruleId, createdAt(sort: Desc)])
+  @@map("workflow_rule_runs")
+}
+
+/// Состояние правила вне документа (#448): сбои подряд и автоотключение после
+/// `RULE_LIMITS.failuresToDisable`. Включение сбрасывает счётчик.
+model WorkflowRuleState {
+  workflowId String    @map("workflow_id") @db.Uuid
+  ruleId     String    @map("rule_id")
+  failures   Int       @default(0)
+  disabledAt DateTime? @map("disabled_at") @db.Timestamptz()
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@id([workflowId, ruleId])
+  @@map("workflow_rule_states")
 }
 
 /// Стадия маршрута = колонка канбана. Удаление = архивация (I15): задачи и
@@ -1243,6 +1331,10 @@ model WorkflowStage {
   /// Итог закрытой стадии (#378, #430): success | cancelled | rejected;
   /// только у этапа «Итог» (CHECK в миграции: (system_state = 'closed') = (outcome NOT NULL)).
   outcome     String?
+  /// «Результат выдан» (#635, §11): с этого статуса результат работы считается
+  /// выданным, хотя работа ещё не закрыта. Ни одной отметки в маршруте —
+  /// «выдана» значит «закрыта успешно».
+  resultIssued Boolean  @default(false) @map("result_issued")
   /// Начальная стадия маршрута (новые задачи без колонки).
   isInitial   Boolean   @default(false) @map("is_initial")
   archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
@@ -1500,6 +1592,11 @@ model Task {
   relationsTo   TaskRelation[]          @relation("RelationTo")
   timeEntries   TimeEntry[]
   results       TaskResult[]
+  /// Происхождение «создана шагом кнопки/правила» (#436) — отдельно от
+  /// `origin` (снимок цепочки происхождения задачи).
+  recordOrigin  RecordOrigin?
+  /// Держатели «Моих действий» (#438, ADR-0026 п.2): проекция движка «Процессы».
+  actionHolders TaskActionHolder[]
 
   @@index([source, sourceId])
   @@index([stageId, stageOrder, id])
@@ -1513,6 +1610,7 @@ model Task {
   @@index([typeId])
   @@index([workflowId])
   @@index([systemState, deadline])
+  @@index([completedAt(sort: Desc)])
   @@index([updatedAt(sort: Desc), id])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "tasks_custom_fields_gin")
   @@map("tasks")
@@ -1533,6 +1631,58 @@ model TaskParticipant {
   @@id([taskId, userId])
   @@index([userId, role])
   @@map("task_participants")
+}
+
+/// Держатель «Моих действий» у задачи (#438, ADR-0026 п.2): от кого прямо
+/// сейчас ждут нажатия кнопки (роль, решающий, активная отметка коллективной
+/// кнопки, действие со смыслом «ждёт нажатия»). Проекция движка «Процессы»:
+/// пересчитывается идемпотентно по событиям задачи, публикации маршрута,
+/// оргструктуры и ролей проекта. Доска, список и счётчик читают её же.
+model TaskActionHolder {
+  taskId    String   @map("task_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId])
+  @@index([userId, taskId])
+  @@map("task_action_holders")
+}
+
+/// Происхождение задачи, созданной шагом кнопки или правила (#436, ADR-0037
+/// п.6): из какой записи, какой кнопкой/правилом и за какое отмеченное
+/// значение. Отдельная таблица, а НЕ `tasks.source/source_id`: там дедуп
+/// «В задачу» из чата (уникальный `tasks_source_dedup_key` не даёт создать
+/// вторую задачу из той же записи), а шаг законно создаёт несколько задач из
+/// одной записи — по одной на отмеченное значение. Запись неизменяема:
+/// имя кнопки/правила сохраняется на момент создания (история не
+/// переписывается переименованием настройки).
+model RecordOrigin {
+  taskId     String   @id @map("task_id") @db.Uuid
+  /// task | letter | project | node — вид записи-источника (StepRecordKind).
+  sourceKind String   @map("source_kind")
+  /// Запись-источник: plain UUID без FK (живёт в своём модуле, I3).
+  sourceId   String   @map("source_id") @db.Uuid
+  /// button | rule — что именно создало задачу (кнопка или правило).
+  ownerKind  String   @map("owner_kind")
+  /// Id кнопки перехода/действия или правила.
+  ownerId    String   @map("owner_id")
+  /// Имя кнопки/правила на момент создания.
+  ownerName  String   @map("owner_name")
+  /// Id шага каталога `create_tasks` — защита от повтора живёт на нём.
+  stepId     String   @map("step_id")
+  /// Отмеченное значение режима «по задаче на каждое» (null — одиночная).
+  valueKey   String?  @map("value_key")
+  /// Нажавший (у правила — владелец правила): автор в истории и событиях.
+  actorId    String?  @map("actor_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  /// «Что создано этим шагом из этой записи» — окно кнопки и guard.
+  @@index([sourceKind, sourceId, stepId])
+  @@map("record_origins")
 }
 
 /// Общий журнал переходов «Процессов» (ADR-0024 п.4): пишет движок (#380).
@@ -1569,6 +1719,7 @@ model TransitionRecord {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   @@index([entityKind, entityId, createdAt(sort: Desc)])
+  @@index([entityKind, entityId, actorId, createdAt(sort: Desc), id(sort: Desc)], map: "transition_records_decided_idx")
   /// FK-индекс действия (#633): миграция `20261125140000_workflow_actions`
   /// его создавала, схема не декларировала — дрейф `migrate diff` (#952 P0).
   @@index([actionId])
@@ -1586,13 +1737,13 @@ model WorkflowAction {
   stageId    String?   @map("stage_id") @db.Uuid
   /// Показ кнопки: primary | button | menu.
   display    String    @default("button")
+  /// Смысл действия (#438/#633): action (ждёт нажатия) | service (служебная, умолчание).
+  intent     String    @default("service")
   sortOrder  Int       @default(0) @map("sort_order")
-  /// Условия «кто видит» + (позже) правила.
+  /// Правила: кто видит, проверки и шаги (`steps`, #634) — одно место.
   rules      Json      @default("{}")
   /// Окно при нажатии (#496) — часть документа маршрута.
   form       Json      @default("{}")
-  /// Шаги действия (пост-функции ядра), JSONB-массив.
-  steps      Json      @default("[]")
   archivedAt DateTime? @map("archived_at") @db.Timestamptz()
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
@@ -1918,8 +2069,10 @@ model ProjectType {
   /// массив — только перечисленные (id строк node_kinds, ≤50 — контракт).
   /// Снятый с типа вид живёт у уже созданных папок; создание/смена вида
   /// вне списка — 422 PROJECT_NODE_KIND_NOT_ALLOWED.
-  kindIds    Json?     @map("kind_ids")
-  archivedAt DateTime? @map("archived_at") @db.Timestamptz()
+  kindIds         Json?     @map("kind_ids")
+  /// Закреплённые типом проекта вкладки карточки (#637, ADR-0037 п.10).
+  defaultTabsJson Json      @default("[]") @map("default_tabs_json")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -2259,6 +2412,10 @@ model Letter {
   stageId        String   @map("stage_id") @db.Uuid
   /// Денормализация stage.systemState в той же tx (фильтры, I14).
   systemState    String   @map("system_state")
+  /// Денормализация stage.outcome (success | cancelled | rejected | null):
+  /// позволяет SQL-фильтрам журналов и ответов отличать аннулированные и
+  /// успешно закрытые письма без кросс-модульного JOIN к workflow_stages (I3).
+  stageOutcome   String?  @map("stage_outcome")
   stateChangedAt DateTime @default(now()) @map("state_changed_at") @db.Timestamptz()
   /// incoming | outgoing (совпадает с ProcessType.direction; CHECK в миграции).
   direction      String
@@ -2283,6 +2440,15 @@ model Letter {
   projectId        String?   @map("project_id") @db.Uuid
   addresseeId      String?   @map("addressee_id") @db.Uuid
   responseDeadline DateTime? @map("response_deadline") @db.Date
+  /// Исполнитель письма (#463): кому руководитель поручил расписать поручения.
+  executorId       String?   @map("executor_id") @db.Uuid
+  /// Расписавший (#463): кто наложил резолюцию; закрывает письмо только он.
+  resolverId       String?   @map("resolver_id") @db.Uuid
+  /// Текст резолюции (#463): реквизит письма, а не комментарий перехода.
+  resolution       String?   @db.Text
+  /// Когда расписавший наложил резолюцию (#463) — подпись под её текстом;
+  /// null — резолюции нет. Обновляется при смене расписавшего и редакции текста.
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz()
   /// Кастомные поля (FieldDefinition области `letter`); GIN — в миграции.
   customFields     Json      @default("{}") @map("custom_fields")
 
@@ -2323,21 +2489,58 @@ model Letter {
   /// умолчанию флаг никому не выдаётся, даже администратору.
   confidential Boolean @default(false)
 
-  attachments  LetterAttachment[]
-  attachedRefs LetterAttachedRef[]
-  participants LetterParticipant[]
-  views        LetterView[]
-  relations    LetterRelation[]    @relation("LetterRelationsFrom")
-  replyToLink  LetterRelation[]    @relation("LetterRelationsTo")
+  // ===== Исходящее письмо: подпись и отправка (#464) =====
+  /// Сотрудник компании, подписавший исходящее (или за кого канцелярия
+  /// отметила бумажную подпись); сбрасывается при возврате автору.
+  signedById   String?   @map("signed_by_id") @db.Uuid
+  /// Когда исходящее подписано.
+  signedAt     DateTime? @map("signed_at") @db.Timestamptz()
+  /// Способ подписи: paper | esign | null (CHECK в миграции).
+  signMethod   String?   @map("sign_method")
+  /// Фактическая дата/время отправки исходящего (почта — момент SMTP, иначе — указанная).
+  sentAt       DateTime? @map("sent_at") @db.Timestamptz()
+  /// Способ отправки — элемент справочника `delivery-method` (plain UUID, I15).
+  sendMethodId String?   @map("send_method_id") @db.Uuid
+  /// Адресаты электронной отправки `{ to: string[], cc?: string[] }`.
+  sentToEmails Json?     @map("sent_to_emails")
+  /// Примечание к отправке («Отправлено иначе»).
+  sendNote     String?   @map("send_note") @db.Text
+  /// Последняя ошибка окончательного отказа SMTP (очищается при новой попытке/успехе).
+  sendError    String?   @map("send_error") @db.Text
+  /// Причина закрытия без регистрации / отмены / аннулирования (#464, #465).
+  closedReason String?   @map("closed_reason") @db.Text
+
+  // ===== Проекция поручений для серверной сортировки/итогов журналов (#465, I3) =====
+  /// Всего поручений (задач, созданных из письма).
+  assignmentsTotal        Int @default(0) @map("assignments_total")
+  /// Завершённых поручений (с любым итогом).
+  assignmentsClosed       Int @default(0) @map("assignments_closed")
+  /// Сумма списанного времени поручений вместе с подзадачами, минуты.
+  assignmentsSpentMinutes Int @default(0) @map("assignments_spent_minutes")
+
+  attachments   LetterAttachment[]
+  attachedRefs  LetterAttachedRef[]
+  participants  LetterParticipant[]
+  views         LetterView[]
+  actionHolders LetterActionHolder[]
+  relations     LetterRelation[]    @relation("LetterRelationsFrom")
+  replyToLink   LetterRelation[]    @relation("LetterRelationsTo")
 
   @@unique([regSeriesId, regYear, regSeq])
   /// Очередь «Новые» и реестр зарегистрированных (keyset, id — tiebreak).
   @@index([receivedAt(sort: Desc), id])
   @@index([registeredAt(sort: Desc), id])
+  @@index([sentAt(sort: Desc), id])
   @@index([counterpartyId, registeredAt(sort: Desc), id])
   @@index([addresseeId, systemState])
+  @@index([executorId, systemState])
+  @@index([resolverId, systemState])
+  @@index([createdBy, direction])
+  @@index([signedById])
+  @@index([sendMethodId])
   @@index([stageId])
   @@index([typeId])
+  @@index([projectId])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "letters_custom_fields_gin")
   @@map("letters")
 }
@@ -2353,7 +2556,7 @@ model LetterAttachment {
   letterId  String   @map("letter_id") @db.Uuid
   /// Файл модуля files — plain UUID без FK (I3).
   fileId    String   @map("file_id") @db.Uuid
-  /// main | body | body_pdf | attachment | source (CHECK в миграции).
+  /// main | body | body_pdf | attachment | source | signed_scan (CHECK в миграции).
   role      String
   sortOrder Int      @default(0) @map("sort_order")
   /// Content-ID MIME-части (#56): связывает inline-картинку HTML-тела с
@@ -2370,19 +2573,23 @@ model LetterAttachment {
   @@map("letter_attachments")
 }
 
-/// Участник обсуждения письма («Присоединиться к обсуждению»). Состав чата —
-/// адресат + участники; регистратор в чат не входит (В2).
+/// Участник письма в одной из ролей (#463): состав чата — адресат, исполнитель,
+/// расписавший и все участники письма; регистратор в чат не входит (В2).
 model LetterParticipant {
   letterId  String   @map("letter_id") @db.Uuid
   userId    String   @map("user_id") @db.Uuid
-  /// participant (в #55 единственная роль; задел #461/#463).
+  /// participant — участник обсуждения, observer — наблюдатель, reader —
+  /// получатель ознакомления, task — участник поручения (производная строка:
+  /// модуль писем пересобирает её по событиям задач), round — участник
+  /// маршрута/сбора исходящего (согласующие, подписанты). CHECK — в миграции.
   role      String   @default("participant")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
 
-  @@id([letterId, userId])
+  @@id([letterId, userId, role])
   @@index([userId])
+  @@index([letterId, role])
   @@map("letter_participants")
 }
 
@@ -2400,6 +2607,23 @@ model LetterView {
   @@id([letterId, userId])
   @@index([userId])
   @@map("letter_views")
+}
+
+/// Держатель «требует моего действия» у письма (#463, ADR-0026 п.2): от кого
+/// сейчас ждут кнопку — люди ролей кнопок-переходов «действие» текущего статуса
+/// и ожидающие отметки сбора. Проекция движка «Процессы»: пересчитывается
+/// идемпотентно по событиям письма и публикации маршрута; в строке — только
+/// действующие сотрудники на момент пересчёта.
+model LetterActionHolder {
+  letterId  String   @map("letter_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  letter Letter @relation(fields: [letterId], references: [id], onDelete: Cascade)
+
+  @@id([letterId, userId])
+  @@index([userId, letterId])
+  @@map("letter_action_holders")
 }
 
 /// Связь письма с письмом (#56, Р5; UI связей — #461): сейчас единственный
@@ -2894,6 +3118,73 @@ model SearchQuery {
   @@map("search_queries")
 }
 
+
+// ===== Модуль views (#435): сохранённые настройки списков и выгрузка CSV =====
+
+/// Сохранённая настройка списка (#435): расширенный фильтр — условия общей
+/// выборки #635, колонки, группировка, итоги, сортировка. «Вид» — настройка,
+/// не сущность данных: события не эмитируются (потребителей нет, I13),
+/// мутации — в аудит; удаление физическое (мягкой пометки не нужно).
+/// Рамка scope («снять нельзя») дублируется колонками для индексов;
+/// projectId/typeId/ownerId — plain UUID без FK (сущности в своих модулях, I3).
+model SavedView {
+  id String @id @default(uuid()) @db.Uuid
+  name String
+  /// task | letter | folder (listEntitySchema, CHECK в миграции).
+  entity String
+  /// personal | project | type_default (listViewLevelSchema, CHECK).
+  level String
+  /// Рамка: journal | project | type_default (listViewScopeSchema).
+  scopeKind String @map("scope_kind")
+  /// Полная рамка контракта (JSONB: kind + projectId/typeId).
+  scopeJson Json @map("scope_json")
+  /// Настройка: filter/sort/group/totals/columns (контракт #435).
+  configJson Json @map("config_json")
+  /// Владелец личной настройки; null у project/type_default.
+  ownerId String? @map("owner_id") @db.Uuid
+  /// Проект рамки (scope.kind=project); null иначе.
+  projectId String? @map("project_id") @db.Uuid
+  /// Тип рамки (scope.kind=type_default — «список типа по умолчанию»); null иначе.
+  typeId String? @map("type_id") @db.Uuid
+  /// Реестр рамки (scope.kind=registry — сохранённый вид страницы реестра); null иначе.
+  registryId String? @map("registry_id") @db.Uuid
+  createdBy String @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([projectId, level], map: "saved_views_project_level_idx")
+  @@index([ownerId], map: "saved_views_owner_idx")
+  @@index([typeId], map: "saved_views_type_idx")
+  @@index([registryId], map: "saved_views_registry_idx")
+  @@map("saved_views")
+}
+
+/// Фоновая выгрузка списка CSV (#435): >1000 строк — очередь views-export,
+/// ≤1000 — файл сразу (строки статуса не пишет: ответ синхронный). Параметры
+/// хранятся для повтора/диагностики; fileId — готовый файл модуля files.
+model ListExport {
+  id String @id @default(uuid()) @db.Uuid
+  entity String
+  scopeJson Json @map("scope_json")
+  filterJson Json @default("[]") @map("filter_json")
+  sortJson Json @default("[]") @map("sort_json")
+  columnsJson Json @default("[]") @map("columns_json")
+  /// Снимок прав автора на момент заказа: фоновая выгрузка считает видимость
+  /// «как на экране» запроса, а не текущие права воркера.
+  actorJson Json @default("[]") @map("actor_json")
+  /// queued | running | done | failed (CHECK в миграции).
+  status String
+  fileId String? @map("file_id") @db.Uuid
+  error String?
+  rowCount Int? @map("row_count")
+  requestedBy String @map("requested_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([requestedBy, createdAt(sort: Desc)], map: "list_exports_requester_idx")
+  @@map("list_exports")
+}
+
 // ===== Модуль absences (#1097, ADR-0057) =====
 // График отсутствий: период календарных дней с причиной. Причина — ключ
 // закрытого каталога контрактов (`ABSENCE_TYPES`), не справочник: несёт
@@ -3151,4 +3442,55 @@ model KbPageFile {
   @@index([fileId])
   @@index([uploadedById])
   @@map("kb_page_files")
+}
+
+// ===== Модуль registries (#636, ADR-0037 п.9, ADR-0042 п.8–10) =====
+// Операционные журналы и справочные таблицы со своими строками.
+
+/// Реестр: метаданные, права доступа и форма строки.
+model Registry {
+  id           String    @id @default(uuid()) @db.Uuid
+  name         String
+  description  String?
+  icon         String?
+  color        String?
+  accessJson   Json      @default("{\"view\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"create\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"edit\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"delete\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
+  formJson     Json      @default("{\"fields\":[]}") @map("form_json")
+  titleFieldId String?   @map("title_field_id") @db.Uuid
+  archivedAt   DateTime? @map("archived_at") @db.Timestamptz()
+  createdBy    String    @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  rows RegistryRow[]
+
+  @@index([createdBy], map: "registries_created_by_idx")
+  @@map("registries")
+}
+
+/// Строка реестра: значения колонок в JSONB и контекст создания (plain UUID, I3).
+model RegistryRow {
+  id           String   @id @default(uuid()) @db.Uuid
+  registryId   String   @map("registry_id") @db.Uuid
+  projectId    String?  @map("project_id") @db.Uuid
+  nodeId       String?  @map("node_id") @db.Uuid
+  taskId       String?  @map("task_id") @db.Uuid
+  letterId     String?  @map("letter_id") @db.Uuid
+  customFields Json     @default("{}") @map("custom_fields")
+  createdBy    String   @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  registry Registry @relation(fields: [registryId], references: [id], onDelete: Cascade)
+
+  @@index([registryId, createdAt(sort: Desc), id(sort: Desc)], map: "registry_rows_registry_created_idx")
+  @@index([registryId, projectId], map: "registry_rows_registry_project_idx")
+  @@index([registryId, nodeId], map: "registry_rows_registry_node_idx")
+  @@index([registryId, taskId], map: "registry_rows_registry_task_idx")
+  @@index([registryId, letterId], map: "registry_rows_registry_letter_idx")
+  @@index([projectId], map: "registry_rows_project_idx")
+  @@index([taskId], map: "registry_rows_task_idx")
+  @@index([createdBy], map: "registry_rows_created_by_idx")
+  @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "registry_rows_custom_fields_gin")
+  @@map("registry_rows")
 }

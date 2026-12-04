@@ -99,4 +99,17 @@ describe('UrgentRepeatWorker.remind', () => {
     repo.findRaw.mockResolvedValue(row({ priority: 'high' }));
     expect(await worker.remind(NOTIF_ID)).toBe('stop');
   });
+
+  it('при дрейфе таймера чуть раньше границы repeatSec номер следующей попытки строго растёт', async () => {
+    // Прошло 299.9 с при repeatSec = 300: Math.floor давал бы 0 → 1 повторно,
+    // но с явным currentAttempt=1 следующая задача обязана получить attempt=2.
+    repo.findRaw.mockResolvedValue(row({ created_at: new Date(Date.now() - 299_900) }));
+    expect(await worker.remind(NOTIF_ID, 1)).toBe('sent');
+    expect(repeats.reenqueue).toHaveBeenCalledWith(NOTIF_ID, 2);
+
+    // Второй такт тоже чуть раньше 600 с → обязан спланировать attempt=3, а не 1.
+    repo.findRaw.mockResolvedValue(row({ created_at: new Date(Date.now() - 599_900) }));
+    expect(await worker.remind(NOTIF_ID, 2)).toBe('sent');
+    expect(repeats.reenqueue).toHaveBeenLastCalledWith(NOTIF_ID, 3);
+  });
 });

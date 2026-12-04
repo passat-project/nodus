@@ -1,6 +1,10 @@
+import type { FormulaNode } from '@nodus/contracts';
+
 import {
   aggregateChipLabel,
+  astToTokens,
   chipLabel,
+  registryLookupChipLabel,
   systemChipLabel,
   type FormulaChip,
   type FormulaToken,
@@ -67,6 +71,7 @@ export function createChipElement(
   chip: FormulaChip,
   chips: Map<string, FormulaChip>,
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
 ): HTMLElement {
   const element = document.createElement('span');
   element.contentEditable = 'false';
@@ -77,11 +82,16 @@ export function createChipElement(
       ? chipLabel(chip)
       : chip.type === 'system'
         ? systemChipLabel(chip)
-        : aggregateChipLabel(chip);
+        : chip.type === 'registry_lookup'
+          ? registryLookupChipLabel(chip)
+          : aggregateChipLabel(chip);
   element.title = element.textContent;
   chips.set(chip.key, chip);
   if (chip.type === 'aggregate') {
     element.addEventListener('dblclick', () => onAggregateEdit(chip));
+  }
+  if (chip.type === 'registry_lookup' && onLookupEdit) {
+    element.addEventListener('dblclick', () => onLookupEdit(chip));
   }
   return element;
 }
@@ -115,8 +125,9 @@ export function insertChipAtCaret(
   chip: FormulaChip,
   chips: Map<string, FormulaChip>,
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
 ): void {
-  const element = createChipElement(chip, chips, onAggregateEdit);
+  const element = createChipElement(chip, chips, onAggregateEdit, onLookupEdit);
   insertNodeAtCaret(root, element);
   const space = document.createTextNode(' ');
   element.after(space);
@@ -136,11 +147,17 @@ export function replaceChipElement(
   chip: FormulaChip,
   chips: Map<string, FormulaChip>,
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
 ): boolean {
   const element = root.querySelector(`[data-chip-id="${key}"]`);
   if (!element) return false;
   chips.delete(key);
-  const next = createChipElement({ ...chip, key } as FormulaChip, chips, onAggregateEdit);
+  const next = createChipElement(
+    { ...chip, key } as FormulaChip,
+    chips,
+    onAggregateEdit,
+    onLookupEdit,
+  );
   element.replaceWith(next);
   return true;
 }
@@ -177,4 +194,45 @@ export function removeWordBeforeCaret(root: HTMLElement, length: number): void {
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(after);
+}
+
+/** Карта `номер атрибута → русское имя` для плашек AST без встроенного `name`. */
+export function fieldNameMapOf(
+  allDefinitions: readonly { number: number; name: string }[] | undefined,
+  ownDefinitions: readonly { number: number; name: string }[],
+): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const def of allDefinitions ?? []) map.set(def.number, def.name);
+  for (const def of ownDefinitions) map.set(def.number, def.name);
+  return map;
+}
+
+/**
+ * Заполняет contenteditable-строку редактора плашками и текстом из AST;
+ * если у узла поля нет `name`, подставляет человеческое имя из `fieldNames`.
+ * Возвращает число вставленных токенов.
+ */
+export function renderFormulaAstInto(
+  root: HTMLElement,
+  ast: FormulaNode | null,
+  chips: Map<string, FormulaChip>,
+  onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void,
+  fieldNames?: ReadonlyMap<number, string>,
+  onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void,
+): number {
+  root.replaceChildren();
+  chips.clear();
+  const tokens = ast ? astToTokens(ast) : [];
+  for (const token of tokens) {
+    if (token.type === 'text') {
+      root.appendChild(document.createTextNode(token.text));
+      continue;
+    }
+    const named =
+      token.type === 'field' && !token.name && fieldNames?.has(token.number)
+        ? { ...token, name: fieldNames.get(token.number) }
+        : token;
+    root.appendChild(createChipElement(named, chips, onAggregateEdit, onLookupEdit));
+  }
+  return tokens.length;
 }

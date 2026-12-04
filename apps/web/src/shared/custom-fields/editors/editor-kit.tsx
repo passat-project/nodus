@@ -14,6 +14,8 @@ export interface EditorProps {
   refs: readonly CustomFieldRef[];
   disabled: boolean;
   variant: EditorVariant;
+  /** Нижняя граница выбора дня (`YYYY-MM-DD`) для полей даты/времени (#437). */
+  minDate?: string;
   /** `refs` — ссылка выбранного значения: оптимистичная правка кладёт её в
    *  кэш сразу, не дожидаясь ответа сервера (Р6). */
   onCommit: (value: CustomFieldValue | null, refs?: CustomFieldRef[]) => void;

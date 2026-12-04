@@ -110,7 +110,7 @@ describe('редактор окна кнопки: вид и состав', () =>
     renderBuilder({
       category: 'letter',
       draft: transitionWindow({
-        rules: { conditions: [], validators: [], postFunctions: [] },
+        rules: { conditions: [], validators: [], steps: [] },
         form: {
           enabled: true,
           sections: [{ kind: 'fields', fields: ['description'] }, { kind: 'registration' }],

@@ -1,6 +1,12 @@
+import { MENTION_ALL_ID } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
-import { addMentionWatchers, resolveMentionTargets } from './mentions.js';
+import {
+  addMentionWatchers,
+  everMentionedFromMatches,
+  resolveMentionNonMembers,
+  resolveMentionTargets,
+} from './mentions.js';
 
 /** @упоминания (#176): резолвер токенов `@[текст](user:id)` — парсер живёт
  *  в contracts (свои тесты там), здесь правила фильтрации: активные
@@ -15,6 +21,9 @@ function deps(members: string[], active: string[]) {
   return {
     userProfiles: {
       filterActiveUserIds: vi.fn(async (ids: string[]) => ids.filter((id) => active.includes(id))),
+      findRefs: vi.fn(async (ids: string[]) =>
+        ids.map((id) => ({ id, displayName: `Пользователь ${id.slice(0, 4)}`, avatarUrl: null })),
+      ),
     },
     conversations: {
       // Без searchUserIds (ветка «Все») — весь состав; с фильтром — по id.
@@ -153,5 +162,72 @@ describe('addMentionWatchers', () => {
       AUTHOR,
     );
     expect(empty).toEqual([]);
+  });
+});
+
+describe('everMentionedFromMatches (#440)', () => {
+  it('не-участники не попадают, @Все сохраняется сентинелом без разворота', () => {
+    const result = everMentionedFromMatches(
+      `@[А](user:${UUID_A}) @[Неучастник](user:${UUID_C}) @[Автор](user:${AUTHOR}) @[Все](user:all)`,
+      AUTHOR,
+      [UUID_A],
+    );
+    expect(result).toEqual([MENTION_ALL_ID, UUID_A]);
+  });
+
+  it('если упомянут только не-участник и автор — возвращает пустой массив', () => {
+    const result = everMentionedFromMatches(
+      `@[Неучастник](user:${UUID_C}) @[Автор](user:${AUTHOR})`,
+      AUTHOR,
+      [],
+    );
+    expect(result).toEqual([]);
+  });
+});
+
+describe('resolveMentionNonMembers (#440)', () => {
+  it('возвращает активных не-участников, исключает участников, автора, @Все и деактивированных', async () => {
+    // UUID_A — участник (активный); UUID_B — не-участник (деактивированный);
+    // UUID_C — не-участник (активный); AUTHOR — автор; @Все — сентинел.
+    const d = deps([UUID_A], [UUID_A, UUID_C, AUTHOR]);
+    const refs = await resolveMentionNonMembers(
+      d.userProfiles,
+      d.conversations,
+      'cid',
+      `@[А](user:${UUID_A}) @[Уволен](user:${UUID_B}) @[Неучастник](user:${UUID_C}) @[Повтор](user:${UUID_C}) @[Автор](user:${AUTHOR}) @[Все](user:all)`,
+      AUTHOR,
+    );
+    expect(refs).toEqual([
+      { id: UUID_C, displayName: `Пользователь ${UUID_C.slice(0, 4)}`, avatarUrl: null },
+    ]);
+  });
+
+  it('не читает участников и профили при упоминании только @Все и автора', async () => {
+    const d = deps([UUID_A], [UUID_A]);
+    const refs = await resolveMentionNonMembers(
+      d.userProfiles,
+      d.conversations,
+      'cid',
+      `@[Все](user:all) @[Автор](user:${AUTHOR})`,
+      AUTHOR,
+    );
+    expect(refs).toEqual([]);
+    expect(d.conversations.listMembersPage).not.toHaveBeenCalled();
+    expect(d.userProfiles.filterActiveUserIds).not.toHaveBeenCalled();
+    expect(d.userProfiles.findRefs).not.toHaveBeenCalled();
+  });
+
+  it('не запрашивает активность и профили, если все упомянутые — уже участники беседы', async () => {
+    const d = deps([UUID_A, UUID_B], [UUID_A, UUID_B]);
+    const refs = await resolveMentionNonMembers(
+      d.userProfiles,
+      d.conversations,
+      'cid',
+      `@[А](user:${UUID_A}) @[Б](user:${UUID_B})`,
+      AUTHOR,
+    );
+    expect(refs).toEqual([]);
+    expect(d.userProfiles.filterActiveUserIds).not.toHaveBeenCalled();
+    expect(d.userProfiles.findRefs).not.toHaveBeenCalled();
   });
 });

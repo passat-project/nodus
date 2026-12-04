@@ -33,6 +33,7 @@ function definition(extra: Partial<CustomFieldDefinition> = {}): CustomFieldDefi
       processTypeIds: ['31000000-0000-4000-8000-000000000001'],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     },
     processCategories: ['task'],

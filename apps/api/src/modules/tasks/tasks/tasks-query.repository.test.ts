@@ -71,3 +71,38 @@ describe('TasksQueryRepository.findIdsBySearch (#956)', () => {
     );
   });
 });
+
+describe('TasksQueryRepository.list (order kind: activity, #438)', () => {
+  it('сортирует колонки канбана по последней активности (updatedAt DESC, id DESC) с keyset-курсором', async () => {
+    const updatedAt = new Date('2026-12-03T00:10:00.000Z');
+    const findMany = vi.fn().mockResolvedValue([{ id: 't-1', updatedAt }]);
+    const repo = new TasksQueryRepository({ task: { findMany } } as never);
+    const where = { stageId: 's-1' };
+
+    const result = await repo.list(
+      where,
+      { kind: 'activity', after: { u: '2026-12-03T00:20:00.000Z', id: 't-prev' } },
+      30,
+      'viewer',
+    );
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            where,
+            {
+              OR: [
+                { updatedAt: { lt: new Date('2026-12-03T00:20:00.000Z') } },
+                { updatedAt: new Date('2026-12-03T00:20:00.000Z'), id: { lt: 't-prev' } },
+              ],
+            },
+          ],
+        },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: 31,
+      }),
+    );
+    expect(result.sortKeys.get('t-1')).toBe('2026-12-03T00:10:00.000Z');
+  });
+});

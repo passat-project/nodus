@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { TaskRef } from '@nodus/contracts';
 
+import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
@@ -72,5 +73,19 @@ export class TaskChatReaderProvider implements TaskChatReader {
     if (candidates.length === 0) return [];
     const viewer = await this.viewers.resolve({ id: userId, permissions: [] });
     return this.reads.visibleIds(candidates, visibleTasksWhere(viewer, 'all'));
+  }
+
+  /** Вправе ли пользователь добавлять наблюдателей в задачу (#440): видимость
+   *  задачи + матрица прав `canManageParticipants` (постановщик, ответственный,
+   *  `task.manage_any`). */
+  async canInviteObservers(
+    taskId: string,
+    user: { id: string; permissions: readonly string[] },
+  ): Promise<boolean> {
+    const viewer = await this.viewers.resolve(user);
+    if (!(await this.reads.isVisible(taskId, visibleTasksWhere(viewer, 'all')))) return false;
+    const task = await this.reads.findLiveRoster(taskId);
+    if (!task) return false;
+    return taskAccess(actorRoles(task, user.id), user.permissions).canManageParticipants;
   }
 }

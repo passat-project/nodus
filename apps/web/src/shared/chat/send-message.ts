@@ -20,6 +20,7 @@ import { chatKeys } from './chat-keys.js';
 import { cachedConversation } from './chat-queries.js';
 import { invalidateConversationLists } from './conversation-list-invalidation.js';
 import { composerSendErrorCode, useComposerErrors } from './composer-errors.js';
+import { useMentionInviteStore } from './mention-invite-store.js';
 import { enqueueSend } from './send-queue.js';
 
 /** Оптимистичная отправка (I4): мгновенно в кэш ленты/треда, откат при
@@ -258,6 +259,10 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         }
         return { ...old, items };
       });
+      // Подсказка приглашения упомянутых не-участников в наблюдатели (#440).
+      if (draftScope && server.mentionInvite && server.mentionInvite.users.length > 0) {
+        useMentionInviteStore.getState().set(draftScope, server.mentionInvite);
+      }
       // МОК-симуляция просмотров (#102 р.2) переехала с отправки на КВИТАНЦИЮ
       // просмотра (use-viewport-read.ts): собеседник «просматривает» видимое
       // по мере прокрутки — отложенный рефеч после собственной квитанции.

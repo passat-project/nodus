@@ -10,7 +10,7 @@ import {
   windowFieldKeys,
   windowItems,
 } from './transition-form.schemas.js';
-import type { TransitionBlockReason, WorkflowTransitionRules } from './workflow.schemas.js';
+import type { TransitionBlockReason, WorkflowValidatorDto } from './workflow.schemas.js';
 
 /**
  * Эффективное окно перехода (#380, Р4 плана): разделы настройки кнопки ∪
@@ -32,6 +32,9 @@ export interface EffectiveSectionLayout {
  *  показывает подпись по умолчанию для гейтового раздела). */
 export type EffectiveSection =
   | ({ kind: 'registration'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
+  | ({ kind: 'delivery_mail'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
+  | ({ kind: 'delivery_other'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
+  | ({ kind: 'confirm_actor'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
   | {
       kind: 'fields';
       hint?: string | null;
@@ -74,7 +77,7 @@ export type EffectiveSection =
 
 export function effectiveWindowSections(
   form: TransitionForm | null,
-  rules: Pick<WorkflowTransitionRules, 'validators'>,
+  rules: { validators: readonly WorkflowValidatorDto[] },
 ): EffectiveSection[] {
   const sections = new Map<TransitionFormSectionKind, EffectiveSection>();
   const ordered: EffectiveSection[] = [];
@@ -187,6 +190,11 @@ export function gateFixableBy(
     case 'decider_vacant':
       // Вакансия решающего (#433): окно не чинит — нужен обход с причиной.
       return null;
+    case 'records':
+    case 'formula':
+      // Проверка общей выборки (#635): чинится снаружи окна — принять записи
+      // или обойти с причиной.
+      return null;
   }
 }
 
@@ -195,6 +203,9 @@ export function gateFixableBy(
 export function requiredWindowSections(sections: readonly EffectiveSection[]): string[] {
   return sections.flatMap((section) => {
     if (section.kind === 'registration') return ['registration'];
+    if (section.kind === 'delivery_mail') return ['delivery_mail'];
+    if (section.kind === 'delivery_other') return ['delivery_other'];
+    if (section.kind === 'confirm_actor') return ['confirm_actor'];
     if (section.kind === 'comment' && section.required) return ['comment'];
     if (section.kind === 'result_messages' && section.required) return ['result_messages'];
     return [];

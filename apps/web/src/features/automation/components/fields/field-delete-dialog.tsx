@@ -81,6 +81,9 @@ export function FieldDeleteDialog({
     if (values.employee > 0) {
       parts.push(`${values.employee} ${plural(values.employee, e.employee)}`);
     }
+    if (values.registryRow > 0) {
+      parts.push(`${values.registryRow} ${plural(values.registryRow, e.registryRow)}`);
+    }
     return parts;
   });
   const formsLines = usage.flatMap((query) =>
@@ -100,6 +103,7 @@ export function FieldDeleteDialog({
       ...bindings.processTypes.map((t) => t.name),
       ...bindings.projectTypes.map((t) => t.name),
       ...bindings.nodeKinds.map((k) => k.name),
+      ...(bindings.registries ?? []).map((r) => r.name),
     ];
   });
   const companyFilled = usage.some((query) => query.data?.companyValue === true);

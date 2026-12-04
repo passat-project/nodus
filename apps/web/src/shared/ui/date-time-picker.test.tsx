@@ -229,4 +229,29 @@ describe('DateTimePicker: пикер времени — колесо и вста
     fireEvent.click(upBtn);
     expect(listbox.scrollTop).toBe(100);
   });
+
+  it('блокирует дни строго раньше minDate и не вызывает onChange при клике (#437)', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 20)}
+        onChange={onChange}
+        ariaLabel="Дата переработки"
+        withTime={false}
+        minDate="2026-12-15"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Дата переработки' }));
+
+    const pastDay = screen.getByRole('button', { name: '14' }) as HTMLButtonElement;
+    expect(pastDay.disabled).toBe(true);
+    fireEvent.click(pastDay);
+    expect(onChange).not.toHaveBeenCalled();
+
+    const allowedDay = screen.getByRole('button', { name: '15' }) as HTMLButtonElement;
+    expect(allowedDay.disabled).toBe(false);
+    fireEvent.click(allowedDay);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect((onChange.mock.calls[0]?.[0] as Date).getDate()).toBe(15);
+  });
 });

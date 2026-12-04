@@ -36,4 +36,12 @@ export interface LetterChatReader {
   /** Видимость письма той же функцией, что у карточки (Р7): невидимое —
    *  false без оракула (чат отвечает 404). */
   canView(letterId: string, viewer: LetterViewer): Promise<boolean>;
+
+  /** projectId живого письма (#634): шаг «Написать в чат» в канал проекта
+   *  записи. null — письма нет (удалено) или оно вне проекта. */
+  projectIdOf(letterId: string): Promise<string | null>;
+
+  /** Вправе ли сотрудник добавлять наблюдателей в письмо (плашка приглашения
+   *  после @упоминания не-участника в чате письма, #440). */
+  canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean>;
 }

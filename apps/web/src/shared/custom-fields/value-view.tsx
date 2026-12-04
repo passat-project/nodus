@@ -236,6 +236,7 @@ export function CustomFieldValueView({
     case 'task':
     case 'letter':
     case 'node':
+    case 'registry_row':
       return (
         <span className={cn(line, 'inline-flex max-w-full')}>
           <RefName

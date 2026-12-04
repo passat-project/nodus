@@ -113,4 +113,42 @@ describe('TaskCreatePolicy.assertComplete (#432, Р5)', () => {
       } as never),
     ).not.toThrow();
   });
+
+  it('assertDatesNotInPast (#437): отвергает дату раньше «сегодня компании» на границе суток', () => {
+    const { policy } = setup();
+    const fieldId = '33333333-3333-4333-8333-333333333333';
+    const t = type([slot({ key: `cf.${fieldId}`, minDate: 'today' })]);
+    // 2026-11-17T21:30:00Z — в Минске уже 2026-11-18
+    const afterMinskMidnight = new Date('2026-11-17T21:30:00.000Z');
+    expect(() =>
+      policy.assertDatesNotInPast(
+        t,
+        { title: 'Переработка', customFields: { [fieldId]: '2026-11-17' } } as never,
+        afterMinskMidnight,
+        'Europe/Minsk',
+      ),
+    ).toThrow(/Date fields cannot be earlier/);
+    // Та же дата «сегодня» проходит
+    expect(() =>
+      policy.assertDatesNotInPast(
+        t,
+        { title: 'Переработка', customFields: { [fieldId]: '2026-11-18' } } as never,
+        afterMinskMidnight,
+        'Europe/Minsk',
+      ),
+    ).not.toThrow();
+  });
+
+  it('assertComplete (#437): отклоняет пустое название без hideTitle и пропускает с hideTitle', () => {
+    const { policy } = setup();
+    const visibleTitleType = type([]);
+    expect(() => policy.assertComplete(visibleTitleType, { title: '   ' } as never)).toThrow(
+      /Task title is required/,
+    );
+    const hiddenTitleType = {
+      ...visibleTitleType,
+      creationForm: { fields: [], chips: [], hideTitle: true },
+    };
+    expect(() => policy.assertComplete(hiddenTitleType, { title: '' } as never)).not.toThrow();
+  });
 });

@@ -1,10 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   applyCreationPresets,
+  companyDate,
   CREATION_FORM_LIMITS,
   effectiveCreationForm,
   ErrorCode,
+  isTitleHidden,
   missingCreateFields,
+  pastDateCreateFields,
   type CreateTaskBody,
   type CreationFieldKey,
   type CreationForm,
@@ -17,6 +20,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { companyTimeZone } from '../../../core/time/company-time.js';
 
 /**
  * Политика создания задачи по типу (#432, Р4–Р6) — ОДНА точка для всех
@@ -49,9 +53,15 @@ export class TaskCreatePolicy {
     return applyCreationPresets(form, body);
   }
 
-  /** Обязательные поля формы, которых нет после умолчаний, — 422 (Р5). */
+  /** Обязательные поля формы (и название, если оно не скрыто), которых нет после умолчаний (#432, #437). */
   assertComplete(type: ProcessType, body: CreateTaskBody): void {
-    const missing = missingCreateFields(formOf(type), body, {
+    const form = formOf(type);
+    if (!isTitleHidden(form) && body.title.trim().length === 0) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Task title is required', {
+        field: 'title',
+      });
+    }
+    const missing = missingCreateFields(form, body, {
       // Ответственного ставит сервер (постановщик), если форма его не задала.
       defaultsFilled: new Set(['assignee']),
     });
@@ -60,6 +70,26 @@ export class TaskCreatePolicy {
       ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
       'Required creation fields are missing',
       { typeId: type.id, fields: missing, reason: 'create' },
+    );
+  }
+
+  /**
+   * Правило поля-даты «не раньше сегодня» (#437): проверяется только при
+   * создании по часовому поясу компании (`COMPANY_TIMEZONE`), чтобы одобрение
+   * на следующий день не ломало уже поданную заявку.
+   */
+  assertDatesNotInPast(
+    type: ProcessType,
+    body: CreateTaskBody,
+    now: Date = new Date(),
+    timeZone: string = companyTimeZone(),
+  ): void {
+    const past = pastDateCreateFields(formOf(type), body, now, timeZone);
+    if (past.length === 0) return;
+    throw new DomainException(
+      ErrorCode.PROCESS_TYPE_DATE_IN_PAST,
+      'Date fields cannot be earlier than company today',
+      { typeId: type.id, fields: past, minDate: companyDate(now, timeZone) },
     );
   }
 
@@ -91,4 +121,37 @@ export class TaskCreatePolicy {
 /** Эффективная форма типа: DTO уже несёт форму по умолчанию при `null`. */
 function formOf(type: ProcessType): CreationForm {
   return effectiveCreationForm(type.creationForm, type.category);
+}
+
+/**
+ * Проверка правила `minDate: 'today'` при ручной правке задачи (#437, security):
+ * проверяются ТОЛЬКО фактически изменённые непустые даты — прежняя дата,
+ * введённая при создании, не мешает одобрению или правке других полей на
+ * следующий день, но сдвинуть поле даты в прошлое через `PATCH /tasks/:id`
+ * больше нельзя (I8).
+ */
+export function assertPatchedDatesNotInPast(
+  type: ProcessType,
+  changed: { deadline?: string | null; customFields?: Record<string, unknown> },
+  now: Date = new Date(),
+  timeZone: string = companyTimeZone(),
+): void {
+  const past = pastDateCreateFields(
+    formOf(type),
+    {
+      title: '',
+      ...(changed.deadline ? { deadline: changed.deadline } : {}),
+      ...(changed.customFields
+        ? { customFields: changed.customFields as CreateTaskBody['customFields'] }
+        : {}),
+    },
+    now,
+    timeZone,
+  );
+  if (past.length === 0) return;
+  throw new DomainException(
+    ErrorCode.PROCESS_TYPE_DATE_IN_PAST,
+    'Date fields cannot be earlier than company today',
+    { typeId: type.id, fields: past, minDate: companyDate(now, timeZone) },
+  );
 }
