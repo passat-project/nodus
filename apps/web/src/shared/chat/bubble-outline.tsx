@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 
 import { UI_SCALE } from '../ui/ui-scale.js';
 
@@ -111,6 +112,47 @@ function measureLayer(el: SVGSVGElement): LayerGeom {
   };
 }
 
+/** Одинаковая ли геометрия слоя (без лишнего ререндера при повторном замере). */
+function sameGeom(a: LayerGeom | null, b: LayerGeom): boolean {
+  return a !== null && a.w === b.w && a.h === b.h && a.unit === b.unit;
+}
+
+/**
+ * Замер слоя с СИНХРОННЫМ применением до отрисовки кадра (#1241): обратный вызов
+ * ResizeObserver приходит после раскладки и до отрисовки, а обычный `setState`
+ * коммитится УЖЕ после кадра. При плавном росте пузыря (раскрытие расшифровки)
+ * заливка с хвостиком рисовалась по высоте прошлого кадра: хвостик подпрыгивал
+ * при раскрытии и проваливался при сворачивании (покадровый скринкаст компоновщика).
+ * `flushSync` коммитит новый силуэт в том же кадре, что и новая высота.
+ */
+function useLayerGeometry(layerRef: RefObject<SVGSVGElement | null>): LayerGeom | null {
+  const [geom, setGeom] = useState<LayerGeom | null>(null);
+  useEffect(() => {
+    const el = layerRef.current;
+    if (!el) return;
+    const apply = (sync: boolean): void => {
+      const next = measureLayer(el);
+      const update = (): void => setGeom((prev) => (sameGeom(prev, next) ? prev : next));
+      if (sync) flushSync(update);
+      else update();
+    };
+    // Первый замер — из эффекта (flushSync в жизненном цикле React запрещён).
+    apply(false);
+    // jsdom/старые среды без ResizeObserver: слой останется без геометрии —
+    // тесты рисование контура не проверяют.
+    if (typeof ResizeObserver === 'undefined') return;
+    const onResize = (): void => apply(true);
+    const observer = new ResizeObserver(onResize);
+    observer.observe(el);
+    window.addEventListener('resize', onResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
+  }, [layerRef]);
+  return geom;
+}
+
 /**
  * Слой рисуется для КАЖДОГО пузыря (без хвоста — чистая коробка). Заливка
  * тела пузыря остаётся CSS (фон пузыря), слой рисует только границу и
@@ -146,24 +188,7 @@ export function BubbleOutline({
 }) {
   const clipId = `bubble-clip-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const layerRef = useRef<SVGSVGElement>(null);
-  const [geom, setGeom] = useState<LayerGeom | null>(null);
-
-  useEffect(() => {
-    const el = layerRef.current;
-    if (!el) return;
-    const measure = () => setGeom(measureLayer(el));
-    measure();
-    // jsdom/старые среды без ResizeObserver: слой останется без геометрии —
-    // тесты рисование контура не проверяют.
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
+  const geom = useLayerGeometry(layerRef);
 
   return (
     <>
@@ -257,22 +282,7 @@ export function SelectSilhouetteRing({
 }) {
   const clipId = `bubble-sel-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const layerRef = useRef<SVGSVGElement>(null);
-  const [geom, setGeom] = useState<LayerGeom | null>(null);
-
-  useEffect(() => {
-    const el = layerRef.current;
-    if (!el) return;
-    const measure = () => setGeom(measureLayer(el));
-    measure();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, []);
+  const geom = useLayerGeometry(layerRef);
 
   return (
     <svg
