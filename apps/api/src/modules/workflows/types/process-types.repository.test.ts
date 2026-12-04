@@ -163,4 +163,67 @@ describe('ProcessTypesRepository.copyWorkflow — действия (#633)', () =
       }),
     });
   });
+
+  it('BIZ-10: копия маршрута переносит workflows.rules с ремапом stageId/toStageId и свежим UUID', async () => {
+    const workflow = {
+      create: vi.fn(async () => ({ id: 'wf-copy' })),
+      findUnique: vi.fn(async () => ({
+        rules: [
+          {
+            id: 'old-rule-id',
+            trigger: { kind: 'stage_entered', stageId: 's1' },
+            actions: [{ kind: 'move_stage', toStageId: 's1' }, 'plain-item'],
+          },
+          'raw-primitive',
+        ],
+      })),
+      update: vi.fn(async (arg: { where: { id: string }; data: { rules: unknown[] } }) => arg),
+    };
+    const tx = {
+      workflow,
+      workflowStage: { create: vi.fn(async () => ({ id: 'stage-copy' })) },
+      workflowTransition: { create: vi.fn(async () => ({})) },
+      workflowAction: { create: vi.fn(async () => ({})) },
+    };
+    const repo = new ProcessTypesRepository({} as never);
+
+    await repo.copyWorkflow(
+      tx as never,
+      {
+        id: 'wf-src',
+        stages: [
+          {
+            id: 's1',
+            code: null,
+            name: 'В работе',
+            color: 'success',
+            sortOrder: 0,
+            systemState: 'active',
+            outcome: null,
+            isInitial: true,
+            workflowId: 'wf-src',
+          },
+        ],
+        transitions: [],
+        actions: [],
+      } as never,
+      { name: 'Копия', publishedById: 'user', kind: 'task' },
+    );
+
+    expect(workflow.update).toHaveBeenCalledTimes(1);
+    const updateArg = workflow.update.mock.calls[0]![0] as {
+      where: { id: string };
+      data: { rules: unknown[] };
+    };
+    expect(updateArg.where).toEqual({ id: 'wf-copy' });
+    const firstRule = updateArg.data.rules[0] as {
+      id: string;
+      trigger: { stageId: string };
+      actions: unknown[];
+    };
+    expect(firstRule.id).not.toBe('old-rule-id');
+    expect(firstRule.trigger.stageId).toBe('stage-copy');
+    expect(firstRule.actions[0]).toEqual({ kind: 'move_stage', toStageId: 'stage-copy' });
+    expect(updateArg.data.rules[1]).toBe('raw-primitive');
+  });
 });
