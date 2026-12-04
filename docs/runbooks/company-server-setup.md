@@ -57,7 +57,10 @@ sudo mkdir -p /srv/nodus/{kit,desktop,backup,caddy}
 sudo chown -R "$USER:$USER" /srv/nodus && chmod 750 /srv/nodus
 
 sudo mkdir -p /opt/nodus-repo && sudo chown -R "$USER:$USER" /opt/nodus-repo
-git clone https://github.com/passat-project/nodus.git /opt/nodus-repo
+git clone --filter=blob:none --no-checkout https://github.com/passat-project/nodus.git /opt/nodus-repo
+git -C /opt/nodus-repo sparse-checkout init --cone
+git -C /opt/nodus-repo sparse-checkout set scripts infra docs/runbooks apps/desktop/src-tauri
+git -C /opt/nodus-repo checkout main
 
 cp /opt/nodus-repo/infra/caddy/Caddyfile.example /srv/nodus/caddy/Caddyfile
 cp /opt/nodus-repo/.env.example /srv/nodus/.env
@@ -66,7 +69,7 @@ chmod 600 /srv/nodus/.env
 
 Заполнить `/srv/nodus/.env` (строго ASCII-пароли, секреты `openssl rand -hex 32`):
 
-- `COMPOSE_PROFILES=office,caddy`
+- `COMPOSE_PROFILES=office,caddy` (на Docker Compose v5+ временно оставить `NODUS_TUNNEL_TOKEN=unused-caddy-profile`, т.к. Compose проверяет `:?` даже у неактивного профиля `tunnel`)
 - `NODUS_WEB_BIND=127.0.0.1`, `NODUS_WEB_MOCK=false`
 - `NODUS_DESKTOP_DIR=/srv/nodus/desktop`
 - `NODUS_CADDYFILE=/srv/nodus/caddy/Caddyfile`, `NODUS_DOMAIN=<portal-domain>`, `NODUS_PUBLIC_URL=https://<portal-domain>`
