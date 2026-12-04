@@ -14,7 +14,9 @@ import type { LetterAudienceService } from '../events/letter-audience.service.js
 import type { LetterFieldsValidator } from './letter-fields.validator.js';
 import type { LetterFieldsWriter } from './letter-fields.writer.js';
 import { roundParticipantIdsFromCustomFields } from './letters-outgoing.service.js';
-import type { LetterDetailRow, LettersRepository } from './letters.repository.js';
+import type { LettersRepository } from './letters.repository.js';
+
+type LetterDetailRow = NonNullable<Awaited<ReturnType<LettersRepository['findDetailById']>>>;
 
 /**
  * Синхронизирует участников раунда (`role: 'round'`) и открытый коллективный сбор

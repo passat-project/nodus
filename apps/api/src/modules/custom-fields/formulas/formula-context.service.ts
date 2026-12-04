@@ -1,7 +1,7 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import { FORMULA_LIMITS } from '@nodus/contracts';
-import type { FormulaResolver } from '@nodus/formula-engine';
+import type { FormulaRecord, FormulaResolver } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { DictionaryItemRef } from '../../dictionaries/ports/dictionary-reader.port.js';

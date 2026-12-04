@@ -43,7 +43,7 @@ export async function emitRegistryRowEvent(
   registry: { id: string; accessJson: unknown },
   row: RegistryRowEventMeta,
   actorId: string,
-  extra?: { fields?: readonly string[]; via?: string },
+  extra?: { fields?: readonly string[]; via?: unknown },
 ): Promise<void> {
   await eventBus.emit(
     tx,
