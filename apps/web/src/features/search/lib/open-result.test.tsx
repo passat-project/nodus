@@ -128,7 +128,7 @@ describe('открытие результата поиска (#952 Р12)', () =>
     }
   });
 
-  it('статья базы знаний открывается переходом на маршрут /kb/pages/$pageId (#1208)', () => {
+  it('статья базы знаний открывается переходом на маршрут /company/kb/pages/$pageId (#1208, #1239)', () => {
     const { result } = renderHook(() => useOpenSearchHit());
     act(() =>
       result.current({
@@ -146,7 +146,7 @@ describe('открытие результата поиска (#952 Р12)', () =>
       } as unknown as SearchHit),
     );
     expect(mocks.navigate).toHaveBeenCalledWith({
-      to: '/kb/pages/$pageId',
+      to: '/company/kb/pages/$pageId',
       params: { pageId: '66666666-6666-4666-8666-666666666666' },
     });
     expect(useSearchStore.getState()).toMatchObject({ open: false, query: '' });

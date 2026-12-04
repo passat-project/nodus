@@ -1,11 +1,17 @@
+import { BriefcaseBusiness, Building2 } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import { Permission, ui } from '@nodus/contracts';
 
 import { absencesAvailable } from '../../shared/api/absences-available.js';
-import { NAV_MODULES, RAIL_MODULES, visibleNavTabs } from './nav-registry.js';
+import { kbAvailable } from '../../shared/api/kb-available.js';
+import { isSplitWindowPath, NAV_MODULES, RAIL_MODULES, visibleNavTabs } from './nav-registry.js';
 
 vi.mock('../../shared/api/absences-available.js', () => ({
   absencesAvailable: vi.fn(() => false),
+}));
+
+vi.mock('../../shared/api/kb-available.js', () => ({
+  kbAvailable: vi.fn(() => false),
 }));
 
 /**
@@ -45,43 +51,93 @@ describe('реестр навигации: вкладка «Права дост�
     expect(tasks.tabs.map((tab) => tab.id)).not.toContain('access');
   });
 
-  it('«Сотрудники»: «Список» — дефолт, «Структура» — по view (#768)', () => {
-    const employees = NAV_MODULES.find((module) => module.id === 'employees')!;
-    expect(employees.tabs.map((tab) => tab.id)).toEqual([
-      'list',
+  it('«Компания» объединяет сотрудников, структуру, отсутствия, БЗ и права; иконки Company/CRM обновлены (#1239)', () => {
+    const company = NAV_MODULES.find((module) => module.id === 'company')!;
+    const crm = NAV_MODULES.find((module) => module.id === 'crm')!;
+    expect(company).toBeDefined();
+    expect(company.to).toBe('/company');
+    expect(company.icon).toBe(Building2);
+    expect(crm.icon).toBe(BriefcaseBusiness);
+    expect(NAV_MODULES.map((m) => m.id)).not.toContain('employees');
+    expect(NAV_MODULES.map((m) => m.id)).not.toContain('kb');
+
+    expect(company.tabs.map((tab) => tab.id)).toEqual([
+      'employees',
       'structure',
       'absences',
+      'kb',
       'access',
     ]);
-    const list = employees.tabs[0]!;
-    const structure = employees.tabs[1]!;
-    expect(list.isActive(new URLSearchParams(''), [])).toBe(true);
-    expect(list.isActive(new URLSearchParams('view=settings'), [])).toBe(true);
-    expect(list.isActive(new URLSearchParams('view=structure'), [])).toBe(false);
-    expect(structure.isActive(new URLSearchParams('view=structure'), [])).toBe(true);
-    expect(structure.isActive(new URLSearchParams('view=divisions'), [])).toBe(true);
-    expect(structure.isActive(new URLSearchParams(''), [])).toBe(false);
+    const tab = (id: string) => company.tabs.find((item) => item.id === id)!;
+    expect(tab('employees').isActive(new URLSearchParams(''), [], '/company')).toBe(true);
+    expect(tab('employees').isActive(new URLSearchParams('view=structure'), [], '/company')).toBe(
+      false,
+    );
+    expect(tab('structure').isActive(new URLSearchParams('view=structure'), [], '/company')).toBe(
+      true,
+    );
+    expect(tab('structure').isActive(new URLSearchParams(''), [], '/company')).toBe(false);
+
+    // Вкладка «База знаний» живёт на `/company/kb*` и включает splitWindow только там.
+    const kb = tab('kb');
+    expect(kb.to).toBe('/company/kb');
+    expect(kb.enabled).toBe(kbAvailable);
+    expect(kb.isActive(new URLSearchParams(''), [], '/company/kb')).toBe(true);
+    expect(kb.isActive(new URLSearchParams(''), [], '/company/kb/pages/123')).toBe(true);
+    expect(kb.isActive(new URLSearchParams(''), [], '/company')).toBe(false);
+    expect(tab('employees').isActive(new URLSearchParams(''), [], '/company/kb')).toBe(false);
+    expect(tab('access').isActive(new URLSearchParams('tab=access'), [], '/company/kb')).toBe(
+      false,
+    );
+
+    expect(isSplitWindowPath('/company')).toBe(false);
+    expect(isSplitWindowPath('/company/kb')).toBe(true);
+    expect(isSplitWindowPath('/company/kb/pages/123')).toBe(true);
+    expect(isSplitWindowPath('/chat')).toBe(true);
+    expect(isSplitWindowPath('/tasks')).toBe(false);
   });
 
-  it('«Сотрудники»: «Отсутствия» — по view=absences, пока модуль включён (#1097)', () => {
-    const employees = NAV_MODULES.find((module) => module.id === 'employees')!;
-    const tab = (id: string) => employees.tabs.find((item) => item.id === id)!;
+  it('«Компания»: «Отсутствия» и «База знаний» — по фичефлагам (#1097, #1239)', () => {
+    const company = NAV_MODULES.find((module) => module.id === 'company')!;
+    const tab = (id: string) => company.tabs.find((item) => item.id === id)!;
     const absences = tab('absences');
     expect(absences.search).toEqual({ view: 'absences' });
     expect(absences.enabled).toBe(absencesAvailable);
 
     vi.mocked(absencesAvailable).mockReturnValue(true);
-    expect(absences.isActive(new URLSearchParams('view=absences'), [])).toBe(true);
-    expect(tab('list').isActive(new URLSearchParams('view=absences'), [])).toBe(false);
+    vi.mocked(kbAvailable).mockReturnValue(true);
+    expect(visibleNavTabs(company, []).map((item) => item.id)).toEqual([
+      'employees',
+      'structure',
+      'absences',
+      'kb',
+      'access',
+    ]);
+    expect(absences.isActive(new URLSearchParams('view=absences'), [], '/company')).toBe(true);
+    expect(tab('employees').isActive(new URLSearchParams('view=absences'), [], '/company')).toBe(
+      false,
+    );
     // «Права доступа» раздела: остальные вкладки при tab=access неактивны.
-    expect(tab('access').isActive(new URLSearchParams('tab=access'), [])).toBe(true);
-    expect(tab('list').isActive(new URLSearchParams('tab=access'), [])).toBe(false);
-    expect(absences.isActive(new URLSearchParams('view=absences&tab=access'), [])).toBe(false);
+    expect(tab('access').isActive(new URLSearchParams('tab=access'), [], '/company')).toBe(true);
+    expect(tab('employees').isActive(new URLSearchParams('tab=access'), [], '/company')).toBe(
+      false,
+    );
+    expect(absences.isActive(new URLSearchParams('view=absences&tab=access'), [], '/company')).toBe(
+      false,
+    );
 
-    // Модуль выключен флагом: адрес остаётся «Списком» (страница снимет параметр).
+    // Модули выключены флагами: вкладки скрыты, а ?view=absences падает на «Сотрудники».
     vi.mocked(absencesAvailable).mockReturnValue(false);
-    expect(absences.isActive(new URLSearchParams('view=absences'), [])).toBe(false);
-    expect(tab('list').isActive(new URLSearchParams('view=absences'), [])).toBe(true);
+    vi.mocked(kbAvailable).mockReturnValue(false);
+    expect(visibleNavTabs(company, []).map((item) => item.id)).toEqual([
+      'employees',
+      'structure',
+      'access',
+    ]);
+    expect(absences.isActive(new URLSearchParams('view=absences'), [], '/company')).toBe(false);
+    expect(tab('employees').isActive(new URLSearchParams('view=absences'), [], '/company')).toBe(
+      true,
+    );
   });
 });
 

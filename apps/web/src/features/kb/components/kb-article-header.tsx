@@ -80,7 +80,7 @@ export function KbArticleHeader({
   /** Копирует постоянную ссылку на текущую статью в буфер обмена. */
   const copyLink = () => {
     if (!page) return;
-    const url = `${window.location.origin}/kb/pages/${page.id}`;
+    const url = `${window.location.origin}/company/kb/pages/${page.id}`;
     void navigator.clipboard
       .writeText(url)
       .then(() => toast.success(t.linkCopied))

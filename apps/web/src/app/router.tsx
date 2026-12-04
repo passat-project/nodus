@@ -98,8 +98,7 @@ const LettersPage = pageLoader(PAGE_IMPORTS.letters);
 const CounterpartiesPage = pageLoader(PAGE_IMPORTS.crm);
 const ProjectsPage = pageLoader(PAGE_IMPORTS.projects);
 const ChatPage = pageLoader(PAGE_IMPORTS.chat);
-const KbPage = pageLoader(PAGE_IMPORTS.kb);
-const EmployeesPage = pageLoader(PAGE_IMPORTS.employees);
+const CompanyPage = pageLoader(PAGE_IMPORTS.company);
 const AutomationPage = pageLoader(PAGE_IMPORTS.automation);
 const PortalSettingsPage = pageLoader(PAGE_IMPORTS.settings);
 
@@ -258,31 +257,29 @@ const chatConversationRoute = createRoute({
   component: ChatPage,
 });
 
-// Единый родительский маршрут `/kb` (#1219): переходы между `/kb`,
-// `/kb/spaces/$spaceId` и `/kb/pages/$pageId` не размонтируют `KbPage`,
-// сохраняя левое дерево и состояние при переключении баз знаний и статей.
-const kbRoute = createRoute({
+// Единый родительский маршрут `/company` (#1239): объединяет сотрудников,
+// структуру, отсутствия, базу знаний (`/company/kb*`) и общие права доступа.
+// Переходы внутри `/company/kb*` не размонтируют `CompanyRoute`/`KbPage` (#1219).
+const companyRoute = createRoute({
   getParentRoute: () => shellRoute,
-  path: '/kb',
-  component: KbPage,
+  path: '/company',
+  component: CompanyPage,
 });
-const kbIndexRoute = createRoute({
-  getParentRoute: () => kbRoute,
+const companyIndexRoute = createRoute({
+  getParentRoute: () => companyRoute,
   path: '/',
 });
-const kbSpaceRoute = createRoute({
-  getParentRoute: () => kbRoute,
-  path: '/spaces/$spaceId',
+const companyKbRoute = createRoute({
+  getParentRoute: () => companyRoute,
+  path: '/kb',
 });
-const kbPageRoute = createRoute({
-  getParentRoute: () => kbRoute,
-  path: '/pages/$pageId',
+const companyKbSpaceRoute = createRoute({
+  getParentRoute: () => companyRoute,
+  path: '/kb/spaces/$spaceId',
 });
-
-const employeesRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: '/employees',
-  component: EmployeesPage,
+const companyKbPageRoute = createRoute({
+  getParentRoute: () => companyRoute,
+  path: '/kb/pages/$pageId',
 });
 
 const automationRoute = createRoute({
@@ -345,8 +342,12 @@ const routeTree = rootRoute.addChildren([
     projectsRoute,
     chatRoute,
     chatConversationRoute,
-    kbRoute.addChildren([kbIndexRoute, kbSpaceRoute, kbPageRoute]),
-    employeesRoute,
+    companyRoute.addChildren([
+      companyIndexRoute,
+      companyKbRoute,
+      companyKbSpaceRoute,
+      companyKbPageRoute,
+    ]),
     automationRoute,
     settingsRoute,
     // Dev-галерея (#257): в прод-сборке `devUiRoute` = null → пустой спред.

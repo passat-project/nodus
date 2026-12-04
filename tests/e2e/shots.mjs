@@ -16,7 +16,7 @@ const routes = [
   ['letters', '/letters'],
   ['projects', '/projects'],
   ['chat', '/chat'],
-  ['employees', '/employees'],
+  ['company', '/company'],
 ];
 const widths = [1280, 1600, 1920];
 

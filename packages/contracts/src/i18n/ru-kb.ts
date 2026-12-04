@@ -30,7 +30,7 @@ export const kbStrings = {
   linkSpaceDialogTitle: 'Подключить корпоративную базу',
   linkSpaceEmpty: 'Нет доступных корпоративных баз для подключения',
   unlinkSpace: 'Отключить от проекта',
-  openFullModule: 'Открыть в разделе «База знаний»',
+  openFullModule: 'Открыть в «Базе знаний»',
   backToProjectSpace: 'К базе проекта',
   projectSpaceShort: 'База проекта',
   // Дерево и поиск
@@ -150,7 +150,7 @@ export const kbStrings = {
     warning: 'Предупреждение',
   },
   slashMenuTitle: 'Вставить блок',
-  linkPrompt: 'Введите адрес ссылки (https://… или /kb/pages/…)',
+  linkPrompt: 'Введите адрес ссылки (https:// или /company/kb/pages/)',
   // Конфликт версий и уход с несохранённым
   versionConflictTitle: 'Статью уже обновил другой сотрудник',
   versionConflictHint:

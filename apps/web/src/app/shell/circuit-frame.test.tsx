@@ -96,7 +96,7 @@ const SHELL_ROWS: Record<string, number> = {
   '/home': 100,
   '/tasks': 140,
   '/chat': 400,
-  '/employees': 600,
+  '/company': 600,
 };
 
 /** Синтетический шелл ОДИН раз: топбар, мягкая рама, порты всех модулей.

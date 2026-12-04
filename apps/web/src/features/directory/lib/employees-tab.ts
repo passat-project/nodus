@@ -1,30 +1,26 @@
 /**
- * Вкладки модуля «Сотрудники» (#768, вердикт владельца 12.11.2026):
- * «Список» (дефолт) и «Структура» (управленческая оргструктура).
- * Старые адреса нормализуются заменой URL: `?view=divisions` и
- * `?view=subordination` → `?view=structure`; `?view=settings` и неизвестный
- * `view` → «Список» (параметр снимается, остальные параметры — например
- * `cards` — сохраняются).
+ * Вкладки модуля сотрудников внутри раздела «Компания» (#768, #1239):
+ * «Сотрудники» (дефолт, без параметра `view`) и «Структура» (`?view=structure`).
+ * Неизвестный `view` (в т.ч. `absences` при выключенном флаге) сбрасывается
+ * на дефолтную вкладку, сохраняя остальные параметры URL (`cards`).
  */
 export type EmployeesTab = 'list' | 'structure';
 
+/** Определяет активную вкладку сотрудников по query-параметру `view`. */
 export function resolveEmployeesTab(view: string | undefined): EmployeesTab {
-  return view === 'structure' || view === 'divisions' || view === 'subordination'
-    ? 'structure'
-    : 'list';
+  return view === 'structure' ? 'structure' : 'list';
 }
 
-/** Канонический адрес вкладки: у «Списка» параметра view нет. */
+/** Канонический адрес вкладки: у списка сотрудников параметра `view` нет. */
 export function employeesTabSearch(tab: EmployeesTab): Record<string, string> {
   return tab === 'structure' ? { view: 'structure' } : {};
 }
 
 /**
- * Нужна ли замена URL: возвращает каноническое значение `view` (undefined —
- * параметр снять) или null, если адрес уже канонический. `?view=list` —
- * допустимый синоним дефолта (старые закладки не дёргаем).
+ * Нужна ли нормализация URL: возвращает `null`, если адрес канонический
+ * (`view` отсутствует или равен `'structure'`), иначе `undefined` (снять параметр).
  */
-export function canonicalEmployeesView(view: string | undefined): string | null | undefined {
-  if (view === undefined || view === 'list' || view === 'structure') return null;
-  return resolveEmployeesTab(view) === 'structure' ? 'structure' : undefined;
+export function canonicalEmployeesView(view: string | undefined): null | undefined {
+  if (view === undefined || view === 'structure') return null;
+  return undefined;
 }

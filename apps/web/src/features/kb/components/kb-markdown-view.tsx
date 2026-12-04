@@ -210,7 +210,7 @@ export const KbMarkdownView = memo(function KbMarkdownView({
           hr: () => <hr className="my-5 border-border" />,
           a: ({ href, children }) => {
             if (!href) return <span>{children}</span>;
-            const kbPageMatch = /^\/kb\/pages\/([0-9a-f-]{36})$/i.exec(href);
+            const kbPageMatch = /^\/company\/kb\/pages\/([0-9a-f-]{36})$/i.exec(href);
             const isCardLink =
               /^\?cards=(task|letter|project|employee|messenger):[0-9a-f-]{36}$/i.test(href);
             const isAnchor = href.startsWith('#');

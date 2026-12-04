@@ -118,13 +118,13 @@ export function AbsencesTodayWidget({
             tabIndex={!isEditing ? 0 : undefined}
             onClick={() => {
               if (!isEditing) {
-                void navigate({ to: '/employees', search: { view: 'absences' } as never });
+                void navigate({ to: '/company', search: { view: 'absences' } as never });
               }
             }}
             onKeyDown={(e) => {
               if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
-                void navigate({ to: '/employees', search: { view: 'absences' } as never });
+                void navigate({ to: '/company', search: { view: 'absences' } as never });
               }
             }}
             className={cn(

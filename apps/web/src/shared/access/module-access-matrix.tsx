@@ -55,11 +55,21 @@ function columnsOf(
  * «Управлять ролями и правами» — только просмотр с видимой подсказкой.
  * У раздела без прав вкладки нет вовсе — компонент возвращает null.
  */
-export function ModuleAccessMatrix({ module }: { module: AccessModule }) {
-  const rows = useMemo(() => catalogRows(module), [module]);
+export function ModuleAccessMatrix({
+  module,
+  hiddenPermissions,
+}: {
+  module: AccessModule;
+  /** Права модулей, выключенных фичефлагом (I10): скрываются из таблицы и массовых действий. */
+  hiddenPermissions?: ReadonlySet<Permission>;
+}) {
+  const rows = useMemo(() => catalogRows(module, hiddenPermissions), [module, hiddenPermissions]);
   const modulePermissions = useMemo(
-    () => permissionsOfModule(module).map((entry) => entry.permission),
-    [module],
+    () =>
+      permissionsOfModule(module)
+        .filter((entry) => !hiddenPermissions?.has(entry.permission))
+        .map((entry) => entry.permission),
+    [module, hiddenPermissions],
   );
   const canManage = useCanManageRoles();
   const actorPermissions = useAuthStore((s) => s.user?.permissions) ?? NO_PERMISSIONS;

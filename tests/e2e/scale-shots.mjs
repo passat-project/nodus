@@ -125,7 +125,7 @@ if (mode === 'full') {
   });
 
   // Сотрудники (#768): дефолт — «Список»; структура — отдельной вкладкой.
-  await page.goto(`${base}/employees`);
+  await page.goto(`${base}/company`);
   await shot('employees-list', 1200);
   await tryStep('employee-card', async () => {
     await page.locator('[role="row"]').nth(1).locator('span.truncate').first().click();

@@ -39,7 +39,7 @@ export function useOpenSearchHit() {
           openCardViaBridge({ kind: 'employee', id: hit.id });
           return;
         case 'kb_page':
-          void navigate({ to: '/kb/pages/$pageId', params: { pageId: hit.id } });
+          void navigate({ to: '/company/kb/pages/$pageId', params: { pageId: hit.id } });
           return;
         case 'message': {
           const { conversationId, messageId, threadRootId } = hit.meta;

@@ -108,7 +108,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
                 onOpenSpaceSettings={onOpenSettings}
                 onOpenFullModule={() =>
                   void navigate({
-                    to: '/kb/spaces/$spaceId',
+                    to: '/company/kb/spaces/$spaceId',
                     params: { spaceId: resolvedSpaceId },
                   })
                 }

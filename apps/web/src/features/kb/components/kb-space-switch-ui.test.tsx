@@ -103,7 +103,7 @@ describe('Переключение баз знаний без мигания (#1
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledTimes(1);
       expect(navMocks.navigate).toHaveBeenCalledWith({
-        to: '/kb/pages/$pageId',
+        to: '/company/kb/pages/$pageId',
         params: { pageId: projectPageId },
       });
     });
@@ -123,7 +123,7 @@ describe('Переключение баз знаний без мигания (#1
     ).toBeGreaterThan(0);
   });
 
-  it('при пустом дереве или ошибке предзагрузки переходит на /kb/spaces/$spaceId', async () => {
+  it('при пустом дереве или ошибке предзагрузки переходит на /company/kb/spaces/$spaceId', async () => {
     loginKbAdmin();
     navMocks.params = { pageId: '00000000-0000-4000-8000-00000000b102' };
 
@@ -150,7 +150,7 @@ describe('Переключение баз знаний без мигания (#1
 
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledWith({
-        to: '/kb/spaces/$spaceId',
+        to: '/company/kb/spaces/$spaceId',
         params: { spaceId: MOCK_KB_PROJECT_SPACE_ID },
       });
     });
@@ -168,7 +168,7 @@ describe('Переключение баз знаний без мигания (#1
 
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledWith({
-        to: '/kb/spaces/$spaceId',
+        to: '/company/kb/spaces/$spaceId',
         params: { spaceId: MOCK_KB_PROJECT_SPACE_ID },
       });
     });

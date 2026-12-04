@@ -258,7 +258,7 @@ describe('Диалог БЗ, вкладка проекта, тулбар/слэ�
     Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
     const onNavigatePage = vi.fn();
     const md = [
-      '[Другая статья](/kb/pages/00000000-0000-4000-8000-00000000b103)',
+      '[Другая статья](/company/kb/pages/00000000-0000-4000-8000-00000000b103)',
       '',
       '[Задача](?cards=task:00000000-0000-4000-8000-00000000a001)',
       '',

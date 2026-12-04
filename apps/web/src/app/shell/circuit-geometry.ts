@@ -8,7 +8,7 @@
 // circuit-geometry.test.ts.
 import { orthPath, snapPx, type NodeEdgePoint } from '@nodus/ui/components/node-edge';
 
-import { navModuleForPath } from './nav-registry.js';
+import { isSplitWindowPath, navModuleForPath } from './nav-registry.js';
 import { RAIL_TRUNK_X, MODULE_PORT_R } from './node-rail.js';
 
 /** Custom-событие «перемерь контур»: его шлёт хром, который меняется БЕЗ
@@ -142,10 +142,10 @@ export function measureCircuit(pathname = '/', cardMode = false): CircuitGeometr
     tabs,
     leftNode,
     rightEdge: frameRect ? frameRect.right : document.documentElement.clientWidth,
-    // Окна-сплиты (мессенджер, Автоматизация — флаг реестра навигации): ось =
+    // Окна-сплиты (мессенджер, Автоматизация, База знаний в «Компании»): ось =
     // ещё и верхняя граница окна — на всю ширину рамы; остальные модули:
     // связь до последнего подмодуля (вердикт 14.09.2026).
-    axisFull: navModuleForPath(pathname)?.splitWindow === true,
+    axisFull: isSplitWindowPath(pathname),
     // Главная (подмодулей нет): связь доводится до ЛЕВОГО КРАЯ мягкой области
     // и заканчивается на нём терминальной точкой (вердикт владельца вечером
     // 14.09.2026: «довести связь до мягкой области и там в точку
