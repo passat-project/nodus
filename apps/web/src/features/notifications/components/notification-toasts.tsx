@@ -51,7 +51,9 @@ function ToastColumn() {
   // (письмо открыто/уведомление прочитано в другой вкладке), карточка не
   // висит бесконечно. Тот же ключ сводки, что у заголовка вкладки — один
   // запрос; WS notification.read/dispatch держит кэш свежим.
-  useActionsFollowJournal();
+  const summary = useNotificationSummary();
+  useActionsFollowJournal(summary.data);
+  const attention = summary.data?.attention;
 
   return (
     <div
@@ -60,7 +62,7 @@ function ToastColumn() {
       data-notification-toasts
       className="pointer-events-none absolute top-[calc(3.5rem+14px)] right-4 z-[70] flex w-[360px] flex-col gap-[5px]"
     >
-      {actions.count > 0 && <ActionsToast />}
+      {actions.count > 0 && attention !== 0 && <ActionsToast count={attention ?? actions.count} />}
       {personal.map((toast) => (
         <PersonalToastCard
           key={toast.key}
@@ -183,8 +185,9 @@ function PersonalToastCard({
   );
 }
 
-function ActionsToast() {
-  const actions = useNotificationsToastStore((s) => s.actions);
+/** Сводная карточка «Требуют внимания»: число — внимание из сводки журнала
+ *  (#1233), а не количество срабатываний лейна `actions`. */
+function ActionsToast({ count }: { count: number }) {
   const dismiss = useNotificationsToastStore((s) => s.dismissActions);
   return (
     <div className="node-panel shadow-sm pointer-events-auto relative flex items-center gap-2.5 p-2">
@@ -194,7 +197,7 @@ function ActionsToast() {
       <span className="min-w-0 flex-1 truncate text-[13px] leading-4 font-semibold">
         {ui.notifications.toastActionsSummary}
         <span className="ml-1.5 font-mono text-[12px] text-muted-foreground tabular-nums">
-          {actions.count}
+          {count}
         </span>
       </span>
       {/* mr-5 — clearance абсолютного крестика у правого края. */}
@@ -227,9 +230,8 @@ function ActionsToast() {
  * карточка гаснет (локальный счётчик раньше висел бесконечно после
  * прочтения источника в другой вкладке/разделе).
  */
-function useActionsFollowJournal(): void {
+function useActionsFollowJournal(summary: { attention: number } | undefined): void {
   const syncWithAttention = useNotificationsToastStore((s) => s.syncWithAttention);
-  const { data: summary } = useNotificationSummary();
   useEffect(() => {
     if (summary) syncWithAttention(summary.attention);
   }, [summary, syncWithAttention]);

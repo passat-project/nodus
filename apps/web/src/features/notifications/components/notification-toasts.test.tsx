@@ -76,6 +76,13 @@ describe('NotificationToasts: сводная следует журналу (#616
     });
     expect(useNotificationsToastStore.getState().actions.count).toBe(1);
   });
+
+  it('показывает число непрочитанных из сводки, а не число срабатываний (#1233)', () => {
+    summary.attention = 9;
+    mountToasts();
+    expect(screen.getByText('9')).toBeTruthy();
+    expect(screen.queryByText('1')).toBeNull();
+  });
 });
 
 describe('NotificationToasts: клик ведёт к источнику', () => {
