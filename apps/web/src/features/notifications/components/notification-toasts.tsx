@@ -17,6 +17,7 @@ import {
 import { useNotificationSummary } from '../api/notifications-api.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { usePauseEscalation } from '../model/use-pause-escalation.js';
+import { formatCount } from '../model/group-notifications.js';
 
 /**
  * Тост-контур (#100, вердикты 30.09; геометрия — #1038): личный стак
@@ -186,7 +187,8 @@ function PersonalToastCard({
 }
 
 /** Сводная карточка «Требуют внимания»: число — внимание из сводки журнала
- *  (#1233), а не количество срабатываний лейна `actions`. */
+ *  (#1233), отформатированное как на колокольчике (`formatCount`, cap «999+»),
+ *  а не количество срабатываний лейна `actions`. */
 function ActionsToast({ count }: { count: number }) {
   const dismiss = useNotificationsToastStore((s) => s.dismissActions);
   return (
@@ -197,7 +199,7 @@ function ActionsToast({ count }: { count: number }) {
       <span className="min-w-0 flex-1 truncate text-[13px] leading-4 font-semibold">
         {ui.notifications.toastActionsSummary}
         <span className="ml-1.5 font-mono text-[12px] text-muted-foreground tabular-nums">
-          {count}
+          {formatCount(count)}
         </span>
       </span>
       {/* mr-5 — clearance абсолютного крестика у правого края. */}
