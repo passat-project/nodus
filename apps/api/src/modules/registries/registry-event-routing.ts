@@ -1,6 +1,7 @@
-import { REGISTRY_EVENTS } from '@nodus/contracts';
+import { ErrorCode, REGISTRY_EVENTS } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import { parseRegistryAccess } from './registry-access.service.js';
 import type { RegistryRowsRepository } from './registry-rows.repository.js';
@@ -82,4 +83,28 @@ export async function lockAndReloadRegistryRows<T extends { id: string }>(
   return lockedIds
     .map((id) => byId.get(id) as T | undefined)
     .filter((row): row is T => Boolean(row));
+}
+
+/** Проверяет, что реестр не архивирован и у пользователя есть требуемое право записи (I5). */
+export function assertRegistryRowActionAllowed(
+  registry: { archivedAt: Date | null },
+  allowed: boolean,
+  forbiddenMessage: string,
+): void {
+  if (registry.archivedAt) {
+    throw new DomainException(ErrorCode.REGISTRY_ARCHIVED, 'Registry is archived', undefined, 409);
+  }
+  if (!allowed) {
+    throw DomainException.forbidden(forbiddenMessage);
+  }
+}
+
+/** Единое исключение 404 для отсутствующей или недоступной строки реестра (I5). */
+export function registryRowNotFound(): DomainException {
+  return new DomainException(
+    ErrorCode.REGISTRY_NOT_FOUND,
+    'Registry row not found',
+    undefined,
+    404,
+  );
 }

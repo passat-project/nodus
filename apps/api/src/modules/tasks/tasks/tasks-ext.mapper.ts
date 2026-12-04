@@ -36,3 +36,19 @@ export function mapTaskExportRow(row: Record<string, unknown>): TaskExportRow {
     decidedAt: row.decidedAt instanceof Date ? row.decidedAt : null,
   };
 }
+
+/** Значение колонки сортировки → JSON-совместимое для курсора. */
+export function normalizeSortValue(value: unknown): string | number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number' || typeof value === 'string') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'bigint') return Number(value);
+  return String(value);
+}
+
+/** Нормализует ключ группировки (в т.ч. `timestamptz` в ISO-8601, CTR-06). */
+export function normalizeGroupKey(value: unknown): string | number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number' || typeof value === 'string') return value;
+  return value instanceof Date ? value.toISOString() : String(value);
+}

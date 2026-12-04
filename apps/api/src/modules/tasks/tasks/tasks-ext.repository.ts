@@ -20,7 +20,12 @@ import {
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { taskListInclude, type TaskListRow } from './task-row.js';
-import { mapTaskExportRow, type TaskExportRow } from './tasks-ext.mapper.js';
+import {
+  mapTaskExportRow,
+  normalizeGroupKey,
+  normalizeSortValue,
+  type TaskExportRow,
+} from './tasks-ext.mapper.js';
 
 /** «Кто решил/когда» (#435): последнее решение человека по журналу переходов
  * (общий журнал ADR-0024 п.4 — plain UUID по конструктору сущностей, здесь
@@ -326,19 +331,4 @@ export class TasksExtRepository {
 
 function aliasAs(expr: Prisma.Sql, alias: string): Prisma.Sql {
   return Prisma.sql`(${expr}) AS ${Prisma.raw(`"${alias}"`)}`;
-}
-
-/** Значение колонки сортировки → JSON-совместимое для курсора. */
-function normalizeSortValue(value: unknown): string | number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number' || typeof value === 'string') return value;
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'bigint') return Number(value);
-  return String(value);
-}
-
-function normalizeGroupKey(value: unknown): string | number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number' || typeof value === 'string') return value;
-  return value instanceof Date ? value.toISOString() : String(value);
 }

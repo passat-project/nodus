@@ -32,7 +32,11 @@ import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { RegistryAccessService } from './registry-access.service.js';
-import { emitRegistryRowEvent } from './registry-event-routing.js';
+import {
+  assertRegistryRowActionAllowed,
+  emitRegistryRowEvent,
+  registryRowNotFound,
+} from './registry-event-routing.js';
 import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
 import {
   assertRequiredFormSlots,
@@ -179,17 +183,7 @@ export class RegistryRowsService {
     body: UpdateRegistryRowBody,
   ): Promise<RegistryRow> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
-    if (registry.archivedAt) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_ARCHIVED,
-        'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-    if (!viewer.canEdit) {
-      throw DomainException.forbidden('No edit access to registry');
-    }
+    assertRegistryRowActionAllowed(registry, viewer.canEdit, 'No edit access to registry');
 
     const defs = await this.cfRegistry.definitions({
       target: { kind: 'registry_kind', id: registry.id },
@@ -275,14 +269,7 @@ export class RegistryRowsService {
         updated = await this.rows.updateCustomFields(rowId, next as Prisma.InputJsonValue, tx);
       } catch (error) {
         // Конкурентное удаление строки (P2025) → штатный 404 вместо 500 (DATA-03).
-        if ((error as { code?: string }).code === 'P2025') {
-          throw new DomainException(
-            ErrorCode.REGISTRY_NOT_FOUND,
-            'Registry row not found',
-            undefined,
-            404,
-          );
-        }
+        if ((error as { code?: string }).code === 'P2025') throw registryRowNotFound();
         throw error;
       }
       // BIZ-08: синхронная материализация формул привязки после правки колонок.
@@ -321,27 +308,12 @@ export class RegistryRowsService {
   /** Удаление строки реестра (номер счётчика в `number_assignments` не освобождается). */
   async deleteRow(user: AuthUser, registryId: string, rowId: string): Promise<void> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
-    if (registry.archivedAt) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_ARCHIVED,
-        'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-    if (!viewer.canDelete) {
-      throw DomainException.forbidden('No delete access to registry');
-    }
+    assertRegistryRowActionAllowed(registry, viewer.canDelete, 'No delete access to registry');
 
     await this.txRunner.run(async (tx) => {
       const current = await this.rows.findById(registry.id, rowId, tx);
       if (!current || !(await this.access.isRowContextVisible(current, user, { fresh: true }))) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_NOT_FOUND,
-          'Registry row not found',
-          undefined,
-          404,
-        );
+        throw registryRowNotFound();
       }
       await this.formulaCells.cleanupHost(tx, 'registry_row', rowId);
       await this.rows.deleteById(rowId, tx);

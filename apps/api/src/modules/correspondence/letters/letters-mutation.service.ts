@@ -2,7 +2,6 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
-  sameCustomFieldValue,
   type AuthUser,
   type LetterDetail,
   type UpdateLetterBody,
@@ -37,7 +36,11 @@ import {
   hasIncomingOnlyFields,
   registrationValuesOf,
 } from './letter-query-where.js';
-import { syncOutgoingRoundParticipants } from './letter-mutation.helpers.js';
+import {
+  assertLetterUpdateGuards,
+  emitLetterParticipantsAdded,
+  syncOutgoingRoundParticipants,
+} from './letter-mutation.helpers.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -98,55 +101,14 @@ export class LettersMutationService {
         today,
         user,
       );
-      // BIZ-06.1 (решение A1): при наличии/смене секретного проекта или состава людей
-      // проверяем всех ключевых участников письма на принадлежность этому проекту.
-      const effectiveProjectId =
-        data.projectId !== undefined ? (data.projectId as string | null) : fresh.projectId;
-      if (effectiveProjectId) {
-        const nextCfForCheck = (data.customFields ?? fresh.customFields ?? {}) as Record<
-          string,
-          unknown
-        >;
-        const nextAddressee =
-          data.addresseeId !== undefined ? (data.addresseeId as string | null) : fresh.addresseeId;
-        await this.validator.assertSecretProjectMembers?.(
-          effectiveProjectId,
-          [
-            nextAddressee,
-            fresh.executorId,
-            fresh.resolverId,
-            ...roundParticipantIdsFromCustomFields(nextCfForCheck),
-          ],
-          tx,
-        );
-      }
-      // Формульная ячейка руками не пишется (решение владельца по #660):
-      // значение в атрибут со своей формулой или формулой типа — 422. Проверка
-      // только РЕАЛЬНО изменённых ключей: повтор того же значения из окна
-      // ошибкой не становится.
-      const requested = body.customFields ?? {};
-      const changedKeys =
-        Object.keys(requested).length === 0
-          ? []
-          : Object.keys(requested).filter(
-              (fieldId) =>
-                !sameCustomFieldValue(
-                  (fresh.customFields as Record<string, unknown> | null)?.[fieldId],
-                  requested[fieldId],
-                ),
-            );
-      const locked =
-        changedKeys.length > 0
-          ? await this.fields.lockedFieldIds(tx, id, changedKeys)
-          : new Set<string>();
-      if (locked.size > 0) {
-        throw new DomainException(
-          ErrorCode.FORMULA_CELL_LOCKED,
-          'Formula cell value is computed by its formula',
-          { fields: [...locked] },
-          422,
-        );
-      }
+      await assertLetterUpdateGuards(
+        { validator: this.validator, fields: this.fields },
+        tx,
+        id,
+        fresh,
+        data,
+        body.customFields,
+      );
       // «Приложенные письма» (#461, Р3): правка набором; история — счётчиком
       // строк, только если набор реально изменился.
       let attachedRows: LetterAttachedRefInput[] | null = null;
@@ -283,16 +245,15 @@ export class LettersMutationService {
   private async addOneParticipant(user: AuthUser, id: string, userId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
-      const created = await this.repo.addParticipant(tx, id, userId);
-      if (created) {
+      if (await this.repo.addParticipant(tx, id, userId)) {
         const fresh = await this.repo.findDetailById(id, tx);
-        const routing =
-          this.audience && fresh ? await this.audience.routingFor(fresh, tx, [userId]) : {};
-        await this.eventBus.emit(
+        await emitLetterParticipantsAdded(
+          { eventBus: this.eventBus, audience: this.audience },
           tx,
-          CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          { letterId: id, added: [userId], removed: [], ...routing },
-          { actorId: user.id, aggregateType: 'letter', aggregateId: id },
+          user.id,
+          id,
+          fresh,
+          [userId],
         );
       }
     });
@@ -335,20 +296,14 @@ export class LettersMutationService {
         if (await this.repo.addParticipant(tx, id, userId, role)) added.push(userId);
       }
       if (added.length > 0) {
-        const routing = this.audience ? await this.audience.routingFor(fresh, tx, added) : {};
-        await this.eventBus.emit(
+        await emitLetterParticipantsAdded(
+          { eventBus: this.eventBus, audience: this.audience },
           tx,
-          CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          {
-            letterId: id,
-            added,
-            removed: [],
-            role,
-            regNumber: fresh.regNumber,
-            subject: fresh.subject,
-            ...routing,
-          },
-          { actorId: user.id, aggregateType: 'letter', aggregateId: id },
+          user.id,
+          id,
+          fresh,
+          added,
+          { role, regNumber: fresh.regNumber, subject: fresh.subject },
         );
       }
     });
