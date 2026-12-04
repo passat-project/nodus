@@ -44,6 +44,8 @@ export interface TranscriptScrollPlan {
   initialBottomGap: number;
   /** Держать низ ленты на каждом кадре (раскрытие последнего сообщения). */
   snapToBottom: boolean;
+  /** Лента уже у самого дна: низ прижимается точным дробным максимумом браузера. */
+  pinBottom: boolean;
 }
 
 /**
@@ -80,16 +82,23 @@ export function computeTranscriptTargetScrollTop(
 }
 
 /**
- * Находит вьюпорт ленты — ближайший предок с вертикальной прокруткой
- * (`overflow-y: auto|scroll|overlay`), даже если сейчас лента ещё не переполнена:
- * удержание должно работать и в коротком чате, который станет прокручиваемым
- * по ходу раскрытия.
+ * Находит вьюпорт ленты: в первую очередь — явный слот примитива
+ * `message-scroller-viewport` (не путается с промежуточными контейнерами, у которых
+ * `overflow-x` превращает `overflow-y` в `auto`), иначе — ближайший реально
+ * прокручиваемый предок (ленты вне примитива, тестовые стенды).
  */
 export function findScrollableFeedViewport(element: HTMLElement | null): HTMLElement | null {
+  const slot = element?.closest<HTMLElement>('[data-slot="message-scroller-viewport"]');
+  if (slot) return slot;
   let node = element?.parentElement ?? null;
   while (node) {
     const oy = window.getComputedStyle(node).overflowY;
-    if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') return node;
+    if (
+      (oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      return node;
+    }
     node = node.parentElement;
   }
   return null;
@@ -101,7 +110,48 @@ const holdCounts = new WeakMap<HTMLElement, number>();
 /** Пустышка вместо `scrollTo` на время удержания: глушит программные доводки библиотеки. */
 const noopScrollTo = (() => undefined) as HTMLElement['scrollTo'];
 
-/** Снимает перехват `scrollTo`, когда закончилось последнее удержание вьюпорта. */
+/** Штатный дескриптор `scrollTop` из цепочки прототипов (Element.prototype). */
+function nativeScrollTopDescriptor(el: HTMLElement): PropertyDescriptor | undefined {
+  let proto: object | null = Object.getPrototypeOf(el);
+  while (proto) {
+    const desc = Object.getOwnPropertyDescriptor(proto, 'scrollTop');
+    if (desc) return desc;
+    proto = Object.getPrototypeOf(proto);
+  }
+  return undefined;
+}
+
+/**
+ * Запирает программную прокрутку вьюпорта для всех, кроме анимации:
+ * - `scrollTo` — пустышка (доводка «к дну при остатке ≤ 8 px» примитива);
+ * - запись `scrollTop` — игнорируется: примитив пишет ЦЕЛЫЙ низ
+ *   (`scrollHeight - clientHeight` округлены), и на масштабе 1.25 низ пузыря
+ *   дрожал на ±0,5 px относительно sticky-аватара (замер по кадрам, #1241).
+ * Чтение `scrollTop` и прокрутка пользователем (колесо, бегунок) работают штатно.
+ * Возвращает писателя для анимации (в обход замка).
+ */
+function lockProgrammaticScroll(viewport: HTMLElement): (value: number) => void {
+  const desc = nativeScrollTopDescriptor(viewport);
+  const write = (value: number): void => {
+    if (desc?.set) desc.set.call(viewport, value);
+    else viewport.scrollTop = value;
+  };
+  const count = holdCounts.get(viewport) ?? 0;
+  holdCounts.set(viewport, count + 1);
+  if (count === 0) {
+    viewport.scrollTo = noopScrollTo;
+    if (desc?.get && desc.set) {
+      Object.defineProperty(viewport, 'scrollTop', {
+        configurable: true,
+        get: () => desc.get?.call(viewport) as number,
+        set: () => undefined,
+      });
+    }
+  }
+  return write;
+}
+
+/** Снимает замок прокрутки, когда закончилось последнее удержание вьюпорта. */
 function releaseScrollToGuard(viewport: HTMLElement): void {
   const left = (holdCounts.get(viewport) ?? 1) - 1;
   if (left > 0) {
@@ -109,29 +159,32 @@ function releaseScrollToGuard(viewport: HTMLElement): void {
     return;
   }
   holdCounts.delete(viewport);
-  if (Object.prototype.hasOwnProperty.call(viewport, 'scrollTo')) {
-    delete (viewport as { scrollTo?: unknown }).scrollTo;
-  }
+  const own = viewport as unknown as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(viewport, 'scrollTo')) delete own.scrollTo;
+  if (Object.prototype.hasOwnProperty.call(viewport, 'scrollTop')) delete own.scrollTop;
 }
 
-/** Удержание ленты на время анимации: вьюпорт и снятие удержания. */
+/** Удержание ленты на время анимации: вьюпорт, писатель и снятие удержания. */
 export interface FeedScrollHold {
   viewport: HTMLElement;
+  /** Единственный разрешённый писатель `scrollTop` на время удержания. */
+  setScrollTop: (value: number) => void;
   /** Отдать прокрутку обратно ленте (идемпотентно). */
   release: () => void;
 }
 
 /**
  * Делает анимацию раскрытия/сворачивания ЕДИНСТВЕННЫМ хозяином `scrollTop` (#1241).
- * Без этого прокрутку на тех же кадрах двигают ещё три механизма, и каждый с
- * опозданием в свой кадр — отсюда «вздрагивание» ленты и «дыхание» пузыря:
+ * Без этого прокрутку на тех же кадрах двигают ещё два механизма, каждый с
+ * опозданием в свой кадр и с целыми пикселями — отсюда «вздрагивание» ленты
+ * и отрыв хвостика пузыря от аватара (покадровый замер 04.12.2026):
  * 1. `MessageScroller` переводится в `free-scrolling` (сигнал колеса `deltaY: 0`), а его
- *    программные доводки `scrollTo` (прыжок к дну при остатке ≤ 8 px) на время
- *    удержания и короткий хвост гасятся пустышкой;
+ *    записи прокрутки (`scrollTo` и прямой `scrollTop`) на время удержания и
+ *    короткий хвост заперты (`lockProgrammaticScroll`);
  * 2. окно ленты (`useFeedWindow`) видит активную анимацию (`bindScrollOwner(..., true)`):
  *    не компенсирует якорь, не прилипает ко дну и не переставляет окно в кадре;
  * 3. жест читателя (колесо, тач, нажатие, клавиши прокрутки) сразу забирает
- *    прокрутку — вызывается `onInterrupt`, анимация перестаёт писать `scrollTop`.
+ *    прокрутку — вызывается `onInterrupt`, замок снимается немедленно.
  * После `release()` лента получает событие `scroll` и пересчитывает якорь и окно.
  */
 export function holdFeedScroll(
@@ -149,8 +202,7 @@ export function holdFeedScroll(
     viewport.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 0 }));
   }
 
-  holdCounts.set(viewport, (holdCounts.get(viewport) ?? 0) + 1);
-  viewport.scrollTo = noopScrollTo;
+  const setScrollTop = lockProgrammaticScroll(viewport);
 
   let released = false;
   let unbind: () => void = () => undefined;
@@ -173,7 +225,7 @@ export function holdFeedScroll(
     },
     true,
   );
-  return { viewport, release: () => finish(false) };
+  return { viewport, setScrollTop, release: () => finish(false) };
 }
 
 /**
@@ -204,29 +256,13 @@ export function planTranscriptExpandScroll(
   });
 
   if (!plan) return null;
+  const initialBottomGap = Math.max(0, maxBefore - viewport.scrollTop);
   return {
     startScrollTop: viewport.scrollTop,
     endScrollTop: plan.target,
-    initialBottomGap: Math.max(0, maxBefore - viewport.scrollTop),
+    initialBottomGap,
     snapToBottom: plan.snapToBottom,
+    // «Уже у дна» с допуском на целочисленный `scrollHeight` при масштабе 1.25.
+    pinBottom: plan.snapToBottom && initialBottomGap <= 1.5,
   };
-}
-
-/**
- * Конечный `scrollTop` при сворачивании блока высотой `collapseH` (#1241):
- * - запас прокрутки ниже экрана есть — верх пузыря стоит на месте, поднимается
- *   то, что ниже (кнопка «^» не уходит из-под курсора);
- * - запаса не хватает (пузырь у дна) — лента плавно опускается ровно настолько,
- *   насколько нужно, без упора в край и без поздней доводки браузером;
- * - остаток до дна ≤ 8 px съедается сразу, чтобы библиотека потом не прыгнула.
- */
-export function computeCollapseEndScrollTop(
-  scrollTop: number,
-  maxScrollTop: number,
-  collapseH: number,
-): number {
-  const gap = Math.max(0, maxScrollTop - scrollTop);
-  let finalGap = Math.max(0, gap - collapseH);
-  if (finalGap <= FEED_BOTTOM_STICK_PX) finalGap = 0;
-  return Math.max(0, maxScrollTop - collapseH - finalGap);
 }

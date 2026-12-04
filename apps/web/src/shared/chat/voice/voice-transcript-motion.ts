@@ -1,8 +1,8 @@
 import {
-  computeCollapseEndScrollTop,
   holdFeedScroll,
   planTranscriptExpandScroll,
   type FeedScrollHold,
+  type TranscriptScrollPlan,
 } from './voice-transcript-scroll.js';
 
 /** Длительность плавного раскрытия блока расшифровки (мс). */
@@ -35,15 +35,17 @@ export interface TranscriptPanelNodes {
  * Запускает покадровую анимацию раскрытия/сворачивания блока расшифровки (#1241)
  * и возвращает функцию отмены (повторный клик посреди анимации, размонтирование).
  *
- * Принцип «один хозяин, одна кривая»: на время анимации лента отдана ей целиком
- * (`holdFeedScroll`), и на КАЖДОМ кадре сначала пишется высота, затем `scrollTop`,
- * оба по одной кривой и от заранее посчитанных начала и конца. Браузер, примитив
- * `MessageScroller` и окно ленты в эти кадры ничего не двигают, поэтому нет
- * ни рывка ленты, ни «дыхания» пузыря, ни поздней доводки после последнего кадра.
- * - раскрытие: пузырь растёт строго вниз; у нижнего пузыря лента плавно
- *   едет вслед за низом (`planTranscriptExpandScroll`);
- * - сворачивание: верх пузыря стоит на месте, пока ниже есть запас прокрутки;
- *   у дна лента опускается ровно на нужную величину (`computeCollapseEndScrollTop`).
+ * Принцип «один хозяин»: на время анимации программная прокрутка ленты заперта
+ * для всех, кроме неё (`holdFeedScroll`), а сама она пишет `scrollTop` только там,
+ * где браузер сам не сделает точнее (округлённые расчёты по целочисленному
+ * `scrollHeight` на масштабе 1.25 давали сдвиг ленты на 1 px — замер по кадрам):
+ * - сворачивание — `scrollTop` не трогаем вовсе: верх пузыря стоит, поднимается
+ *   то, что ниже; у дна браузер точно упирает прокрутку в новый максимум, низ
+ *   пузыря с хвостиком стоит у аватара, опускается только верх;
+ * - раскрытие середины — тоже без записей: пузырь растёт строго вниз;
+ * - раскрытие у дна — низ прижимается записью «заведомо больше максимума»
+ *   (браузер упирает её в точный дробный максимум), растёт только верх;
+ * - нижний край пузыря уходит за экран — лента плавно доезжает по той же кривой.
  */
 export function animateTranscriptPanel(
   { outer, inner }: TranscriptPanelNodes,
@@ -60,34 +62,40 @@ export function animateTranscriptPanel(
     scrollOwned = false;
   });
   const viewport = hold?.viewport ?? null;
-  const startScroll = viewport?.scrollTop ?? 0;
-  let endScroll = startScroll;
-  if (viewport) {
-    if (expand) {
-      const plan = planTranscriptExpandScroll(outer, viewport, endH - startH);
-      if (plan) endScroll = plan.endScrollTop;
-    } else {
-      const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-      endScroll = computeCollapseEndScrollTop(startScroll, maxScroll, startH);
-    }
-  }
+  /** План прокрутки только для раскрытия у нижнего края; иначе `scrollTop` не пишем. */
+  const plan: TranscriptScrollPlan | null =
+    expand && viewport ? planTranscriptExpandScroll(outer, viewport, endH - startH) : null;
 
-  /** Применяет кадр: высота → прозрачность → прокрутка (строго в этом порядке). */
+  /** Прокрутка кадра (после записи высоты — максимум уже новый). */
+  const writeScroll = (eased: number): void => {
+    if (!hold || !viewport || !plan || !scrollOwned) return;
+    if (plan.pinBottom) {
+      hold.setScrollTop(viewport.scrollHeight);
+    } else if (plan.snapToBottom) {
+      const liveMax = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      hold.setScrollTop(liveMax - plan.initialBottomGap * (1 - eased));
+    } else {
+      hold.setScrollTop(plan.startScrollTop + (plan.endScrollTop - plan.startScrollTop) * eased);
+    }
+  };
+
+  /** Применяет кадр: высота → прозрачность → прокрутка (строго в этом порядке).
+   *  Высота в кадре — ЦЕЛЫЕ пиксели: браузер округляет `scrollTop` до целых, и при
+   *  дробной высоте низ пузыря у дна дрожал на ±0,5 px относительно sticky-аватара
+   *  (хвостик «отрывался»). Дробный остаток добирает финальное `auto`. */
   const applyFrame = (eased: number, progress: number): void => {
-    outer.style.height = `${startH + (endH - startH) * eased}px`;
+    outer.style.height = `${Math.round(startH + (endH - startH) * eased)}px`;
     inner.style.opacity = expand
       ? `${Math.min(1, progress * 1.4)}`
       : `${Math.max(0, 1 - progress * 1.35)}`;
-    if (viewport && scrollOwned) {
-      viewport.scrollTop = startScroll + (endScroll - startScroll) * eased;
-    }
+    writeScroll(eased);
   };
 
   /** Финальное состояние покоя и возврат прокрутки ленте. */
   const settle = (): void => {
     outer.style.height = expand ? 'auto' : '0px';
     inner.style.opacity = expand ? '1' : '0';
-    if (viewport && scrollOwned) viewport.scrollTop = endScroll;
+    writeScroll(1);
     hold?.release();
   };
 
