@@ -10,9 +10,10 @@ import { ChatFileAccess } from './chat-file-access.provider.js';
  * Незаклеймленная загрузка (нет привязки к сообщению) остаётся владельцу:
  * решение `null`, движок смотрит owner_id.
  */
-function setup(opts: { conversations: string[]; memberOf?: string[] }) {
+function setup(opts: { conversations: string[]; memberOf?: string[]; claimed?: boolean }) {
   const repo = {
     conversationIdsByFileId: vi.fn(async () => opts.conversations),
+    hasAnyClaimedAttachment: vi.fn(async () => opts.claimed ?? false),
     membershipRole: vi.fn(async (conversationId: string) =>
       opts.memberOf?.includes(conversationId) ? 'member' : null,
     ),
@@ -51,8 +52,18 @@ describe('ChatFileAccess (#138, AUD-004)', () => {
   });
 
   it('незаклеймленная загрузка контекстом не считается — null (доступ по владению)', async () => {
-    const { access, repo } = setup({ conversations: [] });
+    const { access, repo } = setup({ conversations: [], claimed: false });
     expect(await access.check('file-1', 'u1')).toBeNull();
     expect(repo.membershipRole).not.toHaveBeenCalled();
+  });
+
+  it('удалённое сообщение не возвращает исключённому владельцу доступ к файлу (SEC-19)', async () => {
+    const { access, repo } = setup({ conversations: [], claimed: true });
+    expect(await access.check('file-1', 'u1')).toEqual({
+      canView: false,
+      canEdit: false,
+      deny: true,
+    });
+    expect(repo.hasAnyClaimedAttachment).toHaveBeenCalledWith('file-1');
   });
 });

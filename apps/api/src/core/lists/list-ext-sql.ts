@@ -329,15 +329,15 @@ function fieldPredicateSql(
       ) {
         invalid(predicate.field, 'value_type_mismatch');
       }
-      const array = Prisma.sql`ARRAY[${Prisma.join(
-        (value as string[]).map((item) => Prisma.sql`${item}::text`),
-        ', ',
-      )}]::text[]`;
-      // Толерантное чтение (Р3): скаляр читается как массив одного элемента.
-      return Prisma.sql`(CASE jsonb_typeof(${v})
-        WHEN 'array' THEN ${v} ?| ${array}
-        ELSE ${rawText} = ANY(${array})
-      END)`;
+      // PERF-05: оператор `@>` использует GIN-индекс `jsonb_path_ops` на 10k+
+      // записей (в отличие от `?|`, не поддерживаемого `jsonb_path_ops`), и
+      // одновременно сохраняет толерантное чтение массива и скаляра (Р3).
+      const clauses = (value as string[]).map((item) => {
+        const asArray = JSON.stringify({ [fieldId]: [item] });
+        const asScalar = JSON.stringify({ [fieldId]: item });
+        return Prisma.sql`(${ctx.cfColumn} @> ${asArray}::jsonb OR ${ctx.cfColumn} @> ${asScalar}::jsonb)`;
+      });
+      return Prisma.sql`(${Prisma.join(clauses, ' OR ')})`;
     }
   }
 }
@@ -483,10 +483,14 @@ function isNumericTotal(field: ListField, ctx: ListSqlContext): boolean {
   return def?.type === 'number' || def?.type === 'duration' || def?.type === 'money';
 }
 
-/** Ключ группировки: числовые поля — float8 (число в DTO), остальные —
- * текст (ISO-даты, uuid-ссылки, метки вариантов); NULL — «без значения». */
+/** Ключ группировки: числовые поля — float8 (число в DTO), timestamptz —
+ *  канонический UTC ISO-8601 (CTR-06: совпадает с форматом ключей в списке),
+ *  остальные — текст (ISO-даты, uuid-ссылки, метки вариантов); NULL — «без значения». */
 export function groupKeySql(field: ListField, ctx: ListSqlContext): Prisma.Sql {
   const field0 = fieldSql(field, ctx);
   if (isNumericTotal(field, ctx)) return Prisma.sql`(${field0.expr})::float8`;
+  if (field0.cast === 'timestamptz') {
+    return Prisma.sql`to_char((${field0.expr}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+  }
   return Prisma.sql`(${field0.expr})::text`;
 }

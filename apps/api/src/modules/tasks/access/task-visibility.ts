@@ -195,11 +195,9 @@ function involvesSql(t: string, userIds: readonly string[]): Prisma.Sql {
   )`;
 }
 
+/** Один bind-параметр `uuid[]` вместо N параметров `ARRAY[$1, ..., $N]` (PERF-06). */
 function uuidArray(ids: readonly string[]): Prisma.Sql {
-  return Prisma.sql`ARRAY[${Prisma.join(
-    ids.map((id) => Prisma.sql`${id}::uuid`),
-    ', ',
-  )}]::uuid[]`;
+  return Prisma.sql`${[...ids]}::uuid[]`;
 }
 
 function notHiddenSql(t: string, hidden: readonly string[]): Prisma.Sql | null {

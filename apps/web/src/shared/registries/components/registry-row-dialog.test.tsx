@@ -252,4 +252,35 @@ describe('RegistryRowDialog (#636)', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('CTR-04: извлекает имена пустых сегментов из серверного формата details.segments', async () => {
+    mocks.createMutateAsync
+      .mockRejectedValueOnce(
+        new ApiError(ErrorCode.NUMBER_SEGMENT_EMPTY, 'Empty segment', 409, {
+          fieldId: 'f-1',
+          fieldName: 'Номер',
+          segments: [{ name: 'Код объекта' }, { name: 'Раздел' }],
+          example: '2026-001',
+        }),
+      )
+      .mockResolvedValueOnce(ROW_FIXTURE);
+
+    const onClose = vi.fn();
+    render(
+      <RegistryRowDialog
+        open
+        registry={REGISTRY_BASE}
+        definitions={DEFS}
+        row={null}
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: ui.registries.addRow }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(`${errorMessages.NUMBER_SEGMENT_EMPTY}: Код объекта, Раздел`),
+      ).toBeTruthy();
+    });
+  });
 });

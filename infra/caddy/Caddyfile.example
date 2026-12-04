@@ -35,6 +35,7 @@
 		# клиент мог бы подделать IP в аудите/rate-limit или схему HTTPS.
 		header_up -CF-Connecting-Ip
 		header_up -CF-Visitor
-		header_up X-Real-IP {remote_host}
+		# OPS-03: {client_ip} учитывает trusted_proxies (в отличие от {remote_host}).
+		header_up X-Real-IP {client_ip}
 	}
 }

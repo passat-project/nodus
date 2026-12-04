@@ -319,16 +319,16 @@ export const executeTransitionBodySchema = z
 export type ExecuteTransitionBody = z.infer<typeof executeTransitionBodySchema>;
 
 /**
- * Тело нажатия действия (#633, аудит В3): окно и — как у перехода — обход
- * гейта с причиной. Полей, которых у действия нет, здесь нет: сервер не
- * принимает молча то, чего не исполняет (номер выдаётся переходом, а не
- * действием, поэтому `confirmEmptyNumberParts` действию недоступен).
+ * Тело нажатия действия (#633, #634, CTR-04): окно, обход гейта с причиной и
+ * подтверждение выдачи номера с пустой вставкой (`confirmEmptyNumberParts`),
+ * т.к. действие поддерживает шаг «Присвоить номер».
  */
 export const executeActionBodySchema = z
   .object({
     override: z.boolean().optional(),
     reason: z.string().trim().min(1).max(500).optional(),
     form: transitionFormInputSchema.optional(),
+    confirmEmptyNumberParts: z.literal(true).optional(),
   })
   .strict();
 export type ExecuteActionBody = z.infer<typeof executeActionBodySchema>;

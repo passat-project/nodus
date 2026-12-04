@@ -23,6 +23,11 @@ import {
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
+import { recomputeHiddenTaskTitle } from './task-auto-title.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -70,6 +75,9 @@ export class TaskEditService {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   async update(user: AuthUser, id: string, body: TaskEditBody): Promise<TaskListItem> {
@@ -114,10 +122,11 @@ export class TaskEditService {
       if (body.projectId) {
         await this.projects.assertTaskProjectVisible(user, body.projectId);
         const assignee = body.assigneeId ?? row.assigneeId;
+        // Наблюдатель прав на задачу не получает — проверяем только соисполнителей, как под локом ниже (BIZ-13).
         await this.projects.assertMembersAllowed(body.projectId, [
           row.creatorId,
           assignee,
-          ...row.participants.map((p) => p.userId),
+          ...row.participants.filter((p) => p.role === 'coexecutor').map((p) => p.userId),
         ]);
       }
     }
@@ -139,6 +148,9 @@ export class TaskEditService {
       // первым шагом, до строки задачи (единый порядок, иначе deadlock 40P01).
       const lockProjectId = body.projectId !== undefined ? body.projectId : row.projectId;
       if (lockProjectId) await this.projects.lockProject(tx, lockProjectId);
+      // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи (единый
+      // порядок с TaskFieldsWriter — исключает AB-BA deadlock 40P01).
+      if (body.parentId !== undefined) await this.repo.lockTree(tx);
       // Смена ответственного при открытом раунде (#434, security): проверка
       // идёт под FOR UPDATE и по свежей строке — иначе параллельный старт
       // раунда оставит старого ответственного в сборе.
@@ -156,7 +168,10 @@ export class TaskEditService {
       const changingAssignee =
         body.assigneeId !== undefined && body.assigneeId !== fresh.assigneeId;
       if (targetProjectId && (changingProject || changingAssignee)) {
-        if (changingProject) await this.projects.assertTaskProjectVisible(user, body.projectId!);
+        // DATA-02: передаём tx внутрь проверок под FOR UPDATE — не занимаем 2-е соединение пула.
+        if (changingProject) {
+          await this.projects.assertTaskProjectVisible(user, body.projectId!, tx);
+        }
         await this.projects.assertMembersAllowed(
           targetProjectId,
           changingProject
@@ -168,18 +183,21 @@ export class TaskEditService {
                 ...fresh.participants.filter((p) => p.role === 'coexecutor').map((p) => p.userId),
               ]
             : [assigneeAfter],
+          tx,
         );
       }
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
       }
+      if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
+        // Сначала добавляем нового ответственного, затем снимаем прежнего (DATA-08),
+        // чтобы открытый сбор с одним участником не закрылся преждевременно как пустой.
+        await this.press.syncAdded(tx, 'task', id, body.assigneeId);
+      }
       if (changingAssignee) {
         // Прежний ответственный уходит из сбора, если его больше не даёт
         // источник кнопки; если он остался соисполнителем — останется.
         await this.press.syncRemoved(tx, 'task', id, [fresh.assigneeId], user);
-      }
-      if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
-        await this.press.syncAdded(tx, 'task', id, body.assigneeId);
       }
       // Смена стадии не должна обходить сбор (#434): раунд по настройке
       // текущей стадии стартует здесь, в мутации, а не при чтении карточки.
@@ -234,6 +252,16 @@ export class TaskEditService {
         customFieldChanges.map((change) => change.fieldId),
       );
     }
+    // BIZ-16: пересчитываем скрытое автоназвание (`hideTitle` + `titleFormula`) при правке полей.
+    await recomputeHiddenTaskTitle({
+      tx,
+      repo: this.repo,
+      catalog: this.catalog,
+      titleEvaluator: this.titleEvaluator,
+      taskId: row.id,
+      typeId: row.typeId,
+      actor: user,
+    });
   }
 
   private async moveGlobal(

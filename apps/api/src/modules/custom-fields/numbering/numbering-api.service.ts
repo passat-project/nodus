@@ -448,8 +448,9 @@ export class NumberingApiService {
     return out;
   }
 
-  /** Значение условия по id: существование проверяется реальным актёром
-   *  (#630, security-ревью) — мусорный uuid не создаёт висячий счёт. */
+  /** Значение условия по id: существование и видимость проверяются реальным актёром
+   *  (#630, security-ревью, аудит SEC-09) — мусорный uuid и скрытый секретный
+   *  проект/папка дают один и тот же отказ без оракула и висячего счёта. */
   private async hitOf(
     tx: TransactionClient,
     container: NumberContainer,
@@ -459,7 +460,7 @@ export class NumberingApiService {
     const hit = (entity: NumberContainerHit['entity']): NumberContainerHit => ({ entity, id });
     const ensure = async (entity: NumberContainerHit['entity']) => {
       const ref = await this.hosts.resolveRef(tx, hit(entity), actor);
-      if (!ref) {
+      if (!ref || ref.hidden) {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Container does not exist', {
           container: container.kind,
           id,
@@ -472,9 +473,9 @@ export class NumberingApiService {
         return ensure('node');
       case 'parent_folder': {
         const node = await this.hosts.resolveRef(tx, hit('node'), actor);
-        if (node) return hit('node');
+        if (node && !node.hidden) return hit('node');
         const project = await this.hosts.resolveRef(tx, hit('project'), actor);
-        if (project) return hit('project');
+        if (project && !project.hidden) return hit('project');
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Container does not exist', {
           container: container.kind,
           id,

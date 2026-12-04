@@ -115,6 +115,28 @@ describe('StepRunner — значения шага (#634)', () => {
     );
   });
 
+  it('удалённый атрибут в шаге пропускается без падения 422 (BIZ-14)', async () => {
+    const made = harness();
+    const deletedFieldId = '00000000-0000-4000-8000-0000000000ff';
+    const write = step({
+      kind: 'set_fields',
+      target: { subject: { kind: 'self' } },
+      writes: [
+        { field: `cf.${deletedFieldId}`, value: { kind: 'value', value: 'устаревшее' } },
+        { field: `cf.${FIELD}`, value: { kind: 'value', value: 'живое' } },
+      ],
+    });
+
+    await made.runner.run(TX, [write], made.ctx);
+
+    expect(made.target.writeFields).toHaveBeenCalledWith(
+      TX,
+      'a',
+      { customFields: { [FIELD]: 'живое' } },
+      { actorId: 'bob' },
+    );
+  });
+
   it('формула не посчиталась — отказ formula_error, писатель не тронут', async () => {
     const made = harness();
     made.cells.evaluate.mockResolvedValue({ value: null, error: 'boom' } as never);

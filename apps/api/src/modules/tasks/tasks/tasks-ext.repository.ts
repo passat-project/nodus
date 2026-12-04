@@ -20,6 +20,12 @@ import {
   type ListSqlContext,
 } from '../../../core/lists/list-ext-sql.js';
 import { taskListInclude, type TaskListRow } from './task-row.js';
+import {
+  mapTaskExportRow,
+  normalizeGroupKey,
+  normalizeSortValue,
+  type TaskExportRow,
+} from './tasks-ext.mapper.js';
 
 /** «Кто решил/когда» (#435): последнее решение человека по журналу переходов
  * (общий журнал ADR-0024 п.4 — plain UUID по конструктору сущностей, здесь
@@ -134,7 +140,10 @@ export class TasksExtRepository {
   }
 
   /** Страница ключей: id + значения сортировок + решение, +1 строка — признак
-   * следующей страницы (курсор). Значения сортировок алиасятся s0..sN. */
+   * следующей страницы (курсор). Значения сортировок алиасятся s0..sN.
+   * PERF-05: `DECIDED_JOIN` подключается до LIMIT только если `decidedBy`/`decidedAt`
+   * участвуют в сортировке или фильтре; иначе `decided` догружается одним
+   * батч-запросом `DISTINCT ON` только для выбранной страницы (≤51 строк). */
   async page(
     where: Prisma.Sql,
     sorts: readonly ListSort[],
@@ -144,8 +153,15 @@ export class TasksExtRepository {
   ): Promise<TaskExtPage> {
     const order = orderSql(sorts, ctx);
     const keyset = cursor ? keysetAfterSql(cursor, sorts, ctx) : null;
+    const needsDecidedInQuery =
+      sorts.some((s) => s.field === 'decidedBy' || s.field === 'decidedAt') ||
+      where.strings.some((part) => part.includes('d.decided_'));
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
-      SELECT t.id AS id, d.decided_by AS decided_by, d.decided_at AS decided_at${
+      SELECT t.id AS id${
+        needsDecidedInQuery
+          ? Prisma.sql`, d.decided_by AS decided_by, d.decided_at AS decided_at`
+          : Prisma.empty
+      }${
         sorts.length > 0
           ? Prisma.sql`, ${Prisma.join(
               sorts.map(
@@ -157,7 +173,7 @@ export class TasksExtRepository {
           : Prisma.empty
       }
       FROM tasks t
-      ${DECIDED_JOIN}
+      ${needsDecidedInQuery ? DECIDED_JOIN : Prisma.empty}
       WHERE ${where}${keyset ? Prisma.sql` AND ${keyset}` : Prisma.empty}
       ORDER BY ${order}
       LIMIT ${limit + 1}::int`;
@@ -165,12 +181,37 @@ export class TasksExtRepository {
     const sortValues: (string | number | null)[][] = [];
     const decided = new Map<string, { by: string | null; at: Date | null }>();
     for (const row of rows) {
-      ids.push(String(row.id));
-      decided.set(String(row.id), {
-        by: row.decided_by === null ? null : String(row.decided_by),
-        at: row.decided_at instanceof Date ? row.decided_at : null,
-      });
+      const id = String(row.id);
+      ids.push(id);
+      if (needsDecidedInQuery) {
+        decided.set(id, {
+          by:
+            row.decided_by === null || row.decided_by === undefined ? null : String(row.decided_by),
+          at: row.decided_at instanceof Date ? row.decided_at : null,
+        });
+      }
       sortValues.push(sorts.map((_, i) => normalizeSortValue(row[`s${i}`])));
+    }
+    if (!needsDecidedInQuery && ids.length > 0) {
+      const decidedRows = await this.prisma.$queryRaw<
+        { entity_id: string; decided_by: string | null; decided_at: Date | null }[]
+      >`
+        SELECT DISTINCT ON (tr.entity_id)
+          tr.entity_id::text AS entity_id,
+          tr.actor_id::text AS decided_by,
+          tr.created_at AS decided_at
+        FROM transition_records tr
+        WHERE tr.entity_kind = 'task'
+          AND tr.entity_id = ANY(${ids}::uuid[])
+          AND tr.actor_id IS NOT NULL
+        ORDER BY tr.entity_id, tr.created_at DESC, tr.id DESC`;
+      for (const id of ids) decided.set(id, { by: null, at: null });
+      for (const r of decidedRows) {
+        decided.set(r.entity_id, {
+          by: r.decided_by ?? null,
+          at: r.decided_at instanceof Date ? r.decided_at : null,
+        });
+      }
     }
     return { ids, sortValues, decided };
   }
@@ -242,24 +283,7 @@ export class TasksExtRepository {
     cursor: ListExtCursor | undefined,
     limit: number,
     ctx: ListSqlContext,
-  ): Promise<{
-    rows: {
-      id: string;
-      number: number;
-      title: string;
-      stageId: string;
-      deadline: Date | null;
-      createdAt: Date;
-      assigneeId: string;
-      typeId: string;
-      projectId: string | null;
-      nodeId: string | null;
-      customFields: unknown;
-      decidedBy: string | null;
-      decidedAt: Date | null;
-    }[];
-    next: ListExtCursor | null;
-  }> {
+  ): Promise<{ rows: TaskExportRow[]; next: ListExtCursor | null }> {
     const order = orderSql(sorts, ctx);
     const keyset = cursor ? keysetAfterSql(cursor, sorts, ctx) : null;
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
@@ -286,21 +310,7 @@ export class TasksExtRepository {
     const page = hasMore ? rows.slice(0, limit) : rows;
     const lastRow = page[page.length - 1];
     return {
-      rows: page.map((row) => ({
-        id: String(row.id),
-        number: Number(row.number),
-        title: String(row.title),
-        stageId: String(row.stageId),
-        deadline: row.deadline instanceof Date ? row.deadline : null,
-        createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(String(row.createdAt)),
-        assigneeId: String(row.assigneeId),
-        typeId: String(row.typeId),
-        projectId: row.projectId === null ? null : String(row.projectId),
-        nodeId: row.nodeId === null ? null : String(row.nodeId),
-        customFields: row.customFields,
-        decidedBy: row.decidedBy === null ? null : String(row.decidedBy),
-        decidedAt: row.decidedAt instanceof Date ? row.decidedAt : null,
-      })),
+      rows: page.map(mapTaskExportRow),
       next:
         hasMore && lastRow
           ? {
@@ -321,19 +331,4 @@ export class TasksExtRepository {
 
 function aliasAs(expr: Prisma.Sql, alias: string): Prisma.Sql {
   return Prisma.sql`(${expr}) AS ${Prisma.raw(`"${alias}"`)}`;
-}
-
-/** Значение колонки сортировки → JSON-совместимое для курсора. */
-function normalizeSortValue(value: unknown): string | number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number' || typeof value === 'string') return value;
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'bigint') return Number(value);
-  return String(value);
-}
-
-function normalizeGroupKey(value: unknown): string | number | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number' || typeof value === 'string') return value;
-  return value instanceof Date ? value.toISOString() : String(value);
 }

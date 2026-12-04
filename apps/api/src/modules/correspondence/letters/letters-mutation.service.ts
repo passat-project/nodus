@@ -2,8 +2,6 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
-  OUTGOING_FIELD_IDS,
-  sameCustomFieldValue,
   type AuthUser,
   type LetterDetail,
   type UpdateLetterBody,
@@ -24,6 +22,7 @@ import {
   letterAccessOf,
 } from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import {
   LetterAttachedRefsRepository,
   type LetterAttachedRefInput,
@@ -37,7 +36,11 @@ import {
   hasIncomingOnlyFields,
   registrationValuesOf,
 } from './letter-query-where.js';
-import { roundParticipantIdsFromCustomFields } from './letters-outgoing.service.js';
+import {
+  assertLetterUpdateGuards,
+  emitLetterParticipantsAdded,
+  syncOutgoingRoundParticipants,
+} from './letter-mutation.helpers.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -62,6 +65,7 @@ export class LettersMutationService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
   ) {}
 
   /** `PATCH /letters/:id` — правка реквизитов письма канцелярией или автором черновика. */
@@ -97,33 +101,14 @@ export class LettersMutationService {
         today,
         user,
       );
-      // Формульная ячейка руками не пишется (решение владельца по #660):
-      // значение в атрибут со своей формулой или формулой типа — 422. Проверка
-      // только РЕАЛЬНО изменённых ключей: повтор того же значения из окна
-      // ошибкой не становится.
-      const requested = body.customFields ?? {};
-      const changedKeys =
-        Object.keys(requested).length === 0
-          ? []
-          : Object.keys(requested).filter(
-              (fieldId) =>
-                !sameCustomFieldValue(
-                  (fresh.customFields as Record<string, unknown> | null)?.[fieldId],
-                  requested[fieldId],
-                ),
-            );
-      const locked =
-        changedKeys.length > 0
-          ? await this.fields.lockedFieldIds(tx, id, changedKeys)
-          : new Set<string>();
-      if (locked.size > 0) {
-        throw new DomainException(
-          ErrorCode.FORMULA_CELL_LOCKED,
-          'Formula cell value is computed by its formula',
-          { fields: [...locked] },
-          422,
-        );
-      }
+      await assertLetterUpdateGuards(
+        { validator: this.validator, fields: this.fields },
+        tx,
+        id,
+        fresh,
+        data,
+        body.customFields,
+      );
       // «Приложенные письма» (#461, Р3): правка набором; история — счётчиком
       // строк, только если набор реально изменился.
       let attachedRows: LetterAttachedRefInput[] | null = null;
@@ -173,33 +158,16 @@ export class LettersMutationService {
         confidential: body.confidential ?? fresh.confidential,
         addresseeId: (data.addresseeId as string | null | undefined) ?? fresh.addresseeId,
       };
-      if (
-        fresh.direction === 'outgoing' &&
-        (changedFieldIds.includes(OUTGOING_FIELD_IDS.approvers) ||
-          changedFieldIds.includes(OUTGOING_FIELD_IDS.signers))
-      ) {
-        const nextCf = (data.customFields ?? fresh.customFields ?? {}) as Record<string, unknown>;
-        const diff = await this.repo.replaceParticipants(
-          tx,
-          id,
-          'round',
-          roundParticipantIdsFromCustomFields(nextCf),
-        );
-        if (diff.added.length > 0 || diff.removed.length > 0) {
-          const partRouting = this.audience
-            ? await this.audience.routingFor(updatedForRouting, tx, [
-                ...diff.added,
-                ...diff.removed,
-              ])
-            : {};
-          await this.eventBus.emit(
-            tx,
-            CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-            { letterId: id, added: diff.added, removed: diff.removed, ...partRouting },
-            { actorId: user.id, aggregateType: 'letter', aggregateId: id },
-          );
-        }
-      }
+      await syncOutgoingRoundParticipants(
+        { repo: this.repo, eventBus: this.eventBus, press: this.press, audience: this.audience },
+        tx,
+        user,
+        id,
+        fresh,
+        updatedForRouting,
+        changedFieldIds,
+        (data.customFields ?? fresh.customFields ?? {}) as Record<string, unknown>,
+      );
       if (attachedRows !== null) await this.attached.replace(tx, id, attachedRows);
       const routing = this.audience ? await this.audience.routingFor(updatedForRouting, tx) : {};
       await this.eventBus.emit(
@@ -230,21 +198,25 @@ export class LettersMutationService {
    *  Message-ID — повторный импорт удалённого (сброс UIDVALIDITY, полный
    *  переобход) не возвращает мусор в «Новые». */
   async deleteSpam(user: AuthUser, id: string): Promise<void> {
-    const row = await this.query.visibleRow(user, id);
-    if (!letterAccessOf(user, row, false).canDeleteSpam) {
-      throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
-    }
-    const fileIds = await this.repo.fileIds(id);
-    await this.txRunner.run(async (tx) => {
+    const assertDeletable = (item: Parameters<typeof letterAccessOf>[1]) => {
+      if (!letterAccessOf(user, item, false).canDeleteSpam)
+        throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
+    };
+    assertDeletable(await this.query.visibleRow(user, id));
+    const fileIds = await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
+      // Перечитываем и перепроверяем право удаления под FOR UPDATE: защита от
+      // гонки TOCTOU, когда соседний секретарь успел зарегистрировать письмо.
+      const fresh = await this.repo.findDetailById(id, tx);
+      if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
+      assertDeletable(fresh);
+      const ids = await this.repo.fileIds(id, tx);
       await this.repo.tombstone(tx, id);
       const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
-      await this.eventBus.emit(
-        tx,
-        CORRESPONDENCE_EVENTS.LETTER_DELETED,
-        { letterId: id, fileIds, ...routing },
-        { actorId: user.id, aggregateType: 'letter', aggregateId: id },
-      );
+      const payload = { letterId: id, fileIds: ids, ...routing };
+      const meta = { actorId: user.id, aggregateType: 'letter', aggregateId: id };
+      await this.eventBus.emit(tx, CORRESPONDENCE_EVENTS.LETTER_DELETED, payload, meta);
+      return ids;
     });
     // После коммита: файлы письма больше никому не нужны (best-effort).
     await this.storage.remove(fileIds).catch(() => undefined);
@@ -273,16 +245,15 @@ export class LettersMutationService {
   private async addOneParticipant(user: AuthUser, id: string, userId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
-      const created = await this.repo.addParticipant(tx, id, userId);
-      if (created) {
+      if (await this.repo.addParticipant(tx, id, userId)) {
         const fresh = await this.repo.findDetailById(id, tx);
-        const routing =
-          this.audience && fresh ? await this.audience.routingFor(fresh, tx, [userId]) : {};
-        await this.eventBus.emit(
+        await emitLetterParticipantsAdded(
+          { eventBus: this.eventBus, audience: this.audience },
           tx,
-          CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          { letterId: id, added: [userId], removed: [], ...routing },
-          { actorId: user.id, aggregateType: 'letter', aggregateId: id },
+          user.id,
+          id,
+          fresh,
+          [userId],
         );
       }
     });
@@ -317,24 +288,22 @@ export class LettersMutationService {
       if (!canInviteLetterParticipants(user, fresh, role)) {
         throw DomainException.forbidden('Letter participant invite not allowed');
       }
+      // BIZ-06.1 (решение A1): в секретный проект нельзя пригласить внешнего сотрудника.
+      if (fresh.projectId) {
+        await this.validator.assertSecretProjectMembers?.(fresh.projectId, userIds, tx);
+      }
       for (const userId of userIds) {
         if (await this.repo.addParticipant(tx, id, userId, role)) added.push(userId);
       }
       if (added.length > 0) {
-        const routing = this.audience ? await this.audience.routingFor(fresh, tx, added) : {};
-        await this.eventBus.emit(
+        await emitLetterParticipantsAdded(
+          { eventBus: this.eventBus, audience: this.audience },
           tx,
-          CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-          {
-            letterId: id,
-            added,
-            removed: [],
-            role,
-            regNumber: fresh.regNumber,
-            subject: fresh.subject,
-            ...routing,
-          },
-          { actorId: user.id, aggregateType: 'letter', aggregateId: id },
+          user.id,
+          id,
+          fresh,
+          added,
+          { role, regNumber: fresh.regNumber, subject: fresh.subject },
         );
       }
     });

@@ -17,6 +17,8 @@ export interface FileObjectRef {
   name: string;
   mime: string;
   size: number;
+  /** Текущий номер версии файла (SEC-07 — закрепление `?v=` в подписанных ссылках документов). */
+  version?: number;
 }
 
 /** Статус PDF-копии файла для проверки готовности перед выходом из черновика (#464). */

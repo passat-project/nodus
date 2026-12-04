@@ -142,6 +142,23 @@ describe('TaskEditService.update: синхронный пересчёт форм
     await service0(kit).update(USER, 't1', { customFields: { [fieldId]: 'v' } });
     expect(kit.formulasMock.recalcOwnAfterValuesChange).toHaveBeenCalled();
   });
+
+  it('при смене ответственного syncAdded вызывается строго до syncRemoved (DATA-08)', async () => {
+    const kit = setup();
+    const order: string[] = [];
+    kit.press.syncAdded.mockImplementation(async () => {
+      order.push('added');
+    });
+    kit.press.syncRemoved.mockImplementation(async () => {
+      order.push('removed');
+    });
+
+    await service0(kit).update(USER, 't1', { assigneeId: 'bob' });
+
+    expect(order).toEqual(['added', 'removed']);
+    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'bob');
+    expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['alice'], USER);
+  });
 });
 
 function service0(kit: ReturnType<typeof setup>) {

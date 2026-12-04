@@ -182,8 +182,8 @@ export class ProjectsRepository {
   }
 
   /** Id проектов, где актёр участвует (любой источник). */
-  async participantProjectIds(userId: string): Promise<string[]> {
-    const rows = await this.prisma.projectParticipant.findMany({
+  async participantProjectIds(userId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).projectParticipant.findMany({
       select: { projectId: true },
       where: { userId },
       distinct: ['projectId'],
@@ -192,8 +192,8 @@ export class ProjectsRepository {
   }
 
   /** Все id открытых проектов (ветка видимости задач Р3). */
-  async openProjectIds(): Promise<string[]> {
-    const rows = await this.prisma.project.findMany({
+  async openProjectIds(tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).project.findMany({
       select: { id: true },
       where: { visibility: 'open' },
     });
@@ -201,8 +201,8 @@ export class ProjectsRepository {
   }
 
   /** Все id секретных проектов (ветка hidden Р3). */
-  async secretProjectIds(): Promise<string[]> {
-    const rows = await this.prisma.project.findMany({
+  async secretProjectIds(tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).project.findMany({
       select: { id: true },
       where: { visibility: 'secret' },
     });

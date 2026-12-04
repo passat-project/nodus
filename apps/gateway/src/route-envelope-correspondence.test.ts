@@ -47,7 +47,8 @@ describe('routeEnvelope: correspondence.* (#465)', () => {
     );
     expect(calls).toHaveLength(1);
     expect(calls[0]!.room).toBe('presence');
-    expect(calls[0]!.envelope.payload).toEqual({ letterId: LETTER_ID });
+    // Доменные поля вырезаны; служебный флаг broadcast: true сообщает клиенту не штормить counters (PERF-13).
+    expect(calls[0]!.envelope.payload).toEqual({ letterId: LETTER_ID, broadcast: true });
   });
 
   it('конфиденциальные письма и смена держателей идут строго адресно по audience без утечки', async () => {

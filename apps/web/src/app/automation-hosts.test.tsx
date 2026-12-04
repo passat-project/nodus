@@ -118,6 +118,9 @@ import {
   renderProcessTypeCreate,
   renderProjectTypeCreate,
 } from './automation-hosts.js';
+import { useProcessTypes } from '../features/automation/api/automation-api.js';
+import { useNodeKinds } from '../shared/api/node-kinds.js';
+import { useProjectTypes } from '../shared/api/projects-list.js';
 import { useTypeSettingsStore } from '../shared/ui/type-settings-store.js';
 
 const PROCESS = { id: ID.process, name: 'Комплект' } as ProcessType;
@@ -138,11 +141,17 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('TypeSettingsHost — резидентное окно настроек типа (#857, ревизия UI v3)', () => {
-  it('окна нет, пока его не попросили', () => {
+  it('окна нет, пока его не попросили — и списки типов в фоне не запрашиваются (PERF-15)', () => {
+    vi.mocked(useProcessTypes).mockClear();
+    vi.mocked(useProjectTypes).mockClear();
+    vi.mocked(useNodeKinds).mockClear();
     render(<TypeSettingsHost />);
     expect(screen.queryByTestId('process-settings')).toBeNull();
     expect(screen.queryByTestId('project-settings')).toBeNull();
     expect(screen.queryByTestId('kind-settings')).toBeNull();
+    expect(useProcessTypes).not.toHaveBeenCalled();
+    expect(useProjectTypes).not.toHaveBeenCalled();
+    expect(useNodeKinds).not.toHaveBeenCalled();
   });
 
   it('target → одно из трёх окон по виду; сущность берётся из списка своего вида', () => {

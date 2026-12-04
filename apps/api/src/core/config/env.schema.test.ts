@@ -127,4 +127,25 @@ describe('validateEnv', () => {
       expect(env.OFFICE_JWT_SECRET).toBe(secret);
     });
   });
+
+  describe('OPS-02: запрет шаблонных секретов в production', () => {
+    it('в production блокирует плейсхолдер из .env.example и одинаковые JWT/STORAGE_URL секреты', () => {
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          NODE_ENV: 'production',
+          JWT_SECRET: 'сгенерируйте-случайную-строку-32-символа',
+        }),
+      ).toThrow(/шаблонный плейсхолдер/);
+      const same = 'real-secret-value-at-least-32-characters-1234';
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          NODE_ENV: 'production',
+          JWT_SECRET: same,
+          STORAGE_URL_SECRET: same,
+        }),
+      ).toThrow(/отличаться от JWT_SECRET/);
+    });
+  });
 });

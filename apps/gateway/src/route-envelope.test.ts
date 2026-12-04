@@ -3,21 +3,33 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';
 
-import { routeEnvelope, USER_DEACTIVATED_EVENT } from './route-envelope.js';
+import {
+  ROLE_ACCESS_CHANGED_EVENT,
+  routeEnvelope,
+  USER_DEACTIVATED_EVENT,
+  USER_SESSIONS_REVOKED_EVENT,
+} from './route-envelope.js';
 import type { MembershipStore } from './membership.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
 const USER_A = '00000000-0000-4000-8000-0000000000a1';
 const USER_B = '00000000-0000-4000-8000-0000000000a2';
 
-/** io.to(room).emit(type, envelope) → список [room, type]. */
+/** io.to(room).emit(type, envelope) → список [room, type, except?]. */
 function fakeIo() {
-  const calls: { room: string; type: string; envelope: RealtimeEnvelope }[] = [];
+  const calls: { room: string; type: string; envelope: RealtimeEnvelope; except?: string }[] = [];
   const io = {
     to(room: string) {
       return {
         emit(type: string, envelope: RealtimeEnvelope) {
           calls.push({ room, type, envelope });
+        },
+        except(excluded: string) {
+          return {
+            emit(type: string, envelope: RealtimeEnvelope) {
+              calls.push({ room, type, envelope, except: excluded });
+            },
+          };
         },
       };
     },
@@ -379,5 +391,65 @@ describe('routeEnvelope', () => {
     await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, {}));
 
     expect(inRoom).not.toHaveBeenCalled();
+  });
+
+  it('directory.user.sessions_revoked и directory.role.access_changed рвут WS и шлют auth:reauth (SEC-06, SEC-18)', async () => {
+    const { io, calls } = fakeIo();
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    (io as unknown as { in: typeof inRoom }).in = inRoom;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_SESSIONS_REVOKED_EVENT, { userId: USER_A, allowReauth: true }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope(ROLE_ACCESS_CHANGED_EVENT, {
+        roleId: 'r1',
+        reason: 'permissions',
+        userIds: [USER_B],
+      }),
+    );
+
+    expect(calls.map((c) => [c.type, c.room])).toEqual([
+      ['auth:reauth', `user:${USER_A}`],
+      ['auth:reauth', `user:${USER_B}`],
+    ]);
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_A}`);
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
+    expect(disconnectSockets).toHaveBeenCalledTimes(2);
+  });
+
+  it('registry.* (CTR-05): открытые — широковещательно в presence с суженным payload; закрытые — только audience', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope('registry.row_updated', {
+        registryId: 'reg-1',
+        rowId: 'row-1',
+        secretField: 'leak',
+        realtimeBroadcast: true,
+      }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope('registry.row_created', {
+        registryId: 'reg-2',
+        rowId: 'row-2',
+        audience: [USER_A],
+      }),
+    );
+
+    expect(calls.map((c) => c.room)).toEqual(['presence', `user:${USER_A}`]);
+    expect(calls[0]!.envelope.payload).toEqual({ registryId: 'reg-1' });
+    expect(calls[1]!.envelope.payload).toEqual({ registryId: 'reg-2' });
   });
 });

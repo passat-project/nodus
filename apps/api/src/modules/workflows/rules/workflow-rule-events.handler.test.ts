@@ -447,4 +447,29 @@ describe('RuleEventWriter — события папки дерева проек�
       },
     ]);
   });
+
+  it('BIZ-06.2: task.deleted последнего открытого поручения будит created_closed у письма-источника', async () => {
+    const made = makeWriter([rule('r1', { event: { kind: 'created_closed' } })]);
+    (made.origins as Record<string, unknown>).statsForSource = vi.fn(async () => ({
+      total: 2,
+      closed: 2,
+      spentMinutes: 0,
+    }));
+    made.origins.originOf.mockResolvedValueOnce({ kind: 'letter', id: LETTER } as never);
+    made.records.selection.mockResolvedValueOnce({
+      records: [{ kind: 'letter', id: LETTER, typeId: TYPE, stageId: STAGE }],
+      overflowed: false,
+    } as never);
+
+    await made.writer.write(event(TASK_EVENTS.DELETED, { taskId: TASK }));
+
+    expect(made.queue.enqueue).toHaveBeenCalledWith([
+      expect.objectContaining({
+        workflowId: WORKFLOW,
+        ruleIds: ['r1'],
+        recordKind: 'letter',
+        recordId: LETTER,
+      }),
+    ]);
+  });
 });

@@ -125,7 +125,8 @@ export function selectPrimaryAction(
 
 /**
  * Обогащение страницы карточек канбана главной кнопкой-действием (`primaryAction`, #438):
- * вызывается только при `includePrimaryAction=true` в единой read-транзакции на страницу.
+ * вызывается только при `includePrimaryAction=true`. Использует батч-движок
+ * `availableBundleBatch` без удержания длинной транзакции БД (PERF-01).
  */
 @Injectable()
 export class TaskPrimaryActionService {
@@ -139,8 +140,48 @@ export class TaskPrimaryActionService {
   async attach(user: AuthUser, items: readonly TaskListItem[]): Promise<TaskListItem[]> {
     if (items.length === 0) return [];
     const actor = { id: user.id, permissions: user.permissions };
+
+    // Быстрый батч-путь без транзакции на чтение (не удерживает соединение пула БД, PERF-01).
+    if (this.engine.availableBundleBatch && typeof this.txRunner.read === 'function') {
+      const bundles = await this.txRunner.read((db) =>
+        this.engine.availableBundleBatch!(
+          db,
+          items.map((item) => item.id),
+          'task',
+          actor,
+        ),
+      );
+      return items.map((item) => {
+        const bundle = bundles.get(item.id);
+        return {
+          ...item,
+          primaryAction: bundle
+            ? selectPrimaryAction(bundle.transitions, bundle.actions, bundle.pressTransitionIds)
+            : null,
+        };
+      });
+    }
+
     const actionsByTask = await this.txRunner.run(async (tx) => {
       const map = new Map<string, TaskPrimaryAction | null>();
+      if (this.engine.availableBundleBatch) {
+        const bundles = await this.engine.availableBundleBatch(
+          tx,
+          items.map((item) => item.id),
+          'task',
+          actor,
+        );
+        for (const item of items) {
+          const bundle = bundles.get(item.id);
+          map.set(
+            item.id,
+            bundle
+              ? selectPrimaryAction(bundle.transitions, bundle.actions, bundle.pressTransitionIds)
+              : null,
+          );
+        }
+        return map;
+      }
       for (const item of items) {
         const [transitions, actions, pressIds] = await Promise.all([
           this.engine.available(tx, item.id, 'task', actor),

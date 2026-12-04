@@ -134,23 +134,46 @@ export class RegistryReaderProvider implements RegistryReader {
       this.cfRegistry.definitions(undefined, tx),
     ]);
     const regMap = new Map(regs.map((r) => [r.id, r]));
-
-    const out: RegistryRowRefInfo[] = [];
-    for (const row of foundRows) {
+    // Сначала фильтруем строки по правам самого реестра, затем батчево проверяем видимость
+    // контекстов за 1 раунд без N+1 (PERF-06).
+    const eligibleRows = foundRows.filter((row) => {
       const reg = regMap.get(row.registryId);
-      if (!reg) continue;
+      if (!reg) return false;
       const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
-      if (!viewer.canView || (reg.archivedAt && !accessActor.canManage)) continue;
-      if (!(await this.access.isRowContextVisible(row, actor))) continue;
-      const defsForReg = allDefs.filter((d) => d.bindings.registryIds.includes(reg.id));
+      return viewer.canView && (!reg.archivedAt || accessActor.canManage);
+    });
+    if (eligibleRows.length === 0) return [];
+
+    const visibleRows =
+      typeof this.access.filterVisibleRows === 'function'
+        ? await this.access.filterVisibleRows(eligibleRows, actor)
+        : (
+            await Promise.all(
+              eligibleRows.map(async (row) =>
+                (await this.access.isRowContextVisible(row, actor)) ? row : null,
+              ),
+            )
+          ).filter((row): row is (typeof eligibleRows)[number] => row !== null);
+
+    const defsByRegistry = new Map<string, typeof allDefs>();
+    for (const def of allDefs) {
+      for (const regId of def.bindings.registryIds) {
+        const list = defsByRegistry.get(regId) ?? [];
+        list.push(def);
+        defsByRegistry.set(regId, list);
+      }
+    }
+
+    return visibleRows.map((row) => {
+      const reg = regMap.get(row.registryId)!;
+      const defsForReg = defsByRegistry.get(reg.id) ?? [];
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
-      out.push({
+      return {
         id: row.id,
         registryId: reg.id,
         name: computeRegistryRowDisplayTitle(reg, cf, defsForReg, row.id),
-      });
-    }
-    return out;
+      };
+    });
   }
 
   async hasAccessibleRegistry(actor: ProjectActor): Promise<boolean> {

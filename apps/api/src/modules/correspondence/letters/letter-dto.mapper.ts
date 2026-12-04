@@ -13,7 +13,10 @@ import {
   type UserRef,
 } from '@nodus/contracts';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  DOCUMENT_URL_TTL_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import {
   FILE_OBJECT_READER,
   type FileObjectReader,
@@ -239,7 +242,17 @@ export class LetterDtoMapper {
         size: file?.size ?? 0,
         contentId: a.contentId,
         inline: a.inline,
-        url: this.signedUrls.fileContentUrl(a.fileId),
+        // SEC-07: для документов/сканов письма закрепляем версию `?v=` и короткий
+        // TTL (30 мин); inline-картинки тела сохраняют 24 ч медиа-кэш.
+        url: this.signedUrls.fileContentUrl(
+          a.fileId,
+          a.inline
+            ? undefined
+            : {
+                ...(file?.version !== undefined ? { version: file.version } : {}),
+                ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
+              },
+        ),
         pdfUrl:
           previewKind === 'office' && isPdfDerivativeCandidate(name)
             ? this.signedUrls.fileDerivativeUrl(a.fileId, 'pdf')

@@ -46,6 +46,7 @@ import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { StageMover } from './stage-mover.js';
 import { TaskFormApplier } from './task-form.applier.js';
+import { buildTaskSubjectsBatch } from './task-workflow-subject-batch.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -163,14 +164,39 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       facts: {
         ...gateFacts,
         activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
-        resultFileCount: await this.messages.countResultAttachments(
-          taskId,
-          resultMessageIds,
-          resultAttachmentIds,
-          tx,
-        ),
+        resultFileCount:
+          resultMessageIds.length > 0 || resultAttachmentIds.length > 0
+            ? await this.messages.countResultAttachments(
+                taskId,
+                resultMessageIds,
+                resultAttachmentIds,
+                tx,
+              )
+            : 0,
       },
     };
+  }
+
+  /** Батч-чтение субъектов для страницы канбана/списка (PERF-01). */
+  subjectBatch(
+    tx: TransactionClient,
+    taskIds: readonly string[],
+    actor: WorkflowActor,
+  ): Promise<Map<string, WorkflowActorSubject>> {
+    return buildTaskSubjectsBatch(
+      {
+        tasks: this.tasks,
+        facts: this.facts,
+        customFields: this.customFields,
+        deciders: this.deciders,
+        projects: this.projects,
+        press: this.press,
+        messages: this.messages,
+      },
+      tx,
+      taskIds,
+      actor,
+    );
   }
 
   applyForm(
@@ -344,9 +370,18 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
       .sort((a, b) => a.order - b.order);
     if (pending.length === 0) return [];
-    const candidateIds =
-      view.order === 'sequential' ? [pending[0]!.userId] : pending.map((entry) => entry.userId);
-    return this.profiles.filterActiveUserIds(candidateIds, tx);
+    // Отсеиваем уволенных ДО выбора первого в `sequential` (DATA-18),
+    // чтобы деактивированный участник не затмил следующего активного.
+    const active = new Set(
+      await this.profiles.filterActiveUserIds(
+        pending.map((entry) => entry.userId),
+        tx,
+      ),
+    );
+    const activePending = pending.filter((entry) => active.has(entry.userId));
+    return (view.order === 'sequential' ? activePending.slice(0, 1) : activePending).map(
+      (entry) => entry.userId,
+    );
   }
 
   async countByStages(

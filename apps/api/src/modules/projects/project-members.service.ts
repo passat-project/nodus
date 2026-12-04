@@ -19,7 +19,11 @@ import {
   type ProjectTaskStaffing,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
-import { assertProjectVisible } from './project-members.access.js';
+import {
+  assertNoTaskRoles,
+  assertProjectVisible,
+  assertSecretAssistantsRemovable,
+} from './project-members.access.js';
 import {
   emitParticipantsChanged,
   emitRosterSynced,
@@ -92,7 +96,7 @@ export class ProjectMembersService {
       if (project.status === 'archived') {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived');
       }
-      const mine = await this.participants.rowsOfProject(projectId);
+      const mine = await this.participants.rowsOfProject(projectId, tx);
       if (mine.some((row) => row.userId === user.id)) {
         return; // идемпотентно: уже участвует
       }
@@ -113,11 +117,19 @@ export class ProjectMembersService {
    *  первым шагом — единый порядок блокировок со сменой видимости. */
   async leave(user: AuthUser, projectId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      await this.projects.lockForUpdate(tx, projectId);
-      const rows = await this.participants.rowsOfProject(projectId);
+      const locked = await this.projects.lockForUpdate(tx, projectId);
+      const rows = await this.participants.rowsOfProject(projectId, tx);
       // Не-наблюдатель выйти не может (руководство/задачи) — пустое событие
       // не пишем: лента истории не должна показывать несуществующее действие.
       if (!rows.some((row) => row.userId === user.id && row.source === 'observer')) return;
+      // SEC-04: бывший руководитель/наблюдатель секретного проекта не может
+      // выйти, пока удерживает роли в задачах проекта (иначе останутся чаты и WS).
+      if (
+        locked?.visibility === 'secret' &&
+        !rows.some((row) => row.userId === user.id && row.source !== 'observer')
+      ) {
+        await assertNoTaskRoles(this.tasks, projectId, user.id, user);
+      }
       await this.participants.remove(tx, projectId, [user.id], 'observer');
       await this.emit(
         tx,
@@ -130,16 +142,14 @@ export class ProjectMembersService {
   }
 
   /** Пересчёт источника `task` открытого проекта по событию задачи (Р2);
-   *  идемпотентен, вне транзакции отправителя. */
+   *  идемпотентен, читает состав задач ВНУТРИ транзакции под локом проекта (DATA-08). */
   async recomputeTaskSource(projectId: string): Promise<void> {
-    const project = await this.projects.findById(projectId);
-    if (!project || project.visibility !== 'open') return;
-    const members = await this.tasks.membersOf(projectId);
     await this.txRunner.run(async (tx) => {
       // Под блокировкой: если проект успел уйти в секретный — состав из
-      // задач не возвращаем (иначе re-flip вернул бы всех держателей ролей).
+      // задач не возвращаем; снимок задач читаем в той же tx (без stale read).
       const locked = await this.projects.lockForUpdate(tx, projectId);
       if (!locked || locked.visibility !== 'open') return;
+      const members = await this.tasks.membersOf(projectId, tx);
       const { added, removed } = await this.participants.replaceTaskSource(tx, projectId, members);
       if (added.length > 0 || removed.length > 0) {
         await emitRosterSynced(this.deps, tx, projectId, [...new Set([...added, ...removed])]);
@@ -149,13 +159,29 @@ export class ProjectMembersService {
 
   /** Синк строк руководства (create/update/transfer). `notify: false` — при
    *  создании проекта: состав разложен пресетом создания, служебного события
-   *  в истории быть не должно (#699). */
+   *  в истории быть не должно (#699). При снятии помощника секретного проекта
+   *  проверяет отсутствие ролей в задачах (SEC-04). */
   async syncManagement(
     tx: TransactionClient,
     projectId: string,
     management: { managerId: string; assistantIds: readonly string[] },
-    options: { notify?: boolean; extraChanged?: readonly string[] } = {},
+    options: {
+      notify?: boolean;
+      extraChanged?: readonly string[];
+      visibility?: string;
+      actor?: AuthUser;
+    } = {},
   ): Promise<void> {
+    if (options.visibility === 'secret' && options.actor) {
+      const currentRows = await this.participants.rowsOfProject(projectId, tx);
+      await assertSecretAssistantsRemovable(
+        this.tasks,
+        projectId,
+        currentRows,
+        management,
+        options.actor,
+      );
+    }
     const { added, removed } = await this.participants.syncManagement(tx, projectId, management);
     const changed = [...new Set([...added, ...removed, ...(options.extraChanged ?? [])])];
     if (changed.length > 0 && options.notify !== false) {
@@ -271,7 +297,7 @@ export class ProjectMembersService {
    *  ложный «убран» на строке, которой уже нет. Наблюдатели остаются (в
    *  открытом проекте они законны). */
   async dropManualRoster(tx: TransactionClient, projectId: string): Promise<void> {
-    const rows = await this.participants.rowsOfProject(projectId);
+    const rows = await this.participants.rowsOfProject(projectId, tx);
     const memberRows = rows.filter((row) => row.source === 'member');
     if (memberRows.length === 0) return;
     await this.participants.remove(

@@ -261,6 +261,9 @@ export class TaskTransitionsService {
         form: body.form,
         ...(body.override !== undefined ? { override: body.override } : {}),
         ...(body.reason !== undefined ? { reason: body.reason } : {}),
+        ...(body.confirmEmptyNumberParts !== undefined
+          ? { confirmEmptyNumberParts: body.confirmEmptyNumberParts }
+          : {}),
       });
       // Журнал и лента задачи видят нажатие как событие (I3): статус тот же,
       // поэтому отдельное событие, а не stage_changed.

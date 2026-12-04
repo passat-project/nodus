@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import type { WorkflowAction, WorkflowTransition } from '@nodus/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import type { AuthUser, TaskListItem, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
 
-import { selectPrimaryAction } from './task-primary-action.service.js';
+import { selectPrimaryAction, TaskPrimaryActionService } from './task-primary-action.service.js';
 
 /** Unit-тесты выбора главной кнопки-действия для карточки канбана (#438). */
 describe('selectPrimaryAction (#438)', () => {
@@ -117,5 +117,70 @@ describe('selectPrimaryAction (#438)', () => {
     expect(selectPrimaryAction([blocked, free], [])?.id).toBe(free.id);
     expect(selectPrimaryAction([blocked, free], [])?.hasMore).toBe(true);
     expect(selectPrimaryAction([free], [])?.hasMore).toBe(false);
+  });
+});
+
+/** Unit-тесты батч-пути `TaskPrimaryActionService.attach` без удержания транзакции (PERF-01). */
+describe('TaskPrimaryActionService.attach (PERF-01)', () => {
+  it('использует availableBundleBatch напрямую на Prisma без txRunner.run', async () => {
+    const tId = '11111111-1111-4111-8111-111111111111';
+    const availableBundleBatch = vi.fn(
+      async () =>
+        new Map([
+          [
+            'task-1',
+            {
+              transitions: [
+                {
+                  id: tId,
+                  name: 'В работу',
+                  toStageId: '22222222-2222-4222-8222-222222222222',
+                  toStageName: 'В работе',
+                  toStageColor: 'info',
+                  toStageState: 'active',
+                  toStageOutcome: null,
+                  toStageOrder: 1,
+                  display: 'primary',
+                  intent: 'action',
+                  validators: [],
+                  blockedBy: [],
+                  canOverride: false,
+                  form: null,
+                } as WorkflowTransition,
+              ],
+              actions: [],
+              pressTransitionIds: new Set<string>(),
+            },
+          ],
+        ]),
+    );
+    const prisma = { $marker: 'prisma' };
+    const txRunner = {
+      run: vi.fn(),
+      read: vi.fn((fn: (db: unknown) => Promise<unknown>) => fn(prisma)),
+    };
+    const service = new TaskPrimaryActionService(
+      txRunner as never,
+      { availableBundleBatch } as never,
+      {} as never,
+    );
+    const user: AuthUser = {
+      id: 'user-1',
+      email: 'u@nodus.by',
+      displayName: 'Иван',
+      permissions: [],
+    } as unknown as AuthUser;
+    const items = [{ id: 'task-1' } as TaskListItem, { id: 'task-2' } as TaskListItem];
+
+    const out = await service.attach(user, items);
+
+    expect(txRunner.run).not.toHaveBeenCalled();
+    expect(availableBundleBatch).toHaveBeenCalledTimes(1);
+    expect(availableBundleBatch).toHaveBeenCalledWith(prisma, ['task-1', 'task-2'], 'task', {
+      id: 'user-1',
+      permissions: [],
+    });
+    expect(out[0]?.primaryAction?.id).toBe(tId);
+    expect(out[1]?.primaryAction).toBeNull();
   });
 });

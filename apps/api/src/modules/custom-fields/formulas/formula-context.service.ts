@@ -1,7 +1,7 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import type { FormulaAggregateFrom, FormulaHostKind, FormulaNode } from '@nodus/contracts';
+import type { FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import { FORMULA_LIMITS } from '@nodus/contracts';
-import type { FormulaRecord, FormulaResolver, FormulaSingleSource } from '@nodus/formula-engine';
+import type { FormulaRecord, FormulaResolver } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { DictionaryItemRef } from '../../dictionaries/ports/dictionary-reader.port.js';
@@ -23,7 +23,12 @@ import {
 import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
 import { buildDepKeys, type FormulaDepKey } from './formula-dep-keys.js';
-import { companyRecord, neededSources, resolveRefSource } from './formula-context.helpers.js';
+import {
+  companyRecord,
+  createFormulaResolver,
+  neededSources,
+  resolveRefSource,
+} from './formula-context.helpers.js';
 import {
   folderChainOf,
   isSyntheticHostVisible,
@@ -43,20 +48,32 @@ export interface FormulaContext {
   depKeys: FormulaDepKey[];
   /** Выборка агрегата превысила лимит записей (Р13 `selection_limit`). */
   overflowed: boolean;
+  /** Конкретные источники выборки, превысившие лимит (BIZ-12: изоляция per-slot). */
+  overflowedSources?: ReadonlySet<string>;
   /** Формула места хоста для атрибута (Р6): null — у привязки формулы нет. */
   placeFormula(fieldId: string): FormulaNode | null;
 }
 
-/** Кэш источников на одну операцию (#632, Р6): список из N записей одного
- *  проекта читает проект/срез папок/компанию один раз, а не N раз. */
+/** Кэш источников на одну операцию (#632, Р6 + PERF-02): список из N записей
+ *  читает проект/срез папок/справочники/ВПР/активность пользователей один раз. */
 export interface FormulaContextCache {
   records: Map<string, Promise<FormulaRecordData | null>>;
   nodes: Map<string, Promise<FormulaRecordData[]>>;
   items: Map<string, DictionaryItemRef>;
+  registryLookups?: Map<string, Promise<{ rows: FormulaRecordData[]; overflowed: boolean }>>;
+  dictionaryItems?: Map<string, Promise<DictionaryItemRef[]>>;
+  activeUsers?: Map<string, boolean>;
 }
 
 export function createFormulaCache(): FormulaContextCache {
-  return { records: new Map(), nodes: new Map(), items: new Map() };
+  return {
+    records: new Map(),
+    nodes: new Map(),
+    items: new Map(),
+    registryLookups: new Map(),
+    dictionaryItems: new Map(),
+    activeUsers: new Map(),
+  };
 }
 
 export interface FormulaContextArgs {
@@ -139,16 +156,17 @@ export class FormulaContextService {
           )
         : new Map<string, FormulaRecordData>();
 
+    // SEC-08: передаём actor, чтобы задачи ограниченных типов проверялись через visibleTasksWhere.
     const parent =
       needed.parent && host.parentId
-        ? await this.record('task', host.parentId, undefined, tx, cache)
+        ? await this.record('task', host.parentId, actor, tx, cache)
         : null;
 
-    let overflowed = false;
+    const overflowedSources = new Set<string>();
     const related = new Map<string, FormulaRecordData[]>();
     if (needed.subtasks) {
       const rows = await this.reader.subtasks(host.id, selection, tx);
-      if (rows.length > FORMULA_LIMITS.selection) overflowed = true;
+      if (rows.length > FORMULA_LIMITS.selection) overflowedSources.add('subtasks');
       related.set('subtasks', rows);
     }
     if (needed.nodeTasks) {
@@ -167,7 +185,7 @@ export class FormulaContextService {
           tx,
           cache,
         );
-        if (rows.length > FORMULA_LIMITS.selection) overflowed = true;
+        if (rows.length > FORMULA_LIMITS.selection) overflowedSources.add('node_tasks');
         related.set('node_tasks', rows);
       }
     }
@@ -185,7 +203,7 @@ export class FormulaContextService {
         selection,
         tx,
       );
-      if (rows.length > FORMULA_LIMITS.selection) overflowed = true;
+      if (rows.length > FORMULA_LIMITS.selection) overflowedSources.add(key);
       related.set(key, rows);
     }
 
@@ -210,10 +228,18 @@ export class FormulaContextService {
     }
 
     // Строки реестров для узлов ВПР (`registry_lookup`, #636) — предзагружаем
-    // ДО `loadItems`, чтобы значения списков в найденных строках гидрировались по именам.
-    const { cache: registryLookupCache, overflowed: registryOverflowed } =
-      await preloadRegistryLookups(this.registries, deps, hostKind, host, actor, tx);
-    if (registryOverflowed) overflowed = true;
+    // ДО `loadItems`, переиспользуя общий `cache` страницы (PERF-02).
+    const { cache: registryLookupCache, overflowedKeys } = await preloadRegistryLookups(
+      this.registries,
+      deps,
+      hostKind,
+      host,
+      actor,
+      tx,
+      cache,
+    );
+    for (const key of overflowedKeys) overflowedSources.add(key);
+    const overflowed = overflowedSources.size > 0;
 
     const company = companyRecord(snapshot);
 
@@ -241,57 +267,32 @@ export class FormulaContextService {
     const nearestFolder = (kindId: string) => nearestFolderOf(hostKind, host, nodes, kindId);
 
     const visibleParent = (): FormulaRecordData | null => {
-      // Р7 (в): родитель — только тот же проект и не конфиденциальный.
-      // Без проекта «своё дерево» не определено: личная задача не должна
-      // читать чужого родителя (участническая видимость безпроектных задач).
-      if (!parent || parent.confidential || host.projectId === null) return null;
+      // Р7 (в) + SEC-08: родитель — только тот же проект, не конфиденциальный,
+      // а без актора (фоновый пересчёт общей ячейки) — также не ограниченного типа.
+      if (
+        !parent ||
+        parent.confidential ||
+        (!actor && parent.restricted) ||
+        host.projectId === null
+      ) {
+        return null;
+      }
       if ((parent.projectId ?? null) !== host.projectId) return null;
       return parent;
     };
 
-    const resolver: FormulaResolver = {
-      single: (source: FormulaSingleSource) => {
-        switch (source.kind) {
-          case 'self':
-            return hostRecord;
-          case 'parent_task':
-            return toRecord(visibleParent());
-          case 'folder_nearest':
-            return toRecord(nearestFolder(source.kindId));
-          case 'project':
-            return toRecord(project);
-          case 'company':
-            return this.values.toRecord(company, snapshot.byNumber, items);
-          case 'ref_field':
-            return toRecord(refCache.get(source.field) ?? null);
-          default:
-            return null;
-        }
-      },
-      select: (from: FormulaAggregateFrom) => {
-        if (from.kind === 'folder_chain') {
-          return chainOf(from.kindId)
-            .map((node) => this.values.toRecord(node, snapshot.byNumber, items))
-            .filter((record): record is FormulaRecord => record !== null);
-        }
-        const selector = from.selector;
-        const rows =
-          selector.kind === 'subtasks'
-            ? (related.get('subtasks') ?? [])
-            : selector.kind === 'node_tasks'
-              ? (related.get('node_tasks') ?? [])
-              : (related.get(`relations:${selector.relation}:${selector.direction}`) ?? []);
-        return rows
-          .map((row) => this.values.toRecord(row, snapshot.byNumber, items))
-          .filter((record): record is FormulaRecord => record !== null);
-      },
-      selectRegistry: (registryId: string, scope) => {
-        const rows = registryLookupCache.get(`${registryId}:${scope}`) ?? [];
-        return rows
-          .map((row) => this.values.toRecord(row, snapshot.byNumber, items))
-          .filter((record): record is FormulaRecord => record !== null);
-      },
-    };
+    const resolver = createFormulaResolver({
+      hostRecord,
+      visibleParent,
+      nearestFolder,
+      chainOf,
+      project,
+      company: this.values.toRecord(company, snapshot.byNumber, items),
+      refCache,
+      related,
+      registryLookupCache,
+      toRecord,
+    });
 
     return {
       resolver,
@@ -308,6 +309,7 @@ export class FormulaContextService {
         snapshot,
       }),
       overflowed,
+      overflowedSources,
       placeFormula: (fieldId: string) =>
         host.placeId
           ? (snapshot.bindingFormulas

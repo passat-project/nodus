@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Optional, type OnModuleInit } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { ErrorCode, type AuthUser } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import { AssistantRepository, type ActionBatchRow } from '../assistant.repository.js';
 import type { ScreenContext } from '../tools/tool-definition.js';
 import { AgentRunnerService } from './agent-runner.service.js';
@@ -61,6 +69,8 @@ export class AssistantContinuationService implements OnModuleInit {
     private readonly featureFlags: FeatureFlagService,
     private readonly completion: RunCompletionNotifier,
     private readonly logger: PinoLogger,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
   ) {
     this.logger.setContext(AssistantContinuationService.name);
     this.completion.register((sessionId) => {
@@ -219,6 +229,15 @@ export class AssistantContinuationService implements OnModuleInit {
     return this.pendingResumes.has(sessionId);
   }
 
+  /** Снимает все отложенные продолжения пользователя при деактивации или отзыве прав (SEC-16). */
+  async cancelByUser(userId: string): Promise<void> {
+    const entries = [...this.pendingResumes.entries()].filter(([, p]) => p.user.id === userId);
+    for (const [sessionId, pending] of entries) {
+      this.pendingResumes.delete(sessionId);
+      await this.repo.cancelQueuedRun(pending.runId).catch(() => undefined);
+    }
+  }
+
   /**
    * Завершение прогона сессии: если решение по последней карточке ждало
    * окончания печати — стартуем ЗАРЕЗЕРВИРОВАННЫЙ прогон. Пачку перечитываем:
@@ -238,6 +257,11 @@ export class AssistantContinuationService implements OnModuleInit {
         // Модули читаем до снятия резерва: сбой не оставит пачку в `continued`.
         const features = await this.featureFlags.enabledModules();
         this.pendingResumes.delete(sessionId);
+        // SEC-16: перепроверяем флаг, активность и актуальное право assistant.use перед стартом.
+        if (!(await this.canResumeUser(pending.user.id))) {
+          await this.repo.cancelQueuedRun(pending.runId).catch(() => undefined);
+          return;
+        }
         // «Стоп» мог отменить зарезервированный прогон, пока печатался
         // исходный: стартовать отменённый нельзя (иначе кнопка «Стоп»
         // ничего не останавливала бы).
@@ -292,5 +316,24 @@ export class AssistantContinuationService implements OnModuleInit {
       { runId, messageId: batch.messageId, pendingCards },
       'Assistant continuation started',
     );
+  }
+
+  /** Проверка актуального доступа пользователя к ассистенту перед отложенным стартом (SEC-16). */
+  private async canResumeUser(userId: string): Promise<boolean> {
+    if (
+      typeof this.featureFlags.isEnabled === 'function' &&
+      !(await this.featureFlags.isEnabled('assistant'))
+    ) {
+      return false;
+    }
+    if (this.profiles) {
+      const active = await this.profiles.filterActiveUserIds([userId]);
+      if (!active.includes(userId)) return false;
+    }
+    if (this.roles) {
+      const perms = await this.roles.effectivePermissions(userId);
+      if (!perms.includes(Permission.ASSISTANT_USE)) return false;
+    }
+    return true;
   }
 }

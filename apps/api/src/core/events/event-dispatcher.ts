@@ -15,23 +15,22 @@ const POLL_INTERVAL_MS = 1_000;
  *  обработчики, но не забивает голову батча и не спамит лог каждую секунду
  *  (ядовитое FK-событие #267). */
 const FREE_RETRIES = 2;
-const BACKOFF_BASE_MS = 2_000;
+const BACKOFF_BASE_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
-/** С этой попытки упавший обработчик снимается с повторов этого события:
- *  error-запись с id события и именем обработчика — сигнал оператору, а
- *  доставка фиксируется в `event_deliveries`, чтобы событие завершилось. */
+/** С этой попытки (считается на пару `(eventId, handlerId)`, DATA-10) упавший
+ *  обработчик снимается с повторов: error-запись с id события и именем
+ *  обработчика — сигнал оператору, а доставка фиксируется в `event_deliveries`. */
 const POISON_ATTEMPTS = 8;
 
 /** События отзыва доступа: упавший обработчик НЕ снимается с повторов после
- *  `POISON_ATTEMPTS` — отзыв прав не должен теряться молча. Бэкофф (до
- *  5 минут) уже изолирует событие от головы батча (AUD-012); повтор идёт,
- *  пока Redis не восстановится (#866, замечание валидатора). */
+ *  `POISON_ATTEMPTS` — отзыв прав не должен теряться молча. */
 const ACCESS_REVOCATION_EVENTS: ReadonlySet<string> = new Set([
   DIRECTORY_EVENTS.USER_DEACTIVATED,
   DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED,
   DIRECTORY_EVENTS.USER_UPDATED,
   DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
   DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
+  DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
 ]);
 
 type HandlerInstance = DomainEventHandler & {
@@ -48,6 +47,8 @@ type HandlerInstance = DomainEventHandler & {
 interface RetryState {
   attempts: number;
   retryAt: number;
+  /** Счётчик попыток на каждый обработчик события (DATA-10: сбой соседа не хоронит новый обработчик). */
+  handlerAttempts: Map<string, number>;
 }
 
 /**
@@ -178,13 +179,16 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
 
   private async dispatchOne(event: DomainEvent): Promise<void> {
     const handlers = this.handlers.get(event.type) ?? [];
-    const attempts = (this.retries.get(event.id)?.attempts ?? 0) + 1;
+    const prev = this.retries.get(event.id);
+    const handlerAttempts = prev?.handlerAttempts ?? new Map<string, number>();
     let retryNeeded = false;
+    let maxFailedAttempts = 0;
 
     for (const handler of handlers) {
       const handlerId = handler.constructor.name;
       try {
         await this.deliver(event, handler);
+        handlerAttempts.delete(handlerId);
       } catch (error) {
         if ((error as { code?: string }).code === 'P2003') {
           // Строка события удалена конкурентно — FK доставки не на что
@@ -196,24 +200,29 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
           this.retries.delete(event.id);
           return;
         }
+        const attempts = (handlerAttempts.get(handlerId) ?? 0) + 1;
+        handlerAttempts.set(handlerId, attempts);
         if (attempts < POISON_ATTEMPTS || ACCESS_REVOCATION_EVENTS.has(event.type)) {
           retryNeeded = true;
+          if (attempts > maxFailedAttempts) maxFailedAttempts = attempts;
           this.logger.error(
             { eventId: event.id, type: event.type, handler: handlerId, attempts, err: error },
             'Event handler failed, will retry',
           );
           continue;
         }
-        // Потолок попыток (AUD-012): упавший обработчик снимается с повторов
-        // этого события, остальные уже отработали или повторятся сами.
+        // Потолок попыток для конкретного обработчика (AUD-012, DATA-10).
         if (!(await this.settlePoisoned(event, handlerId, attempts, error))) {
           retryNeeded = true;
+          if (attempts > maxFailedAttempts) maxFailedAttempts = attempts;
+        } else {
+          handlerAttempts.delete(handlerId);
         }
       }
     }
 
     if (retryNeeded) {
-      this.scheduleRetry(event, attempts);
+      this.scheduleRetry(event, maxFailedAttempts || 1, handlerAttempts);
       return;
     }
     // updateMany: строку события могли удалить конкурентно (очистка
@@ -274,11 +283,15 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Событие остаётся неопубликованным — повтор позже (с бэкоффом). */
-  private scheduleRetry(event: DomainEvent, attempts: number): void {
+  private scheduleRetry(
+    event: DomainEvent,
+    attempts: number,
+    handlerAttempts: Map<string, number>,
+  ): void {
     const delay =
       attempts <= FREE_RETRIES
         ? 0
         : Math.min(BACKOFF_BASE_MS * 2 ** (attempts - FREE_RETRIES - 1), BACKOFF_MAX_MS);
-    this.retries.set(event.id, { attempts, retryAt: Date.now() + delay });
+    this.retries.set(event.id, { attempts, retryAt: Date.now() + delay, handlerAttempts });
   }
 }

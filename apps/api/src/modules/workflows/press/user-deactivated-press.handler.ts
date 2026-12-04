@@ -49,17 +49,23 @@ export class UserDeactivatedPressHandler implements DomainEventHandler<UserDeact
     if (!userId) return;
     const rounds = await this.repo.findOpenRoundsForUser(userId);
     for (const round of rounds) {
-      await this.txRunner.run(async (tx) => this.excludeInTx(tx, round.id, userId));
+      await this.txRunner.run(async (tx) => this.excludeInTx(tx, round, userId));
     }
   }
 
-  private async excludeInTx(tx: TransactionClient, roundId: string, userId: string): Promise<void> {
-    const round = await this.repo.findRoundById(tx, roundId);
+  private async excludeInTx(
+    tx: TransactionClient,
+    roundRef: { id: string; entityKind: string; entityId: string },
+    userId: string,
+  ): Promise<void> {
+    // DATA-07: сначала берём блокировку хоста, затем читаем свежий раунд под локом
+    // (исключает stale read и гонку с параллельной сдачей отметки или закрытием).
+    const host = this.hosts.get(roundRef.entityKind);
+    const record = await host.lockForPress(tx, roundRef.entityId);
+    const round = await this.repo.findRoundById(tx, roundRef.id);
     if (!round || round.completedAt || round.cancelledAt) return;
     const entry = round.entries.find((item) => item.userId === userId);
     if (!entry || entry.state === 'excluded') return;
-    const host = this.hosts.get(round.entityKind);
-    const record = await host.lockForPress(tx, round.entityId);
     await this.repo.updateEntry(tx, entry.id, {
       state: 'excluded',
       returnReason: host.reasons.deactivated,
@@ -79,6 +85,21 @@ export class UserDeactivatedPressHandler implements DomainEventHandler<UserDeact
     const config = pressConfigSchema.parse(round.config);
     const total = round.entries.filter((item) => item.state !== 'excluded').length;
     const pressed = round.entries.filter((item) => item.state === 'pressed').length;
+    // DATA-07: если после деактивации в раунде не осталось ни одного активного
+    // участника (`total === 0`), раунд не считается «пройденным 0/0» и не зависает
+    // навечно для кворума `any` — отменяем раунд и уведомляем ответственного.
+    if (total === 0) {
+      this.logger.log(
+        `Сбор ${round.entityKind} ${round.entityId}: снят последний участник ${userId} — раунд отменён`,
+      );
+      if (typeof this.repo.cancelRound === 'function') {
+        await this.repo.cancelRound(tx, round.id, new Date());
+      } else {
+        await this.repo.cancelOpenRound(tx, round.entityKind, round.entityId, new Date());
+      }
+      await host.events.completionBlocked(tx, record, null, round, [host.reasons.deactivated]);
+      return;
+    }
     const required =
       config.quorum.kind === 'all'
         ? total

@@ -1,5 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type {
   FileAccessContributor,
   FileAccessDecision,
@@ -25,11 +26,16 @@ export class LetterFileAccess implements FileAccessContributor {
   constructor(
     private readonly attachments: LetterAttachmentsRepository,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
   ) {}
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
     const letters = await this.attachments.visibilityByFile(fileId);
     if (letters.length === 0) return null;
+    // SEC-14 (I10): при отключённом модуле корреспонденции вложения писем закрываются (fail-closed).
+    if (this.featureFlags && !(await this.featureFlags.isEnabled('correspondence'))) {
+      return { canView: false, canEdit: false, deny: true, textDenied: true };
+    }
     const permissions = await this.membership.effectivePermissions(userId);
     // Надгробие (удалённое спам-письмо, Р13) не видно никому: строки БД
     // остаются, пока хранилище чистится best-effort, — файл закрыт и для

@@ -85,8 +85,9 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
   const search = useSearch({ strict: false }) as ProcessesSearch;
   const { data: types, isLoading } = useProcessTypes('include');
   const canManage = useCanManageWorkflows();
-  const permissions = useAuthStore((s) => s.user?.permissions ?? []);
-  const canSetup = permissions.includes(Permission.PROJECT_SETUP_MANAGE);
+  // Возвращаем ссылку из стора без создания нового массива `[]` на каждом рендере (PERF-07).
+  const canSetup =
+    useAuthStore((s) => s.user?.permissions)?.includes(Permission.PROJECT_SETUP_MANAGE) ?? false;
   const projectTypesQuery = useProjectTypes(true);
   const kindsQuery = useNodeKinds();
   const projectTypes = useMemo(() => projectTypesQuery.data ?? [], [projectTypesQuery.data]);

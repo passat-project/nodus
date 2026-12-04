@@ -88,6 +88,10 @@ export class RuleEventWriter {
   }
 
   async write(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (event.type === TASK_EVENTS.DELETED) {
+      await this.writeCreatedSource(event);
+      return;
+    }
     const facts = factsOf(event);
     if (facts) {
       await this.writeRecord(event, facts);
@@ -155,15 +159,33 @@ export class RuleEventWriter {
     await this.queue.enqueue(ruleIds.length === 0 ? [] : [job]);
   }
 
-  /** Задача вошла в итог или вышла из него (#463): правила записи-источника,
-   *  из которой задача создана шагом (`record_origins`, читает владелец —
-   *  модуль задач). Одно задание на событие × источник: повтор события — тот
-   *  же ключ задания и дедуп журнала. */
+  /** Задача вошла в итог, вышла из него или была удалена (#463, BIZ-06.2):
+   *  правила записи-источника, из которой задача создана шагом (`record_origins`).
+   *  При удалении последнего открытого поручения (остались только закрытые) будим
+   *  правила `created_closed`, чтобы сработало `all_assignments_done`. */
   private async writeCreatedSource(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    if (event.type !== TASK_EVENTS.STAGE_CHANGED) return;
     const taskId = str(event.payload.taskId);
+    if (!taskId) return;
+    if (event.type === TASK_EVENTS.DELETED) {
+      const origin = await this.origins.originOf(taskId);
+      if (!origin || (origin.kind !== 'letter' && origin.kind !== 'task')) return;
+      if (!this.origins.statsForSource) return;
+      const stats = await this.origins.statsForSource(origin);
+      // BIZ-06.2: остались живые поручения и все они уже закрыты → запускаем `created_closed`.
+      if (stats.total === 0 || stats.closed < stats.total) return;
+      await this.writeRecord(event, {
+        recordKind: origin.kind,
+        recordId: origin.id,
+        created: false,
+        stageId: null,
+        changedFields: EMPTY_FIELDS,
+        createdEvent: { kind: 'created_closed', taskId },
+      });
+      return;
+    }
+    if (event.type !== TASK_EVENTS.STAGE_CHANGED) return;
     const kind = closedChangeOf(event.payload);
-    if (!taskId || !kind) return;
+    if (!kind) return;
     const origin = await this.origins.originOf(taskId);
     if (!origin || (origin.kind !== 'letter' && origin.kind !== 'task')) return;
     await this.writeRecord(event, {
@@ -421,6 +443,8 @@ export class TaskCreatedRuleHandler extends handlerFor(TASK_EVENTS.CREATED) {}
 export class TaskStageChangedRuleHandler extends handlerFor(TASK_EVENTS.STAGE_CHANGED) {}
 @Injectable()
 export class TaskUpdatedRuleHandler extends handlerFor(TASK_EVENTS.UPDATED) {}
+@Injectable()
+export class TaskDeletedRuleHandler extends handlerFor(TASK_EVENTS.DELETED) {}
 @Injectable()
 export class LetterReceivedRuleHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_RECEIVED) {}
 @Injectable()

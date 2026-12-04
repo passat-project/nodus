@@ -20,9 +20,6 @@ import type { RegistryReader } from '../../registries/ports/registry-reader.port
 import { assertTargetsBindable } from './binding-targets.js';
 import type { FieldDefinitionRow } from './definition.mapper.js';
 import type { DefinitionsRepository } from './definitions.repository.js';
-import type { FieldBindingFormCleaner } from '../../projects/ports/field-binding-form-cleaner.port.js';
-import type { ProcessTypeFormCleaner } from '../../workflows/ports/process-type-form-cleaner.port.js';
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldValueValidator } from '../values/value-validator.js';
 
 /**
@@ -138,7 +135,9 @@ export async function assertDefaultUsable(
   }
 }
 
-/** Справочник списка, валюта денег и реестр ссылки обязаны существовать и быть активными. */
+/** Справочник списка, валюта денег и реестр ссылки обязаны существовать и быть активными.
+ *  BIZ-16: `allowUnchanged` разрешает сохранять неизменённые ссылки на заархивированную
+ *  валюту или архивный реестр при правке прочих свойств определения (имя, подсказка, привязки). */
 export async function assertSettingsUsable(
   dictionaries: DictionaryReader,
   type: string,
@@ -146,6 +145,7 @@ export async function assertSettingsUsable(
   currencyId: string | null | undefined,
   registryId?: string | undefined,
   registries?: RegistryReader,
+  allowUnchanged?: { currencyId?: string | null; registryId?: string },
 ): Promise<void> {
   if ((type === 'enum' || type === 'multienum') && dictionaryId) {
     const [dictionary] = await dictionaries.dictionaryRefs([dictionaryId]);
@@ -155,7 +155,7 @@ export async function assertSettingsUsable(
       });
     }
   }
-  if (type === 'money' && currencyId) {
+  if (type === 'money' && currencyId && currencyId !== allowUnchanged?.currencyId) {
     const [item] = await dictionaries.itemRefs([currencyId]);
     const [dictionary] = item ? await dictionaries.dictionaryRefs([item.dictionaryId]) : [];
     if (!item?.isActive || dictionary?.code !== SystemDictionary.CURRENCY) {
@@ -164,7 +164,12 @@ export async function assertSettingsUsable(
       });
     }
   }
-  if (type === 'registry_row' && registryId && registries) {
+  if (
+    type === 'registry_row' &&
+    registryId &&
+    registries &&
+    registryId !== allowUnchanged?.registryId
+  ) {
     const active = await registries.existsActive(registryId);
     if (!active) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Registry not found or archived', {
@@ -250,6 +255,7 @@ export async function assertUpdateAllowed(
       issues: shape,
     });
   }
+  const currentSettings = (current.settings ?? {}) as CustomFieldDefinition['settings'];
   await assertSettingsUsable(
     ctx.dictionaries,
     nextType,
@@ -257,6 +263,10 @@ export async function assertUpdateAllowed(
     nextSettings.currencyId,
     nextSettings.registryId,
     ctx.registries,
+    {
+      currencyId: currentSettings.currencyId,
+      registryId: currentSettings.registryId,
+    },
   );
   if (dto.bindings !== undefined) {
     if (current.isCompany) {
@@ -301,56 +311,4 @@ export function nameTaken(definitionId: string, name: string): DomainException {
   });
 }
 
-/** Снятие привязки полным набором: слоты форм мест убираются синхронно
- *  (#646), чтобы required-слот удалённого/снятого атрибута не блокировал
- *  создание записи в окне outbox. */
-export async function cleanRemovedFormSlots(
-  formCleaner: FieldBindingFormCleaner,
-  current: FieldDefinitionRow,
-  next: CustomFieldBindings,
-  actorId: string,
-  tx: TransactionClient,
-  processTypeCleaner?: ProcessTypeFormCleaner,
-  registries?: RegistryReader,
-): Promise<void> {
-  const removed = current.bindings.filter(
-    (binding) =>
-      (binding.targetKind === 'project_type' && !next.projectTypeIds.includes(binding.targetId)) ||
-      (binding.targetKind === 'node_kind' && !next.nodeKindIds.includes(binding.targetId)),
-  );
-  for (const binding of removed) {
-    await formCleaner.removeFieldFromForm(
-      { kind: binding.targetKind as 'project_type' | 'node_kind', id: binding.targetId },
-      current.id,
-      actorId,
-      tx,
-    );
-  }
-  // Снятие привязки к реестру синхронно чистит слот в форме строки реестра (#636).
-  const nextRegistryIds = next.registryIds ?? [];
-  const removedRegistries = current.bindings
-    .filter(
-      (binding) =>
-        binding.targetKind === 'registry_kind' && !nextRegistryIds.includes(binding.targetId),
-    )
-    .map((binding) => binding.targetId);
-  if (removedRegistries.length > 0 && registries) {
-    await registries.removeFieldFromForms(current.id, removedRegistries, tx);
-  }
-  // Снятие привязки к типу процесса снимает и слот из формы создания
-  // маршрута (#646): иначе required-слот отвязанного атрибута блокирует
-  // создание задачи типа (значение подать нельзя — not_in_type).
-  // Слоты маршрутов, у которых остался привязанный тип, сохраняются.
-  const removedProcessTypes = current.bindings.some(
-    (binding) =>
-      binding.targetKind === 'process_type' && !next.processTypeIds.includes(binding.targetId),
-  );
-  if (removedProcessTypes && processTypeCleaner) {
-    await processTypeCleaner.removeFieldFromCreationForms(
-      current.id,
-      actorId,
-      tx,
-      next.processTypeIds,
-    );
-  }
-}
+export { cleanRemovedFormSlots } from './definition-form-cleanup.js';

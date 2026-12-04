@@ -129,6 +129,27 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.findMany({ where: { id: { in: [...ids] } } });
   }
 
+  /** Блокировка одной строки реестра `FOR UPDATE` для исключения Lost Update JSONB (DATA-03). */
+  async lockForUpdate(tx: TransactionClient, registryId: string, rowId: string): Promise<boolean> {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM registry_rows
+      WHERE id = ${rowId}::uuid AND registry_id = ${registryId}::uuid
+      FOR UPDATE`;
+    return rows.length > 0;
+  }
+
+  /** Блокировка нескольких строк реестра в стабильном порядке `ORDER BY id ASC` (DATA-03). */
+  async lockManyForUpdate(tx: TransactionClient, rowIds: readonly string[]): Promise<string[]> {
+    const unique = [...new Set(rowIds)].sort();
+    if (unique.length === 0) return [];
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id::text AS id FROM registry_rows
+      WHERE id = ANY(${unique}::uuid[])
+      ORDER BY id ASC
+      FOR UPDATE`;
+    return rows.map((row) => row.id);
+  }
+
   /** Поиск одной строки по UUID и реестру. */
   findById(
     registryId: string,
@@ -143,27 +164,26 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.findUnique({ where: { id: rowId } });
   }
 
-  /** Уникальные контексты строк реестра (для точного invoker-rights фильтра без скана чужих таблиц). */
+  /** Уникальные контексты строк реестра одним сканом индекса `registry_id` (PERF-03). */
   async distinctContextIds(
     registryId: string,
     tx?: TransactionClient,
   ): Promise<{ taskIds: string[]; letterIds: string[]; orphanNodeIds: string[] }> {
     const db = this.db(tx);
-    const [tasks, letters, nodes] = await Promise.all([
-      db.$queryRaw<{ id: string }[]>`
-        SELECT DISTINCT task_id AS id FROM registry_rows
-        WHERE registry_id = ${registryId}::uuid AND task_id IS NOT NULL`,
-      db.$queryRaw<{ id: string }[]>`
-        SELECT DISTINCT letter_id AS id FROM registry_rows
-        WHERE registry_id = ${registryId}::uuid AND letter_id IS NOT NULL`,
-      db.$queryRaw<{ id: string }[]>`
-        SELECT DISTINCT node_id AS id FROM registry_rows
-        WHERE registry_id = ${registryId}::uuid AND node_id IS NOT NULL`,
-    ]);
+    const rows = await db.$queryRaw<
+      { taskIds: string[] | null; letterIds: string[] | null; orphanNodeIds: string[] | null }[]
+    >`
+      SELECT
+        COALESCE(array_agg(DISTINCT task_id::text) FILTER (WHERE task_id IS NOT NULL), ARRAY[]::text[]) AS "taskIds",
+        COALESCE(array_agg(DISTINCT letter_id::text) FILTER (WHERE letter_id IS NOT NULL), ARRAY[]::text[]) AS "letterIds",
+        COALESCE(array_agg(DISTINCT node_id::text) FILTER (WHERE node_id IS NOT NULL), ARRAY[]::text[]) AS "orphanNodeIds"
+      FROM registry_rows
+      WHERE registry_id = ${registryId}::uuid`;
+    const row = rows[0];
     return {
-      taskIds: tasks.map((r) => r.id),
-      letterIds: letters.map((r) => r.id),
-      orphanNodeIds: nodes.map((r) => r.id),
+      taskIds: row?.taskIds ?? [],
+      letterIds: row?.letterIds ?? [],
+      orphanNodeIds: row?.orphanNodeIds ?? [],
     };
   }
 
@@ -262,5 +282,14 @@ export class RegistryRowsRepository {
       UPDATE registry_rows
       SET custom_fields = custom_fields - ${fieldId}
       WHERE custom_fields ? ${fieldId}`;
+  }
+
+  /** Синхронизирует `project_id`/`node_id` строк реестра при переносе задачи или письма (BIZ-09). */
+  async syncContextByHost(
+    where: { taskId: string } | { letterId: string },
+    data: { projectId?: string | null; nodeId?: string | null },
+    tx?: TransactionClient,
+  ): Promise<number> {
+    return (await this.db(tx).registryRow.updateMany({ where, data })).count;
   }
 }

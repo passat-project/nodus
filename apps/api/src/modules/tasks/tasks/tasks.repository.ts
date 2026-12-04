@@ -47,6 +47,15 @@ export class TasksRepository {
     return tx.task.findUniqueOrThrow({ where: { id }, include: { participants: true } });
   }
 
+  /** Батч-чтение задач с участниками для страницы канбана/списка (PERF-01). */
+  findManyWithParticipants(ids: readonly string[], tx: TransactionClient) {
+    if (ids.length === 0) return Promise.resolve([]);
+    return tx.task.findMany({
+      where: { id: { in: [...ids] } },
+      include: { participants: true },
+    });
+  }
+
   /** Запись сбора отметок (#463): строка задачи или null, если её нет
    *  (хост категории читает без исключения — раунд мог остаться от удалённой). */
   findPressRecord(id: string, tx: TransactionClient) {

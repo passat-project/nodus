@@ -14,6 +14,7 @@ import {
   TransactionRunner,
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
+import { withSavepoint } from '../../../core/database/savepoint.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   WORKFLOW_PRESS_HOSTS,
@@ -210,6 +211,7 @@ export class PressAdminService {
       const closing: {
         result?: { text: string; messageIds: string[]; attachmentIds: string[] };
         comment?: string;
+        confirmActor?: { method: 'paper' | 'esign'; actorUserId?: string };
       } = {};
       if (lastPressed?.result) {
         const result = pressEntryResultSchema.parse(lastPressed.result);
@@ -219,21 +221,46 @@ export class PressAdminService {
           attachmentIds: result.attachmentIds,
         };
       }
-      const input = lastPressed?.input as { comment?: string } | null;
+      const input = lastPressed?.input as {
+        comment?: string;
+        confirmActor?: { method: 'paper' | 'esign'; actorUserId?: string };
+      } | null;
       const comment = input?.comment?.trim();
       if (comment) closing.comment = comment;
+      // BIZ-05: пробрасываем `confirmActor` последней отметки, как в `PressService.submit`.
+      if (input?.confirmActor) closing.confirmActor = input.confirmActor;
       await this.repo.completeRound(tx, round.id, new Date());
-      await this.engine.execute(
-        tx,
-        recordId,
-        category,
-        user,
-        { transitionId: round.transitionId },
-        {
-          pressCompletion: true,
-          ...(Object.keys(closing).length > 0 ? { form: closing } : {}),
-        },
-      );
+      // BIZ-05: изолируем авто-переход в SAVEPOINT, чтобы провал гейта не откатывал
+      // снятие участника и закрытие раунда — вместо 409/500 шлём `completionBlocked`.
+      try {
+        await withSavepoint(tx, 'press_exclude_completion', () =>
+          this.engine.execute(
+            tx,
+            recordId,
+            category,
+            user,
+            { transitionId: round.transitionId },
+            {
+              pressCompletion: true,
+              ...(Object.keys(closing).length > 0 ? { form: closing } : {}),
+            },
+          ),
+        );
+      } catch (error) {
+        if (!(error instanceof DomainException)) throw error;
+        const details = error.details?.reasons;
+        const labels = host.reasons.gateLabels;
+        const reasons = Array.isArray(details)
+          ? details.map((reason) => {
+              const kind =
+                reason && typeof reason === 'object' && 'kind' in reason
+                  ? String((reason as { kind: unknown }).kind)
+                  : '';
+              return labels[kind] ?? error.message;
+            })
+          : [error.message];
+        await host.events.completionBlocked(tx, record, user.id, round, reasons);
+      }
       return null;
     }
     return this.rounds.viewForRecord(category, recordId, round.stageId, user.id, true, tx);

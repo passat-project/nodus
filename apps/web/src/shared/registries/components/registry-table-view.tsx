@@ -14,6 +14,7 @@ import {
 import { Button } from '@nodus/ui/components/button';
 
 import { useCustomFieldFilterDefs } from '../../custom-fields/filter-defs.js';
+import { useDebouncedValue } from '../../lib/use-debounced-value.js';
 import { CardTabToolbar } from '../../ui/entity-card/card-tab-toolbar.js';
 import { DataTable } from '../../views/data-table.js';
 import { FilterPanelExtSections } from '../../views/filter-panel-ext.js';
@@ -108,8 +109,11 @@ export function RegistryTableView({
     [predicateConversion.predicates, ext.sort, ext.group, ext.totals],
   );
 
+  // Задерживаем поисковый запрос на 250 мс, чтобы ввод текста не слал запрос на каждый символ (PERF-15).
+  const search = useDebouncedValue(toolbar.query.trim(), 250);
+
   const rowsQuery = useRegistryRows(registry.id, {
-    search: toolbar.query,
+    search,
     scopeKind: scope?.kind,
     scopeId: scope?.id,
     ext: extParams,

@@ -22,6 +22,7 @@ import {
   type WorkflowStepInputsReader,
 } from '../../workflows/ports/workflow-step-inputs.port.js';
 import { LettersQueryService } from '../letters/letters-query.service.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 
 /**
@@ -38,6 +39,7 @@ export class LetterTransitionsService {
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(WORKFLOW_STEP_INPUTS) private readonly stepInputs: WorkflowStepInputsReader,
     @Optional() private readonly outgoingMail?: LetterOutgoingMailService,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async available(user: AuthUser, letterId: string): Promise<WorkflowTransition[]> {
@@ -92,8 +94,12 @@ export class LetterTransitionsService {
           form: body.form,
           ...(body.override !== undefined ? { override: body.override } : {}),
           ...(body.reason !== undefined ? { reason: body.reason } : {}),
+          ...(body.confirmEmptyNumberParts !== undefined
+            ? { confirmEmptyNumberParts: body.confirmEmptyNumberParts }
+            : {}),
         },
       );
+      const routing = this.audience ? await this.audience.routingFor(row, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_ACTION_PRESSED,
@@ -105,6 +111,7 @@ export class LetterTransitionsService {
           stageName: pressed.stageName,
           recordId: pressed.recordId,
           ...(pressed.commentLabel ? { commentLabel: pressed.commentLabel } : {}),
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
@@ -140,18 +147,32 @@ export class LetterTransitionsService {
           },
         );
         transitionRecordId = execution.recordId;
+        // DATA-11: фиксируем запрос SMTP-отправки в outbox В ТОЙ ЖЕ транзакции,
+        // чтобы рестарт API после коммита или краткий сбой Redis не оставил письмо
+        // зависшим в статусе «Отправляется».
+        if (body.form?.deliveryMail) {
+          await this.eventBus.emit(
+            tx,
+            CORRESPONDENCE_EVENTS.LETTER_SEND_REQUESTED,
+            {
+              letterId,
+              actorId: user.id,
+              deliveryMail: body.form.deliveryMail,
+              transitionRecordId: execution.recordId,
+            },
+            { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
+          );
+        }
       });
     } catch (error) {
       throw await this.explain(user, letterId, body, error);
     }
-    // После коммита перехода «Отправить по почте» ставим задание в BullMQ (#464).
+    // Быстрый путь после коммита с тем же идемпотентным jobId (#464, DATA-11);
+    // при сбое Redis outbox-обработчик LETTER_SEND_REQUESTED повторит постановку.
     if (body.form?.deliveryMail && this.outgoingMail) {
-      await this.outgoingMail.enqueueForLetter(
-        letterId,
-        user.id,
-        body.form.deliveryMail,
-        transitionRecordId,
-      );
+      await this.outgoingMail
+        .enqueueForLetter(letterId, user.id, body.form.deliveryMail, transitionRecordId)
+        .catch(() => undefined);
     }
     const [letter, transitions] = await Promise.all([
       this.query.detail(user, letterId),

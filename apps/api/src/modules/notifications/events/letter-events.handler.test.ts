@@ -179,6 +179,39 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
     );
     expect(writer.writeToUsers).toHaveBeenCalledTimes(1);
   });
+
+  it('BIZ-07: уведомляет адресата письма при блокировке автоперехода коллективного сбора', async () => {
+    const { writer, handler } = makeHandler();
+    const letterUuid = '11111111-1111-4111-8111-111111111111';
+    const addresseeUuid = '22222222-2222-4222-8222-222222222222';
+    const actorUuid = '33333333-3333-4333-8333-333333333333';
+
+    await handler.handle(
+      makeEvent(
+        'ev-8',
+        CORRESPONDENCE_EVENTS.LETTER_PRESS_COMPLETION_BLOCKED,
+        actorUuid,
+        letterUuid,
+        {
+          letterId: letterUuid,
+          regNumber: 'Вх-2026/55',
+          subject: 'Смета',
+          audience: [addresseeUuid, actorUuid],
+          transitionName: 'Согласовать',
+          addresseeId: addresseeUuid,
+        },
+      ),
+    );
+
+    expect(writer.writeToUsers).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([addresseeUuid]),
+      expect.objectContaining({
+        kind: 'step_notice',
+        letterId: letterUuid,
+      }),
+    );
+  });
 });
 
 describe('LetterNotificationWriter (#464)', () => {
@@ -202,12 +235,14 @@ describe('LetterNotificationWriter (#464)', () => {
     const membership = {
       holdersOf: vi.fn().mockResolvedValue([{ id: 'u-reg-1' }, { id: 'u-reg-2' }]),
     };
+    const notifications = { shouldDeliver: vi.fn().mockResolvedValue(false) };
     const writer = new LetterNotificationWriter(
       repo as never,
       txRunner as never,
       eventBus as never,
       featureFlags as never,
       membership as never,
+      notifications as never,
     );
 
     expect(await writer.registrars()).toEqual(['u-reg-1', 'u-reg-2']);
@@ -221,7 +256,16 @@ describe('LetterNotificationWriter (#464)', () => {
       [expect.objectContaining({ user_id: 'u-2', source_type: 'letter', source_id: 'l-1' })],
       expect.anything(),
     );
-    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+    // При активном DND (`shouldDeliver` = false) событие доставки уходит с `silent: true` (BIZ-07).
+    expect(notifications.shouldDeliver).toHaveBeenCalledWith('u-2', 'normal');
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'notification.dispatch_requested',
+      expect.objectContaining({
+        snapshot: expect.objectContaining({ userId: 'u-2', silent: true }),
+      }),
+      expect.anything(),
+    );
 
     // При выключенном флаге notifications — ничего не пишем.
     featureFlags.isEnabled.mockResolvedValueOnce(false);

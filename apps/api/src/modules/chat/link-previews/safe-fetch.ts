@@ -1,7 +1,7 @@
 import { Agent, fetch as undiciFetch } from 'undici';
 import dns from 'node:dns/promises';
 
-import { SsrfBlockedError } from './link-preview.guards.js';
+import { assertFetchableUrl, SsrfBlockedError } from './link-preview.guards.js';
 import { isPrivateIpAddress } from './ip-ranges.js';
 
 /**
@@ -75,15 +75,45 @@ export function ssrfGuardedAgent(): Agent {
   return sharedAgent;
 }
 
-/** fetch через гвард-агент: все соединения/редиректы проходят pinned-DNS.
- *  ДИСЦИПЛИНА (security-ревью): перед КАЖДЫМ вызовом — assertFetchableUrl —
- *  Node net.connect для ЛИТЕРАЛЬНЫХ хостов не вызывает lookup (isIP-быстрый
- *  путь), агент один их не ловит; агент закрывает DNS-имена.
- *  fetch — ИЗ ПАКЕТА undici (совместим с Agent той же версии; встроенный
- *  fetch Node держит внутренний undici иной версии — «invalid onRequestStart
- *  method» на чужом dispatcher'е). */
-export function ssrfGuardedFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  return undiciFetch(url, { ...init, dispatcher: ssrfGuardedAgent() } as never) as never;
+/** Максимальное число редиректов, проверяемых на каждом хопе (SEC-12). */
+const MAX_SAFE_REDIRECTS = 3;
+
+/** fetch через гвард-агент: на КАЖДОМ запросе и КАЖДОМ редирект-хопе проверяет
+ *  схему http/https, порты 80/443, отсутствие учётных данных и литеральных
+ *  приватных IP (`assertFetchableUrl`), а DNS-имена пиннит через `guardedLookup`
+ *  (SEC-12: закрывает обход портов на редиректах внутри linkpeek). */
+export async function ssrfGuardedFetch(
+  input: string | URL,
+  init: RequestInit = {},
+): Promise<Response> {
+  const rawUrl = typeof input === 'string' ? input : input.toString();
+  assertFetchableUrl(rawUrl);
+  // Если вызывающий сам управляет редиректами (`redirect: 'manual'`), проверяем
+  // текущий хоп и возвращаем ответ (следующий хоп снова пройдёт assertFetchableUrl).
+  if (init.redirect === 'manual') {
+    return (await undiciFetch(rawUrl, {
+      ...init,
+      dispatcher: ssrfGuardedAgent(),
+    } as never)) as never;
+  }
+  let current = rawUrl;
+  for (let hop = 0; hop <= MAX_SAFE_REDIRECTS; hop += 1) {
+    const res = (await undiciFetch(current, {
+      ...init,
+      redirect: 'manual',
+      dispatcher: ssrfGuardedAgent(),
+    } as never)) as unknown as Response;
+    if (res.status < 300 || res.status >= 400) return res;
+    const location = res.headers.get('location');
+    if (!location) return res;
+    if (hop === MAX_SAFE_REDIRECTS) {
+      throw new SsrfBlockedError('too many redirects');
+    }
+    const nextUrl = new URL(location, current).toString();
+    assertFetchableUrl(nextUrl);
+    current = nextUrl;
+  }
+  throw new SsrfBlockedError('too many redirects');
 }
 
 export async function disposeSsrfAgent(): Promise<void> {

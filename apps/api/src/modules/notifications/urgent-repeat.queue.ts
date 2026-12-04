@@ -23,10 +23,17 @@ export function urgentMaxSec(): number {
  * блокирующими командами REDIS_CLIENT, паттерн ThumbnailQueue). Постановка
  * best-effort: недоступный Redis не валит доставку (повтор — усиление).
  */
+/** Данные задачи повтора срочного уведомления: явный номер попытки защищает
+ *  от коллизии jobId при дрейфе таймера BullMQ. */
+export interface UrgentRepeatJobData {
+  notificationId: string;
+  attempt?: number;
+}
+
 @Injectable()
 export class UrgentRepeatQueue implements OnModuleDestroy {
   private readonly connection: Redis;
-  private readonly queue: Queue<{ notificationId: string }>;
+  private readonly queue: Queue<UrgentRepeatJobData>;
 
   constructor(private readonly logger: PinoLogger) {
     this.logger.setContext(UrgentRepeatQueue.name);
@@ -46,12 +53,12 @@ export class UrgentRepeatQueue implements OnModuleDestroy {
     try {
       await this.queue.add(
         'remind',
-        { notificationId },
+        { notificationId, attempt: 1 },
         {
           jobId: `urgt-${notificationId}`,
           delay: urgentRepeatSec() * 1000,
           attempts: 1,
-          removeOnComplete: 100,
+          removeOnComplete: true,
           removeOnFail: 500,
         },
       );
@@ -68,12 +75,12 @@ export class UrgentRepeatQueue implements OnModuleDestroy {
     try {
       await this.queue.add(
         'remind',
-        { notificationId },
+        { notificationId, attempt: nextAttempt },
         {
           jobId: `urgt-${notificationId}-${nextAttempt}`,
           delay: urgentRepeatSec() * 1000,
           attempts: 1,
-          removeOnComplete: 100,
+          removeOnComplete: true,
           removeOnFail: 500,
         },
       );

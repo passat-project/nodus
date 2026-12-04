@@ -6,6 +6,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaStateMap } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
+import { isSlotOverflowed } from './formula-context.helpers.js';
 import type { FormulaContextCache, FormulaContextService } from './formula-context.service.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 import type { FormulaValuesService } from './formula-values.service.js';
@@ -74,7 +75,13 @@ export async function applyTypeFormulas(args: {
     for (const slot of evaluate) {
       const definition = snapshot.byId.get(slot.definitionId);
       const evaluation = engine.evaluate(slot.ast, ctx.resolver);
-      if (ctx.overflowed) {
+      // BIZ-12: ошибка `selection_limit` ставится только тем слотам, чьи зависимости
+      // используют переполнившуюся выборку (остальные формулы карточки не ломаются).
+      const slotOverflowed =
+        ctx.overflowedSources && typeof engine.extractDeps === 'function'
+          ? isSlotOverflowed(engine.extractDeps(slot.ast), ctx.overflowedSources)
+          : ctx.overflowed;
+      if (slotOverflowed) {
         state.formulas[slot.definitionId] = {
           origin: 'type',
           error: {
@@ -96,6 +103,8 @@ export async function applyTypeFormulas(args: {
           settings: (definition.settings ?? {}) as never,
         },
         evaluation.value,
+        tx,
+        cache,
       );
       if (materialized !== null) {
         state.values[slot.definitionId] = materialized;

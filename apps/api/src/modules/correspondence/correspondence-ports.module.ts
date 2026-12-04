@@ -5,6 +5,8 @@ import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.modu
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 
+import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
@@ -46,6 +48,8 @@ import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    RoleMembershipProvider,
+    { provide: ROLE_MEMBERSHIP_READER, useExisting: RoleMembershipProvider },
     LettersRepository,
     // Ответы на письмо для выборки `replies` (#463).
     LetterRelationsRepository,

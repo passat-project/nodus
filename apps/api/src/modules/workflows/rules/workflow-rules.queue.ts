@@ -77,22 +77,23 @@ export class WorkflowRulesQueue implements OnModuleInit, OnModuleDestroy {
             data,
             opts: {
               jobId: ruleJobId(data),
-              // Один запуск: повтор — новая доставка события, а не retry
-              // (сбой правила разбирает журнал, а не очередь).
-              attempts: 1,
+              // DATA-12: 3 попытки с экспоненциальным бэкоффом на транзиентные сбои
+              // БД/deadlock; повтор уже выполненного правила идемпотентно режется findRun.
+              attempts: 3,
+              backoff: { type: 'exponential', delay: 2_000 },
               removeOnComplete: 100,
               removeOnFail: 500,
             },
           })),
         );
       } catch (error) {
-        // Недоступный Redis не валит обработчик события: следующее событие
-        // поставит правило снова, журнал покажет «не сработало».
+        // DATA-12: НЕ глотаем сбой Redis — пробрасываем в EventDispatcher (outbox),
+        // чтобы событие (`all_assignments_done` и др.) повторилось после восстановления Redis.
         this.logger.warn(
           { count: chunk.length, err: error },
-          'Постановка заданий правил не удалась (не критично)',
+          'Постановка заданий правил не удалась — outbox повторит доставку',
         );
-        return;
+        throw error;
       }
     }
   }

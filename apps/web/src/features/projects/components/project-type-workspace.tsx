@@ -50,8 +50,9 @@ export function ProjectTypeWorkspace({
 }) {
   const typesQuery = useProjectTypes(true);
   const kindsQuery = useNodeKinds();
-  const permissions = useAuthStore((s) => s.user?.permissions ?? []);
-  const canSetup = permissions.includes(Permission.PROJECT_SETUP_MANAGE);
+  // Возвращаем ссылку из стора без создания нового массива `[]` на каждом рендере (PERF-07).
+  const canSetup =
+    useAuthStore((s) => s.user?.permissions)?.includes(Permission.PROJECT_SETUP_MANAGE) ?? false;
 
   const types = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
   const kinds = useMemo(() => kindsQuery.data ?? [], [kindsQuery.data]);

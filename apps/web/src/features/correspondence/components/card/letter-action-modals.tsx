@@ -18,6 +18,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { PressRing } from '../../../../shared/ui/press-ring.js';
+import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { TransitionWindow } from '../../../../shared/workflow/transition-window/transition-window.js';
 import { letterWindowContextOf } from '../letter-transition-runner.js';
 import { ConfirmActorSection } from '../outgoing/confirm-actor-section.js';
@@ -102,6 +103,7 @@ export function LetterActionModals({
   pressSubmitting: boolean;
   onPressSubmit: (body: ExecuteTransitionBody) => void;
 }) {
+  const { data: customFieldDefinitions = [] } = useCustomFieldDefinitions('letter');
   return (
     <>
       {replyOpen ? (
@@ -118,7 +120,7 @@ export function LetterActionModals({
           mode="live"
           variant="press"
           transition={pressOpen}
-          context={letterWindowContextOf(letter)}
+          context={letterWindowContextOf(letter, customFieldDefinitions)}
           submitting={pressSubmitting}
           onCancel={onPressCancel}
           onSubmit={onPressSubmit}

@@ -30,7 +30,7 @@ describe('SearchVisibilityService: видимость писем (#464 security)
     // а ветка view_confidential применяется только к исходящим.
     expect(sqlConf).toContain("(doc.payload->>'direction') IS DISTINCT FROM 'outgoing'");
     expect(sqlConf).toContain("(doc.payload->>'direction') = 'outgoing'");
-    expect(sqlConf).toContain("(doc.payload->>'draft') IS DISTINCT FROM 'true'");
+    expect(sqlConf).toContain("(doc.payload->>'draft') = 'false'");
     expect(sqlConf).toContain("(doc.payload->>'awaitingRegistration') = 'true'");
 
     const registrar = await svc.build(actor([Permission.CORRESPONDENCE_REGISTER]));

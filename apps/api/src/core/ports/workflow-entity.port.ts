@@ -228,6 +228,13 @@ export interface WorkflowEntityAdapter {
     actor: WorkflowActor,
   ): Promise<WorkflowActorSubject>;
 
+  /** Батч-чтение субъектов и фактов для страницы записей без N+1 (PERF-01). */
+  subjectBatch?(
+    tx: TransactionClient,
+    entityIds: readonly string[],
+    actor: WorkflowActor,
+  ): Promise<Map<string, WorkflowActorSubject>>;
+
   /** Применить смену стадии в транзакции вызывающего (события, денормализации,
    *  проекции модуля-владельца — его забота). */
   applyStage(

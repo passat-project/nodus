@@ -36,7 +36,9 @@ export async function resolveRefSource(
       // резолвим вовсе, с актором — решает видимость цели (Р7).
       if (hostProject === null && !actor) return null;
       const target = await context.record(definition.type, targetId, actor, tx, cache);
-      if (!target || target.confidential) return null;
+      // SEC-08: без актора (общий пересчёт) задачи ограниченных типов не должны
+      // утекать в общевидимые ячейки через ref_field.
+      if (!target || target.confidential || (!actor && target.restricted)) return null;
       // Цель обязана быть в проекте хоста (Р7 г) — если у хоста есть проект.
       // Строка реестра без проекта с актором читает видимую ему цель.
       if (hostProject !== null && (target.projectId ?? null) !== hostProject) return null;
@@ -47,11 +49,14 @@ export async function resolveRefSource(
       ) {
         return null;
       }
-      // Секретный проект цели: даже без актора (пересчёт) не читаем его
-      // задачи/папки в формулу, видимую широкому кругу (письмо, личная задача).
+      // Секретный проект цели: внутри того же секретного проекта задача/папка/строка
+      // вправе читать ссылки на сущности своего проекта (BIZ-12); для писем и
+      // внешних хостов секретный проект по-прежнему закрыт.
       if (target.kind !== 'project' && target.projectId) {
         const project = await context.record('project', target.projectId, actor, tx, cache);
-        if (!project || project.confidential) return null;
+        const sameSecretProject =
+          hostProject !== null && hostProject === target.projectId && host.kind !== 'letter';
+        if (!project || (project.confidential && !sameSecretProject)) return null;
       }
       return target;
     }

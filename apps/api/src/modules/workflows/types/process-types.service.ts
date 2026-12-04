@@ -111,11 +111,16 @@ export class ProcessTypesService {
         catalogRevision: 2,
         sortOrder,
       });
-      const workflowId = await this.copyBase(tx, user.id, type.name, body);
-      // Копия типа несёт привязки атрибутов основы: окна скопированного
-      // маршрута ссылаются на те же атрибуты (#432, Р8).
+      const { workflowId, baseConfig } = await this.copyBase(tx, user.id, type.name, body);
+      // Копия типа несёт привязки атрибутов и настройки (`config`) основы: окна,
+      // доступ, места создания и вкладки карточки не теряются (#432, Р8, BIZ-10).
+      let effectiveConfig: unknown = type.config;
       if (body.base.kind === 'copy') {
         await this.repo.copyTypeBindings(tx, body.base.typeId, type.id);
+        if (baseConfig !== null) {
+          await this.repo.updateConfig(tx, type.id, baseConfig, { markCustomized: false });
+          effectiveConfig = baseConfig;
+        }
       }
       await this.repo.attachToDefaultScheme(tx, type.id, workflowId);
       // Модель связей (#857): свежий тип задачи (не копия) стартует
@@ -125,12 +130,12 @@ export class ProcessTypesService {
       if (body.category === 'task' && body.base.kind === 'simple') {
         const config = normalizeTypeConfig(type.config);
         const excluded = await this.projects.liveProjectTypeIds(tx);
-        await this.repo.updateConfig(
-          tx,
-          type.id,
-          { ...config, creation: { ...config.creation, excludedProjectTypeIds: excluded } },
-          { markCustomized: false },
-        );
+        const updatedConfig = {
+          ...config,
+          creation: { ...config.creation, excludedProjectTypeIds: excluded },
+        };
+        await this.repo.updateConfig(tx, type.id, updatedConfig, { markCustomized: false });
+        effectiveConfig = updatedConfig;
       }
       await this.eventBus.emit(
         tx,
@@ -138,7 +143,7 @@ export class ProcessTypesService {
         { typeId: type.id, name: type.name, category: body.category },
         { actorId: user.id, aggregateType: 'process_type', aggregateId: type.id },
       );
-      return { type, workflowId };
+      return { type: { ...type, config: effectiveConfig }, workflowId };
     });
     return this.dtoOf(user.id, created.type, created.workflowId);
   }
@@ -148,10 +153,15 @@ export class ProcessTypesService {
     actorId: string,
     name: string,
     body: CreateProcessTypeBody,
-  ): Promise<string> {
+  ): Promise<{ workflowId: string; baseConfig: ReturnType<typeof normalizeTypeConfig> | null }> {
     const kind = body.category;
     if (body.base.kind === 'simple') {
-      return this.repo.createSimpleWorkflow(tx, { name, publishedById: actorId, kind });
+      const workflowId = await this.repo.createSimpleWorkflow(tx, {
+        name,
+        publishedById: actorId,
+        kind,
+      });
+      return { workflowId, baseConfig: null };
     }
     // Основа — только живой тип ТОЙ ЖЕ категории (как в диалоге создания):
     // архивный — вне употребления, его маршрут сначала восстанавливают;
@@ -164,7 +174,13 @@ export class ProcessTypesService {
     const source = await this.workflows.load(workflowId, tx);
     // Копия типа работает как оригинал: форма создания едет вместе с маршрутом.
     const creation = await this.workflows.creationOf(workflowId, tx);
-    return this.repo.copyWorkflow(tx, source, { name, publishedById: actorId, kind, creation });
+    const copiedWorkflowId = await this.repo.copyWorkflow(tx, source, {
+      name,
+      publishedById: actorId,
+      kind,
+      creation,
+    });
+    return { workflowId: copiedWorkflowId, baseConfig: normalizeTypeConfig(base.config) };
   }
 
   async update(user: AuthUser, id: string, body: UpdateProcessTypeBody): Promise<ProcessType> {

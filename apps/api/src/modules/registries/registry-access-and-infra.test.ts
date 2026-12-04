@@ -97,6 +97,61 @@ describe('RegistryAccessService (#636)', () => {
     expect(await svc.isRowContextVisible({ projectId: null, taskId: TASK_ID }, user)).toBe(false);
     expect(await svc.isRowContextVisible({ projectId: null, taskId: 'ok-task' }, user)).toBe(true);
   });
+
+  it('PERF-03 + PERF-06: кэширует resolveVisibilityFilter (single-flight + invalidateCache) и фильтрует строки батчем без N+1', async () => {
+    const roles = { effectiveRoleIds: vi.fn(async () => []) };
+    const org = { departmentOf: vi.fn(async () => null) };
+    const projects = {
+      viewScopeFor: vi.fn(async () => ({ hiddenProjectIds: [PROJ_ID] })),
+      freshViewScopeFor: vi.fn(async () => ({ hiddenProjectIds: [] })),
+    };
+    const tasks = {
+      visibleForMany: vi.fn(
+        async (ids: readonly string[]) => new Set(ids.filter((id) => id !== TASK_ID)),
+      ),
+      visibleFor: vi.fn(async () => true),
+    };
+    const rowsRepo = {
+      distinctContextIds: vi.fn(async () => ({
+        taskIds: [TASK_ID, 't-ok'],
+        letterIds: [],
+        orphanNodeIds: [],
+      })),
+    };
+    const svc = new RegistryAccessService(
+      roles as unknown as RoleMembershipReader,
+      org as unknown as OrgStructureReader,
+      projects as unknown as ProjectReader,
+      tasks as unknown as TaskRefReader,
+      undefined,
+      undefined,
+      rowsRepo as unknown as RegistryRowsRepository,
+    );
+
+    // Параллельные запросы (list + totals + groups) делят один single-flight расчёт.
+    const [f1, f2] = await Promise.all([
+      svc.resolveVisibilityFilter(user, { registryId: REG_ID }),
+      svc.resolveVisibilityFilter(user, { registryId: REG_ID }),
+    ]);
+    expect(f1).toEqual(f2);
+    expect(rowsRepo.distinctContextIds).toHaveBeenCalledTimes(1);
+
+    svc.invalidateCache(REG_ID);
+    await svc.resolveVisibilityFilter(user, { registryId: REG_ID });
+    expect(rowsRepo.distinctContextIds).toHaveBeenCalledTimes(2);
+
+    // Батчевая фильтрация видимости строк без N+1.
+    const visible = await svc.filterVisibleRows(
+      [
+        { id: 'r1', projectId: PROJ_ID, taskId: null },
+        { id: 'r2', projectId: null, taskId: TASK_ID },
+        { id: 'r3', projectId: null, taskId: 't-ok' },
+      ],
+      user,
+    );
+    expect(visible.map((r) => r.id)).toEqual(['r3']);
+    expect(tasks.visibleFor).not.toHaveBeenCalled();
+  });
 });
 
 describe('RegistriesRepository (#636)', () => {

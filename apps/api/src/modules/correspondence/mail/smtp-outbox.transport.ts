@@ -9,7 +9,7 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import nodemailer, { type SentMessageInfo, type Transporter } from 'nodemailer';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -18,6 +18,7 @@ import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
+import { createRedisClient, duplicateRedisClient } from '../../../core/redis/redis-connection.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
 
 export const SMTP_OUTBOX_QUEUE = 'correspondence-mail-outbox';
@@ -74,6 +75,7 @@ export interface SmtpOutboxCallbacks {
 @Injectable()
 export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
+  private workerConnection?: Redis;
   private readonly queue: Queue<SmtpOutboxJob>;
   private worker?: Worker<SmtpOutboxJob>;
   private transporter: Transporter | null = null;
@@ -89,7 +91,9 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(SmtpOutboxTransport.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    this.connection = createRedisClient(url, 'api:bull:mail-outbox', {
+      maxRetriesPerRequest: null,
+    });
     this.queue = new Queue<SmtpOutboxJob>(SMTP_OUTBOX_QUEUE, {
       connection: this.connection,
       prefix: PREFIX,
@@ -102,8 +106,10 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    // Дубликат с обработчиком error сохраняем для явного закрытия при shutdown.
+    this.workerConnection = duplicateRedisClient(this.connection, 'api:bull:mail-outbox:worker');
     this.worker = new Worker<SmtpOutboxJob>(SMTP_OUTBOX_QUEUE, (job) => this.send(job), {
-      connection: this.connection.duplicate(),
+      connection: this.workerConnection,
       prefix: PREFIX,
       concurrency: 1,
     });
@@ -207,12 +213,13 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
       }
 
       if (this.callbacks) {
-        await this.callbacks.onSent(job, result).catch((err) => {
-          this.logger.error(
-            { err, letterId: job.letterId ?? null },
-            'Ошибка пост-обработки отправки',
-          );
-        });
+        // DATA-11: email уже ушёл — повторяем запись в БД до 3 раз без повторной
+        // отправки SMTP, чтобы транзиентный сбой БД не оставил письмо в «Отправляется».
+        await this.runCallbackWithRetry(
+          () => this.callbacks!.onSent(job, result),
+          { letterId: job.letterId ?? null, messageId: result.messageId },
+          'Ошибка пост-обработки отправки',
+        );
       }
       return result;
     } catch (error) {
@@ -239,12 +246,11 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
       'Исходящее не отправлено',
     );
     if (this.callbacks) {
-      await this.callbacks.onFailed(job, trimmed).catch((err) => {
-        this.logger.error(
-          { err, letterId: job.letterId ?? null },
-          'Ошибка возврата при провале SMTP',
-        );
-      });
+      await this.runCallbackWithRetry(
+        () => this.callbacks!.onFailed(job, trimmed),
+        { letterId: job.letterId ?? null },
+        'Ошибка возврата при провале SMTP',
+      );
     }
     await this.txRunner
       .run(async (tx) => {
@@ -260,10 +266,35 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
       .catch(() => undefined);
   }
 
+  /**
+   * Повторяет пост-обработку SMTP в БД до 3 раз с короткой паузой (DATA-11):
+   * письмо уже ушло по сети, поэтому нельзя перезапускать само SMTP-задание,
+   * но транзиентный сбой БД не должен оставлять письмо в «Отправляется».
+   */
+  private async runCallbackWithRetry(
+    fn: () => Promise<void>,
+    meta: Record<string, unknown>,
+    message: string,
+  ): Promise<void> {
+    const delays = [0, 200, 600];
+    let lastError: unknown;
+    for (const delay of delays) {
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      try {
+        await fn();
+        return;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    this.logger.error({ err: lastError, ...meta }, message);
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
     await this.queue.close();
     this.transporter?.close();
+    this.workerConnection?.disconnect();
     this.connection.disconnect();
   }
 }

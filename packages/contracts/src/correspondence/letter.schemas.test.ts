@@ -283,4 +283,10 @@ describe('письмо v3 (#55)', () => {
     expect(updateLetterBodySchema.parse({ confidential: true }).confidential).toBe(true);
     expect(updateLetterBodySchema.safeParse({ attachedRefs: [] }).success).toBe(true);
   });
+
+  it('query-фильтр confidential корректно парсит строковые true и false', () => {
+    expect(listLettersQuerySchema.parse({ confidential: 'false' }).confidential).toBe(false);
+    expect(listLettersQuerySchema.parse({ confidential: 'true' }).confidential).toBe(true);
+    expect(listLettersQuerySchema.safeParse({ confidential: 'yes' }).success).toBe(false);
+  });
 });

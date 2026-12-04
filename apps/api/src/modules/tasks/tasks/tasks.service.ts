@@ -202,6 +202,7 @@ export class TasksService {
       engine: this.engine,
       ...(this.holders ? { holders: this.holders } : {}),
       ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
+      formulas: this.formulas,
       events: this.eventBus,
     };
     const plan: TaskCreatePlan = {

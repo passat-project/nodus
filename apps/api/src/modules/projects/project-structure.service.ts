@@ -212,6 +212,15 @@ export class ProjectStructureService {
           });
           node.customFields = withNumbers as never;
         }
+        // BIZ-08: материализуем формулы привязки вида сразу при создании папки.
+        await this.formulaRecalc.materializeBindings?.(
+          tx,
+          user.id,
+          'node',
+          projectId,
+          node.id,
+          node.kindId,
+        );
         created.push(node);
         await this.eventBus.emit(
           tx,

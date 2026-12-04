@@ -20,11 +20,14 @@ export function useFormulaAggregateDialog({
   rootRef,
   chipsRef,
   refresh,
+  onMutate,
   onLookupEdit,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
   chipsRef: RefObject<Map<string, FormulaChip>>;
   refresh: () => void;
+  /** Вызывается при вставке или замене плашки агрегата, чтобы пометить формулу изменённой (PERF-10). */
+  onMutate?: () => void;
   onLookupEdit?: (chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void;
 }) {
   const [aggregateDialog, setAggregateDialog] = useState<AggregateDialogState>(CLOSED);
@@ -52,6 +55,7 @@ export function useFormulaAggregateDialog({
       if (!replaced) {
         insertChipAtCaret(root, chip, chipsRef.current, openAggregateEditor, onLookupEdit);
       }
+      onMutate?.();
       refresh();
     }
     setAggregateDialog(CLOSED);
@@ -79,11 +83,14 @@ export function useFormulaLookupDialog({
   rootRef,
   chipsRef,
   refresh,
+  onMutate,
   onAggregateEdit,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
   chipsRef: RefObject<Map<string, FormulaChip>>;
   refresh: () => void;
+  /** Вызывается при вставке или замене плашки ВПР, чтобы пометить формулу изменённой (PERF-10). */
+  onMutate?: () => void;
   onAggregateEdit: (chip: Extract<FormulaChip, { type: 'aggregate' }>) => void;
 }) {
   const [lookupDialog, setLookupDialog] = useState<LookupDialogState>(CLOSED_LOOKUP);
@@ -110,6 +117,7 @@ export function useFormulaLookupDialog({
       if (!replaced) {
         insertChipAtCaret(root, chip, chipsRef.current, onAggregateEdit, openLookupEditor);
       }
+      onMutate?.();
       refresh();
     }
     setLookupDialog(CLOSED_LOOKUP);
@@ -129,11 +137,15 @@ export function useFormulaDialogs({
   rootRef,
   chipsRef,
   refresh,
+  dirtyRef,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
   chipsRef: RefObject<Map<string, FormulaChip>>;
   refresh: () => void;
+  /** Флаг несохранённой правки редактора: ставится в `true` при применении агрегата/ВПР (PERF-10). */
+  dirtyRef?: RefObject<boolean>;
 }) {
+  const onMutate = dirtyRef ? () => void (dirtyRef.current = true) : undefined;
   const openLookupRef = useRef<
     ((chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void) | undefined
   >(undefined);
@@ -141,12 +153,14 @@ export function useFormulaDialogs({
     rootRef,
     chipsRef,
     refresh,
+    onMutate,
     onLookupEdit: (chip) => openLookupRef.current?.(chip),
   });
   const lkp = useFormulaLookupDialog({
     rootRef,
     chipsRef,
     refresh,
+    onMutate,
     onAggregateEdit: agg.openAggregateEditor,
   });
   openLookupRef.current = lkp.openLookupEditor;

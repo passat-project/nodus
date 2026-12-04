@@ -34,6 +34,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { LetterFieldsWriter } from '../letters/letter-fields.writer.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterResolutionWriter } from '../letters/letter-resolution.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterFormApplier } from './letter-form.applier.js';
@@ -45,7 +46,7 @@ import {
   recordResolutionDiff,
   resolutionChangeOf,
 } from './letter-form-fields.js';
-import { letterRolePeople, letterRolesOf } from './letter-role-people.js';
+import { letterRolePeople, letterRolesOf, selectActivePressWaiting } from './letter-role-people.js';
 import { LetterStageMover } from './letter-stage.mover.js';
 
 /** Пачка фонового переноса писем (как у задач: своя транзакция на пачку). */
@@ -79,6 +80,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     // Исходящие секции окон переходов (#464: подпись, отправка, зеркало round).
     @Optional() private readonly outgoingApplier?: LetterOutgoingFormApplier,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async lock(tx: TransactionClient, letterId: string): Promise<void> {
@@ -115,10 +117,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       actor.id,
     );
     const pressRoundExists = await this.press.hasOpenRound(tx, 'letter', letterId);
-    const inOpenPress =
-      pressRoundExists && this.press.isParticipantInOpenRound
-        ? await this.press.isParticipantInOpenRound(tx, 'letter', letterId, actor.id)
-        : false;
+    const inOpenPress = this.press.isParticipantInOpenRound
+      ? await this.press.isParticipantInOpenRound(tx, 'letter', letterId, actor.id, letter.stageId)
+      : false;
     return {
       workflowId: letter.workflowId,
       typeId: letter.typeId,
@@ -174,13 +175,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       false,
       tx,
     );
-    if (!view || view.completed) return [];
-    const waiting = view.entries
-      .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
-      .sort((a, b) => a.order - b.order);
-    return (view.order === 'sequential' ? waiting.slice(0, 1) : waiting).map(
-      (entry) => entry.userId,
-    );
+    return selectActivePressWaiting(view, (ids) => this.profiles.filterActiveUserIds(ids, tx));
   }
 
   async applyForm(
@@ -302,6 +297,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       if (batch.length === 0) return moved;
       for (const row of batch) {
         const movedRow = await this.txRunner.run(async (tx) => {
+          // Блокируем письмо на время миграции стадии (DATA-08), чтобы параллельный
+          // переход пользователя не потерял историю и раунды сбора.
+          await this.letters.lock(tx, row.id);
           const letter = await this.letters.findDetailById(row.id, tx);
           if (!letter || letter.stageId !== fromStageId) return false;
           // Имя исходной стадии не передаём: у миграции его нет под рукой,
@@ -352,10 +350,11 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       from: null,
       to: display,
     }));
+    const routing = this.audience ? await this.audience.routingFor(letter, tx) : {};
     await this.events.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-      { letterId, changes },
+      { letterId, changes, ...routing },
       { actorId, aggregateType: 'letter', aggregateId: letterId },
     );
   }

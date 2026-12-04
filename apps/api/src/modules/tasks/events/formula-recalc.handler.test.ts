@@ -216,4 +216,41 @@ describe('TaskFormulaDefinitionHandler (#632, Р13)', () => {
     await noNumber.handler.handle(DEF_EVENT({ definitionId: FIELD, change: 'deleted' }));
     expect(noNumber.formulas.recalcCells).not.toHaveBeenCalled();
   });
+
+  it('BIZ-08: смена defaultFormula партионно материализует задачи затронутых типов', async () => {
+    const formulas = {
+      recalcCells: vi.fn(async () => void 0),
+      materializeBindings: vi.fn(async () => void 0),
+    };
+    const cells = {
+      dependentCellsByField: vi.fn(async () => []),
+      dependentCellsByAttrNumber: vi.fn(async () => []),
+      numberByDefinitionId: vi.fn(async () => null),
+      bindingTargetsForChange: vi.fn(async () => [
+        { targetKind: 'process_type', targetId: 'tp-1' },
+      ]),
+    };
+    const tx = {
+      task: { findMany: vi.fn(async () => [{ id: TASK, typeId: 'tp-1' }]) },
+    };
+    const txRunner = {
+      run: (fn: (c: unknown) => unknown) => fn(tx),
+      read: (fn: (c: unknown) => unknown) => fn(tx),
+    };
+    const handler = new TaskFormulaDefinitionHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+    );
+
+    await handler.handle(
+      DEF_EVENT({ definitionId: FIELD, change: 'updated', fields: ['defaultFormula'] }),
+    );
+
+    expect(formulas.materializeBindings).toHaveBeenCalledWith(tx, 'user-9', TASK, {
+      placeId: 'tp-1',
+    });
+    expect(formulas.recalcCells).not.toHaveBeenCalled();
+  });
 });

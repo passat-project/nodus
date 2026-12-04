@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- носители «проект/папка» (#630): место, имена и запись номера — один адаптер */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   PROJECT_EVENTS,
   type NumberContainerHit,
@@ -11,8 +11,10 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { projectAudience } from '../project-audience.js';
 import { ProjectGroupsRepository } from '../project-groups.repository.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
+import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectTypesRepository } from '../project-types.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import {
@@ -47,6 +49,7 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
     private readonly types: ProjectTypesRepository,
     @Inject(PROJECT_READER) private readonly reader: ProjectReader,
     private readonly events: EventBus,
+    @Optional() private readonly participants?: ProjectParticipantsRepository,
   ) {}
 
   async listHosts(
@@ -147,6 +150,9 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
       if (!node) return;
       const next = { ...asValues(node.customFields), [fieldId]: display };
       await this.nodes.update(tx, id, { customFields: next as Prisma.InputJsonValue });
+      const project = this.participants ? await this.projects.findById(node.projectId, tx) : null;
+      const audience =
+        this.participants && project ? await projectAudience(this.participants, project, tx) : [];
       await this.events.emit(
         tx,
         PROJECT_EVENTS.NODE_UPDATED,
@@ -155,6 +161,7 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
           nodeId: node.id,
           fields: [`cf.${fieldId}`],
           customFieldChanges: [{ fieldId, from: null, to: display }],
+          ...(audience.length > 0 ? { audience } : {}),
         },
         { aggregateType: 'project_node', aggregateId: node.id },
       );
@@ -165,10 +172,17 @@ export class ProjectNumberHostProvider implements NumberHostProvider {
       if (!project) return;
       const next = { ...asValues(project.customFields), [fieldId]: display };
       await this.projects.update(tx, id, { customFields: next as Prisma.InputJsonValue });
+      const audience = this.participants
+        ? await projectAudience(this.participants, project, tx)
+        : [];
       await this.events.emit(
         tx,
         PROJECT_EVENTS.UPDATED,
-        { projectId: id, fields: [`cf.${fieldId}`] },
+        {
+          projectId: id,
+          fields: [`cf.${fieldId}`],
+          ...(audience.length > 0 ? { audience } : {}),
+        },
         { aggregateType: 'project', aggregateId: id },
       );
     }

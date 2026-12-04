@@ -13,7 +13,11 @@ import {
   missingLabel,
   sectionTitle,
 } from '../../../shared/workflow/transition-window/window-labels.js';
-import { letterWindowContextOf, toastLetterTransition } from './letter-transition-runner.js';
+import {
+  letterDefaultFormPrefillOf,
+  letterWindowContextOf,
+  toastLetterTransition,
+} from './letter-transition-runner.js';
 
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -43,16 +47,43 @@ function makeOutgoing(overrides: Partial<LetterDetail> = {}): LetterDetail {
 }
 
 describe('letterWindowContextOf и исходящие секции TransitionWindow (#464)', () => {
-  it('предзаполняет OUTGOING_FIELD_IDS.signers и customFieldRefs из defaultSigners', () => {
-    const ctx = letterWindowContextOf(makeOutgoing());
-    expect(ctx.fields.customFields[OUTGOING_FIELD_IDS.signers]).toEqual(['u-dir', 'u-zam']);
+  it('предзаполняет OUTGOING_FIELD_IDS.signers через formPrefill, чтобы buildExecuteBody отправил их на сервер', () => {
+    const letter = makeOutgoing();
+    const ctx = letterWindowContextOf(letter);
+    const prefill = letterDefaultFormPrefillOf(letter);
+    // Базовый контекст остаётся пустым, а имена добавлены в customFieldRefs;
+    // значение приходит в draft через prefill и уходит в diff buildExecuteBody.
+    expect(ctx.fields.customFields[OUTGOING_FIELD_IDS.signers]).toBeUndefined();
     expect(ctx.customFieldRefs.map((r) => r.id)).toEqual(['u-dir', 'u-zam']);
+    expect(prefill).toEqual({ [`cf.${OUTGOING_FIELD_IDS.signers}`]: ['u-dir', 'u-zam'] });
 
-    // Если подписанты уже заданы у письма — не перезатирает их.
-    const existing = letterWindowContextOf(
-      makeOutgoing({ customFields: { [OUTGOING_FIELD_IDS.signers]: ['u-custom'] } }),
-    );
-    expect(existing.fields.customFields[OUTGOING_FIELD_IDS.signers]).toEqual(['u-custom']);
+    const draft = emptyDraft(ctx, prefill);
+    const body = buildExecuteBody({
+      sections: [
+        {
+          kind: 'fields',
+          fields: [`cf.${OUTGOING_FIELD_IDS.signers}`],
+          elements: [],
+          gateKeys: [],
+          origin: 'form',
+        },
+      ],
+      context: ctx,
+      draft,
+    });
+    expect(body.form?.fields?.customFields?.[OUTGOING_FIELD_IDS.signers]).toEqual([
+      'u-dir',
+      'u-zam',
+    ]);
+
+    // Если подписанты уже заданы у письма — prefill не перезатирает их.
+    const existingLetter = makeOutgoing({
+      customFields: { [OUTGOING_FIELD_IDS.signers]: ['u-custom'] },
+    });
+    expect(letterDefaultFormPrefillOf(existingLetter)).toBeUndefined();
+    expect(
+      letterWindowContextOf(existingLetter).fields.customFields[OUTGOING_FIELD_IDS.signers],
+    ).toEqual(['u-custom']);
   });
 
   it('buildExecuteBody сериализует delivery_mail, delivery_other и confirm_actor', () => {

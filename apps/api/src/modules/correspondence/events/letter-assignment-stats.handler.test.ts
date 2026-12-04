@@ -81,6 +81,75 @@ describe('LetterAssignmentStatsHandler (#465)', () => {
     await handler.handle(eventOf(TASK_EVENTS.STAGE_CHANGED, { taskId: TASK_ID }));
     expect(letters.update).not.toHaveBeenCalled();
   });
+
+  it('S4A-17 (A2): при удалении единственного прямого поручения входящего письма «В работе» возвращает письмо на «На резолюции»', async () => {
+    const tx = {};
+    const txRunner = { run: vi.fn((fn: (t: unknown) => Promise<void>) => fn(tx)) };
+    const letters = {
+      lock: vi.fn().mockResolvedValue(undefined),
+      findDetailById: vi.fn().mockResolvedValue({
+        id: LETTER_ID,
+        deletedAt: null,
+        direction: 'incoming',
+        registeredAt: new Date(),
+        resolvedAt: new Date(),
+        systemState: 'active',
+        workflowId: 'wf-1',
+        stageId: 'st-in-progress',
+        assignmentsTotal: 1,
+        assignmentsClosed: 0,
+        assignmentsSpentMinutes: 0,
+      }),
+      update: vi.fn().mockResolvedValue(undefined),
+    };
+    const origins = {
+      rootLetterOriginOf: vi.fn().mockResolvedValue(LETTER_ID),
+      originOf: vi.fn().mockResolvedValue({ kind: 'letter', id: LETTER_ID }),
+      statsForSource: vi.fn().mockResolvedValue({ total: 0, closed: 0, spentMinutes: 0 }),
+    };
+    const catalog = {
+      liveStages: vi.fn().mockResolvedValue([
+        { id: 'st-on-res', code: 'on_resolution', systemState: 'active', outcome: null },
+        { id: 'st-in-progress', code: 'in_progress', systemState: 'active', outcome: null },
+      ]),
+    };
+    const press = { cancelForRecord: vi.fn().mockResolvedValue(undefined) };
+    const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
+    const audience = { routingFor: vi.fn().mockResolvedValue({ audience: [USER_ID] }) };
+
+    const handler = new LetterAssignmentStatsHandler(
+      txRunner as never,
+      letters as never,
+      origins as never,
+      catalog as never,
+      press as never,
+      eventBus as never,
+      audience as never,
+    );
+
+    await handler.handle(eventOf(TASK_EVENTS.DELETED, { taskId: TASK_ID }));
+
+    expect(letters.update).toHaveBeenCalledWith(tx, LETTER_ID, {
+      assignmentsTotal: 0,
+      assignmentsClosed: 0,
+      assignmentsSpentMinutes: 0,
+      stageId: 'st-on-res',
+      systemState: 'active',
+      stageOutcome: null,
+    });
+    expect(press.cancelForRecord).toHaveBeenCalledWith(tx, 'letter', LETTER_ID);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      tx,
+      'correspondence.letter_stage_changed',
+      expect.objectContaining({
+        letterId: LETTER_ID,
+        fromStageId: 'st-in-progress',
+        toStageId: 'st-on-res',
+        audience: [USER_ID],
+      }),
+      expect.anything(),
+    );
+  });
 });
 
 describe('LetterHoldersUserDeactivatedHandler (#465)', () => {

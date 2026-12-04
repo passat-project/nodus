@@ -1,0 +1,161 @@
+import { Permission, type ProjectRole } from '@nodus/contracts';
+
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type {
+  WorkflowActor,
+  WorkflowActorSubject,
+} from '../../../core/ports/workflow-entity.port.js';
+import type { ChatMessageAccess } from '../../chat/message-access.port.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
+import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { actorRoles } from '../access/task-access.js';
+import type { TaskDeciders } from '../access/task-deciders.service.js';
+import type { TaskFactsRepository } from '../tasks/task-facts.repository.js';
+import type { TasksRepository } from '../tasks/tasks.repository.js';
+
+/** Зависимости батч-сборки субъектов задач для движка маршрутов (PERF-01). */
+export interface TaskSubjectBatchDeps {
+  tasks: TasksRepository;
+  facts: TaskFactsRepository;
+  customFields: CustomFieldRegistry;
+  deciders: TaskDeciders;
+  projects: ProjectReader;
+  press: WorkflowPress;
+  messages: ChatMessageAccess;
+}
+
+/**
+ * Собирает `WorkflowActorSubject` для всей страницы задач за фиксированное число
+ * батч-запросов (вместо N×10 SQL в цикле, аудит PERF-01).
+ */
+export async function buildTaskSubjectsBatch(
+  deps: TaskSubjectBatchDeps,
+  tx: TransactionClient,
+  taskIds: readonly string[],
+  actor: WorkflowActor,
+): Promise<Map<string, WorkflowActorSubject>> {
+  const result = new Map<string, WorkflowActorSubject>();
+  if (taskIds.length === 0) return result;
+
+  const taskRows = await deps.tasks.findManyWithParticipants(taskIds, tx);
+  if (taskRows.length === 0) return result;
+
+  const loadedIds = taskRows.map((t) => t.id);
+  const projectIds = [
+    ...new Set(taskRows.map((t) => t.projectId).filter((id): id is string => Boolean(id))),
+  ];
+  const typeIds = [...new Set(taskRows.map((t) => t.typeId))];
+
+  // Параллельные батч-запросы на всю страницу: факты гейтов, роли проектов,
+  // открытые раунды сбора и определения кастомных полей по уникальным типам.
+  const [factsByTask, rolesByProject, pressStatesByTask, defsEntries] = await Promise.all([
+    deps.facts.gateFactsBatch(taskRows, tx),
+    projectIds.length > 0
+      ? deps.projects.rolesIn(actor.id, projectIds, tx)
+      : Promise.resolve<Record<string, ProjectRole[]>>({}),
+    deps.press.openRoundStatesBatch
+      ? deps.press.openRoundStatesBatch(tx, 'task', loadedIds, actor.id)
+      : Promise.resolve<Map<
+          string,
+          { hasOpenRound: boolean; submittableTransitionIds: Set<string> }
+        > | null>(null),
+    Promise.all(
+      typeIds.map(async (typeId) => {
+        const defs = await deps.customFields.definitions(
+          { target: { kind: 'process_type', id: typeId } },
+          tx,
+        );
+        return [typeId, new Set(defs.map((d) => d.id))] as const;
+      }),
+    ),
+  ]);
+
+  const activeFieldsByType = new Map(defsEntries);
+  const bypassConditions = actor.permissions.includes(Permission.TASK_MANAGE_ANY);
+  const canOverrideGates = actor.permissions.includes(Permission.TASK_OVERRIDE_GATE);
+
+  for (const task of taskRows) {
+    const roles = actorRoles(task, actor.id);
+    const projectRoleList = task.projectId ? (rolesByProject[task.projectId] ?? []) : [];
+    const projectRoles = new Set<ProjectRole>(projectRoleList);
+    // Руководитель и помощник проекта получают уровень постановщика (как TaskProjectRights).
+    if (projectRoles.has('manager') || projectRoles.has('assistant')) {
+      roles.add('creator');
+    }
+
+    const facts = factsByTask.get(task.id);
+    if (!facts) continue;
+    const { resultMessageIds, resultAttachmentIds, ...gateFacts } = facts;
+
+    // Считаем вложения итога только если у задачи вообще есть ревизия с сообщениями/файлами.
+    const resultFileCount =
+      resultMessageIds.length > 0 || resultAttachmentIds.length > 0
+        ? await deps.messages.countResultAttachments(
+            task.id,
+            resultMessageIds,
+            resultAttachmentIds,
+            tx,
+          )
+        : 0;
+
+    const deciderContext = await deps.deciders.contextFor(
+      tx,
+      {
+        id: task.id,
+        workflowId: task.workflowId,
+        stageId: task.stageId,
+        systemState: task.systemState,
+        creatorId: task.creatorId,
+        assigneeId: task.assigneeId,
+        projectId: task.projectId,
+        confidential: task.confidential,
+        customFields: task.customFields as Record<string, unknown>,
+      },
+      actor.id,
+    );
+
+    const pressState = pressStatesByTask
+      ? (pressStatesByTask.get(task.id) ?? {
+          hasOpenRound: false,
+          submittableTransitionIds: new Set<string>(),
+        })
+      : {
+          hasOpenRound: await deps.press.hasOpenRound(tx, 'task', task.id),
+          submittableTransitionIds: await deps.press.submittableTransitionIds(
+            tx,
+            'task',
+            task.id,
+            actor.id,
+          ),
+        };
+
+    result.set(task.id, {
+      workflowId: task.workflowId,
+      typeId: task.typeId,
+      stageId: task.stageId,
+      roles: new Set<string>(roles),
+      bypassConditions,
+      canOverrideGates,
+      actsWithoutConditions: roles.has('creator') || roles.has('assignee'),
+      ...(deciderContext
+        ? {
+            deciderFacts: deciderContext.facts,
+            vacantDeciderTransitionIds: deciderContext.vacantTransitionIds,
+          }
+        : {}),
+      ...(pressState.submittableTransitionIds.size > 0
+        ? { pressTransitionIds: pressState.submittableTransitionIds }
+        : {}),
+      pressRoundExists: pressState.hasOpenRound,
+      projectRoles,
+      facts: {
+        ...gateFacts,
+        activeCustomFieldIds: activeFieldsByType.get(task.typeId) ?? new Set(),
+        resultFileCount,
+      },
+    });
+  }
+
+  return result;
+}

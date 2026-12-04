@@ -181,8 +181,9 @@ export class SearchVisibilityService {
                 AND (
                   doc.author_id = ${actor.id}::uuid
                   OR doc.participant_ids @> ${me}
+                  -- DATA-21: fail-closed проверка флага draft (записи без явного false считаются черновиками)
                   OR (
-                    (doc.payload->>'draft') IS DISTINCT FROM 'true'
+                    (doc.payload->>'draft') = 'false'
                     AND (
                       (
                         ${canRegister ? Prisma.sql`TRUE` : Prisma.sql`FALSE`}

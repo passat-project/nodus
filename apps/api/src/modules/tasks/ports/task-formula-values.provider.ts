@@ -392,17 +392,26 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
   /** Системные поля задачи в типах языка (FORMULA_SYSTEM_FIELDS). */
   private async toRecords(rows: readonly TaskRow[]): Promise<FormulaRecordData[]> {
     if (rows.length === 0) return [];
-    const stages = await this.catalog.stagesByIds([...new Set(rows.map((row) => row.stageId))]);
+    const [stages, restrictedIds] = await Promise.all([
+      this.catalog.stagesByIds([...new Set(rows.map((row) => row.stageId))]),
+      this.restrictedTypeIds(),
+    ]);
     const stageNames = new Map(stages.map((stage) => [stage.id, stage.name]));
-    return rows.map((row) => this.build(row, stageNames.get(row.stageId) ?? null));
+    const restricted = new Set(restrictedIds);
+    return rows.map((row) =>
+      this.build(row, stageNames.get(row.stageId) ?? null, restricted.has(row.typeId)),
+    );
   }
 
   private async toRecord(row: TaskRow): Promise<FormulaRecordData> {
-    const stages = await this.catalog.stagesByIds([row.stageId]);
-    return this.build(row, stages[0]?.name ?? null);
+    const [stages, restrictedIds] = await Promise.all([
+      this.catalog.stagesByIds([row.stageId]),
+      this.restrictedTypeIds(),
+    ]);
+    return this.build(row, stages[0]?.name ?? null, restrictedIds.includes(row.typeId));
   }
 
-  private build(row: TaskRow, stageName: string | null): FormulaRecordData {
+  private build(row: TaskRow, stageName: string | null, restricted: boolean): FormulaRecordData {
     const system: Record<string, FormulaValue | undefined> = {
       title: row.title,
       number: row.number,
@@ -422,6 +431,7 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
       nodeId: row.nodeId,
       placeId: row.typeId,
       confidential: row.confidential,
+      restricted,
     };
   }
 }

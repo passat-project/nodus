@@ -43,7 +43,8 @@ export function useDictionaries() {
       );
       return result.items;
     },
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -55,6 +56,7 @@ export function useDictionaryItems(code: string | null, opts: { includeArchived?
     queryKey: dictionariesKeys.items(code ?? '', includeArchived),
     enabled: code !== null,
     queryFn: () => fetchDictionaryItems(code ?? '', includeArchived),
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 }

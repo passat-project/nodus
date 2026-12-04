@@ -121,7 +121,26 @@ export function windowConditionLines({
         };
       // Общая выборка и формула (#635): окно их не чинит (чинится снаружи —
       // принять записи или обойти с причиной), состояние — из blockedBy.
+      // Исключение: гейт «У письма указан проект» (`subject: project`, пустой `where`)
+      // закрывается выбором проекта прямо в открытом окне (`draft.fields.letter.projectId`).
       case 'records':
+        if (
+          validator.query.subject.kind === 'project' &&
+          validator.query.where.length === 0 &&
+          validator.query.quantifier === 'any' &&
+          draft.fields.letter !== undefined
+        ) {
+          return {
+            validator,
+            ok: Boolean(draft.fields.letter.projectId),
+            fixable: context.access.canEdit,
+          };
+        }
+        return {
+          validator,
+          ok: reasonOf(transition, validator.kind) === undefined,
+          fixable: false,
+        };
       case 'formula':
         return {
           validator,

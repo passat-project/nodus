@@ -312,4 +312,26 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     expect(main.textContent).toContain('Коллективное согласование');
     expect(screen.getByRole('group', { name: ui.tasks.actionsMenu })).toBeTruthy();
   });
+
+  it('после завершённого раунда сбора без перехода (completed=true, canSubmit=false) оставляет обычную кнопку перехода', () => {
+    const completedPressTask = {
+      ...activeTask,
+      press: {
+        transitionId: 't1',
+        transitionName: 'Завершить',
+        pressed: 2,
+        total: 2,
+        canSubmit: false,
+        completed: true,
+        entries: [],
+        form: { enabled: false, sections: [] },
+      },
+    } as unknown as TaskDetail;
+    mocks.transitions = [transitionOf('t1', 'Завершить', 'primary')];
+    render(<TaskActionBar task={completedPressTask} showTime={false} />);
+
+    const btn = screen.getByRole('button', { name: 'Завершить' });
+    fireEvent.click(btn);
+    expect(mocks.transitionRun).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
+  });
 });

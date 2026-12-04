@@ -30,6 +30,8 @@ export class LetterCountersRepository {
     incomingCond: Prisma.Sql,
     outgoingCond: Prisma.Sql,
   ): Promise<LetterCounterBuckets> {
+    // PERF-05: отсекаем закрытые/нерелевантные письма в WHERE (BitmapOr по индексам
+    // `letter_action_holders` и `registered_at IS NULL`), избегая полного скана `letters`.
     const rows = await this.prisma.$queryRaw<CounterRow[]>`
       SELECT
         COUNT(*) FILTER (WHERE ${newCond})::int AS new_incoming,
@@ -37,6 +39,7 @@ export class LetterCountersRepository {
         COUNT(*) FILTER (WHERE ${outgoingCond})::int AS outgoing_action_required
       FROM letters l
       WHERE l.deleted_at IS NULL
+        AND ((${newCond}) OR (${incomingCond}) OR (${outgoingCond}))
     `;
     const row = rows[0];
     return {

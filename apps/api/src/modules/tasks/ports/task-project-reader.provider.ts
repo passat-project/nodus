@@ -36,8 +36,8 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
     @Optional() private readonly viewers?: ViewerResolver,
   ) {}
 
-  async membersOf(projectId: string): Promise<string[]> {
-    const rows = await this.prisma.$queryRaw<{ user_id: string }[]>`
+  async membersOf(projectId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ user_id: string }[]>`
       SELECT DISTINCT u.user_id FROM (
         SELECT creator_id AS user_id FROM tasks
         WHERE project_id = ${projectId}::uuid AND deleted_at IS NULL

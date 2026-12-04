@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
+  DIRECTORY_EVENTS,
   type DomainEvent,
   type LetterUpdatedPayload,
+  type RoleAccessChangedPayload,
 } from '@nodus/contracts';
 
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
@@ -52,7 +54,16 @@ export class LetterParticipantsChatHandler extends handlerFor(
 @Injectable()
 export class LetterDeletedChatHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_DELETED) {}
 
-/** Правка темы — строки «Чатов задач и писем» у участников обновляются. */
+/** Поля письма, изменение которых меняет состав участников беседы (SEC-05). */
+const ROSTER_FIELDS = new Set([
+  'addresseeId',
+  'executorId',
+  'resolverId',
+  'signedById',
+  'confidential',
+]);
+
+/** Правка темы — обновляем список; смена ролей/конфиденциальности — пересинхронизируем состав (SEC-05). */
 @Injectable()
 export class LetterUpdatedChatHandler {
   static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_UPDATED;
@@ -64,8 +75,29 @@ export class LetterUpdatedChatHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('chat'))) return;
     const payload = event.payload as unknown as LetterUpdatedPayload;
+    if (payload.changes?.some((change) => ROSTER_FIELDS.has(change.field))) {
+      await this.chat.sync(payload.letterId, event.actorId);
+    }
     if (payload.changes?.some((change) => change.field === 'subject')) {
       await this.chat.touch(payload.letterId, event.actorId);
+    }
+  }
+}
+
+/** Смена прав роли (SEC-18): пересинхронизируем чаты писем затронутых пользователей. */
+@Injectable()
+export class LetterRoleAccessChatHandler {
+  static readonly eventType = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
+  constructor(
+    private readonly chat: LetterChatService,
+    private readonly featureFlags: FeatureFlagService,
+  ) {}
+
+  async handle(event: DomainEvent<RoleAccessChangedPayload>): Promise<void> {
+    if (!(await this.featureFlags.isEnabled('chat'))) return;
+    const userIds = event.payload?.userIds ?? [];
+    if (userIds.length > 0) {
+      await this.chat.syncForUsers(userIds, event.actorId);
     }
   }
 }

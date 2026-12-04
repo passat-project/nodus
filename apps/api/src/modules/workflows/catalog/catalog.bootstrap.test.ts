@@ -202,4 +202,16 @@ describe('CatalogBootstrap — ревизия 4: окна перехода (#380
       sections: [{ kind: 'comment', required: false, label: 'Комментарий' }],
     });
   });
+
+  it('передаёт fallbackOnNameClash=true для системного типа task.assignment (защита от crash loop)', async () => {
+    const { bootstrap, repo } = setup();
+    await bootstrap.ensure();
+    const assignmentCall = repo.ensureType.mock.calls.find(
+      (call) => (call[1] as { code: string }).code === 'task.assignment',
+    );
+    expect(assignmentCall?.[1]).toMatchObject({
+      code: 'task.assignment',
+      fallbackOnNameClash: true,
+    });
+  });
 });

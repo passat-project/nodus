@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   creationSlots,
@@ -34,6 +34,7 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { canRegisterLetters, canViewLetter } from '../access/letter-access.js';
 import { LetterFieldsValidator } from './letter-fields.validator.js';
+import { LetterFormulaService } from './letter-formula.service.js';
 import { dateOnly } from './letter-refs.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
@@ -93,6 +94,7 @@ export class LettersOutgoingService {
     @Inject(COUNTERPARTY_READER) private readonly counterparties: CounterpartyReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Optional() private readonly letterFormulas?: LetterFormulaService,
   ) {}
 
   /** `POST /letters/outgoing` — создать черновик исходящего или ответ на входящее. */
@@ -212,6 +214,10 @@ export class LettersOutgoingService {
       target: { kind: 'process_type', id: type.id },
     });
     const roundUsers = roundParticipantIdsFromCustomFields(preparedCustomFields);
+    // BIZ-06.1 (решение A1): в секретном проекте автор и участники раунда обязаны быть его участниками.
+    if (projectId) {
+      await this.validator.assertSecretProjectMembers?.(projectId, [user.id, ...roundUsers]);
+    }
 
     const letterId = randomUUID();
     await this.txRunner.run(async (tx) => {
@@ -244,6 +250,8 @@ export class LettersOutgoingService {
       if (roundUsers.length > 0) {
         await this.repo.replaceParticipants(tx, letterId, 'round', roundUsers);
       }
+      // BIZ-08: материализуем формулы привязки типа сразу при создании исходящего письма.
+      await this.letterFormulas?.materializeBindings(tx, user.id, letterId, type.id);
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_RECEIVED,

@@ -88,7 +88,10 @@ import { LetterThreadingService } from './letters/letter-threading.service.js';
 import { LetterBodyPdfQueue } from './mail/body-pdf/letter-body-pdf.queue.js';
 import { LetterBodyPdfService } from './mail/body-pdf/letter-body-pdf.service.js';
 import { LetterBodyPdfWorker } from './mail/body-pdf/letter-body-pdf.worker.js';
-import { LetterOutgoingMailService } from './mail/letter-outgoing-mail.service.js';
+import {
+  LetterOutgoingMailService,
+  LetterSendRequestedHandler,
+} from './mail/letter-outgoing-mail.service.js';
 import { MailInboxService } from './mail/mail-inbox.service.js';
 import { MailLetterWriter } from './mail/mail-letter-writer.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
@@ -251,6 +254,7 @@ import { LetterWorkflowAdapter } from './workflow/letter-workflow.adapter.js';
     MailInboxService,
     MailPollJob,
     LetterOutgoingMailService,
+    LetterSendRequestedHandler,
     { provide: SMTP_OUTBOX_CALLBACKS, useExisting: LetterOutgoingMailService },
     SmtpOutboxTransport,
     // «Основной документ письма» #56: фоновая PDF-копия тела (BullMQ) —

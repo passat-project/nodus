@@ -27,6 +27,12 @@ import {
   numberingFailureException,
   type NumberIssue,
 } from '../../custom-fields/ports/number-issue.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
+import { recomputeHiddenTaskTitle } from '../tasks/task-auto-title.js';
+import { TaskFormulaService } from '../tasks/task-formula.service.js';
 
 /**
  * Смена типа задачи (#378): право правки (постановщик / исполнитель /
@@ -49,6 +55,10 @@ export class TaskTypeChangeService {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional() private readonly taskFormulas?: TaskFormulaService,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   async change(user: AuthUser, taskId: string, body: ChangeTaskTypeBody): Promise<TaskListItem> {
@@ -130,6 +140,20 @@ export class TaskTypeChangeService {
           customFields: { ...(task.customFields as Record<string, unknown>), ...numbers } as never,
         });
       }
+      // BIZ-08 + BIZ-16: материализуем формулы привязки нового типа и пересчитываем скрытое автоназвание.
+      await this.taskFormulas?.materializeBindings(tx, user.id, taskId, {
+        placeId: nextType.id,
+        includeActor: true,
+      });
+      await recomputeHiddenTaskTitle({
+        tx,
+        repo: this.tasks,
+        catalog: this.catalog,
+        titleEvaluator: this.titleEvaluator,
+        taskId,
+        typeId: nextType.id,
+        actor: user,
+      });
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.TYPE_CHANGED,

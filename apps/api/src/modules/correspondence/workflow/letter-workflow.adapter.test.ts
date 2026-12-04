@@ -38,6 +38,7 @@ function setup(
   participants: { userId: string; role: string }[] = [],
 ) {
   const letters = {
+    lock: vi.fn(async () => void 0),
     findDetailById: vi.fn<(id: string, tx?: unknown) => Promise<Record<string, unknown> | null>>(
       async () => row(overrides),
     ),
@@ -103,7 +104,7 @@ function setup(
     profiles as never,
     press as never,
   );
-  return { adapter, letters, events, applier, resolution, fields, press, mover, tx };
+  return { adapter, letters, events, applier, resolution, fields, press, mover, tx, profiles };
 }
 
 const actor = { id: ACTOR, permissions: [] };
@@ -381,6 +382,20 @@ describe('сбор отметок письма (#463)', () => {
       ],
     } as never);
     await expect(adapter.pressWaiting({} as never, LETTER)).resolves.toEqual(['u1']);
+  });
+
+  it('pressWaiting: «по очереди» пропускает уволенного и отдаёт следующего активного (DATA-18)', async () => {
+    const { adapter, press, profiles } = setup();
+    press.viewForRecord.mockResolvedValueOnce({
+      order: 'sequential',
+      completed: false,
+      entries: [
+        { userId: 'u-fired', order: 1, state: 'waiting' },
+        { userId: 'u-active', order: 2, state: 'waiting' },
+      ],
+    } as never);
+    profiles.filterActiveUserIds.mockResolvedValueOnce(['u-active']);
+    await expect(adapter.pressWaiting({} as never, LETTER)).resolves.toEqual(['u-active']);
   });
 
   it('pressWaiting: завершённый раунд и отсутствие письма — ждущих нет', async () => {

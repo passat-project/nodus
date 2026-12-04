@@ -32,6 +32,7 @@ import { pushHomeKeys } from './home-invalidation.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
 import { pushLetterKeys } from './letter-invalidation.js';
 import { pushProjectKeys } from './project-invalidation.js';
+import { pushRegistryKeys } from './registry-invalidation.js';
 import { pushTaskKeys } from './task-invalidation.js';
 import { pushWorkflowKeys } from './workflow-invalidation.js';
 
@@ -89,6 +90,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     if (key === 'messages') batcher.push(chatKeys.messages(conversationId), 'feed');
     else if (key === 'states') batcher.push(chatKeys.threadStates(conversationId), 'feed');
     else batcher.push(chatKeys.pins(conversationId), 'feed');
+  }
+
+  /** Точечная инвалидация витрины только для затронутой беседы (PERF-14). */
+  function pushVault(batcher: EchoAwareBatcher, conversationId: string | null): void {
+    if (!conversationId) return;
+    batcher.push(vaultKeys.counts(conversationId), 'feed');
+    batcher.push([...vaultKeys.all, 'list', conversationId], 'feed');
   }
 
   /** Одиночные строки этой беседы в кэше (вкладка чата карточки задачи,
@@ -168,8 +176,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // не считается).
           push(batcher, conversationId, 'states');
           if (!isOwnEvent(envelope.actorId ?? null)) pushRows(batcher, conversationId);
-          // Витрина #211: новое сообщение могло принести вложения/ссылки.
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          // Витрина #211 (PERF-14): инвалидируем точечно по беседе.
+          pushVault(batcher, conversationId);
           if (conversationId) batcher.push(chatKeys.conversations(), 'list');
           // Индикатор «Новое в чате» в журнале писем (#465): при чужом сообщении
           // в беседе письма обновляем активный список (счётчик раздела не меняется).
@@ -186,14 +194,14 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // Превью дозрело (#212): патч сообщения на месте (скелетон →
           // карточка без рефетча); витрина «Ссылки» — по окну.
           applyLinkPreviewEvent(queryClient, payload as never);
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          pushVault(batcher, conversationId);
           return;
         }
         case 'chat.attachment_preview_ready': {
           // Фоновая миниатюра готова (#221): патч вложения на месте
           // (заглушка → превью без рефетча); витрина «Картинки» — по окну.
           applyAttachmentPreviewEvent(queryClient, payload as never);
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          pushVault(batcher, conversationId);
           return;
         }
         case 'chat.voice_listened': {
@@ -216,8 +224,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             }
           }
           push(batcher, conversationId, 'messages');
-          // Витрина #211: правка меняет состав/ссылки, удаление гасит.
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          // Витрина #211 (PERF-14): правка меняет состав/ссылки, удаление гасит.
+          pushVault(batcher, conversationId);
           // Карточки избранного — живые ссылки на оригинал (#171): правка
           // отражается в карточке, удаление гасит её в надгробие.
           batcher.push(favoriteKeys.all, 'feed');
@@ -378,12 +386,12 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // Отсутствия (#1097): значки «в отпуске» и график — у всех без F5.
           if (envelope.type.startsWith('task.'))
             pushTaskKeys(batcher, queryClient, envelope.type, payload);
-          // Живые письма (#463): карточка и журналы — своим роутером; списки
-          // помечаются устаревшими без перезапроса.
-          else if (pushLetterKeys(queryClient, envelope)) return;
+          // Живые письма (#463, #465, PERF-13): карточка и журналы через батчер.
+          else if (pushLetterKeys(batcher, queryClient, envelope)) return;
           else if (pushCustomFieldKeys(batcher, queryClient, envelope.type, payload)) return;
           else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) return;
           else if (pushProjectKeys(batcher, envelope.type, payload)) return;
+          else if (pushRegistryKeys(batcher, envelope.type, payload)) return;
           else if (pushAbsenceKeys(batcher, envelope.type)) return;
           else if (pushHomeKeys(batcher, envelope.type)) return;
           else pushWorkflowKeys(batcher, queryClient, envelope.type, payload);

@@ -10,6 +10,7 @@ import { updateDepartmentSchema } from './directory/department.schemas.js';
 import { updatePositionSchema } from './directory/position.schemas.js';
 import { updateMyProfileSchema, updateUserSchema } from './directory/user.schemas.js';
 import { updateNotificationSettingsBodySchema } from './notifications/notifications.schemas.js';
+import { updateTaskTemplateBodySchema } from './workflows/task-template.schemas.js';
 
 /**
  * Страж схем частичной правки (#492, урок #379): Zod 4 подставляет `.default()`
@@ -58,6 +59,11 @@ const UPDATE_SCHEMAS: UpdateSchemaCase[] = [
     sample: { endDate: '2026-12-24' },
   },
   { name: 'updateMyProfileSchema', schema: updateMyProfileSchema, sample: { city: 'Минск' } },
+  {
+    name: 'updateTaskTemplateBodySchema',
+    schema: updateTaskTemplateBodySchema,
+    sample: { name: 'Новое имя шаблона' },
+  },
 ];
 
 describe('схемы частичной правки не дописывают поля', () => {

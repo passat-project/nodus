@@ -33,6 +33,12 @@ import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-re
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { RegistryAccessService } from './registry-access.service.js';
 import {
+  assertRegistryRowActionAllowed,
+  emitRegistryRowEvent,
+  registryRowNotFound,
+} from './registry-event-routing.js';
+import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
+import {
   assertRequiredFormSlots,
   buildRegistryRowNumberTarget,
   resolveRowCreateContext,
@@ -128,7 +134,7 @@ export class RegistryRowsService {
       const issued = await plan.issue(tx, rowId);
       const finalFields = { ...prepared, ...issued };
 
-      const created = await this.rows.create(
+      let created = await this.rows.create(
         {
           id: rowId,
           registryId: registry.id,
@@ -142,22 +148,26 @@ export class RegistryRowsService {
         tx,
       );
 
-      await this.eventBus.emit(
+      // BIZ-08: материализуем формулы привязки в JSONB сразу при создании строки.
+      const materialized = await materializeRegistryRowBindings(
+        tx,
+        this.rows,
+        this.formulaCells,
+        registry.id,
+        created.id,
+        finalFields,
+      );
+      if (materialized.changedFields.length > 0) {
+        created = { ...created, customFields: materialized.customFields as Prisma.JsonValue };
+      }
+
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_CREATED,
-        {
-          registryId: registry.id,
-          rowId: created.id,
-          projectId,
-          nodeId,
-          taskId,
-          letterId,
-        },
-        {
-          actorId: user.id,
-          aggregateType: 'registry_row',
-          aggregateId: created.id,
-        },
+        registry,
+        created,
+        user.id,
       );
 
       const [dto] = await this.hydrator.hydrateMany(user, registry, [created], defs, tx);
@@ -173,17 +183,7 @@ export class RegistryRowsService {
     body: UpdateRegistryRowBody,
   ): Promise<RegistryRow> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
-    if (registry.archivedAt) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_ARCHIVED,
-        'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-    if (!viewer.canEdit) {
-      throw DomainException.forbidden('No edit access to registry');
-    }
+    assertRegistryRowActionAllowed(registry, viewer.canEdit, 'No edit access to registry');
 
     const defs = await this.cfRegistry.definitions({
       target: { kind: 'registry_kind', id: registry.id },
@@ -214,6 +214,19 @@ export class RegistryRowsService {
     }
 
     return this.txRunner.run(async (tx) => {
+      // DATA-03: блокируем строку реестра `FOR UPDATE` до чтения JSONB, чтобы
+      // конкурентные правки разных колонок не затирали значения друг друга.
+      if (typeof this.rows.lockForUpdate === 'function') {
+        const lockedRow = await this.rows.lockForUpdate(tx, registry.id, rowId);
+        if (!lockedRow) {
+          throw new DomainException(
+            ErrorCode.REGISTRY_NOT_FOUND,
+            'Registry row not found',
+            undefined,
+            404,
+          );
+        }
+      }
       const current = await this.rows.findById(registry.id, rowId, tx);
       if (!current || !(await this.access.isRowContextVisible(current, user, { fresh: true }))) {
         throw new DomainException(
@@ -251,24 +264,40 @@ export class RegistryRowsService {
 
       assertRequiredFormSlots(registry, defs, next);
 
-      const updated = await this.rows.updateCustomFields(rowId, next as Prisma.InputJsonValue, tx);
-      await this.eventBus.emit(
+      let updated: Awaited<ReturnType<typeof this.rows.updateCustomFields>>;
+      try {
+        updated = await this.rows.updateCustomFields(rowId, next as Prisma.InputJsonValue, tx);
+      } catch (error) {
+        // Конкурентное удаление строки (P2025) → штатный 404 вместо 500 (DATA-03).
+        if ((error as { code?: string }).code === 'P2025') throw registryRowNotFound();
+        throw error;
+      }
+      // BIZ-08: синхронная материализация формул привязки после правки колонок.
+      const materialized = await materializeRegistryRowBindings(
+        tx,
+        this.rows,
+        this.formulaCells,
+        registry.id,
+        updated.id,
+        next,
+      );
+      if (materialized.changedFields.length > 0) {
+        updated = { ...updated, customFields: materialized.customFields as Prisma.JsonValue };
+      }
+      const changedKeys = [
+        ...new Set([
+          ...changes.map((c) => `cf.${c.fieldId}`),
+          ...materialized.changedFields.map((fid) => `cf.${fid}`),
+        ]),
+      ];
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_UPDATED,
-        {
-          registryId: registry.id,
-          rowId: updated.id,
-          projectId: updated.projectId,
-          nodeId: updated.nodeId,
-          taskId: updated.taskId,
-          letterId: updated.letterId,
-          fields: changes.map((c) => `cf.${c.fieldId}`),
-        },
-        {
-          actorId: user.id,
-          aggregateType: 'registry_row',
-          aggregateId: updated.id,
-        },
+        registry,
+        updated,
+        user.id,
+        { fields: changedKeys },
       );
 
       const [dto] = await this.hydrator.hydrateMany(user, registry, [updated], defs, tx);
@@ -279,42 +308,22 @@ export class RegistryRowsService {
   /** Удаление строки реестра (номер счётчика в `number_assignments` не освобождается). */
   async deleteRow(user: AuthUser, registryId: string, rowId: string): Promise<void> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
-    if (registry.archivedAt) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_ARCHIVED,
-        'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-    if (!viewer.canDelete) {
-      throw DomainException.forbidden('No delete access to registry');
-    }
+    assertRegistryRowActionAllowed(registry, viewer.canDelete, 'No delete access to registry');
 
     await this.txRunner.run(async (tx) => {
       const current = await this.rows.findById(registry.id, rowId, tx);
       if (!current || !(await this.access.isRowContextVisible(current, user, { fresh: true }))) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_NOT_FOUND,
-          'Registry row not found',
-          undefined,
-          404,
-        );
+        throw registryRowNotFound();
       }
       await this.formulaCells.cleanupHost(tx, 'registry_row', rowId);
       await this.rows.deleteById(rowId, tx);
-      await this.eventBus.emit(
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_DELETED,
-        {
-          registryId: registry.id,
-          rowId: current.id,
-          projectId: current.projectId,
-          nodeId: current.nodeId,
-          taskId: current.taskId,
-          letterId: current.letterId,
-        },
-        { actorId: user.id, aggregateType: 'registry_row', aggregateId: current.id },
+        registry,
+        current,
+        user.id,
       );
     });
   }

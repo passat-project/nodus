@@ -33,6 +33,23 @@ export class ChatFileAccessRepository {
     return rows.map((row) => row.conversationId);
   }
 
+  /**
+   * Проверяет, публиковался ли файл когда-либо в сообщение беседы (включая
+   * мягко удалённые сообщения, SEC-19): удаление сообщения не должно возвращать
+   * исключённому владельцу доступ к вложению и его версиям.
+   */
+  async hasAnyClaimedAttachment(fileId: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<{ claimed: boolean }[]>(Prisma.sql`
+      SELECT EXISTS (
+        SELECT 1
+        FROM message_attachments
+        WHERE file_id = ${fileId}::uuid
+          AND message_id IS NOT NULL
+      ) AS claimed
+    `);
+    return rows[0]?.claimed === true;
+  }
+
   /** Участие в беседе (роль; null — не член). */
   async membershipRole(conversationId: string, userId: string): Promise<string | null> {
     const rows = await this.prisma.$queryRaw<MembershipRow[]>(Prisma.sql`

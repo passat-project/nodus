@@ -1,8 +1,9 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { createRedisClient } from '../../core/redis/redis-connection.js';
 import { ListExportService } from './list-export.service.js';
 import { VIEWS_EXPORT_QUEUE, VIEWS_EXPORT_QUEUE_PREFIX } from './views-export.queue.js';
 
@@ -23,7 +24,13 @@ export class ViewsExportWorker implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(ViewsExportWorker.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    // Обработчик error без heartbeat: соединение занято блокирующими командами воркера.
+    this.connection = createRedisClient(
+      url,
+      'api:bull:views-export:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
   }
 
   async onModuleInit(): Promise<void> {

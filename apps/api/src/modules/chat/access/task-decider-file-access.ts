@@ -1,5 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type {
   FileAccessContributor,
   FileAccessDecision,
@@ -21,9 +22,18 @@ export class TaskDeciderFileAccess implements FileAccessContributor {
   constructor(
     private readonly repository: TaskDeciderFileAccessRepository,
     @Inject(TASK_CHAT_READER) private readonly tasks: TaskChatReader,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
   ) {}
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
+    // SEC-14 (I10): при отключённом модуле чата или задач доступ решающему не выдаётся.
+    if (
+      this.featureFlags &&
+      (!(await this.featureFlags.isEnabled('chat')) ||
+        !(await this.featureFlags.isEnabled('tasks')))
+    ) {
+      return null;
+    }
     for (const taskId of await this.repository.taskIdsByFileId(fileId)) {
       if (await this.tasks.isDecider(taskId, userId)) {
         return { canView: true, canEdit: false };

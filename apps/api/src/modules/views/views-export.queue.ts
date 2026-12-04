@@ -1,7 +1,9 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
+
+import { createRedisClient } from '../../core/redis/redis-connection.js';
 
 /** Имя без двоеточий (BullMQ, урок #157); префикс nodus (конвенция). */
 export const VIEWS_EXPORT_QUEUE = 'views-export';
@@ -22,7 +24,10 @@ export class ViewsExportQueue implements OnModuleDestroy {
     this.logger.setContext(ViewsExportQueue.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    // Именованный клиент с обработчиком error и heartbeat (защита от Unhandled 'error' event).
+    this.connection = createRedisClient(url, 'api:bull:views-export', {
+      maxRetriesPerRequest: null,
+    });
     this.queue = new Queue(VIEWS_EXPORT_QUEUE, {
       connection: this.connection,
       prefix: VIEWS_EXPORT_QUEUE_PREFIX,

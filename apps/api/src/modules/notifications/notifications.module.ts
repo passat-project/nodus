@@ -5,6 +5,7 @@ import { RoleMembershipProvider } from '../../core/ports/role-membership.provide
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { ChatPortsModule } from '../chat/chat-ports.module.js';
+import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { DispatchHandler } from './events/dispatch.handler.js';
 import { ChatMemberRemovedNotifyHandler } from './events/chat-member-removed.handler.js';
@@ -62,7 +63,7 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
  * чат жив.
  */
 @Module({
-  imports: [ChatPortsModule, TasksPortsModule],
+  imports: [ChatPortsModule, TasksPortsModule, CorrespondencePortsModule],
   controllers: [NotificationsController],
   providers: [
     // Профили сотрудников: read-порт ADR-0012 (users — core-shared); провайдер

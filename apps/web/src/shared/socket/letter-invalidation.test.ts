@@ -1,8 +1,10 @@
 import { QueryClient } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
-import { CORRESPONDENCE_EVENTS, type RealtimeEnvelope } from '@nodus/contracts';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { CORRESPONDENCE_EVENTS, Permission, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { lettersKeys } from '../api/letters-keys.js';
+import { useAuthStore } from '../auth-store.js';
+import type { InvalidationTier, KeyBatcher } from './invalidation-batcher.js';
 import { pushLetterKeys } from './letter-invalidation.js';
 
 const LETTER = '00000000-0000-4000-8000-0000000000a1';
@@ -12,13 +14,14 @@ const event = (type: string, payload: Record<string, unknown>): RealtimeEnvelope
   ({ type, payload, seq: 1, ts: '2026-11-29T00:00:00.000Z' }) as RealtimeEnvelope;
 
 interface Call {
-  kind: 'invalidate' | 'remove';
+  kind: 'invalidate' | 'remove' | 'batch';
   key: string;
+  tier?: InvalidationTier;
   refetchType?: string;
 }
 
-/** queryClient-шпион: фиксирует вызовы с опциями (кэшей нет — не нужны). */
-function fakeClient(): { client: QueryClient; calls: Call[] } {
+/** Шпион queryClient + KeyBatcher для проверки маршрутизации и батчинга писем. */
+function fakeEnv(): { client: QueryClient; batcher: KeyBatcher; calls: Call[] } {
   const calls: Call[] = [];
   const client = {
     invalidateQueries: (arg: { queryKey: readonly unknown[]; refetchType?: string }) => {
@@ -33,57 +36,141 @@ function fakeClient(): { client: QueryClient; calls: Call[] } {
       calls.push({ kind: 'remove', key: JSON.stringify(arg.queryKey) });
     },
   };
-  return { client: client as unknown as QueryClient, calls };
+  const batcher: KeyBatcher = {
+    push: (key, tier) => {
+      calls.push({ kind: 'batch', key: JSON.stringify(key), tier });
+    },
+    flush: () => undefined,
+    dispose: () => undefined,
+  };
+  return { client: client as unknown as QueryClient, batcher, calls };
 }
 
-const keysOf = (calls: Call[]): string[] => calls.map((call) => call.key);
-
-describe('pushLetterKeys (#463): карточка и журналы писем живые', () => {
-  it('событие карточки: деталь, переходы, действия, история, ёлочка, поручения, счётчики и списки (#463, #465)', () => {
-    const cases = [
-      { type: CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED, expectedRefetch: 'active' },
-      { type: CORRESPONDENCE_EVENTS.LETTER_HOLDERS_CHANGED, expectedRefetch: 'active' },
-      { type: CORRESPONDENCE_EVENTS.LETTER_UPDATED, expectedRefetch: 'none' },
-    ] as const;
-    for (const { type, expectedRefetch } of cases) {
-      const { client, calls } = fakeClient();
-      expect(pushLetterKeys(client, event(type, { letterId: LETTER })), type).toBe(true);
-      expect(keysOf(calls), type).toEqual([
-        JSON.stringify(lettersKeys.detail(LETTER)),
-        JSON.stringify(lettersKeys.transitions(LETTER)),
-        JSON.stringify(lettersKeys.actions(LETTER)),
-        JSON.stringify(lettersKeys.history(LETTER)),
-        JSON.stringify(lettersKeys.tree(LETTER)),
-        JSON.stringify(lettersKeys.assignments(LETTER)),
-        JSON.stringify(lettersKeys.counters()),
-        JSON.stringify(lettersKeys.lists()),
-      ]);
-      expect(calls.at(-1)?.refetchType, type).toBe(expectedRefetch);
-    }
+describe('pushLetterKeys (#463, #465, PERF-13): батчинг и защита от broadcast-шторма', () => {
+  beforeEach(() => {
+    useAuthStore.setState({ user: null });
   });
 
-  it('letter_deleted: деталь выбрасывается из кэша, счётчики и списки обновляются', () => {
-    const { client, calls } = fakeClient();
+  it('адресное событие карточки ставит карточку в feed-батч, а счётчики и списки в list-батч', () => {
+    const { client, batcher, calls } = fakeEnv();
     expect(
-      pushLetterKeys(client, event(CORRESPONDENCE_EVENTS.LETTER_DELETED, { letterId: LETTER })),
+      pushLetterKeys(
+        batcher,
+        client,
+        event(CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED, { letterId: LETTER }),
+      ),
+    ).toBe(true);
+    expect(calls).toEqual([
+      { kind: 'batch', key: JSON.stringify(lettersKeys.detail(LETTER)), tier: 'feed' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.transitions(LETTER)), tier: 'feed' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.actions(LETTER)), tier: 'feed' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.history(LETTER)), tier: 'feed' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.tree(LETTER)), tier: 'feed' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.assignments(LETTER)), tier: 'feed' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.counters()), tier: 'list' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.lists()), tier: 'list' },
+    ]);
+  });
+
+  it('неструктурное событие помечает списки устаревшими без активного рефеча', () => {
+    const { client, batcher, calls } = fakeEnv();
+    pushLetterKeys(
+      batcher,
+      client,
+      event(CORRESPONDENCE_EVENTS.LETTER_UPDATED, { letterId: LETTER }),
+    );
+    expect(calls.at(-1)).toEqual({
+      kind: 'invalidate',
+      key: JSON.stringify(lettersKeys.lists()),
+      refetchType: 'none',
+    });
+  });
+
+  it('broadcast-регистрация письма не штормит GET /letters/counters у обычного сотрудника, но обновляет у регистратора', () => {
+    // Обычный сотрудник: counters только помечаются stale без немедленного рефеча.
+    useAuthStore.setState({
+      user: { id: 'u1', email: 'u@n.by', displayName: 'Сотрудник', permissions: [] },
+    });
+    const regular = fakeEnv();
+    pushLetterKeys(
+      regular.batcher,
+      regular.client,
+      event(CORRESPONDENCE_EVENTS.LETTER_REGISTERED, { letterId: LETTER, broadcast: true }),
+    );
+    expect(regular.calls).toContainEqual({
+      kind: 'invalidate',
+      key: JSON.stringify(lettersKeys.counters()),
+      refetchType: 'none',
+    });
+
+    // Регистратор канцелярии: counters уходят в list-батч (уменьшается бейдж «Новые»).
+    useAuthStore.setState({
+      user: {
+        id: 'u2',
+        email: 'reg@n.by',
+        displayName: 'Регистратор',
+        permissions: [Permission.CORRESPONDENCE_REGISTER],
+      },
+    });
+    const registrar = fakeEnv();
+    pushLetterKeys(
+      registrar.batcher,
+      registrar.client,
+      event(CORRESPONDENCE_EVENTS.LETTER_REGISTERED, { letterId: LETTER, broadcast: true }),
+    );
+    expect(registrar.calls).toContainEqual({
+      kind: 'batch',
+      key: JSON.stringify(lettersKeys.counters()),
+      tier: 'list',
+    });
+  });
+
+  it('если карточка письма не открыта в реальном QueryClient, 6 карточных ключей не ставятся в батч', () => {
+    const realClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const batched: string[] = [];
+    const batcher: KeyBatcher = {
+      push: (key) => batched.push(JSON.stringify(key)),
+      flush: () => undefined,
+      dispose: () => undefined,
+    };
+
+    pushLetterKeys(
+      batcher,
+      realClient,
+      event(CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED, { letterId: LETTER }),
+    );
+    expect(batched).not.toContain(JSON.stringify(lettersKeys.detail(LETTER)));
+    expect(batched).toContain(JSON.stringify(lettersKeys.lists()));
+  });
+
+  it('letter_deleted: деталь выбрасывается из кэша, счётчики и списки идут в батч', () => {
+    const { client, batcher, calls } = fakeEnv();
+    expect(
+      pushLetterKeys(
+        batcher,
+        client,
+        event(CORRESPONDENCE_EVENTS.LETTER_DELETED, { letterId: LETTER }),
+      ),
     ).toBe(true);
     expect(calls).toEqual([
       { kind: 'remove', key: JSON.stringify(lettersKeys.detail(LETTER)) },
-      { kind: 'invalidate', key: JSON.stringify(lettersKeys.counters()), refetchType: undefined },
-      { kind: 'invalidate', key: JSON.stringify(lettersKeys.lists()), refetchType: 'active' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.counters()), tier: 'list' },
+      { kind: 'batch', key: JSON.stringify(lettersKeys.lists()), tier: 'list' },
     ]);
   });
 
   it('событие ящика и чужой домен кэш писем не трогают', () => {
-    const { client, calls } = fakeClient();
+    const { client, batcher, calls } = fakeEnv();
     const mailFailed = event(CORRESPONDENCE_EVENTS.MAIL_SYNC_FAILED, {
       sourceId: LETTER,
       sourceCode: 'chancery',
       error: 'IMAP timeout',
       attempts: 3,
     });
-    expect(pushLetterKeys(client, mailFailed)).toBe(false);
-    expect(pushLetterKeys(client, event('task.updated', { letterId: LETTER }))).toBe(false);
+    expect(pushLetterKeys(batcher, client, mailFailed)).toBe(false);
+    expect(pushLetterKeys(batcher, client, event('task.updated', { letterId: LETTER }))).toBe(
+      false,
+    );
     expect(calls).toEqual([]);
   });
 });
@@ -99,7 +186,6 @@ describe('lettersKeys.assignmentsAll (#463): префикс всех блоко�
 
     expect(client.getQueryState(lettersKeys.assignments(LETTER))?.isInvalidated).toBe(true);
     expect(client.getQueryState(lettersKeys.assignments(OTHER_LETTER))?.isInvalidated).toBe(true);
-    // Блок «Поручения» — отдельный запрос: карточка письма лишний раз не рефечится.
     expect(client.getQueryState(lettersKeys.detail(LETTER))?.isInvalidated).toBe(false);
   });
 });

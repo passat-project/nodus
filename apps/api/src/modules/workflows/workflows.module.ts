@@ -23,6 +23,7 @@ import {
   RegistryRowUpdatedRuleHandler,
   RuleEventWriter,
   TaskCreatedRuleHandler,
+  TaskDeletedRuleHandler,
   TaskStageChangedRuleHandler,
   TaskUpdatedRuleHandler,
 } from './rules/workflow-rule-events.handler.js';
@@ -98,6 +99,7 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     WorkflowRulesWorker,
     RuleEventWriter,
     TaskCreatedRuleHandler,
+    TaskDeletedRuleHandler,
     TaskStageChangedRuleHandler,
     TaskUpdatedRuleHandler,
     LetterReceivedRuleHandler,

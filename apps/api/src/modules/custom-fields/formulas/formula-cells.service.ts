@@ -6,6 +6,9 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type {
+  BindingFormulaTarget,
+  BindingTargetsChangeQuery,
+  BindingValuesComputation,
   FormulaCellRef,
   FormulaCells,
   FormulaComputation,
@@ -16,6 +19,10 @@ import type {
   FormulaStateMap,
 } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
+import {
+  computeBindingValues,
+  findBindingTargetsForChange,
+} from './formula-binding-materialize.js';
 import { FormulaCellsRepository } from './formula-cells.repository.js';
 import { formulaPlaceRejection } from './formula-cells.policy.js';
 import { recalcCell } from './formula-cells.recalc.js';
@@ -237,42 +244,33 @@ export class FormulaCellsService implements FormulaCells {
     return cell?.recalcDepth ?? null;
   }
 
+  /** Собирает общий набор зависимостей для чистых хелперов формул (I5). */
+  private formulaDeps() {
+    return {
+      repo: this.repo,
+      meta: this.meta,
+      context: this.context,
+      values: this.values,
+      engine: this.engine,
+    };
+  }
+
   async recalc(
     tx: TransactionClient,
     ref: FormulaCellRef,
     depth: number,
   ): Promise<FormulaRecalcOutcome> {
-    return recalcCell(
-      {
-        repo: this.repo,
-        meta: this.meta,
-        context: this.context,
-        values: this.values,
-        engine: this.engine,
-      },
-      tx,
-      ref,
-      depth,
-    );
+    return recalcCell(this.formulaDeps(), tx, ref, depth);
   }
 
-  /**
-   * Вычисление без записи (префилл окна/создания, Р12): контекст хоста,
-   * материализация под тип слота. Ошибка расчёта — пустое значение (Р13).
-   */
+  /** Вычисление без записи (префилл окна/создания, Р12): ошибка расчёта — пустое значение. */
   async evaluate(
     hostKind: FormulaHostKind,
     hostId: string,
     ast: FormulaNode,
     opts: FormulaEvaluateOptions = {},
   ): Promise<FormulaComputation> {
-    return evaluateFormula(
-      { meta: this.meta, context: this.context, values: this.values, engine: this.engine },
-      hostKind,
-      hostId,
-      ast,
-      opts,
-    );
+    return evaluateFormula(this.formulaDeps(), hostKind, hostId, ast, opts);
   }
 
   async cleanupHost(
@@ -283,25 +281,31 @@ export class FormulaCellsService implements FormulaCells {
     await this.repo.deleteByHost(tx, hostKind, hostId);
   }
 
+  /** Вычисление изменившихся значений формул привязки хоста для материализации в JSONB (BIZ-08). */
+  computeBindingValues(
+    tx: TransactionClient,
+    hostKind: FormulaHostKind,
+    hostId: string,
+    opts?: { placeId?: string | null },
+  ): Promise<BindingValuesComputation> {
+    return computeBindingValues(this.formulaDeps(), tx, hostKind, hostId, opts);
+  }
+
+  /** Поиск целей привязки, чьи формулы привязки затронуты событием (BIZ-08). */
+  bindingTargetsForChange(
+    query: BindingTargetsChangeQuery,
+    tx?: TransactionClient,
+  ): Promise<BindingFormulaTarget[]> {
+    return findBindingTargetsForChange({ meta: this.meta, engine: this.engine }, query, tx);
+  }
+
   async preview(
     hostKind: FormulaHostKind,
     hostIds: readonly string[],
     override: FormulaPreviewOverride,
     tx?: TransactionClient,
   ): Promise<FormulaPreviewEntry[]> {
-    return previewCells(
-      {
-        repo: this.repo,
-        meta: this.meta,
-        context: this.context,
-        values: this.values,
-        engine: this.engine,
-      },
-      hostKind,
-      hostIds,
-      override,
-      tx,
-    );
+    return previewCells(this.formulaDeps(), hostKind, hostIds, override, tx);
   }
 
   /** Статическая проверка перед записью: блокирующие проблемы — 422 (Р13). */

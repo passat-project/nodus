@@ -25,7 +25,13 @@ import type {
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
 import { RegistryAccessService } from '../registry-access.service.js';
-import { buildRegistryRowNumberTarget, stripReadOnlyOnCreate } from '../registry-row.helpers.js';
+import { emitRegistryRowEvent, lockAndReloadRegistryRows } from '../registry-event-routing.js';
+import { materializeRegistryRowBindings } from '../events/registry-formula-recalc.handler.js';
+import {
+  assertRequiredFormSlots,
+  buildRegistryRowNumberTarget,
+  stripReadOnlyOnCreate,
+} from '../registry-row.helpers.js';
 import { computeRegistryRowDisplayTitle } from '../registry-rows-hydrator.js';
 import { RegistryRowsRepository } from '../registry-rows.repository.js';
 import { findStepTargetRows } from './registry-step-lookup.js';
@@ -87,6 +93,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       },
       tx,
     );
+    // BIZ-12.3: проверяем обязательные слоты формы строки так же строго, как при ручном CRUD.
+    assertRequiredFormSlots(registry, defs, prepared);
 
     const target = await buildRegistryRowNumberTarget(
       this.projects,
@@ -122,29 +130,29 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       },
       tx,
     );
+    // BIZ-08: материализуем формулы привязки для строки, созданной шагом процесса.
+    const { customFields: materializedFields } = await materializeRegistryRowBindings(
+      tx,
+      this.rows,
+      this.formulaCells,
+      registry.id,
+      created.id,
+      finalFields,
+    );
 
-    await this.eventBus.emit(
+    await emitRegistryRowEvent(
+      this.eventBus,
       tx,
       REGISTRY_EVENTS.ROW_CREATED,
-      {
-        registryId: registry.id,
-        rowId: created.id,
-        projectId: created.projectId,
-        nodeId: created.nodeId,
-        taskId: created.taskId,
-        letterId: created.letterId,
-        via: params.context.via,
-      },
-      {
-        actorId: params.context.actorId,
-        aggregateType: 'registry_row',
-        aggregateId: created.id,
-      },
+      registry,
+      created,
+      params.context.actorId,
+      { via: params.context.via },
     );
 
     return {
       id: created.id,
-      title: computeRegistryRowDisplayTitle(registry, finalFields, defs, created.id),
+      title: computeRegistryRowDisplayTitle(registry, materializedFields, defs, created.id),
     };
   }
 
@@ -186,8 +194,10 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       );
     }
     const results: StepRegistryRowResult[] = [];
+    const freshTargets = await lockAndReloadRegistryRows(this.rows, tx, targets);
+    if (freshTargets.length === 0) return [];
 
-    for (const row of targets) {
+    for (const row of freshTargets) {
       if (this.formulaCells && patchKeys.length > 0) {
         const locked = await this.formulaCells.lockedFieldIds(
           tx,
@@ -214,25 +224,36 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
         },
         tx,
       );
+      // BIZ-12.3: шаг автоматизации не может очистить обязательное поле формы реестра.
+      assertRequiredFormSlots(registry, defs, next);
       await this.rows.updateCustomFields(row.id, next as Prisma.InputJsonValue, tx);
-      await this.eventBus.emit(
+      // BIZ-08: пересчитываем и материализуем формулы привязки после обновления шагом.
+      const materialized = await materializeRegistryRowBindings(
+        tx,
+        this.rows,
+        this.formulaCells,
+        registry.id,
+        row.id,
+        next,
+      );
+      const changedKeys = [
+        ...new Set([
+          ...changes.map((c) => `cf.${c.fieldId}`),
+          ...materialized.changedFields.map((fid) => `cf.${fid}`),
+        ]),
+      ];
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_UPDATED,
-        {
-          registryId: registry.id,
-          rowId: row.id,
-          projectId: row.projectId,
-          nodeId: row.nodeId,
-          taskId: row.taskId,
-          letterId: row.letterId,
-          fields: changes.map((c) => `cf.${c.fieldId}`),
-          via: params.context.via,
-        },
-        { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
+        registry,
+        row,
+        params.context.actorId,
+        { fields: changedKeys, via: params.context.via },
       );
       results.push({
         id: row.id,
-        title: computeRegistryRowDisplayTitle(registry, next, defs, row.id),
+        title: computeRegistryRowDisplayTitle(registry, materialized.customFields, defs, row.id),
       });
     }
     return results;
@@ -251,24 +272,21 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       tx,
     );
     const results: StepRegistryRowResult[] = [];
+    const freshTargets = await lockAndReloadRegistryRows(this.rows, tx, targets);
+    if (freshTargets.length === 0) return [];
 
-    for (const row of targets) {
+    for (const row of freshTargets) {
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (this.formulaCells) await this.formulaCells.cleanupHost(tx, 'registry_row', row.id);
       await this.rows.deleteById(row.id, tx);
-      await this.eventBus.emit(
+      await emitRegistryRowEvent(
+        this.eventBus,
         tx,
         REGISTRY_EVENTS.ROW_DELETED,
-        {
-          registryId: registry.id,
-          rowId: row.id,
-          projectId: row.projectId,
-          nodeId: row.nodeId,
-          taskId: row.taskId,
-          letterId: row.letterId,
-          via: params.context.via,
-        },
-        { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
+        registry,
+        row,
+        params.context.actorId,
+        { via: params.context.via },
       );
       results.push({
         id: row.id,

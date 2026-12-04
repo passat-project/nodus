@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -14,6 +14,7 @@ import {
   type FileObjectReader,
 } from '../../../core/ports/file-object-reader.port.js';
 import { canRegisterLetters } from '../access/letter-access.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
 
@@ -33,6 +34,7 @@ export class LettersMainDocumentService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   /** `POST /letters/:id/main-document` — выбор основного документа звездой
@@ -93,6 +95,7 @@ export class LettersMainDocumentService {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Main document is frozen');
       }
       await this.repo.setMainRoles(tx, id, { promoteId, demoteIds });
+      const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
@@ -105,6 +108,7 @@ export class LettersMainDocumentService {
               to: displayName(effectiveAfter),
             },
           ],
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: id },
       );

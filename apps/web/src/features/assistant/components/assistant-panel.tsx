@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { safeLocalSet } from '../../../shared/lib/safe-storage.js';
+
 import { useCircuitAxisY } from '../../../app/shell/use-circuit-axis.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
@@ -120,7 +122,7 @@ export function AssistantPanel() {
       const s = useAssistantStore.getState();
       s.setDragging(false);
       s.setWidth(latest);
-      localStorage.setItem(ASSISTANT_W_KEY, String(latest));
+      safeLocalSet(ASSISTANT_W_KEY, String(latest));
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);

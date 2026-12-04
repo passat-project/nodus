@@ -204,14 +204,25 @@ export class PressRoundsService {
   }
 
   /** Участвует ли актор в открытом раунде текущей записи (#464): состояния
-   *  `waiting | pressed | returned` (исключённый/отозвавший — нет). */
+   *  `waiting | pressed | returned` (исключённый/отозвавший — нет). При
+   *  переданном `stageId` и отсутствии открытого раунда проверяет завершённый
+   *  раунд той же стадии — чтобы после отката SAVEPOINT кворума участники
+   *  могли завершить переход после снятия гейта. */
   async isParticipantInOpenRound(
     tx: TransactionClient,
     category: PressCategory,
     recordId: string,
     actorId: string,
+    stageId?: string,
   ): Promise<boolean> {
-    const round = await this.repo.findOpenRound(tx, category, recordId);
+    const open = await this.repo.findOpenRound(tx, category, recordId);
+    const round =
+      open ??
+      (stageId
+        ? await this.repo
+            .findLatestCompletedRound(tx, category, recordId)
+            .then((latest) => (latest && latest.stageId === stageId ? latest : null))
+        : null);
     if (!round) return false;
     return round.entries.some(
       (entry) =>

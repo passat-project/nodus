@@ -62,5 +62,18 @@ describe('TaskWorkflowAdapter: ожидающие и держатели (#438)',
     } as never);
 
     await expect(adapter.pressWaiting({} as never, TASK)).resolves.toEqual(['u1']);
+
+    // Деактивированный первый участник в `sequential` не блокирует следующего активного (DATA-18).
+    const kit = makeAdapter();
+    kit.press.viewForRecord.mockResolvedValueOnce({
+      completed: false,
+      order: 'sequential',
+      entries: [
+        { userId: 'u-fired', state: 'waiting', order: 1 },
+        { userId: 'u-next', state: 'waiting', order: 2 },
+      ],
+    } as never);
+    kit.profiles.filterActiveUserIds.mockResolvedValueOnce(['u-next']);
+    await expect(kit.adapter.pressWaiting({} as never, TASK)).resolves.toEqual(['u-next']);
   });
 });

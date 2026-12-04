@@ -11,6 +11,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import type { FormulaTitleEvaluator } from '../../custom-fields/ports/formula-title.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import {
@@ -88,6 +89,8 @@ export interface TaskCreateDeps {
   holders?: TaskHoldersService;
   /** Серверное вычисление формулы названия при скрытом поле заголовка (#437). */
   titleEvaluator?: FormulaTitleEvaluator;
+  /** Материализация формул привязки типа при создании задачи (BIZ-08). */
+  formulas?: FormulaCells;
   events: EventBus;
 }
 
@@ -186,8 +189,28 @@ export async function createTaskInTx(
   );
   await deps.checklist.createInitial(tx, created.id, body.checklist ?? []);
   const numbers = await numberPlan.issue(tx, created.id);
-  const withNumbers =
-    Object.keys(numbers).length > 0 ? { ...customFields, ...numbers } : customFields;
+  let withNumbers: Record<string, unknown> =
+    Object.keys(numbers).length > 0 ? { ...customFields, ...numbers } : { ...customFields };
+  let fieldsUpdated = Object.keys(numbers).length > 0;
+  if (fieldsUpdated) {
+    // Записываем выданные номера до вычисления формул привязки, чтобы формулы их видели.
+    await deps.repo.updateFields(tx, created.id, { customFields: withNumbers as never });
+  }
+  // BIZ-08: материализуем формулы привязки типа в `custom_fields` при создании задачи.
+  if (deps.formulas?.computeBindingValues) {
+    const bound = await deps.formulas.computeBindingValues(tx, 'task', created.id, {
+      placeId: typeId,
+    });
+    if (bound.changedFields.length > 0) {
+      withNumbers = { ...withNumbers };
+      for (const fieldId of bound.changedFields) {
+        const val = bound.values[fieldId];
+        if (val !== null && val !== undefined) withNumbers[fieldId] = val;
+        else delete withNumbers[fieldId];
+      }
+      fieldsUpdated = true;
+    }
+  }
   let resolvedTitle = created.title;
   if (needsAutoTitle) {
     // Скрытое название (#437): вычисляем формулу уже после сохранения полей и
@@ -201,7 +224,7 @@ export async function createTaskInTx(
               hostData: {
                 kind: 'task',
                 id: created.id,
-                values: withNumbers,
+                values: withNumbers as typeof customFields,
                 system: {
                   title: type.name,
                   number: created.number,
@@ -224,9 +247,9 @@ export async function createTaskInTx(
         : null;
     resolvedTitle = (evaluated ?? `${type.name} №${created.number}`).slice(0, 200);
   }
-  if (Object.keys(numbers).length > 0 || needsAutoTitle) {
+  if (fieldsUpdated || needsAutoTitle) {
     await deps.repo.updateFields(tx, created.id, {
-      ...(Object.keys(numbers).length > 0 ? { customFields: withNumbers as never } : {}),
+      ...(fieldsUpdated ? { customFields: withNumbers as never } : {}),
       ...(needsAutoTitle ? { title: resolvedTitle } : {}),
     });
   }

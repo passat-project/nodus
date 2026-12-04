@@ -1,9 +1,14 @@
 import { Module } from '@nestjs/common';
 
+import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
+import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
+import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { AgentRunnerService } from './agent/agent-runner.service.js';
 import { AssistantCompactionService } from './agent/compaction.service.js';
 import { AssistantContinuationService } from './agent/continuation.service.js';
 import { RunCompletionNotifier } from './agent/run-completion.js';
+import { AssistantAccessRevokedHandler } from './events/assistant-access-revoked.handler.js';
 import { AssistantActionsController } from './assistant-actions.controller.js';
 import { AssistantActionsService } from './assistant-actions.service.js';
 import { AssistantBatchesController } from './assistant-batches.controller.js';
@@ -46,6 +51,10 @@ import { ToolExecutorService } from './tools/tool-executor.service.js';
     McpSettingsController,
   ],
   providers: [
+    UserProfileProvider,
+    { provide: USER_PROFILE_READER, useExisting: UserProfileProvider },
+    RoleMembershipProvider,
+    { provide: ROLE_MEMBERSHIP_READER, useExisting: RoleMembershipProvider },
     AssistantRepository,
     AssistantContextRepository,
     RunBusService,
@@ -54,6 +63,7 @@ import { ToolExecutorService } from './tools/tool-executor.service.js';
     AssistantActionsService,
     AssistantBatchesService,
     AssistantContinuationService,
+    AssistantAccessRevokedHandler,
     RunCompletionNotifier,
     AssistantMemoryService,
     AgentRunnerService,

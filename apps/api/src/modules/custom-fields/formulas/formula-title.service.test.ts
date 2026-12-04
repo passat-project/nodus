@@ -11,6 +11,8 @@ const SECRET_PROJ = '33333333-3333-4333-8333-333333333333';
 const FIELD_DEPT = '44444444-4444-4444-8444-444444444444';
 const FIELD_COUNTER = '55555555-5555-4555-8555-555555555555';
 const FIELD_PROJ = '66666666-6666-4666-8666-666666666666';
+const FIELD_REG_ROW = '77777777-7777-4777-8777-777777777777';
+const REG_ROW_ID = '88888888-8888-4888-8888-888888888888';
 
 const actor = { id: USER_1, permissions: [] };
 
@@ -23,6 +25,7 @@ function makeService(opts?: {
     [FIELD_DEPT, { id: FIELD_DEPT, number: 1, type: 'department' }],
     [FIELD_COUNTER, { id: FIELD_COUNTER, number: 2, type: 'counter' }],
     [FIELD_PROJ, { id: FIELD_PROJ, number: 3, type: 'project' }],
+    [FIELD_REG_ROW, { id: FIELD_REG_ROW, number: 4, type: 'registry_row' }],
   ]);
   const snapshot = { byId, byNumber: new Map(), meta: {}, bindingFormulas: new Map() };
   const meta = { snapshot: vi.fn().mockResolvedValue(snapshot) };
@@ -132,5 +135,23 @@ describe('FormulaTitleService (#437)', () => {
       actor,
     });
     expect(title).toBeNull();
+  });
+
+  it('гидрирует ссылку registry_row в читаемый заголовок строки вместо UUID (BIZ-13)', async () => {
+    const { service } = makeService({
+      refs: [{ kind: 'registry_row', id: REG_ROW_ID, name: 'Договор №42' }],
+    });
+    const ast: FormulaNode = {
+      kind: 'field',
+      source: { kind: 'self' },
+      number: 4,
+    };
+    const title = await service.evaluateTitle({
+      ast,
+      hostKind: 'task',
+      hostData: baseHost({ values: { [FIELD_REG_ROW]: REG_ROW_ID } }),
+      actor,
+    });
+    expect(title).toBe('Договор №42');
   });
 });

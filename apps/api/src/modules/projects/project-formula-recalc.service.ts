@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
+import { withSavepoint } from '../../core/database/savepoint.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import {
   FORMULA_CELLS,
@@ -9,6 +10,7 @@ import {
   type FormulaRecalcOutcome,
 } from '../custom-fields/ports/formula-cells.port.js';
 import { ProjectFormulaEvents } from './project-formula-events.js';
+import { materializeProjectHostBindings } from './project-binding-materialize.js';
 import { ProjectNodesRepository } from './project-nodes.repository.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
 import { childrenByParent } from './project-structure.tree.js';
@@ -52,6 +54,8 @@ export class ProjectFormulaRecalcService {
     for (const cell of dedupe([...dependent, ...own])) {
       await this.recalcCell(tx, actorId, projectId, cell, depth);
     }
+    // BIZ-08: материализуем формулы привязки типа проекта в JSONB.
+    await this.materializeBindings(tx, actorId, 'project', projectId, projectId);
   }
 
   /** Ячейки папки: зависимые от номеров значений + все свои (Р4). */
@@ -72,6 +76,30 @@ export class ProjectFormulaRecalcService {
     for (const cell of dedupe([...dependent, ...own])) {
       await this.recalcCell(tx, actorId, projectId, cell, depth);
     }
+    // BIZ-08: материализуем формулы привязки вида папки в JSONB.
+    await this.materializeBindings(tx, actorId, 'node', projectId, nodeId);
+  }
+
+  /** Материализация формул привязки проекта или папки (BIZ-08). */
+  materializeBindings(
+    tx: TransactionClient,
+    actorId: string | null,
+    hostKind: 'project' | 'node',
+    projectId: string,
+    hostId: string,
+    placeId?: string | null,
+  ): Promise<void> {
+    return materializeProjectHostBindings({
+      tx,
+      cells: this.cells,
+      writer: this.writer,
+      hostKind,
+      projectId,
+      hostId,
+      actorId,
+      placeId,
+      log: this.logger,
+    });
   }
 
   /**
@@ -88,9 +116,12 @@ export class ProjectFormulaRecalcService {
     fieldIds: readonly string[],
   ): Promise<void> {
     const numbers = await this.numbersOf(tx, fieldIds);
-    if (numbers.length === 0) return;
-    if (!(await this.withinSyncLimit(tx, 'node', nodeId, numbers))) return;
-    await this.recalcNodeCells(tx, actorId, projectId, nodeId, numbers, 1);
+    if (numbers.length > 0 && (await this.withinSyncLimit(tx, 'node', nodeId, numbers))) {
+      await this.recalcNodeCells(tx, actorId, projectId, nodeId, numbers, 1);
+      return;
+    }
+    // BIZ-08: даже без собственных ячеек формулы привязки вида материализуются сразу.
+    await this.materializeBindings(tx, actorId, 'node', projectId, nodeId);
   }
 
   /**
@@ -104,9 +135,12 @@ export class ProjectFormulaRecalcService {
     fieldIds: readonly string[],
   ): Promise<void> {
     const numbers = await this.numbersOf(tx, fieldIds);
-    if (numbers.length === 0) return;
-    if (!(await this.withinSyncLimit(tx, 'project', projectId, numbers))) return;
-    await this.recalcProjectCells(tx, actorId, projectId, numbers, 1);
+    if (numbers.length > 0 && (await this.withinSyncLimit(tx, 'project', projectId, numbers))) {
+      await this.recalcProjectCells(tx, actorId, projectId, numbers, 1);
+      return;
+    }
+    // BIZ-08: даже без собственных ячеек формулы привязки типа материализуются сразу.
+    await this.materializeBindings(tx, actorId, 'project', projectId, projectId);
   }
 
   /** Номера определений изменённых атрибутов (адрес зависимостей). */
@@ -195,21 +229,24 @@ export class ProjectFormulaRecalcService {
     if (outcome.silent) return;
     if (outcome.changed) {
       try {
-        // Каскадный пересчёт: актёр-триггер в аудиторию хоста не входит —
-        // он может не иметь доступа к проекту/папке (security #632).
-        if (cell.hostKind === 'project') {
-          await this.writer.writeProject(tx, actorId, projectId, cell.fieldId, outcome.value);
-        } else {
-          await this.writer.writeNode(
-            tx,
-            actorId,
-            projectId,
-            cell.hostId,
-            cell.fieldId,
-            outcome.value,
-            { includeActor: false },
-          );
-        }
+        // DATA-16: SAVEPOINT не даёт сбою БД одной ячейки перевести батч в 25P02.
+        await withSavepoint(tx, `pf_${cell.fieldId.slice(0, 8)}`, async () => {
+          // Каскадный пересчёт: актёр-триггер в аудиторию хоста не входит —
+          // он может не иметь доступа к проекту/папке (security #632).
+          if (cell.hostKind === 'project') {
+            await this.writer.writeProject(tx, actorId, projectId, cell.fieldId, outcome.value);
+          } else {
+            await this.writer.writeNode(
+              tx,
+              actorId,
+              projectId,
+              cell.hostId,
+              cell.fieldId,
+              outcome.value,
+              { includeActor: false },
+            );
+          }
+        });
       } catch (error) {
         // Изоляция сбоев per-cell (Р4): «ядовитая» ячейка не валит партию.
         this.logger.debug(

@@ -76,7 +76,7 @@ export class ProjectLifecycleService {
           projectId: id,
           fields: ['status'],
           status,
-          audience: await projectAudience(this.participantsRepo, fresh),
+          audience: await projectAudience(this.participantsRepo, fresh, tx),
         },
         { actorId: user.id, aggregateType: 'project', aggregateId: id },
       );
@@ -116,7 +116,7 @@ export class ProjectLifecycleService {
       });
       // Прежний руководитель без иных источников — наблюдатель-создатель;
       // создатель (если это другое лицо) уже держит свою строку.
-      const rows = await this.participantsRepo.rowsOfProject(id);
+      const rows = await this.participantsRepo.rowsOfProject(id, tx);
       if (!previousManagerKeepsRole(rows, user.id)) {
         await this.participantsRepo.add(tx, [
           { projectId: id, userId: user.id, source: 'observer', observerKind: 'creator' },
@@ -136,7 +136,7 @@ export class ProjectLifecycleService {
           fields: ['managerId', 'assistantIds'],
           audience: [
             ...new Set([
-              ...(await projectAudience(this.participantsRepo, fresh)),
+              ...(await projectAudience(this.participantsRepo, fresh, tx)),
               managerId,
               user.id,
             ]),

@@ -234,8 +234,8 @@ export class ProjectParticipantsRepository {
 
   /** Руководит ли актёр проектом (руководитель или помощник) — права уровня
    *  постановщика на задачи проекта (Р12). */
-  async isManagement(projectId: string, userId: string): Promise<boolean> {
-    const row = await this.prisma.projectParticipant.findFirst({
+  async isManagement(projectId: string, userId: string, tx?: TransactionClient): Promise<boolean> {
+    const row = await (tx ?? this.prisma).projectParticipant.findFirst({
       select: { projectId: true },
       where: { projectId, userId, source: { in: ['manager', 'assistant'] } },
     });

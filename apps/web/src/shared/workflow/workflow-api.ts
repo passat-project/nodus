@@ -24,7 +24,8 @@ export const workflowDetailOptions = (workflowId: string) =>
   queryOptions({
     queryKey: workflowKeys.detail(workflowId),
     queryFn: () => fetchWorkflowDetail(workflowId),
-    staleTime: 30_000,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 
 /** Документ маршрута типа процесса (редактор и «Схема маршрута»). */

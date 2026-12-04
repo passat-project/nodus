@@ -6,7 +6,10 @@ import {
   type VoiceTranscriptStatus,
 } from '@nodus/contracts';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  DOCUMENT_URL_TTL_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 
 /**
  * DTO вложения сообщения — общий для ленты (MessageDtoMapper), витрины
@@ -67,7 +70,12 @@ export function toAttachmentDto(
     size: a.size,
     mime: a.mime,
     kind: a.kind as 'image' | 'video' | 'voice' | 'file' | 'sticker',
-    url: signedUrls.fileContentUrl(a.fileId),
+    // SEC-07: для документов (`kind === 'file'`) — короткий TTL (30 мин),
+    // для медиа-кэша (картинки/видео/голосовые/стикеры) — штатные 24 ч (ADR-0013).
+    url: signedUrls.fileContentUrl(
+      a.fileId,
+      a.kind === 'file' ? { ttlSeconds: DOCUMENT_URL_TTL_SECONDS } : undefined,
+    ),
     // Серверное превью-дериват (#150); null — не сгенерировано.
     thumbnailUrl: a.thumbFileId ? signedUrls.fileContentUrl(a.thumbFileId) : null,
     // Маршрут просмотрщика и fallback-ссылка (#139): подпись детерминирована

@@ -32,8 +32,10 @@ export const DIRECTORY_EVENTS = {
   INVITATION_EXPIRED: 'directory.invitation.expired',
   /** Админ выпустил ссылку сброса пароля (#101) — auth гасит сессии. */
   USER_PASSWORD_RESET_ISSUED: 'directory.user.password_reset_issued',
-  /** Пароль изменён по reset-ссылке — auth повторно гасит сессии. */
+  /** Пароль изменён (по reset-ссылке или в профиле) — auth гасит старые сессии. */
   USER_PASSWORD_CHANGED: 'directory.user.password_changed',
+  /** Пользователь завершил все свои сессии (`logout-all`, SEC-06) — gateway рвёт WS. */
+  USER_SESSIONS_REVOKED: 'directory.user.sessions_revoked',
   DEPARTMENT_CREATED: 'directory.department.created',
   DEPARTMENT_UPDATED: 'directory.department.updated',
   /** Устаревшее: подразделения больше не архивируются (#881, жёсткое удаление).

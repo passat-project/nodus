@@ -51,7 +51,11 @@ export const listLettersQuerySchema = cursorQuerySchema.extend({
   regDateTo: z.iso.date().optional(),
   deadlineFrom: z.iso.date().optional(),
   deadlineTo: z.iso.date().optional(),
-  confidential: z.coerce.boolean().optional(),
+  /** Строковый query-флаг: `z.coerce.boolean()` превращал `'false'` в `true`. */
+  confidential: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
   /** Расширение списка #435 (как у задач): JSON в query-параметрах. */
   filter: jsonQueryParam(listFilterSchema).optional(),
   sort: jsonQueryParam(z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort)).optional(),

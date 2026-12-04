@@ -26,6 +26,12 @@ type DefinitionLike = Pick<FieldDefinitionRow, 'id' | 'number' | 'type'> & {
   settings: unknown;
 };
 
+/** Кэш батчевой материализации: справочники и активность пользователей на операцию (PERF-02). */
+export interface FormulaMaterializeCache {
+  dictionaryItems?: Map<string, Promise<DictionaryItemRef[]>>;
+  activeUsers?: Map<string, boolean>;
+}
+
 /**
  * Конвертация значений между хранилищем и языком формул (#632, Р2/Р13):
  * - в формулу: перечисления — КОД варианта («КЖ»), списки/сотрудники —
@@ -97,16 +103,16 @@ export class FormulaValuesService {
     definition: Pick<CustomFieldDefinition, 'type' | 'settings'>,
     value: FormulaValue,
     tx?: TransactionClient,
+    cache?: FormulaMaterializeCache,
   ): Promise<CustomFieldValue | null> {
     if (value === null) return null;
     switch (definition.type) {
       case 'enum':
-        return this.dictionaryItemId(definition, String(value), tx);
+        return this.dictionaryItemId(definition, String(value), tx, cache);
       case 'multienum': {
         const labels = Array.isArray(value) ? value : [String(value)];
-        // Справочник читается ОДИН раз на значение, а не на каждую метку:
-        // иначе multienum из K кодов делал K одинаковых запросов (A3-03).
-        const items = await this.dictionaryItems(definition, tx);
+        // Справочник читается ОДИН раз на значение (и кэшируется на всю страницу, PERF-02).
+        const items = await this.dictionaryItems(definition, tx, cache);
         const ids = labels.map((label) => itemIdOf(items, String(label)));
         // Несовпавший код — значение целиком не материализуется (A8-2):
         // подмножество/пустой список в окне выглядели бы «заполненным» и
@@ -139,19 +145,32 @@ export class FormulaValuesService {
         // Ссылка на сотрудника живой быть обязана (A8-5): мёртвый id в
         // префилле окна — 422 на сабмите поля, которое человек не трогал.
         if (definition.type === 'user' || definition.type === 'users') {
-          return (await this.activeUserValue(typed, tx)) ? typed : null;
+          return (await this.activeUserValue(typed, tx, cache)) ? typed : null;
         }
         return typed;
       }
     }
   }
 
-  /** Все ли сотрудники значения действующие — порт ручного ввода (#176). */
-  private async activeUserValue(value: CustomFieldValue, tx?: TransactionClient): Promise<boolean> {
+  /** Все ли сотрудники значения действующие — порт ручного ввода (#176) с кэшем на страницу (PERF-02). */
+  private async activeUserValue(
+    value: CustomFieldValue,
+    tx?: TransactionClient,
+    cache?: FormulaMaterializeCache,
+  ): Promise<boolean> {
     if (!this.users) return true;
-    const ids = Array.isArray(value) ? value : [String(value)];
-    const active = await this.users.filterActiveUserIds(ids, tx);
-    return active.length === ids.length;
+    const ids = [...new Set(Array.isArray(value) ? value.map(String) : [String(value)])];
+    const activeCache = cache?.activeUsers;
+    if (!activeCache) {
+      const active = await this.users.filterActiveUserIds(ids, tx);
+      return active.length === ids.length;
+    }
+    const missing = ids.filter((id) => !activeCache.has(id));
+    if (missing.length > 0) {
+      const activeSet = new Set(await this.users.filterActiveUserIds(missing, tx));
+      for (const id of missing) activeCache.set(id, activeSet.has(id));
+    }
+    return ids.every((id) => activeCache.get(id) === true);
   }
 
   /** Вариант справочника по КОДУ (или подписи) — id для хранения (Р13).
@@ -161,18 +180,31 @@ export class FormulaValuesService {
     definition: Pick<CustomFieldDefinition, 'settings'>,
     label: string,
     tx?: TransactionClient,
+    cache?: FormulaMaterializeCache,
   ): Promise<string | null> {
-    const items = await this.dictionaryItems(definition, tx);
+    const items = await this.dictionaryItems(definition, tx, cache);
     return itemIdOf(items, label);
   }
 
-  /** Активные варианты справочника атрибута (один запрос на значение). */
+  /** Активные варианты справочника атрибута (кэшируются на время батча, PERF-02). */
   private async dictionaryItems(
     definition: Pick<CustomFieldDefinition, 'settings'>,
     tx?: TransactionClient,
+    cache?: FormulaMaterializeCache,
   ): Promise<DictionaryItemRef[]> {
     const dictionaryId = definition.settings.dictionaryId;
     if (!dictionaryId) return [];
+    const dictCache = cache?.dictionaryItems;
+    if (dictCache) {
+      let pending = dictCache.get(dictionaryId);
+      if (!pending) {
+        pending = this.dictionaries
+          .itemsOf(dictionaryId, tx)
+          .then((items) => items.filter((item) => item.isActive));
+        dictCache.set(dictionaryId, pending);
+      }
+      return pending;
+    }
     return (await this.dictionaries.itemsOf(dictionaryId, tx)).filter((item) => item.isActive);
   }
 }

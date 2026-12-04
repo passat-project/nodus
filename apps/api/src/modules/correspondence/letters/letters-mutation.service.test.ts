@@ -59,6 +59,8 @@ function setup(letter: LetterDetailRow) {
       > => [],
     ),
     setMainRoles: vi.fn(async () => void 0),
+    fileIds: vi.fn(async () => [] as string[]),
+    tombstone: vi.fn(async () => void 0),
   };
   const query = {
     visibleRow: vi.fn(async () => letter),
@@ -250,5 +252,20 @@ describe('PATCH письма: синхронный пересчёт формул
       LETTER,
       [fieldId],
     );
+  });
+});
+
+describe('deleteSpam: защита от TOCTOU с одновременной регистрацией', () => {
+  it('если письмо успели зарегистрировать до захвата FOR UPDATE → отказ LETTER_NOT_DELETABLE', async () => {
+    const freshRegistered = row(new Date());
+    const kit = setup(row(null));
+    kit.repo.findDetailById.mockResolvedValueOnce(freshRegistered);
+
+    await expect(kit.service.deleteSpam(REGISTRAR, LETTER)).rejects.toMatchObject({
+      code: 'LETTER_NOT_DELETABLE',
+    });
+    expect(kit.repo.lock).toHaveBeenCalledWith(expect.anything(), LETTER);
+    expect(kit.repo.tombstone).not.toHaveBeenCalled();
+    expect(kit.eventBus.emit).not.toHaveBeenCalled();
   });
 });
