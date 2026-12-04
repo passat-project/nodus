@@ -1,8 +1,9 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { createRedisClient, duplicateRedisClient } from '../../../core/redis/redis-connection.js';
 import { MailInboxService } from './mail-inbox.service.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
 
@@ -19,6 +20,7 @@ const PREFIX = 'nodus';
 @Injectable()
 export class MailPollJob implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
+  private workerConnection?: Redis;
   private readonly queue: Queue<Record<string, never>>;
   private worker?: Worker<Record<string, never>>;
 
@@ -30,7 +32,9 @@ export class MailPollJob implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(MailPollJob.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    this.connection = createRedisClient(url, 'api:bull:mail-poll', {
+      maxRetriesPerRequest: null,
+    });
     this.queue = new Queue(MAIL_POLL_QUEUE, { connection: this.connection, prefix: PREFIX });
   }
 
@@ -44,6 +48,8 @@ export class MailPollJob implements OnModuleInit, OnModuleDestroy {
         opts: { removeOnComplete: 10, removeOnFail: 50 },
       },
     );
+    // Дубликат с обработчиком error сохраняем, чтобы явно закрыть при shutdown.
+    this.workerConnection = duplicateRedisClient(this.connection, 'api:bull:mail-poll:worker');
     this.worker = new Worker<Record<string, never>>(
       MAIL_POLL_QUEUE,
       async () => {
@@ -52,13 +58,14 @@ export class MailPollJob implements OnModuleInit, OnModuleDestroy {
           this.logger.warn({ err: error }, 'Фолбэк-опрос не удался');
         });
       },
-      { connection: this.connection.duplicate(), prefix: PREFIX, concurrency: 1 },
+      { connection: this.workerConnection, prefix: PREFIX, concurrency: 1 },
     );
   }
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
     await this.queue.close();
+    this.workerConnection?.disconnect();
     this.connection.disconnect();
   }
 }

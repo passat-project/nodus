@@ -1,7 +1,9 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
+
+import { createRedisClient } from '../../../../core/redis/redis-connection.js';
 
 /** Имя без двоеточий (BullMQ, урок #157); префикс nodus (конвенция). */
 export const BODY_PDF_QUEUE = 'correspondence-body-pdf';
@@ -21,7 +23,9 @@ export class LetterBodyPdfQueue implements OnModuleDestroy {
     this.logger.setContext(LetterBodyPdfQueue.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    this.connection = createRedisClient(url, 'api:bull:letter-body-pdf', {
+      maxRetriesPerRequest: null,
+    });
     this.queue = new Queue(BODY_PDF_QUEUE, {
       connection: this.connection,
       prefix: BODY_PDF_QUEUE_PREFIX,

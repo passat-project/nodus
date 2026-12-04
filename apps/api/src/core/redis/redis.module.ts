@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Inject, Module, type OnModuleDestroy } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 
 import { createRedisClient } from './redis-connection.js';
@@ -29,4 +29,11 @@ export const REDIS_CLIENT = 'REDIS_CLIENT';
   ],
   exports: [REDIS_CLIENT],
 })
-export class RedisModule {}
+export class RedisModule implements OnModuleDestroy {
+  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
+
+  /** Явно закрывает общий клиент Redis и его heartbeat-таймер при shutdown. */
+  onModuleDestroy(): void {
+    this.redis.disconnect();
+  }
+}

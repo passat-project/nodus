@@ -9,7 +9,7 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 import { Queue, UnrecoverableError, Worker, type Job } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import nodemailer, { type SentMessageInfo, type Transporter } from 'nodemailer';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -18,6 +18,7 @@ import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
+import { createRedisClient, duplicateRedisClient } from '../../../core/redis/redis-connection.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
 
 export const SMTP_OUTBOX_QUEUE = 'correspondence-mail-outbox';
@@ -74,6 +75,7 @@ export interface SmtpOutboxCallbacks {
 @Injectable()
 export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
+  private workerConnection?: Redis;
   private readonly queue: Queue<SmtpOutboxJob>;
   private worker?: Worker<SmtpOutboxJob>;
   private transporter: Transporter | null = null;
@@ -89,7 +91,9 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(SmtpOutboxTransport.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    this.connection = createRedisClient(url, 'api:bull:mail-outbox', {
+      maxRetriesPerRequest: null,
+    });
     this.queue = new Queue<SmtpOutboxJob>(SMTP_OUTBOX_QUEUE, {
       connection: this.connection,
       prefix: PREFIX,
@@ -102,8 +106,10 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    // Дубликат с обработчиком error сохраняем для явного закрытия при shutdown.
+    this.workerConnection = duplicateRedisClient(this.connection, 'api:bull:mail-outbox:worker');
     this.worker = new Worker<SmtpOutboxJob>(SMTP_OUTBOX_QUEUE, (job) => this.send(job), {
-      connection: this.connection.duplicate(),
+      connection: this.workerConnection,
       prefix: PREFIX,
       concurrency: 1,
     });
@@ -264,6 +270,7 @@ export class SmtpOutboxTransport implements OnModuleInit, OnModuleDestroy {
     await this.worker?.close();
     await this.queue.close();
     this.transporter?.close();
+    this.workerConnection?.disconnect();
     this.connection.disconnect();
   }
 }
