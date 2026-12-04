@@ -103,6 +103,15 @@ export const WidgetFrame = memo(function WidgetFrame({
         </p>
       );
     }
+    // Изоляция прав на уровне виджета (ADR-0058, S1A-10): дашборд открывается,
+    // а недоступный источник мягко сообщает об отсутствии прав без утечки данных.
+    if (result.status === 'no_access') {
+      return (
+        <p className="flex h-full items-center text-body-xs text-muted-foreground">
+          {ui.home.dashboard.noAccess}
+        </p>
+      );
+    }
     if (result.status === 'empty' || !result.data) {
       const emptyText =
         widget.kind === 'absences_today'

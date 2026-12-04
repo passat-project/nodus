@@ -1,12 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  AuthUser,
-  BirthdayEntry,
-  ChartPoint,
-  DashboardSourceKind,
-  LeaderboardRow,
-  WidgetQueryBody,
-  WidgetQueryResult,
+import {
+  Permission,
+  type AuthUser,
+  type BirthdayEntry,
+  type ChartPoint,
+  type DashboardSourceKind,
+  type LeaderboardRow,
+  type WidgetQueryBody,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 
 import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
@@ -33,8 +34,12 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
   }
 
   async execute(query: WidgetQueryBody, actor: AuthUser): Promise<WidgetQueryResult> {
-    void actor;
     const generatedAt = new Date().toISOString();
+    // Строгий RBAC на уровне смотрящего (ADR-0058, аудит S1A-10): доступ к штату,
+    // оргструктуре и дням рождения требует `directory.read`, как в контроллерах справочника.
+    if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
+      return { status: 'no_access', generatedAt, data: null };
+    }
     if (query.kind === 'birthdays') {
       return this.queryBirthdays(query.daysAhead, query.limit, generatedAt);
     }
