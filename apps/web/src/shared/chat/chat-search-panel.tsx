@@ -328,7 +328,7 @@ export function ChatSearchPanel({
                       aria-pressed={labels.includes(emoji)}
                       aria-label={emoji}
                       className={cn(
-                        'rounded-full px-2 pt-px pb-0.5 text-sm leading-none transition-colors',
+                        'rounded-full px-2 py-0.5 text-box-balanced text-sm transition-colors',
                         labels.includes(emoji)
                           ? 'bg-info-soft/60 text-info ring-1 ring-info/40'
                           : 'bg-muted text-muted-foreground hover:text-foreground',

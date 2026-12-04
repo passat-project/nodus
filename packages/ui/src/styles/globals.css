@@ -111,12 +111,16 @@
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
+  --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
+  --color-warning-foreground: var(--warning-foreground);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-danger-foreground: var(--danger-foreground);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-info-foreground: var(--info-foreground);
   --color-tone-violet: var(--tone-violet);
   --color-tone-violet-soft: var(--tone-violet-soft);
   --color-tone-teal: var(--tone-teal);
@@ -264,12 +268,16 @@
   --ring: #4b57c8;
   --success: #2e7d57;
   --success-soft: #e2f0e8;
+  --success-foreground: #fbfaf8;
   --warning: #8f6a10;
   --warning-soft: #f6ecd2;
+  --warning-foreground: #fbfaf8;
   --danger: #c0392b;
   --danger-soft: #f9e3df;
+  --danger-foreground: #fbfaf8;
   --info: #3d6ba6;
   --info-soft: #e2eaf4;
+  --info-foreground: #fbfaf8;
   /* Палитра тонов стадий/типов (#403): данные, не хром; пары «текст/чип +
      пастель» читаются в обеих темах и не сливаются с фоном. */
   --tone-violet: #6a4fb3;
@@ -430,12 +438,16 @@
   --ring: #828fff;
   --success: #6fa287;
   --success-soft: #1c2b24;
+  --success-foreground: #0a0a0b;
   --warning: #c9a45b;
   --warning-soft: #2b2518;
+  --warning-foreground: #0a0a0b;
   --danger: #c8584a;
   --danger-soft: #2c1a18;
+  --danger-foreground: #0a0a0b;
   --info: #7a93b2;
   --info-soft: #1a2230;
+  --info-foreground: #0a0a0b;
   /* Палитра тонов стадий/типов (#403): осветлённые производные, пастель —
      глубже фона карточки, чтобы чип и тинт не пропадали на тёмной теме. */
   --tone-violet: #b0a0f0;
@@ -514,6 +526,19 @@
   color: var(--card-foreground);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
+}
+
+/* Оптическое центрирование Onest/JetBrains Mono в кнопках, чипах, бейджах и
+   счётчиках (#1195): обрезает невидимый ascent/descent шрифта. В браузерах
+   без text-box-trim — проверенный fallback pt-px. */
+@utility text-box-balanced {
+  line-height: 1;
+  padding-top: 1px;
+  @supports (text-box-trim: trim-both) {
+    padding-top: 0;
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
+  }
 }
 
 /* Мягкая рама шелла: контур панели на периметре — мягкая тень (реф

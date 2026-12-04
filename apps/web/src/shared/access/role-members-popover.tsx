@@ -66,7 +66,10 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
           <Plus className="size-3.5" strokeWidth={1.75} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="center" className="w-80 p-2">
+      <PopoverContent
+        align="center"
+        className="w-(--radix-popover-trigger-width) min-w-0 max-w-[calc(100vw-1rem)] p-2"
+      >
         <p className="px-1.5 pb-1.5 text-sm font-medium">{ui.access.membersTitle(role.name)}</p>
         {departmentsAllowed ? (
           <SegmentedControl

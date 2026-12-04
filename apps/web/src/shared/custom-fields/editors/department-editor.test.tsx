@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldDefinition } from '@nodus/contracts';
@@ -39,7 +39,7 @@ describe('DepartmentEditor (#1195)', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Подразделение' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Проектный отдел' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Проектный отдел' }));
 
     expect(onCommit).toHaveBeenCalledWith('d-2', [
       expect.objectContaining({ kind: 'department', id: 'd-2', name: 'Проектный отдел' }),

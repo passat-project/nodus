@@ -1,6 +1,7 @@
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 
 import { useConversations } from '../../features/chat/api/chat-api.js';
 import {
@@ -68,12 +69,13 @@ function ChatRailRow({
             непрочитанные — маленькая цифра в правом ВЕРХНЕМ углу, компактная
             точка присутствия (7 px) — в правом НИЖНЕМ (оба видны одновременно). */}
         {unread ? (
-          <span
+          <CountBadge
+            count={conversation.unreadCount}
+            size="xs"
+            tone="danger"
             aria-label={`${conversation.unreadCount} ${ui.chat.unreadHint}`}
-            className="absolute -top-0.5 -right-0.5 min-w-[0.6875rem] rounded-full bg-destructive px-[0.125rem] text-center font-mono text-badge leading-[0.6875rem] font-medium text-destructive-foreground tabular-nums ring-[1.5px] ring-background"
-          >
-            {conversation.unreadCount}
-          </span>
+            className="absolute -top-0.5 -right-0.5 ring-[1.5px] ring-background"
+          />
         ) : null}
         {peer ? <UserPresenceDot userId={peer.id} size="sm" ring="background" /> : null}
       </span>

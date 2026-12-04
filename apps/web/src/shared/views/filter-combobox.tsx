@@ -5,6 +5,8 @@ import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { entityPickerRowClass } from '../ui/entity-picker-popover.js';
+
 import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import type { FilterOption } from './list-filters.js';
@@ -115,10 +117,7 @@ export function FilterCombobox({
               key={o.value}
               type="button"
               onClick={() => choose(o.value)}
-              className={cn(
-                'flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm hover:bg-accent/60',
-                o.value === value ? 'text-port' : 'text-secondary-foreground',
-              )}
+              className={cn(entityPickerRowClass(o.value === value))}
             >
               {o.avatarUrl !== undefined ? (
                 <PersonAvatar name={o.label} avatarUrl={o.avatarUrl} className="size-5 shrink-0" />

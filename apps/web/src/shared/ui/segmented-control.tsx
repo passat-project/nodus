@@ -73,7 +73,7 @@ export function SegmentedControl<T extends string>({
           onClick={() => onChange(option.value)}
           style={{ borderRadius: SEGMENTED_INNER_RADIUS }}
           className={cn(
-            'min-w-0 flex-1 truncate text-xs transition-colors',
+            'min-w-0 flex-1 truncate text-box-balanced text-xs transition-colors',
             size === 'sm' ? 'px-2 py-0.5' : 'px-2 py-1.5',
             value === option.value
               ? (activeClassName ?? 'bg-primary text-primary-foreground')

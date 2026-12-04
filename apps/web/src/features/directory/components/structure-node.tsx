@@ -1,6 +1,7 @@
 import { Building2, Plus, UserRound, Users } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { plural, withoutPatronymic } from '../../../shared/lib/format.js';
@@ -198,13 +199,14 @@ export function StructureNode({
                 </span>
               ) : null}
             </span>
-            <span
+            <CountBadge
+              count={teamCount}
+              size="xs"
+              tone="muted"
               title={ui.employees.teamCount}
-              className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/50 px-1.5 pt-px pb-0.5 font-mono text-label-sm text-muted-foreground tabular-nums"
-            >
-              <Users className="size-3" strokeWidth={1.75} aria-hidden />
-              {teamCount}
-            </span>
+              icon={<Users className="size-[0.6rem]" strokeWidth={1.75} aria-hidden />}
+              className="rounded-full border border-border px-1.5"
+            />
           </span>
 
           <span className="mt-2.5 grid grid-cols-2 gap-x-2">

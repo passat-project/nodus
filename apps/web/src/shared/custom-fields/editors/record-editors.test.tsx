@@ -20,8 +20,11 @@ vi.mock('../../api/project-structure.js', () => ({
     data: projectId ? { nodes: projects.nodes } : undefined,
   }),
 }));
+vi.mock('../../api/tasks-search.js', () => ({
+  useTasksSearch: () => ({ data: { items: [{ id: 't-1', title: 'Задача', number: 42 }] } }),
+}));
 
-import { NodeEditor } from './record-editors.js';
+import { NodeEditor, TaskEditor } from './record-editors.js';
 
 /**
  * Пикер ссылки «Папка» (#631, Р5; блокер #646): двухшаговый выбор
@@ -100,5 +103,29 @@ describe('NodeEditor (#631, Р5)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Папка' }));
     expect(await screen.findByText('Тендер УП')).toBeTruthy();
     expect(screen.queryByText('Папка 1')).toBeNull();
+  });
+});
+
+describe('TaskEditor (#631)', () => {
+  afterEach(cleanup);
+
+  it('серверный поиск отдаёт задачу и коммитит ссылку', async () => {
+    const onCommit = vi.fn();
+    render(
+      <TaskEditor
+        definition={{ ...definition, id: 'f-task', type: 'task', name: 'Задача' }}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        onCommit={onCommit}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Задача' }));
+    fireEvent.click(await screen.findByRole('option', { name: /Задача/ }));
+    expect(onCommit).toHaveBeenCalledWith('t-1', [
+      expect.objectContaining({ kind: 'task', id: 't-1', name: 'Задача' }),
+    ]);
   });
 });

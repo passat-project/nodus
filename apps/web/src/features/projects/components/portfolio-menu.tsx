@@ -108,7 +108,7 @@ export function PortfolioMenu({
       <PopoverContent
         align="start"
         sideOffset={6}
-        className="w-80 p-0"
+        className="w-(--radix-popover-trigger-width) min-w-0 max-w-[calc(100vw-1rem)] p-0"
         onOpenAutoFocus={(event) => event.preventDefault()}
         // Меню «⋯» у папки — собственный поповер в портале: его клики и фокус
         // не должны закрывать список портфелей.

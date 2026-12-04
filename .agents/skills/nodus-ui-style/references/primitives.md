@@ -189,6 +189,19 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 - поиск — `border-b p-2`, список — `max-h` от available-height и `p-1.5`, строки — `entityPickerRowClass` (радиус 8, `px-2 py-2`);
 - ручные ширины у пикеров запрещены — страж в `entity-picker-popover.test.tsx`.
 
+### CountBadge — счётчик-пилюля (`@nodus/ui/components/count-badge`)
+
+```tsx
+import { CountBadge } from '@nodus/ui/components/count-badge';
+<CountBadge count={attentionCount} size="sm" tone="danger" />
+```
+
+Размеры: `xs` (18px), `sm` (20px), `md` (24px при 1rem=20px); тона: `danger`, `primary`, `muted`, `secondary`, `bubble`. Внутри — `text-box-balanced`, `font-mono`, `tabular-nums`; >99 → «99+». Колокольчик, центр уведомлений, рейка, заголовки и любые цифровые бейджи — ТОЛЬКО через него (самописные кружки запрещены, страж токенов поймает невалидный `*-foreground`).
+
+### text-box-balanced — оптический центр текста (`@utility` в globals.css)
+
+`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены.
+
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 
 ```tsx

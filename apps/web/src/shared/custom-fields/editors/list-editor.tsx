@@ -1,13 +1,12 @@
-import { Check, Search } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { stageTone } from '../../ui/board/stage-tone.js';
 
 import { useDictionaryItems } from '../../dictionaries/queries.js';
-import { EntityPickerPopover, entityPickerRowClass } from '../../ui/entity-picker-popover.js';
+import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
 
@@ -73,6 +72,11 @@ export function ListEditor(props: EditorProps) {
         if (!next) setQuery('');
       }}
       width={props.variant === 'inline' ? 'inline' : 'field'}
+      searchValue={query}
+      onSearchChange={items.length > 5 ? setQuery : undefined}
+      searchPlaceholder={ui.common.searchPlaceholder}
+      isEmpty={visible.length === 0}
+      emptyText={ui.filters.notFound}
       trigger={
         <EditorTrigger
           variant={props.variant}
@@ -92,56 +96,22 @@ export function ListEditor(props: EditorProps) {
           />
         </EditorTrigger>
       }
-      search={
-        items.length > 5 ? (
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={ui.common.searchPlaceholder}
-              aria-label={ui.common.search}
-              className="h-8 pl-8 text-sm"
-              autoFocus
-            />
-          </div>
-        ) : undefined
-      }
     >
-      {/* Высота зоны списка — от ПОЛНОГО набора (не от фильтра): поиск и
-          пустой результат не меняют габарит поповера (канон оверлеев). */}
-      <div
-        className="overflow-y-auto"
-        style={{ height: Math.min(Math.max(items.length, 1), 8) * 32 + 8 }}
-        data-no-scrollbar
-      >
-        {visible.length === 0 ? (
-          <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-            {ui.filters.notFound}
-          </p>
-        ) : (
-          visible.map((item) => {
-            const on = selected.has(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => toggle(item.id)}
-                className={entityPickerRowClass(on)}
-              >
-                {item.color ? (
-                  <span
-                    className={cn('size-2 shrink-0 rounded-full', stageTone[item.color].dot)}
-                    aria-hidden
-                  />
-                ) : null}
-                <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                {on ? <Check className="size-3.5 shrink-0" strokeWidth={1.75} /> : null}
-              </button>
-            );
-          })
-        )}
-      </div>
+      {visible.map((item) => {
+        const on = selected.has(item.id);
+        return (
+          <EntityPickerOption key={item.id} selected={on} onSelect={() => toggle(item.id)}>
+            {item.color ? (
+              <span
+                className={cn('size-[0.3rem] shrink-0 rounded-full', stageTone[item.color].dot)}
+                aria-hidden
+              />
+            ) : null}
+            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+            {on ? <Check className="size-[0.8rem] shrink-0" strokeWidth={1.75} /> : null}
+          </EntityPickerOption>
+        );
+      })}
     </EntityPickerPopover>
   );
 }

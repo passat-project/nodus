@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { EntityPickerPopover, entityPickerRowClass } from './entity-picker-popover.js';
+import {
+  EntityPickerOption,
+  EntityPickerPopover,
+  entityPickerRowClass,
+} from './entity-picker-popover.js';
 
 afterEach(cleanup);
 
@@ -22,9 +26,7 @@ describe('EntityPickerPopover (#1195)', () => {
         onOpenChange={() => undefined}
         trigger={<button type="button">Поле</button>}
       >
-        <button type="button" className={entityPickerRowClass()}>
-          Строка
-        </button>
+        <EntityPickerOption onSelect={() => undefined}>Строка</EntityPickerOption>
       </EntityPickerPopover>,
     );
 
@@ -43,9 +45,7 @@ describe('EntityPickerPopover (#1195)', () => {
         width="inline"
         trigger={<button type="button">Чип</button>}
       >
-        <button type="button" className={entityPickerRowClass()}>
-          Строка
-        </button>
+        <EntityPickerOption onSelect={() => undefined}>Строка</EntityPickerOption>
       </EntityPickerPopover>,
     );
 
@@ -54,26 +54,50 @@ describe('EntityPickerPopover (#1195)', () => {
     expect(panel?.className).not.toContain('w-(--radix-popover-trigger-width)');
   });
 
-  it('поиск закреплён, список прокручивается, футер действия снизу', () => {
+  it('поиск закреплён, фиксированная высота списка, футер действия снизу', () => {
     render(
       <EntityPickerPopover
         open
         onOpenChange={() => undefined}
         trigger={<button type="button">Поле</button>}
-        search={<input aria-label="Поиск" />}
+        searchValue=""
+        onSearchChange={() => undefined}
+        searchPlaceholder="Поиск"
         footer={<button type="button">Создать</button>}
       >
-        <button type="button" className={entityPickerRowClass()}>
-          Строка
-        </button>
+        <EntityPickerOption onSelect={() => undefined}>Строка</EntityPickerOption>
       </EntityPickerPopover>,
     );
 
     expect(screen.getByLabelText('Поиск')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Создать' })).not.toBeNull();
-    const list = screen.getByRole('button', { name: 'Строка' }).parentElement;
-    expect(list?.className).toContain('max-h-[min(18rem');
-    expect(list?.className).toContain('overflow-y-auto');
+    const list = screen.getByRole('listbox');
+    expect(list.className).toContain('h-[16rem]');
+    expect(list.className).toContain('overflow-y-auto');
+    expect(list.className).toContain('gap-0.5');
+  });
+
+  it('клавиатура: ↑/↓ двигают фокус по строкам, Enter выбирает', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    render(
+      <EntityPickerPopover
+        open
+        onOpenChange={() => undefined}
+        trigger={<button type="button">Поле</button>}
+      >
+        <EntityPickerOption onSelect={first}>Первая</EntityPickerOption>
+        <EntityPickerOption onSelect={second}>Вторая</EntityPickerOption>
+      </EntityPickerPopover>,
+    );
+
+    const options = screen.getAllByRole('option');
+    options[0]?.focus();
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(options[1]);
+    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Enter' });
+    expect(second).toHaveBeenCalledOnce();
+    expect(first).not.toHaveBeenCalled();
   });
 
   it('строка: единый калибр и подсветка выбранного', () => {
@@ -83,8 +107,8 @@ describe('EntityPickerPopover (#1195)', () => {
   });
 
   it('страж: пикеры не задают случайные фиксированные ширины (#1195)', () => {
-    // Новый пикер — добавь файл в список: ширина задаётся только оболочкой
-    // (`field` по триггеру или `inline` 22rem), не руками.
+    // Полный скан всех *picker / *combobox / *editor — отдельный тест
+    // `entity-picker-width.guard.test.ts`; здесь — точечная проверка оболочки.
     const pickers = [
       './people-picker.tsx',
       './project-picker.tsx',

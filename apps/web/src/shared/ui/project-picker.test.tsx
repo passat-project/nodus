@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
@@ -36,7 +36,7 @@ describe('ProjectPicker (#1195)', () => {
     fireEvent.change(screen.getByLabelText(ui.common.search), { target: { value: 'Офис' } });
     expect(screen.queryByText('Тендер УП')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Офис/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Офис/ }));
     expect(onChange).toHaveBeenCalledWith('p-2');
 
     fireEvent.click(screen.getByRole('button', { name: 'Проект' }));

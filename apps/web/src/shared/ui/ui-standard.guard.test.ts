@@ -1,0 +1,111 @@
+// @vitest-environment node
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+/**
+ * Автоматические стражи UI-стандарта #1195: валидные токены темы,
+ * плейсхолдеры без троеточий, чётная пиксельная сетка и ширины пикеров.
+ * Любой новый агент получает красный тест вместо повторного визуального бага.
+ */
+
+const ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
+
+function walk(dir: string, predicate: (path: string) => boolean): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry);
+    const stat = statSync(path);
+    if (stat.isDirectory()) {
+      if (entry === 'node_modules' || entry === 'dist' || entry === 'coverage') continue;
+      out.push(...walk(path, predicate));
+    } else if (predicate(path)) {
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+describe('UI-стандарт #1195 — автостражи', () => {
+  it('токены цвета: semantic-классы объявлены в @theme globals.css', () => {
+    const css = readFileSync(join(ROOT, 'packages/ui/src/styles/globals.css'), 'utf8');
+    const declared = new Set(
+      [...css.matchAll(/--(?:color-)?([a-z0-9-]+)\s*:/g)].map((match) => match[1]),
+    );
+    const semantic =
+      /(?:bg|text|border|ring|fill|stroke)-(danger|success|warning|info|primary|secondary|muted|accent|destructive|card|popover|background|foreground|border|input|ring|sidebar|chat|bubble|tone|file)(?:-[a-z0-9]+)*/g;
+    const files = [
+      ...walk(
+        join(ROOT, 'apps/web/src'),
+        (path) => /\.(ts|tsx)$/.test(path) && !/\.test\.(ts|tsx)$/.test(path),
+      ),
+      ...walk(
+        join(ROOT, 'packages/ui/src'),
+        (path) => /\.(ts|tsx)$/.test(path) && !/\.test\.(ts|tsx)$/.test(path),
+      ),
+    ];
+    const bad: string[] = [];
+    for (const file of files) {
+      // Комментарии не считаем: `fill-bubble-*` в пояснении — не класс.
+      const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const match of source.matchAll(semantic)) {
+        const token = match[0].replace(/^(bg|text|border|ring|fill|stroke)-/, '');
+        if (!declared.has(token)) bad.push(`${relative(ROOT, file)}: ${match[0]}`);
+      }
+    }
+    expect([...new Set(bad)].sort()).toEqual([]);
+  });
+
+  it('плейсхолдеры: нет троеточий в ru*.ts (примеры URL допускаются)', () => {
+    const files = walk(join(ROOT, 'packages/contracts/src/i18n'), (path) => /ru.*\.ts$/.test(path));
+    const bad: string[] = [];
+    for (const file of files) {
+      for (const [index, line] of readFileSync(file, 'utf8').split('\n').entries()) {
+        if (!/Placeholder/.test(line)) continue;
+        if (!/…|\.\.\./.test(line)) continue;
+        if (/https?:\/\//.test(line)) continue;
+        bad.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('пиксельная сетка @nodus/ui: нет нечётных size-7/size-9/size-3.5', () => {
+    const files = walk(join(ROOT, 'packages/ui/src/components'), (path) => /\.tsx$/.test(path));
+    const forbidden = /\b(?:size|h|w)-(?:2\.5|3\.5|5|7|9)\b/g;
+    const bad: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8');
+      for (const match of source.matchAll(forbidden))
+        bad.push(`${relative(ROOT, file)}: ${match[0]}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('ширины пикеров: нет ручных w-72/w-80/w-[26rem] у оболочки и комбобоксов', () => {
+    const files = walk(
+      join(ROOT, 'apps/web/src'),
+      (path) => /\.tsx$/.test(path) && !/\.test\.tsx$/.test(path),
+    ).filter((file) => {
+      const source = readFileSync(file, 'utf8');
+      const name = file.replace(/\\/g, '/').split('/').pop() ?? '';
+      return source.includes('EntityPickerPopover') || name.endsWith('-combobox.tsx');
+    });
+    const forbidden = /\bw-(?:72|80|64|56|\[[0-9.]+rem\])/g;
+    const bad: string[] = [];
+    for (const file of files) {
+      const lines = readFileSync(file, 'utf8').split('\n');
+      for (const [index, line] of lines.entries()) {
+        const nearPopover =
+          line.includes('<PopoverContent') || lines[index - 1]?.includes('<PopoverContent');
+        if (!nearPopover) continue;
+        if (line.includes('picker-width-ok')) continue;
+        if (forbidden.test(line)) bad.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
+        forbidden.lastIndex = 0;
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+});

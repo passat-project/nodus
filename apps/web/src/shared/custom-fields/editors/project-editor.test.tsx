@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldDefinition } from '@nodus/contracts';
@@ -53,7 +53,7 @@ describe('ProjectEditor: сброс поиска при выборе', () => {
     });
     expect(screen.queryByText('Тендер УП')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Офис/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Офис/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Проект' }));
 
     expect((screen.getByLabelText(ui.common.search) as HTMLInputElement).value).toBe('');

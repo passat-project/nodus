@@ -217,7 +217,7 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
     fireEvent.keyDown(screen.getByLabelText('Шифр'), { key: 'Enter' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Заказчик' }));
-    fireEvent.click(screen.getByRole('button', { name: /Галургия/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Галургия/ }));
 
     const submit = screen.getByRole('button', { name: ui.projects.createSubmit });
     await waitFor(() => expect(submit).toHaveProperty('disabled', false));
