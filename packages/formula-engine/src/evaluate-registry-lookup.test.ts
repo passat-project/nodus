@@ -224,4 +224,94 @@ describe('registry_lookup (ВПР по реестру, #636)', () => {
       'attribute_deleted',
     ]);
   });
+
+  it('не смешивает разные валюты MoneyValue, поддерживает открытый верхний интервал и ВПР в фильтре агрегата (BIZ-11)', () => {
+    // 1. Разные валюты (BYN vs USD) не должны совпадать ни в exact, ни в interval.
+    const currencyResolver: FormulaResolver = {
+      single: () => ({
+        value: (n) => (n === 1 ? { amount: 100, currencyId: 'USD' } : undefined),
+      }),
+      select: () => [],
+      selectRegistry: () => [
+        { value: (n) => (n === 1 ? { amount: 100, currencyId: 'BYN' } : n === 4 ? 10 : undefined) },
+        { value: (n) => (n === 1 ? { amount: 100, currencyId: 'USD' } : n === 4 ? 20 : undefined) },
+      ],
+    };
+    const exactMoneyAst: FormulaNode = {
+      kind: 'registry_lookup',
+      registryId: REG_ID,
+      mode: 'exact',
+      lookup: { kind: 'field', source: { kind: 'self' }, number: 1 },
+      matchAttr: 1,
+      returnAttr: 4,
+    };
+    expect(evaluate(exactMoneyAst, currencyResolver)).toEqual({ value: 20, error: null });
+
+    const onlyBynResolver: FormulaResolver = {
+      single: () => ({
+        value: (n) => (n === 1 ? { amount: 100, currencyId: 'USD' } : undefined),
+      }),
+      select: () => [],
+      selectRegistry: () => [
+        { value: (n) => (n === 1 ? { amount: 50, currencyId: 'BYN' } : n === 4 ? 10 : undefined) },
+      ],
+    };
+    const intervalMoneyAst: FormulaNode = {
+      kind: 'registry_lookup',
+      registryId: REG_ID,
+      mode: 'interval',
+      lookup: { kind: 'field', source: { kind: 'self' }, number: 1 },
+      matchAttr: 1,
+      returnAttr: 4,
+    };
+    expect(evaluate(intervalMoneyAst, onlyBynResolver)).toEqual({ value: null, error: null });
+
+    // 2. Пустая верхняя граница (null) трактуется как «от X и выше» (+∞).
+    const openTopResolver: FormulaResolver = {
+      single: () => null,
+      select: () => [],
+      selectRegistry: () => [
+        makeRecord({ 2: 0, 3: 100, 4: 1.0 }),
+        makeRecord({ 2: 101, 3: null, 4: 1.5 }),
+      ],
+    };
+    const openTopAst: FormulaNode = {
+      kind: 'registry_lookup',
+      registryId: REG_ID,
+      mode: 'interval',
+      lookup: { kind: 'literal', value: 999 },
+      matchAttr: 2,
+      upperAttr: 3,
+      returnAttr: 4,
+    };
+    expect(evaluate(openTopAst, openTopResolver)).toEqual({ value: 1.5, error: null });
+
+    // 3. ВПР внутри фильтра агрегата (withSelf должен пробрасывать selectRegistry).
+    const aggregateWithLookupAst: FormulaNode = {
+      kind: 'aggregate',
+      fn: 'count',
+      from: 'tasks',
+      filter: {
+        kind: 'op',
+        op: 'eq',
+        args: [
+          {
+            kind: 'registry_lookup',
+            registryId: REG_ID,
+            mode: 'exact',
+            lookup: { kind: 'field', source: { kind: 'self' }, number: 1 },
+            matchAttr: 1,
+            returnAttr: 4,
+          },
+          { kind: 'literal', value: 1 },
+        ],
+      },
+    };
+    const aggResolver: FormulaResolver = {
+      single: () => null,
+      select: () => [makeRecord({ 1: 'ДА' }), makeRecord({ 1: 'НЕТ' })],
+      selectRegistry: () => [makeRecord({ 1: 'ДА', 4: 1 }), makeRecord({ 1: 'НЕТ', 4: 0 })],
+    };
+    expect(evaluate(aggregateWithLookupAst, aggResolver)).toEqual({ value: 1, error: null });
+  });
 });

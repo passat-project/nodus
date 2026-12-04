@@ -76,6 +76,24 @@ export class SearchService {
       });
     }
 
+    // Фильтр по проекту не должен раскрывать привязанные письма или сам факт
+    // существования скрытого секретного проекта (аудит SEC-10).
+    if (request.projectId) {
+      const projectScope = await this.projects.viewScopeFor(actor);
+      if (!projectScope.visibleProjectIds.includes(request.projectId)) {
+        return this.finish(actor, request, startedAt, {
+          items: [],
+          nextCursor: null,
+          total: 0,
+          totalCapped: false,
+          facets: {
+            types: Object.fromEntries(enabledTypes.map((type) => [type, 0])),
+          },
+          hint: null,
+        });
+      }
+    }
+
     const counterpartyIds = await this.counterparties.searchIds(request.q, 20);
     const page = await this.repo.search({
       q: request.q,

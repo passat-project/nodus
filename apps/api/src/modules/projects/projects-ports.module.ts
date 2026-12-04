@@ -26,6 +26,8 @@ import { PROJECT_FORMULA_VALUES } from './ports/project-formula-values.port.js';
 import { FieldBindingTargetsProvider } from './ports/field-binding-targets.provider.js';
 import { FIELD_BINDING_TARGET_READER } from './ports/field-binding-targets.port.js';
 import {
+  DirectoryRoleAccessScopeHandler,
+  DirectoryUserUpdatedScopeHandler,
   ProjectCreatedScopeHandler,
   ProjectParticipantsScopeHandler,
   ProjectRosterSyncedScopeHandler,
@@ -78,12 +80,14 @@ import {
     // Снятие слота формы места при unbind атрибута (#646).
     FieldBindingFormCleanerProvider,
     { provide: FIELD_BINDING_FORM_CLEANER, useExisting: FieldBindingFormCleanerProvider },
-    // Сброс кэша множеств видимости по событиям проектов (Р3).
+    // Сброс кэша множеств видимости по событиям проектов и прав сотрудников (Р3, SEC-18).
     ProjectScopeInvalidateRunner,
     ProjectCreatedScopeHandler,
     ProjectUpdatedScopeHandler,
     ProjectParticipantsScopeHandler,
     ProjectRosterSyncedScopeHandler,
+    DirectoryRoleAccessScopeHandler,
+    DirectoryUserUpdatedScopeHandler,
   ],
   exports: [
     FOLDER_LIST_EXPORT_SOURCE,

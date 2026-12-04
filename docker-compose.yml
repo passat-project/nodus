@@ -385,12 +385,16 @@ services:
     container_name: nodus_gotenberg
     restart: unless-stopped
     logging: *default-logging
-    # Вторая линия обороны конвертера (security #56): Chromium-роуту разрешены
-    # только локальные схемы и рабочая папка формы — чужие http(s)/file:// в
-    # недоверенном HTML письма (включая file:///etc/…) не открываются вовсе.
+    # Вторая линия обороны конвертера (security #56, аудит SEC-02): в Gotenberg 8
+    # allow-list — это регулярное выражение Go (RE2), а не glob через `;`.
+    # Разрешаем только рабочую папку /tmp/ и встроенные локальные схемы,
+    # полностью отключаем JS и блокируем приватные IP для Chromium и LibreOffice.
     command:
       - gotenberg
-      - --chromium-allow-list=about:*;blob:*;data:*;file:*/tmp/*;fontsize:*
+      - --chromium-allow-list=^file:///tmp/.*|^data:.*|^about:.*|^blob:.*
+      - --chromium-disable-javascript=true
+      - --chromium-deny-private-ips=true
+      - --libreoffice-deny-private-ips=true
     # Конвейер производных #139; офисные вложения ВНЕШНИХ отправителей
     # приходят почтой (#56) — SSRF-поверхность конвертера закрыта
     # egress-изоляцией: ТОЛЬКО внутренняя сеть без выхода наружу и без
@@ -409,10 +413,13 @@ services:
     container_name: nodus_gotenberg_sandbox
     restart: unless-stopped
     logging: *default-logging
-    # Тот же allow-list, что у прода (security #56) — единая защита конвертера.
+    # Тот же строгий allow-list и запрет JS/приватных IP, что у прода (security #56, SEC-02).
     command:
       - gotenberg
-      - --chromium-allow-list=about:*;blob:*;data:*;file:*/tmp/*;fontsize:*
+      - --chromium-allow-list=^file:///tmp/.*|^data:.*|^about:.*|^blob:.*
+      - --chromium-disable-javascript=true
+      - --chromium-deny-private-ips=true
+      - --libreoffice-deny-private-ips=true
     ports:
       - '127.0.0.1:${NODUS_GOTENBERG_PORT:-3100}:3000'
     networks: [nodus_net]

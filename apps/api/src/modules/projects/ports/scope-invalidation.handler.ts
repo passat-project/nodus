@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { PROJECT_EVENTS } from '@nodus/contracts';
+import { DIRECTORY_EVENTS, PROJECT_EVENTS } from '@nodus/contracts';
 
 import { ProjectReaderProvider } from './project-reader.provider.js';
 
@@ -41,3 +41,10 @@ export class ProjectParticipantsScopeHandler extends handlerFor(
 /** Автопересчёт состава (#699): множества видимости меняются так же. */
 @Injectable()
 export class ProjectRosterSyncedScopeHandler extends handlerFor(PROJECT_EVENTS.ROSTER_SYNCED) {}
+/** Смена прав/роли или данных сотрудника (SEC-18): сбрасываем кэш видимости проектов. */
+@Injectable()
+export class DirectoryRoleAccessScopeHandler extends handlerFor(
+  DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED,
+) {}
+@Injectable()
+export class DirectoryUserUpdatedScopeHandler extends handlerFor(DIRECTORY_EVENTS.USER_UPDATED) {}

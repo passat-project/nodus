@@ -132,11 +132,15 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
 
   async viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
     if (!(await this.enabled())) return EMPTY_SCOPE;
-    const cached = this.scopeCache.get(actor.id);
+    // Ключ включает флаг права на секретные проекты (аудит SEC-18): смена прав
+    // пользователя в токене сразу меняет область видимости, не дожидаясь TTL кэша.
+    const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
+    const cacheKey = `${actor.id}:${seeSecret ? '1' : '0'}`;
+    const cached = this.scopeCache.get(cacheKey);
     const now = Date.now();
     if (cached && cached.expiresAt > now) return cached.scope;
     const scope = await this.buildScope(actor);
-    this.scopeCache.set(actor.id, { scope, expiresAt: now + SCOPE_TTL_MS });
+    this.scopeCache.set(cacheKey, { scope, expiresAt: now + SCOPE_TTL_MS });
     return scope;
   }
 

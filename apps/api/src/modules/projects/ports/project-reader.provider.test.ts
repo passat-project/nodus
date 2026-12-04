@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, SYSTEM_FIELD_IDS } from '@nodus/contracts';
+import { ErrorCode, Permission, SYSTEM_FIELD_IDS } from '@nodus/contracts';
 
 import { FORMULA_CELLS } from '../../custom-fields/ports/formula-cells.port.js';
 import { ProjectReaderProvider } from './project-reader.provider.js';
@@ -297,5 +297,41 @@ describe('ProjectReaderProvider — шифр чипа по эффективно�
     await expect(provider.refsFor(ACTOR, ['p-1'])).resolves.toEqual([]);
     expect(projects.refsByIds).not.toHaveBeenCalled();
     expect(stateFor).not.toHaveBeenCalled();
+  });
+
+  it('viewScopeFor учитывает право PROJECT_VIEW_SECRET в ключе кэша (SEC-18)', async () => {
+    const projects = {
+      participantProjectIds: vi.fn(async () => []),
+      openProjectIds: vi.fn(async () => ['p-open']),
+      secretProjectIds: vi.fn(async () => ['p-secret']),
+    };
+    const provider = new ProjectReaderProvider(
+      projects as never,
+      { liveProjectTypeIds: vi.fn(async () => []) } as never,
+      {} as never,
+      {} as never,
+      { isEnabled: vi.fn(async () => true) } as never,
+      { get: vi.fn() } as never,
+    );
+
+    // Первый запрос — пользователь с правом просмотра секретных проектов.
+    const withRight = await provider.viewScopeFor({
+      id: 'u-1',
+      permissions: [Permission.PROJECT_VIEW_SECRET],
+    });
+    expect(withRight).toEqual({
+      visibleProjectIds: ['p-open', 'p-secret'],
+      hiddenProjectIds: [],
+    });
+
+    // Сразу следом — право отозвано: кэш не отдаёт старую область с секретным проектом.
+    const withoutRight = await provider.viewScopeFor({
+      id: 'u-1',
+      permissions: [],
+    });
+    expect(withoutRight).toEqual({
+      visibleProjectIds: ['p-open'],
+      hiddenProjectIds: ['p-secret'],
+    });
   });
 });
