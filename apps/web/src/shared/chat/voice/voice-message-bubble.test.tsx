@@ -212,24 +212,35 @@ describe('VoiceMessageBubble: транскрибация (#1241)', () => {
     });
   });
 
-  it('для длинной расшифровки (≥280 символов) показывает нижнюю кнопку «Свернуть»', () => {
+  it('динамически подстраивает высоту без скролла на коротких сообщениях и включает скролл только выше порога', () => {
     const qc = new QueryClient();
-    const longText = 'Инженерное согласование по узлам ввода и сетям ОВ/ВК. '.repeat(7);
-    const msg = withTranscript('ready', longText);
+    const shortMsg = withTranscript('ready', 'Короткая расшифровка на пару строк.');
 
-    render(
+    const { unmount } = render(
       <QueryClientProvider client={qc}>
-        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={true} />
+        <VoiceMessageBubble message={shortMsg} attachment={shortMsg.attachments[0]!} mine={true} />
       </QueryClientProvider>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Показать текст' }));
-    const collapseBtn = screen.getByText('Свернуть').closest('button');
-    expect(collapseBtn).toBeTruthy();
-    fireEvent.click(collapseBtn!);
-    expect(
-      screen.getByRole('button', { name: 'Показать текст' }).getAttribute('aria-expanded'),
-    ).toBe('false');
+    const shortContainer = screen.getByText('Короткая расшифровка на пару строк.').parentElement;
+    expect(shortContainer?.className).not.toContain('overflow-y-auto');
+    unmount();
+
+    // Симулируем длинный текст, натуральная высота которого превышает порог 356px.
+    const spy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(640);
+    const longMsg = withTranscript('ready', 'Длинный текст разбора совещания по проекту.');
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={longMsg} attachment={longMsg.attachments[0]!} mine={false} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Показать текст' }));
+    const longContainer = screen.getByText(
+      'Длинный текст разбора совещания по проекту.',
+    ).parentElement;
+    expect(longContainer?.className).toContain('overflow-y-auto');
+    spy.mockRestore();
   });
 
   it('при ready с пустым текстом показывает «Речь не распознана» без кнопки раскрытия', () => {

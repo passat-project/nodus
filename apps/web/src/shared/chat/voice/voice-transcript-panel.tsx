@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, ChevronUp, Copy } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Порог длины расшифровки (символов), начиная с которого внизу блока
- *  показывается дублирующая тихая кнопка «Свернуть», чтобы не листать вверх. */
-const LONG_TRANSCRIPT_THRESHOLD = 280;
+/** Максимальная высота видимой области текста при включённом скролле (px). */
+const MAX_TRANSCRIPT_HEIGHT_PX = 320;
+
+/**
+ * Порог включения скролла (px) с запасом ~2 строк (+36 px):
+ * текст до этого порога растёт динамически без `overflow-y-auto` — скроллбар
+ * физически не появляется на коротких сообщениях и не «ездит на полмиллиметра».
+ * При превышении порога сразу включается полноценный рабочий скролл.
+ */
+const SCROLL_ACTIVATE_THRESHOLD_PX = MAX_TRANSCRIPT_HEIGHT_PX + 36;
 
 /** Длительность показа подтверждения «Скопировано» на кнопке копирования (мс). */
 const COPIED_FEEDBACK_MS = 1_800;
@@ -20,8 +27,6 @@ export interface VoiceTranscriptPanelProps {
   mine: boolean;
   /** Раскрыт ли блок в данный момент. */
   expanded: boolean;
-  /** Колбэк сворачивания (для нижней кнопки у длинных расшифровок). */
-  onCollapse: () => void;
 }
 
 /** Безопасное копирование строки в буфер обмена с fallback для не-HTTPS dev-контуров. */
@@ -54,24 +59,37 @@ async function copyTextToClipboard(value: string): Promise<boolean> {
  * Раскрываемый блок расшифровки голосового внутри пузыря (#1241):
  * обёртка смонтирована постоянно (`grid-rows-[0fr] ↔ grid-rows-[1fr]`) для
  * плавной CSS-анимации с первого клика без рывков высоты (канон `nodus-ui-style`).
- * Висячих сепараторов нет — текст выделен мягкой тональной капсулой.
+ * Высота подстраивается динамически под текст без скроллбара; при превышении
+ * `SCROLL_ACTIVATE_THRESHOLD_PX` сразу включается полноценный скролл внутри
+ * капсулы, а плеер сверху и «Копировать» снизу остаются на месте.
  */
-export function VoiceTranscriptPanel({
-  id,
-  text,
-  mine,
-  expanded,
-  onCollapse,
-}: VoiceTranscriptPanelProps) {
+export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscriptPanelProps) {
   const t = ui.chat.voiceTranscript;
   const [copied, setCopied] = useState(false);
+  const [scrollable, setScrollable] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     };
   }, []);
+
+  /** Замер натуральной высоты `<p>` для точного включения скролла без ложных срабатываний. */
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const measure = () => {
+      const naturalHeight = el.scrollHeight;
+      setScrollable(naturalHeight > SCROLL_ACTIVATE_THRESHOLD_PX);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text, expanded]);
 
   const handleCopy = useCallback(() => {
     void copyTextToClipboard(text).then((ok) => {
@@ -85,7 +103,6 @@ export function VoiceTranscriptPanel({
     });
   }, [text]);
 
-  const isLong = text.length >= LONG_TRANSCRIPT_THRESHOLD;
   const actionButtonClass = cn(
     'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] leading-none font-medium transition-colors',
     'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
@@ -114,15 +131,18 @@ export function VoiceTranscriptPanel({
             mine ? 'bg-bubble-out-accent/[0.09]' : 'bg-foreground/[0.04]',
           )}
         >
-          <p
-            className={cn(
-              'text-sm leading-tight whitespace-pre-wrap wrap-anywhere select-text',
-              mine ? 'text-bubble-out-foreground' : 'text-bubble-in-foreground',
-            )}
-          >
-            {text}
-          </p>
-          <div className="mt-1.5 flex items-center justify-between gap-2">
+          <div className={cn(scrollable ? 'max-h-[320px] overflow-y-auto pr-1.5' : undefined)}>
+            <p
+              ref={textRef}
+              className={cn(
+                'text-sm leading-tight whitespace-pre-wrap wrap-anywhere select-text',
+                mine ? 'text-bubble-out-foreground' : 'text-bubble-in-foreground',
+              )}
+            >
+              {text}
+            </p>
+          </div>
+          <div className="mt-1.5 flex items-center justify-start gap-2">
             <button
               type="button"
               tabIndex={expanded ? 0 : -1}
@@ -136,17 +156,6 @@ export function VoiceTranscriptPanel({
               )}
               <span>{copied ? t.copied : t.copy}</span>
             </button>
-            {isLong ? (
-              <button
-                type="button"
-                tabIndex={expanded ? 0 : -1}
-                onClick={onCollapse}
-                className={actionButtonClass}
-              >
-                <ChevronUp className="size-3 shrink-0" strokeWidth={2} />
-                <span>{t.collapse}</span>
-              </button>
-            ) : null}
           </div>
         </div>
       </div>

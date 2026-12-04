@@ -150,10 +150,6 @@ export function VoiceMessageBubble({
     setTranscriptOpen((open) => !open);
   }, []);
 
-  const handleCollapseTranscript = useCallback(() => {
-    setTranscriptOpen(false);
-  }, []);
-
   /** Оптимистичный повтор расшифровки при `failed` (I4, #1241). */
   const handleRetryTranscript = useCallback(() => {
     void retryVoiceTranscript(queryClient, {
@@ -254,11 +250,15 @@ export function VoiceMessageBubble({
                 <>
                   <span>{displayTime}</span>
                   {unlistened ? (
-                    <span
-                      className="size-1.5 shrink-0 rounded-full bg-info"
-                      title={ui.chat.voiceUnlistened}
+                    <svg
+                      viewBox="0 0 6 6"
+                      className="size-[6px] shrink-0 text-info"
+                      role="img"
                       aria-label={ui.chat.voiceUnlistened}
-                    />
+                    >
+                      <title>{ui.chat.voiceUnlistened}</title>
+                      <circle cx="3" cy="3" r="3" fill="currentColor" />
+                    </svg>
                   ) : null}
                 </>
               )}
@@ -282,7 +282,6 @@ export function VoiceMessageBubble({
           text={transcriptText}
           mine={mine}
           expanded={transcriptOpen}
-          onCollapse={handleCollapseTranscript}
         />
       ) : null}
     </div>
