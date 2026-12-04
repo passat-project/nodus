@@ -112,6 +112,12 @@ describe('UI-стандарт #1195 — автостражи', () => {
     expect(
       manualPickerWidths('<PopoverContent\n  align="start"\n  className="w-[26rem] p-2"\n>'),
     ).toEqual(['w-[26rem]']);
+    // `=>` в обработчике не должен обрывать тег до className.
+    expect(
+      manualPickerWidths(
+        '<PopoverContent\n  // комментарий с guard\'а\n  onOpenAutoFocus={(event) => {\n    event.preventDefault();\n  }}\n  className="w-72 p-2"\n>',
+      ),
+    ).toEqual(['w-72']);
     // Зелёная: канонические 22rem и ширина по триггеру допустимы, max-w — не ширина.
     expect(
       manualPickerWidths(
@@ -121,14 +127,55 @@ describe('UI-стандарт #1195 — автостражи', () => {
   });
 });
 
+/** Открывающие теги `<PopoverContent>`: фигурные скобки, строки и JSX-комментарии
+ *  не обрывают тег на `>` из `=>` или сравнения. */
+function popoverContentTags(source: string): string[] {
+  const tags: string[] = [];
+  for (const match of source.matchAll(/<PopoverContent\b/g)) {
+    let depth = 0;
+    let quote: string | null = null;
+    let end = source.length;
+    for (let index = match.index; index < source.length; index += 1) {
+      const char = source[index];
+      const next = source[index + 1];
+      if (quote) {
+        if (char === '\\') index += 1;
+        else if (char === quote) quote = null;
+        continue;
+      }
+      if (char === '/' && next === '/') {
+        const lineEnd = source.indexOf('\n', index);
+        index = lineEnd === -1 ? source.length : lineEnd;
+        continue;
+      }
+      if (char === '/' && next === '*') {
+        const commentEnd = source.indexOf('*/', index + 2);
+        index = commentEnd === -1 ? source.length : commentEnd + 1;
+        continue;
+      }
+      if (char === '"' || char === "'" || char === '`') {
+        quote = char;
+        continue;
+      }
+      if (char === '{') depth += 1;
+      else if (char === '}') depth -= 1;
+      else if (char === '>' && depth === 0) {
+        end = index + 1;
+        break;
+      }
+    }
+    tags.push(source.slice(match.index, end));
+  }
+  return tags;
+}
+
 /** Ручные фиксированные ширины в открывающем теге `<PopoverContent>`. */
 function manualPickerWidths(source: string): string[] {
   const forbidden = /(?<![-\w])w-\[(?!22rem)[0-9.]+rem\]|(?<![-\w])w-(?:56|64|72|80)\b/g;
   const bad: string[] = [];
-  for (const tag of source.matchAll(/<PopoverContent\b[^>]*>/g)) {
-    if (tag[0].includes('picker-width-ok')) continue;
-    for (const match of tag[0].matchAll(forbidden)) bad.push(match[0]);
-    forbidden.lastIndex = 0;
+  for (const tag of popoverContentTags(source)) {
+    if (tag.includes('picker-width-ok')) continue;
+    for (const match of tag.matchAll(forbidden)) bad.push(match[0]);
   }
   return bad;
 }
