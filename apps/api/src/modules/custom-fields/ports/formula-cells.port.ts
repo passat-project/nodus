@@ -89,6 +89,29 @@ export interface FormulaPreviewEntry {
   to: CustomFieldValue | null;
 }
 
+/** Итог материализации формул привязки (`default_formula`) для хоста (BIZ-08). */
+export interface BindingValuesComputation {
+  /** Изменившиеся значения (`null` очищает устаревший/ошибочный результат). */
+  values: Record<string, CustomFieldValue | null>;
+  /** Идентификаторы определений, чьи значения реально изменились. */
+  changedFields: string[];
+}
+
+/** Цель привязки (`process_type`/`project_type`/`node_kind`/`registry_kind`), затронутая событием. */
+export interface BindingFormulaTarget {
+  targetKind: string;
+  targetId: string;
+}
+
+/** Запрос поиска целей привязок, чьи формулы зависят от изменения (BIZ-08). */
+export interface BindingTargetsChangeQuery {
+  targetKind?: string;
+  definitionId?: string;
+  attrNumber?: number;
+  registryId?: string;
+  sourceKind?: 'project' | 'folder' | 'parent' | 'ref' | 'system';
+}
+
 export interface FormulaCells {
   /** Формульное состояние страницы хостов (деталь/списки, Р9): own-ячейки
    *  + формулы типа/вида (Р6). Хосты без формул в результат не попадают.
@@ -216,4 +239,25 @@ export interface FormulaCells {
 
   /** Уборка ячеек удалённого/архивного хоста (Р4, «смерть связей»). */
   cleanupHost(tx: TransactionClient, hostKind: FormulaHostKind, hostId: string): Promise<void>;
+
+  /**
+   * Материализация формул привязки (`field_bindings.default_formula`) хоста
+   * в системном контексте (BIZ-08): возвращает только изменившиеся значения,
+   * чтобы SQL-фильтры, сортировка, итоги, ВПР и CSV видели актуальные данные.
+   */
+  computeBindingValues?(
+    tx: TransactionClient,
+    hostKind: FormulaHostKind,
+    hostId: string,
+    opts?: { placeId?: string | null },
+  ): Promise<BindingValuesComputation>;
+
+  /**
+   * Поиск целей привязки (`process_type`/`project_type`/`node_kind`/`registry_kind`),
+   * чьи формулы привязки зависят от изменённого определения/атрибута/источника (BIZ-08).
+   */
+  bindingTargetsForChange?(
+    query: BindingTargetsChangeQuery,
+    tx?: TransactionClient,
+  ): Promise<BindingFormulaTarget[]>;
 }

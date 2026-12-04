@@ -25,6 +25,7 @@ import type {
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
 import { RegistryAccessService } from '../registry-access.service.js';
+import { materializeRegistryRowBindings } from '../events/registry-formula-recalc.handler.js';
 import { buildRegistryRowNumberTarget, stripReadOnlyOnCreate } from '../registry-row.helpers.js';
 import { computeRegistryRowDisplayTitle } from '../registry-rows-hydrator.js';
 import { RegistryRowsRepository } from '../registry-rows.repository.js';
@@ -122,6 +123,15 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       },
       tx,
     );
+    // BIZ-08: материализуем формулы привязки для строки, созданной шагом процесса.
+    const { customFields: materializedFields } = await materializeRegistryRowBindings(
+      tx,
+      this.rows,
+      this.formulaCells,
+      registry.id,
+      created.id,
+      finalFields,
+    );
 
     await this.eventBus.emit(
       tx,
@@ -144,7 +154,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
 
     return {
       id: created.id,
-      title: computeRegistryRowDisplayTitle(registry, finalFields, defs, created.id),
+      title: computeRegistryRowDisplayTitle(registry, materializedFields, defs, created.id),
     };
   }
 
@@ -230,6 +240,21 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
         tx,
       );
       await this.rows.updateCustomFields(row.id, next as Prisma.InputJsonValue, tx);
+      // BIZ-08: пересчитываем и материализуем формулы привязки после обновления шагом.
+      const materialized = await materializeRegistryRowBindings(
+        tx,
+        this.rows,
+        this.formulaCells,
+        registry.id,
+        row.id,
+        next,
+      );
+      const changedKeys = [
+        ...new Set([
+          ...changes.map((c) => `cf.${c.fieldId}`),
+          ...materialized.changedFields.map((fid) => `cf.${fid}`),
+        ]),
+      ];
       await this.eventBus.emit(
         tx,
         REGISTRY_EVENTS.ROW_UPDATED,
@@ -240,14 +265,14 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
           nodeId: row.nodeId,
           taskId: row.taskId,
           letterId: row.letterId,
-          fields: changes.map((c) => `cf.${c.fieldId}`),
+          fields: changedKeys,
           via: params.context.via,
         },
         { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
       );
       results.push({
         id: row.id,
-        title: computeRegistryRowDisplayTitle(registry, next, defs, row.id),
+        title: computeRegistryRowDisplayTitle(registry, materialized.customFields, defs, row.id),
       });
     }
     return results;

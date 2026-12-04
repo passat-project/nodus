@@ -176,6 +176,15 @@ export class ProjectsService {
           customFields: { ...customFields, ...numbers } as Prisma.InputJsonValue,
         });
       }
+      // BIZ-08: материализуем формулы привязки типа при создании проекта.
+      await this.formulaRecalc.materializeBindings?.(
+        tx,
+        user.id,
+        'project',
+        row.id,
+        row.id,
+        row.typeId,
+      );
       await this.members.syncManagement(tx, row.id, { managerId, assistantIds }, { notify: false });
       if (observerIds.length > 0) {
         await this.participantsRepo.add(

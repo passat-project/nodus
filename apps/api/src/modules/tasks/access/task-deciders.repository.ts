@@ -17,13 +17,15 @@ export class TaskDecidersRepository {
   /** Предохранитель выборки видимости (больше — проекция #438). */
   static readonly MAX_TASKS = 5000;
 
-  /** Задачи маршрутов с `decider_in`: статусы переходов либо все (catch-all). */
-  findCandidates(
+  /** Задачи маршрутов с `decider_in`: статусы переходов либо все (catch-all).
+   *  `includeCustomFields = false` пропускает чтение тяжёлого JSONB, если маршруты не используют `field`-источники (PERF-04). */
+  async findCandidates(
     workflowIds: readonly string[],
     stageIds: readonly string[],
     catchAll: boolean,
+    includeCustomFields = true,
   ): Promise<DeciderTaskRow[]> {
-    return this.prisma.task.findMany({
+    const rows = await this.prisma.task.findMany({
       where: {
         deletedAt: null,
         workflowId: { in: [...workflowIds] },
@@ -38,11 +40,13 @@ export class TaskDecidersRepository {
         assigneeId: true,
         projectId: true,
         confidential: true,
-        customFields: true,
+        ...(includeCustomFields ? { customFields: true } : {}),
       },
       take: TaskDecidersRepository.MAX_TASKS,
       orderBy: { number: 'desc' },
-    }) as Promise<DeciderTaskRow[]>;
+    });
+    if (includeCustomFields) return rows as DeciderTaskRow[];
+    return rows.map((row) => ({ ...row, customFields: {} })) as DeciderTaskRow[];
   }
 
   /** Минимум живой задачи для проверки «решающий ли» (#433). */

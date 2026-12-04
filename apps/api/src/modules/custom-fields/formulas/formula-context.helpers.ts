@@ -81,3 +81,33 @@ export function companyRecord(snapshot: FormulaRegistrySnapshot): {
   }
   return { values, system: {} };
 }
+
+/**
+ * Проверяет, относится ли переполнение лимита выборки (`selection_limit`) именно
+ * к данному слоту формулы (BIZ-12): одно переполнение ВПР или подзадач не должно
+ * ронять остальные независимые формульные колонки той же карточки.
+ */
+export function isSlotOverflowed(
+  deps: readonly FormulaDependency[],
+  overflowedSources: ReadonlySet<string>,
+): boolean {
+  if (overflowedSources.size === 0) return false;
+  for (const dep of deps) {
+    if (dep.kind === 'node_tasks' || (dep.kind === 'related' && dep.selector === 'node_tasks')) {
+      if (overflowedSources.has('node_tasks')) return true;
+    } else if (dep.kind === 'related' && dep.selector === 'subtasks') {
+      if (overflowedSources.has('subtasks')) return true;
+    } else if (
+      dep.kind === 'related' &&
+      dep.selector === 'relations' &&
+      dep.relation &&
+      dep.direction
+    ) {
+      if (overflowedSources.has(`relations:${dep.relation}:${dep.direction}`)) return true;
+    } else if (dep.kind === 'registry_lookup' && dep.registryId) {
+      const scope = dep.registryScope ?? 'all';
+      if (overflowedSources.has(`registry_lookup:${dep.registryId}:${scope}`)) return true;
+    }
+  }
+  return false;
+}

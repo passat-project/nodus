@@ -32,6 +32,7 @@ import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { RegistryAccessService } from './registry-access.service.js';
+import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
 import {
   assertRequiredFormSlots,
   buildRegistryRowNumberTarget,
@@ -128,7 +129,7 @@ export class RegistryRowsService {
       const issued = await plan.issue(tx, rowId);
       const finalFields = { ...prepared, ...issued };
 
-      const created = await this.rows.create(
+      let created = await this.rows.create(
         {
           id: rowId,
           registryId: registry.id,
@@ -141,6 +142,19 @@ export class RegistryRowsService {
         },
         tx,
       );
+
+      // BIZ-08: материализуем формулы привязки в JSONB сразу при создании строки.
+      const materialized = await materializeRegistryRowBindings(
+        tx,
+        this.rows,
+        this.formulaCells,
+        registry.id,
+        created.id,
+        finalFields,
+      );
+      if (materialized.changedFields.length > 0) {
+        created = { ...created, customFields: materialized.customFields as Prisma.JsonValue };
+      }
 
       await this.eventBus.emit(
         tx,
@@ -279,6 +293,24 @@ export class RegistryRowsService {
         }
         throw error;
       }
+      // BIZ-08: синхронная материализация формул привязки после правки колонок.
+      const materialized = await materializeRegistryRowBindings(
+        tx,
+        this.rows,
+        this.formulaCells,
+        registry.id,
+        updated.id,
+        next,
+      );
+      if (materialized.changedFields.length > 0) {
+        updated = { ...updated, customFields: materialized.customFields as Prisma.JsonValue };
+      }
+      const changedKeys = [
+        ...new Set([
+          ...changes.map((c) => `cf.${c.fieldId}`),
+          ...materialized.changedFields.map((fid) => `cf.${fid}`),
+        ]),
+      ];
       await this.eventBus.emit(
         tx,
         REGISTRY_EVENTS.ROW_UPDATED,
@@ -289,7 +321,7 @@ export class RegistryRowsService {
           nodeId: updated.nodeId,
           taskId: updated.taskId,
           letterId: updated.letterId,
-          fields: changes.map((c) => `cf.${c.fieldId}`),
+          fields: changedKeys,
         },
         {
           actorId: user.id,

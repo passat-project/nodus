@@ -6,6 +6,9 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type {
+  BindingFormulaTarget,
+  BindingTargetsChangeQuery,
+  BindingValuesComputation,
   FormulaCellRef,
   FormulaCells,
   FormulaComputation,
@@ -16,6 +19,10 @@ import type {
   FormulaStateMap,
 } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
+import {
+  computeBindingValues,
+  findBindingTargetsForChange,
+} from './formula-binding-materialize.js';
 import { FormulaCellsRepository } from './formula-cells.repository.js';
 import { formulaPlaceRejection } from './formula-cells.policy.js';
 import { recalcCell } from './formula-cells.recalc.js';
@@ -281,6 +288,36 @@ export class FormulaCellsService implements FormulaCells {
     hostId: string,
   ): Promise<void> {
     await this.repo.deleteByHost(tx, hostKind, hostId);
+  }
+
+  /** Вычисление изменившихся значений формул привязки хоста для материализации в JSONB (BIZ-08). */
+  computeBindingValues(
+    tx: TransactionClient,
+    hostKind: FormulaHostKind,
+    hostId: string,
+    opts?: { placeId?: string | null },
+  ): Promise<BindingValuesComputation> {
+    return computeBindingValues(
+      {
+        repo: this.repo,
+        meta: this.meta,
+        context: this.context,
+        values: this.values,
+        engine: this.engine,
+      },
+      tx,
+      hostKind,
+      hostId,
+      opts,
+    );
+  }
+
+  /** Поиск целей привязки, чьи формулы привязки затронуты событием (BIZ-08). */
+  bindingTargetsForChange(
+    query: BindingTargetsChangeQuery,
+    tx?: TransactionClient,
+  ): Promise<BindingFormulaTarget[]> {
+    return findBindingTargetsForChange({ meta: this.meta, engine: this.engine }, query, tx);
   }
 
   async preview(

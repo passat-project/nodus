@@ -101,6 +101,8 @@ export class LetterFormulaService {
         values: { [fieldId]: null },
         actorId: user.id,
       });
+      // BIZ-08: возвращаем материализованное значение формулы привязки типа, если она действует.
+      await this.materializeBindings(tx, user.id, letterId);
       await this.emitChanged(tx, user.id, letterId, fieldId, false);
     });
   }
@@ -125,8 +127,12 @@ export class LetterFormulaService {
     const own = await this.cells.cellsForHost('letter', letterId, tx);
     const dependent = await this.cells.dependentCellsByValues('letter', letterId, numbers, tx);
     const total = new Set([...own, ...dependent].map((cell) => cell.cellId)).size;
-    if (total === 0 || total > LetterFormulaService.SYNC_RECALC_LIMIT) return;
-    await this.recalcCells(tx, actorId, letterId, numbers, 1);
+    if (total > 0 && total <= LetterFormulaService.SYNC_RECALC_LIMIT) {
+      await this.recalcCells(tx, actorId, letterId, numbers, 1);
+      return;
+    }
+    // BIZ-08: даже без собственных ячеек материализуем формулы привязки типа в той же tx.
+    await this.materializeBindings(tx, actorId, letterId);
   }
 
   /** Пересчёт ячеек письма после изменения значений (Р4): общая точка для
@@ -150,7 +156,10 @@ export class LetterFormulaService {
     const all = [...dependent, ...own.filter((cell) => !seen.has(cell.cellId))].filter(
       (cell) => cell.hostKind === 'letter' && cell.hostId === letterId,
     );
-    if (all.length === 0) return;
+    if (all.length === 0) {
+      await this.materializeBindings(tx, actorId, letterId);
+      return;
+    }
     await this.repo.lock(tx, letterId);
     for (const cell of all) {
       const outcome = await this.recalcOrNull(tx, cell, depth);
@@ -181,6 +190,34 @@ export class LetterFormulaService {
       if (outcome.errorChanged) {
         await this.emitChanged(tx, actorId, letterId, cell.fieldId, outcome.error !== null);
       }
+    }
+    // BIZ-08: материализуем формулы привязки типа письма в JSONB.
+    await this.materializeBindings(tx, actorId, letterId);
+  }
+
+  /** Материализация формул привязки (`default_formula`) письма внутри SAVEPOINT (BIZ-08). */
+  async materializeBindings(
+    tx: TransactionClient,
+    actorId: string | null,
+    letterId: string,
+    placeId?: string | null,
+  ): Promise<void> {
+    if (!this.cells.computeBindingValues) return;
+    await this.repo.lock(tx, letterId);
+    const computed = await this.cells.computeBindingValues(tx, 'letter', letterId, {
+      ...(placeId !== undefined ? { placeId } : {}),
+    });
+    if (computed.changedFields.length === 0) return;
+    try {
+      await withSavepoint(tx, `lbf_${letterId.slice(0, 8)}`, () =>
+        this.fields.applyFormulaValues(tx, { letterId, values: computed.values, actorId }),
+      );
+    } catch (error) {
+      this.log.warn(
+        `Формулы типа письма ${letterId} не записаны: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 

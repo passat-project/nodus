@@ -12,9 +12,9 @@ import type { TaskRefViewer } from './task-ref-reader.port.js';
  */
 export const TASK_ORIGIN_READER: InjectionToken = 'TASK_ORIGIN_READER';
 
-/** Запись-источник созданной задачи (вид — как `RecordOrigin.sourceKind`). */
+/** Запись-источник созданной задачи (вид — как `RecordOrigin.sourceKind`, DATA-20). */
 export interface TaskOriginSource {
-  kind: 'task' | 'letter' | 'project' | 'node';
+  kind: 'task' | 'letter' | 'project' | 'node' | 'registry_row';
   id: string;
 }
 

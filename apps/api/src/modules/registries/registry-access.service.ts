@@ -38,6 +38,24 @@ export function parseRegistryAccess(raw: unknown): RegistryAccess {
   return parsed.success ? parsed.data : RESTRICTED_REGISTRY_ACCESS;
 }
 
+/** TTL кэша фильтра видимости строк реестра (PERF-03: list + totals + groups за 1 проход). */
+const VISIBILITY_CACHE_TTL_MS = 5_000;
+
+/** Потолок записей in-memory кэша видимости реестров для защиты памяти. */
+const VISIBILITY_CACHE_MAX_ENTRIES = 500;
+
+/** Чанкованный батч-запрос видимости по 5000 UUID без переполнения лимита параметров PG. */
+async function chunkedVisibleIds(
+  ids: readonly string[],
+  fn: (chunk: readonly string[]) => Promise<ReadonlySet<string>>,
+): Promise<Set<string>> {
+  const visible = new Set<string>();
+  for (let i = 0; i < ids.length; i += 5000) {
+    for (const id of await fn(ids.slice(i, i + 5000))) visible.add(id);
+  }
+  return visible;
+}
+
 /**
  * Сервис расчёта прав на реестры и видимости контекста строк (#636):
  * - объединяет роли (`ROLE_MEMBERSHIP_READER`) и управленческий отдел (`ORG_STRUCTURE_READER`);
@@ -47,6 +65,14 @@ export function parseRegistryAccess(raw: unknown): RegistryAccess {
  */
 @Injectable()
 export class RegistryAccessService {
+  /** Короткий TTL-кэш фильтра видимости на пару `(actor, registryId, permissions)` (PERF-03). */
+  private readonly visibilityCache = new Map<
+    string,
+    { expiresAt: number; value: RegistryVisibilitySqlFilter }
+  >();
+  /** Single-flight карта параллельных вычислений видимости (PERF-03). */
+  private readonly visibilityInFlight = new Map<string, Promise<RegistryVisibilitySqlFilter>>();
+
   constructor(
     @Inject(ROLE_MEMBERSHIP_READER) private readonly roles: RoleMembershipReader,
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
@@ -56,6 +82,18 @@ export class RegistryAccessService {
     @Optional() @Inject(NODE_REF_READER) private readonly nodes?: NodeRefReader,
     @Optional() private readonly rowsRepo?: RegistryRowsRepository,
   ) {}
+
+  /** Сбрасывает кэш видимости (по конкретному реестру или целиком при смене контекста). */
+  invalidateCache(registryId?: string): void {
+    if (!registryId) {
+      this.visibilityCache.clear();
+      return;
+    }
+    const marker = `:${registryId}:`;
+    for (const key of this.visibilityCache.keys()) {
+      if (key.includes(marker) || key.includes(':*:')) this.visibilityCache.delete(key);
+    }
+  }
 
   /** Собирает актора для проверки правил доступа реестра. */
   async resolveActor(actor: ProjectActor, tx?: TransactionClient): Promise<RegistryAccessActor> {
@@ -76,26 +114,53 @@ export class RegistryAccessService {
     return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor);
   }
 
-  /** Фильтр контекстной видимости (скрытые проекты, задачи, письма и папки с чанкингом >32k). */
+  /** Фильтр контекстной видимости (с TTL/single-flight кэшем при `!opts.fresh`, PERF-03). */
   async resolveVisibilityFilter(
     actor: ProjectActor,
     opts: { fresh?: boolean; registryId?: string } = {},
   ): Promise<RegistryVisibilitySqlFilter> {
+    if (opts.fresh) return this.computeVisibilityFilter(actor, opts);
+
+    const cacheKey = `${actor.id}:${opts.registryId ?? '*'}:${[...actor.permissions].sort().join(',')}`;
+    const now = Date.now();
+    const cached = this.visibilityCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) return cached.value;
+
+    const pending = this.visibilityInFlight.get(cacheKey);
+    if (pending) return pending;
+
+    const promise = this.computeVisibilityFilter(actor, opts)
+      .then((value) => {
+        if (this.visibilityCache.size >= VISIBILITY_CACHE_MAX_ENTRIES) {
+          const ts = Date.now();
+          for (const [k, entry] of this.visibilityCache) {
+            if (entry.expiresAt <= ts) this.visibilityCache.delete(k);
+          }
+          if (this.visibilityCache.size >= VISIBILITY_CACHE_MAX_ENTRIES) {
+            this.visibilityCache.clear();
+          }
+        }
+        this.visibilityCache.set(cacheKey, {
+          expiresAt: Date.now() + VISIBILITY_CACHE_TTL_MS,
+          value,
+        });
+        return value;
+      })
+      .finally(() => {
+        this.visibilityInFlight.delete(cacheKey);
+      });
+    this.visibilityInFlight.set(cacheKey, promise);
+    return promise;
+  }
+
+  /** Вычисляет фильтр видимости реестра без обращения к кэшу. */
+  private async computeVisibilityFilter(
+    actor: ProjectActor,
+    opts: { fresh?: boolean; registryId?: string },
+  ): Promise<RegistryVisibilitySqlFilter> {
     const projectScopePromise = opts.fresh
       ? this.projects.freshViewScopeFor(actor)
       : this.projects.viewScopeFor(actor);
-
-    // Чанкование по 5000 UUID исключает переполнение лимита bind-параметров PostgreSQL (32 767).
-    const chunkedVisible = async (
-      ids: readonly string[],
-      fn: (chunk: readonly string[]) => Promise<ReadonlySet<string>>,
-    ): Promise<Set<string>> => {
-      const visible = new Set<string>();
-      for (let i = 0; i < ids.length; i += 5000) {
-        for (const id of await fn(ids.slice(i, i + 5000))) visible.add(id);
-      }
-      return visible;
-    };
 
     if (opts.registryId && this.rowsRepo?.distinctContextIds) {
       const [projectScope, ctxIds] = await Promise.all([
@@ -104,13 +169,13 @@ export class RegistryAccessService {
       ]);
       const [visibleTasks, visibleLetters, visibleNodes] = await Promise.all([
         ctxIds.taskIds.length > 0
-          ? chunkedVisible(ctxIds.taskIds, (c) => this.tasks.visibleForMany(c, actor))
+          ? chunkedVisibleIds(ctxIds.taskIds, (c) => this.tasks.visibleForMany(c, actor))
           : Promise.resolve(new Set<string>()),
         ctxIds.letterIds.length > 0 && this.letters
-          ? chunkedVisible(ctxIds.letterIds, (c) => this.letters!.visibleForMany(c, actor))
+          ? chunkedVisibleIds(ctxIds.letterIds, (c) => this.letters!.visibleForMany(c, actor))
           : Promise.resolve(new Set<string>()),
         ctxIds.orphanNodeIds.length > 0 && this.nodes
-          ? chunkedVisible(ctxIds.orphanNodeIds, (c) =>
+          ? chunkedVisibleIds(ctxIds.orphanNodeIds, (c) =>
               this.nodes!.visibleForMany(c, actor, { fresh: opts.fresh }),
             )
           : Promise.resolve(new Set<string>()),
@@ -137,6 +202,59 @@ export class RegistryAccessService {
       hiddenLetterIds: [],
       hiddenNodeIds: [],
     };
+  }
+
+  /**
+   * Батчевая фильтрация видимости набора строк реестра без N+1 запросов (PERF-06):
+   * проверяет проекты, папки, задачи и письма всех строк за 1 параллельный раунд.
+   */
+  async filterVisibleRows<
+    T extends {
+      projectId: string | null;
+      nodeId?: string | null;
+      taskId: string | null;
+      letterId?: string | null;
+    },
+  >(rows: readonly T[], actor: ProjectActor, opts: { fresh?: boolean } = {}): Promise<T[]> {
+    if (rows.length === 0) return [];
+    const hasProjects = rows.some((row) => Boolean(row.projectId));
+    const nodeIds = [
+      ...new Set(rows.map((r) => r.nodeId).filter((id): id is string => Boolean(id))),
+    ];
+    const taskIds = [
+      ...new Set(rows.map((r) => r.taskId).filter((id): id is string => Boolean(id))),
+    ];
+    const letterIds = [
+      ...new Set(rows.map((r) => r.letterId).filter((id): id is string => Boolean(id))),
+    ];
+
+    const [projectScope, visibleNodes, visibleTasks, visibleLetters] = await Promise.all([
+      hasProjects
+        ? opts.fresh
+          ? this.projects.freshViewScopeFor(actor)
+          : this.projects.viewScopeFor(actor)
+        : Promise.resolve({ hiddenProjectIds: [] as string[] }),
+      nodeIds.length > 0 && this.nodes
+        ? chunkedVisibleIds(nodeIds, (c) =>
+            this.nodes!.visibleForMany(c, actor, { fresh: opts.fresh }),
+          )
+        : Promise.resolve(new Set<string>()),
+      taskIds.length > 0
+        ? chunkedVisibleIds(taskIds, (c) => this.tasks.visibleForMany(c, actor))
+        : Promise.resolve(new Set<string>()),
+      letterIds.length > 0 && this.letters
+        ? chunkedVisibleIds(letterIds, (c) => this.letters!.visibleForMany(c, actor))
+        : Promise.resolve(new Set<string>()),
+    ]);
+
+    const hiddenProjects = new Set(projectScope.hiddenProjectIds);
+    return rows.filter((row) => {
+      if (row.projectId && hiddenProjects.has(row.projectId)) return false;
+      if (row.nodeId && (!this.nodes || !visibleNodes.has(row.nodeId))) return false;
+      if (row.taskId && !visibleTasks.has(row.taskId)) return false;
+      if (row.letterId && (!this.letters || !visibleLetters.has(row.letterId))) return false;
+      return true;
+    });
   }
 
   /** Проверяет видимость конкретной строки по `projectId`, `nodeId`, `taskId` и `letterId`. */

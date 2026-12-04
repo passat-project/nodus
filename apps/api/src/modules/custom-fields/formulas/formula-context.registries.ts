@@ -54,8 +54,34 @@ export async function isSyntheticHostVisible(
 }
 
 /**
+ * Строит ключ общего кэша ВПР на страницу (PERF-02): для `scope: 'all'` выборка
+ * едина для всей страницы зрителя, для `project` — на проект, для `folder` — на папку.
+ */
+function registryLookupGlobalKey(
+  registryId: string,
+  scope: 'self' | 'folder' | 'project' | 'all',
+  hostKind: FormulaHostKind,
+  host: Pick<FormulaRecordData, 'id' | 'projectId' | 'nodeId'>,
+  actor: ProjectActor | undefined,
+): string {
+  const actorKey = actor?.id ?? '-';
+  if (scope === 'all') return `${registryId}:all:${actorKey}`;
+  if (scope === 'project') {
+    const projectId = hostKind === 'project' ? host.id : (host.projectId ?? '-');
+    return `${registryId}:project:${projectId}:${actorKey}`;
+  }
+  if (scope === 'folder') {
+    const folderId = hostKind === 'node' ? host.id : (host.nodeId ?? '-');
+    return `${registryId}:folder:${folderId}:${actorKey}`;
+  }
+  return `${registryId}:${scope}:${hostKind}:${host.id}:${actorKey}`;
+}
+
+/**
  * Предзагружает строки реестров для всех узлов `registry_lookup` (ВПР, #636)
  * до загрузки справочников `loadItems`, чтобы enum-колонки строк гидрировались по именам.
+ * Переиспользует `sharedCache.registryLookups` на всю страницу (PERF-02) и возвращает
+ * переполненные ключи выборки по отдельности (BIZ-12).
  */
 export async function preloadRegistryLookups(
   registries: RegistryFormulaValues | undefined,
@@ -64,36 +90,57 @@ export async function preloadRegistryLookups(
   host: Pick<FormulaRecordData, 'id' | 'projectId' | 'nodeId'>,
   actor: ProjectActor | undefined,
   tx: TransactionClient | undefined,
-): Promise<{ cache: Map<string, FormulaRecordData[]>; overflowed: boolean }> {
+  sharedCache?: FormulaContextCache,
+): Promise<{
+  cache: Map<string, FormulaRecordData[]>;
+  overflowed: boolean;
+  overflowedKeys: Set<string>;
+}> {
   const cache = new Map<string, FormulaRecordData[]>();
+  const overflowedKeys = new Set<string>();
   let overflowed = false;
-  if (!registries) return { cache, overflowed };
+  if (!registries) return { cache, overflowed, overflowedKeys };
   for (const dep of deps) {
     if (dep.kind !== 'registry_lookup' || !dep.registryId) continue;
     const scope = dep.registryScope ?? 'all';
     const cacheKey = `${dep.registryId}:${scope}`;
     if (cache.has(cacheKey)) continue;
-    // Запрашиваем `selection + 1` для честного обнаружения переполнения (как у aggregates).
-    const rows = await registries.rowsInScope(
-      dep.registryId,
-      scope,
-      {
-        hostKind,
-        hostId: host.id,
-        projectId: host.projectId,
-        nodeId: host.nodeId,
-      },
-      { actor, limit: FORMULA_LIMITS.selection + 1 },
-      tx,
-    );
-    if (rows.length > FORMULA_LIMITS.selection) {
-      overflowed = true;
-      cache.set(cacheKey, rows.slice(rows.length - FORMULA_LIMITS.selection));
-    } else {
-      cache.set(cacheKey, rows);
+    const globalKey = registryLookupGlobalKey(dep.registryId, scope, hostKind, host, actor);
+    let entryPromise = sharedCache?.registryLookups?.get(globalKey);
+    if (!entryPromise) {
+      // Запрашиваем `selection + 1` для честного обнаружения переполнения (как у aggregates).
+      entryPromise = registries
+        .rowsInScope(
+          dep.registryId,
+          scope,
+          {
+            hostKind,
+            hostId: host.id,
+            projectId: host.projectId,
+            nodeId: host.nodeId,
+          },
+          { actor, limit: FORMULA_LIMITS.selection + 1 },
+          tx,
+        )
+        .then((rows) => {
+          if (rows.length > FORMULA_LIMITS.selection) {
+            return {
+              rows: rows.slice(rows.length - FORMULA_LIMITS.selection),
+              overflowed: true,
+            };
+          }
+          return { rows, overflowed: false };
+        });
+      sharedCache?.registryLookups?.set(globalKey, entryPromise);
     }
+    const entry = await entryPromise;
+    if (entry.overflowed) {
+      overflowed = true;
+      overflowedKeys.add(`registry_lookup:${cacheKey}`);
+    }
+    cache.set(cacheKey, entry.rows);
   }
-  return { cache, overflowed };
+  return { cache, overflowed, overflowedKeys };
 }
 
 /** Цепочка предков-папок вида `kindId` от корня к ближайшему предку. */

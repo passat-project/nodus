@@ -6,6 +6,14 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import type { FieldDefinitionRow } from '../definitions/definition.mapper.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 
+/** Запись формулы привязки конкретного места (`field_bindings.default_formula`). */
+export interface BindingFormulaEntry {
+  definitionId: string;
+  targetKind: string;
+  targetId: string;
+  ast: FormulaNode;
+}
+
 /** Снимок реестра для вычисления формул (#632): number → мета атрибута,
  *  id → определение, формулы мест (Р6). Один запрос на операцию. */
 export interface FormulaRegistrySnapshot {
@@ -13,7 +21,9 @@ export interface FormulaRegistrySnapshot {
   byNumber: ReadonlyMap<number, FieldDefinitionRow>;
   byId: ReadonlyMap<string, FieldDefinitionRow>;
   /** Формула привязки по targetId (тип/вид) — у каждого места своя (Р6). */
-  bindingFormulas: ReadonlyMap<string, readonly { definitionId: string; ast: FormulaNode }[]>;
+  bindingFormulas: ReadonlyMap<string, readonly BindingFormulaEntry[]>;
+  /** Полный плоский список формул привязок (для быстрого поиска зависимых целей, BIZ-08). */
+  allBindingFormulas?: readonly BindingFormulaEntry[];
 }
 
 /**
@@ -50,18 +60,26 @@ export class FormulaMetaService {
     );
     const byNumber = new Map<number, FieldDefinitionRow>();
     const byId = new Map<string, FieldDefinitionRow>();
-    const bindingFormulas = new Map<string, { definitionId: string; ast: FormulaNode }[]>();
+    const bindingFormulas = new Map<string, BindingFormulaEntry[]>();
+    const allBindingFormulas: BindingFormulaEntry[] = [];
     for (const row of rows) {
       byNumber.set(row.number, row);
       byId.set(row.id, row);
       for (const binding of row.bindings) {
         if (binding.defaultFormula === null || binding.defaultFormula === undefined) continue;
+        const entry: BindingFormulaEntry = {
+          definitionId: row.id,
+          targetKind: binding.targetKind,
+          targetId: binding.targetId,
+          ast: binding.defaultFormula as FormulaNode,
+        };
         const list = bindingFormulas.get(binding.targetId) ?? [];
-        list.push({ definitionId: row.id, ast: binding.defaultFormula as FormulaNode });
+        list.push(entry);
         bindingFormulas.set(binding.targetId, list);
+        allBindingFormulas.push(entry);
       }
     }
-    return { meta: metaOf(rows), byNumber, byId, bindingFormulas };
+    return { meta: metaOf(rows), byNumber, byId, bindingFormulas, allBindingFormulas };
   }
 }
 

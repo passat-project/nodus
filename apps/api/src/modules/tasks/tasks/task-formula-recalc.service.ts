@@ -151,6 +151,44 @@ export class TaskFormulaRecalcService {
   }
 
   /**
+   * Материализация формул привязки (`field_bindings.default_formula`) задачи
+   * в `tasks.custom_fields` (BIZ-08): вычисляется в системном контексте и
+   * записывается штатным writer'ом внутри SAVEPOINT (идемпотентно).
+   */
+  async materializeBindings(
+    tx: TransactionClient,
+    actorId: string | null,
+    taskId: string,
+    opts: { placeId?: string | null; includeActor?: boolean } = {},
+  ): Promise<void> {
+    if (!this.cells.computeBindingValues) return;
+    const row0 = await this.liveRowOrNull(tx, taskId);
+    if (!row0) return;
+    await this.repo.lock(tx, taskId);
+    const row = await this.liveRowOrNull(tx, taskId);
+    if (!row) return;
+    const computed = await this.cells.computeBindingValues(tx, 'task', taskId, {
+      placeId: opts.placeId ?? row.typeId,
+    });
+    if (computed.changedFields.length === 0) return;
+    const actor = { id: actorId ?? row.creatorId, permissions: [] as string[] };
+    try {
+      await withSavepoint(tx, `tbf_${taskId.slice(0, 8)}`, () =>
+        this.writer.apply(tx, actor, row, { customFields: computed.values }, ['customFields'], {
+          formulaWrite: true,
+          foreignWrite: opts.includeActor !== true,
+        }),
+      );
+    } catch (error) {
+      this.log.warn(
+        `Формулы типа задачи ${taskId} не записаны: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
    * Пересчёт ячейки с изоляцией сбоя (Р4): падение чтения источника или
    * вычисления одной ячейки не валит транзакцию и не превращает событие в
    * вечный retry диспетчера — остальные ячейки партии пересчитываются.
