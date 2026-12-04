@@ -177,7 +177,17 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     const waiting = view.entries
       .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
       .sort((a, b) => a.order - b.order);
-    return (view.order === 'sequential' ? waiting.slice(0, 1) : waiting).map(
+    if (waiting.length === 0) return [];
+    // Отсеиваем уволенных ДО выбора первого в `sequential` (DATA-18),
+    // иначе деактивированный участник блокирует очередь «Моих действий».
+    const active = new Set(
+      await this.profiles.filterActiveUserIds(
+        waiting.map((entry) => entry.userId),
+        tx,
+      ),
+    );
+    const activeWaiting = waiting.filter((entry) => active.has(entry.userId));
+    return (view.order === 'sequential' ? activeWaiting.slice(0, 1) : activeWaiting).map(
       (entry) => entry.userId,
     );
   }
@@ -301,6 +311,9 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       if (batch.length === 0) return moved;
       for (const row of batch) {
         const movedRow = await this.txRunner.run(async (tx) => {
+          // Блокируем письмо на время миграции стадии (DATA-08), чтобы параллельный
+          // переход пользователя не потерял историю и раунды сбора.
+          await this.letters.lock(tx, row.id);
           const letter = await this.letters.findDetailById(row.id, tx);
           if (!letter || letter.stageId !== fromStageId) return false;
           // Имя исходной стадии не передаём: у миграции его нет под рукой,

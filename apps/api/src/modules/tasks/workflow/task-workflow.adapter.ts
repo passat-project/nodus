@@ -344,9 +344,18 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
       .sort((a, b) => a.order - b.order);
     if (pending.length === 0) return [];
-    const candidateIds =
-      view.order === 'sequential' ? [pending[0]!.userId] : pending.map((entry) => entry.userId);
-    return this.profiles.filterActiveUserIds(candidateIds, tx);
+    // Отсеиваем уволенных ДО выбора первого в `sequential` (DATA-18),
+    // чтобы деактивированный участник не затмил следующего активного.
+    const active = new Set(
+      await this.profiles.filterActiveUserIds(
+        pending.map((entry) => entry.userId),
+        tx,
+      ),
+    );
+    const activePending = pending.filter((entry) => active.has(entry.userId));
+    return (view.order === 'sequential' ? activePending.slice(0, 1) : activePending).map(
+      (entry) => entry.userId,
+    );
   }
 
   async countByStages(

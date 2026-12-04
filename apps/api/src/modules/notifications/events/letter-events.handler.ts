@@ -19,6 +19,7 @@ import {
 } from '../../../core/ports/role-membership.port.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
+import { NotificationsService } from '../notifications.service.js';
 
 /**
  * Запись уведомлений маршрута и раундов сбора писем (#463, #464):
@@ -36,6 +37,7 @@ export class LetterNotificationWriter {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Записывает уведомления указанным получателям (кроме самого актора события). */
@@ -70,6 +72,8 @@ export class LetterNotificationWriter {
         tx,
       );
       for (const row of created) {
+        // Режим «Не беспокоить» (#1142, аудит BIZ-07): журнал пишется, но живой тост гасится.
+        const silent = !(await this.notifications.shouldDeliver(row.user_id, row.priority));
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
@@ -87,6 +91,7 @@ export class LetterNotificationWriter {
               threadRootId: null,
               preview: row.preview,
               actorName: null,
+              silent,
             },
             attempt: 0,
             seq: Number(row.seq),

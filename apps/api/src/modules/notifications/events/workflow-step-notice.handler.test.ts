@@ -61,20 +61,26 @@ function row(id: string, userId: string) {
   };
 }
 
-function setup(options: { created?: ReturnType<typeof row>[]; enabled?: boolean } = {}) {
+function setup(
+  options: { created?: ReturnType<typeof row>[]; enabled?: boolean; shouldDeliver?: boolean } = {},
+) {
   const createFromEvent = vi.fn<
     (rows: Array<Record<string, unknown>>, tx?: unknown) => Promise<unknown[]>
   >(async () => options.created ?? [row('n-1', RECIPIENT_A), row('n-2', RECIPIENT_B)]);
   const eventBus = { emit: vi.fn(async () => void 0) };
   const logger = { setContext: vi.fn(), warn: vi.fn() };
+  const notifications = {
+    shouldDeliver: vi.fn(async () => options.shouldDeliver ?? true),
+  };
   const handler = new WorkflowStepNoticeHandler(
     { createFromEvent } as never,
     { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
     eventBus as never,
     { isEnabled: vi.fn(async () => options.enabled ?? true) } as never,
     logger as never,
+    notifications as never,
   );
-  return { handler, createFromEvent, eventBus, logger };
+  return { handler, createFromEvent, eventBus, logger, notifications };
 }
 
 describe('шаг «Уведомить» (#634): уведомление по записи', () => {
@@ -93,6 +99,34 @@ describe('шаг «Уведомить» (#634): уведомление по за
       preview: payload.text,
     });
     expect(eventBus.emit).toHaveBeenCalledTimes(2);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'notification.dispatch_requested',
+      expect.objectContaining({
+        snapshot: expect.objectContaining({ silent: false }),
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('ставит silent: true при активном режиме «Не беспокоить» (BIZ-07)', async () => {
+    const { handler, eventBus, notifications } = setup({ shouldDeliver: false });
+    await handler.handle(event());
+
+    expect(notifications.shouldDeliver).toHaveBeenCalledWith(RECIPIENT_A, 'medium');
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'notification.dispatch_requested',
+      expect.objectContaining({
+        snapshot: expect.objectContaining({ userId: RECIPIENT_A, silent: true }),
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('не дублирует и проверяет поля снимка', async () => {
+    const { handler, eventBus } = setup();
+    await handler.handle(event());
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       'notification.dispatch_requested',

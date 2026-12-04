@@ -38,6 +38,7 @@ function setup(origin: { kind: string; id: string } | null = { kind: 'letter', i
     participantsOfCreated: vi.fn(async () => [CREATOR, ASSIGNEE]),
   };
   const letters = {
+    lock: vi.fn(async () => void 0),
     replaceParticipants: vi.fn(async () => ({ added: [ASSIGNEE], removed: [] as string[] })),
   };
   const events = { emit: vi.fn(async () => void 0) };
@@ -58,6 +59,7 @@ describe('LetterAssignmentMembersRunner (#463)', () => {
     const kit = setup();
     await kit.runner.run(event());
     expect(kit.origins.originOf).toHaveBeenCalledWith(TASK, {});
+    expect(kit.letters.lock).toHaveBeenCalledWith({}, LETTER);
     expect(kit.origins.participantsOfCreated).toHaveBeenCalledWith(
       { kind: 'letter', id: LETTER },
       {},

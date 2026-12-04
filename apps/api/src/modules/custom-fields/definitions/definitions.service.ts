@@ -10,7 +10,10 @@ import type {
   ReorderCustomFieldsBody,
   UpdateCustomFieldBody,
 } from '@nodus/contracts';
-import { CUSTOM_FIELD_LIMITS, ErrorCode } from '@nodus/contracts';
+import { CUSTOM_FIELD_LIMITS, ErrorCode, OUTGOING_FIELD_IDS } from '@nodus/contracts';
+
+/** Системные атрибуты исходящих писем, на которые жёстко завязаны маршрут и фильтры (BIZ-14). */
+const PROTECTED_OUTGOING_FIELD_IDS = new Set<string>(Object.values(OUTGOING_FIELD_IDS));
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -365,6 +368,15 @@ export class DefinitionsService {
       const definition = await this.definitions.findById(id, tx);
       if (!definition) {
         throw DomainException.notFound('Custom field not found', { definitionId: id });
+      }
+      // Системные атрибуты исходящего письма (согласующие, подписанты, подписанты компании)
+      // нельзя удалить: на них завязаны кнопки маршрута и очередь подписи (BIZ-14).
+      if (PROTECTED_OUTGOING_FIELD_IDS.has(id)) {
+        throw new DomainException(
+          ErrorCode.CONFLICT,
+          'System correspondence custom field cannot be deleted',
+          { definitionId: id },
+        );
       }
       // Слоты форм мест снимаем СИНХРОННО, до коммита удаления (#646):
       // обработчик outbox асинхронен (до 1 с), а required-слот удалённого

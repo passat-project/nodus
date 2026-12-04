@@ -14,6 +14,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
+import { NotificationsService } from '../notifications.service.js';
 
 /**
  * Шаг «Уведомить» (#634): `workflow.step_notice` пишет журнал уведомлений —
@@ -33,6 +34,7 @@ export class WorkflowStepNoticeHandler {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     private readonly logger: PinoLogger,
+    private readonly notifications: NotificationsService,
   ) {
     this.logger.setContext(WorkflowStepNoticeHandler.name);
   }
@@ -75,6 +77,8 @@ export class WorkflowStepNoticeHandler {
         tx,
       );
       for (const row of created) {
+        // Режим «Не беспокоить» (#1142, аудит BIZ-07): журнал пишется, но живой тост гасится.
+        const silent = !(await this.notifications.shouldDeliver(row.user_id, row.priority));
         await this.eventBus.emit(
           tx,
           NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
@@ -92,6 +96,7 @@ export class WorkflowStepNoticeHandler {
               threadRootId: null,
               preview: row.preview,
               actorName: null,
+              silent,
             },
             attempt: 0,
             seq: Number(row.seq),

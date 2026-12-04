@@ -53,6 +53,9 @@ export class LetterAssignmentMembersRunner {
   ): Promise<void> {
     const origin = await this.origins.originOf(taskId, tx);
     if (!origin || origin.kind !== 'letter') return;
+    // Блокируем строку письма на время пересборки участников (DATA-08):
+    // параллельные события создания/передачи поручений не ломают набор `task`.
+    await this.letters.lock(tx, origin.id);
     const people = await this.origins.participantsOfCreated({ kind: 'letter', id: origin.id }, tx);
     const { added, removed } = await this.letters.replaceParticipants(
       tx,

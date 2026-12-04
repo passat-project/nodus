@@ -27,6 +27,8 @@ const REF_KIND_BY_FIELD_TYPE: Readonly<Partial<Record<CustomFieldType, string>>>
   task: 'task',
   letter: 'letter',
   node: 'node',
+  // Ссылка на строку реестра подставляется в формулу названия по заголовку строки (BIZ-13).
+  registry_row: 'registry_row',
 };
 
 /**

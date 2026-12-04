@@ -114,10 +114,11 @@ export class TaskEditService {
       if (body.projectId) {
         await this.projects.assertTaskProjectVisible(user, body.projectId);
         const assignee = body.assigneeId ?? row.assigneeId;
+        // Наблюдатель прав на задачу не получает — проверяем только соисполнителей, как под локом ниже (BIZ-13).
         await this.projects.assertMembersAllowed(body.projectId, [
           row.creatorId,
           assignee,
-          ...row.participants.map((p) => p.userId),
+          ...row.participants.filter((p) => p.role === 'coexecutor').map((p) => p.userId),
         ]);
       }
     }
@@ -173,13 +174,15 @@ export class TaskEditService {
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
       }
+      if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
+        // Сначала добавляем нового ответственного, затем снимаем прежнего (DATA-08),
+        // чтобы открытый сбор с одним участником не закрылся преждевременно как пустой.
+        await this.press.syncAdded(tx, 'task', id, body.assigneeId);
+      }
       if (changingAssignee) {
         // Прежний ответственный уходит из сбора, если его больше не даёт
         // источник кнопки; если он остался соисполнителем — останется.
         await this.press.syncRemoved(tx, 'task', id, [fresh.assigneeId], user);
-      }
-      if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
-        await this.press.syncAdded(tx, 'task', id, body.assigneeId);
       }
       // Смена стадии не должна обходить сбор (#434): раунд по настройке
       // текущей стадии стартует здесь, в мутации, а не при чтении карточки.

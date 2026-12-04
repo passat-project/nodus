@@ -1,4 +1,8 @@
+import { Logger } from '@nestjs/common';
 import { customFieldIdOfKey } from '@nodus/contracts';
+
+/** Логгер пропуска удалённых атрибутов в шаге записи полей (BIZ-14). */
+const stepWriteLogger = new Logger('StepWriteValues');
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { StepFieldValues } from '../../../../core/ports/workflow-step-target.port.js';
@@ -39,6 +43,14 @@ export async function stepWriteValues(
   for (const write of writes) {
     const fieldId = customFieldIdOfKey(write.field);
     const definition = fieldId !== null ? definitions.get(fieldId) : undefined;
+    // Кастомный атрибут могли удалить после настройки кнопки/правила (BIZ-14):
+    // пропускаем запись в удалённое поле с предупреждением, чтобы не ломать переход 422.
+    if (fieldId !== null && !definition) {
+      stepWriteLogger.warn(
+        `Пропущена запись в удалённый атрибут ${fieldId} при выполнении шага для ${ctx.host.kind}:${ctx.host.id}`,
+      );
+      continue;
+    }
     let value: unknown;
     if (write.value.kind === 'value') {
       value = write.value.value;
