@@ -24,6 +24,9 @@ for dir in $(ls apps/api/prisma/migrations | sort); do
   # держатся фикстуры старой модели этого replay — в цепочку не входит:
   # воспроизводится только эффект #806 на модели своего времени.
   [ "$dir" = "20261127090000_positions_hard_delete" ] && continue
+  # Этап 2 #1060 снимает legal-колонки users — фикстуры старой модели #806
+  # вставляют legal_position_id, поэтому в replay не входит.
+  [ "$dir" = "20261206110000_remove_legal_employee_fields" ] && continue
   "${PG[@]}" -d "$DB" -1 -f - < "apps/api/prisma/migrations/$dir/migration.sql"
   "${PG[@]}" -d "$EMPTY_DB" -1 -f - < "apps/api/prisma/migrations/$dir/migration.sql"
 done

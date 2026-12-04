@@ -141,6 +141,8 @@ export async function setupRolesFixture() {
     adminRoleId: admin.id,
     roleIds,
     api: chat.api,
+    /** Пересобрать access-токен по фактическим правам (после смены ролей). */
+    mint,
     /** Роль прогона через POST (боевой путь создания). */
     async createRole(name: string, permissions: Permission[]): Promise<string> {
       const response = await chat.api(fixture.users.manager, 'POST', '/directory/roles', {
