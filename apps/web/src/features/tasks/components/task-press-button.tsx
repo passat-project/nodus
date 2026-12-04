@@ -4,6 +4,7 @@ import type { PressEntryView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
@@ -61,12 +62,13 @@ function PressStatusContent({
                 />
               ))}
               {participants.length > 5 ? (
-                <span
-                  className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-muted text-[9px] font-medium text-muted-foreground ring-2 ring-popover"
+                <CountBadge
+                  count={participants.length - 5}
+                  size="xs"
+                  tone="muted"
                   title={`${ui.tasks.press.moreParticipants} ${participants.length - 5}`}
-                >
-                  +{participants.length - 5}
-                </span>
+                  className="ring-2 ring-popover"
+                />
               ) : null}
             </span>
           ) : null}

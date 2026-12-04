@@ -6,6 +6,8 @@ import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { entityPickerRowClass } from '../../../shared/ui/entity-picker-popover.js';
+
 /**
  * Автокомплит сотрудника (textbox с подсказками — та же модель и тот же
  * указательный гард Radix Popover, что у CounterpartyCombobox/FilterCombobox):
@@ -122,12 +124,12 @@ export function EmployeeCombobox({
         // Фокус остаётся в поле ввода: без guard'а Radix переносил фокус в
         // список, и после первой буквы ввод уходил из поля (#768).
         onOpenAutoFocus={(event) => event.preventDefault()}
-        className="w-(--radix-popover-trigger-width) overflow-hidden p-1"
+        className="max-h-[min(15rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) overflow-hidden p-1"
         onPointerDown={() => {
           fromPointer.current = true;
         }}
       >
-        <div className="max-h-60 overflow-y-auto">
+        <div className="max-h-[min(15rem,var(--radix-popover-content-available-height))] overflow-y-auto">
           {filtered.length === 0 && (
             <span className="block px-2 py-1.5 text-xs text-muted-foreground">
               {ui.filters.notFound}
@@ -138,7 +140,7 @@ export function EmployeeCombobox({
               key={user.id}
               type="button"
               onClick={() => choose(user.id)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className={entityPickerRowClass(user.id === value)}
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{user.displayName}</span>

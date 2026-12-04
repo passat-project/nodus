@@ -79,6 +79,7 @@ export function DepartmentDeputiesField({
         excludeIds={excludeIds}
         onToggle={(userId) => onToggle(userId)}
         ariaLabel={`${ui.common.add}: ${ariaLabel}`}
+        width="inline"
       >
         <button
           type="button"

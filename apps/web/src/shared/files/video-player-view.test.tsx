@@ -57,7 +57,7 @@ describe('VideoPlayerView — кинозал видео (#787)', () => {
     // Закрытие — плашка нашего скругления с обводкой, а не голый ghost-крестик
     // впритык к кнопкам окна (замечание владельца 24.11.2026).
     const close = screen.getByRole('button', { name: ui.files.close });
-    expect(close.className).toContain('size-9');
+    expect(close.className).toContain('size-[2.2rem]');
     expect(close.className).toContain('border-white/15');
     expect(close.className).not.toContain('rounded-full');
   });

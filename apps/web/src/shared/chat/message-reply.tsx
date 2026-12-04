@@ -108,7 +108,7 @@ export function MessageReplyButton({ mine }: { mine: boolean }) {
           // владельца 13.11.2026: при наведении цвет не меняется) — только
           // cursor: pointer; клавиатурный фокус виден рингом. Ширина по тексту,
           // на узком пузыре — max-w-full с усечением и паддингами px-2.
-          'pointer-events-none max-w-full cursor-pointer truncate rounded-md bg-bubble-in px-2 py-px text-xs leading-none whitespace-nowrap text-bubble-in-foreground',
+          'pointer-events-none max-w-full cursor-pointer truncate rounded-md bg-bubble-in px-2 pt-px pb-px text-xs leading-none whitespace-nowrap text-bubble-in-foreground',
           'opacity-0 transition-opacity duration-150',
           'group-hover/bubble:pointer-events-auto group-hover/bubble:opacity-100',
           'focus-visible:pointer-events-auto focus-visible:ring-1 focus-visible:ring-ring/30 focus-visible:opacity-100 focus-visible:outline-none',

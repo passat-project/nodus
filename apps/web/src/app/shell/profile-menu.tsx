@@ -59,7 +59,7 @@ export function ProfileMenu() {
             userId={user?.id}
             name={user?.displayName ?? ''}
             decorative
-            className="size-7 shrink-0 ring-1 ring-primary/60"
+            className="size-[1.8rem] shrink-0 ring-1 ring-primary/60"
           />
         </button>
       </DropdownMenuTrigger>

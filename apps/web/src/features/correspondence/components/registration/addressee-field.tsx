@@ -10,6 +10,7 @@ import { useUsersSearch } from '../../../../shared/api/users-list.js';
 import { withoutPatronymic } from '../../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../../shared/ui/person-avatar.js';
 import { useActiveOption } from '../../../../shared/ui/use-active-option.js';
+import { entityPickerRowClass } from '../../../../shared/ui/entity-picker-popover.js';
 import { useLetterResolvers } from '../../api/letters-queries.js';
 
 /**
@@ -90,11 +91,7 @@ export function AddresseeField({
         data-active={index === nav.active || undefined}
         onClick={() => choose(user)}
         onPointerMove={() => nav.setActive(index)}
-        className={cn(
-          'flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm hover:bg-accent/60',
-          index === nav.active && 'bg-accent/60',
-          selected ? 'text-port' : 'text-secondary-foreground',
-        )}
+        className={cn(entityPickerRowClass(selected), index === nav.active && 'bg-accent/60')}
       >
         <PersonAvatar
           name={user.displayName}
@@ -177,11 +174,12 @@ export function AddresseeField({
       </PopoverAnchor>
       <PopoverContent
         align="start"
+        collisionPadding={8}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="w-(--radix-popover-anchor-width) p-1"
+        className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1"
       >
         {/* Фиксированная высота зоны списка — поповер не прыгает при поиске. */}
         <div ref={listRef} role="listbox" aria-label={ariaLabel} className="h-64 overflow-y-auto">

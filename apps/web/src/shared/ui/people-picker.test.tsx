@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
@@ -20,7 +20,9 @@ describe('PeoplePicker: поиск при повторном открытии', 
   it('сбрасывается после выбора в одиночном режиме', () => {
     render(
       <PeoplePicker selectedIds={[]} onToggle={() => vi.fn()} ariaLabel="Исполнитель">
-        <button type="button">Открыть</button>
+        <button type="button" aria-label="Исполнитель">
+          Открыть
+        </button>
       </PeoplePicker>,
     );
 
@@ -29,7 +31,7 @@ describe('PeoplePicker: поиск при повторном открытии', 
     fireEvent.change(search, { target: { value: 'Ив' } });
     expect((search as HTMLInputElement).value).toBe('Ив');
 
-    fireEvent.click(screen.getByRole('button', { name: /Иванов Иван/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Иванов Иван/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Исполнитель' }));
 
     expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');

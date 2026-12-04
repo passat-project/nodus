@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+﻿import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { useDndContext, useDroppable } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
@@ -111,11 +111,11 @@ export function BoardColumn({
         {chipOverride ?? (
           <span
             className={cn(
-              'inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-label-sm font-semibold tracking-wide uppercase select-none',
+              'inline-flex h-[1.2rem] max-w-full items-center gap-1 rounded-md border px-1.5 optical-center text-label-sm font-semibold tracking-wide uppercase select-none',
               tone.chip,
             )}
           >
-            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
+            <span aria-hidden className={cn('size-[0.3rem] shrink-0 rounded-full', tone.dot)} />
             <span className="truncate">{stage.name}</span>
           </span>
         )}

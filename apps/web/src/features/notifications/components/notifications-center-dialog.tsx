@@ -2,6 +2,7 @@ import { Search, X } from 'lucide-react';
 import { useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 
@@ -13,7 +14,6 @@ import {
   useNotificationSummary,
 } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
-import { formatCount } from '../model/group-notifications.js';
 import { NotificationDndPopover } from './notification-dnd-popover.js';
 import { NotificationReader } from './notification-reader.js';
 import { NotificationsFeed, type NotificationsFeedMode } from './notifications-feed.js';
@@ -100,9 +100,7 @@ export function NotificationsCenterDialog() {
                   {ui.notifications.centerTitle}
                 </span>
                 {attentionCount > 0 ? (
-                  <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-4xl bg-danger px-1.5 font-mono text-[11px] leading-none font-semibold text-danger-foreground tabular-nums">
-                    {formatCount(attentionCount)}
-                  </span>
+                  <CountBadge count={attentionCount} size="sm" tone="danger" />
                 ) : null}
               </div>
 

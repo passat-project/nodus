@@ -7,6 +7,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/pop
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useDebouncedValue } from '../lib/use-debounced-value.js';
+import { entityPickerRowClass } from '../ui/entity-picker-popover.js';
 import { useActiveOption } from '../ui/use-active-option.js';
 import { useCreateCounterparty } from './mutations.js';
 import { useCounterpartyOptions, useSimilarCounterparties } from './queries.js';
@@ -129,11 +130,7 @@ export function CounterpartyCombobox({
 
   const archivedSimilar = similarOnly.filter((m) => m.archivedAt !== null);
   const optionClass = (index: number, selected: boolean) =>
-    cn(
-      'flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm hover:bg-accent/60',
-      index === nav.active && 'bg-accent/60',
-      selected ? 'text-port' : 'text-secondary-foreground',
-    );
+    cn(entityPickerRowClass(selected), index === nav.active && 'bg-accent/60');
 
   return (
     <Popover
@@ -198,11 +195,12 @@ export function CounterpartyCombobox({
       </PopoverAnchor>
       <PopoverContent
         align="start"
+        collisionPadding={8}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="max-h-72 w-(--radix-popover-anchor-width) overflow-y-auto p-1"
+        className="max-h-[min(18rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1"
       >
         <div ref={listRef} role="listbox" aria-label={ariaLabel}>
           {entries.map((entry, index) => {

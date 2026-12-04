@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+﻿import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Funnel, Search, X } from 'lucide-react';
 import { SEARCH_LIMITS, ui, type SearchRequest } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -328,7 +328,9 @@ export function ChatSearchPanel({
                       aria-pressed={labels.includes(emoji)}
                       aria-label={emoji}
                       className={cn(
-                        'rounded-full px-2 py-0.5 text-sm leading-none transition-colors',
+                        // Эмодзи — не текст с cap-высотой: optical-center его
+                        // обрезал; центр даёт inline-flex с фиксированной высотой.
+                        'inline-flex h-[1.4rem] min-w-[1.4rem] items-center justify-center rounded-full px-2 text-sm leading-none transition-colors',
                         labels.includes(emoji)
                           ? 'bg-info-soft/60 text-info ring-1 ring-info/40'
                           : 'bg-muted text-muted-foreground hover:text-foreground',
