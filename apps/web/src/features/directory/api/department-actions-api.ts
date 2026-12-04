@@ -48,12 +48,15 @@ export function useDeleteDepartment(kind: OrgUnitKind) {
   });
 }
 
-/** Перевод сотрудника в подразделение: PATCH карточки; сервер снимает старую
- *  руководящую роль, пересчитывает `managerId` и отзывает access-токены. */
-export function useTransferEmployee() {
+/** Перевод сотрудника в подразделение и убирание из него (#881, #883): PATCH
+ *  карточки; сервер снимает старую руководящую роль, пересчитывает `managerId`
+ *  и отзывает access-токены. `null` — «без подразделения» (главная карточка
+ *  компании); текст успеха настраивается — убирание говорит «убран», не
+ *  «переведён». */
+export function useTransferEmployee(options?: { successMessage?: string }) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ userId, departmentId }: { userId: string; departmentId: string }) =>
+    mutationFn: ({ userId, departmentId }: { userId: string; departmentId: string | null }) =>
       api<UserCard>(`/directory/users/${userId}`, {
         method: 'PATCH',
         body: { departmentId } satisfies UpdateUserDto,
@@ -76,7 +79,7 @@ export function useTransferEmployee() {
       toastApiError(error);
     },
     onSuccess: () => {
-      toast.success(ui.employees.transferEmployeeDone);
+      toast.success(options?.successMessage ?? ui.employees.transferEmployeeDone);
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });

@@ -16,7 +16,7 @@ export const employeesStrings = {
   noDepartmentsHint: 'Создайте первое подразделение — структура появится на канвасе',
   departmentsLoadError: 'Не удалось загрузить подразделения',
   noHead: 'Руководитель не назначен',
-  panelHeads: 'Руководители',
+  panelHead: 'Руководитель',
   departmentActions: 'Действия с подразделением',
   emptyDepartment: 'В подразделении пока никто не состоит',
   createDepartment: 'Создать подразделение',
@@ -39,6 +39,20 @@ export const employeesStrings = {
   transferEmployeeSubmit: 'Перевести',
   transferEmployeeDone: 'Сотрудник переведён',
   transferEmployeeEmpty: 'Нет активных сотрудников из других подразделений',
+  /* #883: действия администратора в строке сотрудника правой панели. */
+  employeeActions: 'Действия с сотрудником',
+  transferToDepartment: 'Перевести в другое подразделение',
+  transferToDepartmentTitle: 'Перевести в другое подразделение',
+  transferToDepartmentLeaderHint:
+    'Сотрудник руководит подразделением или является заместителем — при переводе роль снимется, подразделение останется без него.',
+  removeFromDepartment: 'Убрать из подразделения',
+  removeFromDepartmentTitle: 'Убрать из подразделения?',
+  removeFromDepartmentText:
+    'Сотрудник перейдёт в «Подчинённые» главной карточки компании — без подразделения.',
+  removeFromDepartmentLeaderText:
+    'Сотрудник — руководитель или заместитель этого подразделения: роль снимется, он перейдёт в «Подчинённые» главной карточки компании.',
+  removeFromDepartmentConfirm: 'Убрать',
+  removeFromDepartmentDone: 'Сотрудник убран из подразделения',
   fieldDepartmentName: 'Название',
   fieldHead: 'Руководитель',
   fieldDeputy: 'Заместитель',

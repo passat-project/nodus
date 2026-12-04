@@ -50,13 +50,14 @@ const users = [
 ];
 const activeIds = new Set([DEPARTMENT_ID]);
 
-describe('группы панели подразделения (#768)', () => {
-  it('руководители и активные подчинённые без дублей; уволенные не входят', () => {
+describe('группы панели подразделения (#768, вердикт 03.12.2026)', () => {
+  it('руководитель, заместители и подчинённые — отдельные группы, без дублей', () => {
     const groups = structurePanelGroups(node, users, {
       mainCard: false,
       activeDepartmentIds: activeIds,
     });
-    expect(groups.heads.map((user) => user.id)).toEqual([HEAD_ID, DEPUTY_ID]);
+    expect(groups.head?.id).toBe(HEAD_ID);
+    expect(groups.deputies.map((user) => user.id)).toEqual([DEPUTY_ID]);
     expect(groups.subordinates.map((user) => user.id)).toEqual(['member']);
   });
 
@@ -68,13 +69,36 @@ describe('группы панели подразделения (#768)', () => {
     expect(groups.subordinates.map((user) => user.id)).toEqual(['member', 'orphan', 'archived']);
   });
 
-  it('поиск фильтрует обе группы по ФИО и должности', () => {
+  it('поиск фильтрует все три группы по ФИО и должности', () => {
     const groups = structurePanelGroups(node, users, {
       mainCard: true,
       activeDepartmentIds: activeIds,
       query: 'инженер',
     });
-    expect(groups.heads).toEqual([]);
+    expect(groups.head).toBeNull();
+    expect(groups.deputies).toEqual([]);
     expect(groups.subordinates.map((user) => user.id)).toEqual(['member']);
+  });
+
+  it('повтор id зама и руководитель в списке замов не плодят строк', () => {
+    const groups = structurePanelGroups(
+      { ...node, deputyIds: [DEPUTY_ID, DEPUTY_ID, HEAD_ID] },
+      users,
+      { mainCard: false, activeDepartmentIds: activeIds },
+    );
+    expect(groups.head?.id).toBe(HEAD_ID);
+    expect(groups.deputies.map((user) => user.id)).toEqual([DEPUTY_ID]);
+  });
+
+  it('уволенный руководитель группу не показывает', () => {
+    const withoutHead = users.map((user) =>
+      user.id === HEAD_ID ? { ...user, status: 'deactivated' as const } : user,
+    );
+    const groups = structurePanelGroups(node, withoutHead, {
+      mainCard: false,
+      activeDepartmentIds: activeIds,
+    });
+    expect(groups.head).toBeNull();
+    expect(groups.deputies.map((user) => user.id)).toEqual([DEPUTY_ID]);
   });
 });
