@@ -66,6 +66,8 @@ export class VoiceRecorderEngine {
   private mime = 'audio/webm';
   private draft: VoiceRecordingDraft | null = null;
   private stopping = false;
+  /** Монотонный номер сессии записи: отсекает устаревший `getUserMedia` после `discard()` (PERF-08). */
+  private sessionSeq = 0;
 
   /** Запустить запись нового сегмента (с нуля или дозапись после паузы). */
   async start(callbacks: RecorderCallbacks): Promise<void> {
@@ -79,6 +81,7 @@ export class VoiceRecorderEngine {
     const picked = selectVoiceMimeType();
     if (!picked) throw new Error('unsupported');
 
+    const seq = ++this.sessionSeq;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -90,6 +93,19 @@ export class VoiceRecorderEngine {
       });
     } catch (error) {
       throw new Error(classifyMicError(error), { cause: error });
+    }
+
+    // Если пока запрашивали микрофон, запись отменили или перезапустили —
+    // сразу закрываем все аудио-треки, чтобы индикатор микрофона не зависал (PERF-08).
+    if (seq !== this.sessionSeq) {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // Игнорируем сбой остановки уже закрытого трека.
+        }
+      }
+      return;
     }
 
     this.mediaStream = stream;
@@ -207,6 +223,8 @@ export class VoiceRecorderEngine {
 
   /** Полностью сбросить запись, освободить микрофон и удалить локальный черновик. */
   discard(): void {
+    // Инвалидируем незавершённый вызов `start()` до освобождения ресурсов (PERF-08).
+    this.sessionSeq += 1;
     this.stopTimer();
     if (this.recorder && this.recorder.state !== 'inactive') {
       try {

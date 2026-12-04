@@ -61,8 +61,9 @@ export function NodeKindScreen({
   const kindsQuery = useNodeKinds();
   const kinds = kindsQuery.data ?? [];
   const kind = kinds.find((entry) => entry.id === kindId) ?? null;
-  const permissions = useAuthStore((s) => s.user?.permissions ?? []);
-  const canSetup = permissions.includes(Permission.PROJECT_SETUP_MANAGE);
+  // Возвращаем ссылку из стора без создания нового массива `[]` на каждом рендере (PERF-07).
+  const canSetup =
+    useAuthStore((s) => s.user?.permissions)?.includes(Permission.PROJECT_SETUP_MANAGE) ?? false;
   const canManageWorkflows = useCanManageWorkflows();
 
   // Идентификатор пропал (справочник перечитан без него) — откат к умолчанию.

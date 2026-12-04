@@ -140,27 +140,35 @@ function useDropCard(): (target: TypeSettingsTarget) => void {
  */
 export function TypeSettingsHost() {
   const target = useTypeSettingsStore((s) => s.target);
+  // Пока окно настроек закрыто, списки типов не запрашиваем — избегаем 3 фоновых
+  // запросов у всех 170 сотрудников на старте портала (аудит PERF-15).
+  if (!target) return null;
+  return <TypeSettingsDialogBody target={target} />;
+}
+
+/** Содержимое окна настроек типа: монтируется и грузит списки только при открытии окна. */
+function TypeSettingsDialogBody({ target }: { target: TypeSettingsTarget }) {
   const dropCard = useDropCard();
-  const permissions = useAuthStore((s) => s.user?.permissions ?? []);
-  const canSetup = permissions.includes(Permission.PROJECT_SETUP_MANAGE);
+  // Селектор возвращает ссылку из стора без создания нового `[]` на каждом рендере (PERF-07).
+  const canSetup =
+    useAuthStore((s) => s.user?.permissions)?.includes(Permission.PROJECT_SETUP_MANAGE) ?? false;
 
   const process = useProcessTypes('include');
   const projects = useProjectTypes(true);
   const kinds = useNodeKinds();
   const processType =
-    target?.kind === 'process-type'
+    target.kind === 'process-type'
       ? process.data?.find((entry) => entry.id === target.id)
       : undefined;
   const projectType =
-    target?.kind === 'project-type'
+    target.kind === 'project-type'
       ? projects.data?.find((entry) => entry.id === target.id)
       : undefined;
   const kind =
-    target?.kind === 'node-kind' ? kinds.data?.find((entry) => entry.id === target.id) : undefined;
+    target.kind === 'node-kind' ? kinds.data?.find((entry) => entry.id === target.id) : undefined;
   // Сущность окна пропала, пока оно было открыто (архив из другого окна
   // браузера) — пустого окна не держим.
   const missing =
-    target !== null &&
     !processType &&
     !projectType &&
     !kind &&
@@ -172,7 +180,6 @@ export function TypeSettingsHost() {
   }, [missing]);
 
   const archived = (id: string) => {
-    if (!target) return;
     useTypeSettingsStore.getState().closeSettings();
     dropCard({ kind: target.kind, id });
   };

@@ -402,9 +402,11 @@ export function leaveConversation(conversationId: string): void {
 }
 
 function emitJoin(conversationId: string): void {
-  socket?.emit('conv:join', { conversationId }, (ack: { ok?: boolean } | null) => {
-    if (!ack?.ok) {
-      // Отказ (не член / лимит) — не держим в карте пере-join.
+  socket?.emit('conv:join', { conversationId }, (ack: { ok?: boolean; error?: string } | null) => {
+    // При временной недоступности шлюза/БД (`unavailable`) оставляем беседу в
+    // наборе переподписки, чтобы после восстановления связи join повторился (OPS-06).
+    if (!ack?.ok && ack?.error !== 'unavailable') {
+      // Постоянный отказ (не член / лимит) — не держим в карте пере-join.
       joinedConversations.delete(conversationId);
     }
   });

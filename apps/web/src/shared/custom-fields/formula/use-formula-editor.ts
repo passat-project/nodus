@@ -120,7 +120,10 @@ export function useFormulaEditor({
     setEmpty(tokens.every((token) => token.type === 'text' && token.text.trim().length === 0));
   }, []);
 
-  const dialogs = useFormulaDialogs({ rootRef, chipsRef, refresh });
+  const markDirty = useCallback(() => {
+    dirtyRef.current = true;
+  }, []);
+  const dialogs = useFormulaDialogs({ rootRef, chipsRef, refresh, onMutate: markDirty });
   const { autocomplete, updateAutocomplete, closeAutocomplete, consumeWord } =
     useFormulaAutocomplete({ ownDefinitions: ownSources });
 

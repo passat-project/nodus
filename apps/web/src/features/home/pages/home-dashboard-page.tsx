@@ -42,8 +42,9 @@ import { useWideLayoutPreference } from '../model/use-wide-layout-preference.js'
  *   Undo/Redo, сохранение с проверкой ревизии (`409` → диалог обновления) и сброс.
  */
 export function HomeDashboardPage() {
-  const permissions = useAuthStore((s) => s.user?.permissions ?? []);
-  const canEdit = permissions.includes(Permission.HOME_MANAGE);
+  // Возвращаем примитив из селектора без создания нового массива `[]` (PERF-07).
+  const canEdit =
+    useAuthStore((s) => s.user?.permissions)?.includes(Permission.HOME_MANAGE) ?? false;
 
   const dashboardQuery = useHomeDashboard();
   const serverData = dashboardQuery.data;
