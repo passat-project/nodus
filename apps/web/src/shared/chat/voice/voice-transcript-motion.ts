@@ -53,8 +53,10 @@ export function animateTranscriptPanel(
 ): () => void {
   const durationMs = expand ? EXPAND_DURATION_MS : COLLAPSE_DURATION_MS;
   const startH = outer.getBoundingClientRect().height;
-  // Дробная высота (масштаб интерфейса 1.25): финальное `auto` совпадает до долей пикселя.
-  const endH = expand ? inner.getBoundingClientRect().height : 0;
+  // Целая высота в покое (`ceil` — ничего не обрезается): браузер прокручивает
+  // ленту на целые пиксели, и дробная высота ставила раскрытый пузырь у дна
+  // на 0,5 px выше свёрнутого — хвостик «подпрыгивал» (замер по кадрам, #1241).
+  const endH = expand ? transcriptRestHeight(inner) : 0;
 
   /** Пока true — анимация ведёт `scrollTop`; жест читателя забирает прокрутку себе. */
   let scrollOwned = true;
@@ -91,11 +93,12 @@ export function animateTranscriptPanel(
     writeScroll(eased);
   };
 
-  /** Финальное состояние покоя и возврат прокрутки ленте. */
+  /** Финальное состояние покоя (целая высота, не `auto`) и возврат прокрутки ленте. */
   const settle = (): void => {
-    outer.style.height = expand ? 'auto' : '0px';
+    outer.style.height = `${endH}px`;
     inner.style.opacity = expand ? '1' : '0';
     writeScroll(1);
+    delete outer.dataset.animating;
     hold?.release();
   };
 
@@ -105,6 +108,7 @@ export function animateTranscriptPanel(
   }
 
   outer.style.height = `${startH}px`;
+  outer.dataset.animating = 'true';
   let frame = 0;
   let startedAt: number | null = null;
   const step = (now: number): void => {
@@ -124,6 +128,17 @@ export function animateTranscriptPanel(
   return () => {
     if (frame !== 0) window.cancelAnimationFrame(frame);
     frame = 0;
+    delete outer.dataset.animating;
     hold?.release();
   };
+}
+
+/**
+ * Высота раскрытого блока в покое — целые CSS-пиксели с округлением вверх
+ * (содержимое не обрезается, запас < 1 px невидим). Целая высота меняет
+ * высоту ленты на целое число пикселей, поэтому у дна низ пузыря стоит на одном
+ * и том же месте в раскрытом и свёрнутом виде.
+ */
+export function transcriptRestHeight(inner: HTMLElement): number {
+  return Math.ceil(inner.getBoundingClientRect().height - 0.01);
 }

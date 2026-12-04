@@ -4,7 +4,7 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { copyTextToClipboard } from './voice-clipboard.js';
-import { animateTranscriptPanel } from './voice-transcript-motion.js';
+import { animateTranscriptPanel, transcriptRestHeight } from './voice-transcript-motion.js';
 
 /** Максимальная высота видимой области текста при включённом скролле (px). */
 const MAX_TRANSCRIPT_HEIGHT_PX = 320;
@@ -50,6 +50,9 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
   /** Отмена идущей анимации (новый клик посреди движения, размонтирование). */
   const cancelMotionRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(false);
+  /** Актуальное `expanded` для наблюдателя размера (без переподписки). */
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
 
   useEffect(() => {
     return () => {
@@ -73,13 +76,24 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
     wrapEl.style.paddingRight = needScroll ? '6px' : '';
   }, []);
 
-  /** Следим за сменой ширины текста (ресайз окна) для пересчёта скролла. */
+  /**
+   * Следим за сменой размера текста (ресайз окна): пересчёт скролла и целой
+   * высоты раскрытого блока в покое (во время анимации высотой владеет она).
+   */
   useLayoutEffect(() => {
-    measureScrollable();
-    const textEl = textRef.current;
-    if (!textEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measureScrollable);
-    observer.observe(textEl);
+    const syncRestHeight = (): void => {
+      measureScrollable();
+      const outer = outerRef.current;
+      const inner = innerRef.current;
+      if (!outer || !inner || !expandedRef.current || outer.dataset.animating) return;
+      const next = `${transcriptRestHeight(inner)}px`;
+      if (outer.style.height !== next) outer.style.height = next;
+    };
+    syncRestHeight();
+    const innerEl = innerRef.current;
+    if (!innerEl || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncRestHeight);
+    observer.observe(innerEl);
     return () => observer.disconnect();
   }, [text, measureScrollable]);
 
@@ -94,7 +108,7 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
 
     if (!mountedRef.current) {
       mountedRef.current = true;
-      outer.style.height = expanded ? 'auto' : '0px';
+      outer.style.height = expanded ? `${transcriptRestHeight(inner)}px` : '0px';
       inner.style.opacity = expanded ? '1' : '0';
       return;
     }
