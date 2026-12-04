@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  CSV_EXPORT,
   ErrorCode,
-  LIST_SYSTEM_FIELDS_BY_ENTITY,
   LIST_VIEW_LIMITS,
   customFieldIdOfKey,
   listSystemFieldLabel,
@@ -12,14 +12,26 @@ import {
   type AuthUser,
   type CreateListExportBody,
   type CreateListExportResult,
+  type ListEntity,
   type ListExportStatus,
   type ListSystemField,
 } from '@nodus/contracts';
 
-import { buildCsv } from '../../core/lists/list-csv.js';
+import { assertExportColumns, dedupeExportColumns } from './list-export-columns.js';
+
+import { formatCsvLine } from '../../core/lists/list-csv.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
-import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
+import {
+  DOCUMENT_URL_TTL_SECONDS,
+  SignedUrlService,
+} from '../../core/crypto/signed-url.service.js';
+import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../core/ports/role-membership.port.js';
+import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -31,6 +43,14 @@ import {
   type ListExportSource,
 } from './list-export-source.port.js';
 import { ViewsExportQueue } from './views-export.queue.js';
+
+/** Фичефлаг модуля-владельца сущности экспорта (SEC-14, I10). */
+const ENTITY_FEATURE: Record<ListEntity, string> = {
+  task: 'tasks',
+  letter: 'correspondence',
+  folder: 'projects',
+  registry_row: 'registries',
+};
 
 /** Имя файла выгрузки: «Выгрузка (Задачи) 2026-11-27.csv». */
 function exportFileName(entity: string): string {
@@ -55,9 +75,13 @@ export class ListExportService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     private readonly signedUrls: SignedUrlService,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
   ) {}
 
   async create(user: AuthUser, body: CreateListExportBody): Promise<CreateListExportResult> {
+    await this.assertEntityEnabled(body.entity);
     const source = this.sourceOf(body.entity);
     // Папки живут только в рамке проекта — журнал/тип для них не существуют.
     if (body.entity === 'folder' && body.scope.kind !== 'project') {
@@ -77,7 +101,7 @@ export class ListExportService {
         422,
       );
     }
-    this.assertColumns(body);
+    assertExportColumns(body);
 
     const query: ListExportQuery = {
       entity: body.entity,
@@ -102,9 +126,16 @@ export class ListExportService {
       );
     }
     if (count <= LIST_VIEW_LIMITS.csvSyncRows) {
-      const { csv } = await this.build(user, query, body.columns);
-      const fileId = await this.saveFile(user.id, csv, body.entity);
-      return { status: 'done', fileId, url: this.signedUrls.fileContentUrl(fileId) };
+      const { buffer } = await this.build(user, query, body.columns);
+      const fileId = await this.saveFile(user.id, buffer, body.entity);
+      return {
+        status: 'done',
+        fileId,
+        url: this.signedUrls.fileContentUrl(fileId, {
+          version: 1,
+          ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
+        }),
+      };
     }
     const active = await this.repo.countActiveByUser(user.id);
     if (active >= LIST_VIEW_LIMITS.exportActivePerUser) {
@@ -143,7 +174,10 @@ export class ListExportService {
         return {
           status: 'done',
           fileId: row.fileId!,
-          url: this.signedUrls.fileContentUrl(row.fileId!),
+          url: this.signedUrls.fileContentUrl(row.fileId!, {
+            version: 1,
+            ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
+          }),
         };
       case 'failed':
         // Стабильная фраза без внутренностей исключения (сырой текст Prisma
@@ -156,22 +190,35 @@ export class ListExportService {
     }
   }
 
-  /** Исполнение фоновой задачи (воркер): CSV → файл → done; ошибка уходит в
-   * ретраи очереди, финальный отказ помечает воркер. */
+  /** Исполнение фоновой задачи (воркер): перепроверяет фичефлаг (SEC-14),
+   *  активность и свежие права автора (SEC-15), собирает CSV чанками. */
   async run(exportId: string): Promise<void> {
     const row = await this.repo.findById(exportId);
     if (!row || row.status === 'done') return;
     await this.repo.markRunning(exportId);
-    const actor: AuthUser = {
-      id: row.requestedBy,
-      permissions: (row.actorJson ?? []) as string[],
-    } as AuthUser;
+    const entity = row.entity as CreateListExportBody['entity'];
+    if (this.featureFlags && !(await this.featureFlags.isEnabled(ENTITY_FEATURE[entity]))) {
+      await this.markFailed(exportId);
+      return;
+    }
+    // SEC-15: уволенный сотрудник не должен получать фоновую выгрузку по замороженным правам.
+    if (this.profiles) {
+      const active = await this.profiles.filterActiveUserIds([row.requestedBy]);
+      if (!active.includes(row.requestedBy)) {
+        await this.markFailed(exportId);
+        return;
+      }
+    }
+    const permissions = this.roles
+      ? await this.roles.effectivePermissions(row.requestedBy)
+      : ((row.actorJson ?? []) as string[]);
+    const actor: AuthUser = { id: row.requestedBy, permissions } as AuthUser;
     const rawScope = (row.scopeJson ?? {}) as Record<string, unknown>;
     const { __letterJournal, ...cleanScope } = rawScope;
-    const { csv, rowCount } = await this.build(
+    const { buffer, rowCount } = await this.build(
       actor,
       {
-        entity: row.entity as CreateListExportBody['entity'],
+        entity,
         scope: cleanScope as CreateListExportBody['scope'],
         filter: row.filterJson as CreateListExportBody['filter'],
         sort: row.sortJson as CreateListExportBody['sort'],
@@ -179,13 +226,9 @@ export class ListExportService {
           ? { letterJournal: __letterJournal as CreateListExportBody['letterJournal'] }
           : {}),
       },
-      row.columnsJson as CreateListExportBody['columns'],
+      dedupeExportColumns(row.columnsJson as CreateListExportBody['columns']),
     );
-    const fileId = await this.saveFile(
-      row.requestedBy,
-      csv,
-      row.entity as CreateListExportBody['entity'],
-    );
+    const fileId = await this.saveFile(row.requestedBy, buffer, entity);
     await this.repo.markDone(exportId, fileId, rowCount);
   }
 
@@ -210,29 +253,24 @@ export class ListExportService {
     return source;
   }
 
-  /** Колонки: системное поле чужой сущности — 422 (ошибка вида); удалённый
-   * атрибут — колонка с пустыми значениями и пометкой в заголовке (список
-   * не ломается, #435). */
-  private assertColumns(body: CreateListExportBody): void {
-    const system = LIST_SYSTEM_FIELDS_BY_ENTITY[body.entity] as readonly string[];
-    for (const column of body.columns) {
-      if (customFieldIdOfKey(column.field) === null && !system.includes(column.field)) {
-        throw new DomainException(
-          ErrorCode.LIST_EXPORT_COLUMN_INVALID,
-          'Export column is not applicable to this entity',
-          { field: column.field },
-        );
-      }
+  /** Проверка фичефлага модуля-владельца сущности (SEC-14, I10). */
+  private async assertEntityEnabled(entity: ListEntity): Promise<void> {
+    if (!this.featureFlags) return;
+    if (!(await this.featureFlags.isEnabled(ENTITY_FEATURE[entity]))) {
+      throw DomainException.notFound('Feature is disabled');
     }
   }
 
-  /** CSV: заголовки — метки системных полей/имена атрибутов (удалённый —
-   * пометка), строки — значения источников в порядке колонок. */
+  /**
+   * Потоковая чанковая сборка CSV (SEC-15): вместо удержания массива 100k
+   * объектов строк и двойного `lines.join` буферизует компактные UTF-8 чанки.
+   */
   private async build(
     actor: AuthUser,
     query: ListExportQuery,
-    columns: CreateListExportBody['columns'],
-  ): Promise<{ csv: string; rowCount: number }> {
+    rawColumns: CreateListExportBody['columns'],
+  ): Promise<{ buffer: Buffer; rowCount: number }> {
+    const columns = dedupeExportColumns(rawColumns);
     const defs = await this.customFields.definitions();
     const defNames = new Map(defs.map((d) => [d.id, d.name]));
     const header = columns.map((column) => {
@@ -242,15 +280,25 @@ export class ListExportService {
       }
       return defNames.get(cfId) ?? listsStrings.removedFieldLabel;
     });
-    const rows: (string | number | null)[][] = [];
+    const chunks: Buffer[] = [Buffer.from(`${CSV_EXPORT.bom}${formatCsvLine(header)}`, 'utf8')];
+    let batch = '';
+    let batchCount = 0;
+    let rowCount = 0;
     for await (const row of this.sourceOf(query.entity).rows(actor, query)) {
-      rows.push(columns.map((column) => row.values[column.field] ?? null));
+      batch += formatCsvLine(columns.map((column) => row.values[column.field] ?? null));
+      batchCount += 1;
+      rowCount += 1;
+      if (batchCount >= 500) {
+        chunks.push(Buffer.from(batch, 'utf8'));
+        batch = '';
+        batchCount = 0;
+      }
     }
-    return { csv: buildCsv(header, rows), rowCount: rows.length };
+    if (batch.length > 0) chunks.push(Buffer.from(batch, 'utf8'));
+    return { buffer: Buffer.concat(chunks), rowCount };
   }
 
-  private async saveFile(ownerId: string, csv: string, entity: string): Promise<string> {
-    const bytes = Buffer.from(csv, 'utf8');
+  private async saveFile(ownerId: string, bytes: Buffer, entity: string): Promise<string> {
     const { fileId } = await this.storage.save(
       {
         ownerId,

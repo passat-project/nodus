@@ -52,7 +52,7 @@ export class TaskNumberHostProvider implements NumberHostProvider {
   ): Promise<NumberHostRecord[]> {
     const rows = await this.query.listNumberHosts(typeIds, tx);
     if (rows.length === 0) return [];
-    const contexts = await this.readerContext(tx, rows);
+    const contexts = await this.readerContext(tx, rows, actor);
     const viewer = await this.viewer.resolve(actor);
     const visible = await this.query.numberHostVisibleIds(
       rows.map((row) => row.id),
@@ -86,7 +86,7 @@ export class TaskNumberHostProvider implements NumberHostProvider {
       tx,
     );
     if (!visible.has(row.id)) return null;
-    const contexts = await this.readerContext(tx, [row]);
+    const contexts = await this.readerContext(tx, [row], actor);
     return {
       kind: 'task',
       id: row.id,
@@ -172,18 +172,46 @@ export class TaskNumberHostProvider implements NumberHostProvider {
       projectId: string | null;
       parentId: string | null;
     }[],
+    actor?: NumberActor,
   ): Promise<TaskNumberContext> {
     const projectIds = rows.flatMap((row) => (row.projectId ? [row.projectId] : []));
     const nodeIds = rows.flatMap((row) => (row.nodeId ? [row.nodeId] : []));
     const parentIds = rows.flatMap((row) => (row.parentId ? [row.parentId] : []));
-    const [contexts, parentValues] = await Promise.all([
+    const [contexts, parentValues, projectScope, visibleParents] = await Promise.all([
       this.projects.numberContext(projectIds, nodeIds, tx),
       this.query.customFieldsOf(parentIds, tx),
+      actor && projectIds.length > 0
+        ? this.projects.viewScopeFor(actor)
+        : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
+      actor && parentIds.length > 0
+        ? this.viewer
+            .resolve(actor)
+            .then((v) =>
+              this.query.numberHostVisibleIds(parentIds, visibleTasksWhere(v, 'all'), tx),
+            )
+        : Promise.resolve<Set<string> | null>(null),
     ]);
+    // SEC-09: скрытые от актора секретные проекты и невидимые родительские
+    // задачи не должны отдавать значения атрибутов в превью нумерации.
+    const hiddenProjects = new Set(projectScope.hiddenProjectIds);
     return {
-      projects: new Map(contexts.projects.map((project) => [project.id, project])),
-      nodes: new Map(contexts.nodes.map((node) => [node.id, node])),
-      parents: new Map([...parentValues].map(([id, values]) => [id, asValues(values)] as const)),
+      projects: new Map(
+        contexts.projects.map((project) => [
+          project.id,
+          hiddenProjects.has(project.id) ? { ...project, values: {} } : project,
+        ]),
+      ),
+      nodes: new Map(
+        contexts.nodes.map((node) => [
+          node.id,
+          hiddenProjects.has(node.projectId) ? { ...node, values: {} } : node,
+        ]),
+      ),
+      parents: new Map(
+        [...parentValues]
+          .filter(([id]) => !visibleParents || visibleParents.has(id))
+          .map(([id, values]) => [id, asValues(values)] as const),
+      ),
     };
   }
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   NOTIFICATION_EVENTS,
   WORKFLOW_EVENTS,
@@ -12,6 +12,18 @@ import { PinoLogger } from 'nestjs-pino';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import {
+  LETTER_VISIBILITY_READER,
+  type LetterVisibilityReader,
+} from '../../correspondence/ports/letter-visibility.port.js';
+import {
+  TASK_FORMULA_VALUES,
+  type TaskFormulaValues,
+} from '../../tasks/ports/task-formula-values.port.js';
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
@@ -35,6 +47,11 @@ export class WorkflowStepNoticeHandler {
     private readonly featureFlags: FeatureFlagService,
     private readonly logger: PinoLogger,
     private readonly notifications: NotificationsService,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+    @Optional() @Inject(TASK_FORMULA_VALUES) private readonly tasks?: TaskFormulaValues,
+    @Optional()
+    @Inject(LETTER_VISIBILITY_READER)
+    private readonly letters?: LetterVisibilityReader,
   ) {
     this.logger.setContext(WorkflowStepNoticeHandler.name);
   }
@@ -52,7 +69,15 @@ export class WorkflowStepNoticeHandler {
     const payload = parsed.data;
     // Сам себе шаг не уведомляет (канон taskNotices): нажавший мог попасть в
     // получатели через источник людей (поле «Сотрудник», роль записи).
-    const recipientIds = [...new Set(payload.recipientIds)].filter((id) => id !== event.actorId);
+    const candidates = [...new Set(payload.recipientIds)].filter((id) => id !== event.actorId);
+    if (candidates.length === 0) return;
+    // SEC-11: конфиденциальные письма/задачи, секретные проекты и ограниченные
+    // типы не должны утекать получателям без права просмотра самой записи.
+    const recipientIds = await this.filterVisibleRecipients(
+      payload.recordKind,
+      payload.recordId,
+      candidates,
+    );
     if (recipientIds.length === 0) return;
 
     await this.txRunner.run(async (tx) => {
@@ -105,5 +130,34 @@ export class WorkflowStepNoticeHandler {
         );
       }
     });
+  }
+
+  /**
+   * Отфильтровывает получателей, у которых нет права просмотра записи (SEC-11),
+   * чтобы шаг «Уведомить» не раскрывал текст и ID конфиденциальных писем/задач.
+   */
+  private async filterVisibleRecipients(
+    recordKind: 'task' | 'letter',
+    recordId: string,
+    candidates: readonly string[],
+  ): Promise<string[]> {
+    if (!this.roles) return [...candidates];
+    const checkTask = recordKind === 'task' && this.tasks?.visibleTaskIds;
+    const checkLetter = recordKind === 'letter' && this.letters?.visibleLetterIds;
+    if (!checkTask && !checkLetter) return [...candidates];
+
+    const allowed: string[] = [];
+    for (const userId of candidates) {
+      const permissions = await this.roles.effectivePermissions(userId);
+      const actor = { id: userId, permissions };
+      if (recordKind === 'task' && this.tasks?.visibleTaskIds) {
+        const visible = await this.tasks.visibleTaskIds([recordId], actor);
+        if (visible.has(recordId)) allowed.push(userId);
+      } else if (recordKind === 'letter' && this.letters?.visibleLetterIds) {
+        const visible = await this.letters.visibleLetterIds([recordId], actor);
+        if (visible.has(recordId)) allowed.push(userId);
+      }
+    }
+    return allowed;
   }
 }

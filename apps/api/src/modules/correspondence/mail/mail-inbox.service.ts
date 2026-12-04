@@ -111,8 +111,13 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
     await this.client.close();
   }
 
+  /** Приём почты активен только при включённых обоих флагах `correspondence` и `mail-reception` (SEC-14, I10). */
   private async armed(): Promise<boolean> {
-    return this.config.imapReady && (await this.flags.isEnabled('mail-reception'));
+    return (
+      this.config.imapReady &&
+      (await this.flags.isEnabled('correspondence')) &&
+      (await this.flags.isEnabled('mail-reception'))
+    );
   }
 
   /** Поднять соединение, если вооружено; выключили рубильник — suspend. */

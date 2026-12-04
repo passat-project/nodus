@@ -139,9 +139,10 @@ export class FormulaContextService {
           )
         : new Map<string, FormulaRecordData>();
 
+    // SEC-08: передаём actor, чтобы задачи ограниченных типов проверялись через visibleTasksWhere.
     const parent =
       needed.parent && host.parentId
-        ? await this.record('task', host.parentId, undefined, tx, cache)
+        ? await this.record('task', host.parentId, actor, tx, cache)
         : null;
 
     let overflowed = false;
@@ -241,10 +242,16 @@ export class FormulaContextService {
     const nearestFolder = (kindId: string) => nearestFolderOf(hostKind, host, nodes, kindId);
 
     const visibleParent = (): FormulaRecordData | null => {
-      // Р7 (в): родитель — только тот же проект и не конфиденциальный.
-      // Без проекта «своё дерево» не определено: личная задача не должна
-      // читать чужого родителя (участническая видимость безпроектных задач).
-      if (!parent || parent.confidential || host.projectId === null) return null;
+      // Р7 (в) + SEC-08: родитель — только тот же проект, не конфиденциальный,
+      // а без актора (фоновый пересчёт общей ячейки) — также не ограниченного типа.
+      if (
+        !parent ||
+        parent.confidential ||
+        (!actor && parent.restricted) ||
+        host.projectId === null
+      ) {
+        return null;
+      }
       if ((parent.projectId ?? null) !== host.projectId) return null;
       return parent;
     };

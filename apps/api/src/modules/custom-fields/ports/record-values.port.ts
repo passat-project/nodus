@@ -49,6 +49,8 @@ export interface FormulaRecordData {
   placeId: string | null;
   /** Конфиденциальность (task/letter): в выборки агрегатов не попадает (В1). */
   confidential: boolean;
+  /** Признак задачи типа с ограниченной видимостью (`taskVisibility: 'restricted'`, SEC-08). */
+  restricted?: boolean;
 }
 
 export interface RecordReadOptions {

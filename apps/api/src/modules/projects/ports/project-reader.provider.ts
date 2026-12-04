@@ -29,7 +29,6 @@ import type {
   ProjectViewScope,
 } from './project-reader.port.js';
 
-const EMPTY_SCOPE: ProjectViewScope = { visibleProjectIds: [], hiddenProjectIds: [] };
 /** TTL кэша множеств видимости (Р3): паттерн feature-flag.service.ts. */
 const SCOPE_TTL_MS = 5_000;
 
@@ -131,7 +130,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   }
 
   async viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
-    if (!(await this.enabled())) return EMPTY_SCOPE;
+    if (!(await this.enabled())) return this.hiddenOnlyScope();
     // Ключ включает флаг права на секретные проекты (аудит SEC-18): смена прав
     // пользователя в токене сразу меняет область видимости, не дожидаясь TTL кэша.
     const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
@@ -146,8 +145,18 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
 
   /** Без кэша — путь записи значения-ссылки (#646). */
   async freshViewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
-    if (!(await this.enabled())) return EMPTY_SCOPE;
+    if (!(await this.enabled())) return this.hiddenOnlyScope();
     return this.buildScope(actor);
+  }
+
+  /**
+   * Fail-closed область видимости при выключенном фичефлаге `projects` (SEC-14):
+   * секретные проекты остаются в `hiddenProjectIds`, чтобы их задачи и письма
+   * не раскрывались при отключении модуля проектов.
+   */
+  private async hiddenOnlyScope(): Promise<ProjectViewScope> {
+    const secretIds = await this.projects.secretProjectIds();
+    return { visibleProjectIds: [], hiddenProjectIds: secretIds };
   }
 
   private async buildScope(actor: ProjectActor): Promise<ProjectViewScope> {

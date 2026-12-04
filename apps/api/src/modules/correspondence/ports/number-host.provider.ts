@@ -138,10 +138,19 @@ export class LetterNumberHostProvider implements NumberHostProvider {
       actor,
     );
     const projectIds = rows.flatMap((row) => (row.projectId ? [row.projectId] : []));
-    const contexts = await this.projects.numberContext(projectIds, [], tx);
+    const [contexts, projectScope] = await Promise.all([
+      this.projects.numberContext(projectIds, [], tx),
+      projectIds.length > 0
+        ? this.projects.viewScopeFor(actor)
+        : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
+    ]);
+    // SEC-09: скрытые от актора секретные проекты не должны раскрывать свои
+    // атрибуты в предпросмотре нумерации (`POST /custom-fields/numbering/preview`).
+    const hiddenProjects = new Set(projectScope.hiddenProjectIds);
     const projectById = new Map(contexts.projects.map((project) => [project.id, project]));
     return rows.map((row) => {
       const project = row.projectId ? projectById.get(row.projectId) : undefined;
+      const projectHidden = Boolean(row.projectId && hiddenProjects.has(row.projectId));
       const target: NumberTarget = {
         host: 'letter',
         typeId: row.typeId,
@@ -150,7 +159,10 @@ export class LetterNumberHostProvider implements NumberHostProvider {
         portfolioId: project?.portfolioId ?? null,
         projectTypeId: project?.typeId ?? null,
         parentTaskId: null,
-        sources: { self: asValues(row.customFields), project: project?.values ?? null },
+        sources: {
+          self: asValues(row.customFields),
+          project: projectHidden ? null : (project?.values ?? null),
+        },
       };
       return {
         kind: 'letter',
