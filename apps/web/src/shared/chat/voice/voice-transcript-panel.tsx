@@ -3,7 +3,7 @@ import { Check, Copy } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { followTranscriptExpand } from './voice-transcript-scroll.js';
+import { syncViewportOnTranscriptExpand } from './voice-transcript-scroll.js';
 
 /** Максимальная высота видимой области текста при включённом скролле (px). */
 const MAX_TRANSCRIPT_HEIGHT_PX = 320;
@@ -27,8 +27,6 @@ export interface VoiceTranscriptPanelProps {
   text: string;
   /** Своё (исходящее) или чужое (входящее) сообщение. */
   mine: boolean;
-  /** Раскрыт ли блок в данный момент. */
-  expanded: boolean;
 }
 
 /** Безопасное копирование строки в буфер обмена с fallback для не-HTTPS dev-контуров. */
@@ -58,21 +56,21 @@ async function copyTextToClipboard(value: string): Promise<boolean> {
 }
 
 /**
- * Раскрываемый блок расшифровки голосового внутри пузыря (#1241):
- * обёртка смонтирована постоянно (`grid-rows-[0fr] ↔ grid-rows-[1fr]`) для
- * плавной CSS-анимации с первого клика без рывков высоты (канон `nodus-ui-style`).
- * Высота подстраивается динамически под текст без скроллбара; при превышении
- * `SCROLL_ACTIVATE_THRESHOLD_PX` сразу включается полноценный скролл внутри
- * капсулы, а плеер сверху и «Копировать» снизу остаются на месте.
+ * Раскрытый блок расшифровки голосового внутри пузыря (#1241):
+ * монтируется условно (без layout-анимации `grid-rows`, чтобы `BubbleOutline`
+ * и `useFeedWindow` пересчитывали геометрию ровно 1 раз без рывков и двойного
+ * сворачивания). Появление текста — чистый композиторный fade-in (`opacity`).
+ * До первого кадра (pre-paint `useLayoutEffect`) синхронно включает скролл
+ * только для текстов выше `SCROLL_ACTIVATE_THRESHOLD_PX` и выравнивает ленту.
  */
-export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscriptPanelProps) {
+export function VoiceTranscriptPanel({ id, text, mine }: VoiceTranscriptPanelProps) {
   const t = ui.chat.voiceTranscript;
   const [copied, setCopied] = useState(false);
   const [scrollable, setScrollable] = useState(false);
   const timerRef = useRef<number | null>(null);
-  const textRef = useRef<HTMLParagraphElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const wasExpandedRef = useRef(false);
+  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -81,36 +79,34 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
   }, []);
 
   /**
-   * При раскрытии (`false → true`) фиксируем текущую позицию пузыря и
-   * сопровождаем анимацию: верхние/средние пузыри остаются ровно под курсором
-   * (даже при активном `pinBottom` после F5), а самые нижние плавно
-   * докручиваются до полного показа текста без «недокрута».
+   * Pre-paint расчёт (ДО отрисовки кадра):
+   * 1. Измеряет натуральную высоту `<p>` и сразу выставляет `max-h`/`overflowY`
+   *    на DOM-обёртке, чтобы финальная высота пузыря была известна мгновенно;
+   * 2. Выравнивает скролл ленты (`syncViewportOnTranscriptExpand`).
    */
   useLayoutEffect(() => {
-    const prev = wasExpandedRef.current;
-    wasExpandedRef.current = expanded;
-    if (!expanded || prev) return;
+    const textEl = textRef.current;
+    const wrapEl = scrollWrapRef.current;
     const panelEl = panelRef.current;
-    if (!panelEl) return;
-    const bubbleEl = panelEl.closest<HTMLElement>('[data-slot="bubble"]') ?? panelEl.parentElement;
-    const anchorTop = bubbleEl?.getBoundingClientRect().top ?? 0;
-    return followTranscriptExpand(panelEl, anchorTop);
-  }, [expanded]);
+    if (!textEl || !wrapEl || !panelEl) return;
 
-  /** Замер натуральной высоты `<p>` для точного включения скролла без ложных срабатываний. */
-  useLayoutEffect(() => {
-    const el = textRef.current;
-    if (!el) return;
-    const measure = () => {
-      const naturalHeight = el.scrollHeight;
-      setScrollable(naturalHeight > SCROLL_ACTIVATE_THRESHOLD_PX);
+    const applyMeasure = () => {
+      const needScroll = textEl.scrollHeight > SCROLL_ACTIVATE_THRESHOLD_PX;
+      // Применяем стиль сразу на DOM, чтобы замер `bubbleRect` ниже видел финальную высоту.
+      wrapEl.style.maxHeight = needScroll ? `${MAX_TRANSCRIPT_HEIGHT_PX}px` : '';
+      wrapEl.style.overflowY = needScroll ? 'auto' : '';
+      wrapEl.style.paddingRight = needScroll ? '6px' : '';
+      setScrollable(needScroll);
     };
-    measure();
+
+    applyMeasure();
+    syncViewportOnTranscriptExpand(panelEl);
+
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
+    const observer = new ResizeObserver(applyMeasure);
+    observer.observe(textEl);
     return () => observer.disconnect();
-  }, [text, expanded]);
+  }, [text]);
 
   const handleCopy = useCallback(() => {
     void copyTextToClipboard(text).then((ok) => {
@@ -138,47 +134,38 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
       id={id}
       role="region"
       aria-label={t.regionLabel}
-      aria-hidden={!expanded}
-      className={cn(
-        'grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out',
-        expanded
-          ? 'mt-2 grid-rows-[1fr] opacity-100'
-          : 'pointer-events-none mt-0 grid-rows-[0fr] opacity-0',
-      )}
+      className="mt-2 animate-in fade-in duration-150"
     >
-      <div className="min-h-0 overflow-hidden">
+      <div
+        className={cn(
+          'rounded-lg px-2.5 py-2',
+          mine ? 'bg-bubble-out-accent/[0.09]' : 'bg-foreground/[0.04]',
+        )}
+      >
         <div
-          className={cn(
-            'rounded-lg px-2.5 py-2',
-            mine ? 'bg-bubble-out-accent/[0.09]' : 'bg-foreground/[0.04]',
-          )}
+          ref={scrollWrapRef}
+          data-scrollable={scrollable ? 'true' : 'false'}
+          className={cn(scrollable ? 'max-h-[320px] overflow-y-auto pr-1.5' : undefined)}
         >
-          <div className={cn(scrollable ? 'max-h-[320px] overflow-y-auto pr-1.5' : undefined)}>
-            <p
-              ref={textRef}
-              className={cn(
-                'text-sm leading-tight whitespace-pre-wrap wrap-anywhere select-text',
-                mine ? 'text-bubble-out-foreground' : 'text-bubble-in-foreground',
-              )}
-            >
-              {text}
-            </p>
-          </div>
-          <div className="mt-1.5 flex items-center justify-start gap-2">
-            <button
-              type="button"
-              tabIndex={expanded ? 0 : -1}
-              onClick={handleCopy}
-              className={actionButtonClass}
-            >
-              {copied ? (
-                <Check className="size-3 shrink-0" strokeWidth={2.2} />
-              ) : (
-                <Copy className="size-3 shrink-0" strokeWidth={1.9} />
-              )}
-              <span>{copied ? t.copied : t.copy}</span>
-            </button>
-          </div>
+          <p
+            ref={textRef}
+            className={cn(
+              'text-sm leading-tight whitespace-pre-wrap wrap-anywhere select-text',
+              mine ? 'text-bubble-out-foreground' : 'text-bubble-in-foreground',
+            )}
+          >
+            {text}
+          </p>
+        </div>
+        <div className="mt-1.5 flex items-center justify-start gap-2">
+          <button type="button" onClick={handleCopy} className={actionButtonClass}>
+            {copied ? (
+              <Check className="size-3 shrink-0" strokeWidth={2.2} />
+            ) : (
+              <Copy className="size-3 shrink-0" strokeWidth={1.9} />
+            )}
+            <span>{copied ? t.copied : t.copy}</span>
+          </button>
         </div>
       </div>
     </div>

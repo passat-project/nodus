@@ -202,7 +202,7 @@ describe('VoiceMessageBubble: транскрибация (#1241)', () => {
       screen.getByRole('button', { name: 'Свернуть текст' }).getAttribute('aria-expanded'),
     ).toBe('true');
     const region = screen.getByRole('region', { name: 'Расшифровка голосового сообщения' });
-    expect(region.getAttribute('aria-hidden')).toBe('false');
+    expect(region).toBeTruthy();
     expect(screen.getByText(text)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Копировать' }));

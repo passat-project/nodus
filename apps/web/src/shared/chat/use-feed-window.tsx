@@ -286,7 +286,13 @@ export function useFeedWindow({
       applySpacer(bottomSpacerRef.current, bottom, gap);
 
       if (!skipShift) {
+        // Одноразовое подавление pinBottom (например, раскрытие транскрибации
+        // верхнего/среднего голосового #1241: пузырь помещается ниже и его
+        // кнопка «^» должна остаться ровно под курсором, не уезжая вверх).
+        const suppressPin = viewport.dataset.noPinOnce === '1';
+        if (suppressPin) delete viewport.dataset.noPinOnce;
         const pin =
+          !suppressPin &&
           pinBottomRef.current &&
           wasPinnedAtBottom &&
           !isScrollAnimating(viewport) &&
