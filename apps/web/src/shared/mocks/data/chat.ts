@@ -5,6 +5,7 @@ import type { ChatMessage, ConversationListItem, MessagePin } from '@nodus/contr
 
 import { letterMessages, rawLetterConversations } from './chat-letters.js';
 import { channelMessages } from './chat-messages.js';
+import { voiceDemoMessages } from './chat-voice-messages.js';
 import { isoAgo } from './dates.js';
 import { demoTaskMessages, projectRefs, tid } from './tasks.js';
 import { userIds, userRef } from './users.js';
@@ -231,6 +232,7 @@ if (mutedDemo) mutedDemo.muted = true;
  *  (chat-letters.ts) —ConversationPane и мессенджер читают один массив. */
 export const demoMessages: ChatMessage[] = [
   ...channelMessages,
+  ...voiceDemoMessages,
   ...letterMessages,
   // Обсуждение задачи 102 — сообщения её беседы (чат задачи = беседа, #252).
   ...demoTaskMessages.map((m) => ({ ...m, conversationId: cid(10) })),

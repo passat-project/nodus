@@ -7,7 +7,7 @@ import {
   messageReactionToggleBodySchema,
 } from '@nodus/contracts';
 
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 
 import { demoConversations, demoMessages } from '../../../../shared/mocks/data/chat.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
@@ -67,7 +67,11 @@ function canDeleteForeign(conversationId: string): boolean {
   return conversation.myRole === 'admin' || conversation.myRole === 'owner';
 }
 
-import { buildMockAttachment, markMockVoiceListened } from './voice-mock-helpers.js';
+import {
+  buildMockAttachment,
+  completeMockVoiceTranscribe,
+  markMockVoiceListened,
+} from './voice-mock-helpers.js';
 
 export const chatMutationHandlers = [
   /** Загрузка вложения (multipart): сообщение хранит attachmentIds
@@ -246,6 +250,19 @@ export const chatMutationHandlers = [
     markMockVoiceListened(message);
     return HttpResponse.json({ messageId: message.id, listened: true });
   }),
+
+  /** Повторный запуск транскрибации голосового (#1241): паритет живому API с
+   *  имитацией быстрого дозревания STT (~650 мс) для проверки в мок-режиме. */
+  http.post(
+    '/api/v1/chat/conversations/:id/messages/:messageId/attachments/:attachmentId/transcribe',
+    async ({ params }) => {
+      const message = findMessage(params.id, params.messageId);
+      if (!message || message.deletedAt) return notFound();
+      await delay(650);
+      const res = completeMockVoiceTranscribe(message, String(params.attachmentId));
+      return res ? HttpResponse.json(res) : notFound();
+    },
+  ),
 
   /** Пересылка (A7): серверные копии в целевую беседу (вложения — по ссылке,
    *  не перекачиваются); комментарий — отдельным сообщением ПЕРЕД блоком

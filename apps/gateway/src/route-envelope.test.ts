@@ -380,4 +380,19 @@ describe('routeEnvelope', () => {
 
     expect(inRoom).not.toHaveBeenCalled();
   });
+
+  it('chat.voice_transcribed (#1241): маршрутизируется в комнату беседы', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.voice_transcribed', {
+        conversationId: CONV,
+        messageId: 'm1',
+        attachmentId: 'a1',
+      }),
+    );
+    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`]);
+  });
 });

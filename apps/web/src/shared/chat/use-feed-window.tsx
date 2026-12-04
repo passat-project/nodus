@@ -43,7 +43,7 @@ import {
   tailCountFor,
 } from './feed-window-heights.js';
 import { createFeedNavigation, type PendingReveal } from './feed-window-navigation.js';
-import { isScrollAnimating } from './scroll-owner.js';
+import { isFeedPinSuppressed, isScrollAnimating } from './scroll-owner.js';
 import { useFeedResizeObserver } from './use-feed-window-observer.js';
 import type { FeedBlock, FeedList, FeedWindowApi } from './feed-window-types.js';
 
@@ -289,6 +289,7 @@ export function useFeedWindow({
         const pin =
           pinBottomRef.current &&
           wasPinnedAtBottom &&
+          !isFeedPinSuppressed(viewport) &&
           !isScrollAnimating(viewport) &&
           isWindowAttentive();
         applyScrollShift(viewport, shift, pin, previous?.scrollTop ?? null);

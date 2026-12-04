@@ -127,4 +127,49 @@ describe('validateEnv', () => {
       expect(env.OFFICE_JWT_SECRET).toBe(secret);
     });
   });
+
+  describe('STT (#1241): пустые строки compose, схемы и токен', () => {
+    it('пустые STT_BASE_URL/STT_AUTH_TOKEN/STT_MODEL из compose не валят старт при STT_ENABLED=false', () => {
+      const env = validateEnv({
+        ...VALID,
+        STT_ENABLED: 'false',
+        STT_BASE_URL: '',
+        STT_AUTH_TOKEN: '',
+        STT_MODEL: '',
+      });
+      expect(env.STT_ENABLED).toBe(false);
+      expect(env.STT_BASE_URL).toBe('http://stt:9007');
+      expect(env.STT_AUTH_TOKEN).toBeUndefined();
+      expect(env.STT_MODEL).toBe('gigaam-v3-e2e-ctc');
+      expect(env.STT_MAX_DURATION_MS).toBe(900_000);
+    });
+
+    it('при STT_ENABLED=true требует STT_AUTH_TOKEN ≥ 16 символов и http/https схему', () => {
+      expect(() => validateEnv({ ...VALID, STT_ENABLED: 'true', STT_AUTH_TOKEN: '' })).toThrow(
+        /STT_AUTH_TOKEN.*STT_ENABLED/,
+      );
+
+      expect(() =>
+        validateEnv({ ...VALID, STT_ENABLED: 'true', STT_AUTH_TOKEN: 'too-short' }),
+      ).toThrow(/STT_AUTH_TOKEN/);
+
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          STT_ENABLED: 'true',
+          STT_AUTH_TOKEN: 'stt-secret-token-min-16-chars',
+          STT_BASE_URL: 'file:///etc/passwd',
+        }),
+      ).toThrow(/STT_BASE_URL/);
+
+      const ok = validateEnv({
+        ...VALID,
+        STT_ENABLED: 'true',
+        STT_AUTH_TOKEN: 'stt-secret-token-min-16-chars',
+        STT_BASE_URL: 'http://stt:9007',
+      });
+      expect(ok.STT_ENABLED).toBe(true);
+      expect(ok.STT_AUTH_TOKEN).toBe('stt-secret-token-min-16-chars');
+    });
+  });
 });

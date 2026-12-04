@@ -1,5 +1,6 @@
 /** UI-строки мессенджера: секция вынесена из ru.ts (лимит 500 строк, #91). */
 import { pollStrings } from './ru-chat-poll.js';
+import { voiceTranscriptStrings } from './ru-chat-voice.js';
 
 export const chatStrings = {
   newMessage: 'Написать сообщение…',
@@ -489,4 +490,6 @@ export const chatStrings = {
   },
   /** Опросы в чатах (#1121): окно создания, карточка, голосование, Excel. */
   poll: pollStrings,
+  /** Транскрибация голосовых сообщений (#1241): раскрытие, статусы, копирование, повтор. */
+  voiceTranscript: voiceTranscriptStrings,
 } as const;

@@ -59,3 +59,26 @@ export function markMockVoiceListened(message: ChatMessage): void {
     if (att.kind === 'voice') att.listened = true;
   }
 }
+
+/** Текст мок-расшифровки после повтора при `failed` (#1241). */
+const MOCK_RETRY_TRANSCRIPT =
+  'Уточнили по спецификации оборудования ОВ: приточную установку перенесли на кровлю, нагрузки на плиту проверены.';
+
+/**
+ * Повторный запуск транскрибации вложения в мок-состоянии (#1241):
+ * переводит статус в `ready` и возвращает payload для `POST .../transcribe`.
+ */
+export function completeMockVoiceTranscribe(
+  message: ChatMessage,
+  attachmentId: string,
+): { attachmentId: string; transcriptStatus: 'ready'; transcriptText: string } | null {
+  const attachment = message.attachments.find((a) => a.id === attachmentId && a.kind === 'voice');
+  if (!attachment) return null;
+  attachment.transcriptStatus = 'ready';
+  attachment.transcriptText = MOCK_RETRY_TRANSCRIPT;
+  return {
+    attachmentId: attachment.id,
+    transcriptStatus: 'ready',
+    transcriptText: MOCK_RETRY_TRANSCRIPT,
+  };
+}

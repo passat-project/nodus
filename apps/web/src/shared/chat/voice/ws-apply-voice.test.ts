@@ -1,9 +1,24 @@
 import { QueryClient } from '@tanstack/react-query';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import type { ChatMessage, Paginated } from '@nodus/contracts';
 
+import { api } from '../../api-client.js';
 import { chatKeys } from '../chat-keys.js';
-import { applyVoiceListenedEvent, normalizeSentVoiceListened } from './ws-apply-voice.js';
+import {
+  applyVoiceListenedEvent,
+  applyVoiceTranscribedEvent,
+  normalizeSentVoiceListened,
+  retryVoiceTranscript,
+} from './ws-apply-voice.js';
+
+vi.mock('../../api-client.js', () => ({
+  api: vi.fn(),
+}));
+
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn() },
+}));
 
 /** Модульные тесты локального применения голосовых WS-событий (#1172). */
 
@@ -76,5 +91,82 @@ describe('ws-apply-voice (#1172)', () => {
     applyVoiceListenedEvent(qc, { conversationId: 'conv-1', messageId: 'msg-1' });
     const updated = qc.getQueryData<Paginated<ChatMessage>>(key);
     expect(updated?.items[0]?.attachments[0]?.listened).toBe(true);
+  });
+});
+
+describe('ws-apply-voice: транскрибация (#1241)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('applyVoiceTranscribedEvent патчит вложение в основной ленте и в открытом треде без рефетча', () => {
+    const qc = new QueryClient();
+    const feedKey = chatKeys.messages('conv-1');
+    const threadKey = chatKeys.thread('conv-1', 'root-1');
+    qc.setQueryData<Paginated<ChatMessage>>(feedKey, {
+      items: [makeVoiceMessage('author-1', false)],
+      nextCursor: null,
+    });
+    qc.setQueryData<Paginated<ChatMessage>>(threadKey, {
+      items: [makeVoiceMessage('author-1', false)],
+      nextCursor: null,
+    });
+
+    applyVoiceTranscribedEvent(qc, {
+      conversationId: 'conv-1',
+      messageId: 'msg-1',
+      attachmentId: 'att-1',
+      transcriptStatus: 'ready',
+      transcriptText: 'Расшифрованный текст',
+    });
+
+    const feedAtt = qc.getQueryData<Paginated<ChatMessage>>(feedKey)?.items[0]?.attachments[0];
+    const threadAtt = qc.getQueryData<Paginated<ChatMessage>>(threadKey)?.items[0]?.attachments[0];
+    expect(feedAtt?.transcriptStatus).toBe('ready');
+    expect(feedAtt?.transcriptText).toBe('Расшифрованный текст');
+    expect(threadAtt?.transcriptStatus).toBe('ready');
+    expect(threadAtt?.transcriptText).toBe('Расшифрованный текст');
+  });
+
+  it('retryVoiceTranscript оптимистично ставит pending до ответа и откатывает в failed при ошибке', async () => {
+    const qc = new QueryClient();
+    const key = chatKeys.messages('conv-1');
+    const msg = makeVoiceMessage('author-1', true);
+    msg.attachments[0] = {
+      ...msg.attachments[0]!,
+      transcriptStatus: 'failed',
+      transcriptText: null,
+    };
+    qc.setQueryData<Paginated<ChatMessage>>(key, { items: [msg], nextCursor: null });
+
+    let rejectReq!: (err: Error) => void;
+    vi.mocked(api).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectReq = reject;
+        }),
+    );
+
+    const promise = retryVoiceTranscript(qc, {
+      conversationId: 'conv-1',
+      messageId: 'msg-1',
+      attachmentId: 'att-1',
+      previousStatus: 'failed',
+      previousText: null,
+    });
+
+    // Сразу до ответа сервера статус стал pending.
+    expect(
+      qc.getQueryData<Paginated<ChatMessage>>(key)?.items[0]?.attachments[0]?.transcriptStatus,
+    ).toBe('pending');
+
+    rejectReq(new Error('network down'));
+    await promise;
+
+    // После ошибки — откат в failed + toast.
+    expect(
+      qc.getQueryData<Paginated<ChatMessage>>(key)?.items[0]?.attachments[0]?.transcriptStatus,
+    ).toBe('failed');
+    expect(toast.error).toHaveBeenCalledTimes(1);
   });
 });

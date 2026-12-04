@@ -1,5 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { RealtimeEnvelope } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  chatVoiceTranscribedPayloadSchema,
+  type RealtimeEnvelope,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { lettersKeys } from '../api/letters-keys.js';
@@ -22,7 +26,10 @@ import {
   applyReactionEvent,
   applySentMessage,
 } from '../chat/ws-apply.js';
-import { applyVoiceListenedEvent } from '../chat/voice/ws-apply-voice.js';
+import {
+  applyVoiceListenedEvent,
+  applyVoiceTranscribedEvent,
+} from '../chat/voice/ws-apply-voice.js';
 import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
 import { pushAbsenceKeys } from './absences-invalidation.js';
@@ -191,6 +198,21 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             applyVoiceListenedEvent(queryClient, {
               conversationId,
               messageId: payload.messageId,
+            });
+          }
+          return;
+        }
+        case CHAT_EVENTS.VOICE_TRANSCRIBED: {
+          // Расшифровка голосового дозрела или перезапущена (#1241): патчим
+          // вложение в кэше ленты и тредов на месте без рефетча.
+          const parsed = chatVoiceTranscribedPayloadSchema.safeParse(payload);
+          if (parsed.success) {
+            applyVoiceTranscribedEvent(queryClient, {
+              conversationId: parsed.data.conversationId,
+              messageId: parsed.data.messageId,
+              attachmentId: parsed.data.attachmentId,
+              transcriptStatus: parsed.data.transcriptStatus,
+              transcriptText: parsed.data.transcriptText,
             });
           }
           return;

@@ -27,6 +27,8 @@ export interface TranscribeVoiceResult {
   text: string;
   /** Язык, определённый движком (ISO-639-1), если доступен. */
   detectedLanguage?: string;
+  /** Длительность распознавания на STT-сервере в миллисекундах (метрика, #1241). */
+  transcriptionMs?: number;
 }
 
 /** Контракт сменного провайдера транскрибации голосовых сообщений. */

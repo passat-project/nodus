@@ -91,3 +91,9 @@ services:
       resources:
         limits:
           memory: ${NODUS_CADDY_MEM_LIMIT:-512m}
+
+  stt:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_STT_MEM_LIMIT:-4g}

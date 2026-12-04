@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Pause, Play } from 'lucide-react';
 import { ui, type ChatMessage, type MessageAttachment, type Paginated } from '@nodus/contracts';
@@ -8,14 +8,17 @@ import { api } from '../../api-client.js';
 import { useAuthStore } from '../../auth-store.js';
 import { shortPersonName } from '../../lib/format.js';
 import { chatKeys } from '../chat-keys.js';
-import { applyVoiceListenedEvent } from './ws-apply-voice.js';
+import { applyVoiceListenedEvent, retryVoiceTranscript } from './ws-apply-voice.js';
 import { formatVoiceDuration } from './voice-format.js';
 import { useVoicePlayerStore, type VoiceTrack } from './voice-player-store.js';
+import { VoiceTranscriptAction, VoiceTranscriptStatusLine } from './voice-transcript-controls.js';
+import { VoiceTranscriptPanel } from './voice-transcript-panel.js';
 import { VoiceWaveform } from './voice-waveform.js';
 
 /**
- * Плеер голосового вложения внутри пузыря сообщения (#1172, канон Telegram):
- * кнопка Play/Pause, плотная интерактивная волна-скруббер, таймер `tabular-nums`,
+ * Плеер голосового вложения внутри пузыря сообщения (#1172, #1241, канон Telegram):
+ * кнопка Play/Pause, плотная интерактивная волна-скруббер, кнопка-чип расшифровки
+ * «→A» с плавным раскрытием текста внутри того же пузыря, таймер `tabular-nums`,
  * точка «не прослушано» на входящих и автоматическая очередь соседних голосовых.
  * Переключение скорости `1×/1.5×/2×` вынесено в мини-плеер под шапкой диалога.
  */
@@ -62,6 +65,9 @@ export function VoiceMessageBubble({
   mine: boolean;
 }) {
   const queryClient = useQueryClient();
+  /** Свёрнуто по умолчанию (вердикт владельца 04.12.2026, #1241). */
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
+  const transcriptPanelId = useId();
 
   const isActive = useVoicePlayerStore((s) => s.active?.attachmentId === attachment.id);
   const playing = useVoicePlayerStore((s) => s.active?.attachmentId === attachment.id && s.playing);
@@ -140,6 +146,35 @@ export function VoiceMessageBubble({
     [attachment.id, durationMs],
   );
 
+  const handleToggleTranscript = useCallback(() => {
+    setTranscriptOpen((open) => !open);
+  }, []);
+
+  /** Оптимистичный повтор расшифровки при `failed` (I4, #1241). */
+  const handleRetryTranscript = useCallback(() => {
+    void retryVoiceTranscript(queryClient, {
+      conversationId: message.conversationId,
+      messageId: message.id,
+      attachmentId: attachment.id,
+      previousStatus: attachment.transcriptStatus ?? 'failed',
+      previousText: attachment.transcriptText ?? null,
+    });
+  }, [
+    attachment.id,
+    attachment.transcriptStatus,
+    attachment.transcriptText,
+    message.conversationId,
+    message.id,
+    queryClient,
+  ]);
+
+  const transcriptStatus = attachment.transcriptStatus;
+  const transcriptText = attachment.transcriptText ?? null;
+  const hasTranscriptText =
+    transcriptStatus === 'ready' &&
+    typeof transcriptText === 'string' &&
+    transcriptText.trim().length > 0;
+
   const displayTime =
     isActive || currentTimeMs > 0
       ? `${formatVoiceDuration(currentTimeMs)} / ${formatVoiceDuration(durationMs)}`
@@ -149,68 +184,106 @@ export function VoiceMessageBubble({
     <div
       role="group"
       aria-label={ui.chat.voice}
-      className="flex w-full min-w-[232px] items-center gap-2.5 py-0.5"
+      className="flex w-full min-w-[232px] flex-col py-0.5"
     >
-      <button
-        type="button"
-        onClick={handleToggle}
-        disabled={!attachment.url}
-        aria-label={playing ? ui.chat.voicePause : ui.chat.voicePlay}
-        title={playing ? ui.chat.voicePause : ui.chat.voicePlay}
-        className={cn(
-          'flex size-9 shrink-0 items-center justify-center rounded-full transition-opacity',
-          'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-          'hover:opacity-90 disabled:opacity-50',
-          mine ? 'bg-bubble-out-accent text-bubble-out' : 'bg-info text-primary-foreground',
-        )}
-      >
-        {loading ? (
-          <Loader2 className="size-4 animate-spin" strokeWidth={2} />
-        ) : playing ? (
-          <Pause className="size-4 fill-current" strokeWidth={1.75} />
-        ) : (
-          <Play className="ml-0.5 size-4 fill-current" strokeWidth={1.75} />
-        )}
-      </button>
-
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <VoiceWaveform
-          peaks={attachment.waveform}
-          progress={progress}
-          durationMs={durationMs}
-          onSeek={handleSeek}
-          onTogglePlay={handleToggle}
-          surface={mine ? 'outgoing' : 'incoming'}
+      <div className="flex w-full items-center gap-2.5">
+        <button
+          type="button"
+          onClick={handleToggle}
           disabled={!attachment.url}
-        />
+          aria-label={playing ? ui.chat.voicePause : ui.chat.voicePlay}
+          title={playing ? ui.chat.voicePause : ui.chat.voicePlay}
+          className={cn(
+            'flex size-9 shrink-0 items-center justify-center rounded-full transition-opacity',
+            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+            'hover:opacity-90 disabled:opacity-50',
+            mine ? 'bg-bubble-out-accent text-bubble-out' : 'bg-info text-primary-foreground',
+          )}
+        >
+          {loading ? (
+            <Loader2 className="size-4 animate-spin" strokeWidth={2} />
+          ) : playing ? (
+            <Pause className="size-4 fill-current" strokeWidth={1.75} />
+          ) : (
+            <Play className="ml-0.5 size-4 fill-current" strokeWidth={1.75} />
+          )}
+        </button>
 
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className={cn(
-              'flex items-center gap-1.5 font-mono text-[11px] leading-none tabular-nums',
-              mine ? 'text-bubble-out-accent' : 'text-muted-foreground',
-            )}
-          >
-            {hasError ? (
-              <span role="status" className="flex items-center gap-1 font-sans text-destructive">
-                <AlertCircle className="size-3 shrink-0" />
-                {ui.chat.voiceLoadError}
-              </span>
-            ) : (
-              <>
-                <span>{displayTime}</span>
-                {unlistened ? (
-                  <span
-                    className="size-1.5 shrink-0 rounded-full bg-info"
-                    title={ui.chat.voiceUnlistened}
-                    aria-label={ui.chat.voiceUnlistened}
-                  />
-                ) : null}
-              </>
-            )}
-          </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <VoiceWaveform
+                peaks={attachment.waveform}
+                progress={progress}
+                durationMs={durationMs}
+                onSeek={handleSeek}
+                onTogglePlay={handleToggle}
+                surface={mine ? 'outgoing' : 'incoming'}
+                disabled={!attachment.url}
+              />
+            </div>
+
+            <VoiceTranscriptAction
+              status={transcriptStatus}
+              text={transcriptText}
+              mine={mine}
+              expanded={transcriptOpen}
+              panelId={transcriptPanelId}
+              onToggle={handleToggleTranscript}
+              onRetry={handleRetryTranscript}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className={cn(
+                'flex shrink-0 items-center gap-1.5 font-mono text-[11px] leading-none tabular-nums',
+                mine ? 'text-bubble-out-accent' : 'text-muted-foreground',
+              )}
+            >
+              {hasError ? (
+                <span role="status" className="flex items-center gap-1 font-sans text-destructive">
+                  <AlertCircle className="size-3 shrink-0" />
+                  {ui.chat.voiceLoadError}
+                </span>
+              ) : (
+                <>
+                  <span>{displayTime}</span>
+                  {unlistened ? (
+                    <svg
+                      viewBox="0 0 6 6"
+                      className="size-[6px] shrink-0 text-info"
+                      role="img"
+                      aria-label={ui.chat.voiceUnlistened}
+                    >
+                      <title>{ui.chat.voiceUnlistened}</title>
+                      <circle cx="3" cy="3" r="3" fill="currentColor" />
+                    </svg>
+                  ) : null}
+                </>
+              )}
+            </span>
+
+            {!hasError ? (
+              <VoiceTranscriptStatusLine
+                status={transcriptStatus}
+                text={transcriptText}
+                mine={mine}
+                onRetry={handleRetryTranscript}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
+
+      {hasTranscriptText ? (
+        <VoiceTranscriptPanel
+          id={transcriptPanelId}
+          text={transcriptText}
+          mine={mine}
+          expanded={transcriptOpen}
+        />
+      ) : null}
     </div>
   );
 }
