@@ -50,7 +50,10 @@ describe('приглашения (integration, #101)', () => {
     });
   }
 
-  async function createInvitation(email: string): Promise<{ id: string; token: string }> {
+  async function createInvitation(
+    email: string,
+    customFields?: Record<string, string>,
+  ): Promise<{ id: string; token: string }> {
     const response = await api('/directory/invitations', {
       method: 'POST',
       body: JSON.stringify({
@@ -60,6 +63,7 @@ describe('приглашения (integration, #101)', () => {
         middleName: null,
         positionId,
         departmentId,
+        ...(customFields ? { customFields } : {}),
       }),
     });
     expect(response.status).toBe(201);
@@ -97,6 +101,9 @@ describe('приглашения (integration, #101)', () => {
     prisma = app.get(PrismaService);
     dispatcher = app.get(EventDispatcher);
     expiry = app.get(InvitationExpiryJob);
+    // Тестовая БД живёт между прогонами: обязательный атрибут от упавшего
+    // прогона иначе валит все приглашения этого файла.
+    await prisma.fieldDefinition.deleteMany({ where: { requiredOnInvite: true } });
 
     const login = await fetch(`${baseUrl}/auth/login`, {
       method: 'POST',
@@ -172,6 +179,66 @@ describe('приглашения (integration, #101)', () => {
       where: { action: 'directory.invitation.expire', entityId: fresh.id },
     });
     expect(audit?.actorId).toBeNull();
+  }, 60_000);
+
+  it('обязательный атрибут при приглашении (#815): 422 со списком, значение сохраняется', async () => {
+    // Тестовая БД живёт между прогонами: убираем обязательные атрибуты,
+    // оставшиеся от упавшего прогона (иначе все приглашения ниже — 422).
+    await prisma.fieldDefinition.deleteMany({ where: { requiredOnInvite: true } });
+    const fieldResponse = await api('/custom-fields/definitions', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'text',
+        name: `Обязательный ${Date.now()}`,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
+        requiredOnInvite: true,
+      }),
+    });
+    expect(fieldResponse.status, await fieldResponse.clone().text()).toBe(201);
+    const field = (await fieldResponse.json()) as {
+      id: string;
+      name: string;
+      requiredOnInvite: boolean;
+    };
+    expect(field.requiredOnInvite).toBe(true);
+
+    try {
+      const email = `required.${Date.now()}@nodus.local`;
+      const base = {
+        email,
+        lastName: 'Приглашённый',
+        firstName: 'Тест',
+        middleName: null,
+        positionId,
+        departmentId,
+      };
+      const rejected = await api('/directory/invitations', {
+        method: 'POST',
+        body: JSON.stringify(base),
+      });
+      expect(rejected.status).toBe(422);
+      const error = (await rejected.json()) as Json;
+      expect(error.code).toBe('CUSTOM_FIELD_REQUIRED');
+      expect((error.details as { fields: { fieldId: string; name: string }[] }).fields).toEqual([
+        { fieldId: field.id, name: field.name },
+      ]);
+
+      const accepted = await createInvitation(email, { [field.id]: 'Ведущий юрист' });
+      const card = await api(`/directory/users/${accepted.id}`);
+      expect(card.status).toBe(200);
+      expect(
+        ((await card.json()) as { customFields: Record<string, unknown> }).customFields[field.id],
+      ).toBe('Ведущий юрист');
+    } finally {
+      // Следующие тесты приглашают без customFields — обязательный атрибут
+      // не должен переживать этот тест.
+      await api(`/custom-fields/definitions/${field.id}`, { method: 'DELETE' });
+    }
   }, 60_000);
 
   it('сброс пароля: сессии до события погашены, старый access-токен в стоп-листе', async () => {

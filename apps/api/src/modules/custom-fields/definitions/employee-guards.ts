@@ -38,6 +38,26 @@ export function assertEmployeeCardShape(
   }
 }
 
+/**
+ * «Обязательный при приглашении» (#815) существует только у атрибута с
+ * местом «Карточка сотрудника»: без него флаг не имеет смысла и не должен
+ * сохраняться. Проверяется по НОВОМУ эффективному состоянию (на PATCH —
+ * под локом реестра, а не по устаревшему снимку).
+ */
+export function assertRequiredOnInviteShape(
+  requiredOnInvite: boolean | undefined,
+  body: { employeeCard?: boolean; isCompany?: boolean },
+): void {
+  if (requiredOnInvite !== true) return;
+  if (body.isCompany === true || body.employeeCard !== true) {
+    throw new DomainException(
+      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      'Required on invite is available only for the employee card',
+      { reason: 'required_without_employee' },
+    );
+  }
+}
+
 /** Место «Карточка сотрудника» отмечено в наборе привязок. */
 export function employeeCardOf(bindings: CustomFieldBindings | undefined): boolean {
   return bindings?.employeeCard === true;

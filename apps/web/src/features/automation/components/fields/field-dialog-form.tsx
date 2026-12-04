@@ -200,8 +200,30 @@ export function FieldDialogForm({
             bindingFormulas={draft.bindingFormulas}
             onBindingFormulasChange={(bindingFormulas) => onChange({ bindingFormulas })}
             disabled={disabled}
-            onChange={(bindings) => onChange({ bindings })}
+            onChange={(bindings) =>
+              onChange({
+                bindings,
+                // #815: флаг имеет смысл только с «Карточкой сотрудника» —
+                // снятие галочки сбрасывает его в черновике.
+                ...(bindings.employeeCard ? {} : { requiredOnInvite: false }),
+              })
+            }
           />
+          {draft.bindings.employeeCard && !draft.isCompany ? (
+            <div className="pl-7">
+              <SettingRow
+                label={ui.customFields.dialog.requiredOnInvite}
+                hint={ui.customFields.dialog.requiredOnInviteHint}
+              >
+                <Switch
+                  checked={draft.requiredOnInvite}
+                  disabled={disabled}
+                  aria-label={ui.customFields.dialog.requiredOnInvite}
+                  onCheckedChange={(requiredOnInvite) => onChange({ requiredOnInvite })}
+                />
+              </SettingRow>
+            </div>
+          ) : null}
         </Section>
       ) : null}
 

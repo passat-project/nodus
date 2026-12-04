@@ -4,6 +4,7 @@ import { emailInputSchema, passwordSchema } from '../auth/auth.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import {
+  customFieldValuesInputSchema,
   customFieldValuesPatchSchema,
   customFieldValuesSchema,
 } from '../custom-fields/custom-field-values.js';
@@ -160,6 +161,9 @@ export const createUserSchema = z.object({
   departmentId: z.uuid().nullable().default(null),
   positionId: z.uuid().nullable().default(null),
   roleIds: z.array(z.uuid()).default([]),
+  /** Атрибуты сотрудника (#815): значения проверяет реестр; обязательные
+   *  при приглашении — обязательны и здесь (прямое создание). */
+  customFields: customFieldValuesInputSchema.optional(),
 });
 
 export type CreateUserDto = z.infer<typeof createUserSchema>;
@@ -233,6 +237,9 @@ export const createInvitationSchema = z.object({
   departmentId: z.uuid(),
   workRate: userProfileSchema.shape.workRate.default(null),
   hiredAt: userProfileSchema.shape.hiredAt.default(null),
+  /** Атрибуты сотрудника (#815): обязательные при приглашении заполняются
+   *  здесь; значения проверяет реестр, умолчания карточки не подставляются. */
+  customFields: customFieldValuesInputSchema.optional(),
 });
 export type CreateInvitationDto = z.infer<typeof createInvitationSchema>;
 

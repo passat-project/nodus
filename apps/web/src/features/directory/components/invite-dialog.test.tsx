@@ -1,14 +1,26 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode, ui } from '@nodus/contracts';
+import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 
+import type { CustomFieldDefinition } from '@nodus/contracts';
 import { ApiError } from '../../../shared/api-client.js';
 import { InviteDialog } from './invite-dialog.js';
 
 const createInvitation = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
   isPending: false,
+}));
+
+const attributeDefinitions = vi.hoisted(() => ({
+  data: [] as import('@nodus/contracts').CustomFieldDefinition[],
+  isLoading: false,
+  isError: false,
+  refetch: vi.fn(),
+}));
+
+vi.mock('../../../shared/custom-fields/queries.js', () => ({
+  useCustomFieldDefinitions: () => attributeDefinitions,
 }));
 
 vi.mock('../api/directory-api.js', () => ({
@@ -75,6 +87,38 @@ vi.mock('./reference-combobox.js', () => ({
 const LAST_NAME = '00000000-0000-4000-9000-000000000001';
 const DEPARTMENT_A = '00000000-0000-4000-9000-000000000002';
 const DEPARTMENT_B = '00000000-0000-4000-9000-000000000003';
+const REQUIRED_FIELD_ID = '00000000-0000-4000-9000-000000000011';
+const OPTIONAL_FIELD_ID = '00000000-0000-4000-9000-000000000012';
+
+function employeeField(id: string, name: string, requiredOnInvite: boolean): CustomFieldDefinition {
+  return {
+    id,
+    number: 100,
+    type: 'text',
+    name,
+    hint: null,
+    settings: {},
+    dictionary: null,
+    defaultValue: null,
+    defaultRefs: [],
+    reportIndexed: false,
+    isCompany: false,
+    companyValue: null,
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      employeeCard: true,
+    },
+    requiredOnInvite,
+    sortOrder: 0,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+}
+
+const REQUIRED_FIELD = employeeField(REQUIRED_FIELD_ID, 'Юридическая должность', true);
+const OPTIONAL_FIELD = employeeField(OPTIONAL_FIELD_ID, 'Куратор', false);
 
 function fillRequired(overrides: { email?: string } = {}): void {
   fireEvent.change(screen.getByLabelText(/Фамилия/), { target: { value: 'Новиков' } });
@@ -90,6 +134,9 @@ function fillRequired(overrides: { email?: string } = {}): void {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  attributeDefinitions.data = [];
+  attributeDefinitions.isLoading = false;
+  attributeDefinitions.isError = false;
 });
 
 describe('InviteDialog (#101)', () => {
@@ -136,6 +183,75 @@ describe('InviteDialog (#101)', () => {
       target: { value: DEPARTMENT_A },
     });
     expect(next.disabled).toBe(false);
+  });
+
+  it('обязательный атрибут: без значения «Далее» неактивна, значение уходит', async () => {
+    attributeDefinitions.data = [REQUIRED_FIELD];
+    createInvitation.mutateAsync.mockResolvedValue({
+      id: 'user-1',
+      token: 't'.repeat(64),
+      path: `/invite/${'t'.repeat(64)}`,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+
+    render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
+    fillRequired();
+    const field = await screen.findByLabelText(REQUIRED_FIELD.name);
+    const next = screen.getByRole('button', { name: ui.employees.inviteSubmit });
+    expect((next as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(field, { target: { value: 'Ведущий юрист' } });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: ui.employees.inviteSubmit }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteSubmit }));
+
+    await waitFor(() => expect(createInvitation.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(createInvitation.mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customFields: { [REQUIRED_FIELD_ID]: 'Ведущий юрист' },
+      }),
+    );
+  });
+
+  it('необязательные атрибуты свёрнуты, раскрываются по кнопке', async () => {
+    attributeDefinitions.data = [REQUIRED_FIELD, OPTIONAL_FIELD];
+    render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
+    await screen.findByLabelText(REQUIRED_FIELD.name);
+
+    expect(screen.queryByLabelText(OPTIONAL_FIELD.name)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteOptionalShow }));
+    expect(screen.getByLabelText(OPTIONAL_FIELD.name)).toBeTruthy();
+  });
+
+  it('серверный список незаполненных подсвечивает поля и перечитывает реестр', async () => {
+    attributeDefinitions.data = [REQUIRED_FIELD];
+    createInvitation.mutateAsync.mockRejectedValue(
+      new ApiError(ErrorCode.CUSTOM_FIELD_REQUIRED, 'Required', 422, {
+        fields: [{ fieldId: REQUIRED_FIELD_ID, name: REQUIRED_FIELD.name }],
+      }),
+    );
+
+    render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
+    fillRequired();
+    const field = await screen.findByLabelText(REQUIRED_FIELD.name);
+    fireEvent.change(field, { target: { value: 'Ведущий юрист' } });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: ui.employees.inviteSubmit }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteSubmit }));
+
+    expect(await screen.findByText(ui.customFields.requiredField)).toBeTruthy();
+    expect(await screen.findByText(errorMessages[ErrorCode.CUSTOM_FIELD_REQUIRED])).toBeTruthy();
+    expect(attributeDefinitions.refetch).toHaveBeenCalled();
   });
 
   it('без звёздочек и клиентских «Укажите фамилию»: сигнал — неактивная «Далее»', () => {

@@ -165,6 +165,42 @@ describe('паритет мока: «Карточка сотрудника» (#8
     expect(created.bindings.processTypeIds).toEqual([]);
   });
 
+  it('обязательный при приглашении: только вместе с карточкой', async () => {
+    const ok = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'text',
+        name: `Обязательный ${crypto.randomUUID()}`,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: true,
+        },
+        requiredOnInvite: true,
+      }),
+    );
+    expect(ok.status, await ok.clone().text()).toBe(201);
+    expect(((await ok.json()) as { requiredOnInvite: boolean }).requiredOnInvite).toBe(true);
+
+    const bad = await fetch(
+      '/api/v1/custom-fields/definitions',
+      json('POST', {
+        type: 'text',
+        name: `Без карточки ${crypto.randomUUID().slice(0, 8)}`,
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
+        requiredOnInvite: true,
+      }),
+    );
+    expect(bad.status).toBe(422);
+    expect(await codeOf(bad)).toBe(ErrorCode.CUSTOM_FIELD_BINDING_INVALID);
+  });
+
   it('карточка + тип задачи — 201: один атрибут в двух местах', async () => {
     const res = await fetch(
       '/api/v1/custom-fields/definitions',

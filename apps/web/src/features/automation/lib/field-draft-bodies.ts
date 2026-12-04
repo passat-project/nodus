@@ -50,6 +50,8 @@ export function createBody(
     defaultValue: extra.defaultValue !== undefined ? extra.defaultValue : scalarDefault(draft),
     reportIndexed: draft.reportIndexed,
     isCompany: draft.isCompany,
+    // #815: флаг существует только вместе с «Карточкой сотрудника».
+    requiredOnInvite: draft.bindings.employeeCard ? draft.requiredOnInvite : false,
     // Глобальная переменная привязок не имеет; «Карточка сотрудника» живёт
     // внутри bindings (#814) и уходит вместе с набором.
     ...(draft.isCompany
@@ -94,6 +96,8 @@ export function patchBody(
   )
     body.bindings = draft.bindings;
   if (draft.reportIndexed !== definition.reportIndexed) body.reportIndexed = draft.reportIndexed;
+  if (draft.requiredOnInvite !== (definition.requiredOnInvite === true))
+    body.requiredOnInvite = draft.requiredOnInvite;
   if (
     type !== 'counter' &&
     !definition.isCompany &&

@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  missingRequiredOnInvite,
   type AuthUser,
   type CreateUserDto,
   type ListUsersQuery,
@@ -127,6 +128,34 @@ export class UsersService {
       await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
       await this.references.lockPositions([dto.positionId], tx);
       await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
+      // Атрибуты сотрудника (#815): та же валидация, что у приглашения и
+      // правки карточки, без умолчаний (#814). Обязательные при приглашении
+      // проверяются и на прямом создании.
+      await this.fields.lockRegistry(tx);
+      const prepared = await this.fields.prepareUpdate(
+        {
+          current: {},
+          patch: dto.customFields ?? {},
+          actor,
+          target: { kind: 'employee' },
+        },
+        tx,
+      );
+      const definitions = await this.fields.definitions({ target: { kind: 'employee' } }, tx);
+      const missing = missingRequiredOnInvite(definitions, prepared.next);
+      if (missing.length > 0) {
+        throw new DomainException(
+          ErrorCode.CUSTOM_FIELD_REQUIRED,
+          'Required custom fields are missing',
+          {
+            fields: missing.map((definition) => ({
+              fieldId: definition.id,
+              name: definition.name,
+            })),
+          },
+          422,
+        );
+      }
       const created = await this.users.create(
         {
           email: dto.email,
@@ -137,6 +166,7 @@ export class UsersService {
           displayName: buildDisplayName(dto),
           departmentId: dto.departmentId,
           positionId: dto.positionId,
+          customFields: prepared.next,
         },
         tx,
       );

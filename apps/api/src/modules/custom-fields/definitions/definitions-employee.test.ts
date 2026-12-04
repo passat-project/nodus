@@ -38,6 +38,80 @@ describe('DefinitionsService: «Карточка сотрудника» (#814)',
     );
   });
 
+  it('обязательный при приглашении: создаётся только с карточкой сотрудника', async () => {
+    const { service, definitions, eventBus } = makeService();
+    await service.create({ ...employeeCard, requiredOnInvite: true } as never, 'actor-1');
+    expect(definitions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ employeeCard: true, requiredOnInvite: true }),
+      expect.anything(),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'custom_field.definition_changed',
+      expect.objectContaining({ fields: expect.arrayContaining(['requiredOnInvite']) }),
+      expect.anything(),
+    );
+  });
+
+  it('обязательный при приглашении без карточки — 422 required_without_employee', async () => {
+    const { service, definitions } = makeService();
+    await expect(
+      service.create(
+        {
+          ...employeeCard,
+          bindings: { ...employeeCard.bindings, employeeCard: false },
+          requiredOnInvite: true,
+        } as never,
+        'actor-1',
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      details: { reason: 'required_without_employee' },
+    });
+    expect(definitions.create).not.toHaveBeenCalled();
+  });
+
+  it('правка: снятие карточки требует явного снятия обязательности', async () => {
+    const { service, definitions } = makeService();
+    definitions.findById.mockResolvedValue(row({ employeeCard: true, requiredOnInvite: true }));
+    await expect(
+      service.update(
+        ROW.id,
+        {
+          bindings: {
+            processTypeIds: [],
+            projectTypeIds: [],
+            nodeKindIds: [],
+            employeeCard: false,
+          },
+        } as never,
+        'actor-1',
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      details: { reason: 'required_without_employee' },
+    });
+
+    await service.update(
+      ROW.id,
+      {
+        bindings: {
+          processTypeIds: [],
+          projectTypeIds: [],
+          nodeKindIds: [],
+          employeeCard: false,
+        },
+        requiredOnInvite: false,
+      } as never,
+      'actor-1',
+    );
+    expect(definitions.update).toHaveBeenCalledWith(
+      ROW.id,
+      expect.objectContaining({ employeeCard: false, requiredOnInvite: false }),
+      expect.anything(),
+    );
+  });
+
   it('счётчик в карточке сотрудника — 422 VALIDATION_FAILED reason employee_counter', async () => {
     const { service, definitions } = makeService();
     await expect(

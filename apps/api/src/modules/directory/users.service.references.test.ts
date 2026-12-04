@@ -104,7 +104,12 @@ describe('UsersService: ссылки оргструктуры (#441)', () => {
       managers as never,
       { process: vi.fn() } as never,
       { subordinateIds: vi.fn(), managerChainOf: vi.fn() } as never,
-      { refs: vi.fn(), lockRegistry: vi.fn(), prepareUpdate: vi.fn() } as never,
+      {
+        refs: vi.fn(),
+        lockRegistry: vi.fn(),
+        prepareUpdate: vi.fn(async () => ({ next: {}, changes: [] })),
+        definitions: vi.fn(async () => []),
+      } as never,
     );
   });
 

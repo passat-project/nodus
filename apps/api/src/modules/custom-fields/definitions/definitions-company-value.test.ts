@@ -25,6 +25,7 @@ const ROW: FieldDefinitionRow = {
   reportIndexed: false,
   isCompany: true,
   employeeCard: false,
+  requiredOnInvite: false,
   sortOrder: 0,
   createdAt: new Date('2026-11-06T00:00:00.000Z'),
   updatedAt: new Date('2026-11-06T00:00:00.000Z'),

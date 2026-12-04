@@ -172,9 +172,27 @@ describe('место использования «Карточка сотруд�
   it('галочка «Карточка сотрудника» снимается кликом — bindings уходят в onChange', () => {
     const onChange = renderWith(employeeDraft);
     fireEvent.click(screen.getByRole('checkbox', { name: /Карточка сотрудника/ }));
-    expect(onChange).toHaveBeenCalledWith({
-      bindings: expect.objectContaining({ employeeCard: false }),
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bindings: expect.objectContaining({ employeeCard: false }),
+        requiredOnInvite: false,
+      }),
+    );
+  });
+
+  it('обязательность при приглашении: переключатель виден только с карточкой', () => {
+    const onChange = renderWith(employeeDraft);
+    fireEvent.click(screen.getByRole('switch', { name: ui.customFields.dialog.requiredOnInvite }));
+    expect(onChange).toHaveBeenCalledWith({ requiredOnInvite: true });
+
+    cleanup();
+    renderWith({
+      ...employeeDraft,
+      bindings: { ...employeeDraft.bindings, employeeCard: false },
     });
+    expect(
+      screen.queryByRole('switch', { name: ui.customFields.dialog.requiredOnInvite }),
+    ).toBeNull();
   });
 
   it('«Атрибут записей» возвращает обычный вид', () => {

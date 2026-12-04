@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
+  missingRequiredOnInvite,
   type AuthUser,
   type CreateInvitationDto,
   type InvitationCreated,
@@ -14,6 +15,10 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../custom-fields/ports/custom-field-registry.port.js';
 import { InvitationsRepository, type UserTokenKind } from './invitations.repository.js';
 import { ManagerDerivationService } from './manager-derivation.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
@@ -53,6 +58,7 @@ export class InvitationsService {
     private readonly references: ReferenceGuard,
     private readonly managers: ManagerDerivationService,
     private readonly guard: RoleAssignmentGuard,
+    @Inject(CUSTOM_FIELD_REGISTRY) private readonly fields: CustomFieldRegistry,
   ) {}
 
   /** Новый сотрудник сразу строкой «Приглашён» + одноразовая ссылка. */
@@ -66,6 +72,36 @@ export class InvitationsService {
         await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
         await this.references.lockPositions([dto.positionId], tx);
         await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
+        // Атрибуты сотрудника (#815): валидация тем же путём, что правка
+        // карточки (`prepareUpdate` с пустым current), но БЕЗ умолчаний —
+        // карточка сотрудника их не исполняет (#814), обязательное поле
+        // заполняется явно. Лок реестра — до вставки пользователя, порядок
+        // локов: ссылки → реестр → user.
+        await this.fields.lockRegistry(tx);
+        const prepared = await this.fields.prepareUpdate(
+          {
+            current: {},
+            patch: dto.customFields ?? {},
+            actor,
+            target: { kind: 'employee' },
+          },
+          tx,
+        );
+        const definitions = await this.fields.definitions({ target: { kind: 'employee' } }, tx);
+        const missing = missingRequiredOnInvite(definitions, prepared.next);
+        if (missing.length > 0) {
+          throw new DomainException(
+            ErrorCode.CUSTOM_FIELD_REQUIRED,
+            'Required custom fields are missing',
+            {
+              fields: missing.map((definition) => ({
+                fieldId: definition.id,
+                name: definition.name,
+              })),
+            },
+            422,
+          );
+        }
         const created = await this.users.create(
           {
             email,
@@ -83,6 +119,7 @@ export class InvitationsService {
             // сам не правит, после активации в карточке их уже не заполнить.
             workRate: dto.workRate,
             hiredAt: dto.hiredAt,
+            customFields: prepared.next,
           },
           tx,
         );
