@@ -186,6 +186,12 @@ describe('InvitationsService (админ, #101)', () => {
 
       const result = await service.reissueInvitation('user-1', ACTOR);
 
+      expect(guard.assertEffectiveRolesHeld).toHaveBeenCalledWith(
+        ACTOR,
+        'user-1',
+        [],
+        expect.anything(),
+      );
       expect(invitations.revokeActive).toHaveBeenCalledWith('user-1', 'invite', expect.anything());
       expect(result.path).toBe(`/invite/${RAW_TOKEN}`);
       expect(eventBus.emit).toHaveBeenCalledWith(
@@ -194,6 +200,22 @@ describe('InvitationsService (админ, #101)', () => {
         expect.objectContaining({ userId: 'user-1', email: 'new.hire@nodus.by' }),
         expect.anything(),
       );
+    });
+
+    it('перевыпуск блокируется RoleAssignmentGuard при правах шире прав актора', async () => {
+      invitations.lockUser.mockResolvedValue({
+        id: 'user-1',
+        status: 'invited',
+        activatedAt: null,
+      });
+      invitations.findUserById.mockResolvedValue(tokenEntry().user);
+      guard.assertEffectiveRolesHeld.mockRejectedValueOnce({ code: ErrorCode.FORBIDDEN });
+
+      await expect(service.reissueInvitation('user-1', ACTOR)).rejects.toMatchObject({
+        code: ErrorCode.FORBIDDEN,
+      });
+      expect(invitations.revokeActive).not.toHaveBeenCalled();
+      expect(invitations.createToken).not.toHaveBeenCalled();
     });
 
     it('перевыпуск не-приглашённого → CONFLICT', async () => {
@@ -278,6 +300,18 @@ describe('InvitationsService (админ, #101)', () => {
         selfReset,
       );
       expect(invitations.lockUser).not.toHaveBeenCalled();
+      expect(invitations.createToken).not.toHaveBeenCalled();
+    });
+
+    it('сброс пароля блокируется RoleAssignmentGuard при попытке сбросить Администратора', async () => {
+      invitations.lockUser.mockResolvedValue({ id: 'admin-target', status: 'active' });
+      invitations.findUserById.mockResolvedValue({ id: 'admin-target' });
+      guard.assertEffectiveRolesHeld.mockRejectedValueOnce({ code: ErrorCode.FORBIDDEN });
+
+      await expect(service.issuePasswordReset('admin-target', ACTOR)).rejects.toMatchObject({
+        code: ErrorCode.FORBIDDEN,
+      });
+      expect(invitations.revokeActive).not.toHaveBeenCalled();
       expect(invitations.createToken).not.toHaveBeenCalled();
     });
 

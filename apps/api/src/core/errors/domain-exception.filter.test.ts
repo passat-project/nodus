@@ -98,10 +98,13 @@ describe('DomainExceptionFilter', () => {
     const { filter } = createFilter();
     const { host, status, send } = createHost();
 
-    // Форма ошибки Fastify-плагина: объект со statusCode, не Nest-исключение.
-    const rateLimitError = Object.assign(new Error('Too many requests, retry after 7 seconds'), {
+    // Форма ошибки Fastify-плагина: plain-объект из errorResponseBuilder со statusCode 429.
+    const rateLimitError = {
       statusCode: 429,
-    });
+      code: 'RATE_LIMITED',
+      message: 'Too many requests, retry after 7 seconds',
+      traceId: 'req-1',
+    };
     filter.catch(rateLimitError, host);
 
     expect(status).toHaveBeenCalledWith(429);

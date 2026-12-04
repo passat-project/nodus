@@ -64,7 +64,18 @@ export const taskTemplateSchema = taskTemplateBodySchema.extend({
 export type TaskTemplate = z.infer<typeof taskTemplateSchema>;
 
 export const createTaskTemplateBodySchema = taskTemplateBodySchema.strict();
-export const updateTaskTemplateBodySchema = taskTemplateBodySchema.partial().strict();
+/** Схема частичного PATCH шаблона задачи: без `.default()`, чтобы Zod 4 не
+ *  затирал неприсланные `fields`/`assignee`/`deadline` пустыми значениями. */
+export const updateTaskTemplateBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    title: formulaNodeSchema.optional(),
+    description: formulaNodeSchema.nullable().optional(),
+    fields: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).optional(),
+    assignee: taskTemplateAssigneeSchema.nullable().optional(),
+    deadline: stepValueSchema.nullable().optional(),
+  })
+  .strict();
 export type CreateTaskTemplateBody = z.infer<typeof createTaskTemplateBodySchema>;
 export type UpdateTaskTemplateBody = z.infer<typeof updateTaskTemplateBodySchema>;
 
