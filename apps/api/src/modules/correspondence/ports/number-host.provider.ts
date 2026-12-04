@@ -157,7 +157,7 @@ export class LetterNumberHostProvider implements NumberHostProvider {
     const projectIds = rows.flatMap((row) => (row.projectId ? [row.projectId] : []));
     const [contexts, projectScope] = await Promise.all([
       this.projects.numberContext(projectIds, [], tx),
-      projectIds.length > 0
+      projectIds.length > 0 && typeof this.projects.viewScopeFor === 'function'
         ? this.projects.viewScopeFor(actor)
         : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
     ]);

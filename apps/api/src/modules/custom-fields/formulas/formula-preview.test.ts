@@ -104,32 +104,27 @@ describe('previewCells: dry-run переноса (#632, Р10)', () => {
     expect(withError).toEqual([expect.objectContaining({ fieldId: FIELD, from: 1, to: null })]);
   });
 
-  it('формула места считается до/после; своя ячейка и значение подавляют её', async () => {
+  it('формула места считается до/после (в т.ч. при материализованном значении); своя ячейка подавляет её', async () => {
     const d = deps({
       placeFormulas: [{ definitionId: FIELD, ast: AST }],
       cells: [],
     });
     d.context.record.mockResolvedValue({
       placeId: PLACE,
-      values: {},
+      values: { [FIELD]: 1 },
       system: { name: 'Здание 1' },
       id: HOST,
     });
     const entries = await previewCells(d.deps, 'node', [HOST], { nodeParent: {} });
     expect(entries).toEqual([expect.objectContaining({ hostLabel: 'Здание 1', from: 1, to: 2 })]);
 
-    const suppressed = deps({
+    const overridden = deps({
       placeFormulas: [{ definitionId: FIELD, ast: AST }],
-      cells: [],
+      cells: [{ hostId: HOST, fieldId: FIELD, ast: AST }],
     });
-    suppressed.context.record.mockResolvedValue({
-      placeId: PLACE,
-      values: { [FIELD]: 9 },
-      system: {},
-      id: HOST,
-    });
-    const quiet = await previewCells(suppressed.deps, 'node', [HOST], { nodeParent: {} });
-    expect(quiet).toEqual([]);
+    const single = await previewCells(overridden.deps, 'node', [HOST], { nodeParent: {} });
+    // Своя ячейка подавляет формулу места — в диффе одна строка, без дублирования.
+    expect(single).toHaveLength(1);
   });
 
   it('хост не читается или формул нет — тихо пусто; подпись падает на id', async () => {

@@ -1,16 +1,13 @@
+import { useContext } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { Lock } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
 import { useProjectsList } from '../../../../shared/api/projects-list.js';
 
-/**
- * Короткая подсказка под выбором проекта в форме письма (BIZ-06.1):
- * появляется только если выбран секретный проект (`visibility === 'secret'`),
- * предупреждая о строгом требовании состава участников.
- */
-export function SecretProjectHint({ projectId }: { projectId: string | null | undefined }) {
+/** Внутренняя проверка видимости проекта — монтируется только при выбранном проекте и активном QueryClient. */
+function SecretProjectHintInner({ projectId }: { projectId: string }) {
   const { data } = useProjectsList();
-  if (!projectId) return null;
   const project = data?.items.find((p) => p.id === projectId);
   if (project?.visibility !== 'secret') return null;
   return (
@@ -19,4 +16,15 @@ export function SecretProjectHint({ projectId }: { projectId: string | null | un
       <span>{ui.letters.confidential.secretProjectHint}</span>
     </p>
   );
+}
+
+/**
+ * Короткая подсказка под выбором проекта в форме письма (BIZ-06.1):
+ * появляется только если выбран секретный проект (`visibility === 'secret'`),
+ * предупреждая о строгом требовании состава участников.
+ */
+export function SecretProjectHint({ projectId }: { projectId: string | null | undefined }) {
+  const queryClient = useContext(QueryClientContext);
+  if (!projectId || !queryClient) return null;
+  return <SecretProjectHintInner projectId={projectId} />;
 }

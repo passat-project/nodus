@@ -33,6 +33,7 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
   let invalidate: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    vi.useFakeTimers();
     handlers.clear();
     vi.clearAllMocks();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -43,10 +44,18 @@ describe('socket-client: reconnect инвалидирует таймер (#1049)
   afterEach(() => {
     disconnectChatSocket();
     invalidate.mockRestore();
+    vi.useRealTimers();
   });
 
-  it('на connect перечитывается tasksKeys.timer()', () => {
+  it('на reconnect после обрыва перечитывается tasksKeys.timer() с джиттером (PERF-14)', () => {
+    // Первый connect при старте SPA не устраивает шторм рефечей.
     handlers.get('connect')!();
+    vi.advanceTimersByTime(2_000);
+    expect(invalidate).not.toHaveBeenCalled();
+
+    // Повторный connect (реконнект после разрыва) сглаживается джиттером и перечитывает таймер.
+    handlers.get('connect')!();
+    vi.advanceTimersByTime(2_000);
     const keys = invalidate.mock.calls.map(
       (call: unknown[]) => (call[0] as { queryKey: unknown }).queryKey,
     );

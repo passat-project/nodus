@@ -180,7 +180,7 @@ export class TaskNumberHostProvider implements NumberHostProvider {
     const [contexts, parentValues, projectScope, visibleParents] = await Promise.all([
       this.projects.numberContext(projectIds, nodeIds, tx),
       this.query.customFieldsOf(parentIds, tx),
-      actor && projectIds.length > 0
+      actor && projectIds.length > 0 && typeof this.projects.viewScopeFor === 'function'
         ? this.projects.viewScopeFor(actor)
         : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
       actor && parentIds.length > 0

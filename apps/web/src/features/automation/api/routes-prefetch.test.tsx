@@ -130,6 +130,6 @@ describe('предзагрузка маршрутов «Процессов» (#8
   it('тот же объект опций, что у запроса редактора: ключ и загрузка совпадают', () => {
     const options = workflowDetailOptions('wf-1');
     expect(options.queryKey).toEqual(workflowKeys.detail('wf-1'));
-    expect(options.staleTime).toBe(30_000);
+    expect(options.staleTime).toBe(300_000);
   });
 });

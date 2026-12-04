@@ -44,14 +44,6 @@ import {
 } from './list-export-source.port.js';
 import { ViewsExportQueue } from './views-export.queue.js';
 
-/** Фичефлаг модуля-владельца сущности экспорта (SEC-14, I10). */
-const ENTITY_FEATURE: Record<ListEntity, string> = {
-  task: 'tasks',
-  letter: 'correspondence',
-  folder: 'projects',
-  registry_row: 'registries',
-};
-
 /** Имя файла выгрузки: «Выгрузка (Задачи) 2026-11-27.csv». */
 function exportFileName(entity: string): string {
   const label = listsStrings.listEntityLabels[entity as keyof typeof listsStrings.listEntityLabels];
@@ -197,7 +189,7 @@ export class ListExportService {
     if (!row || row.status === 'done') return;
     await this.repo.markRunning(exportId);
     const entity = row.entity as CreateListExportBody['entity'];
-    if (this.featureFlags && !(await this.featureFlags.isEnabled(ENTITY_FEATURE[entity]))) {
+    if (!(await this.isEntityEnabled(entity))) {
       await this.markFailed(exportId);
       return;
     }
@@ -253,10 +245,20 @@ export class ListExportService {
     return source;
   }
 
-  /** Проверка фичефлага модуля-владельца сущности (SEC-14, I10). */
+  /** Проверка фичефлага модуля-владельца сущности строковым литералом (SEC-14, I10). */
+  private isEntityEnabled(entity: ListEntity): Promise<boolean> {
+    if (!this.featureFlags) return Promise.resolve(true);
+    if (entity === 'task') return this.featureFlags.isEnabled('tasks');
+    if (entity === 'letter') return this.featureFlags.isEnabled('correspondence');
+    if (entity === 'folder') return this.featureFlags.isEnabled('projects');
+    const _exhaustive: 'registry_row' = entity;
+    void _exhaustive;
+    return this.featureFlags.isEnabled('registries');
+  }
+
+  /** Блокирует заказ выгрузки, если модуль сущности выключен фичефлагом (SEC-14, I10). */
   private async assertEntityEnabled(entity: ListEntity): Promise<void> {
-    if (!this.featureFlags) return;
-    if (!(await this.featureFlags.isEnabled(ENTITY_FEATURE[entity]))) {
+    if (!(await this.isEntityEnabled(entity))) {
       throw DomainException.notFound('Feature is disabled');
     }
   }

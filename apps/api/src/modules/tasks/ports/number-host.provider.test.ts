@@ -25,11 +25,25 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-function setup(opts: { visible?: boolean; row?: unknown } = {}) {
+function setup(
+  opts: {
+    visible?: boolean;
+    parentVisible?: boolean;
+    hiddenProjectIds?: string[];
+    row?: unknown;
+  } = {},
+) {
   const query = {
     listNumberHosts: vi.fn(async () => [opts.row ?? row()]),
     numberHostById: vi.fn(async () => opts.row ?? row()),
-    numberHostVisibleIds: vi.fn(async () => (opts.visible === false ? new Set() : new Set([TASK]))),
+    numberHostVisibleIds: vi.fn(async (ids: string[]) => {
+      const visible = new Set<string>();
+      for (const id of ids) {
+        if (id === TASK && opts.visible !== false) visible.add(id);
+        if (id === PARENT && opts.parentVisible !== false) visible.add(id);
+      }
+      return visible;
+    }),
     customFieldsOf: vi.fn(async () => new Map([[PARENT, { [FIELD]: 'Р-1' }]])),
   };
   const tasks = {
@@ -53,6 +67,10 @@ function setup(opts: { visible?: boolean; row?: unknown } = {}) {
     })),
   };
   const projects = {
+    viewScopeFor: vi.fn(async () => ({
+      visibleProjectIds: [],
+      hiddenProjectIds: opts.hiddenProjectIds ?? [],
+    })),
     numberContext: vi.fn(async () => ({
       projects: [
         {
@@ -103,6 +121,17 @@ describe('TaskNumberHostProvider (#630): задача как носитель н
     expect(hosts[0]!.target.sources.self[FIELD]).toBe('Изм. 1');
     expect(hosts[0]!.target.sources.project?.[FIELD]).toBe('П-1');
     expect(hosts[0]!.target.sources.parentTask?.[FIELD]).toBe('Р-1');
+  });
+
+  it('SEC-09: скрытый родитель и секретный проект не отдают свои атрибуты в sources', async () => {
+    const { service } = setup({
+      visible: true,
+      parentVisible: false,
+      hiddenProjectIds: [PROJECT],
+    });
+    const hosts = await service.listHosts(TX, ACTOR, [TYPE]);
+    expect(hosts[0]!.target.sources.project).toEqual({});
+    expect(hosts[0]!.target.sources.parentTask).toBeNull();
   });
 
   it('findHost: только видимая задача', async () => {

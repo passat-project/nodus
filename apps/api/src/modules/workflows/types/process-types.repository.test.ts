@@ -15,9 +15,13 @@ const F1 = '00000000-0000-4000-8000-000000000903';
 const F2 = '00000000-0000-4000-8000-000000000904';
 
 describe('ProcessTypesRepository.copyTypeBindings (#432, #631)', () => {
-  it('привязки основы переносятся на новый тип как process_type, skipDuplicates', async () => {
+  it('привязки основы переносятся на новый тип как process_type с формулой и нумерацией (BIZ-10)', async () => {
+    const formula = { kind: 'literal', value: 42 };
     const fieldBinding = {
-      findMany: vi.fn(async () => [{ definitionId: F1 }, { definitionId: F2 }]),
+      findMany: vi.fn(async () => [
+        { definitionId: F1, defaultFormula: formula, numberOnCreate: true },
+        { definitionId: F2, defaultFormula: null, numberOnCreate: false },
+      ]),
       createMany: vi.fn(async () => ({ count: 2 })),
     };
     const tx = { fieldBinding };
@@ -27,12 +31,18 @@ describe('ProcessTypesRepository.copyTypeBindings (#432, #631)', () => {
 
     expect(fieldBinding.findMany).toHaveBeenCalledWith({
       where: { targetKind: 'process_type', targetId: FROM },
-      select: { definitionId: true },
+      select: { definitionId: true, defaultFormula: true, numberOnCreate: true },
     });
     expect(fieldBinding.createMany).toHaveBeenCalledWith({
       data: [
-        { definitionId: F1, targetKind: 'process_type', targetId: TO },
-        { definitionId: F2, targetKind: 'process_type', targetId: TO },
+        {
+          definitionId: F1,
+          targetKind: 'process_type',
+          targetId: TO,
+          defaultFormula: formula,
+          numberOnCreate: true,
+        },
+        { definitionId: F2, targetKind: 'process_type', targetId: TO, numberOnCreate: false },
       ],
       skipDuplicates: true,
     });
