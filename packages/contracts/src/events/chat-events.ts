@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { messageSchema, linkPreviewSchema } from '../chat/chat.schemas.js';
+import { voiceTranscriptStatusSchema } from '../chat/chat-attachment.schemas.js';
 
 /**
  * Каталог доменных событий модуля chat (I9: каждое событие — в `events`
@@ -53,6 +54,11 @@ export const CHAT_EVENTS = {
   // состояние (как «Избранное») — gateway шлёт только в user-комнату зрителя,
   // чтобы точка «не прослушано» гасла синхронно на всех вкладках/устройствах.
   VOICE_LISTENED: 'chat.voice_listened',
+  // Статус или текст расшифровки голосового обновился (#1241): воркер BullMQ
+  // закончил транскрибацию (`ready`/`failed`) или запущен повтор (`pending`).
+  // Gateway доставляет в комнату беседы, клиенты патчат вложение на месте,
+  // модуль search индексирует текст в search_documents.
+  VOICE_TRANSCRIBED: 'chat.voice_transcribed',
 } as const;
 
 export const chatConversationCreatedPayloadSchema = z.object({
@@ -331,3 +337,17 @@ export const chatVoiceListenedPayloadSchema = z.object({
   messageId: z.uuid(),
 });
 export type ChatVoiceListenedPayload = z.infer<typeof chatVoiceListenedPayloadSchema>;
+
+/** Транскрибация голосового сообщения обновилась (#1241): доставляется в
+ *  комнату беседы (все участники сразу видят кнопку текста/повтор без рефетча)
+ *  и слушается модулем search для переиндексации сообщения в search_documents. */
+export const chatVoiceTranscribedPayloadSchema = z.object({
+  conversationId: z.uuid(),
+  messageId: z.uuid(),
+  attachmentId: z.uuid(),
+  transcriptStatus: voiceTranscriptStatusSchema,
+  transcriptText: z.string().nullable(),
+  /** Длительность распознавания на STT-сервере в миллисекундах (метрика). */
+  transcriptionMs: z.number().int().min(0).nullable().optional(),
+});
+export type ChatVoiceTranscribedPayload = z.infer<typeof chatVoiceTranscribedPayloadSchema>;

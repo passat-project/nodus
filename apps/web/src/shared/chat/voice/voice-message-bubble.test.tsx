@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@nodus/contracts';
+import type { ChatMessage, VoiceTranscriptStatus } from '@nodus/contracts';
 
 import { api } from '../../api-client.js';
 import { chatKeys } from '../chat-keys.js';
@@ -11,6 +11,10 @@ import { useVoicePlayerStore } from './voice-player-store.js';
 
 vi.mock('../../api-client.js', () => ({
   api: vi.fn(() => Promise.resolve({ messageId: 'm-1', listened: true })),
+}));
+
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn(), success: vi.fn() },
 }));
 
 const VOICE_MESSAGE: ChatMessage = {
@@ -122,5 +126,171 @@ describe('VoiceMessageBubble (#1172)', () => {
     );
     expect(updated?.items[0]?.attachments[0]?.listened).toBe(true);
     toggleSpy.mockRestore();
+  });
+});
+
+/** Хелпер сборки тестового голосового сообщения с нужным статусом транскрибации (#1241). */
+function withTranscript(status: VoiceTranscriptStatus, text: string | null): ChatMessage {
+  return {
+    ...VOICE_MESSAGE,
+    attachments: [
+      {
+        ...VOICE_MESSAGE.attachments[0]!,
+        transcriptStatus: status,
+        transcriptText: text,
+      },
+    ],
+  };
+}
+
+describe('VoiceMessageBubble: транскрибация (#1241)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('при transcriptStatus=none не показывает кнопок и статусов расшифровки', () => {
+    const qc = new QueryClient();
+    const msg = withTranscript('none', null);
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={false} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Показать текст' })).toBeNull();
+    expect(screen.queryByText('Расшифровывается…')).toBeNull();
+    expect(screen.queryByText('Повторить расшифровку')).toBeNull();
+  });
+
+  it('при transcriptStatus=pending показывает индикатор и подпись «Расшифровывается…»', () => {
+    const qc = new QueryClient();
+    const msg = withTranscript('pending', null);
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={false} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole('status', { name: 'Расшифровывается…' })).toBeTruthy();
+    expect(screen.getByText('Расшифровывается…')).toBeTruthy();
+  });
+
+  it('при ready держит расшифровку свёрнутой, раскрывает по кнопке и копирует текст', async () => {
+    const qc = new QueryClient();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const text = 'Проверили давление в системе ВК, всё по норме.';
+    const msg = withTranscript('ready', text);
+
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={true} />
+      </QueryClientProvider>,
+    );
+
+    const toggle = screen.getByRole('button', { name: 'Показать текст' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // Пока блок свёрнут — скрыт от дерева доступности (`aria-hidden="true"`).
+    expect(screen.queryByRole('region', { name: 'Расшифровка голосового сообщения' })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole('button', { name: 'Свернуть текст' }).getAttribute('aria-expanded'),
+    ).toBe('true');
+    const region = screen.getByRole('region', { name: 'Расшифровка голосового сообщения' });
+    expect(region.getAttribute('aria-hidden')).toBe('false');
+    expect(screen.getByText(text)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Копировать' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(text);
+      expect(screen.getByRole('button', { name: 'Скопировано' })).toBeTruthy();
+    });
+  });
+
+  it('для длинной расшифровки (≥280 символов) показывает нижнюю кнопку «Свернуть»', () => {
+    const qc = new QueryClient();
+    const longText = 'Инженерное согласование по узлам ввода и сетям ОВ/ВК. '.repeat(7);
+    const msg = withTranscript('ready', longText);
+
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={true} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Показать текст' }));
+    const collapseBtn = screen.getByText('Свернуть').closest('button');
+    expect(collapseBtn).toBeTruthy();
+    fireEvent.click(collapseBtn!);
+    expect(
+      screen.getByRole('button', { name: 'Показать текст' }).getAttribute('aria-expanded'),
+    ).toBe('false');
+  });
+
+  it('при ready с пустым текстом показывает «Речь не распознана» без кнопки раскрытия', () => {
+    const qc = new QueryClient();
+    const msg = withTranscript('ready', '');
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={false} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Показать текст' })).toBeNull();
+    expect(screen.getByText('Речь не распознана')).toBeTruthy();
+  });
+
+  it('при failed оптимистично переводит в pending до ответа сервера и вызывает POST .../transcribe', async () => {
+    const qc = new QueryClient();
+    const msg = withTranscript('failed', null);
+    qc.setQueryData(chatKeys.messages(msg.conversationId), {
+      items: [msg],
+      nextCursor: null,
+    });
+
+    let resolveReq!: (v: unknown) => void;
+    vi.mocked(api).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveReq = resolve;
+        }),
+    );
+
+    render(
+      <QueryClientProvider client={qc}>
+        <VoiceMessageBubble message={msg} attachment={msg.attachments[0]!} mine={false} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByText('Повторить расшифровку'));
+
+    // До ответа сервера кэш уже оптимистично переведён в pending (I4).
+    const optimistic = qc.getQueryData<{ items: ChatMessage[] }>(
+      chatKeys.messages(msg.conversationId),
+    );
+    expect(optimistic?.items[0]?.attachments[0]?.transcriptStatus).toBe('pending');
+    expect(api).toHaveBeenCalledWith(
+      `/chat/conversations/${msg.conversationId}/messages/${msg.id}/attachments/${msg.attachments[0]!.id}/transcribe`,
+      { method: 'POST', body: {} },
+    );
+
+    resolveReq({
+      attachmentId: msg.attachments[0]!.id,
+      transcriptStatus: 'ready',
+      transcriptText: 'Готово после повтора',
+    });
+
+    await waitFor(() => {
+      const settled = qc.getQueryData<{ items: ChatMessage[] }>(
+        chatKeys.messages(msg.conversationId),
+      );
+      expect(settled?.items[0]?.attachments[0]?.transcriptStatus).toBe('ready');
+      expect(settled?.items[0]?.attachments[0]?.transcriptText).toBe('Готово после повтора');
+    });
   });
 });

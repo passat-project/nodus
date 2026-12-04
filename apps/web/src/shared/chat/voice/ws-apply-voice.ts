@@ -1,6 +1,14 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { ChatMessage, Paginated } from '@nodus/contracts';
+import { toast } from 'sonner';
+import {
+  ui,
+  type ChatMessage,
+  type Paginated,
+  type VoiceTranscribeRetryResult,
+  type VoiceTranscriptStatus,
+} from '@nodus/contracts';
 
+import { api } from '../../api-client.js';
 import { useAuthStore } from '../../auth-store.js';
 import { chatKeys } from '../chat-keys.js';
 
@@ -54,4 +62,98 @@ export function applyVoiceListenedEvent(
       return hit ? { ...old, items } : old;
     },
   );
+}
+
+/**
+ * Локальное применение `chat.voice_transcribed` и оптимистичного retry (#1241):
+ * патчит `transcriptStatus` и `transcriptText` конкретного вложения в ленте и
+ * открытых тредах беседы на месте без рефетча.
+ */
+export function applyVoiceTranscribedEvent(
+  queryClient: QueryClient,
+  payload: {
+    conversationId: string;
+    messageId: string;
+    attachmentId: string;
+    transcriptStatus: VoiceTranscriptStatus;
+    transcriptText: string | null;
+  },
+): void {
+  queryClient.setQueriesData<Paginated<ChatMessage>>(
+    { queryKey: chatKeys.messages(payload.conversationId) },
+    (old) => {
+      if (!old) return old;
+      let hit = false;
+      const items = old.items.map((m) => {
+        if (m.id !== payload.messageId) return m;
+        let touched = false;
+        const attachments = m.attachments.map((a) => {
+          if (a.id !== payload.attachmentId) return a;
+          if (
+            a.transcriptStatus === payload.transcriptStatus &&
+            a.transcriptText === payload.transcriptText
+          ) {
+            return a;
+          }
+          touched = true;
+          return {
+            ...a,
+            transcriptStatus: payload.transcriptStatus,
+            transcriptText: payload.transcriptText,
+          };
+        });
+        if (!touched) return m;
+        hit = true;
+        return { ...m, attachments };
+      });
+      return hit ? { ...old, items } : old;
+    },
+  );
+}
+
+/**
+ * Оптимистичный повтор транскрибации голосового после ошибки (`failed` → `pending`,
+ * I4, #1241): мгновенно переводит карточку в `pending`, отправляет идемпотентный
+ * `POST .../transcribe`, применяет серверный статус либо откатывает кэш с тостом.
+ */
+export function retryVoiceTranscript(
+  queryClient: QueryClient,
+  target: {
+    conversationId: string;
+    messageId: string;
+    attachmentId: string;
+    previousStatus: VoiceTranscriptStatus;
+    previousText: string | null;
+  },
+): Promise<void> {
+  applyVoiceTranscribedEvent(queryClient, {
+    conversationId: target.conversationId,
+    messageId: target.messageId,
+    attachmentId: target.attachmentId,
+    transcriptStatus: 'pending',
+    transcriptText: null,
+  });
+  return api<VoiceTranscribeRetryResult>(
+    `/chat/conversations/${target.conversationId}/messages/${target.messageId}/attachments/${target.attachmentId}/transcribe`,
+    { method: 'POST', body: {} },
+  )
+    .then((res) => {
+      applyVoiceTranscribedEvent(queryClient, {
+        conversationId: target.conversationId,
+        messageId: target.messageId,
+        attachmentId: target.attachmentId,
+        transcriptStatus: res.transcriptStatus,
+        transcriptText: res.transcriptText ?? null,
+      });
+    })
+    .catch(() => {
+      applyVoiceTranscribedEvent(queryClient, {
+        conversationId: target.conversationId,
+        messageId: target.messageId,
+        attachmentId: target.attachmentId,
+        transcriptStatus: target.previousStatus,
+        transcriptText: target.previousText,
+      });
+      toast.error(ui.chat.voiceTranscript.retryError);
+    });
 }
