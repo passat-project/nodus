@@ -3,7 +3,8 @@ import { Check, Copy } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { planTranscriptExpandScroll, releaseFeedAutoScroll } from './voice-transcript-scroll.js';
+import { copyTextToClipboard } from './voice-clipboard.js';
+import { animateTranscriptPanel } from './voice-transcript-motion.js';
 
 /** Максимальная высота видимой области текста при включённом скролле (px). */
 const MAX_TRANSCRIPT_HEIGHT_PX = 320;
@@ -15,25 +16,8 @@ const MAX_TRANSCRIPT_HEIGHT_PX = 320;
  */
 const SCROLL_ACTIVATE_THRESHOLD_PX = MAX_TRANSCRIPT_HEIGHT_PX + 36;
 
-/** Длительность плавной анимации раскрытия / сворачивания (мс). */
-const EXPAND_DURATION_MS = 220;
-const COLLAPSE_DURATION_MS = 170;
-
 /** Длительность показа подтверждения «Скопировано» на кнопке копирования (мс). */
 const COPIED_FEEDBACK_MS = 1_800;
-
-/** Мягкое замедление для раскрытия (`easeOutCubic`) — ощущается как Битрикс/Telegram. */
-function easeOutCubic(t: number): number {
-  return 1 - (1 - t) ** 3;
-}
-
-/**
- * Чуть более собранная кривая для сворачивания (`easeOutQuad`):
- * закрывается до нуля чисто без длинного «хвоста в последний миллиметр».
- */
-function easeOutQuad(t: number): number {
-  return 1 - (1 - t) ** 2;
-}
 
 /** Пропсы раскрываемого блока текста расшифровки внутри пузыря голосового. */
 export interface VoiceTranscriptPanelProps {
@@ -47,42 +31,13 @@ export interface VoiceTranscriptPanelProps {
   expanded: boolean;
 }
 
-/** Безопасное копирование строки в буфер обмена с fallback для не-HTTPS dev-контуров. */
-async function copyTextToClipboard(value: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(value);
-      return true;
-    }
-  } catch {
-    // Переходим на резервный способ ниже.
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = value;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(area);
-    return ok;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Плавно раскрывающийся блок расшифровки голосового внутри пузыря (#1241):
  * - отступ `pt-2` живёт ВНУТРИ анимируемого контейнера `height: 0 ↔ H`, поэтому
  *   при сворачивании нет «двойного схлопывания»;
- * - `height` и скролл-ограничение управляются императивно без конфликта с React
- *   props (никаких лишних ререндеров и перезаписей `style.height` в кадре);
- * - старт анимации берётся строго из timestamp первого кадра `rAF` (`progress ∈ [0, 1]`),
- *   что полностью исключает отрицательный первый кадр и «вздрагивание» ленты;
- * - на нижнем пузыре `snapToBottom` синхронно ведёт `scrollTop` к живому дну
- *   контейнера на каждом кадре — без пружинки и без финального допрыга.
+ * - высота и ограничение скролла управляются императивно (без ререндеров в кадре);
+ * - движение целиком ведёт `animateTranscriptPanel`: одна кривая для высоты и
+ *   прокрутки ленты, лента на время анимации не вмешивается.
  */
 export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscriptPanelProps) {
   const t = ui.chat.voiceTranscript;
@@ -92,13 +47,14 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
   const innerRef = useRef<HTMLDivElement | null>(null);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef<HTMLParagraphElement | null>(null);
-  const rafRef = useRef<number | null>(null);
+  /** Отмена идущей анимации (новый клик посреди движения, размонтирование). */
+  const cancelMotionRef = useRef<(() => void) | null>(null);
   const mountedRef = useRef(false);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      cancelMotionRef.current?.();
     };
   }, []);
 
@@ -127,18 +83,15 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
     return () => observer.disconnect();
   }, [text, measureScrollable]);
 
-  /** Плавный `rAF`-драйвер раскрытия строго вниз и чистого сворачивания. */
+  /** Запуск анимации на смену `expanded`; первый маунт — сразу в покое. */
   useLayoutEffect(() => {
     const outer = outerRef.current;
     const inner = innerRef.current;
     if (!outer || !inner) return;
 
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
+    cancelMotionRef.current?.();
+    cancelMotionRef.current = null;
 
-    // Первый маунт — сразу в покое без анимации.
     if (!mountedRef.current) {
       mountedRef.current = true;
       outer.style.height = expanded ? 'auto' : '0px';
@@ -147,102 +100,7 @@ export function VoiceTranscriptPanel({ id, text, mine, expanded }: VoiceTranscri
     }
 
     measureScrollable();
-    const reducedMotion =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    if (expanded) {
-      const startH = outer.getBoundingClientRect().height;
-      // Точная дробная высота (важно при --ui-scale: 1.25 — без скачка на 'auto').
-      const targetH = inner.getBoundingClientRect().height || inner.offsetHeight;
-      const scrollPlan = planTranscriptExpandScroll(outer, targetH, EXPAND_DURATION_MS);
-
-      if (reducedMotion || targetH <= startH + 0.5) {
-        outer.style.height = 'auto';
-        inner.style.opacity = '1';
-        if (scrollPlan) {
-          scrollPlan.viewport.scrollTop = scrollPlan.snapToBottom
-            ? Math.max(0, scrollPlan.viewport.scrollHeight - scrollPlan.viewport.clientHeight)
-            : scrollPlan.endScrollTop;
-        }
-        return;
-      }
-
-      outer.style.height = `${startH}px`;
-      inner.style.opacity = '0';
-      let startedAt: number | null = null;
-
-      const step = (now: number) => {
-        if (startedAt === null) startedAt = now;
-        const progress = Math.max(0, Math.min(1, (now - startedAt) / EXPAND_DURATION_MS));
-        const eased = easeOutCubic(progress);
-        outer.style.height = `${startH + (targetH - startH) * eased}px`;
-        inner.style.opacity = `${Math.min(1, progress * 1.4)}`;
-
-        if (scrollPlan) {
-          if (scrollPlan.snapToBottom) {
-            // Привязка к живому дну на каждом кадре: в финале уже ровно в дне, без пружинки.
-            const liveMax = Math.max(
-              0,
-              scrollPlan.viewport.scrollHeight - scrollPlan.viewport.clientHeight,
-            );
-            scrollPlan.viewport.scrollTop = liveMax - scrollPlan.initialBottomGap * (1 - eased);
-          } else {
-            scrollPlan.viewport.scrollTop =
-              scrollPlan.startScrollTop +
-              (scrollPlan.endScrollTop - scrollPlan.startScrollTop) * eased;
-          }
-        }
-
-        if (progress < 1) {
-          rafRef.current = window.requestAnimationFrame(step);
-        } else {
-          rafRef.current = null;
-          outer.style.height = 'auto';
-          inner.style.opacity = '1';
-          if (scrollPlan?.snapToBottom) {
-            scrollPlan.viewport.scrollTop = Math.max(
-              0,
-              scrollPlan.viewport.scrollHeight - scrollPlan.viewport.clientHeight,
-            );
-          }
-        }
-      };
-
-      rafRef.current = window.requestAnimationFrame(step);
-      return;
-    }
-
-    // Сворачивание: освобождаем ленту и сжимаем высоту `startH → 0px` одним движением.
-    releaseFeedAutoScroll(outer, COLLAPSE_DURATION_MS);
-    const startH = outer.getBoundingClientRect().height;
-    if (reducedMotion || startH <= 0.5) {
-      outer.style.height = '0px';
-      inner.style.opacity = '0';
-      return;
-    }
-
-    outer.style.height = `${startH}px`;
-    let startedAt: number | null = null;
-
-    const step = (now: number) => {
-      if (startedAt === null) startedAt = now;
-      const progress = Math.max(0, Math.min(1, (now - startedAt) / COLLAPSE_DURATION_MS));
-      const eased = easeOutQuad(progress);
-      const nextH = startH * (1 - eased);
-
-      if (progress < 1 && nextH > 0.5) {
-        outer.style.height = `${nextH}px`;
-        inner.style.opacity = `${Math.max(0, 1 - progress * 1.35)}`;
-        rafRef.current = window.requestAnimationFrame(step);
-      } else {
-        rafRef.current = null;
-        outer.style.height = '0px';
-        inner.style.opacity = '0';
-      }
-    };
-
-    rafRef.current = window.requestAnimationFrame(step);
+    cancelMotionRef.current = animateTranscriptPanel({ outer, inner }, expanded);
   }, [expanded, measureScrollable]);
 
   const handleCopy = useCallback(() => {

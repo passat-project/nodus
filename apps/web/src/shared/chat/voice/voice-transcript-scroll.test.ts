@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { isFeedPinSuppressed } from '../scroll-owner.js';
+import { isFeedPinSuppressed, isScrollAnimating } from '../scroll-owner.js';
 import {
+  computeCollapseEndScrollTop,
   computeTranscriptTargetScrollTop,
   findScrollableFeedViewport,
+  holdFeedScroll,
   planTranscriptExpandScroll,
-  releaseFeedAutoScroll,
 } from './voice-transcript-scroll.js';
 
 /** Модульные тесты расчёта плавного раскрытия транскрибации вниз (#1241). */
@@ -62,12 +63,44 @@ describe('computeTranscriptTargetScrollTop (#1241)', () => {
       }),
     ).toEqual({ target: 124, snapToBottom: false });
   });
+
+  it('остаток до дна ≤ 8 px забирает в анимацию, чтобы лента потом не прыгнула', () => {
+    expect(
+      computeTranscriptTargetScrollTop({
+        bubbleTop: 120,
+        projectedBottom: 900,
+        viewportTop: 100,
+        viewportBottom: 700,
+        scrollTop: 100,
+        projectedMaxScrollTop: 110,
+      }),
+    ).toEqual({ target: 110, snapToBottom: true });
+  });
 });
 
-describe('releaseFeedAutoScroll и planTranscriptExpandScroll (#1241)', () => {
+describe('computeCollapseEndScrollTop (#1241)', () => {
+  it('при запасе прокрутки ниже экрана верх пузыря стоит на месте', () => {
+    expect(computeCollapseEndScrollTop(300, 800, 200)).toBe(300);
+  });
+
+  it('у самого дна лента опускается ровно на высоту сворачивания', () => {
+    expect(computeCollapseEndScrollTop(800, 800, 200)).toBe(600);
+  });
+
+  it('частичный запас: опускается только на недостающую величину', () => {
+    expect(computeCollapseEndScrollTop(700, 800, 200)).toBe(600);
+  });
+
+  it('остаток до дна ≤ 8 px съедается сразу — без поздней доводки к низу', () => {
+    expect(computeCollapseEndScrollTop(595, 800, 200)).toBe(600);
+  });
+});
+
+describe('holdFeedScroll и planTranscriptExpandScroll (#1241)', () => {
   afterEach(() => {
     document.body.innerHTML = '';
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   function setupDom(bubbleTop: number, bubbleBottom: number, scrollTop = 500) {
@@ -92,40 +125,53 @@ describe('releaseFeedAutoScroll и planTranscriptExpandScroll (#1241)', () => {
       }) as DOMRect;
 
     const panel = document.createElement('div');
-    panel.getBoundingClientRect = () =>
-      ({
-        top: bubbleBottom,
-        bottom: bubbleBottom,
-        left: 0,
-        right: 300,
-        width: 300,
-        height: 0,
-      }) as DOMRect;
     bubble.appendChild(panel);
     viewport.appendChild(bubble);
     document.body.appendChild(viewport);
     return { viewport, bubble, panel };
   }
 
-  it('releaseFeedAutoScroll подавляет pinBottom и шлёт wheel для выхода из following-bottom', () => {
-    const { viewport, bubble } = setupDom(200, 280, 600);
+  it('holdFeedScroll делает анимацию хозяином прокрутки и глушит scrollTo библиотеки', () => {
+    vi.useFakeTimers();
+    const { viewport, panel } = setupDom(200, 280, 600);
     const wheelSpy = vi.fn();
     viewport.addEventListener('wheel', wheelSpy);
+    const nativeScrollTo = viewport.scrollTo;
 
-    expect(findScrollableFeedViewport(bubble)).toBe(viewport);
-    releaseFeedAutoScroll(bubble, 220);
+    expect(findScrollableFeedViewport(panel)).toBe(viewport);
+    const hold = holdFeedScroll(panel, 200, () => undefined);
 
-    expect(isFeedPinSuppressed(viewport)).toBe(true);
+    expect(hold?.viewport).toBe(viewport);
     expect(wheelSpy).toHaveBeenCalledTimes(1);
+    expect(isScrollAnimating(viewport)).toBe(true);
+    expect(isFeedPinSuppressed(viewport)).toBe(true);
+    expect(viewport.scrollTo).not.toBe(nativeScrollTo);
+
+    hold?.release();
+    expect(isScrollAnimating(viewport)).toBe(false);
+    vi.advanceTimersByTime(200);
+    expect(viewport.scrollTo).toBe(nativeScrollTo);
+  });
+
+  it('жест читателя прерывает удержание и сразу возвращает scrollTo', () => {
+    const { viewport, panel } = setupDom(200, 280, 600);
+    const nativeScrollTo = viewport.scrollTo;
+    const onInterrupt = vi.fn();
+    holdFeedScroll(panel, 200, onInterrupt);
+
+    viewport.dispatchEvent(new Event('pointerdown'));
+    expect(onInterrupt).toHaveBeenCalledTimes(1);
+    expect(isScrollAnimating(viewport)).toBe(false);
+    expect(viewport.scrollTo).toBe(nativeScrollTo);
   });
 
   it('planTranscriptExpandScroll возвращает null для верхнего пузыря и план для нижнего', () => {
     const topCase = setupDom(200, 280, 600);
-    expect(planTranscriptExpandScroll(topCase.panel, 120, 220)).toBeNull();
+    expect(planTranscriptExpandScroll(topCase.panel, topCase.viewport, 120)).toBeNull();
 
     document.body.innerHTML = '';
     const bottomCase = setupDom(560, 660, 580);
-    const plan = planTranscriptExpandScroll(bottomCase.panel, 200, 220);
+    const plan = planTranscriptExpandScroll(bottomCase.panel, bottomCase.viewport, 200);
     expect(plan).not.toBeNull();
     expect(plan?.startScrollTop).toBe(580);
     expect(plan?.endScrollTop).toBe(800);
