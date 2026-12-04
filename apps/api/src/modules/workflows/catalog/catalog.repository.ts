@@ -107,21 +107,35 @@ export class CatalogRepository {
       description: string;
       /** Конфигурация типа: у писем — `numbering` с id серии (#55). */
       config?: Record<string, unknown>;
+      /** Обязательный для межтиповых ссылок системный тип (например, с шаблонами):
+       *  при коллизии имени создаётся с суффиксом, чтобы не ронять старт API. */
+      fallbackOnNameClash?: boolean;
     },
   ): Promise<ProcessTypeRow | null> {
     const existing = await tx.processType.findUnique({ where: { code: def.code } });
     if (existing) return existing;
+    const { fallbackOnNameClash, ...createDef } = def;
+    let name = createDef.name;
     const clash = await tx.processType.findFirst({
-      where: { name: def.name },
+      where: { name },
       select: { id: true },
     });
-    if (clash) return null;
+    if (clash) {
+      if (!fallbackOnNameClash) return null;
+      const candidate = `${createDef.name} (системный)`;
+      const secondClash = await tx.processType.findFirst({
+        where: { name: candidate },
+        select: { id: true },
+      });
+      name = secondClash ? `${createDef.name} (${createDef.code})` : candidate;
+    }
     // Создаётся с ревизией 0: seedOnce применит текущую ревизию каталога
     // (создание ≠ применённая ревизия).
     return tx.processType.create({
       data: {
-        ...def,
-        config: (def.config ?? {}) as Prisma.InputJsonValue,
+        ...createDef,
+        name,
+        config: (createDef.config ?? {}) as Prisma.InputJsonValue,
         isSystem: true,
         catalogRevision: 0,
       },

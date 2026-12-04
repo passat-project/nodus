@@ -321,4 +321,28 @@ describe('RegistryRowsQueryService (#636)', () => {
       code: ErrorCode.FORBIDDEN,
     });
   });
+
+  it('list: принимает строковый numeric-курсор (Decimal из PostgreSQL) при сортировке по числу и отклоняет мусор', async () => {
+    const { service, rows } = makeDeps({ pageIds: [], sortValues: [], rawRows: [] });
+    const validNumericCursor = encodeCursor({ o: ['1234.50'], id: ROW_ID });
+    const res = await service.list(user, REG_ID, {
+      limit: 20,
+      cursor: validNumericCursor,
+      sort: [{ field: `cf.${FIELD_NUM}`, dir: 'desc' }],
+    });
+    expect(res.items).toEqual([]);
+    expect(rows.page).toHaveBeenCalledTimes(1);
+
+    const invalidNumericCursor = encodeCursor({ o: ['not-a-number'], id: ROW_ID });
+    await expect(
+      service.list(user, REG_ID, {
+        limit: 20,
+        cursor: invalidNumericCursor,
+        sort: [{ field: `cf.${FIELD_NUM}`, dir: 'desc' }],
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      httpStatus: 400,
+    });
+  });
 });

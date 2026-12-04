@@ -123,6 +123,9 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
           color: typeDef.color,
           description: typeDef.description,
           config,
+          // Типы с шаблонами (например, task.assignment) используются в шагах
+          // других системных маршрутов — пропуск при коллизии имени уронил бы старт.
+          fallbackOnNameClash: Boolean(typeDef.templates?.length),
         });
         if (!type) {
           // Имя занято пользовательским типом (своё «Комплект» до системного,

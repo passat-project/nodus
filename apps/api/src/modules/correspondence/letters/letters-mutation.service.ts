@@ -234,17 +234,27 @@ export class LettersMutationService {
     if (!letterAccessOf(user, row, false).canDeleteSpam) {
       throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
     }
-    const fileIds = await this.repo.fileIds(id);
-    await this.txRunner.run(async (tx) => {
+    const fileIds = await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
+      // Перечитываем и перепроверяем право удаления под FOR UPDATE: защита от
+      // гонки TOCTOU, когда соседний секретарь успел зарегистрировать письмо.
+      const fresh = await this.repo.findDetailById(id, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (!letterAccessOf(user, fresh, false).canDeleteSpam) {
+        throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
+      }
+      const ids = await this.repo.fileIds(id, tx);
       await this.repo.tombstone(tx, id);
       const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_DELETED,
-        { letterId: id, fileIds, ...routing },
+        { letterId: id, fileIds: ids, ...routing },
         { actorId: user.id, aggregateType: 'letter', aggregateId: id },
       );
+      return ids;
     });
     // После коммита: файлы письма больше никому не нужны (best-effort).
     await this.storage.remove(fileIds).catch(() => undefined);

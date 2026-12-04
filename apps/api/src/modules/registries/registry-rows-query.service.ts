@@ -55,6 +55,8 @@ const extCursorSchema = z.object({
 /** Строгий шаблон ISO-8601 (дата или дата-время), совместимый с PostgreSQL `::date`/`::timestamptz`. */
 const ISO_DATE_RE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+/** Строгий шаблон десятичного числа (PostgreSQL `numeric` приходит из `$queryRaw` строкой/`Decimal`). */
+const NUMERIC_CURSOR_RE = /^-?\d+(?:\.\d+)?$/;
 
 function validateExtCursor(
   cursor: ListExtCursor,
@@ -69,8 +71,12 @@ function validateExtCursor(
     const val = cursor.o[i];
     if (val === null || val === undefined) continue;
     const cast = casts[i];
-    if (cast === 'numeric' && (typeof val !== 'number' || !Number.isFinite(val))) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+    if (cast === 'numeric') {
+      const validNumber = typeof val === 'number' && Number.isFinite(val);
+      const validNumericString = typeof val === 'string' && NUMERIC_CURSOR_RE.test(val);
+      if (!validNumber && !validNumericString) {
+        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
+      }
     }
     if (
       (cast === 'timestamptz' || cast === 'date') &&

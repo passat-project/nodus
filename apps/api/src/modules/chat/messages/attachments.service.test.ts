@@ -38,7 +38,7 @@ function makeService(
     countUnclaimed: vi.fn(async () => 0),
     lockPendingLimit: vi.fn(async () => undefined),
     findStaleUnclaimed: vi.fn(async () => []),
-    deleteUnclaimedByIds: vi.fn(async () => undefined),
+    deleteUnclaimedByIds: vi.fn(async () => []),
     insertAttachment: vi.fn(async (row: AttachmentRow): Promise<AttachmentRow> => row),
     findAnyById: vi.fn(async (id: string): Promise<AttachmentRow | null> => ({
       id,
@@ -300,6 +300,49 @@ describe('AttachmentsService (#57, синхронное превью #221)', () 
     );
     await service.cancel(OWNER, 'att-1');
     expect(storage.remove).toHaveBeenCalledWith([fileId]);
+  });
+
+  it('гонка отмены с отправкой: если deleteUnclaimed вернул false, файл в S3 не удаляется', async () => {
+    const fileId = '00000000-0000-0000-0000-00000000000f';
+    const { service, storage } = makeService(
+      {},
+      {
+        findUnclaimed: vi.fn(async () => ({
+          id: 'att-1',
+          fileId,
+          ownerId: OWNER,
+          name: 'a.txt',
+          size: 1,
+          mime: 'text/plain',
+          kind: 'file',
+          width: null,
+          height: null,
+          durationMs: null,
+          thumbFileId: null,
+        })),
+        deleteUnclaimed: vi.fn(async () => false),
+      },
+    );
+    await service.cancel(OWNER, 'att-1');
+    expect(storage.remove).not.toHaveBeenCalled();
+  });
+
+  it('GC брошенных загрузок удаляет в S3 только реально удалённые из БД fileId', async () => {
+    const staleA = '00000000-0000-0000-0000-0000000000aa';
+    const claimedB = '00000000-0000-0000-0000-0000000000bb';
+    const { service, storage } = makeService(
+      {},
+      {
+        findStaleUnclaimed: vi.fn(async () => [
+          { id: 'att-a', fileId: staleA },
+          { id: 'att-b', fileId: claimedB },
+        ]),
+        deleteUnclaimedByIds: vi.fn(async () => [staleA]),
+      },
+    );
+    await service.upload(OWNER, { name: 'c.txt', mime: 'text/plain', size: 1 }, content());
+    expect(storage.remove).toHaveBeenCalledWith([staleA]);
+    expect(storage.remove).not.toHaveBeenCalledWith(expect.arrayContaining([claimedB]));
   });
 
   it('сбой GC брошенных загрузок не валит новую загрузку', async () => {

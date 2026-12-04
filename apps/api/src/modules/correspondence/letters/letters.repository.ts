@@ -263,8 +263,8 @@ export class LettersRepository {
   }
 
   /** Файлы письма для удаления объектов хранилища (спам, Р12). */
-  fileIds(letterId: string): Promise<string[]> {
-    return this.prisma.letterAttachment
+  fileIds(letterId: string, tx?: TransactionClient): Promise<string[]> {
+    return (tx ?? this.prisma).letterAttachment
       .findMany({ where: { letterId }, select: { fileId: true } })
       .then((rows) => rows.map((row) => row.fileId));
   }
