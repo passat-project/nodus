@@ -76,3 +76,24 @@ function singleOf(letter: LetterRoleRow, role: WorkflowActorRole): string | null
       return null;
   }
 }
+
+/** Возвращает id активных участников открытого сбора: для `sequential` — первого активного (DATA-18). */
+export async function selectActivePressWaiting(
+  view: {
+    completed: boolean;
+    order: 'parallel' | 'sequential';
+    entries: readonly { userId: string; order: number; state: string }[];
+  } | null,
+  filterActive: (ids: string[]) => Promise<string[]>,
+): Promise<string[]> {
+  if (!view || view.completed) return [];
+  const waiting = view.entries
+    .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
+    .sort((a, b) => a.order - b.order);
+  if (waiting.length === 0) return [];
+  const active = new Set(await filterActive(waiting.map((entry) => entry.userId)));
+  const activeWaiting = waiting.filter((entry) => active.has(entry.userId));
+  return (view.order === 'sequential' ? activeWaiting.slice(0, 1) : activeWaiting).map(
+    (entry) => entry.userId,
+  );
+}

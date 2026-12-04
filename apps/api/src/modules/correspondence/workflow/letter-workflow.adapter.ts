@@ -45,7 +45,7 @@ import {
   recordResolutionDiff,
   resolutionChangeOf,
 } from './letter-form-fields.js';
-import { letterRolePeople, letterRolesOf } from './letter-role-people.js';
+import { letterRolePeople, letterRolesOf, selectActivePressWaiting } from './letter-role-people.js';
 import { LetterStageMover } from './letter-stage.mover.js';
 
 /** Пачка фонового переноса писем (как у задач: своя транзакция на пачку). */
@@ -173,23 +173,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       false,
       tx,
     );
-    if (!view || view.completed) return [];
-    const waiting = view.entries
-      .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
-      .sort((a, b) => a.order - b.order);
-    if (waiting.length === 0) return [];
-    // Отсеиваем уволенных ДО выбора первого в `sequential` (DATA-18),
-    // иначе деактивированный участник блокирует очередь «Моих действий».
-    const active = new Set(
-      await this.profiles.filterActiveUserIds(
-        waiting.map((entry) => entry.userId),
-        tx,
-      ),
-    );
-    const activeWaiting = waiting.filter((entry) => active.has(entry.userId));
-    return (view.order === 'sequential' ? activeWaiting.slice(0, 1) : activeWaiting).map(
-      (entry) => entry.userId,
-    );
+    return selectActivePressWaiting(view, (ids) => this.profiles.filterActiveUserIds(ids, tx));
   }
 
   async applyForm(

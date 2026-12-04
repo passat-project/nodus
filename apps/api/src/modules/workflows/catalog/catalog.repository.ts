@@ -116,18 +116,15 @@ export class CatalogRepository {
     if (existing) return existing;
     const { fallbackOnNameClash, ...createDef } = def;
     let name = createDef.name;
-    const clash = await tx.processType.findFirst({
-      where: { name },
-      select: { id: true },
-    });
+    const clash = await tx.processType.findFirst({ where: { name }, select: { id: true } });
     if (clash) {
       if (!fallbackOnNameClash) return null;
       const candidate = `${createDef.name} (системный)`;
-      const secondClash = await tx.processType.findFirst({
+      const taken = await tx.processType.findFirst({
         where: { name: candidate },
         select: { id: true },
       });
-      name = secondClash ? `${createDef.name} (${createDef.code})` : candidate;
+      name = taken ? `${createDef.name} (${createDef.code})` : candidate;
     }
     // Создаётся с ревизией 0: seedOnce применит текущую ревизию каталога
     // (создание ≠ применённая ревизия).

@@ -120,10 +120,8 @@ export function useFormulaEditor({
     setEmpty(tokens.every((token) => token.type === 'text' && token.text.trim().length === 0));
   }, []);
 
-  const markDirty = useCallback(() => {
-    dirtyRef.current = true;
-  }, []);
-  const dialogs = useFormulaDialogs({ rootRef, chipsRef, refresh, onMutate: markDirty });
+  // Помечаем черновик изменённым через dirtyRef при вставке/правке агрегата или ВПР (PERF-10).
+  const dialogs = useFormulaDialogs({ rootRef, chipsRef, refresh, dirtyRef });
   const { autocomplete, updateAutocomplete, closeAutocomplete, consumeWord } =
     useFormulaAutocomplete({ ownDefinitions: ownSources });
 

@@ -59,7 +59,15 @@ describe('letterWindowContextOf и исходящие секции TransitionWin
 
     const draft = emptyDraft(ctx, prefill);
     const body = buildExecuteBody({
-      sections: [{ kind: 'fields', fields: [`cf.${OUTGOING_FIELD_IDS.signers}`], origin: 'form' }],
+      sections: [
+        {
+          kind: 'fields',
+          fields: [`cf.${OUTGOING_FIELD_IDS.signers}`],
+          elements: [],
+          gateKeys: [],
+          origin: 'form',
+        },
+      ],
       context: ctx,
       draft,
     });

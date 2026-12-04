@@ -125,9 +125,9 @@ export function windowConditionLines({
       // закрывается выбором проекта прямо в открытом окне (`draft.fields.letter.projectId`).
       case 'records':
         if (
-          validator.subject.kind === 'project' &&
-          validator.where.length === 0 &&
-          validator.quantifier === 'some' &&
+          validator.query.subject.kind === 'project' &&
+          validator.query.where.length === 0 &&
+          validator.query.quantifier === 'any' &&
           draft.fields.letter !== undefined
         ) {
           return {

@@ -230,30 +230,24 @@ export class LettersMutationService {
    *  Message-ID — повторный импорт удалённого (сброс UIDVALIDITY, полный
    *  переобход) не возвращает мусор в «Новые». */
   async deleteSpam(user: AuthUser, id: string): Promise<void> {
-    const row = await this.query.visibleRow(user, id);
-    if (!letterAccessOf(user, row, false).canDeleteSpam) {
-      throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
-    }
+    const assertDeletable = (item: Parameters<typeof letterAccessOf>[1]) => {
+      if (!letterAccessOf(user, item, false).canDeleteSpam)
+        throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
+    };
+    assertDeletable(await this.query.visibleRow(user, id));
     const fileIds = await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
       // Перечитываем и перепроверяем право удаления под FOR UPDATE: защита от
       // гонки TOCTOU, когда соседний секретарь успел зарегистрировать письмо.
       const fresh = await this.repo.findDetailById(id, tx);
-      if (!fresh || fresh.deletedAt !== null) {
-        throw DomainException.notFound('Letter not found');
-      }
-      if (!letterAccessOf(user, fresh, false).canDeleteSpam) {
-        throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
-      }
+      if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
+      assertDeletable(fresh);
       const ids = await this.repo.fileIds(id, tx);
       await this.repo.tombstone(tx, id);
       const routing = this.audience ? await this.audience.registrarsRouting(tx) : {};
-      await this.eventBus.emit(
-        tx,
-        CORRESPONDENCE_EVENTS.LETTER_DELETED,
-        { letterId: id, fileIds: ids, ...routing },
-        { actorId: user.id, aggregateType: 'letter', aggregateId: id },
-      );
+      const payload = { letterId: id, fileIds: ids, ...routing };
+      const meta = { actorId: user.id, aggregateType: 'letter', aggregateId: id };
+      await this.eventBus.emit(tx, CORRESPONDENCE_EVENTS.LETTER_DELETED, payload, meta);
       return ids;
     });
     // После коммита: файлы письма больше никому не нужны (best-effort).

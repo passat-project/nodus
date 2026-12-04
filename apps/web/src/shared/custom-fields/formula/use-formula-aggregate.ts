@@ -137,13 +137,15 @@ export function useFormulaDialogs({
   rootRef,
   chipsRef,
   refresh,
-  onMutate,
+  dirtyRef,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
   chipsRef: RefObject<Map<string, FormulaChip>>;
   refresh: () => void;
-  onMutate?: () => void;
+  /** Флаг несохранённой правки редактора: ставится в `true` при применении агрегата/ВПР (PERF-10). */
+  dirtyRef?: RefObject<boolean>;
 }) {
+  const onMutate = dirtyRef ? () => void (dirtyRef.current = true) : undefined;
   const openLookupRef = useRef<
     ((chip: Extract<FormulaChip, { type: 'registry_lookup' }>) => void) | undefined
   >(undefined);

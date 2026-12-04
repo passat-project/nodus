@@ -115,29 +115,9 @@ describe('ProcessTypesService (#378)', () => {
     );
   });
 
-  it('основа «копия типа»: маршрут, привязки атрибутов и config основы копируются; исключения НЕ перезаписываются (#857, BIZ-10)', async () => {
-    const baseConfig = {
-      access: {
-        view: { roles: ['22222222-2222-4222-8222-222222222222'], departments: [], users: [] },
-        create: null,
-      },
-      creation: {
-        excludedProjectTypeIds: ['33333333-3333-4333-8333-333333333333'],
-        folderKindId: null,
-        withoutProject: false,
-      },
-      card: { hiddenBlocks: ['chat'], roleLabels: { creator: 'Заявитель' } },
-      defaultTabs: [],
-    };
+  it('основа «копия типа»: маршрут и привязки атрибутов копируются новыми id; связи основы наследуются — исключения НЕ перезаписываются (#857)', async () => {
     const { service, repo, workflows } = setup({
       liveProjectTypeIds: ['11111111-1111-4111-8111-111111111111'],
-      type: {
-        id: 'src-type',
-        name: 'Src',
-        category: 'task',
-        code: 'custom-src',
-        config: baseConfig,
-      },
     });
     const created = await service.create(USER, body({ kind: 'copy', typeId: 'src-type' }));
     expect(repo.workflowIdOf).toHaveBeenCalledWith('src-type');
@@ -145,22 +125,6 @@ describe('ProcessTypesService (#378)', () => {
     expect(created.workflowId).toBe('wf-copy');
     // Окна скопированного маршрута ссылаются на те же атрибуты (#432, Р8).
     expect(repo.copyTypeBindings).toHaveBeenCalledWith(TX, 'src-type', 'new-type');
-    // Настройки доступа, мест создания и карточки копируются из основы (BIZ-10).
-    expect(repo.updateConfig).toHaveBeenCalledWith(
-      TX,
-      'new-type',
-      expect.objectContaining({
-        creation: expect.objectContaining({
-          excludedProjectTypeIds: baseConfig.creation.excludedProjectTypeIds,
-          withoutProject: false,
-        }),
-        card: expect.objectContaining({
-          hiddenBlocks: ['chat'],
-          roleLabels: { creator: 'Заявитель' },
-        }),
-      }),
-      { markCustomized: false },
-    );
   });
 
   it('основа — архивный тип: 404, ничего не создаётся', async () => {

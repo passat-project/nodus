@@ -290,7 +290,7 @@ describe('registry_lookup (ВПР по реестру, #636)', () => {
     const aggregateWithLookupAst: FormulaNode = {
       kind: 'aggregate',
       fn: 'count',
-      from: 'tasks',
+      from: { kind: 'related', selector: { kind: 'subtasks' } },
       filter: {
         kind: 'op',
         op: 'eq',

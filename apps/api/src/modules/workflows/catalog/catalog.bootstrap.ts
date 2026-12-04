@@ -114,27 +114,22 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
           },
           ...(series ? { numbering: { seriesId: series.id } } : {}),
         };
+        const { code, name, category, icon, color, description, templates } = typeDef;
         const type = await this.repo.ensureType(tx, {
-          code: typeDef.code,
-          name: typeDef.name,
-          category: typeDef.category,
+          code,
+          name,
+          category,
           direction: typeDef.direction ?? null,
-          icon: typeDef.icon,
-          color: typeDef.color,
-          description: typeDef.description,
+          icon,
+          color,
+          description,
           config,
           // Типы с шаблонами (например, task.assignment) используются в шагах
           // других системных маршрутов — пропуск при коллизии имени уронил бы старт.
-          fallbackOnNameClash: Boolean(typeDef.templates?.length),
+          fallbackOnNameClash: Boolean(templates?.length),
         });
         if (!type) {
-          // Имя занято пользовательским типом (своё «Комплект» до системного,
-          // #467): системный не сеем — дубль имён собьёт выбор типа; старт
-          // не рушим. Схема/маршрут/шаблоны тоже не создаются.
-          this.logger.warn(
-            { type: typeDef.code, name: typeDef.name },
-            'catalog.skip_name_clash: имя занято пользовательским типом',
-          );
+          this.logger.warn({ type: code, name }, 'catalog.skip_name_clash: имя занято');
           continue;
         }
         typeIds.set(typeDef.code, type.id);

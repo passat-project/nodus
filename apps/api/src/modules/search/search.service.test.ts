@@ -7,10 +7,8 @@ import { SearchService } from './search.service.js';
 const ACTOR: AuthUser = {
   id: '00000000-0000-4000-8000-000000000010',
   email: 'user@nodus.by',
-  firstName: 'Иван',
-  lastName: 'Иванов',
+  displayName: 'Иван Иванов',
   permissions: [],
-  sessionId: '00000000-0000-4000-8000-000000000011',
 };
 
 const SECRET_PROJECT = '00000000-0000-4000-8000-000000000777';
