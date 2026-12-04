@@ -8,8 +8,12 @@ const sendMail = vi.fn();
 
 vi.mock('ioredis', () => {
   const FakeRedis = class {
+    // Совместим с watchRedisClient из createRedisClient/duplicateRedisClient (DATA-13).
+    on(): this {
+      return this;
+    }
     duplicate() {
-      return {} as never;
+      return new FakeRedis() as never;
     }
     disconnect(): void {
       return undefined;
