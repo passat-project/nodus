@@ -53,9 +53,13 @@ describe('Роли: состав (#379)', () => {
 
   const membersUrl = (roleId: string, kind: 'users' | 'departments', id: string) =>
     `/directory/roles/${roleId}/members/${kind}/${id}`;
-  const permissionsOf = async (user: typeof f.users.manager) =>
-    ((await (await f.api(user, 'GET', '/auth/me')).json()) as { permissions: string[] })
-      .permissions;
+  const permissionsOf = async (user: typeof f.users.manager) => {
+    const response = await f.api(user, 'GET', '/auth/me');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { permissions?: string[] };
+    expect(body.permissions).toBeDefined();
+    return body.permissions!;
+  };
 
   it('12. участник получает права роли, после удаления — теряет', async () => {
     const roleId = await f.createRole('Проба 12', [Permission.CUSTOM_FIELD_MANAGE]);
@@ -139,6 +143,13 @@ describe('Роли: состав (#379)', () => {
     });
     expect(bound.status).toBe(200);
     expect(roleSchema.parse(await bound.json()).departmentCount).toBe(1);
+
+    // Тест 14 менял состав роли admin — токены отозваны на 5 секунд вперёд
+    // (RevokedUsersStore.REVOKE_MARGIN_SECONDS, #866). Ждём окно и
+    // пересобираем токены по фактическим правам.
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+    f.users.limited = await f.mint(f.users.limited);
+    f.users.employee = await f.mint(f.users.employee);
 
     expect(await permissionsOf(f.users.limited)).toContain(Permission.CUSTOM_FIELD_MANAGE);
     expect(await permissionsOf(f.users.employee)).not.toContain(Permission.CUSTOM_FIELD_MANAGE);

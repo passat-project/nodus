@@ -13,7 +13,6 @@ import {
   positionSchema,
   type AuthUser,
   createPositionSchema,
-  orgUnitKindSchema,
   Permission,
   reassignPositionSchema,
   updatePositionSchema,
@@ -33,7 +32,12 @@ import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { PositionsService } from './positions.service.js';
 
 const listQuerySchema = z.object({
-  kind: orgUnitKindSchema.default('management'),
+  kind: z.literal('management').default('management'),
+});
+
+/** Создание — только управленческая структура: юридические справочники удалены (#1060). */
+const createBodySchema = createPositionSchema.extend({
+  kind: z.literal('management').default('management'),
 });
 
 /** Должности (`/api/v1/directory/positions`): справочник, CRUD, удаление. */
@@ -65,7 +69,7 @@ export class PositionsController {
   @ApiErrors(400, 401, 403, 409)
   @ApiIdempotencyKey()
   create(
-    @Body({ schema: createPositionSchema, pipes: [new ZodValidationPipe(createPositionSchema)] })
+    @Body({ schema: createBodySchema, pipes: [new ZodValidationPipe(createBodySchema)] })
     dto: CreatePositionDto,
     @GetUser() actor: AuthUser,
   ): Promise<Position> {

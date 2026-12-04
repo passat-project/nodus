@@ -24,7 +24,6 @@ import {
   departmentNodeSchema,
   type AuthUser,
   createDepartmentSchema,
-  orgUnitKindSchema,
   Permission,
   updateDepartmentSchema,
   type CreateDepartmentDto,
@@ -42,7 +41,12 @@ import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { DepartmentsService } from './departments.service.js';
 
 const treeQuerySchema = z.object({
-  kind: orgUnitKindSchema.default('management'),
+  kind: z.literal('management').default('management'),
+});
+
+/** Создание — только управленческая структура: юридические справочники удалены (#1060). */
+const createBodySchema = createDepartmentSchema.extend({
+  kind: z.literal('management').default('management'),
 });
 
 /** Оргструктура (`/api/v1/directory/departments`): дерево, CRUD, удаление. */
@@ -89,8 +93,8 @@ export class DepartmentsController {
   @ApiIdempotencyKey()
   create(
     @Body({
-      schema: createDepartmentSchema,
-      pipes: [new ZodValidationPipe(createDepartmentSchema)],
+      schema: createBodySchema,
+      pipes: [new ZodValidationPipe(createBodySchema)],
     })
     dto: CreateDepartmentDto,
     @GetUser() actor: AuthUser,
