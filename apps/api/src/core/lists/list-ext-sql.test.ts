@@ -102,7 +102,7 @@ describe('list-ext-sql (#435): предикаты атрибутов', () => {
     expect(textOf(lt)).toContain('<=');
   });
 
-  it('multienum in_any: containment ?| для массива, ANY — для скаляра (Р3)', () => {
+  it('multienum in_any: containment @> под GIN jsonb_path_ops для массива и скаляра (Р3, PERF-05)', () => {
     const ctx = ctxOf({ [UUID]: 'multienum' });
     const inAny = predicateSql(
       { kind: 'field', field: field(UUID), op: 'in_any', value: ['a', 'b'] },
@@ -110,8 +110,11 @@ describe('list-ext-sql (#435): предикаты атрибутов', () => {
       NO_STAGES,
     );
     const text = textOf(inAny);
-    expect(text).toContain('?|');
-    expect(text).toContain('= ANY(');
+    expect(text).toContain('@> ?::jsonb');
+    expect(inAny.values).toContain(JSON.stringify({ [UUID]: ['a'] }));
+    expect(inAny.values).toContain(JSON.stringify({ [UUID]: 'a' }));
+    expect(inAny.values).toContain(JSON.stringify({ [UUID]: ['b'] }));
+    expect(inAny.values).toContain(JSON.stringify({ [UUID]: 'b' }));
   });
 
   it('filled: дефис-маркер и пустая строка — не заполнено; eq null — не заполнено', () => {

@@ -547,6 +547,7 @@ model Message {
   @@unique([conversationId, seq])
   @@unique([authorId, clientMessageId])
   @@index([conversationId, seq(sort: Desc)])
+  @@index([conversationId, editedAt(sort: Desc)])
   @@index([authorId, createdAt])
   @@index([threadRootId])
   @@index([replyToId])
@@ -1609,6 +1610,7 @@ model Task {
   @@index([typeId])
   @@index([workflowId])
   @@index([systemState, deadline])
+  @@index([completedAt(sort: Desc)])
   @@index([updatedAt(sort: Desc), id])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "tasks_custom_fields_gin")
   @@map("tasks")
@@ -1717,6 +1719,7 @@ model TransitionRecord {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
   @@index([entityKind, entityId, createdAt(sort: Desc)])
+  @@index([entityKind, entityId, actorId, createdAt(sort: Desc), id(sort: Desc)], map: "transition_records_decided_idx")
   /// FK-индекс действия (#633): миграция `20261125140000_workflow_actions`
   /// его создавала, схема не декларировала — дрейф `migrate diff` (#952 P0).
   @@index([actionId])
@@ -2537,6 +2540,7 @@ model Letter {
   @@index([sendMethodId])
   @@index([stageId])
   @@index([typeId])
+  @@index([projectId])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "letters_custom_fields_gin")
   @@map("letters")
 }

@@ -83,7 +83,7 @@ export type UpdateTaskTemplateBody = z.infer<typeof updateTaskTemplateBodySchema
  *  или правилом, за какое отмеченное значение. Хранится отдельно от
  *  `tasks.source` (там дедуп «В задачу» из чата). */
 export const recordOriginSchema = z.object({
-  sourceKind: z.enum(['task', 'letter', 'project', 'node']),
+  sourceKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
   sourceId: z.uuid(),
   ownerKind: z.enum(['button', 'rule']),
   ownerId: z.string().min(1),
