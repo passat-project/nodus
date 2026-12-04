@@ -34,7 +34,7 @@ export const kbStrings = {
   backToProjectSpace: 'К базе проекта',
   projectSpaceShort: 'База проекта',
   // Дерево и поиск
-  searchPlaceholder: 'Поиск…',
+  searchPlaceholder: 'Поиск',
   searchEmpty: 'По этому запросу статей не найдено',
   searchSearching: 'Ищем…',
   pinnedSection: 'Закреплённое',
@@ -105,9 +105,9 @@ export const kbStrings = {
   overviewRecent: 'Недавно обновлённые',
   overviewStats: (count: number): string => `Записей: ${count}`,
   // Редактор Tiptap и выноски
-  editorPlaceholder: 'Начните писать статью или введите «/» для выбора блока…',
+  editorPlaceholder: 'Начните писать статью или введите «/» для выбора блока',
   titlePlaceholder: 'Заголовок статьи',
-  changeNotePlaceholder: 'Комментарий к правке…',
+  changeNotePlaceholder: 'Комментарий к правке',
   modeVisual: 'Редактор',
   modeMarkdown: 'Markdown',
   toolbar: {
@@ -189,7 +189,7 @@ export const kbStrings = {
   addRuleUser: 'Сотрудник',
   accessRulesRead: 'Чтение',
   accessRulesEdit: 'Редактирование',
-  selectSubjectPlaceholder: 'Выберите…',
+  selectSubjectPlaceholder: 'Выберите',
   accessRulesEmpty: 'Пока никто не выбран — добавьте роли, подразделения или сотрудников',
   // Страница недоступна
   notFoundTitle: 'Статья не найдена или нет доступа',

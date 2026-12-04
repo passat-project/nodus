@@ -166,6 +166,19 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 
 Единый выбор проекта во всех формах и фильтрах (задачи, письма, `Ctrl+K` #1259): масштабный поповер `w-[26rem]` с живым поиском по названию/коду и `ProjectIdentityIcon`, значение — `projectId | undefined`. Опциональные пропы: `placeholder` (по умолчанию «Без проекта»; в фильтрах — «Любой проект»), `showCreate` (по умолчанию `true`; в фильтрах `false`), `triggerClassName`, `onOpenChange`. Сброс запроса при закрытии — рендер-тайм.
 
+### CountBadge — счётчик-пилюля (`@nodus/ui/components/count-badge`)
+
+```tsx
+import { CountBadge } from '@nodus/ui/components/count-badge';
+<CountBadge count={attentionCount} size="sm" tone="danger" />
+```
+
+Размеры: `xs` (18px), `sm` (20px), `md` (24px при 1rem=20px); тона: `danger`, `primary`, `muted`, `secondary`, `bubble`. Внутри — `text-box-balanced`, `font-mono`, `tabular-nums`; >99 → «99+». Колокольчик, центр уведомлений, рейка, заголовки и любые цифровые бейджи — ТОЛЬКО через него (самописные кружки запрещены, страж токенов поймает невалидный `*-foreground`).
+
+### text-box-balanced — оптический центр текста (`@utility` в globals.css)
+
+`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены.
+
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 
 ```tsx

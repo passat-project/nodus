@@ -1,14 +1,13 @@
-import { FolderOpen, Plus, Search, X } from 'lucide-react';
+import { FolderOpen, Plus, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectsList } from '../api/projects-list.js';
 import { openProjectCreate } from '../projects/project-create-store.js';
 import {
+  EntityPickerOption,
   EntityPickerPopover,
-  entityPickerRowClass,
   type EntityPickerWidth,
 } from './entity-picker-popover.js';
 import { ProjectIdentityIcon } from './project-identity-icon.js';
@@ -66,7 +65,11 @@ export function ProjectPicker({
       open={open}
       onOpenChange={setOpen}
       width={width}
-      ariaLabel={ariaLabel}
+      searchValue={query}
+      onSearchChange={setQuery}
+      searchPlaceholder={ui.common.searchPlaceholder}
+      isEmpty={filtered.length === 0}
+      emptyText={ui.filters.notFound}
       trigger={
         children ?? (
           <button
@@ -77,7 +80,10 @@ export function ProjectPicker({
             {selected ? (
               <ProjectIdentityIcon color={selected.color} className="size-4 shrink-0" />
             ) : (
-              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <FolderOpen
+                className="size-[0.8rem] shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+              />
             )}
             <span
               className={cn(
@@ -109,24 +115,11 @@ export function ProjectPicker({
                 }}
                 className="rounded p-0.5 text-muted-foreground hover:text-foreground"
               >
-                <X className="size-3" strokeWidth={1.75} />
+                <X className="size-[0.6rem]" strokeWidth={1.75} />
               </span>
             ) : null}
           </button>
         )
-      }
-      search={
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={ui.common.searchPlaceholder}
-            aria-label={ui.common.search}
-            className="h-8 pl-8 text-sm"
-            autoFocus
-          />
-        </div>
       }
       footer={
         // «Создать проект» — единое окно модуля (вердикт владельца 15.09.2026):
@@ -145,13 +138,12 @@ export function ProjectPicker({
       }
     >
       {filtered.map((project) => (
-        <button
+        <EntityPickerOption
           key={project.id}
-          type="button"
-          onClick={() => choose(project.id)}
-          className={entityPickerRowClass(project.id === value)}
+          selected={project.id === value}
+          onSelect={() => choose(project.id)}
         >
-          <ProjectIdentityIcon color={project.color} className="size-5 shrink-0" />
+          <ProjectIdentityIcon color={project.color} className="size-[1.2rem] shrink-0" />
           <span
             className="min-w-0 flex-1 truncate"
             title={project.code ? `${project.code} — ${project.name}` : project.name}
@@ -161,13 +153,8 @@ export function ProjectPicker({
             ) : null}{' '}
             {project.name}
           </span>
-        </button>
+        </EntityPickerOption>
       ))}
-      {filtered.length === 0 ? (
-        <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-          {ui.filters.notFound}
-        </div>
-      ) : null}
     </EntityPickerPopover>
   );
 }

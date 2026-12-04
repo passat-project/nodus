@@ -49,7 +49,10 @@ export function AbsencesDepartmentMenu({
           <ChevronDown className="size-3.5 shrink-0 opacity-60" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-1">
+      <PopoverContent
+        align="start"
+        className="w-(--radix-popover-trigger-width) min-w-0 max-w-[calc(100vw-1rem)] p-1"
+      >
         <button
           type="button"
           aria-current={selected === null ? 'true' : undefined}

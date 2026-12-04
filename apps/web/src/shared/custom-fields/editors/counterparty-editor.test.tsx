@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldDefinition } from '@nodus/contracts';
@@ -39,13 +39,15 @@ describe('CounterpartyEditor: сброс поиска при выборе', () =
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
-    fireEvent.change(screen.getByLabelText(ui.common.search), {
+    fireEvent.change(screen.getByLabelText(ui.counterparties.searchPlaceholder), {
       target: { value: 'Ромашка' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Ромашка/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Ромашка/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
 
-    expect((screen.getByLabelText(ui.common.search) as HTMLInputElement).value).toBe('');
+    expect(
+      (screen.getByLabelText(ui.counterparties.searchPlaceholder) as HTMLInputElement).value,
+    ).toBe('');
     expect(screen.getByText('ООО «Василёк»')).toBeTruthy();
   });
 

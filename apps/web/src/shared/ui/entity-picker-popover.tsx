@@ -1,4 +1,6 @@
-import type { ReactNode } from 'react';
+import { Search } from 'lucide-react';
+import { useRef, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -6,19 +8,46 @@ import { cn } from '@nodus/ui/lib/utils';
  * Единая оболочка выпадающих пикеров сущностей (#1195, правило №11
  * `nodus-ui-style`): форма — список строго по ширине поля-триггера,
  * инлайн-чип в карточке — единый стандарт 22rem. Внутри — закреплённый
- * поиск сверху, прокручиваемый список и опциональный футер действия.
+ * поиск, непрыгающая фиксированная высота списка, клавиатурная навигация
+ * (↑/↓/Home/End/Enter/Esc) и опциональный футер действия.
  */
 
 /** Ширина списка: поле формы (по триггеру) или компактный инлайн-триггер. */
 export type EntityPickerWidth = 'field' | 'inline';
 
-/** Класс строки списка: один калибр во всех пикерах (42px, радиус 8). */
+/** Класс строки списка: один калибр во всех пикерах (радиус 8, 8×8). */
 export function entityPickerRowClass(selected = false): string {
   return cn(
-    'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors',
+    'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors outline-none data-[active=true]:bg-accent/60',
     selected
       ? 'bg-accent/40 text-port'
-      : 'text-secondary-foreground hover:bg-accent/60 focus-visible:bg-accent/60',
+      : 'text-secondary-foreground hover:bg-accent/60 focus:bg-accent/60',
+  );
+}
+
+/** Строка списка с ARIA-семантикой listbox/option и клавиатурным фокусом. */
+export function EntityPickerOption({
+  selected = false,
+  onSelect,
+  children,
+  className,
+  ...props
+}: Omit<ComponentProps<'button'>, 'onSelect' | 'type'> & {
+  selected?: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={selected}
+      tabIndex={-1}
+      onClick={onSelect}
+      className={cn(entityPickerRowClass(selected), className)}
+      {...props}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -27,8 +56,13 @@ export function EntityPickerPopover({
   onOpenChange,
   trigger,
   width = 'field',
-  ariaLabel,
-  search,
+  searchValue,
+  onSearchChange,
+  searchPlaceholder,
+  searchAriaLabel,
+  header,
+  isEmpty = false,
+  emptyText,
   footer,
   children,
   className,
@@ -38,19 +72,56 @@ export function EntityPickerPopover({
   /** Кнопка/чип-триггер: поповер привязывается к его ширине (`field`). */
   trigger: ReactNode;
   width?: EntityPickerWidth;
-  /** Доступное имя триггера (пикеры передают aria-label поля). */
-  ariaLabel?: string;
-  /** Закреплённая строка поиска сверху (не участвует в прокрутке списка). */
-  search?: ReactNode;
-  /** Футер действия снизу (например, «Создать проект»). */
+  /** Управляемый поиск: оболочка рисует строку и фильтрует потребитель. */
+  searchValue?: string;
+  onSearchChange?: (value: string) => void;
+  searchPlaceholder?: string;
+  /** Доступное имя поля поиска (по умолчанию совпадает с плейсхолдером). */
+  searchAriaLabel?: string;
+  /** Закреплённая шапка над поиском (например, «назад к проектам»). */
+  header?: ReactNode;
+  /** Пустой результат — заглушка внутри той же фиксированной высоты. */
+  isEmpty?: boolean;
+  emptyText?: string;
+  /** Футер действия снизу (например, «Создать»). */
   footer?: ReactNode;
-  /** Строки списка (обычно на `entityPickerRowClass`). */
+  /** Строки списка — `EntityPickerOption`. */
   children: ReactNode;
   className?: string;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Клавиатура listbox: фокус едет по строкам, Enter выбирает, Esc закрывает
+  // поповер (Radix). Поиск остаётся первым в порядке табуляции.
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    const options = Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
+    );
+    if (options.length === 0) return;
+    const current = options.indexOf(document.activeElement as HTMLElement);
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const next =
+        event.key === 'ArrowDown'
+          ? current < 0
+            ? 0
+            : Math.min(options.length - 1, current + 1)
+          : current <= 0
+            ? 0
+            : current - 1;
+      options[next]?.focus();
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
+    } else if (event.key === 'Enter' && current >= 0) {
+      event.preventDefault();
+      options[current]?.click();
+    }
+  }
+
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild aria-label={ariaLabel}>
+      <PopoverTrigger asChild aria-haspopup="listbox">
         {trigger}
       </PopoverTrigger>
       <PopoverContent
@@ -63,12 +134,37 @@ export function EntityPickerPopover({
           className,
         )}
       >
-        {search ? <div className="border-b border-border p-2">{search}</div> : null}
+        {header ? <div className="border-b border-border p-2">{header}</div> : null}
+        {onSearchChange ? (
+          <div className="border-b border-border p-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-[0.8rem] -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchValue ?? ''}
+                onChange={(event) => onSearchChange(event.target.value)}
+                placeholder={searchPlaceholder}
+                aria-label={searchAriaLabel ?? searchPlaceholder}
+                className="h-[1.8rem] pl-8 text-sm"
+                autoFocus
+              />
+            </div>
+          </div>
+        ) : null}
         <div
-          className="max-h-[min(18rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1.5"
+          ref={listRef}
+          role="listbox"
+          onKeyDown={onKeyDown}
+          tabIndex={-1}
+          // Фиксированная высота — фильтрация и пустой результат не меняют
+          // габарит поповера (канон оверлеев, #1195).
+          className="flex h-[16rem] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none"
           data-no-scrollbar
         >
-          {children}
+          {isEmpty ? (
+            <p className="px-2 py-3 text-center text-xs text-muted-foreground">{emptyText}</p>
+          ) : (
+            children
+          )}
         </div>
         {footer ? <div className="border-t border-border p-2">{footer}</div> : null}
       </PopoverContent>
