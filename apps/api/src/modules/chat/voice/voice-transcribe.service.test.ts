@@ -5,7 +5,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ClaimedAttachmentRow } from '../messages/message-row.js';
 import type { VoiceTranscriberPort } from './voice-transcriber.port.js';
-import { VoiceTranscribeService } from './voice-transcribe.service.js';
+import { MAX_TRANSCRIPT_CHARS, VoiceTranscribeService } from './voice-transcribe.service.js';
 
 /** Модульные тесты `VoiceTranscribeService` (#1241). */
 function makeDeps(available = true) {
@@ -200,5 +200,59 @@ describe('VoiceTranscribeService (#1241)', () => {
       transcriptText: 'Уже готово',
     });
     expect(queue.enqueueRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('retry отклоняет not_retryable (409) и ограничивает частые повторы (429 RATE_LIMITED)', async () => {
+    const { service, repo } = makeDeps(true);
+    repo.tryMarkForRetry.mockResolvedValueOnce({
+      kind: 'not_retryable',
+      reason: 'not_failed',
+    });
+    await expect(service.retry('u-1', 'conv-1', 'msg-1', 'att-none')).rejects.toMatchObject({
+      code: ErrorCode.CONFLICT,
+    });
+
+    repo.tryMarkForRetry.mockResolvedValue({
+      kind: 'ok',
+      attachmentId: 'att-spam',
+      fileId: 'file-spam',
+      transcriptStatus: 'pending',
+      transcriptText: null,
+      changed: true,
+    });
+    await service.retry('u-1', 'conv-1', 'msg-1', 'att-spam');
+    await service.retry('u-1', 'conv-1', 'msg-1', 'att-spam');
+    await service.retry('u-1', 'conv-1', 'msg-1', 'att-spam');
+    await expect(service.retry('u-1', 'conv-1', 'msg-1', 'att-spam')).rejects.toMatchObject({
+      code: ErrorCode.RATE_LIMITED,
+    });
+  });
+
+  it('processJob обрезает аномально длинный текст расшифровки до MAX_TRANSCRIPT_CHARS', async () => {
+    const { service, transcriber, repo, tx } = makeDeps(true);
+    vi.mocked(transcriber.transcribe).mockResolvedValueOnce({
+      text: 'я'.repeat(MAX_TRANSCRIPT_CHARS + 500),
+      transcriptionMs: 410,
+    });
+    repo.findAttachmentForTranscription.mockResolvedValue({
+      id: 'att-big',
+      messageId: 'msg-1',
+      conversationId: 'conv-1',
+      fileId: 'file-big',
+      mime: 'audio/webm',
+      durationMs: 60_000,
+      transcriptStatus: 'pending',
+      transcriptText: null,
+      deleted: false,
+    });
+    repo.applyTranscriptionByFileId.mockResolvedValue([]);
+
+    await service.processJob('att-big', 'file-big');
+    expect(repo.applyTranscriptionByFileId).toHaveBeenCalledWith(
+      'file-big',
+      'ready',
+      'я'.repeat(MAX_TRANSCRIPT_CHARS),
+      tx,
+    );
   });
 });

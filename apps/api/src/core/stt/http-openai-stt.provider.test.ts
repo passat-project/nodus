@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { HttpOpenAiSttProvider } from './http-openai-stt.provider.js';
+import { HttpOpenAiSttProvider, MAX_STT_RESPONSE_BYTES } from './http-openai-stt.provider.js';
 import { NoopSttProvider } from './noop-stt.provider.js';
 
 /** Модульные тесты STT-провайдеров ядра (#1241). */
@@ -91,5 +91,24 @@ describe('STT providers (#1241)', () => {
     await expect(
       provider.transcribe({ audio: Buffer.from([0]), mime: 'audio/webm', filename: 'voice.webm' }),
     ).rejects.toThrow(/invalid response/i);
+  });
+
+  it('отклоняет аномально большой ответ STT сверх MAX_STT_RESPONSE_BYTES', async () => {
+    const oversized = JSON.stringify({ text: 'a'.repeat(MAX_STT_RESPONSE_BYTES + 1024) });
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(oversized, { status: 200 }));
+    const provider = new HttpOpenAiSttProvider(
+      {
+        baseUrl: 'http://nodus_stt:9007',
+        model: 'gigaam-v3-e2e-ctc',
+        timeoutMs: 10_000,
+      },
+      fetchMock,
+    );
+
+    await expect(
+      provider.transcribe({ audio: Buffer.from([0]), mime: 'audio/webm', filename: 'voice.webm' }),
+    ).rejects.toThrow(/exceeds/i);
   });
 });

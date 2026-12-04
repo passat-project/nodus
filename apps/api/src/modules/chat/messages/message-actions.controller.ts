@@ -223,7 +223,7 @@ export class MessageActionsController {
     summary: 'Повторно запустить транскрибацию голосового сообщения после ошибки (идемпотентно)',
   })
   @ApiOkResponse({ standardSchema: voiceTranscribeRetryResultSchema })
-  @ApiErrors(400, 401, 404, 409)
+  @ApiErrors(400, 401, 404, 409, 429)
   @ApiIdempotencyKey()
   retryVoiceTranscribe(
     @GetUser() user: { id: string },

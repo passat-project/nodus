@@ -478,9 +478,11 @@ services:
   # освобождая память для других локальных моделей. Изолирован в `nodus_internal` без
   # портов наружу; для первичной загрузки весов в том `nodus_stt_cache` см. README chat.
   stt:
-    image: ${STT_IMAGE:-vvpreo/up-and-run-stt:cuda12}
+    image: ${STT_IMAGE:-vvpreo/up-and-run-stt:cuda12@sha256:311fb8f8416e3a7db69913fa924033988243a3d1054f9e2c178395c86764c7fc}
     container_name: nodus_stt
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
     environment:
       HOST: '0.0.0.0'

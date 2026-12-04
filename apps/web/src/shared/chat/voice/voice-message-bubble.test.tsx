@@ -248,7 +248,8 @@ describe('VoiceMessageBubble: транскрибация (#1241)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Показать текст' }));
     const shortContainer = screen.getByText('Короткая расшифровка на пару строк.').parentElement;
-    expect(shortContainer?.className).not.toContain('overflow-y-auto');
+    expect(shortContainer?.dataset.scrollable).toBe('false');
+    expect(shortContainer?.style.overflowY).toBe('');
     unmount();
 
     // Симулируем длинный текст, натуральная высота которого превышает порог 356px.
@@ -263,7 +264,8 @@ describe('VoiceMessageBubble: транскрибация (#1241)', () => {
     const longContainer = screen.getByText(
       'Длинный текст разбора совещания по проекту.',
     ).parentElement;
-    expect(longContainer?.className).toContain('overflow-y-auto');
+    expect(longContainer?.dataset.scrollable).toBe('true');
+    expect(longContainer?.style.overflowY).toBe('auto');
     spy.mockRestore();
   });
 

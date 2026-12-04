@@ -1,55 +1,69 @@
+import { suppressFeedPinBottom } from '../scroll-owner.js';
+
 /** Отступ от края вьюпорта ленты при докрутке раскрытого голосового (px). */
 export const TRANSCRIPT_VIEWPORT_PADDING_PX = 16;
 
-/** Порог близости к самому дну ленты: если после докрутки до дна остаётся
- *  меньше этого значения — прижимаем ровно в `maxScroll`, чтобы не было
- *  визуального «недокрута» на последнем сообщении. */
-const SNAP_TO_BOTTOM_EPSILON_PX = 48;
+/** Порог близости к дну ленты: если после докрутки до дна остаётся меньше
+ *  этого значения — докручиваем ровно до самого дна без визуального зазора. */
+const SNAP_TO_BOTTOM_EPSILON_PX = 56;
 
-/** Параметры расчёта сдвига `scrollTop` ленты при раскрытии транскрибации. */
+/** Параметры расчёта плавного скролла ленты ДО старта анимации раскрытия. */
 export interface TranscriptExpandMetrics {
-  /** Верхняя координата пузыря в окне после раскрытия. */
+  /** Верхняя координата пузыря до раскрытия. */
   bubbleTop: number;
-  /** Нижняя координата пузыря в окне после раскрытия. */
-  bubbleBottom: number;
+  /** Нижняя координата пузыря ПОСЛЕ раскрытия (`currentBottom + targetHeight`). */
+  projectedBottom: number;
   /** Верхняя координата вьюпорта ленты. */
   viewportTop: number;
   /** Нижняя координата вьюпорта ленты. */
   viewportBottom: number;
-  /** Текущий `scrollTop` вьюпорта. */
+  /** Текущий `scrollTop` вьюпорта до старта анимации. */
   scrollTop: number;
-  /** Максимально возможный `scrollTop` (`scrollHeight - clientHeight`). */
-  maxScrollTop: number;
-  /** Отступ от края вьюпорта (по умолчанию 16 px). */
+  /** Прогнозируемый `maxScrollTop` после роста пузыря (`scrollHeight + deltaH - clientHeight`). */
+  projectedMaxScrollTop: number;
+  /** Отступ от краёв вьюпорта (по умолчанию 16 px). */
   padding?: number;
 }
 
+/** План синхронного скролла во время плавной анимации раскрытия. */
+export interface TranscriptScrollPlan {
+  viewport: HTMLElement;
+  startScrollTop: number;
+  endScrollTop: number;
+  /** Исходный зазор до дна ленты до старта анимации (`maxBefore - startScrollTop`). */
+  initialBottomGap: number;
+  /** Прижать ровно в `scrollHeight - clientHeight` по ходу анимации (для последнего сообщения). */
+  snapToBottom: boolean;
+}
+
 /**
- * Вычисляет целевой `scrollTop` ленты при раскрытии транскрибации (#1241):
- * - если раскрытый пузырь целиком помещается в окне (`bubbleBottom + padding <= viewportBottom`)
- *   → возвращает `null` (скролл не трогаем, кнопка `^` остаётся ровно в точке клика);
- * - если нижняя часть раскрытого текста вышла за край ленты → докручивает вниз
- *   ровно до полного показа (+padding), а у последнего сообщения прижимает ровно
- *   в `maxScrollTop` (без «недокрута»), не уводя верх пузыря за верх вьюпорта.
+ * Вычисляет целевой `scrollTop` ленты при плавном раскрытии транскрибации вниз (#1241):
+ * - если прогнозируемый низ пузыря помещается внутри вьюпорта — возвращает `null`
+ *   (скролл не меняется, пузырь раскрывается строго вниз, кнопка `^` стоит под курсором);
+ * - если низ пузыря выходит за нижнюю границу ленты — возвращает целевой `scrollTop`,
+ *   до которого лента плавно доедет синхронно с ростом высоты, не уводя верх пузыря
+ *   за верхнюю границу экрана.
  */
-export function computeTranscriptTargetScrollTop(metrics: TranscriptExpandMetrics): number | null {
+export function computeTranscriptTargetScrollTop(
+  metrics: TranscriptExpandMetrics,
+): { target: number; snapToBottom: boolean } | null {
   const padding = metrics.padding ?? TRANSCRIPT_VIEWPORT_PADDING_PX;
-  const overflowBottom = metrics.bubbleBottom + padding - metrics.viewportBottom;
+  const overflowBottom = metrics.projectedBottom + padding - metrics.viewportBottom;
   if (overflowBottom <= 0.5) return null;
 
   const maxDownShift = Math.max(0, metrics.bubbleTop - (metrics.viewportTop + padding));
   const shift = Math.min(overflowBottom, maxDownShift);
   if (shift <= 0.5) return null;
 
-  const target = Math.min(metrics.maxScrollTop, metrics.scrollTop + shift);
-  // Для самого нижнего сообщения не оставляем крошечный зазор до дна ленты.
+  const target = Math.min(metrics.projectedMaxScrollTop, metrics.scrollTop + shift);
+  const fullBottomShift = metrics.projectedMaxScrollTop - metrics.scrollTop;
   if (
-    metrics.maxScrollTop - target <= SNAP_TO_BOTTOM_EPSILON_PX &&
-    metrics.bubbleTop - (metrics.maxScrollTop - metrics.scrollTop) >= metrics.viewportTop + padding
+    metrics.projectedMaxScrollTop - target <= SNAP_TO_BOTTOM_EPSILON_PX &&
+    metrics.bubbleTop - fullBottomShift >= metrics.viewportTop + padding
   ) {
-    return metrics.maxScrollTop;
+    return { target: metrics.projectedMaxScrollTop, snapToBottom: true };
   }
-  return target;
+  return { target, snapToBottom: false };
 }
 
 /** Находит ближайший вертикально скроллируемый предок (вьюпорт ленты чата). */
@@ -69,47 +83,66 @@ export function findScrollableFeedViewport(element: HTMLElement | null): HTMLEle
   return null;
 }
 
-/** Помечает вьюпорт ленты флагом одноразового пропуска `pinBottom` (#1241),
- *  чтобы `useFeedWindow` не утянул пузырь вверх из-под курсора мыши. */
-export function suppressFeedPinOnce(element: HTMLElement | null): void {
+/**
+ * Временно освобождает ленту от принудительного автоприлипания ко дну на время
+ * плавной анимации раскрытия/сворачивания (#1241):
+ * 1. Переводит `@shadcn/react/message-scroller` из режима `following-bottom`
+ *    в `free-scrolling` (иначе его внутренний `ResizeObserver` мгновенно тянет
+ *    ленту вниз, заставляя любой пузырь расширяться вверх);
+ * 2. Ставит `dataset.noPinUntil` для `useFeedWindow`, чтобы два движка не
+ *    спорили за `scrollTop` во время анимации.
+ */
+export function releaseFeedAutoScroll(
+  element: HTMLElement | null,
+  durationMs: number,
+): HTMLElement | null {
   const viewport = findScrollableFeedViewport(element);
-  if (viewport) viewport.dataset.noPinOnce = '1';
+  if (!viewport) return null;
+  suppressFeedPinBottom(viewport, durationMs + 80);
+  // Сигнал `onWheel` переводит машину состояний MessageScroller в free-scrolling
+  // без фактической прокрутки (`deltaY: 0`).
+  if (typeof WheelEvent !== 'undefined') {
+    viewport.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 0 }));
+  }
+  return viewport;
 }
 
 /**
- * Синхронная pre-paint корректировка скролла ленты в момент раскрытия блока
- * расшифровки (вызывается в `useLayoutEffect` ДО `ResizeObserver` и Paint):
- * - если блок вылез за нижний край ленты — сразу ставит целевой `scrollTop`;
- * - если блок поместился внутри экрана — ставит `noPinOnce`, чтобы
- *   `useFeedWindow` не утащил кнопку `^` вверх даже при прижатой ко дну ленте.
+ * Строит план синхронного плавного скролла ДО первого кадра анимации раскрытия:
+ * на каждом кадре `rAF` высота и `scrollTop` интерполируются по одной кривой,
+ * полностью исключая рывки, телепортации и «недокрут» на нижнем сообщении.
  */
-export function syncViewportOnTranscriptExpand(panelEl: HTMLElement): void {
+export function planTranscriptExpandScroll(
+  panelEl: HTMLElement,
+  targetHeight: number,
+  durationMs: number,
+): TranscriptScrollPlan | null {
   const bubbleEl = panelEl.closest<HTMLElement>('[data-slot="bubble"]') ?? panelEl.parentElement;
-  const viewport = findScrollableFeedViewport(bubbleEl);
-  if (!bubbleEl || !viewport) return;
+  const viewport = releaseFeedAutoScroll(bubbleEl, durationMs);
+  if (!bubbleEl || !viewport) return null;
 
   const bubbleRect = bubbleEl.getBoundingClientRect();
   const vpRect = viewport.getBoundingClientRect();
-  const maxScrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-  const target = computeTranscriptTargetScrollTop({
+  const currentHeight = panelEl.getBoundingClientRect().height;
+  const deltaH = Math.max(0, targetHeight - currentHeight);
+  const projectedMaxScrollTop = Math.max(0, viewport.scrollHeight + deltaH - viewport.clientHeight);
+
+  const plan = computeTranscriptTargetScrollTop({
     bubbleTop: bubbleRect.top,
-    bubbleBottom: bubbleRect.bottom,
+    projectedBottom: bubbleRect.bottom + deltaH,
     viewportTop: vpRect.top,
     viewportBottom: vpRect.bottom,
     scrollTop: viewport.scrollTop,
-    maxScrollTop,
+    projectedMaxScrollTop,
   });
 
-  if (target === null) {
-    // Пузырь целиком помещается — запрещаем `pinBottom` сдвигать его вверх.
-    viewport.dataset.noPinOnce = '1';
-    return;
-  }
-
-  // Пузырь вылез вниз — прокручиваем синхронно до paint; если цель не самое дно,
-  // запрещаем `pinBottom` перекручивать ниже рассчитанной позиции.
-  if (maxScrollTop - target > 1) {
-    viewport.dataset.noPinOnce = '1';
-  }
-  viewport.scrollTop = target;
+  if (!plan) return null;
+  const maxBefore = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  return {
+    viewport,
+    startScrollTop: viewport.scrollTop,
+    endScrollTop: plan.target,
+    initialBottomGap: Math.max(0, maxBefore - viewport.scrollTop),
+    snapToBottom: plan.snapToBottom,
+  };
 }

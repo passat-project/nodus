@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Pause, Play } from 'lucide-react';
 import { ui, type ChatMessage, type MessageAttachment, type Paginated } from '@nodus/contracts';
@@ -13,7 +13,6 @@ import { formatVoiceDuration } from './voice-format.js';
 import { useVoicePlayerStore, type VoiceTrack } from './voice-player-store.js';
 import { VoiceTranscriptAction, VoiceTranscriptStatusLine } from './voice-transcript-controls.js';
 import { VoiceTranscriptPanel } from './voice-transcript-panel.js';
-import { suppressFeedPinOnce } from './voice-transcript-scroll.js';
 import { VoiceWaveform } from './voice-waveform.js';
 
 /**
@@ -69,7 +68,6 @@ export function VoiceMessageBubble({
   /** Свёрнуто по умолчанию (вердикт владельца 04.12.2026, #1241). */
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const transcriptPanelId = useId();
-  const groupRef = useRef<HTMLDivElement | null>(null);
 
   const isActive = useVoicePlayerStore((s) => s.active?.attachmentId === attachment.id);
   const playing = useVoicePlayerStore((s) => s.active?.attachmentId === attachment.id && s.playing);
@@ -149,11 +147,7 @@ export function VoiceMessageBubble({
   );
 
   const handleToggleTranscript = useCallback(() => {
-    setTranscriptOpen((open) => {
-      // При сворачивании не даём `pinBottom` сдвигать верхний/средний пузырь.
-      if (open) suppressFeedPinOnce(groupRef.current);
-      return !open;
-    });
+    setTranscriptOpen((open) => !open);
   }, []);
 
   /** Оптимистичный повтор расшифровки при `failed` (I4, #1241). */
@@ -188,7 +182,6 @@ export function VoiceMessageBubble({
 
   return (
     <div
-      ref={groupRef}
       role="group"
       aria-label={ui.chat.voice}
       className="flex w-full min-w-[232px] flex-col py-0.5"
@@ -283,8 +276,13 @@ export function VoiceMessageBubble({
         </div>
       </div>
 
-      {hasTranscriptText && transcriptOpen ? (
-        <VoiceTranscriptPanel id={transcriptPanelId} text={transcriptText} mine={mine} />
+      {hasTranscriptText ? (
+        <VoiceTranscriptPanel
+          id={transcriptPanelId}
+          text={transcriptText}
+          mine={mine}
+          expanded={transcriptOpen}
+        />
       ) : null}
     </div>
   );

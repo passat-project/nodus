@@ -28,6 +28,7 @@ export interface UpdatedVoiceAttachmentRow {
 /** Итог атомарной попытки перевода голосового в `pending` при ручном повторе. */
 export type RetryVoiceMarkResult =
   | { kind: 'not_found' }
+  | { kind: 'not_retryable'; reason: 'not_failed' | 'duration_exceeded' }
   | {
       kind: 'ok';
       attachmentId: string;
@@ -47,10 +48,6 @@ export type RetryVoiceMarkResult =
 @Injectable()
 export class VoiceTranscribeRepository {
   constructor(private readonly prisma: PrismaService) {}
-
-  private client(tx?: TransactionClient) {
-    return tx ?? this.prisma;
-  }
 
   /** Переводит указанные голосовые вложения в `pending` внутри транзакции отправки. */
   async markAttachmentsPending(attachmentIds: string[], tx: TransactionClient): Promise<void> {
@@ -140,23 +137,27 @@ export class VoiceTranscribeRepository {
   /**
    * Атомарный CAS-переход для ручного повтора (`POST .../transcribe`):
    * - `ready` или `pending` → возвращает актуальное состояние без новой задачи;
-   * - `failed` или `none` → переводит в `pending` и возвращает `changed: true`.
+   * - `none` → отказ (`not_retryable`, повтор разрешён строго из `failed`);
+   * - `durationMs > maxDurationMs` → отказ (`duration_exceeded`, соблюдаем лимит GPU);
+   * - `failed` в пределах лимита → переводит в `pending` и возвращает `changed: true`.
    */
   async tryMarkForRetry(
     conversationId: string,
     messageId: string,
     attachmentId: string,
+    maxDurationMs: number,
     tx: TransactionClient,
   ): Promise<RetryVoiceMarkResult> {
     const rows = await tx.$queryRaw<
       Array<{
         id: string;
         fileId: string;
+        durationMs: number | null;
         transcriptStatus: string | null;
         transcriptText: string | null;
       }>
     >(Prisma.sql`
-      SELECT ma.id, ma.file_id AS "fileId",
+      SELECT ma.id, ma.file_id AS "fileId", ma.duration_ms AS "durationMs",
              ma.transcript_status AS "transcriptStatus",
              ma.transcript_text AS "transcriptText"
       FROM message_attachments ma
@@ -182,6 +183,13 @@ export class VoiceTranscribeRepository {
         transcriptText: row.transcriptText,
         changed: false,
       };
+    }
+
+    if (current !== 'failed') {
+      return { kind: 'not_retryable', reason: 'not_failed' };
+    }
+    if (row.durationMs !== null && row.durationMs > maxDurationMs) {
+      return { kind: 'not_retryable', reason: 'duration_exceeded' };
     }
 
     await tx.$executeRaw(Prisma.sql`

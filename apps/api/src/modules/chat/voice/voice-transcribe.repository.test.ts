@@ -67,24 +67,56 @@ describe('VoiceTranscribeRepository (#1241)', () => {
     expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
   });
 
-  it('tryMarkForRetry возвращает not_found, идемпотентный ready и переводит failed в pending', async () => {
+  it('tryMarkForRetry возвращает not_found, идемпотентный ready, отклоняет none/длинные и переводит failed в pending', async () => {
     const tx = {
       $queryRaw: vi
         .fn()
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([
-          { id: 'att-1', fileId: 'file-1', transcriptStatus: 'ready', transcriptText: 'Готово' },
+          {
+            id: 'att-1',
+            fileId: 'file-1',
+            durationMs: 10_000,
+            transcriptStatus: 'ready',
+            transcriptText: 'Готово',
+          },
         ])
         .mockResolvedValueOnce([
-          { id: 'att-2', fileId: 'file-2', transcriptStatus: 'failed', transcriptText: null },
+          {
+            id: 'att-none',
+            fileId: 'file-none',
+            durationMs: 10_000,
+            transcriptStatus: 'none',
+            transcriptText: null,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: 'att-long',
+            fileId: 'file-long',
+            durationMs: 950_000,
+            transcriptStatus: 'failed',
+            transcriptText: null,
+          },
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: 'att-2',
+            fileId: 'file-2',
+            durationMs: 30_000,
+            transcriptStatus: 'failed',
+            transcriptText: null,
+          },
         ]),
       $executeRaw: vi.fn().mockResolvedValue(1),
     } as unknown as TransactionClient;
 
     const repo = new VoiceTranscribeRepository({} as never);
-    expect(await repo.tryMarkForRetry('c1', 'm1', 'missing', tx)).toEqual({ kind: 'not_found' });
+    expect(await repo.tryMarkForRetry('c1', 'm1', 'missing', 900_000, tx)).toEqual({
+      kind: 'not_found',
+    });
 
-    expect(await repo.tryMarkForRetry('c1', 'm1', 'att-1', tx)).toEqual({
+    expect(await repo.tryMarkForRetry('c1', 'm1', 'att-1', 900_000, tx)).toEqual({
       kind: 'ok',
       attachmentId: 'att-1',
       fileId: 'file-1',
@@ -93,7 +125,17 @@ describe('VoiceTranscribeRepository (#1241)', () => {
       changed: false,
     });
 
-    expect(await repo.tryMarkForRetry('c1', 'm2', 'att-2', tx)).toEqual({
+    expect(await repo.tryMarkForRetry('c1', 'm1', 'att-none', 900_000, tx)).toEqual({
+      kind: 'not_retryable',
+      reason: 'not_failed',
+    });
+
+    expect(await repo.tryMarkForRetry('c1', 'm1', 'att-long', 900_000, tx)).toEqual({
+      kind: 'not_retryable',
+      reason: 'duration_exceeded',
+    });
+
+    expect(await repo.tryMarkForRetry('c1', 'm2', 'att-2', 900_000, tx)).toEqual({
       kind: 'ok',
       attachmentId: 'att-2',
       fileId: 'file-2',

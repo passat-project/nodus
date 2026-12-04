@@ -185,18 +185,28 @@ const envSchema = z
     /** Локальная транскрибация голосовых сообщений (STT, #1241, профиль `ai-stt`):
      *  выключена по умолчанию, портал целиком работоспособен без GPU (I10). */
     STT_ENABLED: z.stringbool().optional(),
-    /** Внутренний адрес OpenAI-совместимого STT-сервера (`stt` в `nodus_internal`).
-     *  Пустая строка из compose (`${STT_BASE_URL:-}`) трактуется как дефолт (#580). */
+    /** Внутренний адрес OpenAI-совместимого STT-сервера (`stt` в `nodus_internal`,
+     *  только схемы `http:`/`https:`). Пустая строка из compose трактуется как дефолт (#580). */
     STT_BASE_URL: z
       .preprocess(
         (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-        z.url().optional(),
+        z
+          .url()
+          .refine((url) => {
+            try {
+              const { protocol } = new URL(url);
+              return protocol === 'http:' || protocol === 'https:';
+            } catch {
+              return false;
+            }
+          }, 'Допустимы только схемы http:// или https://')
+          .optional(),
       )
       .default('http://stt:9007'),
-    /** Bearer-токен доступа к локальному STT-серверу (опционален). */
+    /** Bearer-токен доступа к локальному STT-серверу (≥ 16 символов, обязателен при STT_ENABLED). */
     STT_AUTH_TOKEN: z.preprocess(
       (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-      z.string().min(1).optional(),
+      z.string().min(16).optional(),
     ),
     /** Имя модели распознавания, передаваемое в `POST /v1/audio/transcriptions`. */
     STT_MODEL: z
@@ -213,6 +223,10 @@ const envSchema = z
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',
     path: ['OFFICE_JWT_SECRET'],
+  })
+  .refine((env) => !env.STT_ENABLED || Boolean(env.STT_AUTH_TOKEN), {
+    message: 'STT_AUTH_TOKEN (≥ 16 символов) обязателен при STT_ENABLED',
+    path: ['STT_AUTH_TOKEN'],
   });
 
 export type Env = z.infer<typeof envSchema>;

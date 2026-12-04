@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { CHAT_EVENTS, type VoiceTranscribeRetryResult } from '@nodus/contracts';
+import { CHAT_EVENTS, ErrorCode, type VoiceTranscribeRetryResult } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
 import {
@@ -16,6 +16,23 @@ import { VoiceTranscribeRepository } from './voice-transcribe.repository.js';
 
 /** Дефолтный лимит авто-транскрибации (вердикт владельца 04.12.2026: 15 минут). */
 export const DEFAULT_STT_MAX_DURATION_MS = 15 * 60 * 1000;
+
+/** Потолок длины сохраняемой расшифровки (символов — защита БД, outbox и WS). */
+export const MAX_TRANSCRIPT_CHARS = 32_000;
+
+/** Параметры скользящего окна троттлинга ручных повторов (защита очереди GPU). */
+const RETRY_WINDOW_MS = 10 * 60 * 1000;
+const RETRY_MAX_PER_ATTACHMENT = 3;
+const RETRY_MAX_PER_USER = 10;
+
+/** Очищает устаревшие отметки времени в скользящем окне и возвращает актуальные. */
+function pruneWindow(map: Map<string, number[]>, key: string, now: number): number[] {
+  const cutoff = now - RETRY_WINDOW_MS;
+  const fresh = (map.get(key) ?? []).filter((ts) => ts > cutoff);
+  if (fresh.length === 0) map.delete(key);
+  else map.set(key, fresh);
+  return fresh;
+}
 
 /** Читает лимит авто-транскрибации из `STT_MAX_DURATION_MS` с безопасным фолбэком. */
 function readMaxDurationMs(): number {
@@ -38,6 +55,11 @@ function readMaxDurationMs(): number {
  */
 @Injectable()
 export class VoiceTranscribeService {
+  /** Окно ручных повторов по вложению (ключ — `attachmentId`). */
+  private readonly retryByAttachment = new Map<string, number[]>();
+  /** Окно ручных повторов по пользователю (ключ — `userId`). */
+  private readonly retryByUser = new Map<string, number[]>();
+
   constructor(
     @Inject(VOICE_TRANSCRIBER) private readonly transcriber: VoiceTranscriberPort,
     private readonly repo: VoiceTranscribeRepository,
@@ -101,11 +123,22 @@ export class VoiceTranscribeService {
       language: 'ru',
     });
 
+    const transcriptText =
+      result.text.length > MAX_TRANSCRIPT_CHARS
+        ? result.text.slice(0, MAX_TRANSCRIPT_CHARS)
+        : result.text;
+    if (result.text.length > MAX_TRANSCRIPT_CHARS) {
+      this.logger.warn(
+        { attachmentId, fileId: target.fileId, rawLength: result.text.length },
+        'Текст расшифровки обрезан до потолка MAX_TRANSCRIPT_CHARS',
+      );
+    }
+
     await this.txRunner.run(async (tx) => {
       const updated = await this.repo.applyTranscriptionByFileId(
         target.fileId,
         'ready',
-        result.text,
+        transcriptText,
         tx,
       );
       for (const row of updated) {
@@ -117,7 +150,7 @@ export class VoiceTranscribeService {
             messageId: row.messageId,
             attachmentId: row.attachmentId,
             transcriptStatus: 'ready',
-            transcriptText: result.text,
+            transcriptText,
             transcriptionMs: result.transcriptionMs ?? null,
           },
           { aggregateType: 'conversation', aggregateId: row.conversationId },
@@ -130,7 +163,7 @@ export class VoiceTranscribeService {
         attachmentId,
         fileId: target.fileId,
         transcriptionMs: result.transcriptionMs,
-        textLength: result.text.length,
+        textLength: transcriptText.length,
       },
       'Голосовое сообщение расшифровано',
     );
@@ -173,8 +206,25 @@ export class VoiceTranscribeService {
       throw DomainException.conflict('Voice transcription is disabled');
     }
 
+    const now = Date.now();
+    const attAttempts = pruneWindow(this.retryByAttachment, attachmentId, now);
+    const userAttempts = pruneWindow(this.retryByUser, userId, now);
+    if (
+      attAttempts.length >= RETRY_MAX_PER_ATTACHMENT ||
+      userAttempts.length >= RETRY_MAX_PER_USER
+    ) {
+      throw new DomainException(ErrorCode.RATE_LIMITED, 'Too many transcription retry requests');
+    }
+
+    const maxDurationMs = readMaxDurationMs();
     const mark = await this.txRunner.run(async (tx) => {
-      const res = await this.repo.tryMarkForRetry(conversationId, messageId, attachmentId, tx);
+      const res = await this.repo.tryMarkForRetry(
+        conversationId,
+        messageId,
+        attachmentId,
+        maxDurationMs,
+        tx,
+      );
       if (res.kind === 'ok' && res.changed) {
         await this.eventBus.emit(
           tx,
@@ -196,8 +246,17 @@ export class VoiceTranscribeService {
     if (mark.kind === 'not_found') {
       throw DomainException.notFound('Voice attachment not found');
     }
+    if (mark.kind === 'not_retryable') {
+      throw DomainException.conflict(
+        mark.reason === 'duration_exceeded'
+          ? 'Voice attachment exceeds maximum transcription duration'
+          : 'Voice attachment cannot be retried in current state',
+      );
+    }
 
     if (mark.changed) {
+      this.retryByAttachment.set(attachmentId, [...attAttempts, now]);
+      this.retryByUser.set(userId, [...userAttempts, now]);
       await this.queue.enqueueRetry(mark.attachmentId, mark.fileId);
     }
 

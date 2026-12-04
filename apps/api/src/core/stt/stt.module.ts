@@ -22,6 +22,15 @@ function readTimeoutMs(raw: string | undefined): number {
   return 90_000;
 }
 
+/** Возвращает безопасный origin URL для лога (без userinfo, пути и query-параметров). */
+function safeSttOrigin(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
 /**
  * Глобальный core-модуль распознавания речи (#1241, I10/I13):
  * собирает и экспортирует `STT_PROVIDER` (gotcha `docker-infra.md:22` — `@Global()`
@@ -43,7 +52,7 @@ function readTimeoutMs(raw: string | undefined): number {
         const model = process.env.STT_MODEL?.trim() || 'gigaam-v3-e2e-ctc';
         const timeoutMs = readTimeoutMs(process.env.STT_TIMEOUT_MS);
         logger.log(
-          `Транскрибация голосовых (STT) включена (url=${baseUrl}, model=${model}, timeoutMs=${timeoutMs})`,
+          `Транскрибация голосовых (STT) включена (origin=${safeSttOrigin(baseUrl)}, model=${model}, timeoutMs=${timeoutMs})`,
         );
         return new HttpOpenAiSttProvider({ baseUrl, authToken, model, timeoutMs });
       },

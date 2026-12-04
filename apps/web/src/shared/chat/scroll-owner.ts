@@ -22,12 +22,34 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
 const owners = new WeakMap<HTMLElement, () => void>();
 /** Активный 60-fps перелёт (без пассивной доводки `settleByGeometry`). */
 const animating = new WeakSet<HTMLElement>();
+/** Время (performance.now), до которого подавлен `pinBottom` при плавном раскрытии блока. */
+const pinSuppressedUntil = new WeakMap<HTMLElement, number>();
 
 /** Программный 60-fps перелёт сейчас активно движет `scrollTop` контейнера:
  *  окно ленты и память места не дёргают перестановку DOM и запись места на
  *  каждом кадре перелёта (после посадки на фазе доводки окно уже свободно). */
 export function isScrollAnimating(container: HTMLElement): boolean {
   return animating.has(container);
+}
+
+/**
+ * Временно подавляет автоприлипание `pinBottom` в `useFeedWindow` на время
+ * плавной анимации раскрытия/сворачивания внутри пузыря (#1241), чтобы два
+ * движка не боролись за `scrollTop`.
+ */
+export function suppressFeedPinBottom(container: HTMLElement, durationMs: number): void {
+  const until = performance.now() + Math.max(0, durationMs);
+  const current = pinSuppressedUntil.get(container) ?? 0;
+  if (until > current) pinSuppressedUntil.set(container, until);
+}
+
+/** Проверяет, подавлено ли сейчас автоприлипание `pinBottom` на контейнере. */
+export function isFeedPinSuppressed(container: HTMLElement): boolean {
+  const until = pinSuppressedUntil.get(container);
+  if (until === undefined) return false;
+  if (performance.now() < until) return true;
+  pinSuppressedUntil.delete(container);
+  return false;
 }
 
 /** Остановить идущий перелёт/доводку контейнера — зовёт новый прыжок. */

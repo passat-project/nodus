@@ -18,10 +18,56 @@ export interface HttpOpenAiSttConfig {
   timeoutMs: number;
 }
 
+/** Потолок размера JSON-ответа от STT-сервера (512 КБ — защита от OOM на аномальном ответе). */
+export const MAX_STT_RESPONSE_BYTES = 512 * 1024;
+
 /** Ожидаемый JSON-ответ эндпоинта `POST /v1/audio/transcriptions`. */
 interface OpenAiTranscriptionResponse {
   text?: unknown;
   language?: unknown;
+}
+
+/**
+ * Потоково читает тело HTTP-ответа STT с жёстким лимитом в байтах:
+ * при превышении `MAX_STT_RESPONSE_BYTES` немедленно отменяет чтение потока
+ * и бросает ошибку, не раздувая память воркера.
+ */
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
+  const contentLength = Number(response.headers?.get?.('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error(`STT response exceeds ${maxBytes} bytes`);
+  }
+
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel();
+          throw new Error(`STT response exceeds ${maxBytes} bytes`);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return Buffer.concat(chunks, total).toString('utf8');
+  }
+
+  const fallbackText =
+    typeof response.text === 'function'
+      ? await response.text()
+      : JSON.stringify(await response.json());
+  if (Buffer.byteLength(fallbackText, 'utf8') > maxBytes) {
+    throw new Error(`STT response exceeds ${maxBytes} bytes`);
+  }
+  return fallbackText;
 }
 
 /**
@@ -78,8 +124,14 @@ export class HttpOpenAiSttProvider implements SttProvider {
       throw new Error(`STT server responded with HTTP ${response.status}`);
     }
 
-    const data = (await response.json()) as OpenAiTranscriptionResponse;
-    if (typeof data.text !== 'string') {
+    const rawBody = await readBoundedResponseText(response, MAX_STT_RESPONSE_BYTES);
+    let data: OpenAiTranscriptionResponse;
+    try {
+      data = JSON.parse(rawBody) as OpenAiTranscriptionResponse;
+    } catch {
+      throw new Error('STT server returned invalid JSON payload');
+    }
+    if (!data || typeof data.text !== 'string') {
       throw new Error('STT server returned invalid response payload (missing text)');
     }
 
