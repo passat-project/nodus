@@ -50,7 +50,7 @@ const COPY_FEEDBACK_MS = 1500;
  * точный контроль геометрии/ховеров только нативным элементом (урок gotcha #888).
  */
 const PANEL_BUTTON_CLASS =
-  'relative flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35';
+  'relative flex size-[1.8rem] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35';
 
 /** Кнопки окна: широкая зона 46px (3×46=138 — константа якоря слота загрузок
  * в Rust), мягкие углы, тихий hover; закрытие — системный красный Win11

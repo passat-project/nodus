@@ -1,4 +1,4 @@
-import { Download, File } from 'lucide-react';
+﻿import { Download, File } from 'lucide-react';
 import { useState } from 'react';
 import { fileExtension, ui, type DownloadEntry } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -14,7 +14,7 @@ import { formatListTimestamp } from '../../shared/lib/format.js';
  *  Нативная button вместо shadcn-Button: у ghost/icon-sm своя геометрия —
  *  ховер выпадал из общего ритма правого кластера (вердикт владельца 25.11). */
 const PANEL_BUTTON_CLASS =
-  'relative flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground';
+  'relative flex size-[1.8rem] items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground';
 
 /**
  * Кнопка «Загрузки» панели оболочки (эпик #1038): поповер с реестром
@@ -127,9 +127,9 @@ function FormatBadge({ fileName }: { fileName: string }) {
   return (
     <span
       aria-hidden
-      className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-muted pt-px font-mono text-[9px] leading-none font-semibold tracking-tight text-muted-foreground uppercase"
+      className="flex size-[1.4rem] shrink-0 items-center justify-center rounded-md border border-border bg-muted font-mono text-[9px] font-semibold tracking-tight text-muted-foreground optical-center uppercase"
     >
-      {extension ? extension.slice(0, 4) : <File className="size-3.5" strokeWidth={1.75} />}
+      {extension ? extension.slice(0, 4) : <File className="size-[0.7rem]" strokeWidth={1.75} />}
     </span>
   );
 }

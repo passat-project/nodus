@@ -1,17 +1,19 @@
-import type { ComponentProps, ReactNode } from 'react';
+﻿import type { ComponentProps, ReactNode } from 'react';
 
 import { cn } from '#lib/utils';
 
 /**
  * Счётчик-пилюля портала (#1195): цифры в шапках, колокольчике, рейке,
  * вкладках. Единый размерный и тональный калибр вместо самописных `<span>`;
- * `text-box-balanced` центрирует цифры Onest/JetBrains Mono оптически.
+ * `optical-center` центрирует цифры Onest/JetBrains Mono оптически.
  */
 
 const tones = {
   danger: 'bg-danger text-danger-foreground',
   primary: 'bg-primary text-primary-foreground',
-  muted: 'bg-muted text-muted-foreground',
+  // muted-foreground на bg-muted даёт 4.35:1 — ниже AA для цифр; secondary
+  // foreground держит 8.06:1 в обеих темах.
+  muted: 'bg-muted text-secondary-foreground',
   secondary: 'bg-secondary text-secondary-foreground',
   bubble: 'bg-bubble-out text-bubble-out-foreground',
 } as const;
@@ -41,7 +43,7 @@ export function CountBadge({
     <span
       data-slot="count-badge"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-4xl font-mono font-semibold tabular-nums select-none text-box-balanced',
+        'inline-flex shrink-0 items-center justify-center rounded-4xl font-mono font-semibold tabular-nums select-none optical-center',
         sizes[size],
         tones[tone],
         className,

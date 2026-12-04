@@ -68,7 +68,7 @@ export function AbsencesPeriodPicker({
       }}
     >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-2">
+      <PopoverContent align="start" className="w-[22rem] p-2">
         <div className="mb-1 flex items-center justify-between">
           <button
             type="button"

@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -75,6 +73,8 @@ describe('EntityPickerPopover (#1195)', () => {
     expect(list.className).toContain('h-[16rem]');
     expect(list.className).toContain('overflow-y-auto');
     expect(list.className).toContain('gap-0.5');
+    // Tab из поиска доходит до списка, а не уходит мимо него.
+    expect(list.tabIndex).toBe(0);
   });
 
   it('клавиатура: ↑/↓ двигают фокус по строкам, Enter выбирает', () => {
@@ -100,28 +100,34 @@ describe('EntityPickerPopover (#1195)', () => {
     expect(first).not.toHaveBeenCalled();
   });
 
+  it('клавиатура из поиска: ↓ ведёт в первую строку, ↑ — в последнюю', () => {
+    render(
+      <EntityPickerPopover
+        open
+        onOpenChange={() => undefined}
+        trigger={<button type="button">Поле</button>}
+        searchValue=""
+        onSearchChange={() => undefined}
+        searchPlaceholder="Поиск"
+      >
+        <EntityPickerOption onSelect={() => undefined}>Первая</EntityPickerOption>
+        <EntityPickerOption onSelect={() => undefined}>Вторая</EntityPickerOption>
+      </EntityPickerPopover>,
+    );
+
+    const search = screen.getByLabelText('Поиск');
+    const options = screen.getAllByRole('option');
+    search.focus();
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(options[0]);
+    search.focus();
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(options[1]);
+  });
+
   it('строка: единый калибр и подсветка выбранного', () => {
     expect(entityPickerRowClass()).toContain('rounded-lg');
     expect(entityPickerRowClass()).toContain('px-2');
     expect(entityPickerRowClass(true)).toContain('text-port');
-  });
-
-  it('страж: пикеры не задают случайные фиксированные ширины (#1195)', () => {
-    // Полный скан всех *picker / *combobox / *editor — отдельный тест
-    // `entity-picker-width.guard.test.ts`; здесь — точечная проверка оболочки.
-    const pickers = [
-      './people-picker.tsx',
-      './project-picker.tsx',
-      '../custom-fields/editors/list-editor.tsx',
-      '../custom-fields/editors/department-editor.tsx',
-      '../custom-fields/editors/counterparty-editor.tsx',
-      '../custom-fields/editors/project-editor.tsx',
-      '../custom-fields/editors/record-editors.tsx',
-    ];
-    for (const picker of pickers) {
-      const source = readFileSync(new URL(picker, import.meta.url), 'utf8');
-      expect(source, picker).not.toMatch(/w-\[(?!22rem)[0-9.]+rem\]/);
-      expect(source, picker).not.toMatch(/className="[^"]*\bw-(?:72|80)\b/);
-    }
   });
 });

@@ -72,10 +72,7 @@ export function AssistantSessionPicker({ onNewChat }: { onNewChat: () => void })
           <History className="size-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="w-(--radix-popover-trigger-width) min-w-0 max-w-[calc(100vw-1rem)] p-1"
-      >
+      <PopoverContent align="end" className="w-[22rem] min-w-0 max-w-[calc(100vw-1rem)] p-1">
         <button
           type="button"
           onClick={() => {

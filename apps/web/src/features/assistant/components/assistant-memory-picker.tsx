@@ -34,10 +34,7 @@ export function AssistantMemoryPicker() {
           <NotebookPen className="size-4" strokeWidth={1.75} />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="w-(--radix-popover-trigger-width) min-w-0 max-w-[calc(100vw-1rem)] p-1"
-      >
+      <PopoverContent align="end" className="w-[22rem] min-w-0 max-w-[calc(100vw-1rem)] p-1">
         <div className="flex items-center justify-between px-1.5 pt-1 pb-1">
           <span className="text-label font-medium text-foreground">{strings.memoryTitle}</span>
           <span className="font-mono text-badge text-muted-foreground tabular-nums">

@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 
 import { projectsAvailable } from '../api/projects-available.js';
 import { useActiveUsersList } from '../api/users-list.js';
@@ -178,12 +178,14 @@ function PeopleField({
       onToggle={(id) => toggle(id)}
       width="field"
     >
+      {/* Поле-триггер не притворяется кнопкой: внутри живут кнопки удаления
+          чипов, поэтому контейнер — группа, а открывает список настоящая
+          кнопка «+» (Enter/Space работают нативно, #1195). */}
       <div
-        role="button"
-        tabIndex={0}
+        role="group"
         aria-label={label}
         className={cn(
-          'flex min-h-8 w-full min-w-0 cursor-pointer flex-wrap items-center gap-1.5 rounded-lg border border-input px-1.5 py-1',
+          'flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-input px-1.5 py-1',
           invalid && 'border-danger',
         )}
       >
@@ -216,6 +218,13 @@ function PeopleField({
             </span>
           ))
         )}
+        <button
+          type="button"
+          aria-label={label}
+          className="ml-auto flex size-[1.2rem] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Plus className="size-[0.8rem]" strokeWidth={2} />
+        </button>
       </div>
     </PeoplePicker>
   );

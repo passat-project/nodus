@@ -39,7 +39,7 @@ export const devUiStrings = {
   },
   alignment: {
     label: 'Выравнивание и чётная сетка (#1195)',
-    hint: 'Button всех размеров, CountBadge, NodeChip, инициалы и Select — стенд пиксельного скана dpr=3',
+    hint: 'Button всех размеров, CountBadge, NodeChip, инициалы, SegmentedControl, Select и пикер — стенд пиксельного скана dpr=3',
     button: 'Кнопка',
     close: 'Закрыть',
     done: 'Готово',
@@ -50,6 +50,14 @@ export const devUiStrings = {
     selectDefault: 'Select обычный',
     selectSm: 'Select sm',
     person: 'Анна Ночная',
+    segmented: 'Сегменты',
+    segmentOne: 'Первый',
+    segmentTwo: 'Второй',
+    pickLabel: 'Проект',
+    pickPlaceholder: 'Поиск проекта',
+    pickEmpty: 'Ничего не найдено',
+    pickA: 'Тендер УП',
+    pickB: 'Жилой дом',
   },
   tokens: {
     surfaces: 'Поверхности',

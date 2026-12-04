@@ -1,4 +1,4 @@
-import { cn } from '@nodus/ui/lib/utils';
+﻿import { cn } from '@nodus/ui/lib/utils';
 
 /**
  * Сегментированный переключатель — ОДИН примитив на всё приложение.
@@ -46,7 +46,7 @@ export function SegmentedControl<T extends string>({
   /** Активный сегмент: по умолчанию primary; тональные «пилюли» —
    *  SEGMENTED_ACTIVE_TONAL (светлая — accent, тёмная — primary, #664). */
   activeClassName?: string;
-  /** sm — компактные переключатели шапок (px-2 py-0.5). */
+  /** sm — компактные переключатели шапок (высота 24px), md — 36px. */
   size?: 'sm' | 'md';
   /** grid — равные сегменты по ширине САМОЙ ДЛИННОЙ подписи (w-max):
    *  длинные подписи («Управленческая») не обрезаются в узкой шапке. */
@@ -73,8 +73,10 @@ export function SegmentedControl<T extends string>({
           onClick={() => onChange(option.value)}
           style={{ borderRadius: SEGMENTED_INNER_RADIUS }}
           className={cn(
-            'min-w-0 flex-1 truncate text-box-balanced text-xs transition-colors',
-            size === 'sm' ? 'px-2 py-0.5' : 'px-2 py-1.5',
+            // Фиксированная чётная высота: text-box-trim обнуляет padding-top,
+            // поэтому вертикальные py-* здесь давали перекос и сжатие (#1195).
+            'inline-flex min-w-0 flex-1 items-center justify-center truncate optical-center text-xs transition-colors',
+            size === 'sm' ? 'h-[1.2rem] px-2' : 'h-[1.8rem] px-2',
             value === option.value
               ? (activeClassName ?? 'bg-primary text-primary-foreground')
               : 'text-muted-foreground hover:bg-accent',

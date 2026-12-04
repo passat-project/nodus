@@ -1,4 +1,4 @@
-@import 'tailwindcss';
+﻿@import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/onest';
@@ -562,7 +562,7 @@
 /* Оптическое центрирование Onest/JetBrains Mono в кнопках, чипах, бейджах и
    счётчиках (#1195): обрезает невидимый ascent/descent шрифта. В браузерах
    без text-box-trim — проверенный fallback pt-px. */
-@utility text-box-balanced {
+@utility optical-center {
   line-height: 1;
   padding-top: 1px;
   @supports (text-box-trim: trim-both) {
