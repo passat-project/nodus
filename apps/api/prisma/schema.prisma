@@ -2173,6 +2173,10 @@ model FieldDefinition {
   /// вводится вручную. Привязок к целям может не быть; XOR с isCompany
   /// (CHECK миграции). Меняется PATCH-ом вместе с набором bindings.
   employeeCard  Boolean @default(false) @map("employee_card")
+  /// Обязательный при приглашении сотрудника (#815): только у атрибута с
+  /// employee_card (CHECK `field_definitions_required_on_invite_employee_check`).
+  /// На существующих сотрудников не ретроактивен — проверяется при создании.
+  requiredOnInvite Boolean @default(false) @map("required_on_invite")
   sortOrder     Int     @default(0) @map("sort_order")
   /// Автор определения — plain UUID без FK (пользователь живёт в auth, I3).
   createdById   String? @map("created_by_id") @db.Uuid
