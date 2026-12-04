@@ -19,6 +19,7 @@ import { PAGINATION_MAX_LIMIT } from '@nodus/contracts';
 
 import { api, ApiError } from '../api-client.js';
 import { isDomainMocked } from '../api/api-mock-config.js';
+import { useModuleEnabled } from '../api/module-available.js';
 import { useSocketStatusStore } from '../socket/socket-status-store.js';
 import { chatKeys, type ConversationScope } from './chat-keys.js';
 import { confirmedIds, mergeHistoryPage, type HistoryPage } from './feed-merge.js';
@@ -93,9 +94,11 @@ export function useConversationMessages(id: string) {
  *  shared-слой; features/chat/api/chat-api.ts реэкспортирует). */
 export function useConversations() {
   const socketConnected = useSocketStatusStore((s) => s.connected);
+  const chatEnabled = useModuleEnabled('chat', 'chat');
   return useQuery({
     queryKey: chatKeys.conversations(),
     queryFn: () => api<Paginated<ConversationListItem>>('/chat/conversations'),
+    enabled: chatEnabled,
     refetchInterval: livePoll(LIVE_CHAT_POLL.conversations, socketConnected),
     refetchIntervalInBackground: false,
   });
@@ -106,9 +109,11 @@ export function useConversations() {
  *  врёт. Опрос и WS-инвалидации — те же, что у списка (ключ под его префиксом). */
 export function useChatUnreadSummary() {
   const socketConnected = useSocketStatusStore((s) => s.connected);
+  const chatEnabled = useModuleEnabled('chat', 'chat');
   return useQuery({
     queryKey: chatKeys.unreadSummary(),
     queryFn: () => api<ChatUnreadSummary>('/chat/conversations/unread-summary'),
+    enabled: chatEnabled,
     refetchInterval: livePoll(LIVE_CHAT_POLL.conversations, socketConnected),
     refetchIntervalInBackground: false,
   });
@@ -121,6 +126,7 @@ export function useChatUnreadSummary() {
  *  задачи/письма (порты владельцев) — не только по загруженным 50 строкам. */
 export function useScopedConversations(scope: ConversationScope, search?: string) {
   const socketConnected = useSocketStatusStore((s) => s.connected);
+  const chatEnabled = useModuleEnabled('chat', 'chat');
   const query = search?.trim() ?? '';
   return useInfiniteQuery({
     queryKey: chatKeys.scoped(scope, query || undefined),
@@ -132,6 +138,7 @@ export function useScopedConversations(scope: ConversationScope, search?: string
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
+    enabled: chatEnabled,
     refetchInterval: livePoll(LIVE_CHAT_POLL.conversations, socketConnected),
     refetchIntervalInBackground: false,
     placeholderData: keepPreviousData,
@@ -144,6 +151,7 @@ export function useScopedConversations(scope: ConversationScope, search?: string
  * пикер не листает курсор, но ищет по ВСЕМ беседам, а не по первым 50.
  */
 export function useConversationSearch(search: string) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
   const query = search.trim();
   return useQuery({
     queryKey: chatKeys.search(query),
@@ -151,7 +159,7 @@ export function useConversationSearch(search: string) {
       api<Paginated<ConversationListItem>>(
         `/chat/conversations?search=${encodeURIComponent(query)}&limit=100`,
       ),
-    enabled: query.length > 0,
+    enabled: chatEnabled && query.length > 0,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });

@@ -22,6 +22,7 @@ import {
   type WorkflowStepInputsReader,
 } from '../../workflows/ports/workflow-step-inputs.port.js';
 import { LettersQueryService } from '../letters/letters-query.service.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 
 /**
@@ -38,6 +39,7 @@ export class LetterTransitionsService {
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
     @Inject(WORKFLOW_STEP_INPUTS) private readonly stepInputs: WorkflowStepInputsReader,
     @Optional() private readonly outgoingMail?: LetterOutgoingMailService,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async available(user: AuthUser, letterId: string): Promise<WorkflowTransition[]> {
@@ -92,8 +94,12 @@ export class LetterTransitionsService {
           form: body.form,
           ...(body.override !== undefined ? { override: body.override } : {}),
           ...(body.reason !== undefined ? { reason: body.reason } : {}),
+          ...(body.confirmEmptyNumberParts !== undefined
+            ? { confirmEmptyNumberParts: body.confirmEmptyNumberParts }
+            : {}),
         },
       );
+      const routing = this.audience ? await this.audience.routingFor(row, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_ACTION_PRESSED,
@@ -105,6 +111,7 @@ export class LetterTransitionsService {
           stageName: pressed.stageName,
           recordId: pressed.recordId,
           ...(pressed.commentLabel ? { commentLabel: pressed.commentLabel } : {}),
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );

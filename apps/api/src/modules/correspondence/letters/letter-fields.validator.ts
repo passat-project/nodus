@@ -14,6 +14,7 @@ import {
   type UpdateLetterBody,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   USER_PROFILE_READER,
@@ -134,6 +135,8 @@ export class LetterFieldsValidator {
       await this.projects.assertProjectAttachable(value.projectId);
       // «Где создаётся» (#665): тип письма разрешён в проекте этого типа.
       await this.assertProjectAllowsType(typeId, value.projectId);
+      // BIZ-06.1 (решение A1): в секретном проекте адресат обязан входить в проект.
+      await this.assertSecretProjectMembers(value.projectId, [value.addresseeId]);
     }
     const customFields = await this.customFields.prepareCreate({
       input: { ...current, ...(value.customFields ?? {}) },
@@ -234,6 +237,11 @@ export class LetterFieldsValidator {
       await this.assertAddressee(body.addresseeId);
       set('addresseeId', body.addresseeId);
     }
+    // BIZ-06.1 (решение A1): при привязке к секретному проекту или смене адресата
+    // проверяем, что адресат входит в состав секретного проекта.
+    if (next.projectId && (body.projectId !== undefined || body.addresseeId !== undefined)) {
+      await this.assertSecretProjectMembers(next.projectId, [next.addresseeId]);
+    }
 
     const data: Record<string, unknown> = {};
     for (const change of changes) {
@@ -321,6 +329,24 @@ export class LetterFieldsValidator {
       'Process type is not allowed in this project type',
       { typeId, projectId, projectTypeId: projectType.id },
     );
+  }
+
+  /**
+   * Строгая секретность писем в секретном проекте (BIZ-06.1, решение A1):
+   * адресат, исполнитель, расписавший и участники письма в секретном проекте
+   * обязаны состоять в этом проекте (`PROJECT_TASK_MEMBERS_INVALID` 422).
+   */
+  async assertSecretProjectMembers(
+    projectId: string | null | undefined,
+    userIds: readonly (string | null | undefined)[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (!projectId || typeof this.projects.assertMembersAllowed !== 'function') return;
+    const unique = [
+      ...new Set(userIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
+    ];
+    if (unique.length === 0) return;
+    await this.projects.assertMembersAllowed(projectId, unique, tx);
   }
 }
 

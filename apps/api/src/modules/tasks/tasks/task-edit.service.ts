@@ -23,6 +23,11 @@ import {
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
+import { recomputeHiddenTaskTitle } from './task-auto-title.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -70,6 +75,9 @@ export class TaskEditService {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly scope: TaskCreationScope,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   async update(user: AuthUser, id: string, body: TaskEditBody): Promise<TaskListItem> {
@@ -244,6 +252,16 @@ export class TaskEditService {
         customFieldChanges.map((change) => change.fieldId),
       );
     }
+    // BIZ-16: пересчитываем скрытое автоназвание (`hideTitle` + `titleFormula`) при правке полей.
+    await recomputeHiddenTaskTitle({
+      tx,
+      repo: this.repo,
+      catalog: this.catalog,
+      titleEvaluator: this.titleEvaluator,
+      taskId: row.id,
+      typeId: row.typeId,
+      actor: user,
+    });
   }
 
   private async moveGlobal(

@@ -214,6 +214,10 @@ export class LettersOutgoingService {
       target: { kind: 'process_type', id: type.id },
     });
     const roundUsers = roundParticipantIdsFromCustomFields(preparedCustomFields);
+    // BIZ-06.1 (решение A1): в секретном проекте автор и участники раунда обязаны быть его участниками.
+    if (projectId) {
+      await this.validator.assertSecretProjectMembers?.(projectId, [user.id, ...roundUsers]);
+    }
 
     const letterId = randomUUID();
     await this.txRunner.run(async (tx) => {

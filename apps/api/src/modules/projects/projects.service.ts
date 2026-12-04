@@ -98,9 +98,15 @@ export class ProjectsService {
     // только явный выбор в форме.
     const visibility = body.visibility ?? DEFAULT_VISIBILITY;
     const id = await this.txRunner.run(async (tx) => {
-      // Шифр/заказчик — атрибуты (Р9 #631): legacy-поля тела переводятся в
-      // значения системных атрибутов (десктоп), явное customFields важнее.
-      const input = legacyToAttributes(body, body.customFields ?? {});
+      // Загружаем определения типа ДО подмешивания legacy-полей (BIZ-14): если
+      // посевной атрибут `projectCode`/`projectClient` удалён — он не попадёт в `input`.
+      const boundDefinitions = await this.customFields.definitions(
+        { target: { kind: 'project_type', id: body.typeId } },
+        tx,
+      );
+      const allowedFieldIds =
+        boundDefinitions.length > 0 ? new Set(boundDefinitions.map((d) => d.id)) : undefined;
+      const input = legacyToAttributes(body, body.customFields ?? {}, allowedFieldIds);
       const customFields = await this.customFields.prepareCreate(
         {
           input,
@@ -113,10 +119,6 @@ export class ProjectsService {
       // Обязательные слоты формы типа — после умолчаний (Р10): сервер —
       // истина, как у задач и папок. Форма — эффективная: слот удалённого
       // атрибута не блокирует создание (#646).
-      const boundDefinitions = await this.customFields.definitions(
-        { target: { kind: 'project_type', id: body.typeId } },
-        tx,
-      );
       const missing = missingProjectFields(effectiveProjectTypeForm(type, boundDefinitions), {
         customFields,
       });

@@ -34,6 +34,7 @@ import { EventBus } from '../../../core/events/event-bus.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js';
 import { LetterFieldsWriter } from '../letters/letter-fields.writer.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterResolutionWriter } from '../letters/letter-resolution.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterFormApplier } from './letter-form.applier.js';
@@ -79,6 +80,7 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     // Исходящие секции окон переходов (#464: подпись, отправка, зеркало round).
     @Optional() private readonly outgoingApplier?: LetterOutgoingFormApplier,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async lock(tx: TransactionClient, letterId: string): Promise<void> {
@@ -348,10 +350,11 @@ export class LetterWorkflowAdapter implements WorkflowEntityAdapter {
       from: null,
       to: display,
     }));
+    const routing = this.audience ? await this.audience.routingFor(letter, tx) : {};
     await this.events.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
-      { letterId, changes },
+      { letterId, changes, ...routing },
       { actorId, aggregateType: 'letter', aggregateId: letterId },
     );
   }

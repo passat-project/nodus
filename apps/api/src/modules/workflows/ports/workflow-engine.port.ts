@@ -104,14 +104,19 @@ export interface WorkflowEnginePort {
     },
   ): Promise<TransitionExecution>;
 
-  /** Нажатие действия (#633): окно и запись журнала, статус не меняется. */
+  /** Нажатие действия (#633, CTR-04): окно, обход гейта, подтверждение пустых вставок номера. */
   pressAction(
     tx: TransactionClient,
     entityId: string,
     category: ProcessCategory,
     actor: WorkflowActor,
     actionId: string,
-    opts?: { form?: TransitionFormInput },
+    opts?: {
+      form?: TransitionFormInput;
+      override?: boolean;
+      reason?: string;
+      confirmEmptyNumberParts?: boolean;
+    },
   ): Promise<{
     actionName: string;
     stageName: string;

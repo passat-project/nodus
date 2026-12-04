@@ -25,8 +25,13 @@ import type {
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
 import { RegistryAccessService } from '../registry-access.service.js';
+import { registryRowEventRouting } from '../registry-event-routing.js';
 import { materializeRegistryRowBindings } from '../events/registry-formula-recalc.handler.js';
-import { buildRegistryRowNumberTarget, stripReadOnlyOnCreate } from '../registry-row.helpers.js';
+import {
+  assertRequiredFormSlots,
+  buildRegistryRowNumberTarget,
+  stripReadOnlyOnCreate,
+} from '../registry-row.helpers.js';
 import { computeRegistryRowDisplayTitle } from '../registry-rows-hydrator.js';
 import { RegistryRowsRepository } from '../registry-rows.repository.js';
 import { findStepTargetRows } from './registry-step-lookup.js';
@@ -88,6 +93,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       },
       tx,
     );
+    // BIZ-12.3: проверяем обязательные слоты формы строки так же строго, как при ручном CRUD.
+    assertRequiredFormSlots(registry, defs, prepared);
 
     const target = await buildRegistryRowNumberTarget(
       this.projects,
@@ -144,6 +151,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
         taskId: created.taskId,
         letterId: created.letterId,
         via: params.context.via,
+        ...registryRowEventRouting(registry.accessJson, created, params.context.actorId),
       },
       {
         actorId: params.context.actorId,
@@ -239,6 +247,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
         },
         tx,
       );
+      // BIZ-12.3: шаг автоматизации не может очистить обязательное поле формы реестра.
+      assertRequiredFormSlots(registry, defs, next);
       await this.rows.updateCustomFields(row.id, next as Prisma.InputJsonValue, tx);
       // BIZ-08: пересчитываем и материализуем формулы привязки после обновления шагом.
       const materialized = await materializeRegistryRowBindings(
@@ -267,6 +277,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
           letterId: row.letterId,
           fields: changedKeys,
           via: params.context.via,
+          ...registryRowEventRouting(registry.accessJson, row, params.context.actorId),
         },
         { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
       );
@@ -322,6 +333,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
           taskId: row.taskId,
           letterId: row.letterId,
           via: params.context.via,
+          ...registryRowEventRouting(registry.accessJson, row, params.context.actorId),
         },
         { actorId: params.context.actorId, aggregateType: 'registry_row', aggregateId: row.id },
       );

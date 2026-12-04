@@ -382,7 +382,12 @@ export class WorkflowEngine implements WorkflowEnginePort {
     category: ProcessCategory,
     actor: WorkflowActor,
     actionId: string,
-    opts: { form?: TransitionFormInput; override?: boolean; reason?: string } = {},
+    opts: {
+      form?: TransitionFormInput;
+      override?: boolean;
+      reason?: string;
+      confirmEmptyNumberParts?: boolean;
+    } = {},
   ): Promise<{
     actionName: string;
     stageName: string;
@@ -472,8 +477,16 @@ export class WorkflowEngine implements WorkflowEnginePort {
         transitionName: action.name,
       });
     }
-    // «Присвоить номер» действия (#634): тот же блок, что у перехода.
-    await exec.issueButtonNumbers(tx, this.numberIssue, adapter, entityId, asTransition, {}, actor);
+    // «Присвоить номер» действия (#634, CTR-04): пробрасываем `confirmEmptyNumberParts`.
+    await exec.issueButtonNumbers(
+      tx,
+      this.numberIssue,
+      adapter,
+      entityId,
+      asTransition,
+      { confirmEmptyNumberParts: opts.confirmEmptyNumberParts },
+      actor,
+    );
     const recordId = randomUUID();
     await this.records.insert(tx, {
       id: recordId,

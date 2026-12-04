@@ -179,6 +179,39 @@ describe('LetterLifecycleNotifyHandler (#464)', () => {
     );
     expect(writer.writeToUsers).toHaveBeenCalledTimes(1);
   });
+
+  it('BIZ-07: уведомляет адресата письма при блокировке автоперехода коллективного сбора', async () => {
+    const { writer, handler } = makeHandler();
+    const letterUuid = '11111111-1111-4111-8111-111111111111';
+    const addresseeUuid = '22222222-2222-4222-8222-222222222222';
+    const actorUuid = '33333333-3333-4333-8333-333333333333';
+
+    await handler.handle(
+      makeEvent(
+        'ev-8',
+        CORRESPONDENCE_EVENTS.LETTER_PRESS_COMPLETION_BLOCKED,
+        actorUuid,
+        letterUuid,
+        {
+          letterId: letterUuid,
+          regNumber: 'Вх-2026/55',
+          subject: 'Смета',
+          audience: [addresseeUuid, actorUuid],
+          transitionName: 'Согласовать',
+          addresseeId: addresseeUuid,
+        },
+      ),
+    );
+
+    expect(writer.writeToUsers).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([addresseeUuid]),
+      expect.objectContaining({
+        kind: 'step_notice',
+        letterId: letterUuid,
+      }),
+    );
+  });
 });
 
 describe('LetterNotificationWriter (#464)', () => {

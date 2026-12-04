@@ -6,16 +6,19 @@ import type {
   ExecuteLetterTransitionResult,
   ExecuteTransitionBody,
   LetterDetail,
+  TransitionBlockReason,
   WorkflowTransition,
 } from '@nodus/contracts';
 import { ErrorCode, OUTGOING_FIELD_IDS, errorMessages, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { ApiError } from '../../../shared/api-client.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { TransitionWindow } from '../../../shared/workflow/transition-window/transition-window.js';
 import type { TransitionWindowContext } from '../../../shared/workflow/transition-window/window-context.js';
 import { alreadyRegisteredNumber, registrationIssueOf } from '../api/letters-cache.js';
 import { useExecuteLetterTransition } from '../api/letters-mutations.js';
+import { LetterBlockedTransitionDialog } from './letter-blocked-dialog.js';
 import { ConfirmActorSection } from './outgoing/confirm-actor-section.js';
 import { DeliveryMailSection } from './outgoing/delivery-mail-section.js';
 import { DeliveryOtherSection } from './outgoing/delivery-other-section.js';
@@ -130,11 +133,31 @@ export function toastLetterTransition(
   }
 }
 
+/** Ошибка окна перехода письма (422 — недостающие разделы, 409 — причины гейтов). */
+function letterWindowError(
+  error: unknown,
+): { missing?: string[]; reasons?: TransitionBlockReason[] } | null {
+  if (!(error instanceof ApiError)) return null;
+  if (
+    error.code === ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID &&
+    Array.isArray(error.details?.missing)
+  ) {
+    return { missing: error.details.missing.filter((m): m is string => typeof m === 'string') };
+  }
+  if (
+    error.code === ErrorCode.WORKFLOW_TRANSITION_BLOCKED &&
+    Array.isArray(error.details?.reasons)
+  ) {
+    return { reasons: error.details.reasons as TransitionBlockReason[] };
+  }
+  return null;
+}
+
 /**
- * Запуск кнопок маршрута письма (#55, Р1): у каждой кнопки письма есть окно
- * (регистрация с номером или причина) — общий `TransitionWindow`, раздел
- * «Регистрация» рисует хост (`renderSection`). Отправка пессимистична; 422
- * подсвечивает поле, 409 повтора — тост и свежая карточка.
+ * Запуск кнопок маршрута письма (#55, Р1; обход гейтов — BIZ-04):
+ * - переход с окном → `TransitionWindow` с пробросом `override`;
+ * - заблокированный переход без окна → диалог причин с обходом при `canOverride`;
+ * - свободный переход без окна → сразу на сервер.
  */
 export function useLetterTransitionRunner(
   letter: LetterDetail | undefined,
@@ -143,10 +166,12 @@ export function useLetterTransitionRunner(
   const execute = useExecuteLetterTransition();
   const { data: customFieldDefinitions = [] } = useCustomFieldDefinitions('letter');
   const [open, setOpen] = useState<WorkflowTransition | null>(null);
+  const [blocked, setBlocked] = useState<WorkflowTransition | null>(null);
   const issue = registrationIssueOf(execute.error);
 
   function close() {
     setOpen(null);
+    setBlocked(null);
     execute.reset();
   }
 
@@ -155,6 +180,10 @@ export function useLetterTransitionRunner(
     execute.reset();
     if (transition.form) {
       setOpen(transition);
+      return;
+    }
+    if (transition.blockedBy.length > 0) {
+      setBlocked(transition);
       return;
     }
     execute.mutate(
@@ -169,50 +198,76 @@ export function useLetterTransitionRunner(
   }
 
   const prefill = letter && open ? letterDefaultFormPrefillOf(letter, open.formPrefill) : undefined;
-  const dialog =
-    letter && open ? (
-      <TransitionWindow
-        open
-        mode="live"
-        transition={prefill ? { ...open, formPrefill: prefill } : open}
-        context={letterWindowContextOf(letter, customFieldDefinitions)}
+  const dialog = letter ? (
+    <>
+      {open ? (
+        <TransitionWindow
+          open
+          mode="live"
+          transition={prefill ? { ...open, formPrefill: prefill } : open}
+          context={letterWindowContextOf(letter, customFieldDefinitions)}
+          submitting={execute.isPending}
+          error={letterWindowError(execute.error)}
+          onCancel={close}
+          onSubmit={(body, override) => {
+            const payload = override ? { ...body, ...override } : body;
+            execute.mutate(
+              { letterId: letter.id, transition: open, body: payload },
+              {
+                onSuccess: (result) => {
+                  toastLetterTransition(result, letter.registeredAt === null, payload);
+                  close();
+                  onDone?.(result);
+                },
+                onError: (error) => {
+                  if (alreadyRegisteredNumber(error) !== null) {
+                    toast.error(errorMessages[ErrorCode.LETTER_ALREADY_REGISTERED]);
+                    close();
+                  }
+                },
+              },
+            );
+          }}
+          renderSection={(section, ctl) => {
+            if (section.kind === 'registration') {
+              return <RegistrationSection letter={letter} ctl={ctl} serverIssue={issue} />;
+            }
+            if (section.kind === 'confirm_actor') {
+              return <ConfirmActorSection letter={letter} ctl={ctl} pickActor />;
+            }
+            if (section.kind === 'delivery_mail') {
+              return <DeliveryMailSection letter={letter} ctl={ctl} />;
+            }
+            if (section.kind === 'delivery_other') {
+              return <DeliveryOtherSection ctl={ctl} />;
+            }
+            return undefined;
+          }}
+        />
+      ) : null}
+      <LetterBlockedTransitionDialog
+        transition={blocked}
         submitting={execute.isPending}
-        onCancel={close}
-        onSubmit={(body) =>
+        onClose={close}
+        onOverride={(transition, reason) =>
           execute.mutate(
-            { letterId: letter.id, transition: open, body },
+            {
+              letterId: letter.id,
+              transition,
+              body: { override: true, reason },
+            },
             {
               onSuccess: (result) => {
-                toastLetterTransition(result, letter.registeredAt === null, body);
+                toastLetterTransition(result, letter.registeredAt === null);
                 close();
                 onDone?.(result);
-              },
-              onError: (error) => {
-                if (alreadyRegisteredNumber(error) !== null) {
-                  toast.error(errorMessages[ErrorCode.LETTER_ALREADY_REGISTERED]);
-                  close();
-                }
               },
             },
           )
         }
-        renderSection={(section, ctl) => {
-          if (section.kind === 'registration') {
-            return <RegistrationSection letter={letter} ctl={ctl} serverIssue={issue} />;
-          }
-          if (section.kind === 'confirm_actor') {
-            return <ConfirmActorSection letter={letter} ctl={ctl} pickActor />;
-          }
-          if (section.kind === 'delivery_mail') {
-            return <DeliveryMailSection letter={letter} ctl={ctl} />;
-          }
-          if (section.kind === 'delivery_other') {
-            return <DeliveryOtherSection ctl={ctl} />;
-          }
-          return undefined;
-        }}
       />
-    ) : null;
+    </>
+  ) : null;
 
   return {
     run,

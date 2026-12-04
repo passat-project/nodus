@@ -103,6 +103,25 @@ export class LetterResolutionWriter {
   ): Promise<void> {
     await this.assertPeople(tx, change);
     await this.assertProject(tx, letter, change, actor);
+    // BIZ-06.1 (решение A1): в секретном проекте все роли письма обязаны входить в проект.
+    const effectiveProjectId = change.projectId !== undefined ? change.projectId : letter.projectId;
+    if (effectiveProjectId) {
+      const nextAddressee =
+        change.addresseeId !== undefined ? change.addresseeId : letter.addresseeId;
+      const nextExecutor = change.executorId !== undefined ? change.executorId : letter.executorId;
+      const nextResolver = change.resolverId !== undefined ? change.resolverId : letter.resolverId;
+      await this.validator.assertSecretProjectMembers?.(
+        effectiveProjectId,
+        [
+          nextAddressee,
+          nextExecutor,
+          nextResolver,
+          ...(change.observerIds ?? []),
+          ...(change.readerIds ?? []),
+        ],
+        tx,
+      );
+    }
     const data: Prisma.LetterUncheckedUpdateInput = {};
     const changes: ResolutionFieldChange[] = [];
     const set = (field: string, current: unknown, next: unknown, apply: () => void): void => {
@@ -157,8 +176,11 @@ export class LetterResolutionWriter {
       added.push(...diff.added);
       removed.push(...diff.removed);
     }
-    // Открытый раунд сбора письма (#434, #463, #965): снятые участники уходят
-    // из открытого раунда, добавленные входят отметкой «ждём».
+    // Открытый раунд сбора письма (#434, #463, #965, BIZ-05): сначала добавляем новых
+    // участников, затем снимаем старых — замена единственного участника не закрывает сбор.
+    for (const userId of added) {
+      await this.press.syncAdded(tx, 'letter', letter.id, userId);
+    }
     if (removed.length > 0) {
       await this.press.syncRemoved(
         tx,
@@ -167,9 +189,6 @@ export class LetterResolutionWriter {
         removed,
         actor ?? { id: actorId ?? letter.createdBy, permissions: [] },
       );
-    }
-    for (const userId of added) {
-      await this.press.syncAdded(tx, 'letter', letter.id, userId);
     }
     if (Object.keys(data).length > 0) {
       await this.letters.update(tx, letter.id, data);

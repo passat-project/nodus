@@ -201,6 +201,30 @@ export async function routeEnvelope(
     return;
   }
 
+  // Реестры (#636, CTR-05): каталожные изменения уходят в presence с минимальным
+  // `{ registryId }`; события строк сужаются до `{ registryId }` (без утечки
+  // секретных projectId/taskId/rowId) и уходят либо адресно (`audience`), либо
+  // broadcast при `realtimeBroadcast: true` (для открытых реестров без секретного контекста).
+  if (envelope.type.startsWith('registry.')) {
+    const registryId = typeof payload.registryId === 'string' ? payload.registryId : null;
+    if (!registryId) return;
+    const safeEnvelope: RealtimeEnvelope = {
+      ...envelope,
+      payload: { registryId },
+    };
+    if (
+      envelope.type === 'registry.created' ||
+      envelope.type === 'registry.updated' ||
+      envelope.type === 'registry.archived' ||
+      payload.realtimeBroadcast === true
+    ) {
+      io.to(PRESENCE_ROOM).emit(envelope.type, safeEnvelope);
+    } else {
+      emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
+    }
+    return;
+  }
+
   // Проект (#646): адресаты — участники проекта (payload.audience), не все.
   if (PROJECT_AUDIENCE.has(envelope.type)) {
     emitToUsers(io, envelope, memberIdsOf(payload.audience));

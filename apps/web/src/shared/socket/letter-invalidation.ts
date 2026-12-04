@@ -27,7 +27,7 @@ const REGISTRAR_COUNTER_EVENTS = new Set<string>([
 /** Проверяет, загружена ли карточка указанного письма в локальном кэше (PERF-13). */
 function hasLetterInCache(queryClient: QueryClient, letterId: string): boolean {
   const cache = (queryClient as { getQueryCache?: QueryClient['getQueryCache'] }).getQueryCache?.();
-  if (!cache) return true;
+  if (!cache || typeof cache.find !== 'function') return true;
   return Boolean(cache.find({ queryKey: lettersKeys.detail(letterId) }));
 }
 

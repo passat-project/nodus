@@ -118,6 +118,7 @@ export class LetterLifecycleNotifyHandler {
     CORRESPONDENCE_EVENTS.LETTER_SENT,
     CORRESPONDENCE_EVENTS.LETTER_PRESS_STARTED,
     CORRESPONDENCE_EVENTS.LETTER_PRESS_RETURNED,
+    CORRESPONDENCE_EVENTS.LETTER_PRESS_COMPLETION_BLOCKED,
     CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
   ] as const;
 
@@ -192,6 +193,28 @@ export class LetterLifecycleNotifyHandler {
         kind: 'task.press_returned',
         letterId: parsed.data.letterId,
         preview: 'Отметка по письму возвращена на доработку',
+      });
+      return;
+    }
+
+    // BIZ-07: уведомляем расписавшего/ответственного о том, что кворум сбора собран,
+    // но переход письма заблокирован условиями проверки.
+    if (event.type === CORRESPONDENCE_EVENTS.LETTER_PRESS_COMPLETION_BLOCKED) {
+      const audience = Array.isArray(event.payload.audience)
+        ? event.payload.audience.filter((id): id is string => typeof id === 'string')
+        : [];
+      const transitionName =
+        typeof event.payload.transitionName === 'string' ? event.payload.transitionName : '';
+      const reasons = Array.isArray(event.payload.reasons)
+        ? event.payload.reasons.filter((r): r is string => typeof r === 'string')
+        : [];
+      const suffix = reasons.length > 0 ? `: ${reasons[0]}` : '';
+      await this.writer.writeToUsers(event, audience, {
+        kind: 'step_notice',
+        letterId,
+        preview: transitionName
+          ? `Переход «${transitionName}» требует вашего подтверждения${suffix}`
+          : `Переход по письму заблокирован после сбора отметок${suffix}`,
       });
       return;
     }

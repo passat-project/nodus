@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   TASK_EVENTS,
@@ -6,6 +6,7 @@ import {
   type DomainEvent,
 } from '@nodus/contracts';
 
+import { withSavepoint } from '../../../core/database/savepoint.js';
 import {
   TransactionRunner,
   type TransactionClient,
@@ -17,6 +18,7 @@ import {
 } from '../../tasks/ports/task-origin-reader.port.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LettersRepository } from '../letters/letters.repository.js';
+import { LetterAudienceService } from './letter-audience.service.js';
 
 /**
  * Круг письма: участники поручений (#463). Люди задач, созданных из письма
@@ -36,6 +38,7 @@ export class LetterAssignmentMembersRunner {
     // Открытый раунд сбора письма (#434, #463): новый человек круга входит
     // в снимок раунда отметкой «ждём», если источник кнопки его включает.
     @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async run(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -64,18 +67,32 @@ export class LetterAssignmentMembersRunner {
       people,
     );
     if (added.length === 0 && removed.length === 0) return;
-    // Открытый раунд сбора (#434, #463): добавленный входит в снимок раунда
-    // отметкой «ждём» — как у задач. Системного снятия из снимка в порте
-    // `WORKFLOW_PRESS` нет (`excludeEntries` требует пользователя с правом
-    // управлять сбором), поэтому снятый до конца раунда остаётся его
-    // участником — это отдельная доработка порта, а не отказ события задачи.
+    // Открытый раунд сбора (#434, #463, BIZ-05): сначала добавляем новых людей круга,
+    // затем снимаем вышедших через `syncRemoved` (в SAVEPOINT, чтобы бизнес-отказ сбора
+    // не блокировал обновление состава письма).
     for (const userId of added) {
       await this.press.syncAdded(tx, 'letter', origin.id, userId);
     }
+    if (removed.length > 0 && typeof this.press.syncRemoved === 'function') {
+      await withSavepoint(tx, `lpr_${origin.id.slice(0, 8)}`, () =>
+        this.press.syncRemoved(tx, 'letter', origin.id, removed, {
+          id: event.actorId ?? origin.id,
+          permissions: [],
+        }),
+      ).catch(() => undefined);
+    }
+    const freshLetter =
+      this.audience && typeof this.letters.findDetailById === 'function'
+        ? await this.letters.findDetailById(origin.id, tx)
+        : null;
+    const routing =
+      this.audience && freshLetter
+        ? await this.audience.routingFor(freshLetter, tx, [...added, ...removed])
+        : {};
     await this.events.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-      { letterId: origin.id, added, removed },
+      { letterId: origin.id, added, removed, ...routing },
       {
         actorId: event.actorId ?? undefined,
         aggregateType: 'letter',

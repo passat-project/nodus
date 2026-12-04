@@ -18,6 +18,10 @@ import { lettersKeys } from '../../../shared/api/letters-keys.js';
 import type { LettersPages } from '../../../shared/api/letters-list.js';
 import { letterWithMainDocument } from '../lib/letter-main-document.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
+import {
+  isNumberConfirmCancelled,
+  withEmptyNumberConfirm,
+} from '../../../shared/custom-fields/number-confirm.js';
 import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
 import {
   alreadyRegisteredNumber,
@@ -56,19 +60,26 @@ export function useExecuteLetterTransition() {
   const queryClient = useQueryClient();
   const attempts = useRef(new Map<string, string>());
   return useMutation({
+    // Пустое поле в номере (CTR-04): окно «Выдать так / Вернуться» и повтор с новым ключом.
     mutationFn: (vars: {
       letterId: string;
       transition: WorkflowTransition;
       body: ExecuteTransitionBody;
-    }) => {
-      const slot = `${vars.letterId}:${vars.transition.id}`;
-      const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
-      attempts.current.set(slot, idempotencyKey);
-      return api<ExecuteLetterTransitionResult>(
-        `/letters/${vars.letterId}/transitions/${vars.transition.id}`,
-        { method: 'POST', body: vars.body, idempotencyKey },
-      );
-    },
+    }) =>
+      withEmptyNumberConfirm((confirmed) => {
+        const slot = `${vars.letterId}:${vars.transition.id}`;
+        if (confirmed) attempts.current.set(slot, crypto.randomUUID());
+        const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
+        attempts.current.set(slot, idempotencyKey);
+        return api<ExecuteLetterTransitionResult>(
+          `/letters/${vars.letterId}/transitions/${vars.transition.id}`,
+          {
+            method: 'POST',
+            body: confirmed ? { ...vars.body, confirmEmptyNumberParts: true } : vars.body,
+            idempotencyKey,
+          },
+        );
+      }),
     onSuccess: (result, vars) => {
       attempts.current.delete(`${vars.letterId}:${vars.transition.id}`);
       applyLetter(queryClient, result.letter);
@@ -82,6 +93,7 @@ export function useExecuteLetterTransition() {
       listsStale(queryClient);
     },
     onError: (error) => {
+      if (isNumberConfirmCancelled(error)) return;
       if (registrationIssueOf(error) || alreadyRegisteredNumber(error) !== null) return;
       letterPressErrorToast(error);
     },
@@ -94,15 +106,22 @@ export function usePressLetterAction() {
   const queryClient = useQueryClient();
   const attempts = useRef(new Map<string, string>());
   return useMutation({
-    mutationFn: (vars: { letterId: string; action: WorkflowAction; body: ExecuteActionBody }) => {
-      const slot = `${vars.letterId}:${vars.action.id}`;
-      const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
-      attempts.current.set(slot, idempotencyKey);
-      return api<ExecuteLetterTransitionResult>(
-        `/letters/${vars.letterId}/actions/${vars.action.id}/press`,
-        { method: 'POST', body: vars.body, idempotencyKey },
-      );
-    },
+    // Пустое поле в номере (CTR-04): окно «Выдать так / Вернуться» и повтор с новым ключом.
+    mutationFn: (vars: { letterId: string; action: WorkflowAction; body: ExecuteActionBody }) =>
+      withEmptyNumberConfirm((confirmed) => {
+        const slot = `${vars.letterId}:${vars.action.id}`;
+        if (confirmed) attempts.current.set(slot, crypto.randomUUID());
+        const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
+        attempts.current.set(slot, idempotencyKey);
+        return api<ExecuteLetterTransitionResult>(
+          `/letters/${vars.letterId}/actions/${vars.action.id}/press`,
+          {
+            method: 'POST',
+            body: confirmed ? { ...vars.body, confirmEmptyNumberParts: true } : vars.body,
+            idempotencyKey,
+          },
+        );
+      }),
     onSuccess: (result, vars) => {
       attempts.current.delete(`${vars.letterId}:${vars.action.id}`);
       applyLetter(queryClient, result.letter);
@@ -114,6 +133,7 @@ export function usePressLetterAction() {
       listsStale(queryClient);
     },
     onError: (error) => {
+      if (isNumberConfirmCancelled(error)) return;
       letterPressErrorToast(error);
     },
   });
@@ -143,6 +163,7 @@ export function useSubmitLetterPress() {
       listsStale(queryClient);
     },
     onError: (error) => {
+      if (isNumberConfirmCancelled(error)) return;
       letterPressErrorToast(error);
     },
   });

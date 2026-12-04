@@ -138,7 +138,21 @@ export function RegistryRowDialog({
       onClose();
     } catch (err) {
       if (err instanceof ApiError && err.code === ErrorCode.NUMBER_SEGMENT_EMPTY) {
-        const names = Array.isArray(err.details?.missing) ? (err.details.missing as string[]) : [];
+        // Сервер отдаёт `details.segments` (`{ name }[]`), а старые моки — `details.missing` (`string[]`).
+        const raw = Array.isArray(err.details?.segments)
+          ? err.details.segments
+          : Array.isArray(err.details?.missing)
+            ? err.details.missing
+            : [];
+        const names = raw
+          .map((item) =>
+            typeof item === 'string'
+              ? item
+              : item && typeof item === 'object' && 'name' in item && typeof item.name === 'string'
+                ? item.name
+                : '',
+          )
+          .filter(Boolean);
         setConfirmEmptyParts(names);
         return;
       }
@@ -148,7 +162,8 @@ export function RegistryRowDialog({
         setError(`${errorMessages.REGISTRY_FIELDS_REQUIRED}${names ? `: ${names}` : ''}`);
         return;
       }
-      setError(err instanceof Error ? err.message : errorMessages.INTERNAL_ERROR);
+      const mapped = err instanceof ApiError ? errorMessages[err.code as ErrorCode] : undefined;
+      setError(mapped ?? errorMessages.INTERNAL_ERROR);
     }
   };
 

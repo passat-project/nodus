@@ -416,4 +416,33 @@ describe('routeEnvelope', () => {
     expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
     expect(disconnectSockets).toHaveBeenCalledTimes(2);
   });
+
+  it('registry.* (CTR-05): открытые — широковещательно в presence с суженным payload; закрытые — только audience', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope('registry.row_updated', {
+        registryId: 'reg-1',
+        rowId: 'row-1',
+        secretField: 'leak',
+        realtimeBroadcast: true,
+      }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope('registry.row_created', {
+        registryId: 'reg-2',
+        rowId: 'row-2',
+        audience: [USER_A],
+      }),
+    );
+
+    expect(calls.map((c) => c.room)).toEqual(['presence', `user:${USER_A}`]);
+    expect(calls[0]!.envelope.payload).toEqual({ registryId: 'reg-1' });
+    expect(calls[1]!.envelope.payload).toEqual({ registryId: 'reg-2' });
+  });
 });

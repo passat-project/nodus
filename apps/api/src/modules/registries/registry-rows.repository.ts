@@ -283,4 +283,13 @@ export class RegistryRowsRepository {
       SET custom_fields = custom_fields - ${fieldId}
       WHERE custom_fields ? ${fieldId}`;
   }
+
+  /** Синхронизирует `project_id`/`node_id` строк реестра при переносе задачи или письма (BIZ-09). */
+  async syncContextByHost(
+    where: { taskId: string } | { letterId: string },
+    data: { projectId?: string | null; nodeId?: string | null },
+    tx?: TransactionClient,
+  ): Promise<number> {
+    return (await this.db(tx).registryRow.updateMany({ where, data })).count;
+  }
 }

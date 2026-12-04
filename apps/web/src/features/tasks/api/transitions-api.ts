@@ -55,14 +55,17 @@ export function usePressAction(taskId: string) {
   const queryClient = useQueryClient();
   const idempotencyKey = useRef<string | null>(null);
   return useMutation({
-    mutationFn: (vars: { action: WorkflowAction; body: ExecuteActionBody }) => {
-      idempotencyKey.current ??= crypto.randomUUID();
-      return api<ExecuteTransitionResult>(`/tasks/${taskId}/actions/${vars.action.id}/press`, {
-        method: 'POST',
-        body: vars.body,
-        idempotencyKey: idempotencyKey.current,
-      });
-    },
+    // Пустое поле в номере (CTR-04): окно «Выдать так / Вернуться» и повтор с новым ключом.
+    mutationFn: (vars: { action: WorkflowAction; body: ExecuteActionBody }) =>
+      withEmptyNumberConfirm((confirmed) => {
+        if (confirmed) idempotencyKey.current = crypto.randomUUID();
+        idempotencyKey.current ??= crypto.randomUUID();
+        return api<ExecuteTransitionResult>(`/tasks/${taskId}/actions/${vars.action.id}/press`, {
+          method: 'POST',
+          body: confirmed ? { ...vars.body, confirmEmptyNumberParts: true } : vars.body,
+          idempotencyKey: idempotencyKey.current,
+        });
+      }),
     onSuccess: (result) => {
       idempotencyKey.current = null;
       markFreshFromMutation(taskId);
@@ -78,6 +81,8 @@ export function usePressAction(taskId: string) {
       toast.success(ui.tasks.actionDone);
     },
     onError: (error) => {
+      // «Вернуться и заполнить» (CTR-04): ничего не выдано — окно остаётся без тоста.
+      if (isNumberConfirmCancelled(error)) return;
       // Окно остаётся открытым: 422/409 показывается внутри, остальное — тостом.
       // Отказ шага (#634) — заголовком и описанием: какую операцию отменили.
       if (!transitionWindowError(error) && !toastStepFailure(error)) {

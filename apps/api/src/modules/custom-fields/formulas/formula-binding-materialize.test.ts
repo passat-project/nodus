@@ -19,10 +19,12 @@ const FIELD_B = '35560000-0000-4000-8000-000000000002';
 
 const AST_A: FormulaNode = { kind: 'literal', value: 10 };
 const AST_B: FormulaNode = {
-  kind: 'binary',
-  op: '*',
-  left: { kind: 'attr', number: 1 },
-  right: { kind: 'literal', value: 2 },
+  kind: 'op',
+  op: 'mul',
+  args: [
+    { kind: 'field', source: { kind: 'self' }, number: 1 },
+    { kind: 'literal', value: 2 },
+  ],
 };
 
 describe('Материализация формул привязки и оптимизации (BIZ-08, PERF-02, BIZ-12)', () => {

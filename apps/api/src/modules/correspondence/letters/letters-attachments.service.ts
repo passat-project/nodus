@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -14,6 +14,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../../core/ports/file-storage.port.js';
 import { letterAccessOf } from '../access/letter-access.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterAttachmentsRepository } from './letter-attachments.repository.js';
 import type { UploadedLetterFile } from './letters-manual-create.service.js';
 import { LettersQueryService } from './letters-query.service.js';
@@ -39,6 +40,7 @@ export class LettersAttachmentsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   /** `POST /letters/:id/attachments` — загрузка основного документа, приложений или скана подписи. */
@@ -118,10 +120,11 @@ export class LettersAttachmentsService {
             sortOrder: role === 'main' ? 0 : nextOrder++,
           });
         }
+        const routing = this.audience ? await this.audience.routingFor(row, tx) : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_ATTACHMENT_UPLOADED,
-          { letterId, role, fileIds: saved },
+          { letterId, role, fileIds: saved, ...routing },
           { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
         );
         await this.eventBus.emit(
@@ -130,6 +133,7 @@ export class LettersAttachmentsService {
           {
             letterId,
             changes: [{ field: `attachment.${role}`, from: null, to: saved.length }],
+            ...routing,
           },
           { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
         );
@@ -170,12 +174,14 @@ export class LettersAttachmentsService {
       if (!found) return;
       await this.attachmentsRepo.delete(tx, found.id);
       removedFileId = found.fileId;
+      const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
         {
           letterId,
           changes: [{ field: `attachment.${role}`, from: attachmentId, to: null }],
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );

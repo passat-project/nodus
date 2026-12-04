@@ -118,16 +118,16 @@ export async function buildUpdatePatch(
     body.code !== undefined ||
     body.clientId !== undefined
   ) {
-    // Шифр/заказчик — атрибуты: legacy-поля тела и customFields сливаются
-    // в один патч (явное customFields важнее), затем общий конвейер.
-    const patchBody = legacyPatchToAttributes(body, body.customFields ?? {});
     const type = await ctx.types.findById(row.typeId);
     // Эффективная форма: удалённый атрибут не должен требовать очистки
-    // несуществующего слота (#646). Значения — в транзакции писателя.
+    // несуществующего слота (#646) и не ломать legacy-поля `code`/`clientId` (BIZ-14).
     const definitions = await ctx.customFields.definitions(
       { target: { kind: 'project_type', id: row.typeId } },
       tx,
     );
+    const allowedFieldIds =
+      definitions.length > 0 ? new Set(definitions.map((d) => d.id)) : undefined;
+    const patchBody = legacyPatchToAttributes(body, body.customFields ?? {}, allowedFieldIds);
     const form = type ? effectiveProjectTypeForm(type, definitions) : { fields: [] };
     const prepared = await ctx.customFields.prepareUpdate(
       {

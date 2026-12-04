@@ -17,6 +17,7 @@ import {
   HOME_BROADCAST_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
+  REGISTRY_EVENTS,
   WORKFLOW_CATALOG_EVENTS,
 } from '@nodus/contracts';
 
@@ -119,6 +120,8 @@ export const DOMAIN_EVENTS = [
   ...Object.values(CORRESPONDENCE_EVENTS),
   // Главная (#1201): обновление корпоративного дашборда у всех сотрудников.
   ...HOME_BROADCAST_EVENTS,
+  // Реестры (CTR-05): обновление метаданных и строк реестров без F5.
+  ...Object.values(REGISTRY_EVENTS),
 ] as const;
 
 let socket: Socket | null = null;

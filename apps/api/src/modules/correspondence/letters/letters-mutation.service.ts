@@ -24,6 +24,7 @@ import {
   letterAccessOf,
 } from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import {
   LetterAttachedRefsRepository,
   type LetterAttachedRefInput,
@@ -62,6 +63,7 @@ export class LettersMutationService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
   ) {}
 
   /** `PATCH /letters/:id` — правка реквизитов письма канцелярией или автором черновика. */
@@ -97,6 +99,28 @@ export class LettersMutationService {
         today,
         user,
       );
+      // BIZ-06.1 (решение A1): при наличии/смене секретного проекта или состава людей
+      // проверяем всех ключевых участников письма на принадлежность этому проекту.
+      const effectiveProjectId =
+        data.projectId !== undefined ? (data.projectId as string | null) : fresh.projectId;
+      if (effectiveProjectId) {
+        const nextCfForCheck = (data.customFields ?? fresh.customFields ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const nextAddressee =
+          data.addresseeId !== undefined ? (data.addresseeId as string | null) : fresh.addresseeId;
+        await this.validator.assertSecretProjectMembers?.(
+          effectiveProjectId,
+          [
+            nextAddressee,
+            fresh.executorId,
+            fresh.resolverId,
+            ...roundParticipantIdsFromCustomFields(nextCfForCheck),
+          ],
+          tx,
+        );
+      }
       // Формульная ячейка руками не пишется (решение владельца по #660):
       // значение в атрибут со своей формулой или формулой типа — 422. Проверка
       // только РЕАЛЬНО изменённых ключей: повтор того же значения из окна
@@ -186,6 +210,16 @@ export class LettersMutationService {
           roundParticipantIdsFromCustomFields(nextCf),
         );
         if (diff.added.length > 0 || diff.removed.length > 0) {
+          // BIZ-05: синхронизируем открытый сбор отметок при смене согласующих/подписантов
+          // (сначала syncAdded, потом syncRemoved — чтобы замена единственного участника не рвала сбор).
+          if (this.press) {
+            for (const userId of diff.added) {
+              await this.press.syncAdded(tx, 'letter', id, userId);
+            }
+            if (diff.removed.length > 0) {
+              await this.press.syncRemoved(tx, 'letter', id, diff.removed, user);
+            }
+          }
           const partRouting = this.audience
             ? await this.audience.routingFor(updatedForRouting, tx, [
                 ...diff.added,
@@ -320,6 +354,10 @@ export class LettersMutationService {
       }
       if (!canInviteLetterParticipants(user, fresh, role)) {
         throw DomainException.forbidden('Letter participant invite not allowed');
+      }
+      // BIZ-06.1 (решение A1): в секретный проект нельзя пригласить внешнего сотрудника.
+      if (fresh.projectId) {
+        await this.validator.assertSecretProjectMembers?.(fresh.projectId, userIds, tx);
       }
       for (const userId of userIds) {
         if (await this.repo.addParticipant(tx, id, userId, role)) added.push(userId);

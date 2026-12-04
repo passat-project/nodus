@@ -26,31 +26,51 @@ function attributeValue(customFields: unknown, fieldId: string): unknown {
 }
 
 /** Legacy-поля создания → значения системных атрибутов (десктоп ещё шлёт
- *  code/clientId сверху; явное customFields важнее — Class А #631). */
+ *  code/clientId сверху; явное customFields важнее — Class А #631).
+ *  BIZ-14: при удалении посевных полей `projectCode`/`projectClient` передаётся
+ *  `allowedFieldIds`, чтобы legacy-тело не вызывало 422 `CUSTOM_FIELD_NOT_FOUND`. */
 export function legacyToAttributes(
   body: { code?: string; clientId?: string | null },
   customFields: CustomFieldValues,
+  allowedFieldIds?: ReadonlySet<string>,
 ): CustomFieldValues {
   const next = { ...customFields };
-  if (body.code && next[SYSTEM_FIELD_IDS.projectCode] === undefined) {
+  if (
+    body.code &&
+    next[SYSTEM_FIELD_IDS.projectCode] === undefined &&
+    (!allowedFieldIds || allowedFieldIds.has(SYSTEM_FIELD_IDS.projectCode))
+  ) {
     next[SYSTEM_FIELD_IDS.projectCode] = body.code;
   }
-  if (body.clientId && next[SYSTEM_FIELD_IDS.projectClient] === undefined) {
+  if (
+    body.clientId &&
+    next[SYSTEM_FIELD_IDS.projectClient] === undefined &&
+    (!allowedFieldIds || allowedFieldIds.has(SYSTEM_FIELD_IDS.projectClient))
+  ) {
     next[SYSTEM_FIELD_IDS.projectClient] = body.clientId;
   }
   return next;
 }
 
-/** Legacy-поля правки → патч атрибутов: null очищает (канон custom-fields). */
+/** Legacy-поля правки → патч атрибутов: null очищает (канон custom-fields, BIZ-14). */
 export function legacyPatchToAttributes(
   body: { code?: string | null; clientId?: string | null },
   customFields: Record<string, CustomFieldValue | null>,
+  allowedFieldIds?: ReadonlySet<string>,
 ): Record<string, CustomFieldValue | null> {
   const next = { ...customFields };
-  if (body.code !== undefined && next[SYSTEM_FIELD_IDS.projectCode] === undefined) {
+  if (
+    body.code !== undefined &&
+    next[SYSTEM_FIELD_IDS.projectCode] === undefined &&
+    (!allowedFieldIds || allowedFieldIds.has(SYSTEM_FIELD_IDS.projectCode))
+  ) {
     next[SYSTEM_FIELD_IDS.projectCode] = body.code;
   }
-  if (body.clientId !== undefined && next[SYSTEM_FIELD_IDS.projectClient] === undefined) {
+  if (
+    body.clientId !== undefined &&
+    next[SYSTEM_FIELD_IDS.projectClient] === undefined &&
+    (!allowedFieldIds || allowedFieldIds.has(SYSTEM_FIELD_IDS.projectClient))
+  ) {
     next[SYSTEM_FIELD_IDS.projectClient] = body.clientId;
   }
   return next;

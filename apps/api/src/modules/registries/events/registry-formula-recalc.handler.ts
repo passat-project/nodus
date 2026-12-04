@@ -106,9 +106,60 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       return;
     }
 
-    // При изменении контекстов сбрасываем короткий TTL-кэш видимости строк (PERF-03).
+    // При изменении контекстов сбрасываем короткий TTL-кэш видимости строк (PERF-03),
+    // синхронизируем проект/папку строк при переносе задачи/письма (BIZ-09) и пересчитываем формулы.
     this.access?.invalidateCache();
+    await this.syncMovedContexts(event.type, event.payload);
     await this.handleContextSourceChanged(event.type, event.payload);
+  }
+
+  /** Синхронизирует `project_id`/`node_id` строк реестра при переносе задачи или письма (BIZ-09). */
+  private async syncMovedContexts(
+    eventType: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    if (eventType === TASK_EVENTS.UPDATED && typeof payload.taskId === 'string') {
+      const projectMoved =
+        'projectId' in payload &&
+        'previousProjectId' in payload &&
+        payload.projectId !== payload.previousProjectId;
+      const nodeMoved =
+        'nodeId' in payload &&
+        'previousNodeId' in payload &&
+        payload.nodeId !== payload.previousNodeId;
+      if ((projectMoved || nodeMoved) && typeof this.rows.syncContextByHost === 'function') {
+        const patch: { projectId?: string | null; nodeId?: string | null } = {};
+        if (projectMoved) {
+          patch.projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
+        }
+        if (nodeMoved) {
+          patch.nodeId = typeof payload.nodeId === 'string' ? payload.nodeId : null;
+        }
+        await this.txRunner.run((tx) =>
+          this.rows.syncContextByHost({ taskId: payload.taskId as string }, patch, tx),
+        );
+      }
+      return;
+    }
+    if (
+      eventType === CORRESPONDENCE_EVENTS.LETTER_UPDATED &&
+      typeof payload.letterId === 'string'
+    ) {
+      const changes = Array.isArray(payload.changes)
+        ? (payload.changes as { field?: unknown; to?: unknown }[])
+        : [];
+      const projectChange = changes.find((c) => c.field === 'projectId');
+      if (projectChange && typeof this.rows.syncContextByHost === 'function') {
+        const nextProjectId = typeof projectChange.to === 'string' ? projectChange.to : null;
+        await this.txRunner.run((tx) =>
+          this.rows.syncContextByHost(
+            { letterId: payload.letterId as string },
+            { projectId: nextProjectId },
+            tx,
+          ),
+        );
+      }
+    }
   }
 
   /** Реакция на смену `defaultFormula`, `companyValue`, `bindings` или удаление атрибута. */

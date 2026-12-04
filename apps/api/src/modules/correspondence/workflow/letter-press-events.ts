@@ -141,9 +141,12 @@ export class LetterPressEvents implements PressHostEvents {
         letterId: letter.id,
         regNumber: letter.regNumber,
         subject: letter.subject,
-        // Ответственный за кнопку письма — расписавший (как ответственный
-        // задачи): пока резолюции нет, адресовать некого.
-        audience: letter.resolverId ? [letter.resolverId] : [],
+        // Ответственный за кнопку письма — расписавший, адресат или автор исходящего (BIZ-07).
+        audience: [
+          letter.resolverId ??
+            letter.addresseeId ??
+            (letter.direction === 'outgoing' ? letter.createdBy : null),
+        ].filter((id): id is string => Boolean(id)),
         transitionName: round.transitionName,
         reasons: reasons.slice(0, 20),
       },

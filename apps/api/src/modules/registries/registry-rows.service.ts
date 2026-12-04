@@ -32,6 +32,7 @@ import { NODE_REF_READER, type NodeRefReader } from '../projects/ports/node-ref-
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../tasks/ports/task-ref-reader.port.js';
 import { RegistryAccessService } from './registry-access.service.js';
+import { registryRowEventRouting } from './registry-event-routing.js';
 import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
 import {
   assertRequiredFormSlots,
@@ -166,6 +167,7 @@ export class RegistryRowsService {
           nodeId,
           taskId,
           letterId,
+          ...registryRowEventRouting(registry.accessJson, created, user.id),
         },
         {
           actorId: user.id,
@@ -322,6 +324,7 @@ export class RegistryRowsService {
           taskId: updated.taskId,
           letterId: updated.letterId,
           fields: changedKeys,
+          ...registryRowEventRouting(registry.accessJson, updated, user.id),
         },
         {
           actorId: user.id,
@@ -372,6 +375,7 @@ export class RegistryRowsService {
           nodeId: current.nodeId,
           taskId: current.taskId,
           letterId: current.letterId,
+          ...registryRowEventRouting(registry.accessJson, current, user.id),
         },
         { actorId: user.id, aggregateType: 'registry_row', aggregateId: current.id },
       );
