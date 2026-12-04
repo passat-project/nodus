@@ -35,7 +35,7 @@ describe('DepartmentsService: корень управленческой стру
         isActive: true,
         head: null,
         deputy: null,
-        _count: { members: 0, legalMembers: 0 },
+        _count: { members: 0 },
       }),
       lockTree: stub(),
       lockForUpdate: stub(),
@@ -80,7 +80,7 @@ describe('DepartmentsService: корень управленческой стру
           isActive: true,
           head: null,
           deputy: null,
-          _count: { members: 0, legalMembers: 0 },
+          _count: { members: 0 },
         })
         // После advisory-лока: конкурент уже перенёс узел под родителя.
         .mockResolvedValueOnce({
@@ -94,7 +94,7 @@ describe('DepartmentsService: корень управленческой стру
           isActive: true,
           head: null,
           deputy: null,
-          _count: { members: 0, legalMembers: 0 },
+          _count: { members: 0 },
         }),
       lockTree: stub(),
       lockForUpdate: stub(),
@@ -174,7 +174,7 @@ describe('DepartmentsService: корень управленческой стру
         isActive: true,
         head: null,
         deputies: [],
-        _count: { members: 0, legalMembers: 0 },
+        _count: { members: 0 },
       }),
     };
     const service = new DepartmentsService(
