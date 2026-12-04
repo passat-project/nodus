@@ -28,7 +28,13 @@ export class FileObjectReaderProvider implements FileObjectReader {
   async refs(ids: readonly string[]): Promise<FileObjectRef[]> {
     if (ids.length === 0) return [];
     const rows = await this.files.findByIds(ids);
-    return rows.map((row) => ({ id: row.id, name: row.name, mime: row.mime, size: row.size }));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      mime: row.mime,
+      size: row.size,
+      version: row.version,
+    }));
   }
 
   /** Проверка готовности PDF-копии офисного документа текущей версии (#464). */

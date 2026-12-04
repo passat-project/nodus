@@ -264,10 +264,12 @@ export class ProjectsService {
         built.patch.visibility === 'secret' ? await this.members.staffingOf(id, tx) : null;
       const next = await this.repo.update(tx, id, built.patch);
       if (built.assistantIds !== null) {
-        await this.members.syncManagement(tx, id, {
-          managerId: next.managerId,
-          assistantIds: built.assistantIds,
-        });
+        await this.members.syncManagement(
+          tx,
+          id,
+          { managerId: next.managerId, assistantIds: built.assistantIds },
+          { visibility: next.visibility, actor: user },
+        );
       }
       if (secretStaffing) {
         await this.members.convertForSecret(tx, id, secretStaffing);

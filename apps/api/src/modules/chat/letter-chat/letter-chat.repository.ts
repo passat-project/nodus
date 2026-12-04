@@ -86,4 +86,18 @@ export class LetterChatRepository {
       SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE
     `);
   }
+
+  /** Письма, в беседах которых состоят указанные сотрудники (SEC-18: отзыв `correspondence.register`). */
+  async letterIdsForUsers(tx: TransactionClient, userIds: readonly string[]): Promise<string[]> {
+    if (userIds.length === 0) return [];
+    const rows = await tx.$queryRaw<{ letter_id: string }[]>(Prisma.sql`
+      SELECT DISTINCT c.letter_id
+      FROM conversations c
+      JOIN conversation_members cm ON cm.conversation_id = c.id
+      WHERE c.type = 'letter'
+        AND c.letter_id IS NOT NULL
+        AND cm.user_id = ANY(${userIds}::uuid[])
+    `);
+    return rows.map((row) => row.letter_id);
+  }
 }

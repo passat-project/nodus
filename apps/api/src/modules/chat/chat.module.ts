@@ -53,6 +53,7 @@ import {
   LetterDeletedChatHandler,
   LetterParticipantsChatHandler,
   LetterRegisteredChatHandler,
+  LetterRoleAccessChatHandler,
   LetterUpdatedChatHandler,
 } from './letter-chat/letter-chat.handlers.js';
 import { LetterChatRepository } from './letter-chat/letter-chat.repository.js';
@@ -279,6 +280,7 @@ import {
     LetterParticipantsChatHandler,
     LetterDeletedChatHandler,
     LetterUpdatedChatHandler,
+    LetterRoleAccessChatHandler,
   ],
 })
 export class ChatModule {}

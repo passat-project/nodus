@@ -85,7 +85,7 @@ describe('OfficeSessionService (#138)', () => {
     expect(session.documentType).toBe('cell');
     expect(session.document.key).toBe(`${FILE_ID}.v1`);
     expect(session.document.url).toMatch(
-      new RegExp(`^http://api-internal:3001/api/v1/files/${FILE_ID}/content\\?exp=`),
+      new RegExp(`^http://api-internal:3001/api/v1/files/${FILE_ID}/content\\?v=1&exp=`),
     );
     expect(session.editorConfig.callbackUrl).toBe(
       `http://api-internal:3001/api/v1/files/${FILE_ID}/office-callback`,
@@ -102,8 +102,10 @@ describe('OfficeSessionService (#138)', () => {
     const exp = Number(url.searchParams.get('exp'));
     const sig = url.searchParams.get('sig') ?? '';
     const signedUrls = new SignedUrlService({ STORAGE_URL_SECRET: SECRET });
-    // Флаг входит в подпись: URL валиден именно как ресурс `id:office`.
-    expect(signedUrls.verify(`${FILE_ID}:office`, exp, sig)).toBe(true);
+    // Версия и флаг входят в подпись: URL валиден именно как ресурс `id:v1:office` (SEC-03/SEC-07).
+    expect(url.searchParams.get('v')).toBe('1');
+    expect(signedUrls.verify(`${FILE_ID}:v1:office`, exp, sig)).toBe(true);
+    expect(signedUrls.verify(`${FILE_ID}:office`, exp, sig)).toBe(false);
     expect(signedUrls.verify(FILE_ID, exp, sig)).toBe(false);
   });
 

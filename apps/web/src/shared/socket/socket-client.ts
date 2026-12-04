@@ -206,10 +206,32 @@ export function connectChatSocket(queryClient: QueryClient): void {
     // (#1038, детект версии портала) сверяют /version.json со сборкой.
     notifySocketReconnect();
   });
+  let pendingReauth = false;
+  // SEC-06 / SEC-18: сервер уведомил о смене прав или ротации пароля перед разрывом —
+  // пробуем прозрачный refresh и переподключение (отозванные сессии уйдут на экран входа).
+  client.on('auth:reauth', () => {
+    pendingReauth = true;
+  });
   client.on('disconnect', (reason) => {
     status.setConnected(false);
     presenceReporter?.onDisconnect();
     wsDebugLog('disconnect:', reason);
+    if (reason === 'io server disconnect' && pendingReauth) {
+      pendingReauth = false;
+      void useAuthStore
+        .getState()
+        .tryRefresh()
+        .then((refreshed) => {
+          if (socket !== client) return;
+          if (refreshed) {
+            authRetryAttempt = 0;
+            client.connect();
+          } else if (useAuthStore.getState().status === 'authenticated') {
+            scheduleRetry();
+          }
+        })
+        .catch(() => undefined);
+    }
   });
   /** Повтор хендшейка с экспонентой (один таймер на клиент). */
   const scheduleRetry = () => {

@@ -116,9 +116,14 @@ export class OfficeCallbackService {
       this.logger.warn({ fileId, key: body.key }, 'Office callback for missing file');
       return;
     }
-    // Вторая линия после drop (#356): если в документ правили только
-    // уволенные — версию не создаём (см. office-save-guard.ts).
-    const check = await registeredEditorsCheck(this.sessions, this.userProfiles, body.key);
+    // Вторая линия после drop (#356, SEC-03): проверяем статус авторов из
+    // `body.users` и реестра сессий — уволенный не сохранит правки.
+    const check = await registeredEditorsCheck(
+      this.sessions,
+      this.userProfiles,
+      body.key,
+      body.users,
+    );
     if (check.kind === 'unavailable') {
       this.logger.warn(
         { fileId, key: body.key, err: check.error },
@@ -137,11 +142,10 @@ export class OfficeCallbackService {
       });
       return;
     }
-    // Защита неизменяемости файла (#464, security): если документ перешёл в
-    // read-only контекст (например, исходящее вышло из «Черновика» или письмо
-    // зарегистрировано), открытая ранее сессия ONLYOFFICE не может дописать новую версию.
-    const actorForAccess = body.users?.[0] ?? file.ownerId;
-    if (await isFileImmutable(this.fileAccess, file.id, actorForAccess)) {
+    // Защита неизменяемости и прав файла (#464, SEC-03): проверяем всех
+    // редакторов из `body.users`, а не только `body.users[0]`.
+    const actorsForAccess = body.users?.length ? body.users : [file.ownerId];
+    if (await isFileImmutable(this.fileAccess, file.id, actorsForAccess)) {
       this.logger.warn(
         { fileId, key: body.key },
         'Office save rejected: file is immutable in its domain context',
@@ -269,11 +273,10 @@ export class OfficeCallbackService {
           return null;
         }
         const { file, latest } = locked;
-        // Повторная проверка неизменяемости под замком строки файла (#464):
-        // закрывает гонку, если письмо успели отправить на согласование или
-        // зарегистрировать во время скачивания файла из DS.
-        const actorForAccess = body.users?.[0] ?? file.ownerId;
-        if (await isFileImmutable(this.fileAccess, file.id, actorForAccess)) {
+        // Повторная проверка неизменяемости и прав всех редакторов под замком
+        // строки файла (#464, SEC-03).
+        const actorsForAccess = body.users?.length ? body.users : [file.ownerId];
+        if (await isFileImmutable(this.fileAccess, file.id, actorsForAccess)) {
           this.logger.warn(
             { fileId, key: body.key },
             'Office save rejected under lock: file became immutable',

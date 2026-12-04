@@ -1,6 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import type { LetterRef } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Permission, type LetterRef } from '@nodus/contracts';
 
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
 import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type {
@@ -20,7 +24,10 @@ import type {
  */
 @Injectable()
 export class LetterChatReaderProvider implements LetterChatReader {
-  constructor(private readonly letters: LettersRepository) {}
+  constructor(
+    private readonly letters: LettersRepository,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+  ) {}
 
   async roster(letterId: string): Promise<LetterChatRoster | null> {
     const row = await this.letters.chatRoster(letterId);
@@ -44,10 +51,27 @@ export class LetterChatReaderProvider implements LetterChatReader {
     }
     // Незарегистрированное входящее: обсуждение существует, только если
     // канцелярия его начала (есть участники); создатель — первый по времени участник.
+    // SEC-18: перепроверяем право `correspondence.register`, чтобы сотрудник,
+    // лишённый роли канцелярии, терял доступ к чату незарегистрированного письма.
     if (participants.length === 0) return null;
+    let eligible = participants;
+    if (this.roles) {
+      const registrars = new Set(
+        (await this.roles.holdersOf(Permission.CORRESPONDENCE_REGISTER)).map((h) => h.id),
+      );
+      eligible = participants.filter((item) => registrars.has(item.userId));
+      if (eligible.length === 0) return null;
+    }
+    const eligibleIds = new Set(eligible.map((item) => item.userId));
     return {
-      ownerId: participants[0]!.userId,
-      members: this.buildMembers([row.executorId, row.resolverId], participants),
+      ownerId: eligible[0]!.userId,
+      members: this.buildMembers(
+        [
+          row.executorId && eligibleIds.has(row.executorId) ? row.executorId : null,
+          row.resolverId && eligibleIds.has(row.resolverId) ? row.resolverId : null,
+        ],
+        eligible,
+      ),
     };
   }
 

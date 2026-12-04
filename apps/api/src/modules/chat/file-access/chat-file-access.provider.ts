@@ -29,7 +29,14 @@ export class ChatFileAccess implements FileAccessContributor {
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
     const conversationIds = await this.repository.conversationIdsByFileId(fileId);
-    if (conversationIds.length === 0) return null;
+    if (conversationIds.length === 0) {
+      // SEC-19: если файл уже был привязан к сообщению (пусть и удалённому),
+      // контекст чата закрывает возврат доступа по ownerId.
+      if (await this.repository.hasAnyClaimedAttachment?.(fileId)) {
+        return { canView: false, canEdit: false, deny: true };
+      }
+      return null;
+    }
     for (const conversationId of conversationIds) {
       const role = await this.repository.membershipRole(conversationId, userId);
       if (role) return { canView: true, canEdit: true };

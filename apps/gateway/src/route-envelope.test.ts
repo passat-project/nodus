@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';
 
-import { routeEnvelope, USER_DEACTIVATED_EVENT } from './route-envelope.js';
+import {
+  ROLE_ACCESS_CHANGED_EVENT,
+  routeEnvelope,
+  USER_DEACTIVATED_EVENT,
+  USER_SESSIONS_REVOKED_EVENT,
+} from './route-envelope.js';
 import type { MembershipStore } from './membership.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
@@ -379,5 +384,36 @@ describe('routeEnvelope', () => {
     await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, {}));
 
     expect(inRoom).not.toHaveBeenCalled();
+  });
+
+  it('directory.user.sessions_revoked и directory.role.access_changed рвут WS и шлют auth:reauth (SEC-06, SEC-18)', async () => {
+    const { io, calls } = fakeIo();
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    (io as unknown as { in: typeof inRoom }).in = inRoom;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_SESSIONS_REVOKED_EVENT, { userId: USER_A, allowReauth: true }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope(ROLE_ACCESS_CHANGED_EVENT, {
+        roleId: 'r1',
+        reason: 'permissions',
+        userIds: [USER_B],
+      }),
+    );
+
+    expect(calls.map((c) => [c.type, c.room])).toEqual([
+      ['auth:reauth', `user:${USER_A}`],
+      ['auth:reauth', `user:${USER_B}`],
+    ]);
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_A}`);
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
+    expect(disconnectSockets).toHaveBeenCalledTimes(2);
   });
 });

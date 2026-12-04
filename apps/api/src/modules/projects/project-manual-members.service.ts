@@ -9,7 +9,7 @@ import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
-import { assertManageMembers, isManagement } from './project-members.access.js';
+import { assertManageMembers, assertNoTaskRoles, isManagement } from './project-members.access.js';
 import { emitParticipantsChanged, type ParticipationEventDeps } from './project-members.events.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
 import { ProjectsRepository } from './projects.repository.js';
@@ -53,7 +53,7 @@ export class ProjectManualMembersService {
       if (locked.status === 'archived') {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived');
       }
-      const rows = await this.participants.rowsOfProject(projectId);
+      const rows = await this.participants.rowsOfProject(projectId, tx);
       // Права актёра перепроверяются ПОД локом: пока ждали, руководство могло
       // смениться (передача/правка помощников) — бывший управляющий не должен
       // писать состав.
@@ -106,7 +106,7 @@ export class ProjectManualMembersService {
         kind === 'observer' &&
         targetRows.some((row) => row.source === 'member')
       ) {
-        await this.assertNoTaskRoles(projectId, targetId, user);
+        await assertNoTaskRoles(this.tasks, projectId, targetId, user);
       }
       const previousManual = targetRows.some((row) => row.source === 'member')
         ? ('member' as const)
@@ -156,7 +156,7 @@ export class ProjectManualMembersService {
       if (locked.status === 'archived') {
         throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived');
       }
-      const rows = await this.participants.rowsOfProject(projectId);
+      const rows = await this.participants.rowsOfProject(projectId, tx);
       if (!isManagement(rows, user)) {
         throw DomainException.forbidden('Only project management can manage members');
       }
@@ -165,7 +165,7 @@ export class ProjectManualMembersService {
       // задач (иначе заголовки секретных задач продолжают утекать). Причина —
       // доменный код, а не общая валидация формы (#714).
       if (locked.visibility === 'secret') {
-        await this.assertNoTaskRoles(projectId, targetId, user);
+        await assertNoTaskRoles(this.tasks, projectId, targetId, user);
       }
       const targetRows = rows.filter((row) => row.userId === targetId);
       const hasMember = targetRows.some((row) => row.source === 'member');
@@ -200,24 +200,6 @@ export class ProjectManualMembersService {
         user.id,
       );
     });
-  }
-
-  /** Решение владельца п.5 (#541): снятие держателя ролей задач невозможно —
-   *  в ошибке перечисляем задачи, которые его держат (номер и заголовок;
-   *  невидимые актору приватные задачи маскируются по заголовку, #437). */
-  private async assertNoTaskRoles(
-    projectId: string,
-    targetId: string,
-    actor: AuthUser,
-  ): Promise<void> {
-    const tasks = await this.tasks.roleTasksOf(projectId, targetId, actor);
-    if (tasks.length === 0) return;
-    throw new DomainException(
-      ErrorCode.PROJECT_MEMBER_HAS_TASKS,
-      'Remove the employee from the project tasks first',
-      { userId: targetId, tasks },
-      422,
-    );
   }
 
   private get deps(): ParticipationEventDeps {

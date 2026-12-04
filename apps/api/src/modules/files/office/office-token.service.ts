@@ -15,8 +15,10 @@ export class OfficeTokenService {
   private readonly jwt: JwtService | null;
 
   constructor(@Inject(OFFICE_CONFIG) config: OfficeConfig) {
+    // SEC-03: короткий TTL (30 мин) закрывает повторное открытие редактора старым
+    // конфигом после drop при увольнении; активной сессии DS хватает времени на старт.
     this.jwt = config.jwtSecret
-      ? new JwtService({ secret: config.jwtSecret, signOptions: { expiresIn: '24h' } })
+      ? new JwtService({ secret: config.jwtSecret, signOptions: { expiresIn: '30m' } })
       : null;
   }
 

@@ -21,16 +21,25 @@ export type OfficeEditorCheck =
   | { kind: 'ok'; editors: string[]; allDeactivated: boolean };
 
 /**
- * Вторая линия после drop (#356): все ли зарегистрированные редакторы
- * документа уволены. Источник — реестр сессий, а не `body.users` (для
- * status 2/6 это только последний редактор). Реестр недоступен — `unavailable`
- * (вызывающий решает fail-open); пустой реестр — не блокируем (старые сессии).
+ * Вторая линия после drop (#356, SEC-03): проверяет, активны ли авторы правок.
+ * Сначала проверяются конкретные `callbackUsers` (`body.users` из колбэка DS):
+ * если все авторы текущего сохранения деактивированы — сохранение отклоняется,
+ * даже если в 7-дневном реестре сессий числится другой активный редактор.
+ * При отсутствии `callbackUsers` используется реестр сессий (`editorsOf`).
  */
 export async function registeredEditorsCheck(
   sessions: OfficeSessionsStore,
   profiles: UserProfileReader,
   documentKey: string,
+  callbackUsers?: readonly string[],
 ): Promise<OfficeEditorCheck> {
+  const explicit = (callbackUsers ?? []).filter((id): id is string => Boolean(id));
+  if (explicit.length > 0) {
+    const activeExplicit = await profiles.filterActiveUserIds(explicit);
+    if (activeExplicit.length === 0) {
+      return { kind: 'ok', editors: explicit, allDeactivated: true };
+    }
+  }
   let editors: string[];
   try {
     editors = await sessions.editorsOf(documentKey);
@@ -44,16 +53,22 @@ export async function registeredEditorsCheck(
 
 /**
  * Проверяет через доменные контрибьюторы прав файлов (`FileAccessRegistry`),
- * заморожен ли файл или запрещён в своём контексте (`immutable` или `deny`, #464).
+ * заморожен ли файл (`immutable`) или лишён ли доступа (`deny`) любой из
+ * участников текущего сохранения (SEC-03, #464).
  */
 export async function isFileImmutable(
   fileAccess: FileAccessRegistry | undefined,
   fileId: string,
-  actorId: string,
+  actorIds: string | readonly string[],
 ): Promise<boolean> {
-  for (const contributor of fileAccess?.contributors() ?? []) {
-    const decision = await contributor.check(fileId, actorId);
-    if (decision?.immutable || decision?.deny) return true;
+  const ids = typeof actorIds === 'string' ? [actorIds] : actorIds;
+  const contributors = fileAccess?.contributors() ?? [];
+  if (contributors.length === 0 || ids.length === 0) return false;
+  for (const actorId of ids) {
+    for (const contributor of contributors) {
+      const decision = await contributor.check(fileId, actorId);
+      if (decision?.immutable || decision?.deny) return true;
+    }
   }
   return false;
 }
