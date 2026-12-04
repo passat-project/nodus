@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+﻿import type { ReactNode } from 'react';
 import { cn } from '#lib/utils';
 
 const tones = {
@@ -29,7 +29,7 @@ function NodeChip({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded border px-1.5 text-box-balanced text-label-sm font-medium tabular-nums select-none',
+        'inline-flex h-[1.2rem] items-center gap-1 rounded border px-1.5 optical-center text-label-sm font-medium tabular-nums select-none',
         tones[tone],
         className,
       )}

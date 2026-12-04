@@ -91,21 +91,44 @@ describe('UI-стандарт #1195 — автостражи', () => {
     ).filter((file) => {
       const source = readFileSync(file, 'utf8');
       const name = file.replace(/\\/g, '/').split('/').pop() ?? '';
-      return source.includes('EntityPickerPopover') || name.endsWith('-combobox.tsx');
+      return (
+        source.includes('EntityPickerPopover') || /-(?:picker|combobox|editor)\.tsx$/.test(name)
+      );
     });
-    const forbidden = /\bw-(?:72|80|64|56|\[[0-9.]+rem\])/g;
     const bad: string[] = [];
     for (const file of files) {
-      const lines = readFileSync(file, 'utf8').split('\n');
-      for (const [index, line] of lines.entries()) {
-        const nearPopover =
-          line.includes('<PopoverContent') || lines[index - 1]?.includes('<PopoverContent');
-        if (!nearPopover) continue;
-        if (line.includes('picker-width-ok')) continue;
-        if (forbidden.test(line)) bad.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
-        forbidden.lastIndex = 0;
+      for (const flagged of manualPickerWidths(readFileSync(file, 'utf8'))) {
+        bad.push(`${relative(ROOT, file)}: ${flagged}`);
       }
     }
     expect(bad).toEqual([]);
   });
+
+  it('страж ширин пикеров ловит ручную ширину в многострочном открывающем теге', () => {
+    // Красная фикстура: без неё страж мог бы снова проверять одну строку.
+    expect(manualPickerWidths('<PopoverContent align="start" className="w-72 p-2">')).toEqual([
+      'w-72',
+    ]);
+    expect(
+      manualPickerWidths('<PopoverContent\n  align="start"\n  className="w-[26rem] p-2"\n>'),
+    ).toEqual(['w-[26rem]']);
+    // Зелёная: канонические 22rem и ширина по триггеру допустимы, max-w — не ширина.
+    expect(
+      manualPickerWidths(
+        '<PopoverContent className="w-[22rem] max-w-[26rem] w-(--radix-popover-trigger-width)">',
+      ),
+    ).toEqual([]);
+  });
 });
+
+/** Ручные фиксированные ширины в открывающем теге `<PopoverContent>`. */
+function manualPickerWidths(source: string): string[] {
+  const forbidden = /(?<![-\w])w-\[(?!22rem)[0-9.]+rem\]|(?<![-\w])w-(?:56|64|72|80)\b/g;
+  const bad: string[] = [];
+  for (const tag of source.matchAll(/<PopoverContent\b[^>]*>/g)) {
+    if (tag[0].includes('picker-width-ok')) continue;
+    for (const match of tag[0].matchAll(forbidden)) bad.push(match[0]);
+    forbidden.lastIndex = 0;
+  }
+  return bad;
+}

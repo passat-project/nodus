@@ -61,15 +61,12 @@ export function RoleMembersPopover({ role, canManage }: { role: Role; canManage:
           // появляются сразу отмеченными (без «пустого» кадра).
           onPointerEnter={() => prefetch(role.id)}
           onFocus={() => prefetch(role.id)}
-          className="flex size-7 shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/30"
+          className="flex size-[1.8rem] shrink-0 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground transition-colors outline-none hover:bg-accent/60 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/30"
         >
-          <Plus className="size-3.5" strokeWidth={1.75} />
+          <Plus className="size-[0.8rem]" strokeWidth={1.75} />
         </button>
       </PopoverTrigger>
-      <PopoverContent
-        align="center"
-        className="w-(--radix-popover-trigger-width) min-w-0 max-w-[calc(100vw-1rem)] p-2"
-      >
+      <PopoverContent align="center" className="w-[22rem] min-w-0 max-w-[calc(100vw-1rem)] p-2">
         <p className="px-1.5 pb-1.5 text-sm font-medium">{ui.access.membersTitle(role.name)}</p>
         {departmentsAllowed ? (
           <SegmentedControl

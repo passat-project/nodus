@@ -141,7 +141,7 @@ function BoardTaskCardInner({
         <span className="flex min-w-0 items-center gap-1 text-label-sm text-info/80">
           <span
             aria-hidden
-            className={`size-1.5 shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
+            className={`size-[0.3rem] shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
           />
           <span className="truncate">{task.project.name}</span>
         </span>

@@ -91,25 +91,22 @@ export function EntityPickerPopover({
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Клавиатура listbox: фокус едет по строкам, Enter выбирает, Esc закрывает
-  // поповер (Radix). Поиск остаётся первым в порядке табуляции.
+  // Клавиатура listbox: обработчик висит на всём контенте, поэтому стрелки
+  // работают и из поля поиска (autoFocus), а не только с уже
+  // сфокусированной строки. ↓ из поиска — первая строка, ↑ — последняя;
+  // Tab доходит до самого listbox (tabIndex=0) и дальше не теряется.
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     const options = Array.from(
       listRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
     );
     if (options.length === 0) return;
     const current = options.indexOf(document.activeElement as HTMLElement);
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (event.key === 'ArrowDown') {
       event.preventDefault();
-      const next =
-        event.key === 'ArrowDown'
-          ? current < 0
-            ? 0
-            : Math.min(options.length - 1, current + 1)
-          : current <= 0
-            ? 0
-            : current - 1;
-      options[next]?.focus();
+      options[current < 0 ? 0 : Math.min(options.length - 1, current + 1)]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      options[current < 0 ? options.length - 1 : Math.max(0, current - 1)]?.focus();
     } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
       options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
@@ -127,6 +124,7 @@ export function EntityPickerPopover({
       <PopoverContent
         align="start"
         collisionPadding={8}
+        onKeyDown={onKeyDown}
         className={cn(
           // Клип по вьюпорту — независимо от ширины триггера и зума.
           'max-w-[calc(100vw-1rem)] p-0',
@@ -153,8 +151,7 @@ export function EntityPickerPopover({
         <div
           ref={listRef}
           role="listbox"
-          onKeyDown={onKeyDown}
-          tabIndex={-1}
+          tabIndex={0}
           // Фиксированная высота — фильтрация и пустой результат не меняют
           // габарит поповера (канон оверлеев, #1195).
           className="flex h-[16rem] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none"

@@ -1,4 +1,5 @@
 import { Check, Plus, X } from 'lucide-react';
+import { useState } from 'react';
 import { devUiStrings } from '@nodus/contracts';
 
 import { Badge } from '@nodus/ui/components/badge';
@@ -13,7 +14,12 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import {
+  EntityPickerOption,
+  EntityPickerPopover,
+} from '../../../shared/ui/entity-picker-popover.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import { DevSection } from '../dev-section.js';
 
 /**
@@ -24,9 +30,16 @@ import { DevSection } from '../dev-section.js';
  */
 
 const buttonSizes = ['xs', 'sm', 'default', 'lg', 'icon-xs', 'icon-sm', 'icon', 'icon-lg'] as const;
-const counts = [1, 8, 19, 99] as const;
+const counts = [1, 8, 19, 99, 100] as const;
 
 export function AlignmentSection() {
+  const [segment, setSegment] = useState<'one' | 'two'>('one');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const pickerOptions = [devUiStrings.alignment.pickA, devUiStrings.alignment.pickB].filter(
+    (option) => option.toLowerCase().includes(pickerQuery.trim().toLowerCase()),
+  );
+
   return (
     <DevSection
       id="alignment"
@@ -75,14 +88,77 @@ export function AlignmentSection() {
                 key={`${tone}-${count}`}
                 count={count}
                 tone={tone}
-                size={count === 99 ? 'md' : count === 19 ? 'sm' : 'xs'}
+                size={count >= 99 ? 'md' : count >= 19 ? 'sm' : 'xs'}
                 data-align-item={`badge-${tone}-${count}`}
               />
             )),
           )}
-          <Badge>{devUiStrings.alignment.badge}</Badge>
-          <NodeChip tone="success">{devUiStrings.alignment.status}</NodeChip>
+          <Badge data-align-item="badge">
+            <span aria-hidden className="size-[0.3rem] rounded-full bg-current" />
+            {devUiStrings.alignment.badge}
+          </Badge>
+          <span data-align-item="node-chip" className="inline-flex">
+            <NodeChip tone="success">
+              <span aria-hidden className="size-[0.3rem] rounded-full bg-current" />
+              {devUiStrings.alignment.status}
+            </NodeChip>
+          </span>
           <PersonAvatar name={devUiStrings.alignment.person} className="size-8" />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3" data-align-group="segmented">
+          <SegmentedControl
+            value={segment}
+            options={[
+              { value: 'one', label: devUiStrings.alignment.segmentOne },
+              { value: 'two', label: devUiStrings.alignment.segmentTwo },
+            ]}
+            onChange={setSegment}
+            ariaLabel={devUiStrings.alignment.segmented}
+            size="sm"
+          />
+          <SegmentedControl
+            value={segment}
+            options={[
+              { value: 'one', label: devUiStrings.alignment.segmentOne },
+              { value: 'two', label: devUiStrings.alignment.segmentTwo },
+            ]}
+            onChange={setSegment}
+            ariaLabel={devUiStrings.alignment.segmented}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3" data-align-group="pickers">
+          <EntityPickerPopover
+            open={pickerOpen}
+            onOpenChange={setPickerOpen}
+            width="inline"
+            trigger={
+              <Button
+                variant="outline"
+                data-align-item="entity-picker-trigger"
+                aria-label={devUiStrings.alignment.pickLabel}
+              >
+                {devUiStrings.alignment.pickLabel}
+              </Button>
+            }
+            searchValue={pickerQuery}
+            onSearchChange={setPickerQuery}
+            searchPlaceholder={devUiStrings.alignment.pickPlaceholder}
+            searchAriaLabel={devUiStrings.alignment.pickPlaceholder}
+            isEmpty={pickerOptions.length === 0}
+            emptyText={devUiStrings.alignment.pickEmpty}
+          >
+            {pickerOptions.map((option, index) => (
+              <EntityPickerOption
+                key={option}
+                selected={index === 0}
+                onSelect={() => setPickerOpen(false)}
+              >
+                {option}
+              </EntityPickerOption>
+            ))}
+          </EntityPickerPopover>
         </div>
 
         <div className="flex flex-wrap items-center gap-3" data-align-group="selects">

@@ -1,4 +1,4 @@
-# Примитивы «Инструмента»
+﻿# Примитивы «Инструмента»
 
 Живут в `packages/ui/src/components/node-*.tsx` (движок) и `apps/web/src/shared/ui/` (составные). Сигнатуры — из реального кода; при смене сигнатуры — править этот файл в том же коммите (правило зеркала).
 
@@ -171,23 +171,32 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
   open={open}
   onOpenChange={setOpen}
   width={props.variant === 'inline' ? 'inline' : 'field'}
-  ariaLabel={label}
-  trigger={<button …>…</button>}
-  search={<Input … />}          // опционально: закреплён сверху
-  footer={<button …>Создать</button>} // опционально
+  trigger={<button type="button">…</button>}
+  searchValue={text}
+  onSearchChange={setText}
+  searchPlaceholder="Поиск"
+  searchAriaLabel="Поиск"
+  isEmpty={rows.length === 0}
+  emptyText="Ничего не найдено"
+  footer={<button type="button">Создать</button>} // опционально
 >
   {rows.map((row) => (
-    <button key={row.id} type="button" className={entityPickerRowClass(row.id === value)} …>
+    <EntityPickerOption
+      key={row.id}
+      selected={row.id === value}
+      onSelect={() => choose(row.id)}
+    >
       …
-    </button>
+    </EntityPickerOption>
   ))}
 </EntityPickerPopover>
 ```
 
 - `field` — список строго по ширине триггера (`w-(--radix-popover-trigger-width) min-w-0`, `max-w-[calc(100vw-1rem)]`);
 - `inline` — единый стандарт 22rem для чипа/«+» в карточке;
-- поиск — `border-b p-2`, список — `max-h` от available-height и `p-1.5`, строки — `entityPickerRowClass` (радиус 8, `px-2 py-2`);
-- ручные ширины у пикеров запрещены — страж в `entity-picker-popover.test.tsx`.
+- поиск закреплён сверху (`border-b p-2`), список — **фиксированная высота 16rem** (`h-[16rem]`): фильтрация и пустой результат не меняют габарит поповера, строки — `EntityPickerOption`/`entityPickerRowClass` (радиус 8, `px-2 py-2`);
+- клавиатура: ↑/↓/Home/End/Enter работают из поля поиска (autoFocus) и со строк, Tab доходит до самого listbox, Esc закрывает поповер;
+- ручные ширины у пикеров запрещены — страж `ui-standard.guard.test.ts` (скан всех `*-picker`/`*-combobox`/`*-editor` и импортёров оболочки, включая многострочные открывающие теги).
 
 ### CountBadge — счётчик-пилюля (`@nodus/ui/components/count-badge`)
 
@@ -196,11 +205,11 @@ import { CountBadge } from '@nodus/ui/components/count-badge';
 <CountBadge count={attentionCount} size="sm" tone="danger" />
 ```
 
-Размеры: `xs` (18px), `sm` (20px), `md` (24px при 1rem=20px); тона: `danger`, `primary`, `muted`, `secondary`, `bubble`. Внутри — `text-box-balanced`, `font-mono`, `tabular-nums`; >99 → «99+». Колокольчик, центр уведомлений, рейка, заголовки и любые цифровые бейджи — ТОЛЬКО через него (самописные кружки запрещены, страж токенов поймает невалидный `*-foreground`).
+Размеры: `xs` (18px), `sm` (20px), `md` (24px при 1rem=20px); тона: `danger`, `primary`, `muted`, `secondary`, `bubble`. Внутри — `optical-center`, `font-mono`, `tabular-nums`; >99 → «99+». Колокольчик, центр уведомлений, рейка, заголовки и любые цифровые бейджи — ТОЛЬКО через него (самописные кружки запрещены, страж токенов поймает невалидный `*-foreground`).
 
-### text-box-balanced — оптический центр текста (`@utility` в globals.css)
+### optical-center — оптический центр текста (`@utility` в globals.css)
 
-`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены.
+`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены. Имя намеренно без префикса `text-`: `tailwind-merge` относит любой неизвестный `text-*` к цвету текста и выбрасывает утилиту при следующем `text-muted-foreground` (gotchas/frontend.md).
 
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 
