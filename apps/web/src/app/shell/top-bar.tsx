@@ -39,8 +39,9 @@ const NO_PERMISSIONS: readonly string[] = [];
 
 /** Адрес моно-вкладки для новой вкладки (pathname+search, как Link строит). */
 function tabUrl(module: NavModuleDef, tab: NavTabDef): string {
+  const base = tab.to ?? module.to;
   const params = new URLSearchParams(tab.search).toString();
-  return params ? `${module.to}?${params}` : module.to;
+  return params ? `${base}?${params}` : base;
 }
 
 export function TopBar() {
@@ -52,6 +53,9 @@ export function TopBar() {
 
   const { data: unread } = useChatUnreadSummary();
   const permissions = useAuthStore((s) => s.user?.permissions ?? NO_PERMISSIONS);
+  // Подписка на список активных модулей: включение/выключение флагов (I10)
+  // обновляет состав вкладок топбара (`absences`, `kb`, `registries`, `ai`).
+  useAuthStore((s) => s.user?.modules);
   /** Счётчик вкладки (#409): только у мессенджера; «Настройка» — без числа. */
   const tabCount = (moduleId: string | undefined, tabId: string): number => {
     if (moduleId !== 'chat') return 0;
@@ -67,7 +71,7 @@ export function TopBar() {
   // из DOM и о смене подмодуля сам не узнаёт (deps замера — только режимы).
   // Шлём перемер ПОСЛЕ коммита нового data-active (грамматика MessengerTabs),
   // иначе точка фокуса и вспышка застревают на прежнем подмодуле (баг #91).
-  const activeTabId = tabs.find((t) => t.isActive(search, permissions))?.id ?? null;
+  const activeTabId = tabs.find((t) => t.isActive(search, permissions, pathname))?.id ?? null;
   useLayoutEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
   }, [activeTabId, module?.id]);
@@ -87,18 +91,17 @@ export function TopBar() {
           <HomeGreeting />
         ) : (
           tabs.map((tab) => {
+            const active = tab.isActive(search, permissions, pathname);
             const link = (
               <Link
                 key={tab.id}
-                to={module.to}
+                to={tab.to ?? module.to}
                 search={tab.search}
                 data-tab-port
-                data-active={tab.isActive(search, permissions) ? 'true' : undefined}
+                data-active={active ? 'true' : undefined}
                 className={cn(
                   'relative flex h-full items-center px-4 text-sm font-medium transition-colors',
-                  tab.isActive(search, permissions)
-                    ? 'text-foreground'
-                    : 'text-muted-foreground hover:text-foreground/80',
+                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground/80',
                 )}
                 // Средний клик — «Открыть в новой вкладке» (только в оболочке:
                 // в браузере штатный middle-click ссылки; preventDefault
@@ -139,7 +142,7 @@ export function TopBar() {
         )}
       </nav>
 
-      <div className="flex min-w-0 flex-1 items-center justify-end">
+      <div className="flex shrink-0 items-center justify-end">
         <GlobalUtilities surface="topbar" />
       </div>
     </header>

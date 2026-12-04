@@ -32,7 +32,7 @@ async function login(target, email = adminEmail, password = adminPassword) {
 }
 
 async function openInvite(target, email, lastName) {
-  await target.goto(`${base}/employees`);
+  await target.goto(`${base}/company`);
   await target.getByRole('button', { name: 'Пригласить' }).click();
   const dialog = target.getByRole('dialog');
   await dialog.getByLabel('Фамилия').fill(lastName);
@@ -48,7 +48,7 @@ async function openInvite(target, email, lastName) {
 await login(page);
 
 // 1. Пустой диалог.
-await page.goto(`${base}/employees`);
+await page.goto(`${base}/company`);
 await page.getByRole('button', { name: 'Пригласить' }).click();
 const emptyDialog = page.getByRole('dialog');
 await emptyDialog.getByText('Заполните данные нового сотрудника').waitFor();
@@ -74,14 +74,14 @@ await shot('03-link-ready-light');
 await dialog.getByRole('button', { name: 'Закрыть' }).click();
 
 // 4. Карточка приглашённого (в списке ищется по почте).
-await page.goto(`${base}/employees`);
+await page.goto(`${base}/company`);
 await page.getByText(email).first().click();
 await page.getByText('Приглашение ожидает активации').waitFor({ timeout: 30_000 });
 await shot('04-invited-card-light');
 
 // 5. Меню подразделения: «Пригласить в Nodus» в карточке и панели.
 await page.keyboard.press('Escape');
-await page.goto(`${base}/employees?view=structure`);
+await page.goto(`${base}/company?view=structure`);
 await page.locator('[data-structure-side-panel]').waitFor({ timeout: 30_000 });
 const departmentMenu = page.locator(
   '[data-structure-side-panel] button[aria-label="Действия с подразделением"]',
@@ -102,7 +102,7 @@ const users = await page.request.get(
   { headers: { Authorization: `Bearer ${adminToken}` } },
 );
 const target = (await users.json()).items[0];
-await page.goto(`${base}/employees?cards=employee:${target.id}`);
+await page.goto(`${base}/company?cards=employee:${target.id}`);
 await page.getByText(target.displayName).first().waitFor({ timeout: 30_000 });
 await page.getByRole('button', { name: 'Действия', exact: true }).click();
 await page.getByRole('menuitem', { name: 'Сбросить пароль' }).click();
@@ -137,12 +137,12 @@ await anonymous.close();
 // 8. Тёмная тема: карточка, диалог.
 await page.goto(`${base}/home`);
 await page.getByRole('button', { name: 'Тёмная тема' }).click();
-await page.goto(`${base}/employees`);
+await page.goto(`${base}/company`);
 await page.getByText(email).first().click();
 await page.getByText('Приглашение ожидает активации').waitFor({ timeout: 30_000 });
 await shot('09-invited-card-dark');
 await page.keyboard.press('Escape');
-await page.goto(`${base}/employees`);
+await page.goto(`${base}/company`);
 await page.getByRole('button', { name: 'Пригласить' }).click();
 await page.getByRole('dialog').getByText('Заполните данные нового сотрудника').waitFor();
 await shot('10-invite-dialog-dark');
@@ -150,7 +150,7 @@ await page.keyboard.press('Escape');
 
 // 9. Ширины: узкая и широкая.
 await page.setViewportSize({ width: 740, height: 900 });
-await page.goto(`${base}/employees`);
+await page.goto(`${base}/company`);
 await page.getByRole('button', { name: 'Пригласить' }).click();
 await shot('12-invite-dialog-740');
 await page.keyboard.press('Escape');

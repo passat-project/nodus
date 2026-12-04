@@ -14,5 +14,5 @@
 
 ## Задел для следующих фаз
 
-- **#1209 (RAG + ИИ-агент):** `content_markdown`, `content_sha`, `splitMarkdownIntoSections`, `KB_VISIBILITY_READER`, события `kb.page.*`, постоянные URL `/kb/pages/:id`.
+- **#1209 (RAG + ИИ-агент):** `content_markdown`, `content_sha`, `splitMarkdownIntoSections`, `KB_VISIBILITY_READER`, события `kb.page.*`, постоянные URL `/company/kb/pages/:id`.
 - **#1210 (ночная ИИ-курация):** `curator_id` на базах знаний и папках/статьях, история версий и редактор Tiptap.

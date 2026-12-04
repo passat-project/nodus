@@ -18,7 +18,8 @@ import { pickDefaultKbPageId } from '../lib/kb-tree-utils.js';
 const t = ui.kb;
 
 /**
- * Главная страница раздела «База знаний» (`/kb`, `/kb/spaces/:spaceId`, `/kb/pages/:pageId`) (#1208).
+ * Главная страница вкладки «База знаний» раздела «Компания»
+ * (`/company/kb`, `/company/kb/spaces/:spaceId`, `/company/kb/pages/:pageId`) (#1208, #1239).
  *
  * Левая панель дерева в стиле Мессенджера (`h-14` с поиском, фильтром и `+`) и выпадающий
  * переключатель баз знаний (`KbSpaceSwitcher`) в начале хлебных крошек шапки оставляют максимум
@@ -53,7 +54,7 @@ export function KbPage() {
   const corporateSpaces = useMemo(() => spaces.filter((s) => s.kind === 'corporate'), [spaces]);
   const projectSpaces = useMemo(() => spaces.filter((s) => s.kind === 'project'), [spaces]);
 
-  /** Явно определённая база: из загруженной статьи или из URL `/kb/spaces/$spaceId`. */
+  /** Явно определённая база: из загруженной статьи или из URL `/company/kb/spaces/$spaceId`. */
   const resolvedSpaceId =
     directPage?.spaceId ??
     (params.spaceId && spaces.some((s) => s.id === params.spaceId) ? params.spaceId : null);
@@ -72,7 +73,7 @@ export function KbPage() {
 
   const rememberedSpaceId =
     lastSpaceId && spaces.some((s) => s.id === lastSpaceId) ? lastSpaceId : null;
-  /** При холодном открытии прямой ссылки `/kb/pages/$pageId` ждём ответ, не подсовывая дерево первой базы. */
+  /** При холодном открытии прямой ссылки `/company/kb/pages/$pageId` ждём ответ, не подсовывая дерево первой базы. */
   const waitingInitialDirectPage = Boolean(
     params.pageId && !resolvedSpaceId && !rememberedSpaceId && directPageLoading,
   );
@@ -127,14 +128,14 @@ export function KbPage() {
         if (switchSeqRef.current !== seq) return;
         setLastSpaceId(spaceId);
         if (defaultPageId) {
-          void navigate({ to: '/kb/pages/$pageId', params: { pageId: defaultPageId } });
+          void navigate({ to: '/company/kb/pages/$pageId', params: { pageId: defaultPageId } });
         } else {
-          void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId } });
+          void navigate({ to: '/company/kb/spaces/$spaceId', params: { spaceId } });
         }
       } catch {
         if (switchSeqRef.current !== seq) return;
         setLastSpaceId(spaceId);
-        void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId } });
+        void navigate({ to: '/company/kb/spaces/$spaceId', params: { spaceId } });
       }
     })();
   };
@@ -143,13 +144,13 @@ export function KbPage() {
     switchSeqRef.current += 1;
     if (!pageId) {
       if (activeSpaceId) {
-        void navigate({ to: '/kb/spaces/$spaceId', params: { spaceId: activeSpaceId } });
+        void navigate({ to: '/company/kb/spaces/$spaceId', params: { spaceId: activeSpaceId } });
       } else {
-        void navigate({ to: '/kb' });
+        void navigate({ to: '/company/kb' });
       }
       return;
     }
-    void navigate({ to: '/kb/pages/$pageId', params: { pageId } });
+    void navigate({ to: '/company/kb/pages/$pageId', params: { pageId } });
   };
 
   if (params.pageId && directPageError) {
@@ -162,7 +163,7 @@ export function KbPage() {
           type="button"
           className="mt-4"
           size="sm"
-          onClick={() => void navigate({ to: '/kb' })}
+          onClick={() => void navigate({ to: '/company/kb' })}
         >
           {t.backToKb}
         </Button>

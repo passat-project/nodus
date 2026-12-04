@@ -76,6 +76,21 @@ describe('каталог прав (#379)', () => {
     expect(Object.values(Permission)).not.toContain('correspondence.archive');
   });
 
+  it('«Компания» — сотрудники, доступ, отсутствия и база знаний единым разделом (#1239)', () => {
+    expect(permissionsOfModule('company').map((entry) => entry.permission)).toEqual([
+      Permission.DIRECTORY_READ,
+      Permission.DIRECTORY_MANAGE,
+      Permission.USER_MANAGE,
+      Permission.ROLE_MANAGE,
+      Permission.ABSENCE_MANAGE,
+      Permission.ABSENCE_MANAGE_SUBORDINATES,
+      Permission.KB_SPACE_CREATE,
+      Permission.KB_MANAGE_ALL,
+    ]);
+    expect(accessModuleSchema.options).not.toContain('directory');
+    expect(accessModuleSchema.options).not.toContain('kb');
+  });
+
   it('срез раздела не теряет и не переставляет права', () => {
     const all = accessModuleSchema.options.flatMap((module) =>
       permissionsOfModule(module).map((entry) => entry.permission),

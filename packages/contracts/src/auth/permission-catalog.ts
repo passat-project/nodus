@@ -14,11 +14,11 @@ import { Permission } from './permission.js';
  * Перенос права в другой раздел — одна строка, данные не мигрируют.
  *
  * `module` — НЕ id модуля рейки: «Письма» — `correspondence` (на рейке
- * `letters`), «Сотрудники» — `directory` (на рейке `employees`),
- * `settings` — команда «Настройки», `core` — администрирование портала.
+ * `letters`), «Компания» — `company` (объединяет права сотрудников, отсутствий
+ * и базы знаний), `settings` — команда «Настройки», `core` — администрирование портала.
  */
 
-/** Раздел портала, на вкладке которого настраивается право. Список только расширяется. */
+/** Раздел портала, на вкладке которого настраивается право. */
 export const accessModuleSchema = z.enum([
   'automation',
   'tasks',
@@ -26,8 +26,7 @@ export const accessModuleSchema = z.enum([
   'projects',
   'crm',
   'chat',
-  'directory',
-  'kb',
+  'company',
   'settings',
   'core',
 ]);
@@ -71,14 +70,14 @@ const PERMISSION_MODULE = {
   'crm.manage': 'crm',
   'chat.moderate': 'chat',
   'sticker.manage': 'chat',
-  'directory.read': 'directory',
-  'directory.manage': 'directory',
-  'user.manage': 'directory',
-  'role.manage': 'directory',
-  'absence.manage': 'directory',
-  'absence.manage_subordinates': 'directory',
-  'kb.space.create': 'kb',
-  'kb.manage_all': 'kb',
+  'directory.read': 'company',
+  'directory.manage': 'company',
+  'user.manage': 'company',
+  'role.manage': 'company',
+  'absence.manage': 'company',
+  'absence.manage_subordinates': 'company',
+  'kb.space.create': 'company',
+  'kb.manage_all': 'company',
   'settings.uiDefaults': 'settings',
   'portal.settings.manage': 'settings',
   'home.manage': 'settings',

@@ -1,5 +1,5 @@
 import {
-  BookOpen,
+  BriefcaseBusiness,
   Building2,
   FolderOpen,
   House,
@@ -7,7 +7,6 @@ import {
   Mail,
   MessageSquare,
   SlidersHorizontal,
-  Users,
   Workflow,
 } from 'lucide-react';
 import { Permission, permissionsOfModule, ui, type AccessModule } from '@nodus/contracts';
@@ -19,7 +18,7 @@ import {
 } from '../../features/directory/lib/employees-tab.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { assistantAvailable } from '../../shared/api/assistant-available.js';
-import { kbAvailableForModules } from '../../shared/api/kb-available.js';
+import { kbAvailable } from '../../shared/api/kb-available.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
 import type { NavModuleDef, NavTabDef } from './nav-registry.types.js';
 
@@ -107,7 +106,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     page: 'crm',
     to: '/crm',
     label: ui.nav.crm,
-    icon: Building2,
+    icon: BriefcaseBusiness,
     // Дом master-данных внешних организаций (#83, вердикт владельца 23.09):
     // рейка без зоопарка — сегодня одна вкладка, договоры и тендеры нарастут
     // вкладками по вхождению тендерно-договорного контура в план (V2).
@@ -161,53 +160,44 @@ export const NAV_MODULES: NavModuleDef[] = [
     ],
   },
   {
-    id: 'kb',
-    page: 'kb',
-    to: '/kb',
-    label: ui.nav.kb,
-    icon: BookOpen,
-    splitWindow: true,
-    enabled: kbAvailableForModules,
+    id: 'company',
+    page: 'company',
+    to: '/company',
+    label: ui.nav.company,
+    icon: Building2,
+    // Единый раздел «Компания» (#1239): сотрудники, оргструктура, график
+    // отсутствий (за флагом `absences`), база знаний (за флагом `kb`) и
+    // общая вкладка «Права доступа» всего раздела.
     tabs: [
       {
-        id: 'spaces',
-        label: ui.kb.tabSpaces,
+        id: 'employees',
+        label: ui.employees.title,
         search: {},
-        isActive: (s) => s.get('tab') !== 'access',
-      },
-      ...accessTab('kb'),
-    ],
-  },
-  {
-    id: 'employees',
-    page: 'employees',
-    to: '/employees',
-    label: ui.nav.employees,
-    icon: Users,
-    tabs: [
-      // #768: две вкладки — «Список» (дефолт) и «Структура» (управленческая).
-      // Старые адреса нормализует страница (divisions/subordination → structure).
-      {
-        id: 'list',
-        label: ui.employees.viewList,
-        search: {},
-        isActive: (s) => employeesView(s) === 'list',
+        isActive: (s, _p, pathname) => companyTab(s, pathname) === 'employees',
       },
       {
         id: 'structure',
         label: ui.employees.structure,
         search: employeesTabSearch('structure'),
-        isActive: (s) => employeesView(s) === 'structure',
+        isActive: (s, _p, pathname) => companyTab(s, pathname) === 'structure',
       },
-      // График отсутствий (#1097): вкладка есть, пока модуль включён флагом.
       {
         id: 'absences',
         label: ui.absences.tab,
         search: { view: 'absences' },
         enabled: absencesAvailable,
-        isActive: (s) => employeesView(s) === 'absences',
+        isActive: (s, _p, pathname) => companyTab(s, pathname) === 'absences',
       },
-      ...accessTab('directory'),
+      {
+        id: 'kb',
+        label: ui.kb.title,
+        to: '/company/kb',
+        search: {},
+        splitWindow: true,
+        enabled: kbAvailable,
+        isActive: (s, _p, pathname) => companyTab(s, pathname) === 'kb',
+      },
+      ...accessTab('company'),
     ],
   },
   {
@@ -287,13 +277,24 @@ export const NAV_MODULES: NavModuleDef[] = [
   },
 ];
 
-/** Какая вкладка «Сотрудников» открыта: «Права доступа» и «Отсутствия»
- *  различает оболочка (их рендерит `app/employees-route.tsx`), остальное —
- *  правило страницы (#768). Выключенный модуль отсутствий — это «Список». */
-function employeesView(search: URLSearchParams): 'list' | 'structure' | 'absences' | 'access' {
+/** Является ли путь вложенным маршрутом Базы знаний внутри «Компании». */
+export function isCompanyKbPath(pathname: string | undefined): boolean {
+  return pathname === '/company/kb' || (pathname?.startsWith('/company/kb/') ?? false);
+}
+
+/** Какая вкладка «Компании» открыта: Базу знаний задаёт вложенный путь
+ *  `/company/kb*`, «Права доступа» и «Отсутствия» — search-параметры
+ *  (рендерит `app/company-route.tsx`), остальное — правило `directory`. */
+function companyTab(
+  search: URLSearchParams,
+  pathname?: string,
+): 'employees' | 'structure' | 'absences' | 'kb' | 'access' {
+  if (isCompanyKbPath(pathname)) return 'kb';
   if (search.get('tab') === 'access') return 'access';
   if (search.get('view') === 'absences' && absencesAvailable()) return 'absences';
-  return resolveEmployeesTab(search.get('view') ?? undefined);
+  return resolveEmployeesTab(search.get('view') ?? undefined) === 'structure'
+    ? 'structure'
+    : 'employees';
 }
 
 /** Модули левой рейки: технические страницы (`rail: false`) в порядке и
@@ -315,7 +316,7 @@ function accessTab(module: AccessModule, permission?: Permission): NavTabDef[] {
       label: ui.access.tab,
       search: { tab: 'access' },
       permission,
-      isActive: (s) => s.get('tab') === 'access',
+      isActive: (s, _p, pathname) => !isCompanyKbPath(pathname) && s.get('tab') === 'access',
     },
   ];
 }
@@ -323,4 +324,17 @@ function accessTab(module: AccessModule, permission?: Permission): NavTabDef[] {
 /** Модуль по pathname (префикс маршрута; Главная — точное совпадение). */
 export function navModuleForPath(pathname: string): NavModuleDef | undefined {
   return NAV_MODULES.find((m) => (m.exact ? pathname === m.to : pathname.startsWith(m.to)));
+}
+
+/** Работает ли текущая страница в режиме окна-сплита (ось контура во всю ширину). */
+export function isSplitWindowPath(pathname: string): boolean {
+  const module = navModuleForPath(pathname);
+  if (!module) return false;
+  if (module.splitWindow) return true;
+  return module.tabs.some(
+    (tab) =>
+      tab.splitWindow === true &&
+      tab.to !== undefined &&
+      (pathname === tab.to || pathname.startsWith(`${tab.to}/`)),
+  );
 }

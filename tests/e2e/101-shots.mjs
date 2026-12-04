@@ -30,7 +30,7 @@ async function prepareAdmin(target) {
 }
 
 async function openInvite(target, email, lastName) {
-  await target.goto(`${base}/employees`);
+  await target.goto(`${base}/company`);
   await target.getByRole('button', { name: 'Пригласить' }).click();
   const dialog = target.getByRole('dialog');
   await dialog.getByLabel('Фамилия').fill(lastName);
@@ -61,7 +61,7 @@ async function createInvite(target, email, lastName) {
 
 await prepareAdmin(page);
 
-await page.goto(`${base}/employees`);
+await page.goto(`${base}/company`);
 await page.getByRole('button', { name: 'Пригласить' }).click();
 const dialog = page.getByRole('dialog');
 await dialog.getByText('Приглашение сотрудника').waitFor();
@@ -134,7 +134,7 @@ await page.waitForURL(/\/home$/, { timeout: 20_000 });
 // Тёмная тема: карточка, диалог.
 await page.getByRole('button', { name: 'Тёмная тема' }).click();
 await page.waitForTimeout(400);
-await goClient(page, '/employees');
+await goClient(page, '/company');
 await page.getByText('new.employee.101@nodus.local').first().click();
 await page.getByText('Приглашение ожидает активации').waitFor({ timeout: 20_000 });
 await shot(page, '09-invited-card-dark');
@@ -145,7 +145,7 @@ await page.keyboard.press('Escape');
 
 // Ширины: узкая и широкая — полная перезагрузка с чистой мок-сессией.
 await page.setViewportSize({ width: 740, height: 900 });
-await page.goto(`${base}/employees`);
+await page.goto(`${base}/company`);
 const narrowDialog = await openInvite(page, 'width.employee.101@nodus.local', 'Широков');
 await shot(page, '12-invite-dialog-740');
 await narrowDialog.getByRole('button', { name: 'Далее' }).click();

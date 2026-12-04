@@ -8,15 +8,19 @@ import type { PageImportKey } from '../page-imports.js';
  * Вынесены из `nav-registry.ts` по правилу I5 (≤ 300 строк).
  */
 
-/** Вкладка модуля топбара (подмодуль): search-параметр + предикат активности. */
+/** Вкладка модуля топбара (подмодуль): путь/search-параметр + предикат активности. */
 export interface NavTabDef {
   id: string;
   label: string;
+  /** Собственный путь вкладки (например, `/company/kb`); по умолчанию — `module.to`. */
+  to?: string;
   search: Record<string, string>;
+  /** Вкладка-сплит (например, «База знаний» внутри «Компании»): ось контура во всю ширину. */
+  splitWindow?: boolean;
   permission?: Permission;
-  /** Вкладка только при включённом модуле (реестры, #496). */
+  /** Вкладка только при включённом модуле (реестры, отсутствия, база знаний — I10). */
   enabled?: () => boolean;
-  isActive: (search: URLSearchParams, permissions: readonly string[]) => boolean;
+  isActive: (search: URLSearchParams, permissions: readonly string[], pathname?: string) => boolean;
 }
 
 /** Модуль левой рейки: id — ключ персонализации порядка (UiPreferences). */
