@@ -351,11 +351,12 @@ describe('auth + directory (integration)', () => {
     expect(bim).toBeDefined();
     expect(bim!.headName).toContain('Климович');
 
-    // Юридическая структура на пилоте не сеется — дерево пусто.
+    // Юридическая структура удалена (#1060): запрос legal → 400.
     const legal = await fetch(`${baseUrl}/directory/departments/tree?kind=legal`, {
       headers: { authorization: `Bearer ${accessToken}` },
     });
-    const legalRoots = z.array(departmentNodeSchema).parse(await legal.json());
-    expect(legalRoots).toHaveLength(0);
+    expect(legal.status).toBe(400);
+    const legalError = apiErrorResponseSchema.parse(await legal.json());
+    expect(legalError.code).toBe(ErrorCode.VALIDATION_FAILED);
   });
 });

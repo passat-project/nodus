@@ -210,25 +210,6 @@ describe('DepartmentsService: назначение главы/зама пере�
     expect(users.findDepartmentId).not.toHaveBeenCalled();
   });
 
-  it('юридическая структура формальная: назначение не переводит сотрудника', async () => {
-    departments.create.mockResolvedValue(row('legal-dep', null, { kind: 'legal', headId: 'u-1' }));
-
-    await service.create(
-      {
-        name: 'Юрлицо',
-        kind: 'legal',
-        parentId: null,
-        headId: 'u-1',
-        deputyIds: [],
-        sortOrder: 0,
-      },
-      actor(),
-    );
-
-    expect(users.findDepartmentId).not.toHaveBeenCalled();
-    expect(users.update).not.toHaveBeenCalled();
-  });
-
   it('bind (#490): роль узла сверх прав актора — 403, user.updated не эмитится', async () => {
     departments.findById.mockResolvedValue(row('dep', null));
     departments.update.mockResolvedValue(row('dep', null, { headId: 'u-1' }));

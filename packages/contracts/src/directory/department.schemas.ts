@@ -52,19 +52,20 @@ export interface DepartmentNode extends Department {
 }
 
 /**
- * Запрос дерева оргструктуры (UI «Подразделения», #84): какая из пары
- * структур (kind) нужна; ответ — лес корней DepartmentNode (children рекурсивно).
- * Бэкенд: GET /api/v1/directory/departments/tree?kind=…
+ * Запрос дерева оргструктуры (UI «Подразделения», #84): управленческая
+ * структура. Юридические справочники удалены (#1060); `legal` — legacy в
+ * ответных схемах, но не в запросах.
  */
 export const departmentTreeQuerySchema = z.object({
-  kind: orgUnitKindSchema.default('management'),
+  kind: z.literal('management').default('management'),
 });
 
 export type DepartmentTreeQuery = z.infer<typeof departmentTreeQuerySchema>;
 
 export const createDepartmentSchema = z.object({
   name: z.string().trim().min(1).max(256),
-  kind: orgUnitKindSchema.default('management'),
+  /** Только управленческая структура: юридические справочники удалены (#1060). */
+  kind: z.literal('management').default('management'),
   parentId: z.uuid().nullable().default(null),
   headId: z.uuid().nullable().default(null),
   /** Ни одного: пустой массив — «без заместителей» (значение по умолчанию). */
