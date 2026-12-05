@@ -1,4 +1,4 @@
-import type { SearchSourceType } from '@nodus/contracts';
+import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { snippetAround } from './search-text.js';
@@ -49,39 +49,54 @@ export function hasLongWordForAttachmentTrgm(query: string): boolean {
   return /[А-Яа-яЁёІіЎўA-Za-z]{5,}/.test(query);
 }
 
-/** Предикат `EXISTS` совпадения FTS по `file_text_pages` для `buildCountsSql` (ADR-0050). */
+/** Предикат `EXISTS` совпадения FTS по `file_text_pages` (живые незаражённые актуальные версии, ADR-0050/#1264). */
 export function filePagesFtsExistsSql(): Prisma.Sql {
   return Prisma.sql`(
     doc.confidential = false
     AND cardinality(doc.attachment_file_ids) > 0
     AND EXISTS (
       SELECT 1 FROM file_text_pages ftp
+      JOIN file_objects fo ON fo.id = ftp.file_id
       WHERE ftp.file_id = ANY(doc.attachment_file_ids)
+        AND fo.deleted_at IS NULL
+        AND fo.scan_status <> 'infected'
+        AND fo.version = ftp.version
         AND ftp.ocr_status = 'ready'
         AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
     )
   )`;
 }
 
-/** CTE постраничной FTS-ноги `file_pages_leg` (100+ стр. PDF и скриншоты, ADR-0050/ADR-0052). */
-export function filePagesLegSql(baseFilterSql: Prisma.Sql): Prisma.Sql {
+/** CTE постраничной FTS-ноги `file_pages_leg` (100+ стр. PDF и скриншоты, ADR-0050/ADR-0052/#1264). */
+export function filePagesLegSql(
+  baseFilterSql: Prisma.Sql,
+  sort: SearchSort = 'relevance',
+): Prisma.Sql {
+  const windowOrder =
+    sort === 'newest'
+      ? Prisma.sql`ORDER BY max(doc.source_created_at) DESC, doc.source_id ASC`
+      : Prisma.sql`ORDER BY r DESC, doc.source_id ASC`;
   return Prisma.sql`
     file_pages_leg AS (
       SELECT ranked.source_type, ranked.source_id,
-             (ranked.r / (ranked.r + 1.0))::float8 AS score_base, 'fts'::text AS leg
+             ranked.r::float8 AS score_base, 'fts'::text AS leg
       FROM (
         SELECT doc.source_type, doc.source_id,
                max(ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), tsq.q, 32)) AS r
         FROM search_documents doc
         CROSS JOIN tsq
         JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
+        JOIN file_objects fo ON fo.id = ftp.file_id
         WHERE ${baseFilterSql}
           AND doc.confidential = false
           AND cardinality(doc.attachment_file_ids) > 0
+          AND fo.deleted_at IS NULL
+          AND fo.scan_status <> 'infected'
+          AND fo.version = ftp.version
           AND ftp.ocr_status = 'ready'
           AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
         GROUP BY doc.source_type, doc.source_id
-        ORDER BY r DESC
+        ${windowOrder}
         LIMIT 300
       ) ranked
     )
@@ -137,10 +152,14 @@ export function attachmentTrgmCandidatesSql(q: string, baseFilterSql: Prisma.Sql
                ftp.text AS full_text
         FROM search_documents doc
         JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
+        JOIN file_objects fo ON fo.id = ftp.file_id
         LEFT JOIN file_text_extracts fte ON fte.file_id = ftp.file_id
         WHERE ${baseFilterSql}
           AND doc.confidential = false
           AND cardinality(doc.attachment_file_ids) > 0
+          AND fo.deleted_at IS NULL
+          AND fo.scan_status <> 'infected'
+          AND fo.version = ftp.version
           AND ftp.ocr_status = 'ready'
           AND ${q} <% ftp.text
         ORDER BY doc.source_type, doc.source_id, sim DESC, ftp.page ASC
@@ -227,8 +246,12 @@ export function attachmentHeadlineSql(headlineOptions: string): Prisma.Sql {
                ${headlineOptions}
              )
       FROM file_text_pages ftp
+      JOIN file_objects fo ON fo.id = ftp.file_id
       LEFT JOIN file_text_extracts fte ON fte.file_id = ftp.file_id
       WHERE ftp.file_id = ANY(s.attachment_file_ids)
+        AND fo.deleted_at IS NULL
+        AND fo.scan_status <> 'infected'
+        AND fo.version = ftp.version
         AND ftp.ocr_status = 'ready'
         AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
       ORDER BY ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), tsq.q, 32) DESC,

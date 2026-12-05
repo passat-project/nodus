@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -6,10 +6,15 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { AuditRepository } from '../../../core/audit/audit.repository.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
+  FILE_TEXT_PURGER,
+  type FileTextPurger,
+} from '../../../core/ports/file-text-purger.port.js';
+import {
   ConversationsRepository,
   type MemberRow,
 } from '../conversations/conversations.repository.js';
 import type { MessageRow } from './message-row.js';
+import { AttachmentsRepository } from './attachments.repository.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import { FavoritesRepository } from '../favorites/favorites.repository.js';
@@ -43,6 +48,9 @@ export class MessagesDeleteService {
     private readonly favoritesRepo: FavoritesRepository,
     private readonly vault: VaultWriteRepository,
     private readonly audit: AuditRepository,
+    // #1264 (ADR-0050): очистка OCR-текста осиротевших вложений удалённого сообщения.
+    @Optional() private readonly attachmentsRepo?: AttachmentsRepository,
+    @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
   ) {}
 
   /**
@@ -61,7 +69,13 @@ export class MessagesDeleteService {
     messageId: string,
     permissions: readonly string[] = [],
   ): Promise<DeleteResult> {
-    const result = await this.deleteInternal(userId, conversationId, messageId, permissions);
+    const { result, attachmentFileIds } = await this.deleteInternal(
+      userId,
+      conversationId,
+      messageId,
+      permissions,
+    );
+    await this.purgeOrphanAttachmentTexts(attachmentFileIds);
     await this.auditModeratedDelete(userId, conversationId, result);
     return result;
   }
@@ -86,11 +100,18 @@ export class MessagesDeleteService {
       : false;
     const removed: string[] = [];
     const tombstones: { message: MessageRow; members: MemberRow[] }[] = [];
+    const candidateFileIds: string[] = [];
     for (const messageId of messageIds) {
       const message = await this.repo.findByIdInConversation(conversationId, messageId);
       if (!message || message.deletedAt) continue;
       if (message.authorId !== userId && !canForeign) continue;
-      const result = await this.deleteInternal(userId, conversationId, messageId, permissions);
+      const { result, attachmentFileIds } = await this.deleteInternal(
+        userId,
+        conversationId,
+        messageId,
+        permissions,
+      );
+      candidateFileIds.push(...attachmentFileIds);
       await this.auditModeratedDelete(userId, conversationId, result);
       if (result.obliterated) removed.push(messageId);
       else
@@ -99,6 +120,7 @@ export class MessagesDeleteService {
           members: await this.conversations.listMembers([conversationId]),
         });
     }
+    await this.purgeOrphanAttachmentTexts(candidateFileIds);
     return { removed, tombstones };
   }
 
@@ -107,12 +129,17 @@ export class MessagesDeleteService {
     conversationId: string,
     messageId: string,
     permissions: readonly string[] = [],
-  ): Promise<DeleteResult> {
+  ): Promise<{ result: DeleteResult; attachmentFileIds: string[] }> {
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
       const message = await this.repo.findByIdInConversation(conversationId, messageId, tx);
       if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+      const attachmentRows =
+        this.fileTextPurger && typeof this.repo.attachmentsFor === 'function'
+          ? await this.repo.attachmentsFor([messageId], tx)
+          : [];
+      const attachmentFileIds = [...new Set(attachmentRows.map((a) => a.fileId))];
       // #245: своё — всегда; чужое — только право модерации (группы/каналы,
       // админ/владелец беседы или chat.moderate). Проверка в транзакции —
       // свежая роль, не из кэша запроса.
@@ -173,12 +200,34 @@ export class MessagesDeleteService {
       );
       await collapseAnchors(userId, conversationId, tombstone, this.lifecycle, this.eventBus, tx);
       return {
-        message: tombstone,
-        obliterated,
-        moderated,
-        members: await this.conversations.listMembers([conversationId], tx),
+        result: {
+          message: tombstone,
+          obliterated,
+          moderated,
+          members: await this.conversations.listMembers([conversationId], tx),
+        },
+        attachmentFileIds,
       };
     });
+  }
+
+  /**
+   * Удаляет OCR-кэш и постраничный индекс вложений, на которые после удаления сообщения
+   * больше не ссылается ни одно живое сообщение чата (#1264, ADR-0050).
+   */
+  private async purgeOrphanAttachmentTexts(fileIds: readonly string[]): Promise<void> {
+    if (
+      fileIds.length === 0 ||
+      !this.fileTextPurger ||
+      !this.attachmentsRepo ||
+      typeof this.attachmentsRepo.findUnusedFileIds !== 'function'
+    ) {
+      return;
+    }
+    const orphanFileIds = await this.attachmentsRepo.findUnusedFileIds(fileIds);
+    if (orphanFileIds.length > 0) {
+      await this.fileTextPurger.purgeByFileIds(orphanFileIds);
+    }
   }
 
   /** #245 (I7): чужое удаление — детальная аудит-запись поверх route-аудита:

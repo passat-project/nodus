@@ -240,7 +240,7 @@ describe('FileOcrService', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       FILE_EVENTS.TEXT_EXTRACTED,
-      expect.objectContaining({ fileId: fileRow.id, ocrStatus: 'ready', pagesReady: 1 }),
+      expect.objectContaining({ fileId: fileRow.id, ocrStatus: 'partial', pagesReady: 1 }),
       expect.objectContaining({ aggregateType: 'file', aggregateId: fileRow.id }),
     );
   });
@@ -263,7 +263,9 @@ describe('FileOcrService', () => {
       contentSha256: 'sha',
     });
 
-    expect(pagesRepo.deleteAllByFileIds).toHaveBeenCalledWith([fileRow.id]);
+    // Перепроверка ADR-0050 происходит под lockFile в той же tx (#1264).
+    expect(pagesRepo.lockFile).toHaveBeenCalledWith(fileRow.id, expect.anything());
+    expect(pagesRepo.deleteAllByFileIds).toHaveBeenCalledWith([fileRow.id], expect.anything());
     expect(pagesRepo.upsertPages).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
@@ -290,13 +292,13 @@ describe('FileOcrService', () => {
     expect(pagesRepo.lockFile).toHaveBeenCalledWith(fileRow.id, expect.anything());
     expect(pagesRepo.markPagesFailed).toHaveBeenCalledWith(fileRow.id, 1, [2], expect.anything());
     expect(pagesRepo.saveExtractSummary).toHaveBeenCalledWith(
-      expect.objectContaining({ ocrStatus: 'ready', ocrError: 'OCR worker timeout' }),
+      expect.objectContaining({ ocrStatus: 'partial', ocrError: 'OCR worker timeout' }),
       expect.anything(),
     );
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       FILE_EVENTS.TEXT_EXTRACTED,
-      expect.objectContaining({ fileId: fileRow.id, ocrStatus: 'ready' }),
+      expect.objectContaining({ fileId: fileRow.id, ocrStatus: 'partial' }),
       expect.objectContaining({ aggregateType: 'file', aggregateId: fileRow.id }),
     );
   });

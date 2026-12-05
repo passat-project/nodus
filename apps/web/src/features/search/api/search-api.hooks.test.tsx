@@ -41,4 +41,13 @@ describe('useSearchResults — общий слой выдачи (#956)', () => {
       { enabled: false },
     );
   });
+
+  it('умный поиск запрашивает limit=25 за один проход (#1264)', () => {
+    renderHook(() => useSearchResults({ q: 'пожарная', mode: 'semantic' }));
+
+    expect(hits).toHaveBeenCalledWith(
+      { q: 'пожарная', mode: 'semantic', sort: 'relevance', limit: 25 },
+      { enabled: true },
+    );
+  });
 });

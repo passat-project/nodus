@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { CHAT_EVENTS, ErrorCode, type ForwardMessagesBody } from '@nodus/contracts';
 
@@ -22,6 +22,12 @@ import {
   type ProjectActor,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
+import { buildForwardDrafts, isConfidentialConversation } from './messages-send-prepare.js';
 import { can, parsePermissions } from '../permissions.js';
 import { MessageDtoMapper } from './message-dto.mapper.js';
 import { addMentionWatchers, mentionTokenIds, resolveMentionTargets } from './mentions.js';
@@ -52,6 +58,9 @@ export class MessageActionsService {
     private readonly threadParticipants: ThreadParticipantsRepository,
     private readonly vault: VaultWriteRepository,
     @Inject(PROJECT_CHAT_READER) private readonly projectChat: ProjectChatReader,
+    // #1264 (ADR-0050): запрет пересылки из конфиденциальных бесед писем/задач наружу.
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   // ===== Пересылка =====
@@ -84,6 +93,17 @@ export class MessageActionsService {
             userId,
           )
         : [];
+    // ADR-0050 (#1264): проверяем конфиденциальность исходной беседы ДО tx (чтобы не
+    // занимать второе соединение пула внутри tx); отказ — ПОСЛЕ проверки членства (без оракула).
+    const sourceConfidential =
+      targetConversationId !== body.sourceConversationId
+        ? await isConfidentialConversation(
+            this.conversations,
+            this.letterChat,
+            this.taskChat,
+            body.sourceConversationId,
+          )
+        : false;
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(targetConversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
@@ -103,6 +123,9 @@ export class MessageActionsService {
       // Членство в исходной беседе обязательно: иначе пересылка читает чужое.
       if (!(await this.conversations.findMembership(body.sourceConversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');
+      }
+      if (sourceConfidential) {
+        throw DomainException.forbidden('Forwarding from confidential conversations is forbidden');
       }
       const conversation = await this.conversations.findTypeAndPermissions(
         targetConversationId,
@@ -146,32 +169,7 @@ export class MessageActionsService {
           'Poll messages cannot be forwarded',
         );
       }
-      type Draft = {
-        text: string;
-        fwd: {
-          conversationId: string;
-          messageId: string;
-          authorId: string;
-          threadRootId: string | null;
-        } | null;
-        sourceId: string | null;
-      };
-      const drafts: Draft[] = [];
-      if (body.comment !== undefined) {
-        drafts.push({ text: body.comment, fwd: null, sourceId: null });
-      }
-      for (const source of sources) {
-        drafts.push({
-          text: source.text,
-          fwd: {
-            conversationId: source.conversationId,
-            messageId: source.id,
-            authorId: source.authorId,
-            threadRootId: source.threadRootId,
-          },
-          sourceId: source.id,
-        });
-      }
+      const drafts = buildForwardDrafts(sources, body.comment);
       if (drafts.length === 0) throw DomainException.notFound('No messages to forward');
 
       // Тред: фиксируем «было ли до нас» до вставок (лок беседы уже сериализовал).

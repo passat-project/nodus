@@ -103,7 +103,11 @@ export function assertZipBudget(buffer: Buffer): void {
   if (count === 0 || count !== declaredEntries || offset !== centralEnd) {
     throw new FileTextError('FILE_TEXT_INVALID');
   }
-  if (compressedTotal === 0 || declaredTotal / compressedTotal > FILE_TEXT_LIMITS.maxZipRatio) {
+  if (
+    compressedTotal === 0 ||
+    declaredTotal / compressedTotal > FILE_TEXT_LIMITS.maxZipRatio ||
+    actualTotal / Math.max(1, buffer.length) > FILE_TEXT_LIMITS.maxZipRatio
+  ) {
     throw new FileTextError('FILE_TEXT_TOO_LARGE');
   }
 }

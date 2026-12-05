@@ -1,0 +1,88 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import {
+  isWorkersDisabled,
+  prepareJobIdForEnqueue,
+  readErrorBodySnippet,
+} from './bullmq-helpers.js';
+
+describe('bullmq-helpers (#1264)', () => {
+  it('isWorkersDisabled распознаёт истинные и ложные значения флага', () => {
+    expect(isWorkersDisabled({})).toBe(false);
+    expect(isWorkersDisabled({ NODUS_WORKERS_DISABLED: '0' })).toBe(false);
+    expect(isWorkersDisabled({ NODUS_WORKERS_DISABLED: 'false' })).toBe(false);
+    expect(isWorkersDisabled({ NODUS_WORKERS_DISABLED: '1' })).toBe(true);
+    expect(isWorkersDisabled({ NODUS_WORKERS_DISABLED: 'TRUE' })).toBe(true);
+    expect(isWorkersDisabled({ NODUS_WORKERS_DISABLED: 'yes' })).toBe(true);
+  });
+
+  it('prepareJobIdForEnqueue удаляет failed и completed (при removeCompleted) и возвращает ready', async () => {
+    const failedJob = {
+      getState: vi.fn(async () => 'failed'),
+      remove: vi.fn(async () => undefined),
+    };
+    const queueFailed = { getJob: vi.fn(async () => failedJob) };
+    expect(await prepareJobIdForEnqueue(queueFailed, 'job-1')).toBe('ready');
+    expect(failedJob.remove).toHaveBeenCalledOnce();
+
+    const completedJob = {
+      getState: vi.fn(async () => 'completed'),
+      remove: vi.fn(async () => undefined),
+    };
+    const queueCompleted = { getJob: vi.fn(async () => completedJob) };
+    expect(await prepareJobIdForEnqueue(queueCompleted, 'job-2', { removeCompleted: false })).toBe(
+      'ready',
+    );
+    expect(completedJob.remove).not.toHaveBeenCalled();
+
+    expect(await prepareJobIdForEnqueue(queueCompleted, 'job-2', { removeCompleted: true })).toBe(
+      'ready',
+    );
+    expect(completedJob.remove).toHaveBeenCalledOnce();
+  });
+
+  it('prepareJobIdForEnqueue возвращает active для выполняющегося и повышает priority для waiting', async () => {
+    const activeJob = {
+      getState: vi.fn(async () => 'active'),
+      remove: vi.fn(async () => undefined),
+    };
+    expect(await prepareJobIdForEnqueue({ getJob: vi.fn(async () => activeJob) }, 'job-a')).toBe(
+      'active',
+    );
+
+    const waitingJob = {
+      getState: vi.fn(async () => 'prioritized'),
+      remove: vi.fn(async () => undefined),
+      opts: { priority: 10 },
+      changePriority: vi.fn(async () => undefined),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => waitingJob) }, 'job-w', {
+        priority: 2,
+      }),
+    ).toBe('reused');
+    expect(waitingJob.changePriority).toHaveBeenCalledWith({ priority: 2 });
+
+    // Более низкий приоритет (большее число) не понижает уже стоящую задачу.
+    waitingJob.changePriority.mockClear();
+    waitingJob.opts.priority = 1;
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => waitingJob) }, 'job-w', {
+        priority: 10,
+      }),
+    ).toBe('reused');
+    expect(waitingJob.changePriority).not.toHaveBeenCalled();
+  });
+
+  it('readErrorBodySnippet сжимает пробелы, обрезает длинный текст и глотает ошибку чтения', async () => {
+    const okResp = new Response('  line1\n\t line2  ', { status: 500 });
+    expect(await readErrorBodySnippet(okResp, 10)).toBe('line1 line…');
+
+    const broken = {
+      text: vi.fn(async () => {
+        throw new Error('stream destroyed');
+      }),
+    } as unknown as Response;
+    expect(await readErrorBodySnippet(broken)).toBe('');
+  });
+});

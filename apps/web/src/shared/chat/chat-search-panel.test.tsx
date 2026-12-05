@@ -43,6 +43,7 @@ const emptyPage = {
 const searchState = vi.hoisted(() => ({
   data: undefined as unknown,
   isFetching: false,
+  isPlaceholderData: false,
   isError: false,
   hasNextPage: false,
   isFetchingNextPage: false,
@@ -91,6 +92,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   searchState.data = undefined;
   searchState.isFetching = false;
+  searchState.isPlaceholderData = false;
   searchState.isError = false;
   searchState.hasNextPage = false;
   searchState.isFetchingNextPage = false;
@@ -169,5 +171,81 @@ describe('ChatSearchPanel — поиск сообщений беседы (#956)'
     mount(true);
     // В режиме «Избранного» серверный поиск сообщений выключен.
     expect(vi.mocked(useSearchHits).mock.calls.every(([, opts]) => !opts?.enabled)).toBe(true);
+  });
+
+  it('«Показать ещё» скрыта на пустом поле, при ошибке и при isPlaceholderData (#1264)', () => {
+    searchState.data = { pages: [{ ...emptyPage, items: [messageHit], total: 1 }] };
+    searchState.hasNextPage = true;
+    const { rerender } = mount();
+
+    // На пустом поле кнопки нет даже при hasNextPage=true (предотвращает 400 VALIDATION_FAILED).
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+
+    searchWith('смета');
+    expect(screen.getByRole('button', { name: 'Показать ещё' })).toBeTruthy();
+
+    // При isPlaceholderData кнопка догрузки скрывается.
+    searchState.isPlaceholderData = true;
+    rerender(
+      <ChatSearchPanel
+        conversationId={CONV}
+        isFavorites={false}
+        active
+        overFiles={false}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+
+    // При isError кнопка догрузки тоже скрывается.
+    searchState.isPlaceholderData = false;
+    searchState.isError = true;
+    rerender(
+      <ChatSearchPanel
+        conversationId={CONV}
+        isFavorites={false}
+        active
+        overFiles={false}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+  });
+
+  it('смена беседы синхронно сбрасывает запрос и не шлёт старый текст в новую беседу (#1264)', async () => {
+    const OTHER_CONV = '99999999-9999-4999-8999-999999999999';
+    searchState.data = { pages: [{ ...emptyPage, items: [messageHit], total: 1 }] };
+    const view = mount();
+
+    searchWith('смета');
+    await waitFor(() => {
+      expect(vi.mocked(useSearchHits).mock.calls.at(-1)).toEqual([
+        expect.objectContaining({ q: 'смета', conversationId: CONV }),
+        { enabled: true },
+      ]);
+    });
+
+    vi.mocked(useSearchHits).mockClear();
+    view.rerender(
+      <ChatSearchPanel
+        conversationId={OTHER_CONV}
+        isFavorites={false}
+        active
+        overFiles={false}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Поле сброшено мгновенно, ни один вызов useSearchHits в новой беседе не включился со старым запросом.
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');
+    const leaked = vi
+      .mocked(useSearchHits)
+      .mock.calls.some(
+        ([req, opts]) => req.conversationId === OTHER_CONV && opts?.enabled && req.q === 'смета',
+      );
+    expect(leaked).toBe(false);
   });
 });

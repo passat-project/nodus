@@ -154,7 +154,8 @@ describe('репозиторий поиска: счётчики и таймау�
       embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
       docLimit: 40,
     });
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    // 4 параметризованных set_config (statement_timeout, iterative_scan, max_scan_tuples, ef_search).
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
     expect(hits).toHaveLength(1);
     expect(hits[0]?.headingSlug).toBe('glava');
 
@@ -175,8 +176,8 @@ describe('репозиторий поиска: счётчики и таймау�
     const docs = await repo.findSemanticDocsByKeys(params(), [
       { sourceType: 'kb_page', sourceId: '33333333-3333-4333-8333-333333333333' },
     ]);
-    // 3 set_config в findVectorCandidates + 1 set_config statement_timeout в findSemanticDocsByKeys.
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
+    // 4 set_config в findVectorCandidates + 1 set_config statement_timeout в findSemanticDocsByKeys.
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(5);
     expect(docs).toHaveLength(1);
   });
 });

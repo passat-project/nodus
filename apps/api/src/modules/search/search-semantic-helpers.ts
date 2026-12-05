@@ -118,18 +118,23 @@ export function buildScoredSemanticEntries(
       rankLex: item.entry.rankLex,
       fileNames,
     });
+    const isAttachmentMatch =
+      matchSource === 'attachment_pdf' || matchSource === 'attachment_image';
+    const headline =
+      isAttachmentMatch && item.vecChunk
+        ? snippetAround(item.vecChunk.content, query)
+        : item.row.body_headline.trim() !== ''
+          ? item.row.body_headline
+          : item.vecChunk
+            ? snippetAround(item.vecChunk.content, query)
+            : item.row.body_headline;
     const enrichedRow: SearchResultRow = {
       ...item.row,
       score_int: Math.round(relevanceScore * 100_000),
       relevance_score: relevanceScore,
       ...(matchSource ? { match_source: matchSource } : {}),
       ...(matchMeta ? { match_meta: matchMeta } : {}),
-      body_headline:
-        item.row.body_headline.trim() !== ''
-          ? item.row.body_headline
-          : item.vecChunk
-            ? snippetAround(item.vecChunk.content, query)
-            : item.row.body_headline,
+      body_headline: headline,
     };
     return {
       item: enrichedRow,

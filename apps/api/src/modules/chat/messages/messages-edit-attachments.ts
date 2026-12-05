@@ -5,12 +5,26 @@
  */
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { CHAT_EVENTS, ErrorCode, MENTION_ALL_ID, type EditMessageBody } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  ErrorCode,
+  MENTION_ALL_ID,
+  type EditMessageBody,
+  type SendMessageBody,
+} from '@nodus/contracts';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { FileTextPurger } from '../../../core/ports/file-text-purger.port.js';
+import type {
+  StickersRepository,
+  StickerAttachmentRow,
+  StickerWithPackRow,
+} from '../stickers/stickers.repository.js';
+import type { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
 import type { AttachmentsRepository } from './attachments.repository.js';
-import type { MessageRow } from './message-row.js';
+import type { ClaimedAttachmentRow, MessageRow } from './message-row.js';
 import type { MessagesRepository } from './messages.repository.js';
+import type { MessagesWriteRepository } from './messages-write.repository.js';
 import { emitAttachmentsOcrRequested } from './messages-send-prepare.js';
 import {
   attachmentKindDelta,
@@ -42,9 +56,9 @@ export async function syncEditAttachments(
   userId: string,
   body: EditMessageBody,
   tx: TransactionClient,
-): Promise<{ changed: boolean; delta: VaultAttachmentDelta }> {
+): Promise<{ changed: boolean; delta: VaultAttachmentDelta; removedFileIds: string[] }> {
   if (body.attachmentIds === undefined && body.attachmentRenames === undefined)
-    return { changed: false, delta: emptyAttachmentDelta() };
+    return { changed: false, delta: emptyAttachmentDelta(), removedFileIds: [] };
   const before = await deps.repo.attachmentsFor([messageId], tx);
   if (before.some((a) => a.kind === 'sticker'))
     throw DomainException.forbidden('Sticker messages cannot be edited');
@@ -66,7 +80,118 @@ export async function syncEditAttachments(
       await emitAttachmentsOcrRequested(deps.eventBus, added, tx);
     }
   }
-  return { changed, delta: attachmentKindDelta(before, after) };
+  const afterFileIds = new Set(after.map((a) => a.fileId));
+  const removedFileIds = [
+    ...new Set(before.map((a) => a.fileId).filter((fileId) => !afterFileIds.has(fileId))),
+  ];
+  return { changed, delta: attachmentKindDelta(before, after), removedFileIds };
+}
+
+/**
+ * Удаляет кэш и постраничный OCR-индекс у отвязанных при правке вложений,
+ * на которые в чате больше не ссылается ни одно живое сообщение (#1264, ADR-0050).
+ */
+export async function purgeOrphanAttachmentsAfterEdit(
+  attachmentsRepo: Partial<Pick<AttachmentsRepository, 'findUnusedFileIds'>>,
+  fileTextPurger: FileTextPurger | undefined,
+  removedFileIds: readonly string[],
+): Promise<void> {
+  if (
+    removedFileIds.length === 0 ||
+    !fileTextPurger ||
+    typeof attachmentsRepo.findUnusedFileIds !== 'function'
+  ) {
+    return;
+  }
+  const orphanFileIds = await attachmentsRepo.findUnusedFileIds(removedFileIds);
+  if (orphanFileIds.length > 0) {
+    await fileTextPurger.purgeByFileIds(orphanFileIds);
+  }
+}
+
+/**
+ * Привязывает вложения при отправке сообщения (стикер или claim трея), отмечает голосовые
+ * на авто-транскрибацию и ставит PDF/DOCX/картинки в фоновый OCR в той же tx (I5, #1250).
+ */
+export async function attachSendFiles(
+  deps: {
+    stickersRepo: Pick<StickersRepository, 'insertAttachmentForMessage'>;
+    writes: Pick<MessagesWriteRepository, 'claimAttachments'>;
+    voiceTranscribe?: Pick<VoiceTranscribeService, 'markPendingForSend'>;
+    eventBus: Pick<EventBus, 'emit'>;
+  },
+  input: {
+    messageId: string;
+    userId: string;
+    body: SendMessageBody;
+    isPoll: boolean;
+    stickerHit: StickerWithPackRow | null;
+    skipOcr: boolean;
+  },
+  tx: TransactionClient,
+): Promise<(ClaimedAttachmentRow | StickerAttachmentRow)[]> {
+  if (input.isPoll) return [];
+  const claimed: (ClaimedAttachmentRow | StickerAttachmentRow)[] = input.stickerHit
+    ? [
+        await deps.stickersRepo.insertAttachmentForMessage(
+          input.messageId,
+          input.userId,
+          input.stickerHit,
+          input.stickerHit.pack,
+          tx,
+        ),
+      ]
+    : await deps.writes.claimAttachments(
+        input.messageId,
+        input.body.attachmentIds ?? [],
+        input.userId,
+        tx,
+        input.body.attachmentRenames ?? [],
+      );
+  const attachments =
+    deps.voiceTranscribe && input.stickerHit === null
+      ? await deps.voiceTranscribe.markPendingForSend(claimed as ClaimedAttachmentRow[], tx)
+      : claimed;
+  if (!input.skipOcr && input.stickerHit === null && attachments.length > 0) {
+    await emitAttachmentsOcrRequested(deps.eventBus, attachments as ClaimedAttachmentRow[], tx);
+  }
+  return attachments;
+}
+
+/**
+ * Публикует доменное событие `chat.message_sent` в транзакции отправки (вынесено из MessagesService, I5).
+ */
+export async function emitMessageSentEvent(
+  eventBus: Pick<EventBus, 'emit'>,
+  tx: TransactionClient,
+  input: {
+    conversationId: string;
+    inserted: MessageRow;
+    userId: string;
+    threadRootId: string | null;
+    urgent: boolean;
+    mentionMatches: readonly string[];
+    payloadMessage: unknown;
+  },
+): Promise<void> {
+  const { conversationId, inserted, userId, threadRootId, urgent, mentionMatches, payloadMessage } =
+    input;
+  await eventBus.emit(
+    tx,
+    CHAT_EVENTS.MESSAGE_SENT,
+    {
+      conversationId,
+      messageId: inserted.id,
+      seq: Number(inserted.seq),
+      authorId: userId,
+      threadRootId,
+      forwarded: false,
+      urgent,
+      mentionedUserIds: mentionMatches,
+      ...(payloadMessage ? { message: payloadMessage } : {}),
+    },
+    { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+  );
 }
 
 /**

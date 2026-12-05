@@ -98,6 +98,27 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
   });
 }
 
+/** Собирает склеенные выдержки текста по `file_id` с обрезкой до `maxCharsPerFile` (#1264). */
+export function groupFileTextExcerpts(
+  rows: readonly { file_id: string; text: string }[],
+  maxCharsPerFile: number,
+): { fileId: string; excerpt: string }[] {
+  const byFile = new Map<string, string[]>();
+  for (const row of rows) {
+    const clean = row.text.trim();
+    if (!clean) continue;
+    const list = byFile.get(row.file_id) ?? [];
+    list.push(clean);
+    byFile.set(row.file_id, list);
+  }
+  const result: { fileId: string; excerpt: string }[] = [];
+  for (const [fileId, parts] of byFile) {
+    const joined = parts.join('\n').slice(0, maxCharsPerFile).trim();
+    if (joined.length > 0) result.push({ fileId, excerpt: joined });
+  }
+  return result;
+}
+
 /** Строка кэша `file_text_extracts` → ответ контракта `FileTextResponse`. */
 export function extractRowToResponse(
   file: FileObjectRow,

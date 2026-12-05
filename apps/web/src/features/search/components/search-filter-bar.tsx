@@ -22,6 +22,7 @@ export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types']
   return (
     <div
       role="toolbar"
+      data-no-scrollbar
       aria-label={ui.search.filters.panel}
       className="flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-border/70 px-5 pb-3"
     >

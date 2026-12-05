@@ -5,6 +5,7 @@ import type { SearchHit } from '@nodus/contracts';
 
 const mocks = vi.hoisted(() => ({
   openCardViaBridge: vi.fn(),
+  replaceTopMessengerCard: vi.fn(() => false),
   stageMessengerConversation: vi.fn(),
   stageMessengerThread: vi.fn(),
   navigate: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('../../../shared/lib/card-bridge.js', () => ({
   openCardViaBridge: mocks.openCardViaBridge,
+  replaceTopMessengerCard: mocks.replaceTopMessengerCard,
 }));
 vi.mock('../../../shared/chat/messenger-nav.js', () => ({
   stageMessengerConversation: mocks.stageMessengerConversation,
@@ -61,6 +63,8 @@ const message = (threadRootId: string | null) =>
 
 beforeEach(() => {
   mocks.openCardViaBridge.mockReset();
+  mocks.replaceTopMessengerCard.mockReset();
+  mocks.replaceTopMessengerCard.mockReturnValue(false);
   mocks.stageMessengerConversation.mockReset();
   mocks.stageMessengerThread.mockReset();
   mocks.navigate.mockReset();
@@ -100,12 +104,35 @@ describe('открытие результата поиска (#952 Р12)', () =>
     });
   });
 
-  it('сообщение основной ленты — без тред-пристойки', () => {
+  it('сообщение основной ленты сбрасывает тред (threadRootId=null) при открытии новой карточки (#1264)', () => {
     const { result } = renderHook(() => useOpenSearchHit());
-    act(() => result.current(message(null)));
+    const hit = message(null);
+    act(() => result.current(hit));
     expect(mocks.stageMessengerConversation).toHaveBeenCalledTimes(1);
-    expect(mocks.stageMessengerThread).not.toHaveBeenCalled();
+    expect(mocks.replaceTopMessengerCard).toHaveBeenCalledWith({
+      conversationId: hit.meta.conversationId,
+      threadRootId: null,
+    });
+    expect(mocks.stageMessengerThread).toHaveBeenCalledWith(hit.meta.conversationId, null);
+    expect(mocks.openCardViaBridge).toHaveBeenCalledWith({
+      kind: 'messenger',
+      id: hit.meta.conversationId,
+    });
     expect(useJumpStore.getState().target?.threadRootId).toBeNull();
+  });
+
+  it('при уже открытом мессенджере подменяет верхнюю карточку через replaceTopMessengerCard (#1264)', () => {
+    mocks.replaceTopMessengerCard.mockReturnValue(true);
+    const { result } = renderHook(() => useOpenSearchHit());
+    const hit = message('44444444-4444-4444-8444-444444444444');
+    act(() => result.current(hit));
+    expect(mocks.stageMessengerConversation).toHaveBeenCalledWith(hit.meta.conversationId);
+    expect(mocks.replaceTopMessengerCard).toHaveBeenCalledWith({
+      conversationId: hit.meta.conversationId,
+      threadRootId: '44444444-4444-4444-8444-444444444444',
+    });
+    expect(mocks.openCardViaBridge).not.toHaveBeenCalled();
+    expect(mocks.stageMessengerThread).not.toHaveBeenCalled();
   });
 
   it('письмо/проект/сотрудник открываются своими карточками', () => {

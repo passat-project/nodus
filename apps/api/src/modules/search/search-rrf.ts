@@ -157,18 +157,35 @@ function stripSnippetMarkers(text: string): string {
   return text.replaceAll(SEARCH_SNIPPET_START, '').replaceAll(SEARCH_SNIPPET_END, '');
 }
 
+/** Извлекает реквизит-идентификатор сущности (`ПП-123`, `regNumber`, `code`) для кросс-энкодера (#1264). */
+function extractRefIdentifier(payload: Record<string, unknown> | undefined): string {
+  if (!payload) return '';
+  const parts: string[] = [];
+  const num = payload['number'];
+  if (typeof num === 'number' || typeof num === 'string') parts.push(`ПП-${num}`);
+  const reg = payload['regNumber'];
+  if (typeof reg === 'string' && reg.trim()) parts.push(reg.trim());
+  const code = payload['code'];
+  if (typeof code === 'string' && code.trim()) parts.push(code.trim());
+  return parts.join(' · ');
+}
+
 /**
  * Собирает компактный живой текст кандидата (≤ 1 500 знаков) для кросс-энкодера `bge-reranker-v2-m3`:
- * заголовок + контекст чанка + лучший векторный чанк или очищенный сниппет/тело документа.
+ * реквизит/номер + заголовок + контекст чанка + лучший векторный чанк или очищенный сниппет/тело документа.
  */
 export function buildRerankPassage(
-  doc: Pick<SearchResultRow, 'title' | 'body' | 'body_headline'>,
+  doc: Pick<SearchResultRow, 'title' | 'body' | 'body_headline'> & {
+    payload?: Record<string, unknown>;
+  },
   vecChunk: VectorCandidateChunk | undefined,
 ): string {
   const parts: string[] = [];
   const title = doc.title.trim();
   const prefix = vecChunk?.contextPrefix?.trim() ?? '';
+  const refId = extractRefIdentifier(doc.payload);
   if (prefix) parts.push(prefix);
+  if (refId && !prefix.includes(refId) && !title.includes(refId)) parts.push(refId);
   if (title && !prefix.includes(title)) parts.push(title);
 
   const mainText = vecChunk?.content?.trim()

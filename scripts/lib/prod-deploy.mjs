@@ -2,8 +2,39 @@
 // проверка абсолютности путей, валидация профилей (в т.ч. `caddy`), сборка
 // аргументов compose и смока. Без fs и процессов — для юнит-тестов.
 
-/** Базовые контейнеры портала, здоровье которых обязательно на каждой выкатке. */
-const CORE_HEALTH_CONTAINERS = ['nodus_web', 'nodus_api', 'nodus_gateway'];
+/** Базовые контейнеры портала, здоровье которых обязательно на каждой выкатке (#1264). */
+const CORE_HEALTH_CONTAINERS = [
+  'nodus_postgres',
+  'nodus_redis',
+  'nodus_minio',
+  'nodus_gotenberg',
+  'nodus_web',
+  'nodus_api',
+  'nodus_gateway',
+];
+
+/**
+ * Список собственных GHCR-образов Nodus (с меткой `org.opencontainers.image.revision`),
+ * которые нужно забрать, сверить по коммиту и запинить по RepoDigest для данной выкатки (#1264).
+ * Параметр `composeProdText` позволяет безопасно откатываться на старые теги до появления
+ * отдельных образов `nodus-postgres` / `nodus-ocr`.
+ */
+export function resolveDeployServices(profiles = [], composeProdText) {
+  const hasServiceImage = (imageName) =>
+    typeof composeProdText !== 'string' || composeProdText.includes(`nodus-${imageName}:`);
+  const services = [
+    { container: 'nodus_web', image: 'web', composeService: 'web' },
+    { container: 'nodus_api', image: 'api', composeService: 'api' },
+    { container: 'nodus_gateway', image: 'gateway', composeService: 'gateway' },
+  ];
+  if (hasServiceImage('postgres')) {
+    services.push({ container: 'nodus_postgres', image: 'postgres', composeService: 'postgres' });
+  }
+  if (profiles.includes('ai-ocr') && hasServiceImage('ocr')) {
+    services.push({ container: 'nodus_ocr', image: 'ocr', composeService: 'ocr' });
+  }
+  return services;
+}
 
 /** Разбор `.env` в объект: `KEY=value`, кавычки снимаются, комментарии пропускаются. */
 export function parseEnv(text) {
@@ -78,10 +109,15 @@ export function validateProdEnv(env, envPath) {
   return profiles;
 }
 
-/** Контейнеры, чьё состояние `healthy` обязательно до перехода к смоку. */
-export function resolveHealthContainers(profiles = []) {
-  const containers = CORE_HEALTH_CONTAINERS.slice();
+/** Контейнеры, чьё состояние `healthy` обязательно до перехода к смоку (#1264). */
+export function resolveHealthContainers(profiles = [], { hasGotenbergHealth = true } = {}) {
+  const containers = hasGotenbergHealth
+    ? CORE_HEALTH_CONTAINERS.slice()
+    : CORE_HEALTH_CONTAINERS.filter((name) => name !== 'nodus_gotenberg');
   if (profiles.includes('caddy')) containers.push('nodus_caddy');
+  if (profiles.includes('ai-ocr')) containers.push('nodus_ocr');
+  if (profiles.includes('ai-stt')) containers.push('nodus_stt');
+  if (profiles.includes('ai-search')) containers.push('nodus_embed', 'nodus_rerank');
   return containers;
 }
 

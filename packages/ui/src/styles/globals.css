@@ -523,22 +523,23 @@
   box-shadow: var(--frame-shadow);
 }
 
-/* Тонкая фиолетово-индиго градиентная окантовка окна Ctrl+K в результатах Умного поиска (#1259):
+/* Тонкая фиолетово-индиго градиентная окантовка окна Ctrl+K в результатах Умного поиска (#1259, #1264):
+   толщина рамки строго 1px (как у обычного border-border — нулевой сдвиг раскладки),
    внутри окно остаётся плоским (--popover), а по кромке проходит тонкий градиент и мягкое свечение
    на токенах --tone-violet и --primary (вердикт владельца 05.12.2026). */
 @utility search-smart-frame {
-  border: 1.5px solid transparent;
+  border: 1px solid transparent;
   background:
     linear-gradient(var(--popover), var(--popover)) padding-box,
     linear-gradient(
         135deg,
-        color-mix(in oklch, var(--tone-violet) 82%, transparent),
-        color-mix(in oklch, var(--primary) 88%, transparent) 48%,
-        color-mix(in oklch, var(--tone-violet) 68%, var(--primary) 32%)
+        color-mix(in oklch, var(--tone-violet) 86%, transparent),
+        color-mix(in oklch, var(--primary) 92%, transparent) 48%,
+        color-mix(in oklch, var(--tone-violet) 72%, var(--primary) 28%)
       )
       border-box;
   box-shadow:
-    0 0 0 1px color-mix(in oklch, var(--tone-violet) 22%, transparent),
+    0 0 0 1px color-mix(in oklch, var(--tone-violet) 28%, transparent),
     0 18px 46px -14px color-mix(in oklch, var(--tone-violet) 32%, transparent),
     0 0 28px -6px color-mix(in oklch, var(--primary) 26%, transparent);
 }

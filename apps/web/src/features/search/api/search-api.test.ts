@@ -1,11 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InfiniteData } from '@tanstack/react-query';
 import type { SearchHit, SearchResponse } from '@nodus/contracts';
 
-import { searchHits, searchMeta, searchPath, searchRequestOf } from './search-api.js';
+import {
+  SEARCH_SEMANTIC_PAGE_SIZE,
+  searchHits,
+  searchMeta,
+  searchPath,
+  searchRequestOf,
+} from './search-api.js';
 
-describe('запрос поиска: стор → wire (#952)', () => {
-  it('period переводится в from по UTC-дню, types — строкой через запятую', () => {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('запрос поиска: стор → wire (#952, #1264)', () => {
+  it('period переводится в from по локальному дню, types — строкой через запятую', () => {
     const request = searchRequestOf({
       q: '  труба  ',
       types: ['task', 'letter'],
@@ -36,12 +46,22 @@ describe('запрос поиска: стор → wire (#952)', () => {
     expect(searchPath({ ...request, cursor: '20' })).toContain('cursor=20');
   });
 
-  it('mode=semantic и spaceIds передаются в query string (#1252)', () => {
+  it('mode=semantic передаёт limit=25 (весь топ реранкера за 1 запрос) и spaceIds (#1252, #1264)', () => {
     const spaceId = '50000000-0000-4000-8000-000000000001';
     const request = searchRequestOf({ q: 'пожарная', mode: 'semantic', spaceIds: [spaceId] });
+    expect(request.limit).toBe(SEARCH_SEMANTIC_PAGE_SIZE);
     const params = new URLSearchParams(searchPath(request).split('?')[1]);
     expect(params.get('mode')).toBe('semantic');
+    expect(params.get('limit')).toBe('25');
     expect(params.get('spaceIds')).toBe(spaceId);
+  });
+
+  it('period=day («Сегодня») вычисляет локальную сегодняшнюю дату (0 дней назад, #1264)', () => {
+    vi.useFakeTimers();
+    // 00:30 локального времени — в UTC+3 это ещё вчерашний UTC-день, но фильтр обязан брать локальное сегодня.
+    vi.setSystemTime(new Date(2026, 11, 5, 0, 30, 0));
+    const request = searchRequestOf({ q: 'смета', period: 'day' });
+    expect(request.from).toBe('2026-12-05');
   });
 
   it('conversationId попадает в путь поиска внутри чата (#956)', () => {
@@ -111,5 +131,37 @@ describe('запрос поиска: стор → wire (#952)', () => {
       totalCapped: false,
       tookMs: null,
     });
+
+    // Деградация на второй странице также поднимает degradedToInstant (#1264).
+    const multiPage = {
+      pages: [
+        {
+          items: [],
+          nextCursor: 'c2',
+          total: 25,
+          totalCapped: false,
+          facets: { types: {} },
+          tookMs: 120,
+          hint: null,
+          mode: 'semantic',
+          semanticAvailable: true,
+          degradedToInstant: false,
+        },
+        {
+          items: [],
+          nextCursor: null,
+          total: 25,
+          totalCapped: false,
+          facets: { types: {} },
+          tookMs: 40,
+          hint: null,
+          mode: 'instant',
+          semanticAvailable: true,
+          degradedToInstant: true,
+        },
+      ],
+      pageParams: [null, 'c2'],
+    } as unknown as InfiniteData<SearchResponse>;
+    expect(searchMeta(multiPage).degradedToInstant).toBe(true);
   });
 });

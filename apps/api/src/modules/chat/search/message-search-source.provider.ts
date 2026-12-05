@@ -90,11 +90,20 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
   }
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return [];
     const rows = await this.prisma.message.findMany({
-      where: { id: { in: [...new Set(ids)] } },
+      where: { id: { in: uniqueIds } },
       select: messageSelect,
     });
-    return this.toDocumentsBatch(rows);
+    const docs = await this.toDocumentsBatch(rows);
+    const foundIds = new Set(rows.map((row) => row.id));
+    for (const id of uniqueIds) {
+      if (!foundIds.has(id)) {
+        docs.push({ type: 'message', id, deleted: true, sourceUpdatedAt: new Date() });
+      }
+    }
+    return docs;
   }
 
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {
@@ -136,14 +145,21 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
           .filter((id): id is string => typeof id === 'string' && id.length > 0),
       ),
     ];
-    const [confidentialLetters, confidentialTasks] = await Promise.all([
-      this.letterChat && letterIds.length > 0
-        ? this.letterChat.textDeniedLetterIds(letterIds)
-        : Promise.resolve(new Set<string>()),
-      this.taskChat?.confidentialTaskIds && taskIds.length > 0
-        ? this.taskChat.confidentialTaskIds(taskIds)
-        : Promise.resolve(new Set<string>()),
-    ]);
+    const [confidentialLetters, deletedLetters, confidentialTasks, deletedTasks] =
+      await Promise.all([
+        this.letterChat && letterIds.length > 0
+          ? this.letterChat.textDeniedLetterIds(letterIds)
+          : Promise.resolve(new Set<string>()),
+        this.letterChat?.deletedLetterIds && letterIds.length > 0
+          ? this.letterChat.deletedLetterIds(letterIds)
+          : Promise.resolve(new Set<string>()),
+        this.taskChat?.confidentialTaskIds && taskIds.length > 0
+          ? this.taskChat.confidentialTaskIds(taskIds)
+          : Promise.resolve(new Set<string>()),
+        this.taskChat?.deletedTaskIds && taskIds.length > 0
+          ? this.taskChat.deletedTaskIds(taskIds)
+          : Promise.resolve(new Set<string>()),
+      ]);
 
     const ocrFileIds = [
       ...new Set(
@@ -151,9 +167,9 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
           .filter((row) => {
             if (row.deletedAt !== null || row.obliterated) return false;
             const lid = row.conversation?.type === 'letter' ? row.conversation.letterId : null;
-            if (lid && confidentialLetters.has(lid)) return false;
+            if (lid && (confidentialLetters.has(lid) || deletedLetters.has(lid))) return false;
             const tid = row.conversation?.type === 'task' ? row.conversation.taskId : null;
-            if (tid && confidentialTasks.has(tid)) return false;
+            if (tid && (confidentialTasks.has(tid) || deletedTasks.has(tid))) return false;
             return true;
           })
           .flatMap((row) => collectOcrAttachmentFileIds(row.attachments)),
@@ -167,7 +183,12 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
       excerptRows.map((entry) => [entry.fileId, entry.excerpt]),
     );
     return rows.flatMap((row) =>
-      toDocuments(row, excerpts, confidentialLetters, confidentialTasks),
+      toDocuments(row, excerpts, {
+        confidentialLetters,
+        deletedLetters,
+        confidentialTasks,
+        deletedTasks,
+      }),
     );
   }
 }
@@ -192,11 +213,18 @@ function collectOcrAttachmentFileIds(
   return result;
 }
 
+/** Множества статусов родительских писем/задач для разделения tombstones и ADR-0050 (#1264). */
+interface ParentPrivacySets {
+  confidentialLetters: ReadonlySet<string>;
+  deletedLetters: ReadonlySet<string>;
+  confidentialTasks: ReadonlySet<string>;
+  deletedTasks: ReadonlySet<string>;
+}
+
 function toDocuments(
   row: MessageRow,
   excerpts: ReadonlyMap<string, string>,
-  confidentialLetters: ReadonlySet<string>,
-  confidentialTasks: ReadonlySet<string>,
+  parents: ParentPrivacySets,
 ): SearchSourceDocument[] {
   if (row.deletedAt !== null || row.obliterated) {
     const at = row.deletedAt ?? row.editedAt ?? row.createdAt;
@@ -204,9 +232,23 @@ function toDocuments(
   }
   const letterId = row.conversation?.type === 'letter' ? row.conversation.letterId : null;
   const taskId = row.conversation?.type === 'task' ? row.conversation.taskId : null;
+  // Сообщения удалённых писем и задач полностью выводятся из индекса (tombstone, #1264).
+  const isParentDeleted =
+    (letterId !== null && parents.deletedLetters.has(letterId)) ||
+    (taskId !== null && parents.deletedTasks.has(taskId));
+  if (isParentDeleted) {
+    return [
+      {
+        type: 'message',
+        id: row.id,
+        deleted: true,
+        sourceUpdatedAt: row.editedAt ?? row.createdAt,
+      },
+    ];
+  }
   const isConfidential =
-    (letterId !== null && confidentialLetters.has(letterId)) ||
-    (taskId !== null && confidentialTasks.has(taskId));
+    (letterId !== null && parents.confidentialLetters.has(letterId)) ||
+    (taskId !== null && parents.confidentialTasks.has(taskId));
   // ADR-0050: для сообщений чата конфиденциального письма или задачи OCR-текст вложений и
   // `attachmentFileIds` полностью исключаются из индекса поиска.
   const attachmentFileIds = isConfidential ? [] : collectOcrAttachmentFileIds(row.attachments);

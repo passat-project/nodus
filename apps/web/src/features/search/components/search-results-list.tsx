@@ -1,3 +1,4 @@
+import { Loader2 } from 'lucide-react';
 import type { SearchHint, SearchHit } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -83,12 +84,7 @@ export function SearchResultsList({
   };
 
   return (
-    <div
-      id="search-results-listbox"
-      role="listbox"
-      aria-label={ui.search.resultsHeading}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-3 py-2"
-    >
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-3 py-2">
       {trimmedQuery === '' ? (
         <SearchStartState recentItems={recentItems} onPickRecent={onPickRecent} />
       ) : null}
@@ -114,24 +110,38 @@ export function SearchResultsList({
 
       {!isError && !showSemanticSkeleton && hits.length > 0 ? (
         <div className="flex flex-col gap-1">
-          {showTopHit ? (
-            <div className="mb-2 flex flex-col gap-1.5 pt-0.5">
-              <span className="px-2.5 text-[11px] font-semibold tracking-[0.08em] text-primary uppercase">
-                {ui.search.topHit}
+          {/* role="listbox" вешаем строго на список опций выдачи (без пустых экранов и кнопки догрузки, #1264). */}
+          <div
+            id="search-results-listbox"
+            role="listbox"
+            aria-label={ui.search.resultsHeading}
+            className="flex flex-col gap-1"
+          >
+            {showTopHit ? (
+              <div role="presentation" className="mb-2 flex flex-col gap-1.5 pt-0.5">
+                <span
+                  aria-hidden="true"
+                  className="px-2.5 text-[11px] font-semibold tracking-[0.08em] text-primary uppercase"
+                >
+                  {ui.search.topHit}
+                </span>
+                {renderOption(hits[0]!, 0, true)}
+              </div>
+            ) : null}
+
+            {showTopHit && hits.length > 1 ? (
+              <span
+                aria-hidden="true"
+                className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+              >
+                {ui.search.resultsHeading}
               </span>
-              {renderOption(hits[0]!, 0, true)}
-            </div>
-          ) : null}
+            ) : null}
 
-          {showTopHit && hits.length > 1 ? (
-            <span className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-              {ui.search.resultsHeading}
-            </span>
-          ) : null}
-
-          {hits
-            .slice(showTopHit ? 1 : 0)
-            .map((hit, idx) => renderOption(hit, showTopHit ? idx + 1 : idx, false))}
+            {hits
+              .slice(showTopHit ? 1 : 0)
+              .map((hit, idx) => renderOption(hit, showTopHit ? idx + 1 : idx, false))}
+          </div>
 
           {hasNextPage ? (
             <div className="pt-2 pb-1">
@@ -139,11 +149,14 @@ export function SearchResultsList({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="w-full text-[13px] text-muted-foreground hover:text-foreground"
+                className="w-full gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
                 disabled={isFetchingNextPage}
                 onClick={onFetchNextPage}
               >
-                {ui.search.showMore}
+                {isFetchingNextPage ? (
+                  <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+                ) : null}
+                <span>{ui.search.showMore}</span>
               </Button>
             </div>
           ) : null}

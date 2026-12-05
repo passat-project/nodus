@@ -1,7 +1,8 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 
+import { prepareJobIdForEnqueue } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -33,14 +34,18 @@ export class DerivativesQueue implements OnModuleDestroy {
   }
 
   /** jobId = deriv-<fileId>-v<version> — идемпотентность: повторная
-   * постановка (ретрай сообщения, backfill) не плодит дубли. */
+   * постановка (ретрай сообщения, backfill) не плодит дубли, а после
+   * сбоя конвертера прошлый failed-job с тем же id зачищается (#1264). */
   async enqueuePdf(fileId: string, version: number): Promise<void> {
+    const jobId = `deriv-${fileId}-v${version}`;
     try {
+      const action = await prepareJobIdForEnqueue(this.queue, jobId, { removeCompleted: false });
+      if (action !== 'ready') return;
       await this.queue.add(
         'pdf',
         { fileId, version },
         {
-          jobId: `deriv-${fileId}-v${version}`,
+          jobId,
           attempts: 3,
           backoff: { type: 'exponential', delay: 30_000 },
           removeOnComplete: 100,

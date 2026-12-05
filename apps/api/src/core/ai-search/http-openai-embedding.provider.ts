@@ -1,5 +1,6 @@
 import type { AiSearchPriorityGatePort } from '../ports/ai-search-priority-gate.port.js';
 import type { EmbeddingProvider } from '../ports/embedding-provider.port.js';
+import { readErrorBodySnippet } from '../redis/bullmq-helpers.js';
 import { readBoundedResponseText, truncateAndNormalizeVector } from './vector-math.js';
 
 /** Потолок размера HTTP-ответа `/v1/embeddings` (16 МБ — защита от OOM при батче). */
@@ -116,7 +117,10 @@ export class HttpOpenAiEmbeddingProvider implements EmbeddingProvider {
     });
 
     if (!response.ok) {
-      throw new Error(`Embedding server responded with HTTP ${response.status}`);
+      const detail = await readErrorBodySnippet(response);
+      throw new Error(
+        `Embedding server responded with HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
+      );
     }
 
     const rawText = await readBoundedResponseText(

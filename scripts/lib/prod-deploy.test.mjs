@@ -9,6 +9,7 @@ import {
   isAbsoluteHostPath,
   parseEnv,
   replaceEnvValue,
+  resolveDeployServices,
   resolveHealthContainers,
   validateProdEnv,
 } from './prod-deploy.mjs';
@@ -162,18 +163,56 @@ test('validateProdEnv требует абсолютный NODUS_CADDYFILE тол
   );
 });
 
-test('resolveHealthContainers добавляет nodus_caddy при профиле caddy', () => {
+test('resolveHealthContainers включает инфраструктуру и активные профили (caddy, ИИ)', () => {
   assert.deepEqual(resolveHealthContainers(['office', 'tunnel']), [
+    'nodus_postgres',
+    'nodus_redis',
+    'nodus_minio',
+    'nodus_gotenberg',
     'nodus_web',
     'nodus_api',
     'nodus_gateway',
   ]);
-  assert.deepEqual(resolveHealthContainers(['office', 'caddy']), [
+  assert.deepEqual(resolveHealthContainers(['office', 'caddy', 'ai-ocr', 'ai-stt', 'ai-search']), [
+    'nodus_postgres',
+    'nodus_redis',
+    'nodus_minio',
+    'nodus_gotenberg',
     'nodus_web',
     'nodus_api',
     'nodus_gateway',
     'nodus_caddy',
+    'nodus_ocr',
+    'nodus_stt',
+    'nodus_embed',
+    'nodus_rerank',
   ]);
+  assert.deepEqual(resolveHealthContainers(['office'], { hasGotenbergHealth: false }), [
+    'nodus_postgres',
+    'nodus_redis',
+    'nodus_minio',
+    'nodus_web',
+    'nodus_api',
+    'nodus_gateway',
+  ]);
+});
+
+test('resolveDeployServices включает postgres и ocr по профилям и поддерживает откат на старый kit', () => {
+  assert.deepEqual(
+    resolveDeployServices(['office', 'caddy', 'ai-ocr']).map((s) => s.image),
+    ['web', 'api', 'gateway', 'postgres', 'ocr'],
+  );
+  assert.deepEqual(
+    resolveDeployServices(['office', 'caddy']).map((s) => s.image),
+    ['web', 'api', 'gateway', 'postgres'],
+  );
+  // Старый compose.prod.yaml без nodus-postgres и nodus-ocr
+  assert.deepEqual(
+    resolveDeployServices(['office', 'ai-ocr'], 'nodus-web:1\nnodus-api:1\nnodus-gateway:1').map(
+      (s) => s.image,
+    ),
+    ['web', 'api', 'gateway'],
+  );
 });
 
 test('buildSmokeArgs учитывает CLI-флаг, NODUS_PUBLIC_URL и --allow-no-desktop', () => {

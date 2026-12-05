@@ -100,8 +100,8 @@ describe('SearchChunksRepository (#1251)', () => {
       limit: Number.NaN,
       efSearch: Number.POSITIVE_INFINITY,
     });
-    // Три параметризованных вызова `SELECT set_config(...)` без `$executeRawUnsafe`.
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    // 4 параметризованных вызова `SELECT set_config(...)` (timeout, iterative_scan, max_scan_tuples, ef_search).
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
     expect(hits).toEqual([
       {
         pageId: 'p-1',

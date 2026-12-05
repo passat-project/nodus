@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 from types import SimpleNamespace
 import unittest
@@ -14,6 +15,7 @@ import numpy as np
 from fastapi import HTTPException
 from PIL import Image
 
+import app as ocr_app
 from app import verify_auth_header
 from config import load_config
 from engine import OcrEngine
@@ -53,6 +55,33 @@ class TilingAndSecurityTests(unittest.TestCase):
             for p in iter_image_pages(buf.getvalue(), max_pages=10, max_side=2000, max_pixels=10_000_000)
         ]
         self.assertEqual(pages, [1, 2])
+
+    def test_iter_image_pages_limits_animated_webp_to_single_frame(self) -> None:
+        """Анимированный WebP (не TIFF/HEIC) должен отдавать только первый кадр (#1264)."""
+        buf = io.BytesIO()
+        frame1 = Image.new("RGB", (120, 80), color="white")
+        frame2 = Image.new("RGB", (120, 80), color="red")
+        frame3 = Image.new("RGB", (120, 80), color="blue")
+        frame1.save(buf, format="WEBP", save_all=True, append_images=[frame2, frame3])
+        pages = [
+            p.page
+            for p in iter_image_pages(buf.getvalue(), max_pages=10, max_side=2000, max_pixels=10_000_000)
+        ]
+        self.assertEqual(pages, [1])
+
+    def test_health_returns_503_before_ready_and_200_after(self) -> None:
+        """Эндпоинт /health обязан возвращать 503 до загрузки ONNX-моделей и 200 после (#1264)."""
+        prev_ready = ocr_app.engine._ready
+        try:
+            ocr_app.engine._ready = False
+            resp_starting = asyncio.run(ocr_app.health())
+            self.assertEqual(resp_starting.status_code, 503)
+
+            ocr_app.engine._ready = True
+            resp_ok = asyncio.run(ocr_app.health())
+            self.assertEqual(resp_ok.status_code, 200)
+        finally:
+            ocr_app.engine._ready = prev_ready
 
     def test_iter_image_pages_rejects_decompression_bomb_before_decode(self) -> None:
         buf = io.BytesIO()

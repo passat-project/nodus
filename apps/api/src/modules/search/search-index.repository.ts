@@ -92,10 +92,9 @@ export class SearchIndexRepository {
     return this.prisma.searchDocument.count();
   }
 
-  /** Пустой массив — `ARRAY[]::uuid[]` (Prisma.join на пустом списке дал бы
-   *  невалидный SQL). */
+  /** Единый array-параметр `$1::uuid[]` (#1264). */
   private uuidArray(ids: readonly string[]): Prisma.Sql {
     if (ids.length === 0) return Prisma.sql`ARRAY[]::uuid[]`;
-    return Prisma.sql`ARRAY[${Prisma.join(ids)}]::uuid[]`;
+    return Prisma.sql`${[...ids]}::uuid[]`;
   }
 }

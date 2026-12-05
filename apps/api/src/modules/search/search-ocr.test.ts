@@ -4,8 +4,8 @@ import { FILE_EVENTS } from '@nodus/contracts';
 import { SearchIndexRunner } from './search-index.handlers.js';
 import { SearchIndexService } from './search-index.service.js';
 
-describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246, #1250)', () => {
-  it('переиндексирует письма, сообщения чата и статьи БЗ по file.text_extracted и пропускает при pagesReady=0', async () => {
+describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246, #1250, #1264)', () => {
+  it('переиндексирует письма, сообщения чата и статьи БЗ по file.text_extracted (в т.ч. при pagesReady=0)', async () => {
     const repo = { apply: vi.fn(async () => undefined), remove: vi.fn(async () => undefined) };
     const letterProvider = {
       searchSourceType: 'letter' as const,
@@ -41,6 +41,8 @@ describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246
     expect(messageProvider.loadByFile).toHaveBeenCalledWith('f1');
     expect(kbProvider.loadByFile).toHaveBeenCalledWith('f1');
 
+    // При pagesReady=0 (например, новая версия файла без распознанного текста) индекс
+    // также обязан обновиться, чтобы вымести устаревшие чанки прошлой версии (#1264).
     letterProvider.loadByFile.mockClear();
     messageProvider.loadByFile.mockClear();
     kbProvider.loadByFile.mockClear();
@@ -53,8 +55,8 @@ describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246
       payload: { fileId: 'f2', pagesReady: 0 },
       createdAt: new Date().toISOString(),
     });
-    expect(letterProvider.loadByFile).not.toHaveBeenCalled();
-    expect(messageProvider.loadByFile).not.toHaveBeenCalled();
-    expect(kbProvider.loadByFile).not.toHaveBeenCalled();
+    expect(letterProvider.loadByFile).toHaveBeenCalledWith('f2');
+    expect(messageProvider.loadByFile).toHaveBeenCalledWith('f2');
+    expect(kbProvider.loadByFile).toHaveBeenCalledWith('f2');
   });
 });

@@ -24,10 +24,12 @@ import type { SearchSourceRow } from '../../../core/ports/search-source.port.js'
  * - Задачи, проекты, письма, сотрудники: ≤ 1500 → 1 чанк, длиннее → рекурсивно с overlap 150.
  */
 
-/** Порог, до которого глава/страница/описание не дробится и идёт одним чанком. */
-export const CHUNK_SINGLE_MAX_CHARS = 1_500;
+/** Порог, до которого глава/страница/описание не дробится (с запасом под `--ubatch-size 2048` × батч 2, #1264). */
+export const CHUNK_SINGLE_MAX_CHARS = 1_000;
 /** Целевой размер дочернего чанка при дроблении длинных страниц/глав. */
-export const CHUNK_TARGET_CHARS = 1_200;
+export const CHUNK_TARGET_CHARS = 900;
+/** Максимальная длина контекстной шапки чанка (защита от переполнения контекста модели, #1264). */
+const MAX_CONTEXT_PREFIX_CHARS = 160;
 /** Перекрытие соседних дочерних чанков (1–2 строки) для сохранения связности контекста. */
 export const CHUNK_OVERLAP_CHARS = 150;
 /** Минимальная длина текста сообщения чата для векторизации («ок», «+» остаются только в FTS). */
@@ -168,7 +170,11 @@ function makeChunk(params: {
   contextPrefix: string;
   content: string;
 }): PreparedSearchChunk {
-  const contextPrefix = params.contextPrefix.trim();
+  const trimmedPrefix = params.contextPrefix.trim();
+  const contextPrefix =
+    trimmedPrefix.length > MAX_CONTEXT_PREFIX_CHARS
+      ? `${trimmedPrefix.slice(0, MAX_CONTEXT_PREFIX_CHARS - 1).trimEnd()}]`
+      : trimmedPrefix;
   const content = normalizeChunkText(params.content);
   const embeddingInput = contextPrefix ? `${contextPrefix}\n${content}` : content;
   return {

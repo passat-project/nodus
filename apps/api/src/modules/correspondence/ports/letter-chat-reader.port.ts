@@ -43,4 +43,11 @@ export interface LetterChatReader {
    * мягко удалённые или отсутствующие письма.
    */
   textDeniedLetterIds(ids: readonly string[]): Promise<Set<string>>;
+
+  /**
+   * Возвращает множество удалённых или отсутствующих `letterId` из переданного списка (#1264):
+   * позволяет поисковому провайдеру чата отличать удалённое письмо (tombstone) от
+   * живого конфиденциального (строка в индексе без OCR-выдержек и векторов).
+   */
+  deletedLetterIds?(ids: readonly string[]): Promise<Set<string>>;
 }

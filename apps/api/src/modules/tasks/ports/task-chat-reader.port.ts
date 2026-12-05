@@ -48,4 +48,8 @@ export interface TaskChatReader {
   /** Идентификаторы конфиденциальных или удалённых задач из пачки (ADR-0050, #1251):
    *  сообщения и вложения их бесед не попадают в OCR-выдержки и `search_chunks`. */
   confidentialTaskIds?(taskIds: readonly string[]): Promise<Set<string>>;
+
+  /** Идентификаторы мягко удалённых или отсутствующих задач из пачки (#1264):
+   *  сообщения их бесед отдаются в поисковый индекс как tombstone (`deleted: true`). */
+  deletedTaskIds?(taskIds: readonly string[]): Promise<Set<string>>;
 }

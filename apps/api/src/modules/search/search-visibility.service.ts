@@ -18,10 +18,12 @@ import {
   type TaskViewerReader,
 } from '../tasks/ports/task-viewer.port.js';
 
-/** Опции построения pre-filter видимости (например сужение по выбранным БЗ `#1250`). */
+/** Опции построения pre-filter видимости (сужение по БЗ `#1250` и по одной беседе `#1264`). */
 export interface SearchVisibilityOptions {
   /** Запрошенные пользователем UUID баз знаний (пересекаются с доступными ДО SQL). */
   spaceIds?: readonly string[];
+  /** Поиск внутри одной беседы: пересекается с `readableConversations` до 1 UUID (#1264). */
+  conversationId?: string;
 }
 
 /** Контекст pre-filter: SQL по алиасу `doc` + включённые типы. */
@@ -90,6 +92,10 @@ export class SearchVisibilityService {
       options.spaceIds && options.spaceIds.length > 0
         ? intersectIds(allReadableKbSpaces, options.spaceIds)
         : allReadableKbSpaces;
+    // При поиске внутри одной беседы не передаём в SQL тысячи лишних conversationId (#1264).
+    const scopedConversations = options.conversationId
+      ? intersectIds(readableConversations, [options.conversationId])
+      : readableConversations;
 
     return {
       enabledTypes: enabled,
@@ -99,7 +105,7 @@ export class SearchVisibilityService {
         taskScope,
         visibleProjectIds: projectScope?.visibleProjectIds ?? [],
         hiddenProjectIds: projectScope?.hiddenProjectIds ?? [],
-        readableConversations,
+        readableConversations: scopedConversations,
         readableKbSpaces,
       }),
     };
@@ -189,8 +195,9 @@ export class SearchVisibilityService {
       : Prisma.sql`${raw} = ANY(${this.uuidArray(ids)})`;
   }
 
+  /** Единый array-параметр `$1::uuid[]` вместо N отдельных bind-параметров (защита от лимита PG 65 535, #1264). */
   private uuidArray(ids: readonly string[]): Prisma.Sql {
-    return Prisma.sql`ARRAY[${Prisma.join(ids)}]::uuid[]`;
+    return Prisma.sql`${[...ids]}::uuid[]`;
   }
 }
 

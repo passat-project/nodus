@@ -52,6 +52,7 @@ export class GotenbergConverterProvider implements DocumentConverter {
     const response = await fetch(`${url}/forms/chromium/convert/html`, {
       method: 'POST',
       body: form,
+      signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) {
       throw new Error(`Gotenberg chromium convert failed (${response.status})`);

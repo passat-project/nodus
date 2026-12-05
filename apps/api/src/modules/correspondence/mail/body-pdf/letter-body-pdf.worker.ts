@@ -1,8 +1,10 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { isWorkersDisabled } from '../../../../core/redis/bullmq-helpers.js';
+import { createRedisClient } from '../../../../core/redis/redis-connection.js';
 import {
   BODY_PDF_QUEUE,
   BODY_PDF_QUEUE_PREFIX,
@@ -31,10 +33,16 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(LetterBodyPdfWorker.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    this.connection = createRedisClient(
+      url,
+      'api:bull:body-pdf:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
   }
 
   async onModuleInit(): Promise<void> {
+    if (isWorkersDisabled()) return;
     this.worker = new Worker<{ letterId: string }>(
       BODY_PDF_QUEUE,
       async (job) => {
@@ -42,6 +50,9 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
       },
       { connection: this.connection, concurrency: 1, prefix: BODY_PDF_QUEUE_PREFIX },
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка соединения воркера PDF-копий тела');
+    });
     this.worker.on('failed', (job, error) => {
       this.logger.warn(
         { letterId: job?.data.letterId, attempts: job?.attemptsMade, err: error },

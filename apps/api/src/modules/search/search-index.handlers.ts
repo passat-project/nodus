@@ -74,24 +74,28 @@ export class SearchIndexRunner {
         const letterId = text(payload['letterId']);
         if (!letterId) return;
         await this.index.indexIds('letter', [letterId]);
-        // ADR-0050 (#1250, #1251): смена конфиденциальности или удаление письма переиндексирует
-        // сообщения беседы письма и синхронно удаляет чанки вложений по fileIds.
-        if (
-          event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
-          payload['confidential'] === true
-        ) {
-          const fileIds = stringArray(payload['fileIds']);
-          if (fileIds.length > 0) await this.index.removeByFileIds(fileIds);
+        // ADR-0050 (#1250, #1251, #1264): смена конфиденциальности (в обе стороны!) или удаление
+        // письма переиндексирует сообщения беседы письма и синхронно чистит чанки вложений при включении/удалении.
+        const letterFields = stringArray(payload['fields']);
+        const confidentialToggled =
+          typeof payload['confidential'] === 'boolean' || letterFields.includes('confidential');
+        if (event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED || confidentialToggled) {
+          if (
+            event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
+            payload['confidential'] === true
+          ) {
+            const fileIds = stringArray(payload['fileIds']);
+            if (fileIds.length > 0) await this.index.removeByFileIds(fileIds);
+          }
           await this.index.indexMessagesByLetter(letterId);
         }
         return;
       }
 
-      // Готовый текст/OCR вложения (#1246) обновляет поисковую проекцию связанных писем.
+      // Готовый текст/OCR вложения (#1246, #1264) обновляет поисковую проекцию (в т.ч. при 0 страниц v2).
       case FILE_EVENTS.TEXT_EXTRACTED: {
         const fileId = text(payload['fileId']);
-        const pagesReady = typeof payload['pagesReady'] === 'number' ? payload['pagesReady'] : 0;
-        if (fileId && pagesReady > 0) await this.index.indexByFile(fileId);
+        if (fileId) await this.index.indexByFile(fileId);
         return;
       }
 

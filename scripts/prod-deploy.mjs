@@ -22,6 +22,7 @@ import {
   buildSmokeArgs,
   parseEnv,
   replaceEnvValue,
+  resolveDeployServices,
   resolveHealthContainers,
   validateProdEnv,
 } from './lib/prod-deploy.mjs';
@@ -37,11 +38,6 @@ import {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = parseArgs(process.argv.slice(2));
 const SEMVER = /^\d+\.\d+\.\d+$/;
-const SERVICES = [
-  { container: 'nodus_web', image: 'web' },
-  { container: 'nodus_api', image: 'api' },
-  { container: 'nodus_gateway', image: 'gateway' },
-];
 const HEALTH_TIMEOUT_MS = 180_000;
 
 try {
@@ -80,6 +76,13 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
     tag,
     offline: current === true,
   });
+  const composeBaseText = readFileSync(join(kitDir, 'docker-compose.yml'), 'utf8');
+  const composeProdText = readFileSync(join(kitDir, 'compose.prod.yaml'), 'utf8');
+  const services = resolveDeployServices(profiles, composeProdText);
+  const pullServices = services.map((service) => service.composeService);
+  const hasGotenbergHealth = /gotenberg:[\s\S]*?healthcheck:/m.test(
+    composeBaseText.split('gotenberg-sandbox:')[0] ?? '',
+  );
   const composeArgs = buildComposeArgs({ prodDir: prod, kitDir, profiles });
   // Окружение оператора не протекает в compose: shell-env приоритетнее
   // --env-file, и экспортированный NODUS_VERSION/NODUS_REGISTRY/COMPOSE_PROFILES
@@ -108,18 +111,18 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
       // После перезагрузки хоста сети может не быть: локальные образы уже
       // есть, pull_policy: missing поднимет их без registry.
       try {
-        compose(['pull', 'web', 'api', 'gateway']);
+        compose(['pull', ...pullServices]);
       } catch {
         console.warn('prod-deploy: pull недоступен — поднимаю локальные образы (--current)');
       }
     } else {
-      compose(['pull', 'web', 'api', 'gateway']);
+      compose(['pull', ...pullServices]);
     }
-    verifyImages({ registry, target, tag, commit });
-    verifyPinnedDigests({ kitDir, registry, target });
+    verifyImages({ registry, target, tag, commit, services });
+    verifyPinnedDigests({ kitDir, registry, target, services });
     // Пин digest — до up: если образ без RepoDigest, выкатка падает, не
     // переключив прод, и журнал не теряет факт выкатки.
-    pinDigests(kitDir, registry, target);
+    pinDigests(kitDir, registry, target, services);
     compose(['up', '-d']);
   } catch (error) {
     if (current !== true && previous) restoreVersion(envPath, previous);
@@ -129,7 +132,10 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
     );
   }
 
-  const unhealthy = waitHealthy(resolveHealthContainers(profiles), HEALTH_TIMEOUT_MS);
+  const unhealthy = waitHealthy(
+    resolveHealthContainers(profiles, { hasGotenbergHealth }),
+    HEALTH_TIMEOUT_MS,
+  );
   if (unhealthy.length > 0) {
     logDeploy(prod, {
       version: target,
@@ -161,7 +167,7 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
     version: target,
     previous,
     status: 'ok',
-    note: digests(registry, target, SERVICES),
+    note: digests(registry, target, services),
   });
   console.log(`prod-deploy: версия ${target} на проде`);
 }
@@ -236,11 +242,11 @@ function materializeSmoke(kitDir, smoke) {
 // успешная выкатка версии запоминает RepoDigest, а повторная (откат) обязана
 // увидеть те же байты. Подмену registry на первой выкатке это не ловит —
 // граница доверия остаётся `.env` + origin (см. ADR-0036).
-function verifyPinnedDigests({ kitDir, registry, target }) {
+function verifyPinnedDigests({ kitDir, registry, target, services }) {
   const pinned = readPinnedDigests(kitDir);
   if (!pinned) return;
-  const actual = repoDigests(registry, target, SERVICES);
-  for (const { image } of SERVICES) {
+  const actual = repoDigests(registry, target, services);
+  for (const { image } of services) {
     if (!pinned[image] || !actual[image]) {
       fail(
         `digest ${image}:${target} не прочитан (пин «${pinned[image] || '—'}», сейчас «${actual[image] || '—'}») — сверка невозможна, выкатка остановлена`,
@@ -254,10 +260,10 @@ function verifyPinnedDigests({ kitDir, registry, target }) {
   }
 }
 
-function pinDigests(kitDir, registry, target) {
+function pinDigests(kitDir, registry, target, services) {
   if (readPinnedDigests(kitDir)) return;
-  const actual = repoDigests(registry, target, SERVICES);
-  const missing = SERVICES.filter(({ image }) => !actual[image]).map(({ image }) => image);
+  const actual = repoDigests(registry, target, services);
+  const missing = services.filter(({ image }) => !actual[image]).map(({ image }) => image);
   if (missing.length > 0) {
     fail(`digest образов не прочитан (${missing.join(', ')}) — пин не записан, выкатка не принята`);
   }
@@ -280,8 +286,8 @@ function readPinnedDigests(kitDir) {
   }
 }
 
-function verifyImages({ registry, target, tag, commit }) {
-  for (const { image } of SERVICES) {
+function verifyImages({ registry, target, tag, commit, services }) {
+  for (const { image } of services) {
     const ref = `${registry}/nodus-${image}:${target}`;
     let revision;
     try {

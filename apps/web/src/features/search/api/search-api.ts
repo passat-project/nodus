@@ -1,6 +1,7 @@
 import type { SearchMode, SearchRequest, SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import { SEARCH_PAGE_SIZE, useSearchHits } from '../../../shared/api/search.js';
+import { localIsoDay } from '../../../shared/lib/local-day.js';
 import { SEARCH_PERIOD_DAYS, type SearchPeriod } from '../model/search-store.js';
 
 /** Выдача поиска и чистые помощники — общий слой `shared/api/search` (#956):
@@ -16,6 +17,9 @@ export {
   searchPath,
 } from '../../../shared/api/search.js';
 
+/** Размер страницы умного поиска (#1264): забираем весь топ-25 реранкера за 1 GPU-запрос без второй страницы. */
+export const SEARCH_SEMANTIC_PAGE_SIZE = 25;
+
 /** Параметры окна поиска (стор) → запрос API. */
 export interface SearchParams {
   q: string;
@@ -27,29 +31,34 @@ export interface SearchParams {
   sort?: SearchSort;
 }
 
-const isoDay = (date: Date): string => date.toISOString().slice(0, 10);
-
-/** `period` → `from` по UTC-дню (сервер фильтрует по `sourceCreatedAt`). */
+/**
+ * Собирает wire-запрос поиска: `mode=semantic` запрашивает весь топ-25 реранкера,
+ * а `period` переводится в `from` по локальному календарному дню (`day` = сегодня, #1264).
+ */
 export function searchRequestOf(params: SearchParams): SearchRequest {
+  const mode = params.mode ?? 'instant';
   const request: SearchRequest = {
     q: params.q.trim(),
-    mode: params.mode ?? 'instant',
+    mode,
     sort: params.sort ?? 'relevance',
-    limit: SEARCH_PAGE_SIZE,
+    limit: mode === 'semantic' ? SEARCH_SEMANTIC_PAGE_SIZE : SEARCH_PAGE_SIZE,
   };
   if (params.types && params.types.length > 0) request.types = params.types;
   if (params.spaceIds && params.spaceIds.length > 0) request.spaceIds = params.spaceIds;
   if (params.projectId) request.projectId = params.projectId;
   const period = params.period ?? 'any';
   if (period !== 'any') {
-    request.from = isoDay(new Date(Date.now() - SEARCH_PERIOD_DAYS[period] * 86_400_000));
+    const boundary = new Date();
+    boundary.setDate(boundary.getDate() - SEARCH_PERIOD_DAYS[period]);
+    const from = localIsoDay(boundary);
+    if (from) request.from = from;
   }
   return request;
 }
 
 /**
- * Выдача окна поиска (Ctrl+K). `keepPreviousData` — старые результаты
- * остаются до ответа на новый запрос: выдача не мелькает при вводе.
+ * Выдача окна поиска (Ctrl+K). Условный `placeholderData` в `useSearchHits` удерживает
+ * прошлую выдачу во время активного ввода и сбрасывает её при очистке поля (`q.length < 2`).
  */
 export function useSearchResults(params: SearchParams) {
   const request = searchRequestOf(params);

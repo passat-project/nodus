@@ -199,6 +199,8 @@ async function extractDocx(
     assertZipBudget(buffer);
     const { value } = await mammoth.extractRawText({ buffer });
     const norm = value
+      // eslint-disable-next-line no-control-regex -- защита PostgreSQL UTF-8 от \u0000 и поиска от C0 (#1264)
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();

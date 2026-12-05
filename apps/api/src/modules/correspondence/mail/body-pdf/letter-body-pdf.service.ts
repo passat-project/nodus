@@ -111,12 +111,15 @@ export class LetterBodyPdfService {
         if (raced) throw new DuplicateBodyPdfError();
         await this.repo.addBodyPdf(tx, letterId, { fileId, sortOrder });
         // Запрашиваем индексацию текста созданного `body_pdf` в `file-ocr` (I3/I9, #1246).
-        await this.eventBus.emit(
-          tx,
-          FILE_EVENTS.OCR_REQUESTED,
-          { fileId, sourceKind: 'letter' },
-          { aggregateType: 'file', aggregateId: fileId },
-        );
+        // Конфиденциальные письма исключаются по ADR-0050 (#1264).
+        if (!letter.confidential) {
+          await this.eventBus.emit(
+            tx,
+            FILE_EVENTS.OCR_REQUESTED,
+            { fileId, sourceKind: 'letter' },
+            { aggregateType: 'file', aggregateId: fileId },
+          );
+        }
         if (letter.mailBodyPdfIssue) {
           await this.repo.update(tx, letterId, { mailBodyPdfIssue: false });
         }
@@ -173,8 +176,8 @@ export class LetterBodyPdfService {
   ): Promise<{ html: string; assets: HtmlPdfAsset[] }> {
     const refs = new Map((await this.files.refs([body.fileId])).map((f) => [f.id, f]));
     const bodyFile = refs.get(body.fileId);
-    const bodyBytes = await this.readAll(body.fileId);
-    if (bodyBytes === null || bodyBytes.length > BODY_PDF_SOURCE_CAP_BYTES) {
+    const bodyBytes = await this.readAll(body.fileId, BODY_PDF_SOURCE_CAP_BYTES);
+    if (bodyBytes === null) {
       throw new Error(`Body too large or missing for letter ${letterId}`);
     }
     const text = bodyBytes.toString('utf8');
@@ -202,7 +205,8 @@ export class LetterBodyPdfService {
         replaces.set(cid, EMPTY_IMAGE);
         continue;
       }
-      const bytes = await this.readAll(attachment.fileId);
+      const remainingCap = BODY_PDF_ASSETS_CAP_BYTES - assetsBytes;
+      const bytes = await this.readAll(attachment.fileId, remainingCap);
       if (bytes === null) {
         replaces.set(cid, EMPTY_IMAGE);
         continue;
@@ -219,13 +223,32 @@ export class LetterBodyPdfService {
     return { html: printHtml(html), assets };
   }
 
-  /** Контент файла целиком; null — файла нет (потерянное хранилище). */
-  private async readAll(fileId: string): Promise<Buffer | null> {
+  /**
+   * Читает поток файла с жёстким инкрементальным лимитом байт (#1264):
+   * при превышении `maxBytes` немедленно обрывает поток без буферизации в RAM;
+   * в любом случае закрывает поток в `finally`. `null` — файла нет или он превышает лимит.
+   */
+  private async readAll(fileId: string, maxBytes: number): Promise<Buffer | null> {
     const content = await this.storage.get(fileId);
     if (!content) return null;
     const chunks: Buffer[] = [];
-    for await (const chunk of content.stream) chunks.push(Buffer.from(chunk as Buffer));
-    return Buffer.concat(chunks);
+    let total = 0;
+    try {
+      for await (const raw of content.stream) {
+        const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as Uint8Array);
+        total += chunk.length;
+        if (total > maxBytes) {
+          content.stream.destroy();
+          return null;
+        }
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks, total);
+    } finally {
+      if (!content.stream.destroyed) {
+        content.stream.destroy();
+      }
+    }
   }
 }
 
@@ -235,9 +258,23 @@ class DuplicateBodyPdfError extends Error {
   }
 }
 
+/**
+ * Базовая санитизация HTML перед рендером в Chromium (defense-in-depth, #1264):
+ * вырезает активные и перенаправляющие элементы, которые бессмысленны в печатном PDF.
+ */
+function sanitizeMailHtmlForPdf(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, '')
+    .replace(/<object\b[^>]*>[\s\S]*?<\/object\s*>/gi, '')
+    .replace(/<embed\b[^>]*\/?>/gi, '')
+    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '');
+}
+
 /** Печатный вид HTML-письма: белый лист, чёрный текст — тёмные письма
  *  остаются читаемыми в копии (инъекция в head, картинки не трогаем). */
-function printHtml(html: string): string {
+function printHtml(rawHtml: string): string {
+  const html = sanitizeMailHtmlForPdf(rawHtml);
   const style =
     '<style>body{background:#fff!important;color:#000!important}body *{background-color:transparent!important}</style>';
   const head = /<head[^>]*>/i.exec(html);

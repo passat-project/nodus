@@ -67,6 +67,7 @@ export class SearchService {
     const requestedMode: SearchMode = request.mode ?? 'instant';
     const { enabledTypes, sql: visibilitySql } = await this.visibility.build(actor, {
       spaceIds: request.spaceIds,
+      conversationId: request.conversationId,
     });
     const types = (request.types ?? enabledTypes).filter((type) => enabledTypes.includes(type));
     // Если `spaceIds` переданы без других типов — сужаем всю выборку до `kb_page` (#1250).
@@ -166,7 +167,9 @@ export class SearchService {
       });
     }
 
-    const page = await this.repo.search(baseSqlParams);
+    // При деградации semantic → instant сбрасываем семантический курсор (шкалы скоринга несовместимы, #1264).
+    const instantParams = degradedToInstant ? { ...baseSqlParams, cursor: null } : baseSqlParams;
+    const page = await this.repo.search(instantParams);
     const counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
     const matched = types.reduce((sum, type) => sum + (counts.get(type) ?? 0), 0);
     const rows = page.rows.slice(0, request.limit);

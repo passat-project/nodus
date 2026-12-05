@@ -252,7 +252,7 @@ describe('SearchEmbedService (#1251): инкрементальный перес�
     expect(hits).toHaveLength(1);
     expect(embeddings.embedQuery).toHaveBeenCalledWith(
       'требования к эвакуационному выходу',
-      undefined,
+      expect.any(AbortSignal),
     );
     expect(chunksRepo.searchKbChunksByVector).toHaveBeenCalledWith({
       queryVector: [1, 0],

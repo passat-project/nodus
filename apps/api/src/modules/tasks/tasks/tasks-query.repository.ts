@@ -307,6 +307,18 @@ export class TasksQueryRepository {
     return new Set(rows.map((row) => row.id));
   }
 
+  /** Возвращает id мягко удалённых или отсутствующих в БД задач из пачки (#1264). */
+  async findDeletedIds(taskIds: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const liveRows = await this.prisma.task.findMany({
+      where: { id: { in: unique }, deletedAt: null },
+      select: { id: true },
+    });
+    const liveIds = new Set(liveRows.map((row) => row.id));
+    return new Set(unique.filter((id) => !liveIds.has(id)));
+  }
+
   /** Счётчики колонок глобальной оси (count + overdue) в рамках видимости. */
   async stageCounts(where: Prisma.TaskWhereInput, now: Date) {
     const [all, overdue] = await Promise.all([

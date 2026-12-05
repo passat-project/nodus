@@ -19,6 +19,10 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  FILE_TEXT_PURGER,
+  type FileTextPurger,
+} from '../../../core/ports/file-text-purger.port.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   ConversationsRepository,
@@ -40,7 +44,7 @@ import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper
 import { readMentionedUserIds } from './message-mentioned.js';
 import { addMentionWatchers, mentionTokenIds, resolveMentionTargets } from './mentions.js';
 import { assertUrgentSendAllowedBy } from './send-urgent.policy.js';
-import type { ClaimedAttachmentRow, MessageRow } from './message-row.js';
+import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesWriteRepository } from './messages-write.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
@@ -48,8 +52,7 @@ import { MessagesReadStateRepository } from './messages-read-state.repository.js
 import {
   applyRootPostAuthorWatch,
   applyThreadReplyEffects,
-  emitAttachmentsOcrRequested,
-  isConfidentialLetterConversation,
+  isConfidentialConversation,
   loadReplyQuote,
   resolveSendSticker,
 } from './messages-send-prepare.js';
@@ -59,8 +62,14 @@ import { warmMissingPreviews } from './preview-warmup.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
-import { emitMessageEditedEvent, syncEditAttachments } from './messages-edit-attachments.js';
-import { StickersRepository, type StickerAttachmentRow } from '../stickers/stickers.repository.js';
+import {
+  attachSendFiles,
+  emitMessageEditedEvent,
+  emitMessageSentEvent,
+  purgeOrphanAttachmentsAfterEdit,
+  syncEditAttachments,
+} from './messages-edit-attachments.js';
+import { StickersRepository } from '../stickers/stickers.repository.js';
 import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import { PollsRepository } from '../polls/polls.repository.js';
 import { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
@@ -112,8 +121,10 @@ export class MessagesService {
     @Optional() private readonly polls?: PollsRepository,
     // #1241: авто-транскрибация голосовых при отправке (опционально для старых юнит-тестов).
     @Optional() private readonly voiceTranscribe?: VoiceTranscribeService,
-    // #1250 (ADR-0050): запрет OCR вложений в беседах конфиденциальных писем.
+    // #1250 (ADR-0050): запрет OCR вложений в беседах конфиденциальных писем и задач.
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    // #1264 (ADR-0050): очистка OCR-текста при отвязке вложения при правке сообщения.
+    @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
   ) {}
 
   // ===== Чтение =====
@@ -277,13 +288,14 @@ export class MessagesService {
     const mentionMatches = body.poll
       ? []
       : await this.resolveMentions(conversationId, body.text, userId);
-    // ADR-0050 (#1250): в чате конфиденциального письма OCR вложений запрещён (проверка ДО tx).
+    // ADR-0050 (#1250, #1264): в чате конфиденциального письма или задачи OCR вложений запрещён (ДО tx).
     const skipOcr =
       body.poll || (body.attachmentIds?.length ?? 0) === 0
         ? false
-        : await isConfidentialLetterConversation(
+        : await isConfidentialConversation(
             this.conversations,
             this.letterChat,
+            this.taskChat,
             conversationId,
           );
     return this.txRunner.run(async (tx) => {
@@ -398,47 +410,24 @@ export class MessagesService {
         await this.polls.createForMessage(tx, inserted.id, pollDraft, userId);
       }
       // Вложения: стикер — прямая вставка со снапшотом пака (#143), обычные —
-      // одноразовый claim трея. Активность беседы — только корневые.
-      const claimedAttachments: (ClaimedAttachmentRow | StickerAttachmentRow)[] =
-        pollDraft !== null
-          ? []
-          : stickerHit
-            ? [
-                await this.stickersRepo.insertAttachmentForMessage(
-                  inserted.id,
-                  userId,
-                  stickerHit,
-                  stickerHit.pack,
-                  tx,
-                ),
-              ]
-            : await this.writes.claimAttachments(
-                inserted.id,
-                body.attachmentIds ?? [],
-                userId,
-                tx,
-                body.attachmentRenames ?? [],
-              );
-      const attachmentsForMessage =
-        this.voiceTranscribe && pollDraft === null && stickerHit === null
-          ? await this.voiceTranscribe.markPendingForSend(
-              claimedAttachments as ClaimedAttachmentRow[],
-              tx,
-            )
-          : claimedAttachments;
-      // Вложения чата (PDF/DOCX и скриншоты) ставятся в фоновый OCR в той же tx (I9, #1250).
-      if (
-        !skipOcr &&
-        pollDraft === null &&
-        stickerHit === null &&
-        attachmentsForMessage.length > 0
-      ) {
-        await emitAttachmentsOcrRequested(
-          this.eventBus,
-          attachmentsForMessage as ClaimedAttachmentRow[],
-          tx,
-        );
-      }
+      // одноразовый claim трея + авто-транскрибация и фоновый OCR в той же tx (I5, #1250).
+      const attachmentsForMessage = await attachSendFiles(
+        {
+          stickersRepo: this.stickersRepo,
+          writes: this.writes,
+          voiceTranscribe: this.voiceTranscribe,
+          eventBus: this.eventBus,
+        },
+        {
+          messageId: inserted.id,
+          userId,
+          body,
+          isPoll: pollDraft !== null,
+          stickerHit,
+          skipOcr,
+        },
+        tx,
+      );
       // Витрина #211: проекция ссылок + Δ денормализованных счётчиков (та же
       // tx; стикеры видом 'sticker' в счётчиках не участвуют). Вопрос опроса
       // не даёт превью ссылок — текст для витрины пуст.
@@ -501,22 +490,15 @@ export class MessagesService {
               tx,
             })
           : null;
-      await this.eventBus.emit(
-        tx,
-        CHAT_EVENTS.MESSAGE_SENT,
-        {
-          conversationId,
-          messageId: inserted.id,
-          seq: Number(inserted.seq),
-          authorId: userId,
-          threadRootId,
-          forwarded: false,
-          urgent,
-          mentionedUserIds: mentionMatches,
-          ...(payloadMessage ? { message: payloadMessage } : {}),
-        },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-      );
+      await emitMessageSentEvent(this.eventBus, tx, {
+        conversationId,
+        inserted,
+        userId,
+        threadRootId,
+        urgent,
+        mentionMatches,
+        payloadMessage,
+      });
       return { message: inserted, members, replayed: false };
     });
   }
@@ -538,12 +520,14 @@ export class MessagesService {
     const skipOcr =
       body.attachmentIds === undefined
         ? false
-        : await isConfidentialLetterConversation(
+        : await isConfidentialConversation(
             this.conversations,
             this.letterChat,
+            this.taskChat,
             conversationId,
           );
-    return this.txRunner.run(async (tx) => {
+    let removedFileIds: string[] = [];
+    const result = await this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx)))
         throw DomainException.notFound('Conversation not found');
       const message = await this.repo.findByIdInConversation(conversationId, messageId, tx);
@@ -575,6 +559,7 @@ export class MessagesService {
         body,
         tx,
       );
+      removedFileIds = attachmentsChanged.removedFileIds;
       // Накопительное множество упомянутых ДО правки (#239): ever хранит
       // ТОКЕНЫ (личные тэги + сентинел «Все», без разворота). Дифф-пинги
       // только ПЕРВЫЕ личные тэги; broadcast в истории личный тэг не глушит
@@ -626,6 +611,13 @@ export class MessagesService {
         members: await this.conversations.listMembers([conversationId], tx),
       };
     });
+    // #1264 (ADR-0050): отвязанные при правке осиротевшие вложения очищают OCR-кэш ПОСЛЕ коммита tx.
+    await purgeOrphanAttachmentsAfterEdit(
+      this.attachmentsRepo,
+      this.fileTextPurger,
+      removedFileIds,
+    );
+    return result;
   }
 
   /** Упоминания send/edit (#176): токены → активные участники, ДО tx. */

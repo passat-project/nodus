@@ -54,4 +54,14 @@ describe('projectsAvailable (#52, Р14)', () => {
     authWithModules(['projects']);
     expect(projectsAvailable('tasks')).toBe(false);
   });
+
+  it('поддерживает домен search и явно переданный список modules (#1264)', () => {
+    mockedDomain.mockReturnValue(false);
+    authWithModules([]);
+    expect(projectsAvailable('search', ['projects'])).toBe(true);
+    expect(projectsAvailable('search', ['tasks'])).toBe(false);
+
+    mockedDomain.mockImplementation((domain) => domain === 'projects' || domain === 'search');
+    expect(projectsAvailable('search', [])).toBe(true);
+  });
 });

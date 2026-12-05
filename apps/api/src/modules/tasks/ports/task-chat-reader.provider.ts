@@ -78,4 +78,9 @@ export class TaskChatReaderProvider implements TaskChatReader {
   confidentialTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
     return this.reads.findConfidentialIds(taskIds);
   }
+
+  /** Возвращает id мягко удалённых или отсутствующих задач из пачки (#1264). */
+  deletedTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
+    return this.reads.findDeletedIds(taskIds);
+  }
 }

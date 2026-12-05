@@ -17,10 +17,11 @@ import asyncio
 import hmac
 import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from typing import AsyncIterator
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import BaseModel
 
@@ -138,15 +139,16 @@ app = FastAPI(title="Nodus Local OCR", version="1.0.0", lifespan=lifespan)
 
 
 @app.get("/health")
-async def health() -> dict[str, object]:
-    """Проверка здоровья контейнера для Docker healthcheck."""
-    return {
+async def health() -> JSONResponse:
+    """Проверка здоровья контейнера для Docker healthcheck: 503 пока ONNX-модели не готовы (#1264)."""
+    payload = {
         "status": "ok" if engine.ready else "starting",
         "ready": engine.ready,
         "device": config.device,
         "detModel": config.det_model,
         "recLang": config.rec_lang,
     }
+    return JSONResponse(status_code=200 if engine.ready else 503, content=payload)
 
 
 @app.post("/v1/ocr/image", response_model=OcrResponse, dependencies=[Depends(_verify_auth)])
@@ -238,30 +240,31 @@ async def ocr_pdf_pages(
                 max_render_side=config.max_render_side,
             )
             results: list[OcrPageResult] = []
-            for page_num, prepared, render_err in page_iter:
-                if render_err or prepared is None:
-                    results.append(
-                        OcrPageResult(
-                            page=page_num,
-                            text="",
-                            confidence=0.0,
-                            rotation=0,
-                            error=render_err or "Пустая страница",
+            with closing(page_iter):
+                for page_num, prepared, render_err in page_iter:
+                    if render_err or prepared is None:
+                        results.append(
+                            OcrPageResult(
+                                page=page_num,
+                                text="",
+                                confidence=0.0,
+                                rotation=0,
+                                error=render_err or "Пустая страница",
+                            )
                         )
-                    )
-                    continue
-                try:
-                    results.append(engine.recognize_page(prepared))
-                except Exception as exc:
-                    results.append(
-                        OcrPageResult(
-                            page=page_num,
-                            text="",
-                            confidence=0.0,
-                            rotation=0,
-                            error=f"Ошибка OCR: {type(exc).__name__}",
+                        continue
+                    try:
+                        results.append(engine.recognize_page(prepared))
+                    except Exception as exc:
+                        results.append(
+                            OcrPageResult(
+                                page=page_num,
+                                text="",
+                                confidence=0.0,
+                                rotation=0,
+                                error=f"Ошибка OCR: {type(exc).__name__}",
+                            )
                         )
-                    )
             return total_pages, results
 
         try:

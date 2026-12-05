@@ -56,11 +56,11 @@ export function buildVectorCandidatesSql(
   },
 ): Prisma.Sql {
   const safeDocLimit = Math.max(1, Math.min(100, Math.trunc(opts.docLimit)));
-  const chunkScanLimit = Math.min(240, safeDocLimit * 6);
+  const chunkScanLimit = Math.min(360, safeDocLimit * 9);
   const selectedTypes = [...params.types];
 
   return Prisma.sql`
-    WITH ranked_chunks AS (
+    WITH ranked_chunks AS MATERIALIZED (
       SELECT sc.source_type,
              sc.source_id,
              sc.file_id,
@@ -69,18 +69,19 @@ export function buildVectorCandidatesSql(
              sc.heading_path,
              sc.context_prefix,
              sc.content,
-             GREATEST(0.0, LEAST(1.0, 1.0 - (sc.embedding <=> ${opts.vectorLiteral}::vector)))::float8 AS similarity,
-             (sc.embedding <=> ${opts.vectorLiteral}::vector)::float8 AS distance
+             GREATEST(0.0, LEAST(1.0, 1.0 - (sc.embedding <=> ${opts.vectorLiteral}::halfvec)))::float8 AS similarity,
+             (sc.embedding <=> ${opts.vectorLiteral}::halfvec)::float8 AS distance
       FROM search_chunks sc
       JOIN search_documents doc
         ON doc.source_type = sc.source_type
        AND doc.source_id = sc.source_id
-      WHERE ${baseFilter(params)}
+      WHERE ${baseFilter(params, selectedTypes)}
+        AND sc.source_type = ANY(${selectedTypes}::text[])
         AND doc.source_type = ANY(${selectedTypes}::text[])
         AND doc.confidential = false
         AND sc.embedding_model = ${opts.embeddingModel}
         AND (sc.file_id IS NULL OR sc.file_id = ANY(doc.attachment_file_ids))
-      ORDER BY sc.embedding <=> ${opts.vectorLiteral}::vector ASC
+      ORDER BY sc.embedding <=> ${opts.vectorLiteral}::halfvec ASC
       LIMIT ${chunkScanLimit}
     ),
     best_per_doc AS (

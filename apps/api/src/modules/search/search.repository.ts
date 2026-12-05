@@ -10,7 +10,10 @@ import { toPgVectorLiteral } from '../../core/ai-search/vector-math.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
-import { DEFAULT_HNSW_EF_SEARCH } from './chunks/search-chunks.repository.js';
+import {
+  DEFAULT_HNSW_EF_SEARCH,
+  DEFAULT_HNSW_MAX_SCAN_TUPLES,
+} from './chunks/search-chunks.repository.js';
 import {
   attachmentTrgmCandidatesSql,
   hasLongWordForAttachmentTrgm,
@@ -130,18 +133,20 @@ export class SearchRepository {
         const ftsMatches = counts.reduce((sum, row) => sum + row.fts_cnt, 0);
         const attFtsMatches = counts.reduce((sum, row) => sum + (row.att_fts_cnt ?? 0), 0);
 
-        // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250):
-        // запускается только когда среди источников есть носители вложений, запрос
-        // содержит длинное слово (≥ 5 букв) и FTS по вложениям дал 0, с отдельным
-        // локальным порогом `0.55` (не нарушает порог `0.4` для `doc.title`).
-        const hasAttachmentSources = params.enabledTypes.some((t) =>
-          ATTACHMENT_SEARCH_SOURCES.has(t),
-        );
+        // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250, #1264):
+        // запускается только когда среди выбранных типов есть носители вложений,
+        // FTS дал < 5 совпадений (и по вложениям 0) и в запросе есть длинное слово (≥ 5 букв).
+        const hasAttachmentSources = params.types.some((t) => ATTACHMENT_SEARCH_SOURCES.has(t));
         let attachmentTrgmHits: AttachmentTrgmCandidate[] = [];
-        if (hasAttachmentSources && attFtsMatches === 0 && hasLongWordForAttachmentTrgm(params.q)) {
+        if (
+          hasAttachmentSources &&
+          ftsMatches < 5 &&
+          attFtsMatches === 0 &&
+          hasLongWordForAttachmentTrgm(params.q)
+        ) {
           await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.55`);
           const rawAttTrgm = await tx.$queryRaw<AttachmentTrgmRawRow[]>(
-            attachmentTrgmCandidatesSql(params.q, baseFilter(params)),
+            attachmentTrgmCandidatesSql(params.q, baseFilter(params, params.types)),
           );
           await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.4`);
           attachmentTrgmHits = mapAttachmentTrgmRows(rawAttTrgm, params.q);
@@ -206,6 +211,9 @@ export class SearchRepository {
       );
       await tx.$executeRaw(
         Prisma.sql`SELECT set_config('hnsw.ef_search', ${String(DEFAULT_HNSW_EF_SEARCH)}, true)`,
+      );
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.max_scan_tuples', ${String(DEFAULT_HNSW_MAX_SCAN_TUPLES)}, true)`,
       );
       return tx.$queryRaw<VectorCandidateRawRow[]>(
         buildVectorCandidatesSql(params, {

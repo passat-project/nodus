@@ -70,11 +70,20 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
   }
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return [];
     const rows = await this.prisma.letter.findMany({
-      where: { id: { in: [...new Set(ids)] } },
+      where: { id: { in: uniqueIds } },
       select: letterSelect,
     });
-    return this.toDocuments(rows);
+    const docs = await this.toDocuments(rows);
+    const foundIds = new Set(rows.map((row) => row.id));
+    for (const id of uniqueIds) {
+      if (!foundIds.has(id)) {
+        docs.push({ type: 'letter', id, deleted: true, sourceUpdatedAt: new Date() });
+      }
+    }
+    return docs;
   }
 
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {

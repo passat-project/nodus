@@ -200,9 +200,12 @@ export function AppShell() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        (event.code === 'KeyK' || event.key.toLowerCase() === 'k')
+      ) {
         event.preventDefault();
-        // Ctrl+K — единое окно поиска (запрос и фильтры в общем сторе, #952).
+        // Ctrl+K — единое окно поиска (в т.ч. на русской раскладке через event.code, #952, #1264).
         useSearchStore.getState().toggle();
       }
     };

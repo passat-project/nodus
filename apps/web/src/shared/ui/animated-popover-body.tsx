@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
- * Плавный контейнер высоты для drill-down поповеров (best practice `nodus-ui-style`, #1259):
- * на первом кадре фиксирует начальную высоту без рывка, а при смене шага (`viewKey`)
- * мягко анимирует только `height` (200 мс) с деликатным `fade-in` содержимого —
- * без лишних горизонтальных сдвигов текста.
+ * Плавный контейнер высоты для drill-down поповеров (best practice `nodus-ui-style`, #1259, #1264):
+ * измеряет реальную высоту через `offsetHeight`/`scrollHeight` (устойчиво к `zoom-in-95`),
+ * фиксирует стартовую высоту без рывка, а `fade-in` содержимого включает только после
+ * реальной смены `viewKey`, чтобы при открытии поповер не проваливался в `opacity: 0`.
  */
 export function AnimatedPopoverBody({
   viewKey,
@@ -15,14 +15,23 @@ export function AnimatedPopoverBody({
   children: ReactNode;
 }) {
   const innerRef = useRef<HTMLDivElement | null>(null);
+  const initialViewKeyRef = useRef(viewKey);
+  /** Признак реального переключения шага: повторный `fade-in` не нужен на первом открытии. */
+  const hasSwitchedViewRef = useRef(false);
   const [height, setHeight] = useState<number | undefined>(undefined);
   const [animate, setAnimate] = useState(false);
+
+  if (viewKey !== initialViewKeyRef.current) {
+    hasSwitchedViewRef.current = true;
+  }
+  const shouldFadeContent = animate && hasSwitchedViewRef.current;
 
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el) return;
     const measure = () => {
-      const next = Math.ceil(el.getBoundingClientRect().height);
+      // offsetHeight / scrollHeight не искажаются CSS-трансформом `zoom-in-95` на 1-м кадре.
+      const next = Math.max(el.offsetHeight, Math.ceil(el.scrollHeight));
       if (next > 0) setHeight(next);
     };
     measure();
@@ -47,7 +56,7 @@ export function AnimatedPopoverBody({
       <div
         ref={innerRef}
         key={viewKey}
-        className={cn(animate && 'animate-in duration-150 fade-in-0')}
+        className={cn(shouldFadeContent && 'animate-in duration-150 fade-in-0')}
       >
         {children}
       </div>

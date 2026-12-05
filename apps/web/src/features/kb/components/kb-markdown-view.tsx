@@ -1,4 +1,4 @@
-import { Children, memo, useCallback, useEffect, useMemo, type ReactNode } from 'react';
+import { Children, memo, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -18,6 +18,7 @@ import {
   KbCodeBlock,
   stripKbCalloutMarker as stripCalloutMarker,
 } from './kb-markdown-helpers.js';
+import { useKbHashScroll } from './use-kb-hash-scroll.js';
 
 interface KbMarkdownViewProps {
   markdown: string;
@@ -36,6 +37,8 @@ export const KbMarkdownView = memo(function KbMarkdownView({
   attachments = [],
   onNavigatePage,
 }: KbMarkdownViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  useKbHashScroll(containerRef, markdown);
   const attachmentByToken = useMemo(
     () => new Map(attachments.map((item) => [item.token, item])),
     [attachments],
@@ -44,23 +47,6 @@ export const KbMarkdownView = memo(function KbMarkdownView({
     () => new Map(attachments.map((item) => [item.url, item])),
     [attachments],
   );
-
-  // Переход из Ctrl+K по якорной ссылке `/company/kb/pages/:id#<headingSlug>` (#1253):
-  // в SPA статья догружается асинхронно, поэтому прокручиваем к главе после рендера markdown.
-  useEffect(() => {
-    if (typeof window === 'undefined' || !window.location.hash) return;
-    let slug = '';
-    try {
-      slug = decodeURIComponent(window.location.hash.slice(1));
-    } catch {
-      slug = window.location.hash.slice(1);
-    }
-    if (!slug) return;
-    const frame = requestAnimationFrame(() => {
-      document.getElementById(slug)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [markdown]);
 
   // Подменяем ТОЛЬКО подтверждённые токены `nodus-file://<id>` до парсера/санитайзера:
   // чужие токены остаются с неизвестной схемой и отбрасываются rehype-sanitize.
@@ -100,7 +86,10 @@ export const KbMarkdownView = memo(function KbMarkdownView({
   };
 
   return (
-    <div className="min-w-0 text-[15px] leading-[1.68] break-words text-foreground">
+    <div
+      ref={containerRef}
+      className="min-w-0 text-[15px] leading-[1.68] break-words text-foreground"
+    >
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}

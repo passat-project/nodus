@@ -85,4 +85,20 @@ export class LetterChatReaderProvider implements LetterChatReader {
     }
     return denied;
   }
+
+  /** Возвращает id удалённых или отсутствующих писем (#1264). */
+  async deletedLetterIds(ids: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.letters.visibilityRows(unique);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const deleted = new Set<string>();
+    for (const id of unique) {
+      const row = byId.get(id);
+      if (!row || row.deletedAt !== null) {
+        deleted.add(id);
+      }
+    }
+    return deleted;
+  }
 }

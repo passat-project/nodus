@@ -53,19 +53,21 @@ export function ChatSearchPanel({
   onClose: () => void;
   className?: string;
 }) {
+  const [prevConversationId, setPrevConversationId] = useState(conversationId);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<NotesFilter>('all');
   const [labels, setLabels] = useState<string[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Смена беседы без ремаунта панели: состояние поиска — персонально беседе.
-  useEffect(() => {
+  // Синхронный сброс при смене беседы: старый запрос не улетает в чужую беседу до эффекта (#1264).
+  if (prevConversationId !== conversationId) {
+    setPrevConversationId(conversationId);
     setQ('');
     setFilter('all');
     setLabels([]);
     setFiltersOpen(false);
-  }, [conversationId]);
+  }
 
   // Панель смонтирована всегда: фокус строки — при активации вида. Фокус
   // ПОСЛЕ выезда колонки (230мс > 200мс transition) и preventScroll:
@@ -95,9 +97,13 @@ export function ChatSearchPanel({
     () => (favoritesQuery.data?.pages ?? []).flatMap((page) => page.items),
     [favoritesQuery.data],
   );
-  const needle = q.trim();
-  // Debounce 250 мс: живой поиск не шлёт запрос на каждый символ.
-  const debounced = useDebouncedValue(needle, 250);
+  const needle = (prevConversationId === conversationId ? q : '').trim();
+  const canSearchQuery = needle.length >= SEARCH_LIMITS.queryMin;
+  // Debounce 250 мс с привязкой к conversationId: при смене чата старый debounced не утекает в новый (#1264).
+  const debouncedScoped = useDebouncedValue(needle ? `${conversationId}\0${needle}` : '', 250);
+  const debounced = debouncedScoped.startsWith(`${conversationId}\0`)
+    ? debouncedScoped.slice(conversationId.length + 1)
+    : '';
   // Поиск сообщений беседы: единый контур /search + conversationId.
   const messageSearchRequest = useMemo<SearchRequest>(
     () => ({
@@ -111,7 +117,12 @@ export function ChatSearchPanel({
     [debounced, conversationId],
   );
   const messageSearch = useSearchHits(messageSearchRequest, {
-    enabled: !isFavorites && active && debounced.length >= SEARCH_LIMITS.queryMin,
+    enabled:
+      !isFavorites &&
+      active &&
+      Boolean(conversationId) &&
+      canSearchQuery &&
+      debounced.length >= SEARCH_LIMITS.queryMin,
   });
   const messageHits = useMemo(() => searchHits(messageSearch.data), [messageSearch.data]);
   const favoriteIds = useFavoriteIds();
@@ -153,11 +164,9 @@ export function ChatSearchPanel({
     return [];
   }, [isFavorites, messages, cards, filter, labels, needle]);
 
-  // Сообщения — в порядке `newest` сервера; сниппет с маркерами подсветки.
-  // `conversationId` в hit сверяется с текущей беседой: keepPreviousData при
-  // смене чата может отдать строки прошлой беседы — они не показываются.
+  // Сообщения — в порядке `newest` сервера; сниппет с маркерами подсветки и проверкой беседы.
   const messageResults = useMemo<SearchHit[]>(() => {
-    if (isFavorites) return [];
+    if (isFavorites || !canSearchQuery) return [];
     return messageHits.flatMap((hit) =>
       hit.type === 'message' && hit.meta.conversationId === conversationId
         ? [
@@ -174,7 +183,7 @@ export function ChatSearchPanel({
           ]
         : [],
     );
-  }, [isFavorites, messageHits, favoriteIds, conversationId]);
+  }, [isFavorites, canSearchQuery, messageHits, favoriteIds, conversationId]);
 
   const shown = isFavorites ? results : messageResults;
 
@@ -377,37 +386,46 @@ export function ChatSearchPanel({
             {ui.chat.searchNoResults}
           </span>
         ) : (
-          shown.map((entry, index) => {
-            const prev = shown[index - 1];
-            const day = formatDayLabel(entry.date);
-            const newDay = prev === undefined || formatDayLabel(prev.date) !== day;
-            return (
-              <Fragment key={entry.id}>
-                {newDay ? (
-                  <span className="pb-1 pt-2 text-center text-xs text-muted-foreground">{day}</span>
-                ) : null}
-                <FavoriteHitRow
-                  author={entry.author}
-                  snippet={entry.snippet}
-                  attachments={entry.attachments}
-                  favorited={entry.favorited ?? entry.kind === 'favorite'}
-                  highlightSnippet={!isFavorites}
-                  onJump={() => jump(entry)}
-                />
-              </Fragment>
-            );
-          })
+          <>
+            {shown.map((entry, index) => {
+              const prev = shown[index - 1];
+              const day = formatDayLabel(entry.date);
+              const newDay = prev === undefined || formatDayLabel(prev.date) !== day;
+              return (
+                <Fragment key={entry.id}>
+                  {newDay ? (
+                    <span className="pb-1 pt-2 text-center text-xs text-muted-foreground">
+                      {day}
+                    </span>
+                  ) : null}
+                  <FavoriteHitRow
+                    author={entry.author}
+                    snippet={entry.snippet}
+                    attachments={entry.attachments}
+                    favorited={entry.favorited ?? entry.kind === 'favorite'}
+                    highlightSnippet={!isFavorites}
+                    onJump={() => jump(entry)}
+                  />
+                </Fragment>
+              );
+            })}
+            {/* Догрузка доступна только поверх актуальной выдачи (без 400 на пустом поле, #1264). */}
+            {!isFavorites &&
+            canSearchQuery &&
+            messageSearch.hasNextPage &&
+            !messageSearch.isError &&
+            !messageSearch.isPlaceholderData ? (
+              <button
+                type="button"
+                onClick={() => void messageSearch.fetchNextPage()}
+                disabled={messageSearch.isFetchingNextPage}
+                className="mt-1 w-full rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground disabled:opacity-60"
+              >
+                {messageSearch.isFetchingNextPage ? ui.chat.searchLoading : ui.search.showMore}
+              </button>
+            ) : null}
+          </>
         )}
-        {!isFavorites && messageSearch.hasNextPage ? (
-          <button
-            type="button"
-            onClick={() => void messageSearch.fetchNextPage()}
-            disabled={messageSearch.isFetchingNextPage}
-            className="mt-1 w-full rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground disabled:opacity-60"
-          >
-            {messageSearch.isFetchingNextPage ? ui.chat.searchLoading : ui.search.showMore}
-          </button>
-        ) : null}
       </div>
     </div>
   );

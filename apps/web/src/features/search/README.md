@@ -34,16 +34,19 @@ API — `GET /api/v1/search`, контракт — `packages/contracts/src/searc
   - выразительное немерцающее пустое состояние (`SearchEmptyState`) с кнопкой
     «Сбросить фильтры» при активных фильтрах и отложенным скелетоном (`> 300 мс`).
 - **Навигация (`lib/open-result.ts`):** карточки открываются через `openCardViaBridge`,
-  сообщения — мессенджер + `jump-store`, статьи БЗ — `/company/kb/pages/:id` с
+  сообщения — через `replaceTopMessengerCard` (если верхняя карточка уже мессенджер) либо
+  `openCardViaBridge` со сбросом/пристойкой треда + `jump-store`, статьи БЗ — `/company/kb/pages/:id` с
   якорем `#<headingSlug>` (если найден конкретный раздел БЗ).
 
 ## Состояние и мок-мир
 
 - `model/search-store.ts` — Zustand-стор (`open`, `query`, `types`, `projectId`,
-  `period`, `sort`). Закрытие сбрасывает `query`; выход/смена пользователя
+  `period`, `sort`, `semanticAvailable`). Закрытие сбрасывает `query`; кеш `semanticAvailable`
+  удерживается в сессии (не мигает при очистке/ошибках); выход/смена пользователя
   (`model/search-session.ts`, AUD-005) сбрасывает весь стор.
 - `model/use-smart-search.ts` — `useDelayedFlag` (порог показа спиннеров/скелетонов > 300 мс).
-- `api/search-api.ts` — `useSearchResults` (`useInfiniteQuery` с `keepPreviousData`),
-  реэкспорт `searchHits`, `searchFacets`, `searchHint`, `searchMeta`.
+- `api/search-api.ts` — `useSearchResults` (`useInfiniteQuery` с условным `placeholderData`,
+  сбрасываемым при `enabled: false` или смене `conversationId`; для `mode=semantic` лимит `25`,
+  период `day` считается от локального сегодня), реэкспорт `searchHits`, `searchFacets`, `searchHint`, `searchMeta`.
 - `api/mocks/search-mock.ts` + `search-handlers.ts` — полный паритет с API для
   `mode=semantic`, `spaceIds`, `relevanceScore`, `matchSource`, `matchMeta`.

@@ -87,4 +87,16 @@ export class TaskChatRepository {
       SELECT id FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE
     `);
   }
+
+  /** Возвращает уникальные `fileId` вложений сообщений беседы задачи (очистка кэша OCR при ADR-0050, #1264). */
+  async attachmentFileIds(tx: TransactionClient, conversationId: string): Promise<string[]> {
+    const rows = await tx.$queryRaw<{ file_id: string }[]>(Prisma.sql`
+      SELECT DISTINCT a.file_id
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      WHERE m.conversation_id = ${conversationId}::uuid
+        AND a.message_id IS NOT NULL
+    `);
+    return rows.map((row) => row.file_id);
+  }
 }

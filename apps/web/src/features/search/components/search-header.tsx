@@ -46,6 +46,8 @@ interface SearchHeaderProps {
   smartLoading: boolean;
   /** Отложенный флаг (> 300 мс), чтобы лупа не дёргалась на спиннер при быстром вводе. */
   showInputSpinner: boolean;
+  /** Признак отрендеренного списка выдачи (`role="listbox"`) для `aria-expanded` и `aria-controls`. */
+  expanded: boolean;
   activeOptionId: string | undefined;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -68,6 +70,7 @@ export function SearchHeader({
   smartActive,
   smartLoading,
   showInputSpinner,
+  expanded,
   activeOptionId,
   onQueryChange,
   onKeyDown,
@@ -109,8 +112,8 @@ export function SearchHeader({
           data-slot="command-input"
           type="text"
           role="combobox"
-          aria-expanded="true"
-          aria-controls="search-results-listbox"
+          aria-expanded={expanded}
+          aria-controls={expanded ? 'search-results-listbox' : undefined}
           aria-activedescendant={activeOptionId}
           aria-autocomplete="list"
           autoFocus

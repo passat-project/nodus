@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { ErrorCode, type FileTextResponse } from '@nodus/contracts';
 
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { OCR_PROVIDER, type OcrProvider } from '../../../core/ports/ocr-provider.port.js';
 import { FilesRepository, type FileObjectRow } from '../files.repository.js';
@@ -55,6 +56,7 @@ export class FileTextService {
     private readonly logger: PinoLogger,
     @Optional() private readonly pagesRepo?: FileTextPagesRepository,
     @Optional() @Inject(OCR_PROVIDER) private readonly ocr?: OcrProvider,
+    @Optional() private readonly txRunner?: TransactionRunner,
   ) {
     this.logger.setContext(FileTextService.name);
   }
@@ -193,29 +195,54 @@ export class FileTextService {
     const extracted = await extractAttachmentText(buffer, attachmentKind!, signal);
     // Перепроверяем конфиденциальность после разбора: письмо могли скрыть во время работы.
     if ((await this.office.resolveAccess(file.id, userId)).textDenied) throw this.forbiddenError();
-    await this.repo.saveTextExtract({
-      fileId: file.id,
-      version: file.version,
-      kind: extracted.kind,
-      pages: extracted.pages,
-      totalPages: extracted.totalPages,
-      chars: extracted.chars,
-      truncated: extracted.truncated,
-      scannedPages: extracted.scannedPages,
-    });
-    if (this.pagesRepo) {
-      const scannedSet = new Set(extracted.scannedPages);
-      await this.pagesRepo.upsertPages(
-        file.id,
-        file.version,
-        extracted.pages.map((p) => ({
-          page: p.page,
-          text: p.text,
-          source: 'native' as const,
-          confidence: null,
-          ocrStatus: scannedSet.has(p.page) ? ('skipped' as const) : ('ready' as const),
-        })),
-      );
+    const scannedSet = new Set(extracted.scannedPages);
+    const nativePages = extracted.pages.map((p) => ({
+      page: p.page,
+      text: p.text,
+      source: 'native' as const,
+      confidence: null,
+      ocrStatus: scannedSet.has(p.page) ? ('skipped' as const) : ('ready' as const),
+    }));
+    // Защита от гонки с фоновым OCR (#1264): синхронный разбор не затирает уже готовые
+    // или идущие OCR-страницы текущей версии файла.
+    if (this.pagesRepo && this.txRunner) {
+      await this.txRunner.run(async (tx) => {
+        await this.pagesRepo!.lockFile(file.id, tx);
+        const existingPages = await this.pagesRepo!.findByFileVersion(file.id, file.version, tx);
+        const hasBackgroundOcr = existingPages.some(
+          (p) => p.source === 'ocr' && (p.ocrStatus === 'ready' || p.ocrStatus === 'pending'),
+        );
+        if (hasBackgroundOcr) return;
+        await this.pagesRepo!.upsertPages(file.id, file.version, nativePages, tx);
+        await this.pagesRepo!.saveExtractSummary(
+          {
+            fileId: file.id,
+            version: file.version,
+            kind: extracted.kind,
+            pages: extracted.pages,
+            totalPages: extracted.totalPages,
+            chars: extracted.chars,
+            truncated: extracted.truncated,
+            scannedPages: extracted.scannedPages,
+            ocrStatus: 'none',
+          },
+          tx,
+        );
+      });
+    } else {
+      await this.repo.saveTextExtract({
+        fileId: file.id,
+        version: file.version,
+        kind: extracted.kind,
+        pages: extracted.pages,
+        totalPages: extracted.totalPages,
+        chars: extracted.chars,
+        truncated: extracted.truncated,
+        scannedPages: extracted.scannedPages,
+      });
+      if (this.pagesRepo) {
+        await this.pagesRepo.upsertPages(file.id, file.version, nativePages);
+      }
     }
     this.logger.info(
       {

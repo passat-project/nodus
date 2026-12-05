@@ -38,8 +38,7 @@ test.describe('живой поиск по порталу (#952)', () => {
     const search = page.locator('[data-slot="command"]');
     await expect(search).toBeVisible();
 
-    // Поле поиска — не единственный combobox в окне (у Select проекта роль
-    // combobox тоже), поэтому якорь — слот cmdk-поля.
+    // Поле поиска — якорь слота command-input внутри окна Ctrl+K.
     const input = search.locator('[data-slot="command-input"]');
     await input.fill('Администратор');
 

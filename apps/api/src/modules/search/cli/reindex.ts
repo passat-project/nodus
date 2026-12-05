@@ -17,8 +17,9 @@ import { searchSourceTypeSchema, type SearchSourceType } from '@nodus/contracts'
  * модулей читают env на импорте (auth.config бросает без JWT_SECRET).
  */
 loadEnv({ path: fileURLToPath(new URL('../../../../../../.env', import.meta.url)) });
-// Обслуживающий CLI не должен поднимать второй IMAP-клиент (MailInboxService).
+// Обслуживающий CLI не должен поднимать IMAP-клиент и вторые экземпляры BullMQ-воркеров (#1264).
 process.env.MAIL_RECEPTION_DISABLED = '1';
+process.env.NODUS_WORKERS_DISABLED = '1';
 
 const { NestFactory } = await import('@nestjs/core');
 const { AppModule } = await import('../../../app.module.js');
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
   const rebuild = args.includes('--rebuild');
   const parsedType = typeArg ? searchSourceTypeSchema.safeParse(typeArg) : null;
   if (typeArg && !parsedType?.success) {
-    throw new Error(`Неизвестный тип «${typeArg}»: task|letter|message|project|employee`);
+    throw new Error(`Неизвестный тип «${typeArg}»: task|letter|message|project|employee|kb_page`);
   }
 
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
@@ -53,6 +54,17 @@ async function main(): Promise<void> {
         await prisma.$executeRaw`DELETE FROM search_documents WHERE source_type = ${type}`;
       }
       const processed = await index.scan(type);
+      if (rebuild) {
+        // Удаляем осиротевшие векторные чанки удалённых источников при полном перестроении (#1264).
+        await prisma.$executeRaw`
+          DELETE FROM search_chunks sc
+          WHERE sc.source_type = ${type}
+            AND NOT EXISTS (
+              SELECT 1 FROM search_documents d
+              WHERE d.source_type = sc.source_type AND d.source_id = sc.source_id
+            )
+        `;
+      }
       console.log(`${type}: ${processed}`);
     }
     const total = await prisma.searchDocument.count();

@@ -5,7 +5,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { formatListTimestamp } from '../../../shared/lib/format.js';
 import { searchTypeIcon, searchTypeLabel } from '../lib/search-labels.js';
 import { MatchSourceBadge, RelevanceScoreBadge } from './search-hit-badges.js';
-import { SnippetText, snippetClassName } from './snippet-text.js';
+import { SnippetText } from './snippet-text.js';
 
 /** Первая строка результата: у сообщения название строки — контекст беседы
  *  («чат задачи ПП-123»), у остальных — заголовок источника. */
@@ -180,13 +180,35 @@ export function SearchHitContent({
           <MatchSourceBadge hit={hit} />
           <HitTrailingMeta showScore={showScore} score={hit.relevanceScore} date={date} />
         </span>
-        {snippet !== null ? (
-          <SnippetText text={snippet} className={cn(snippetClassName, 'leading-[18px]')} />
-        ) : (
-          <span className="truncate text-[12px] leading-[18px] text-muted-foreground" title={meta}>
-            {meta}
-          </span>
-        )}
+        {/* Вторая строка фиксированной высоты `h-[18px]` (`Δh = 0px`): компактные метаданные
+            рядом со сниппетом; при пустых метаданных и сниппете показываем тип источника, чтобы
+            строка не схлопывалась (#1264). */}
+        <span className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px] leading-[18px] text-muted-foreground">
+          {meta ? (
+            <span
+              className={cn(
+                'truncate text-foreground/70',
+                snippet !== null ? 'max-w-[40%] shrink-0' : 'min-w-0 flex-1',
+              )}
+              title={meta}
+            >
+              {meta}
+            </span>
+          ) : null}
+          {meta && snippet !== null ? (
+            <span aria-hidden className="shrink-0 opacity-60">
+              ·
+            </span>
+          ) : null}
+          {snippet !== null ? (
+            <SnippetText
+              text={snippet}
+              className="min-w-0 flex-1 truncate text-[12px] leading-[18px] text-muted-foreground"
+            />
+          ) : !meta ? (
+            <span className="truncate">{searchTypeLabel(hit.type)}</span>
+          ) : null}
+        </span>
       </span>
     </div>
   );

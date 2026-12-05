@@ -1,9 +1,10 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
-import { createRedisClient, duplicateRedisClient } from '../../../core/redis/redis-connection.js';
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
+import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { FILES_CONFIG, type FilesConfig } from '../files.config.js';
 import { StaleMultipartSweeper } from './stale-multipart.sweeper.js';
 
@@ -40,6 +41,7 @@ export function staleUploadsSchedule(config: FilesConfig): {
 export class StaleMultipartUploadsJob implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
   private readonly queue: Queue<Record<string, never>>;
+  private workerConnection?: Redis;
   private worker?: Worker<Record<string, never>>;
 
   constructor(
@@ -60,11 +62,19 @@ export class StaleMultipartUploadsJob implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (isWorkersDisabled()) return;
     const { schedulerId, jobName, everyMs } = staleUploadsSchedule(this.config);
     await this.queue.upsertJobScheduler(
       schedulerId,
       { every: everyMs },
       { name: jobName, data: {}, opts: { removeOnComplete: 10, removeOnFail: 50 } },
+    );
+    const url = process.env.REDIS_URL!;
+    this.workerConnection = createRedisClient(
+      url,
+      'api:bull:stale-uploads:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
     );
     this.worker = new Worker<Record<string, never>>(
       STALE_UPLOADS_QUEUE,
@@ -72,11 +82,14 @@ export class StaleMultipartUploadsJob implements OnModuleInit, OnModuleDestroy {
         await this.sweeper.sweepOnce();
       },
       {
-        connection: duplicateRedisClient(this.connection, 'api:bull:stale-uploads:worker'),
+        connection: this.workerConnection,
         prefix: STALE_UPLOADS_PREFIX,
         concurrency: 1,
       },
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка соединения воркера уборки брошенных загрузок');
+    });
     this.worker.on('failed', (_job, error) => {
       this.logger.warn(
         { err: error },
@@ -87,6 +100,7 @@ export class StaleMultipartUploadsJob implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
+    this.workerConnection?.disconnect();
     await this.queue.close();
     this.connection.disconnect();
   }
