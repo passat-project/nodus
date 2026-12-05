@@ -44,6 +44,7 @@ import { MessagesReadStateRepository } from './messages-read-state.repository.js
 import {
   applyRootPostAuthorWatch,
   applyThreadReplyEffects,
+  emitAttachmentsOcrRequested,
   loadReplyQuote,
   resolveSendSticker,
 } from './messages-send-prepare.js';
@@ -409,6 +410,14 @@ export class MessagesService {
               tx,
             )
           : claimedAttachments;
+      // Вложения чата (PDF/DOCX и скриншоты) ставятся в фоновый OCR в той же tx (I9, #1250).
+      if (pollDraft === null && stickerHit === null && attachmentsForMessage.length > 0) {
+        await emitAttachmentsOcrRequested(
+          this.eventBus,
+          attachmentsForMessage as ClaimedAttachmentRow[],
+          tx,
+        );
+      }
       // Витрина #211: проекция ссылок + Δ денормализованных счётчиков (та же
       // tx; стикеры видом 'sticker' в счётчиках не участвуют). Вопрос опроса
       // не даёт превью ссылок — текст для витрины пуст.
@@ -527,7 +536,7 @@ export class MessagesService {
       }
       // Состав вложений правки — messages-edit-attachments.ts (#188, I5).
       const attachmentsChanged = await syncEditAttachments(
-        { repo: this.repo, attachmentsRepo: this.attachmentsRepo },
+        { repo: this.repo, attachmentsRepo: this.attachmentsRepo, eventBus: this.eventBus },
         messageId,
         userId,
         body,

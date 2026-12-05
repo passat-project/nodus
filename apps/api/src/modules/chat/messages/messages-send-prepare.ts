@@ -5,7 +5,15 @@
  * из него, всегда внутри его транзакции (tx).
  */
 
-import { CHAT_EVENTS, ErrorCode, type SendMessageBody, type StickerMeta } from '@nodus/contracts';
+import {
+  CHAT_EVENTS,
+  detectOcrFileKind,
+  ErrorCode,
+  FILE_EVENTS,
+  type OcrSourceKind,
+  type SendMessageBody,
+  type StickerMeta,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -131,6 +139,47 @@ export async function applyThreadReplyEffects(
       CHAT_EVENTS.THREAD_CREATED,
       { conversationId, threadRootId, messageId: inserted.id },
       { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+    );
+  }
+}
+
+/** Минимальные метаданные вложения сообщения, нужные для постановки в фоновый OCR. */
+export interface OcrEligibleChatAttachment {
+  fileId: string;
+  name: string;
+  mime: string;
+  kind: string;
+}
+
+/**
+ * Публикует `file.ocr_requested` в той же транзакции outbox (I9, #1250) для
+ * поддерживаемых вложений чата: PDF/DOCX (`chat_doc`, приоритет 8) и растровых
+ * картинок/скриншотов (`chat_image`, приоритет 20). Стикеры, видео и голосовые пропускаются.
+ */
+export async function emitAttachmentsOcrRequested(
+  eventBus: Pick<EventBus, 'emit'>,
+  attachments: readonly OcrEligibleChatAttachment[],
+  tx: TransactionClient,
+): Promise<void> {
+  const seenFileIds = new Set<string>();
+  for (const attachment of attachments) {
+    if (
+      attachment.kind === 'sticker' ||
+      attachment.kind === 'voice' ||
+      attachment.kind === 'video'
+    ) {
+      continue;
+    }
+    if (seenFileIds.has(attachment.fileId)) continue;
+    const fileKind = detectOcrFileKind(attachment.name, attachment.mime);
+    if (!fileKind) continue;
+    seenFileIds.add(attachment.fileId);
+    const sourceKind: OcrSourceKind = fileKind === 'image' ? 'chat_image' : 'chat_doc';
+    await eventBus.emit(
+      tx,
+      FILE_EVENTS.OCR_REQUESTED,
+      { fileId: attachment.fileId, sourceKind },
+      { actorId: null, aggregateType: 'file', aggregateId: attachment.fileId },
     );
   }
 }

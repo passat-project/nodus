@@ -61,13 +61,18 @@ export function mapOcrResultPages(
   expectedPages: readonly number[],
   resultPages: readonly OcrRecognizedPage[],
 ): UpsertFileTextPageInput[] {
-  const recognized: UpsertFileTextPageInput[] = resultPages.map((p) => ({
-    page: p.page,
-    text: p.error ? '' : p.text,
-    source: 'ocr',
-    confidence: p.error ? null : p.confidence,
-    ocrStatus: p.error ? 'failed' : 'ready',
-  }));
+  const recognized: UpsertFileTextPageInput[] = resultPages.map((p) => {
+    if (p.skipped) {
+      return { page: p.page, text: '', source: 'ocr', confidence: null, ocrStatus: 'skipped' };
+    }
+    return {
+      page: p.page,
+      text: p.error ? '' : p.text,
+      source: 'ocr',
+      confidence: p.error ? null : p.confidence,
+      ocrStatus: p.error ? 'failed' : 'ready',
+    };
+  });
   if (fileKind === 'pdf') {
     const returned = new Set(recognized.map((r) => r.page));
     for (const page of expectedPages) {
@@ -154,6 +159,7 @@ export function buildExtractSummaryFromPages(params: {
   let hasOcrPages = false;
   let hasPending = false;
   let hasFailed = false;
+  let hasSkipped = false;
   let readyOcrCount = 0;
 
   for (const row of sorted) {
@@ -167,6 +173,10 @@ export function buildExtractSummaryFromPages(params: {
     if (row.ocrStatus === 'failed') {
       hasFailed = true;
       scannedPages.push(row.page);
+      continue;
+    }
+    if (row.ocrStatus === 'skipped') {
+      hasSkipped = true;
       continue;
     }
     if (source === 'ocr' && row.ocrStatus === 'ready') {
@@ -193,12 +203,14 @@ export function buildExtractSummaryFromPages(params: {
   }
 
   let ocrStatus: FileTextOcrStatus;
-  if (!hasOcrPages && !hasPending && !hasFailed) {
+  if (!hasOcrPages && !hasPending && !hasFailed && !hasSkipped) {
     ocrStatus = 'none';
   } else if (hasPending) {
     ocrStatus = readyOcrCount > 0 || summaryPages.length > 0 ? 'partial' : 'pending';
   } else if (hasFailed && readyOcrCount === 0 && summaryPages.length === 0) {
     ocrStatus = 'failed';
+  } else if (hasSkipped && readyOcrCount === 0 && summaryPages.length === 0) {
+    ocrStatus = 'skipped';
   } else {
     ocrStatus = 'ready';
   }

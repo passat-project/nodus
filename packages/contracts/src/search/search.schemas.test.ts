@@ -71,6 +71,19 @@ describe('searchRequestSchema', () => {
       false,
     );
   });
+
+  it('spaceIds — уникальный CSV/массив UUID баз знаний (#1250)', () => {
+    const id1 = '8f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e11';
+    const id2 = '9f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e22';
+    expect(searchRequestSchema.parse({ q: 'труба', spaceIds: `${id1},${id2}` }).spaceIds).toEqual([
+      id1,
+      id2,
+    ]);
+    expect(searchRequestSchema.parse({ q: 'труба', spaceIds: [id1] }).spaceIds).toEqual([id1]);
+    expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: [id1, id1] }).success).toBe(false);
+    expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: 'bad-uuid' }).success).toBe(false);
+    expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: [] }).success).toBe(false);
+  });
 });
 
 describe('searchHitSchema', () => {

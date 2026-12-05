@@ -25,6 +25,7 @@ import {
   type TaskViewerReader,
 } from '../../src/modules/tasks/ports/task-viewer.port.js';
 import { ensureTestDatabase } from './test-db.js';
+import { runSearchAttachmentsScenario } from './search-attachments.integration.helper.js';
 
 /**
  * Интеграционный контур поиска (#952, P2): реальные PostgreSQL и граф
@@ -85,7 +86,7 @@ describe('Поиск по порталу (#952, P2)', () => {
     search = module.get(SearchService);
     index = module.get(SearchIndexService);
     flags = module.get(FeatureFlagService);
-    for (const flag of ['tasks', 'projects', 'correspondence', 'chat', 'crm']) {
+    for (const flag of ['tasks', 'projects', 'correspondence', 'chat', 'crm', 'kb']) {
       await flags.setEnabled(flag, true);
     }
 
@@ -540,4 +541,7 @@ describe('Поиск по порталу (#952, P2)', () => {
       { timeout: 5_000, interval: 50 },
     );
   });
+
+  it('вложения чатов (PDF/скриншот), вложения БЗ, spaceIds, изоляция прав и OCR-опечатка (#1250)', () =>
+    runSearchAttachmentsScenario({ prisma, index, alice, bob, runTag: RUN, run, idsOf }));
 });

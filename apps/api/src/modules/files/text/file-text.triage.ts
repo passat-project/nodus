@@ -1,7 +1,7 @@
-import type { FileTextKind } from '@nodus/contracts';
+export { detectOcrFileKind } from '@nodus/contracts';
 
 /**
- * Умный гибридный triage страниц PDF и определение форматов для локального OCR (#1246).
+ * Умный гибридный triage страниц PDF и проверка magic-байтов изображений для локального OCR (#1246).
  *
  * Построен на анализе реальных писем и чертежей проектной компании, где текстовый
  * слой PDF бывает испорчен тремя способами:
@@ -32,46 +32,6 @@ const MIN_DIGITAL_ALNUM = 30;
 const MAX_BROKEN_CMAP_RATIO = 0.08;
 /** Порог доли «мусорных» токенов при псевдолатинском OCR сканера (32%). */
 const MAX_GARBLED_TOKEN_RATIO = 0.32;
-
-const IMAGE_EXTENSIONS = new Set([
-  '.jpg',
-  '.jpeg',
-  '.png',
-  '.webp',
-  '.bmp',
-  '.tif',
-  '.tiff',
-  '.heic',
-  '.heif',
-]);
-
-const IMAGE_MIMES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/bmp',
-  'image/x-ms-bmp',
-  'image/tiff',
-  'image/heic',
-  'image/heif',
-]);
-
-/** Определяет вид файла для фонового OCR и текстового слоя (`pdf` | `docx` | `image` | `null`). */
-export function detectOcrFileKind(name: string, mime: string): FileTextKind | null {
-  const lowerName = name.toLowerCase();
-  const lowerMime = mime.toLowerCase().split(';')[0]?.trim() ?? '';
-  if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) return 'pdf';
-  if (
-    lowerMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    lowerName.endsWith('.docx')
-  ) {
-    return 'docx';
-  }
-  if (IMAGE_MIMES.has(lowerMime)) return 'image';
-  const dot = lowerName.lastIndexOf('.');
-  if (dot >= 0 && IMAGE_EXTENSIONS.has(lowerName.slice(dot))) return 'image';
-  return null;
-}
 
 /** Проверяет magic-байты поддерживаемых растровых изображений (защита от переименования). */
 export function magicMatchesImage(buffer: Buffer): boolean {

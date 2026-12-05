@@ -56,8 +56,16 @@ export class SearchService {
 
   async search(actor: AuthUser, request: SearchRequest): Promise<SearchResponse> {
     const startedAt = Date.now();
-    const { enabledTypes, sql: visibilitySql } = await this.visibility.build(actor);
+    const { enabledTypes, sql: visibilitySql } = await this.visibility.build(actor, {
+      spaceIds: request.spaceIds,
+    });
     const types = (request.types ?? enabledTypes).filter((type) => enabledTypes.includes(type));
+    // Если `spaceIds` переданы без других типов — сужаем всю выборку до `kb_page` (#1250).
+    const restrictToKbSpaces = Boolean(
+      request.spaceIds &&
+      request.spaceIds.length > 0 &&
+      (!request.types || request.types.every((type) => type === 'kb_page')),
+    );
 
     // Подсказки вместо пустоты: пустая проекция важнее стоп-слов (это сигнал
     // эксплуатации — бэкфилл не прогнан).
@@ -87,6 +95,7 @@ export class SearchService {
       visibility: visibilitySql,
       projectId: request.projectId,
       conversationId: request.conversationId,
+      restrictToKbSpaces,
       from: request.from ? new Date(`${request.from}T00:00:00.000Z`) : undefined,
       toExclusive: request.to ? addDays(`${request.to}T00:00:00.000Z`, 1) : undefined,
       counterpartyIds,

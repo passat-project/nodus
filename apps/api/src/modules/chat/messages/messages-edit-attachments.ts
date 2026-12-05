@@ -7,8 +7,10 @@
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { ErrorCode, type EditMessageBody } from '@nodus/contracts';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
 import type { AttachmentsRepository } from './attachments.repository.js';
 import type { MessagesRepository } from './messages.repository.js';
+import { emitAttachmentsOcrRequested } from './messages-send-prepare.js';
 import {
   attachmentKindDelta,
   emptyAttachmentDelta,
@@ -22,6 +24,7 @@ export interface EditAttachmentsDeps {
     AttachmentsRepository,
     'syncMessageAttachments' | 'renameMessageAttachments'
   >;
+  eventBus?: Pick<EventBus, 'emit'>;
 }
 
 /** Применение состава вложений правки (#188): claim новых, detach
@@ -55,5 +58,12 @@ export async function syncEditAttachments(
   }
   const signature = (rows: typeof before) => rows.map((a) => `${a.id}:${a.name}`).join('|');
   const changed = signature(before) !== signature(after);
+  if (deps.eventBus) {
+    const prevIds = new Set(before.map((a) => a.id));
+    const added = after.filter((a) => !prevIds.has(a.id));
+    if (added.length > 0) {
+      await emitAttachmentsOcrRequested(deps.eventBus, added, tx);
+    }
+  }
   return { changed, delta: attachmentKindDelta(before, after) };
 }

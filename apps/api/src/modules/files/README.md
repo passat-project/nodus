@@ -49,23 +49,27 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   (`core/ports/file-object-reader.port.ts`, #55): имя/mime/размер пачкой;
   содержимое — по подписи `SignedUrlService` после проверки видимости.
 - Выжимки извлечённого и распознанного (OCR) текста первых страниц — порт
-  **`FILE_TEXT_READER`** (`core/ports/file-text-reader.port.ts`, #1246) для
-  `LetterSearchSourceProvider`.
-- **Локальный OCR и постраничный текст (#1246, профиль `ai-ocr`, I11/I13):**
+  **`FILE_TEXT_READER`** (`core/ports/file-text-reader.port.ts`, #1246, #1250) для
+  `LetterSearchSourceProvider`, `MessageSearchSourceProvider` и `KbSearchSourceProvider`.
+- **Локальный OCR и постраничный текст (#1246, #1250, профиль `ai-ocr`, I11/I13):**
   - Порт **`OCR_PROVIDER`** (`core/ocr/`, `HttpRapidOcrProvider` поверх
     `infra/ocr/` на RapidOCR PP-OCRv5 ONNX + `NoopOcrProvider` при
     `OCR_ENABLED=false`).
-  - Таблица `file_text_pages` (с раскрытым GIN-индексом `file_text_pages_tsv_expr_idx`)
-    - расширение `file_text_extracts` (`ocr_status`, `content_sha256`, `ocr_error`).
+  - Таблица `file_text_pages` (раскрытый FTS GIN `file_text_pages_tsv_expr_idx` +
+    триграммный GIN `file_text_pages_text_trgm_idx` по `ocr_status = 'ready'`) и
+    расширение `file_text_extracts` (`ocr_status`, `content_sha256`, `ocr_error`).
   - Очередь BullMQ **`file-ocr`** с гибкими приоритетами (`OCR_PRIORITY_LETTER=1`,
-    `OCR_PRIORITY_DOCUMENT=5`, `OCR_PRIORITY_TAIL=10`), Fast-Track стр. 1–2,
-    чанкованием хвоста, умным PDF triage (`file-text.triage.ts`: пустые, < 30 alnum,
-    сломанный AutoCAD/CID CMap и бракованный English-OCR сканера), дедупликацией по
-    SHA-256 и проверкой приватности `FileAccessRegistry.isTextDenied` до и после OCR
-    (конфиденциальные письма не распознаются и не хранятся at rest, ADR-0050).
+    `OCR_PRIORITY_DOCUMENT=5`, `OCR_PRIORITY_CHAT_DOC=8`, `OCR_PRIORITY_TAIL=10`,
+    `OCR_PRIORITY_CHAT_IMAGE=20`, быстрый флаг `OCR_CHAT_ENABLED=true`), Fast-Track
+    стр. 1–2, чанкованием хвоста, умным PDF triage (`file-text.triage.ts`),
+    двухступенчатым фильтром картинок чатов (`file-ocr-chat-filter.ts`: Ступень 1
+    до OCR + `det`-only `prefilter=true`, Ступень 2 Quality Gate с особым порогом
+    для штампов/ГОСТов/шифров → брак в `skipped`), нормализацией OCR-текста
+    (`file-text.normalize.ts`: переносы строк и омоглифы), дедупликацией по SHA-256
+    и проверкой приватности `FileAccessRegistry.isTextDenied` до и после OCR (ADR-0050).
   - Новые маршруты: `GET /api/v1/files/:id/text/search` и `GET /api/v1/files/:id/text/pages`
     (для инструментов ИИ-агента `files.search_in_file` и `files.read_pages`).
-  - CLI-бэкфилл существующих вложений писем: `pnpm --filter @nodus/api ocr:backfill -- --dry-run`.
+  - CLI-бэкфилл существующих вложений писем и чатов: `pnpm --filter @nodus/api ocr:backfill -- --dry-run [--include-chat]`.
 - **Производные писем:** обработчик `correspondence.letter_received`
   (`events/letter-received.handler.ts`) ставит офисные вложения в очередь
   PDF-копий — тяжёлая работа вне HTTP-запроса.

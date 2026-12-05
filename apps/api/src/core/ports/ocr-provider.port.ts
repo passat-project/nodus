@@ -19,6 +19,8 @@ export interface OcrImageInput {
   mime: string;
   /** Сигнал отмены (например при обрыве HTTP-запроса клиента или коротком таймауте). */
   signal?: AbortSignal;
+  /** Быстрый det-only префильтр на стороне `nodus_ocr` для картинок чатов (#1250). */
+  prefilter?: boolean;
 }
 
 /** Вход для распознавания выбранных страниц PDF-документа. */
@@ -47,6 +49,8 @@ export interface OcrRecognizedPage {
   rotation: number;
   /** Причина сбоя на конкретной странице, если её не удалось распознать. */
   error?: string | null;
+  /** Страница отсечена быстрым префильтром (недостаточно текстовых боксов, #1250). */
+  skipped?: boolean;
 }
 
 /** Итог одного вызова OCR-сервиса. */
@@ -57,6 +61,8 @@ export interface OcrResult {
   pages: OcrRecognizedPage[];
   /** Время обработки на стороне OCR-сервиса (мс). */
   elapsedMs: number;
+  /** true, если все страницы изображения отсечены префильтром без запуска `rec` (#1250). */
+  skipped?: boolean;
 }
 
 /** Абстракция локального OCR-движка (I13). */

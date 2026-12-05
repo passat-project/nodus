@@ -1,13 +1,15 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   FILE_EVENTS,
+  ocrSourceKindSchema,
   type DomainEvent,
   type DomainEventHandler,
 } from '@nodus/contracts';
 
 import { OCR_PROVIDER, type OcrProvider } from '../../../core/ports/ocr-provider.port.js';
 import { FilesRepository } from '../files.repository.js';
+import { FILE_OCR_CONFIG, getFileOcrConfig, type FileOcrConfig } from '../ocr/file-ocr.config.js';
 import { FileOcrQueue } from '../ocr/file-ocr.queue.js';
 import { detectOcrFileKind } from '../text/file-text.triage.js';
 
@@ -69,9 +71,10 @@ export class FileOcrVersionHandler implements DomainEventHandler<Record<string, 
 }
 
 /**
- * Подписка на `file.ocr_requested` (#1246):
+ * Подписка на `file.ocr_requested` (#1246, #1250):
  * универсальная точка входа фонового OCR для вложений, создаваемых после
- * основного события сущности (`letter_body_pdf` писем, PDF/сканы базы знаний и др.).
+ * основного события сущности (`letter_body_pdf` писем, PDF/сканы базы знаний,
+ * PDF/DOCX и скриншоты чатов). Вложения чатов отключаются флагом `OCR_CHAT_ENABLED`.
  */
 @Injectable()
 export class FileOcrRequestedHandler implements DomainEventHandler<Record<string, unknown>> {
@@ -81,13 +84,22 @@ export class FileOcrRequestedHandler implements DomainEventHandler<Record<string
     @Inject(OCR_PROVIDER) private readonly ocr: OcrProvider,
     private readonly files: FilesRepository,
     private readonly queue: FileOcrQueue,
+    @Optional() @Inject(FILE_OCR_CONFIG) private readonly config?: FileOcrConfig,
   ) {}
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (!this.ocr.isAvailable()) return;
     const fileId = event.payload?.fileId;
     if (typeof fileId !== 'string') return;
-    const sourceKind = event.payload?.sourceKind === 'letter' ? 'letter' : 'document';
+    const parsedSource = ocrSourceKindSchema.safeParse(event.payload?.sourceKind);
+    const sourceKind = parsedSource.success ? parsedSource.data : 'document';
+    const effectiveConfig = this.config ?? getFileOcrConfig();
+    if (
+      (sourceKind === 'chat_doc' || sourceKind === 'chat_image') &&
+      !effectiveConfig.chatEnabled
+    ) {
+      return;
+    }
     const file = await this.files.findById(fileId);
     if (!file) return;
     if (!detectOcrFileKind(file.name, file.mime)) return;

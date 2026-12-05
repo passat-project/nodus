@@ -150,7 +150,10 @@ services:
       OCR_FAST_TRACK_PAGES: ${OCR_FAST_TRACK_PAGES:-2}
       OCR_PRIORITY_LETTER: ${OCR_PRIORITY_LETTER:-1}
       OCR_PRIORITY_DOCUMENT: ${OCR_PRIORITY_DOCUMENT:-5}
+      OCR_PRIORITY_CHAT_DOC: ${OCR_PRIORITY_CHAT_DOC:-8}
       OCR_PRIORITY_TAIL: ${OCR_PRIORITY_TAIL:-10}
+      OCR_PRIORITY_CHAT_IMAGE: ${OCR_PRIORITY_CHAT_IMAGE:-20}
+      OCR_CHAT_ENABLED: ${OCR_CHAT_ENABLED:-true}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).

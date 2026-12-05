@@ -266,8 +266,19 @@ const envSchema = z
     OCR_PRIORITY_LETTER: z.coerce.number().int().min(1).max(100).default(1),
     /** Настраиваемый приоритет BullMQ для документов задач/проектов/БЗ. */
     OCR_PRIORITY_DOCUMENT: z.coerce.number().int().min(1).max(100).default(5),
+    /** Настраиваемый приоритет BullMQ для PDF/DOCX в чатах и чатах задач (#1250). */
+    OCR_PRIORITY_CHAT_DOC: z.coerce.number().int().min(1).max(100).default(8),
     /** Настраиваемый приоритет BullMQ для хвоста многостраничных документов (стр. 3..N). */
     OCR_PRIORITY_TAIL: z.coerce.number().int().min(1).max(100).default(10),
+    /** Настраиваемый приоритет BullMQ для картинок/скриншотов чатов (только при простое, #1250). */
+    OCR_PRIORITY_CHAT_IMAGE: z.coerce.number().int().min(1).max(100).default(20),
+    /** Флаг включения фонового OCR для вложений чатов без отключения писем и БЗ (#1250). */
+    OCR_CHAT_ENABLED: z
+      .preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+        z.stringbool().optional(),
+      )
+      .default(true),
   })
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',

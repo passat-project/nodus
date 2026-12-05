@@ -69,6 +69,8 @@ class OcrServiceConfig:
     tile_threshold: int
     tile_size: int
     tile_overlap: int
+    prefilter_max_side: int
+    prefilter_min_boxes: int
 
 
 def load_config() -> OcrServiceConfig:
@@ -116,4 +118,8 @@ def load_config() -> OcrServiceConfig:
         tile_threshold=_int_env("OCR_TILE_THRESHOLD", 3200, 1500, 8000),
         tile_size=_int_env("OCR_TILE_SIZE", 2000, 800, 4000),
         tile_overlap=_int_env("OCR_TILE_OVERLAP", 240, 64, 600),
+        # Быстрый det-only префильтр для картинок из чатов (#1250): уменьшаем копию до 640px
+        # и требуем ≥ 2 текстовых боксов, чтобы фото стройки/мемы не тратили CPU на rec.
+        prefilter_max_side=_int_env("OCR_PREFILTER_MAX_SIDE", 640, 320, 1280),
+        prefilter_min_boxes=_int_env("OCR_PREFILTER_MIN_BOXES", 2, 1, 10),
     )

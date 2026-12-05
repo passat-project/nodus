@@ -172,6 +172,14 @@ function normalizeKind(raw: string | undefined): FileTextKind {
 }
 
 function normalizeOcrStatus(raw: string | undefined): FileTextOcrStatus {
-  if (raw === 'pending' || raw === 'partial' || raw === 'ready' || raw === 'failed') return raw;
+  if (
+    raw === 'pending' ||
+    raw === 'partial' ||
+    raw === 'ready' ||
+    raw === 'failed' ||
+    raw === 'skipped'
+  ) {
+    return raw;
+  }
   return 'none';
 }

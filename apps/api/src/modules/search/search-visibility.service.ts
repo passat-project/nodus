@@ -18,11 +18,19 @@ import {
   type TaskViewerReader,
 } from '../tasks/ports/task-viewer.port.js';
 
+/** Опции построения pre-filter видимости (например сужение по выбранным БЗ `#1250`). */
+export interface SearchVisibilityOptions {
+  /** Запрошенные пользователем UUID баз знаний (пересекаются с доступными ДО SQL). */
+  spaceIds?: readonly string[];
+}
+
 /** Контекст pre-filter: SQL по алиасу `doc` + включённые типы. */
 export interface SearchVisibility {
   /** SQL-условие видимости строки проекции (алиас таблицы — `doc`). */
   sql: Prisma.Sql;
   enabledTypes: SearchSourceType[];
+  /** Эффективные доступные базы знаний после пересечения с запрошенными `spaceIds`. */
+  readableKbSpaces: string[];
 }
 
 /** Типы источников по фичефлагу модуля; сотрудники — ядро (право решает).
@@ -58,22 +66,34 @@ export class SearchVisibilityService {
     @Inject(KB_VISIBILITY_READER) private readonly kb: KbVisibilityReader,
   ) {}
 
-  async build(actor: AuthUser): Promise<SearchVisibility> {
+  async build(actor: AuthUser, options: SearchVisibilityOptions = {}): Promise<SearchVisibility> {
     const enabled = await this.enabledTypes();
-    const [taskScope, projectScope, readableConversations, readableKbSpaces] = await Promise.all([
-      enabled.includes('task') || enabled.includes('project')
-        ? this.tasks.resolve(actor)
-        : Promise.resolve(null),
-      enabled.includes('task') || enabled.includes('project')
-        ? this.projects.viewScopeFor(actor)
-        : Promise.resolve(null),
-      enabled.includes('message')
-        ? this.chat.readableConversationIds(actor.id)
-        : Promise.resolve<string[]>([]),
-      enabled.includes('kb_page') ? this.kb.readableSpaceIds(actor) : Promise.resolve<string[]>([]),
-    ]);
+    const [taskScope, projectScope, readableConversations, allReadableKbSpaces] = await Promise.all(
+      [
+        enabled.includes('task') || enabled.includes('project')
+          ? this.tasks.resolve(actor)
+          : Promise.resolve(null),
+        enabled.includes('task') || enabled.includes('project')
+          ? this.projects.viewScopeFor(actor)
+          : Promise.resolve(null),
+        enabled.includes('message')
+          ? this.chat.readableConversationIds(actor.id)
+          : Promise.resolve<string[]>([]),
+        enabled.includes('kb_page')
+          ? this.kb.readableSpaceIds(actor)
+          : Promise.resolve<string[]>([]),
+      ],
+    );
+    // Пересечение запрошенных `spaceIds` с доступными БЗ строго в pre-filter (#1250):
+    // передача чужого UUID никогда не раскрывает недоступную базу знаний.
+    const readableKbSpaces =
+      options.spaceIds && options.spaceIds.length > 0
+        ? intersectIds(allReadableKbSpaces, options.spaceIds)
+        : allReadableKbSpaces;
+
     return {
       enabledTypes: enabled,
+      readableKbSpaces,
       sql: this.buildSql(actor, {
         enabled,
         taskScope,
@@ -172,4 +192,10 @@ export class SearchVisibilityService {
   private uuidArray(ids: readonly string[]): Prisma.Sql {
     return Prisma.sql`ARRAY[${Prisma.join(ids)}]::uuid[]`;
   }
+}
+
+/** Безопасное пересечение разрешённых и запрошенных UUID (сохраняет порядок и уникальность). */
+function intersectIds(allowed: readonly string[], requested: readonly string[]): string[] {
+  const requestedSet = new Set(requested);
+  return allowed.filter((id) => requestedSet.has(id));
 }

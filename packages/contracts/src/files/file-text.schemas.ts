@@ -17,8 +17,62 @@ export type FileTextKind = z.infer<typeof fileTextKindSchema>;
 export const fileTextPageSourceSchema = z.enum(['native', 'ocr']);
 export type FileTextPageSource = z.infer<typeof fileTextPageSourceSchema>;
 
-export const fileTextOcrStatusSchema = z.enum(['none', 'pending', 'partial', 'ready', 'failed']);
+/** Статусы фонового и синхронного извлечения/OCR текста файла (#1246, #1250). */
+export const fileTextOcrStatusSchema = z.enum([
+  'none',
+  'pending',
+  'partial',
+  'ready',
+  'failed',
+  'skipped',
+]);
 export type FileTextOcrStatus = z.infer<typeof fileTextOcrStatusSchema>;
+
+/** Поддерживаемые расширения растровых изображений для локального OCR (GIF/анимации исключены). */
+const OCR_IMAGE_EXTENSIONS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.bmp',
+  '.tif',
+  '.tiff',
+  '.heic',
+  '.heif',
+]);
+
+/** Поддерживаемые MIME-типы растровых изображений для локального OCR (без image/gif). */
+const OCR_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/bmp',
+  'image/x-ms-bmp',
+  'image/tiff',
+  'image/heic',
+  'image/heif',
+]);
+
+/**
+ * Определяет вид файла для фонового OCR и извлечения текста (`pdf` | `docx` | `image` | `null`).
+ * Общая чистая функция-реестр форматов в контрактах (ADR-0021): единое правило
+ * для модулей `files`, `chat`, `kb` и `correspondence` без кросс-модульных импортов (I3/I6).
+ */
+export function detectOcrFileKind(name: string, mime: string): FileTextKind | null {
+  const lowerName = name.toLowerCase();
+  const lowerMime = mime.toLowerCase().split(';')[0]?.trim() ?? '';
+  if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) return 'pdf';
+  if (
+    lowerMime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    lowerName.endsWith('.docx')
+  ) {
+    return 'docx';
+  }
+  if (OCR_IMAGE_MIMES.has(lowerMime)) return 'image';
+  const dot = lowerName.lastIndexOf('.');
+  if (dot >= 0 && OCR_IMAGE_EXTENSIONS.has(lowerName.slice(dot))) return 'image';
+  return null;
+}
 
 export const fileTextPageSchema = z.object({
   /** Номер страницы с 1; у DOCX и одиночных фото — одна запись с номером 1. */

@@ -97,13 +97,37 @@ const searchTypesParam = z.preprocess(
     .optional(),
 );
 
+/** `spaceIds` в query (#1250): CSV-список UUID баз знаний или массив.
+ *  На сервере пересекается с `KB_VISIBILITY_READER.readableSpaceIds` в pre-filter,
+ *  поэтому передача чужого UUID никогда не раскрывает закрытую базу знаний. */
+const searchSpaceIdsParam = z.preprocess(
+  (value) =>
+    typeof value === 'string'
+      ? value
+          .split(',')
+          .map((part) => part.trim())
+          .filter((part) => part !== '')
+      : value,
+  z
+    .array(z.uuid())
+    .min(1)
+    .max(50)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'spaceIds must be unique',
+    })
+    .optional(),
+);
+
 /**
  * Запрос `GET /api/v1/search`. `q` обязателен (2..256, trim);
  * `types` — фильтр по источникам (`types=task,letter`), `projectId` — по
  * проекту (задачи, письма, проекты; сообщения в v1 проектом не фильтруются —
  * #952 N7), `conversationId` — по сообщениям одной беседы (поиск внутри
  * открытого чата, #956): строки других типов без `conversation_id` в такую
- * выдачу не попадают; `from`/`to` — по `sourceCreatedAt` включительно
+ * выдачу не попадают; `spaceIds` — фильтр по конкретным базам знаний (#1250,
+ * пересекается с правами `KB_VISIBILITY_READER` в pre-filter: при передаче без
+ * `types` сужает выдачу до этих БЗ, при явном выборе нескольких `types` сужает
+ * ветку `kb_page`); `from`/`to` — по `sourceCreatedAt` включительно
  * (дни UTC), `cursor` — из `nextCursor`.
  */
 export const searchRequestSchema = z.object({
@@ -113,6 +137,8 @@ export const searchRequestSchema = z.object({
   /** Фильтр «сообщения этой беседы» (#956). Видимость по-прежнему
    *  pre-filter членства: чужая беседа даёт пустую выдачу (не 403). */
   conversationId: z.uuid().optional(),
+  /** Фильтр по конкретным базам знаний (#1250); пересекается с доступными БЗ в pre-filter. */
+  spaceIds: searchSpaceIdsParam,
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
   sort: searchSortSchema.default('relevance'),

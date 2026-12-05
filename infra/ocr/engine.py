@@ -16,11 +16,16 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
-from rapid_orientation import RapidOrientation
-from rapidocr import EngineType, LangDet, LangRec, ModelType, OCRVersion, RapidOCR
+
+try:
+    from rapid_orientation import RapidOrientation
+    from rapidocr import EngineType, LangDet, LangRec, ModelType, OCRVersion, RapidOCR
+except ImportError:  # pragma: no cover - на хосте без ONNX/RapidOCR unit-тесты мокируют движок
+    RapidOrientation = None  # type: ignore[assignment,misc]
+    EngineType = LangDet = LangRec = ModelType = OCRVersion = RapidOCR = None  # type: ignore[assignment,misc]
 
 from config import OcrServiceConfig
-from tiling import PreparedPage, run_tiled_ocr
+from tiling import PreparedPage, clamp_image_size, run_tiled_ocr
 
 
 @dataclass(frozen=True)
@@ -32,6 +37,7 @@ class OcrPageResult:
     confidence: float
     rotation: int
     error: str | None = None
+    skipped: bool = False
 
 
 class OcrEngine:
@@ -54,6 +60,8 @@ class OcrEngine:
         with self._lock:
             if self._ready:
                 return
+            if RapidOCR is None:
+                raise RuntimeError("Пакет rapidocr не установлен в текущем окружении")
             os.environ.setdefault("OMP_NUM_THREADS", str(self.config.omp_threads))
             det_type = ModelType.SERVER if self.config.det_model == "server" else ModelType.MOBILE
             rec_lang = LangRec.CYRILLIC if self.config.rec_lang == "cyrillic" else LangRec.ESLAV
@@ -77,8 +85,29 @@ class OcrEngine:
                 "Rec.model_type": ModelType.MOBILE,
             }
             self._ocr = RapidOCR(params=params)
-            self._ori = RapidOrientation() if self.config.use_doc_ori else None
+            self._ori = (
+                RapidOrientation()
+                if self.config.use_doc_ori and RapidOrientation is not None
+                else None
+            )
             self._ready = True
+
+    def _detect_text_boxes_unlocked(self, img: Image.Image) -> int:
+        """Быстрый det-only проход на уменьшенной копии (~640px) без запуска `rec` (#1250).
+
+        Возвращает число обнаруженных текстовых прямоугольников; используется для
+        отсечения фото стройки, мемов и текстур до тяжёлого этапа распознавания.
+        """
+        assert self._ocr is not None, "OcrEngine не инициализирован"
+        probe = clamp_image_size(img, self.config.prefilter_max_side)
+        try:
+            res = self._ocr(np.array(probe), use_det=True, use_cls=False, use_rec=False)
+        finally:
+            if probe is not img:
+                probe.close()
+        if not res or res.boxes is None:
+            return 0
+        return len(res.boxes)
 
     def _run_raw_ocr(
         self,
@@ -120,13 +149,42 @@ class OcrEngine:
                 return False
         return True
 
-    def recognize_page(self, prepared: PreparedPage) -> OcrPageResult:
-        """Распознаёт подготовленную страницу с умным автоповоротом и защитой от деградации."""
+    def recognize_page(
+        self,
+        prepared: PreparedPage,
+        *,
+        prefilter: bool = False,
+        text_presence_only: bool = False,
+    ) -> OcrPageResult:
+        """Распознаёт подготовленную страницу с умным автоповоротом и защитой от деградации.
+
+        При `prefilter=True` или `text_presence_only=True` сначала запускается только детектор
+        текстовых боксов (`det`) на уменьшенной копии (~640px): если боксов меньше
+        `prefilter_min_boxes`, страница немедленно возвращается со статусом `skipped=True`.
+        """
         if not self._ready:
             self.initialize()
 
         with self._lock:
             img = prepared.image
+            if prefilter or text_presence_only:
+                boxes_count = self._detect_text_boxes_unlocked(img)
+                if boxes_count < self.config.prefilter_min_boxes:
+                    return OcrPageResult(
+                        page=prepared.page,
+                        text="",
+                        confidence=0.0,
+                        rotation=0,
+                        skipped=True,
+                    )
+                if text_presence_only:
+                    return OcrPageResult(
+                        page=prepared.page,
+                        text="",
+                        confidence=0.0,
+                        rotation=0,
+                        skipped=False,
+                    )
             rotation = 0
             predicted_rot = 0
 

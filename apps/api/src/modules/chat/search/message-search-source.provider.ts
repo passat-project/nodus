@@ -1,7 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { detectOcrFileKind } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
+import {
+  FILE_TEXT_READER,
+  type FileTextReader,
+} from '../../../core/ports/file-text-reader.port.js';
 import type {
   SearchScanCursor,
   SearchScanPage,
@@ -20,16 +25,20 @@ const messageSelect = {
   editedAt: true,
   deletedAt: true,
   obliterated: true,
-  attachments: { select: { name: true, transcriptText: true } },
+  attachments: {
+    select: { fileId: true, name: true, kind: true, mime: true, transcriptText: true },
+  },
 } as const;
 
 type MessageRow = Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
 
+/** Максимальный размер текстовой выдержки вложения чата, подмешиваемой в `search_documents.body`. */
+const CHAT_ATTACHMENT_EXCERPT_CHARS = 1_500;
+
 /**
- * Провайдер источника «сообщение» (#952, Р5): текст + имена вложений (В3 —
- * файл находится в контексте сообщения). Заголовка нет: триграммы по
- * сообщениям не считаются (Р7), FTS идёт по body. Доступ — по беседе
- * (`aclKind='conversation'`), состав участников в строке не нужен.
+ * Провайдер источника «сообщение» (#952, #1250): текст + расшифровка голосовых +
+ * имена вложений + краткая выдержка OCR/PDF вложений (`FILE_TEXT_READER`, I3/I6).
+ * `attachmentFileIds` хранит id PDF/DOCX/изображений для постраничной ноги `file_text_pages`.
  *
  * Удалённое/обелитерированное сообщение — tombstone; сообщение без текста и
  * без имён файлов (стикер) в проекции не живёт — нечего находить.
@@ -38,14 +47,26 @@ type MessageRow = Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
 export class MessageSearchSourceProvider implements SearchSourceProvider {
   readonly searchSourceType = 'message' as const;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
+  ) {}
+
+  /** Переиндексация сообщений чата, к которым прикреплён файл после завершения OCR (#1250). */
+  async loadByFile(fileId: string): Promise<SearchSourceDocument[]> {
+    const rows = await this.prisma.message.findMany({
+      where: { attachments: { some: { fileId } } },
+      select: messageSelect,
+    });
+    return this.toDocumentsBatch(rows);
+  }
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
     const rows = await this.prisma.message.findMany({
       where: { id: { in: [...new Set(ids)] } },
       select: messageSelect,
     });
-    return rows.flatMap((row) => toDocuments(row));
+    return this.toDocumentsBatch(rows);
   }
 
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {
@@ -66,21 +87,72 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     });
     const last = rows[rows.length - 1];
     return {
-      rows: rows.flatMap((row) => toDocuments(row)),
+      rows: await this.toDocumentsBatch(rows),
       next: rows.length === limit && last ? { sourceUpdatedAt: last.createdAt, id: last.id } : null,
     };
   }
+
+  /** Батчево загружает выдержки распознанных вложений через порт `FILE_TEXT_READER` (без N+1). */
+  private async toDocumentsBatch(rows: readonly MessageRow[]): Promise<SearchSourceDocument[]> {
+    const ocrFileIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.deletedAt === null && !row.obliterated)
+          .flatMap((row) => collectOcrAttachmentFileIds(row.attachments)),
+      ),
+    ];
+    const excerptRows =
+      this.fileTexts && ocrFileIds.length > 0
+        ? await this.fileTexts.excerpts(ocrFileIds, CHAT_ATTACHMENT_EXCERPT_CHARS)
+        : [];
+    const excerpts = new Map<string, string>(
+      excerptRows.map((entry) => [entry.fileId, entry.excerpt]),
+    );
+    return rows.flatMap((row) => toDocuments(row, excerpts));
+  }
 }
 
-function toDocuments(row: MessageRow): SearchSourceDocument[] {
+/** Отбирает `fileId` вложений сообщения, поддерживаемых конвейером OCR (PDF/DOCX/изображения). */
+function collectOcrAttachmentFileIds(
+  attachments: readonly { fileId?: string | null; name: string; kind?: string; mime?: string }[],
+): string[] {
+  const result: string[] = [];
+  for (const attachment of attachments) {
+    if (!attachment.fileId) continue;
+    if (
+      attachment.kind === 'sticker' ||
+      attachment.kind === 'voice' ||
+      attachment.kind === 'video'
+    ) {
+      continue;
+    }
+    if (!detectOcrFileKind(attachment.name, attachment.mime ?? '')) continue;
+    if (!result.includes(attachment.fileId)) result.push(attachment.fileId);
+  }
+  return result;
+}
+
+function toDocuments(
+  row: MessageRow,
+  excerpts: ReadonlyMap<string, string>,
+): SearchSourceDocument[] {
   if (row.deletedAt !== null || row.obliterated) {
     const at = row.deletedAt ?? row.editedAt ?? row.createdAt;
     return [{ type: 'message', id: row.id, deleted: true, sourceUpdatedAt: at }];
   }
+  const attachmentFileIds = collectOcrAttachmentFileIds(row.attachments);
   const transcripts = row.attachments
     .map((attachment) => attachment.transcriptText)
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  const body = [row.text, ...transcripts, ...row.attachments.map((attachment) => attachment.name)]
+  const attachmentTexts = attachmentFileIds
+    .map((fileId) => excerpts.get(fileId))
+    .filter((value): value is string => Boolean(value));
+  const body = [
+    row.text,
+    ...transcripts,
+    ...row.attachments.map((attachment) => attachment.name),
+    ...attachmentTexts,
+  ]
     .filter(Boolean)
     .join('\n');
   if (body.trim() === '') {
@@ -107,6 +179,7 @@ function toDocuments(row: MessageRow): SearchSourceDocument[] {
       counterpartyId: null,
       authorId: row.authorId,
       participantIds: [],
+      attachmentFileIds,
       confidential: false,
       registered: true,
       aclKind: 'conversation',

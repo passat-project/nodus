@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -14,7 +15,9 @@ from fastapi import HTTPException
 from PIL import Image
 
 from app import verify_auth_header
-from tiling import clamp_image_size, iter_image_pages, parse_pages_spec, run_tiled_ocr
+from config import load_config
+from engine import OcrEngine
+from tiling import PreparedPage, clamp_image_size, iter_image_pages, parse_pages_spec, run_tiled_ocr
 
 
 class TilingAndSecurityTests(unittest.TestCase):
@@ -104,6 +107,102 @@ class TilingAndSecurityTests(unittest.TestCase):
 
         # Валидный токен проходит.
         verify_auth_header("Bearer secret-token", "secret-token", allow_unauthenticated=False)
+
+
+class PrefilterDetOnlyTests(unittest.TestCase):
+    """Тесты быстрого det-only префильтра картинок из чатов (#1250)."""
+
+    def _build_engine(self, fake_ocr: object) -> OcrEngine:
+        """Создаёт готовый OcrEngine с подменённым детектором без загрузки ONNX."""
+        cfg = load_config()
+        eng = OcrEngine(cfg)
+        eng._ocr = fake_ocr  # type: ignore[assignment]
+        eng._ori = None
+        eng._ready = True
+        return eng
+
+    def test_prefilter_skips_image_with_less_than_two_text_boxes(self) -> None:
+        """Фото стройки / мем с < 2 боксами отсекаются на det-only без запуска rec."""
+        calls: list[tuple[tuple[int, ...], dict[str, object]]] = []
+
+        def fake_ocr(arr: np.ndarray, **kwargs: object) -> SimpleNamespace:
+            calls.append((arr.shape, kwargs))
+            # Имитируем 1 случайный бокс на фото (меньше порога 2).
+            return SimpleNamespace(
+                boxes=[[[10.0, 10.0], [50.0, 10.0], [50.0, 30.0], [10.0, 30.0]]],
+                txts=None,
+                scores=None,
+            )
+
+        eng = self._build_engine(fake_ocr)
+        img = Image.new("RGB", (1920, 1080), color="gray")
+        result = eng.recognize_page(PreparedPage(page=1, image=img), prefilter=True)
+
+        self.assertTrue(result.skipped)
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.confidence, 0.0)
+        self.assertIsNone(result.error)
+        # Ровно один вызов: det-only на уменьшенной копии <= 640px, rec не вызывался.
+        self.assertEqual(len(calls), 1)
+        shape, kwargs = calls[0]
+        self.assertLessEqual(max(shape[0], shape[1]), 640)
+        self.assertEqual(kwargs, {"use_det": True, "use_cls": False, "use_rec": False})
+
+    def test_prefilter_runs_full_ocr_when_two_or_more_boxes_found(self) -> None:
+        """Скриншот документа с >= 2 текстовыми боксами проходит на полный OCR."""
+        calls: list[dict[str, object]] = []
+
+        def fake_ocr(_arr: np.ndarray, **kwargs: object) -> SimpleNamespace:
+            calls.append(kwargs)
+            if kwargs.get("use_rec") is False:
+                return SimpleNamespace(
+                    boxes=[
+                        [[10.0, 10.0], [100.0, 10.0], [100.0, 30.0], [10.0, 30.0]],
+                        [[10.0, 40.0], [120.0, 40.0], [120.0, 60.0], [10.0, 60.0]],
+                    ],
+                    txts=None,
+                    scores=None,
+                )
+            return SimpleNamespace(
+                boxes=[[[10.0, 10.0], [100.0, 10.0], [100.0, 30.0], [10.0, 30.0]]],
+                txts=["Договор подряда № 12-45"],
+                scores=[0.94],
+            )
+
+        eng = self._build_engine(fake_ocr)
+        img = Image.new("RGB", (1200, 800), color="white")
+        result = eng.recognize_page(PreparedPage(page=1, image=img), prefilter=True)
+
+        self.assertFalse(result.skipped)
+        self.assertEqual(result.text, "Договор подряда № 12-45")
+        self.assertAlmostEqual(result.confidence, 0.94)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], {"use_det": True, "use_cls": False, "use_rec": False})
+        self.assertEqual(calls[1], {})
+
+    def test_text_presence_only_never_runs_rec(self) -> None:
+        """Флаг text_presence_only проверяет только наличие боксов и не запускает rec."""
+        calls: list[dict[str, object]] = []
+
+        def fake_ocr(_arr: np.ndarray, **kwargs: object) -> SimpleNamespace:
+            calls.append(kwargs)
+            return SimpleNamespace(
+                boxes=[
+                    [[0.0, 0.0], [50.0, 0.0], [50.0, 20.0], [0.0, 20.0]],
+                    [[0.0, 30.0], [50.0, 30.0], [50.0, 50.0], [0.0, 50.0]],
+                ],
+                txts=None,
+                scores=None,
+            )
+
+        eng = self._build_engine(fake_ocr)
+        img = Image.new("RGB", (800, 600), color="white")
+        result = eng.recognize_page(PreparedPage(page=1, image=img), text_presence_only=True)
+
+        self.assertFalse(result.skipped)
+        self.assertEqual(result.text, "")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0], {"use_det": True, "use_cls": False, "use_rec": False})
 
 
 if __name__ == "__main__":

@@ -13,8 +13,12 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Iterator, Sequence
 
 import numpy as np
-import pypdfium2 as pdfium
 from PIL import Image, ImageOps, ImageSequence
+
+try:
+    import pypdfium2 as pdfium
+except ImportError:  # pragma: no cover - на хосте без pdfium PDF-ветка не вызывается в unit-тестах
+    pdfium = None
 
 try:
     import pillow_heif
@@ -133,6 +137,8 @@ def iter_pdf_pages(
     Возвращает `(total_pages, iterator)`. Каждый `PIL.Image` закрывается сразу после
     шага итерации; `doc.close()` гарантированно вызывается в `finally` генератора.
     """
+    if pdfium is None:
+        raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
     doc = pdfium.PdfDocument(data)
     total_pages = len(doc)
 
