@@ -18,7 +18,7 @@ import { searchQueryReady } from '../lib/search-state.js';
 import { useSearchStore } from '../model/search-store.js';
 import { SMART_SKELETON_DELAY_MS, useDelayedFlag } from '../model/use-smart-search.js';
 import { useRecentSearches } from '../model/use-recent-searches.js';
-import { SearchFilterRail } from './search-filter-rail.js';
+import { SearchFilterBar } from './search-filter-bar.js';
 import { SearchHeader } from './search-header.js';
 import { isConfidentTopHit } from './search-hit-badges.js';
 import { SearchResultsList } from './search-results-list.js';
@@ -28,13 +28,12 @@ import { SearchDegradedBanner, SearchFooter } from './search-states.js';
 const INSTANT_DEBOUNCE_MS = 200;
 
 /**
- * Современное центрированное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259):
- * - геометрия `min(1120px, 92vw)` × `min(84vh, 820px)`, обе темы `nodus-ui-style`;
- * - при вводе текста всегда работает предсказуемый быстрый поиск — без скрытого авто-переключения;
- * - акцентная primary-кнопка «Умный поиск» (или `Ctrl+Enter`) запускает семантический поиск
- *   строго по явному действию пользователя (неактивна до ввода ≥ 2 символов);
- * - постоянная левая панель выбора источников, канонического `ProjectPicker`, периода и сортировки;
- * - в умном поиске самым правым столбцом идёт строго коэффициент `0.00–0.99`, правее него ничего нет.
+ * Современное воздушное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259):
+ * - цельная геометрия `min(960px, 92vw)` × `min(78vh, 700px)` без тяжёлого сайдбара;
+ * - крупная строка поиска с круглым `×` очистки и кнопкой действия «Умный поиск ✨»;
+ * - одна компактная полоса круглых пилюль источников + поповеры «Фильтры» и «Сортировка»;
+ * - при вводе текста всегда работает предсказуемый быстрый поиск без мерцаний;
+ * - в умном поиске самым правым столбцом идёт строго коэффициент `0.00–0.99`, правее ничего нет.
  */
 export function SearchCommand() {
   const store = useSearchStore();
@@ -81,6 +80,8 @@ export function SearchCommand() {
   const timeout = error instanceof ApiError && error.code === 'SEARCH_TIMEOUT';
   const showTopHit =
     queryReady && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
+  const hasActiveFilters =
+    types.length > 0 || projectId !== null || period !== 'any' || sort !== 'relevance';
 
   // Спиннер вместо лупы и скелетон умного поиска показываем только если запрос реально длится > 300 мс.
   const smartLoading = canSearch && isSmartForCurrent && isFetching && meta.mode !== 'semantic';
@@ -135,12 +136,6 @@ export function SearchCommand() {
     store.setQuery(value);
   }
 
-  /** Крестик справа: очищает непустой запрос либо закрывает пустое окно. */
-  function handleClearOrClose() {
-    if (trimmedQuery !== '') handleQueryChange('');
-    else closeSearch();
-  }
-
   function pick(hit: SearchHit) {
     recent.push(query);
     openHit(hit);
@@ -174,7 +169,7 @@ export function SearchCommand() {
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
       <DialogContent
         showCloseButton={false}
-        className="frame-shadow flex h-[min(84vh,820px)] min-h-[440px] w-[min(1120px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-popover p-0 text-popover-foreground sm:max-w-[min(1120px,92vw)]"
+        className="frame-shadow flex h-[min(78vh,700px)] min-h-[460px] w-[min(960px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] border border-border bg-popover p-0 text-popover-foreground sm:max-w-[min(960px,92vw)]"
       >
         <DialogTitle className="sr-only">{ui.search.title}</DialogTitle>
 
@@ -193,41 +188,41 @@ export function SearchCommand() {
             onQueryChange={handleQueryChange}
             onKeyDown={handleInputKeyDown}
             onRunSmartSearch={runSmartSearch}
-            onClearOrClose={handleClearOrClose}
+            onClearQuery={() => handleQueryChange('')}
           />
+
+          <SearchFilterBar facets={facets} />
 
           {showDegraded ? <SearchDegradedBanner /> : null}
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <SearchFilterRail facets={facets} />
-
-            <SearchResultsList
-              trimmedQuery={trimmedQuery}
-              canSearch={canSearch}
-              isError={isError}
-              timeout={timeout}
-              showSemanticSkeleton={showSemanticSkeleton}
-              showEmptyState={showEmptyState}
-              suggestSmart={suggestSmart}
-              showTopHit={showTopHit}
-              showScore={showScore}
-              hits={hits}
-              hint={hint}
-              recentItems={recent.items}
-              safeIndex={safeIndex}
-              hasNextPage={Boolean(hasNextPage)}
-              isFetchingNextPage={isFetchingNextPage}
-              setOptionRef={(key, el) => {
-                if (el) optionRefs.current.set(key, el);
-                else optionRefs.current.delete(key);
-              }}
-              onPickRecent={handleQueryChange}
-              onRetry={() => void refetch()}
-              onHoverIndex={setActiveIndex}
-              onSelectHit={pick}
-              onFetchNextPage={() => void fetchNextPage()}
-            />
-          </div>
+          <SearchResultsList
+            trimmedQuery={trimmedQuery}
+            canSearch={canSearch}
+            isError={isError}
+            timeout={timeout}
+            showSemanticSkeleton={showSemanticSkeleton}
+            showEmptyState={showEmptyState}
+            suggestSmart={suggestSmart}
+            hasActiveFilters={hasActiveFilters}
+            showTopHit={showTopHit}
+            showScore={showScore}
+            hits={hits}
+            hint={hint}
+            recentItems={recent.items}
+            safeIndex={safeIndex}
+            hasNextPage={Boolean(hasNextPage)}
+            isFetchingNextPage={isFetchingNextPage}
+            setOptionRef={(key, el) => {
+              if (el) optionRefs.current.set(key, el);
+              else optionRefs.current.delete(key);
+            }}
+            onPickRecent={handleQueryChange}
+            onResetFilters={store.resetFilters}
+            onRetry={() => void refetch()}
+            onHoverIndex={setActiveIndex}
+            onSelectHit={pick}
+            onFetchNextPage={() => void fetchNextPage()}
+          />
 
           <SearchFooter
             semanticAvailable={semanticAvailable}

@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
+
+const mocks = vi.hoisted(() => ({
+  projectsAvailable: vi.fn(() => false),
+  useProjectsList: vi.fn(() => ({ data: { items: [] } })),
+}));
+
+vi.mock('../../../shared/api/projects-available.js', () => ({
+  projectsAvailable: mocks.projectsAvailable,
+}));
+vi.mock('../../../shared/api/projects-list.js', () => ({
+  useProjectsList: mocks.useProjectsList,
+}));
+vi.mock('../../../shared/chat/composer-focus.js', () => ({
+  focusComposerWhenFree: vi.fn(),
+}));
+
+import { useSearchStore } from '../model/search-store.js';
+import { SearchFilterBar } from './search-filter-bar.js';
+
+beforeEach(() => {
+  mocks.projectsAvailable.mockReturnValue(false);
+  mocks.useProjectsList.mockReturnValue({ data: { items: [] } });
+  useSearchStore.setState({
+    open: false,
+    query: '',
+    types: [],
+    projectId: null,
+    period: 'any',
+    sort: 'relevance',
+  });
+});
+afterEach(cleanup);
+
+const facets = { task: 1, letter: 2, project: 4, kb_page: 3 };
+
+describe('горизонтальная полоса фильтров поиска (#1259)', () => {
+  it('показывает 6 круглых пилюль источников с фасетами и без truncate', () => {
+    render(<SearchFilterBar facets={facets} />);
+    for (const type of ['task', 'letter', 'message', 'project', 'employee', 'kb_page'] as const) {
+      const pill = screen.getByRole('checkbox', { name: new RegExp(ui.search.types[type]) });
+      expect(pill).toBeTruthy();
+      expect(pill.className).not.toContain('truncate');
+    }
+    const taskPill = screen.getByRole('checkbox', { name: /Задачи/ });
+    fireEvent.click(taskPill);
+    expect(useSearchStore.getState().types).toEqual(['task']);
+    expect(taskPill.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('поповер «Фильтры»: выбор проекта через живой поиск и выбор периода, сброс фильтров', () => {
+    mocks.projectsAvailable.mockReturnValue(true);
+    mocks.useProjectsList.mockReturnValue({
+      data: {
+        items: [
+          { id: 'proj-1', code: 'П-01', name: 'Главный корпус фаза 1', color: 'blue' },
+          { id: 'proj-2', code: 'П-02', name: 'Склад оборудования', color: 'green' },
+        ],
+      },
+    } as never);
+    render(<SearchFilterBar facets={facets} />);
+
+    fireEvent.click(screen.getByTestId('search-filters-trigger'));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.search.filters.project) }));
+
+    const searchInput = screen.getByPlaceholderText(ui.common.searchPlaceholder);
+    fireEvent.change(searchInput, { target: { value: 'Склад' } });
+    fireEvent.click(screen.getByText(/Склад оборудования/));
+    expect(useSearchStore.getState().projectId).toBe('proj-2');
+
+    // Выбор периода в том же поповере.
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.search.filters.period) }));
+    fireEvent.click(screen.getByRole('button', { name: ui.search.filters.quarter }));
+    expect(useSearchStore.getState().period).toBe('quarter');
+
+    // Сброс фильтров очищает проект и период.
+    fireEvent.click(screen.getByRole('button', { name: ui.search.filters.reset }));
+    expect(useSearchStore.getState()).toMatchObject({ projectId: null, period: 'any' });
+  });
+
+  it('поповер «Сортировка» переключает порядок и отображает выбранную сортировку на пилюле', () => {
+    render(<SearchFilterBar facets={facets} />);
+    const trigger = screen.getByTestId('search-sort-trigger');
+    expect(trigger.textContent).toBe(ui.search.filters.sort);
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: ui.search.filters.newest }));
+    expect(useSearchStore.getState().sort).toBe('newest');
+    expect(screen.getByTestId('search-sort-trigger').textContent).toBe(ui.search.filters.newest);
+  });
+});

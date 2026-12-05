@@ -1,7 +1,6 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react';
 import { Loader2, Search, Sparkles, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { registerComposer, unregisterComposer } from '../../../shared/chat/composer-focus.js';
@@ -51,15 +50,15 @@ interface SearchHeaderProps {
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onRunSmartSearch: () => void;
-  onClearOrClose: () => void;
+  onClearQuery: () => void;
 }
 
 /**
- * Верхняя поисковая строка окна `Ctrl+K` (#1253, #1259):
- * - широкое поле ввода с «вечным курсором» (`data-slot="command-input"`) и статичной лупой
- *   (спиннер появляется только если ответ реально задерживается дольше 300 мс);
- * - акцентная primary-кнопка действия «Умный поиск» (без дубля `Ctrl+Enter`; неактивна до ввода ≥ 2 символов);
- * - один крестик у правого верхнего угла: очищает непустой запрос либо закрывает пустое окно.
+ * Воздушная шапка окна `Ctrl+K` в духе ClickUp и токенах `nodus-ui-style` (#1259):
+ * - крупный шрифт запроса (`17px`), щедрый воздух сверху и по бокам, статичная лупа;
+ * - компактный круглый крестик очистки текста (появляется только при непустом вводе);
+ * - фактурная кнопка «Умный поиск ✨» у правого края (без дубля `Ctrl+Enter`; закрытие
+ *   окна — по `Esc` или клику мимо).
  */
 export function SearchHeader({
   open,
@@ -74,7 +73,7 @@ export function SearchHeader({
   onQueryChange,
   onKeyDown,
   onRunSmartSearch,
-  onClearOrClose,
+  onClearQuery,
 }: SearchHeaderProps) {
   useSearchComposerFocus(open, inputRef);
   const hasQuery = query.trim() !== '';
@@ -88,13 +87,16 @@ export function SearchHeader({
         : ui.search.mode.semanticTooltip;
 
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-popover px-3.5 py-2.5">
-      {/* Поле запроса со стабильной лупой (спиннер только при задержке > 300 мс) */}
-      <div className="flex min-w-0 flex-1 items-center gap-2.5 px-1 py-0.5">
+    <div className="flex shrink-0 items-center gap-3 px-5 pt-4 pb-2.5">
+      {/* Крупное поле ввода со стабильной лупой */}
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         {showInputSpinner ? (
-          <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
+          <Loader2
+            className="size-[18px] shrink-0 animate-spin text-muted-foreground"
+            aria-hidden
+          />
         ) : (
-          <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <Search className="size-[18px] shrink-0 text-muted-foreground/80" aria-hidden />
         )}
         <input
           ref={inputRef}
@@ -112,43 +114,46 @@ export function SearchHeader({
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={onKeyDown}
           placeholder={ui.search.placeholder}
-          className="h-9 w-full min-w-0 bg-transparent text-[15px] leading-6 text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
+          className="h-9 w-full min-w-0 bg-transparent text-[17px] leading-6 font-normal text-foreground placeholder:text-muted-foreground/65 focus:outline-none"
         />
       </div>
 
-      {/* Кнопка действия «Умный поиск» (primary, без kbd-дубля) */}
-      <Button
+      {/* Маленький круглый крестик очистки текста (виден только при непустом запросе) */}
+      {hasQuery ? (
+        <button
+          type="button"
+          onClick={onClearQuery}
+          aria-label={ui.search.clear}
+          title={ui.search.clear}
+          className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted/85 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={2} />
+        </button>
+      ) : null}
+
+      {/* Фактурная кнопка действия «Умный поиск ✨» в правом краю (без kbd-дубля) */}
+      <button
         type="button"
-        size="sm"
         data-testid="search-smart-button"
         disabled={!canRunSmart}
         title={smartTooltip}
         onClick={onRunSmartSearch}
         className={cn(
-          'h-8 shrink-0 gap-1.5 rounded-lg px-3.5 text-[13px] font-medium whitespace-nowrap',
-          smartActive && 'ring-2 ring-primary/30',
+          'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] border px-3 text-[13px] font-medium whitespace-nowrap transition-colors',
+          !canRunSmart
+            ? 'cursor-not-allowed border-border/70 bg-muted/35 text-muted-foreground/55'
+            : smartActive
+              ? 'border-primary bg-primary text-primary-foreground'
+              : 'border-primary/40 bg-primary/10 text-primary hover:border-primary/65 hover:bg-primary/16',
         )}
       >
+        <span>{ui.search.mode.semantic}</span>
         {smartLoading ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
         ) : (
           <Sparkles className="size-3.5 shrink-0" aria-hidden />
         )}
-        <span>{ui.search.mode.semantic}</span>
-      </Button>
-
-      {/* Единственный крестик справа: очищает текст либо закрывает пустое окно */}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        onClick={onClearOrClose}
-        aria-label={hasQuery ? ui.search.clear : ui.search.close}
-        title={hasQuery ? ui.search.clear : ui.search.close}
-        className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <X className="size-4" />
-      </Button>
+      </button>
     </div>
   );
 }

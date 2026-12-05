@@ -18,6 +18,7 @@ interface SearchResultsListProps {
   showSemanticSkeleton: boolean;
   showEmptyState: boolean;
   suggestSmart: boolean;
+  hasActiveFilters: boolean;
   showTopHit: boolean;
   showScore: boolean;
   hits: readonly SearchHit[];
@@ -28,6 +29,7 @@ interface SearchResultsListProps {
   isFetchingNextPage: boolean;
   setOptionRef: (key: string, el: HTMLDivElement | null) => void;
   onPickRecent: (text: string) => void;
+  onResetFilters: () => void;
   onRetry: () => void;
   onHoverIndex: (index: number) => void;
   onSelectHit: (hit: SearchHit) => void;
@@ -35,9 +37,9 @@ interface SearchResultsListProps {
 }
 
 /**
- * Центральная прокручиваемая лента результатов окна `Ctrl+K` (#1253, #1259):
- * стартовый экран, немерцающее пустое состояние, отложенный скелетон (> 300 мс),
- * карточка «Лучшее совпадение» (Top Hit), плотные строки выдачи и догрузка.
+ * Центральная прокручиваемая лента результатов окна `Ctrl+K` на всю ширину (#1253, #1259):
+ * стартовый экран, немерцающее пустое состояние с кнопкой сброса фильтров, отложенный
+ * скелетон (> 300 мс), карточка «Лучшее совпадение» (Top Hit), плотные строки и догрузка.
  */
 export function SearchResultsList({
   trimmedQuery,
@@ -47,6 +49,7 @@ export function SearchResultsList({
   showSemanticSkeleton,
   showEmptyState,
   suggestSmart,
+  hasActiveFilters,
   showTopHit,
   showScore,
   hits,
@@ -57,6 +60,7 @@ export function SearchResultsList({
   isFetchingNextPage,
   setOptionRef,
   onPickRecent,
+  onResetFilters,
   onRetry,
   onHoverIndex,
   onSelectHit,
@@ -83,23 +87,30 @@ export function SearchResultsList({
       id="search-results-listbox"
       role="listbox"
       aria-label={ui.search.resultsHeading}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-2"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-3 py-2"
     >
       {trimmedQuery === '' ? (
         <SearchStartState recentItems={recentItems} onPickRecent={onPickRecent} />
       ) : null}
 
       {trimmedQuery.length === 1 ? (
-        <p className="px-4 py-10 text-center text-[14px] text-muted-foreground">
+        <div className="flex flex-1 items-center justify-center px-4 py-10 text-center text-[14px] text-muted-foreground">
           {ui.search.emptyHint}
-        </p>
+        </div>
       ) : null}
 
       {showSemanticSkeleton ? <SearchSemanticSkeleton /> : null}
 
       {canSearch && isError ? <SearchErrorState timeout={timeout} onRetry={onRetry} /> : null}
 
-      {showEmptyState ? <SearchEmptyState hint={hint} suggestSmart={suggestSmart} /> : null}
+      {showEmptyState ? (
+        <SearchEmptyState
+          hint={hint}
+          suggestSmart={suggestSmart}
+          hasActiveFilters={hasActiveFilters}
+          onResetFilters={onResetFilters}
+        />
+      ) : null}
 
       {!isError && !showSemanticSkeleton && hits.length > 0 ? (
         <div className="flex flex-col gap-1">

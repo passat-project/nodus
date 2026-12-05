@@ -138,9 +138,9 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     render(<SearchCommand />);
     expect(document.querySelector('[data-slot="command"]')).not.toBeNull();
     expect(screen.getByText(ui.search.startHint)).toBeTruthy();
-    expect(screen.getByLabelText(ui.search.filters.panel)).toBeTruthy();
+    expect(screen.getByRole('toolbar', { name: ui.search.filters.panel })).toBeTruthy();
     expect(screen.queryByTestId('search-preview-pane')).toBeNull();
-    expect(screen.getByRole('button', { name: ui.search.close })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: ui.search.clear })).toBeNull();
 
     const smartBtn = screen.getByTestId('search-smart-button');
     expect(smartBtn.textContent).toBe(ui.search.mode.semantic);
@@ -317,11 +317,9 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.search.showMore }));
     expect(fetchNextPage).toHaveBeenCalled();
 
-    // Единственный крестик справа: с текстом очищает строку (окно открыто), с пустым полем закрывает окно.
+    // Круглый крестик очистки сбрасывает строку, не закрывая окно; закрытие — Esc / клик мимо.
     fireEvent.click(screen.getByRole('button', { name: ui.search.clear }));
     expect(useSearchStore.getState().query).toBe('');
     expect(useSearchStore.getState().open).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: ui.search.close }));
-    expect(useSearchStore.getState().open).toBe(false);
   });
 });
