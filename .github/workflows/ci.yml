@@ -354,6 +354,9 @@ jobs:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -458,6 +461,9 @@ jobs:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -723,6 +729,9 @@ jobs:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -856,6 +865,9 @@ jobs:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus_night
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
