@@ -21,7 +21,6 @@ export function startSearchSession(): void {
       query: '',
       mode: 'instant',
       types: [],
-      spaceIds: [],
       projectId: null,
       period: 'any',
       sort: 'relevance',
