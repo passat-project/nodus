@@ -3,6 +3,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { Readable } from 'node:stream';
 import { fileExtension } from '@nodus/contracts';
 
+import { readErrorBodySnippet } from '../../../core/redis/bullmq-helpers.js';
 import { FilesRepository } from '../files.repository.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { DERIVATIVES_CONFIG, type DerivativesConfig } from './derivatives.config.js';
@@ -93,7 +94,10 @@ export class DerivativesService {
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) {
-      throw new Error(`Gotenberg convert failed (${response.status}) for ${fileName}`);
+      const detail = await readErrorBodySnippet(response);
+      throw new Error(
+        `Gotenberg convert failed (${response.status}) for ${fileName}${detail ? `: ${detail}` : ''}`,
+      );
     }
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0) throw new Error(`Gotenberg returned empty PDF for ${fileName}`);

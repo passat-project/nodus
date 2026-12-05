@@ -50,7 +50,9 @@ export function buildImageOcrData(
     chars += clipped.length;
     pages.push({ page: p.page, text: clipped, source: 'ocr', confidence: p.confidence });
   }
-  const ocrStatus: FileTextOcrStatus = pages.length > 0 ? 'ready' : 'failed';
+  const hasFailed = result.pages.some((p) => Boolean(p.error));
+  const ocrStatus: FileTextOcrStatus =
+    pages.length === 0 ? 'failed' : hasFailed ? 'partial' : 'ready';
   const totalPages = result.totalPages || pages.length || 1;
   const pageInputs: UpsertFileTextPageInput[] = result.pages.map((p) => ({
     page: p.page,

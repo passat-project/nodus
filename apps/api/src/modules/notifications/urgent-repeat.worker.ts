@@ -2,6 +2,7 @@ import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/com
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
+import { isWorkersDisabled } from '../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 import { NOTIFICATION_EVENTS } from '@nodus/contracts';
@@ -42,6 +43,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
 
   /** Соединение/воркер — на старте модуля (unit-тесты зовут только remind). */
   onModuleInit(): void {
+    if (isWorkersDisabled()) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(url, 'api:bull:notification-repeat:worker', {

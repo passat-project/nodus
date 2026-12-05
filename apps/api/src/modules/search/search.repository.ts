@@ -127,11 +127,14 @@ export class SearchRepository {
       return await this.prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '3000ms'`);
         await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.4`);
-        // Фаза 1 — без триграмм; они участвуют только когда FTS дал < 5 строк
-        // (как в выдаче), поэтому при редком/опечатанном запросе — фаза 2.
+        // Фаза 1 — без триграмм; порог `< 5` и запуск OCR-триграмм считаются строго по
+        // выбранным `params.types` (как и `trgm_leg` в `buildPageSql`), исключая рассинхрон
+        // `total: 0` при непустых `items` (#1264).
         let counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(params, false));
-        const ftsMatches = counts.reduce((sum, row) => sum + row.fts_cnt, 0);
-        const attFtsMatches = counts.reduce((sum, row) => sum + (row.att_fts_cnt ?? 0), 0);
+        const selectedSet = new Set(params.types);
+        const selectedCounts = counts.filter((row) => selectedSet.has(row.source_type));
+        const ftsMatches = selectedCounts.reduce((sum, row) => sum + row.fts_cnt, 0);
+        const attFtsMatches = selectedCounts.reduce((sum, row) => sum + (row.att_fts_cnt ?? 0), 0);
 
         // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250, #1264):
         // запускается только когда среди выбранных типов есть носители вложений,

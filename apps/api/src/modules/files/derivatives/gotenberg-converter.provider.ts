@@ -5,6 +5,7 @@ import type {
   DocumentConverter,
   HtmlPdfAsset,
 } from '../../../core/ports/document-converter.port.js';
+import { readErrorBodySnippet } from '../../../core/redis/bullmq-helpers.js';
 import { DERIVATIVES_CONFIG, type DerivativesConfig } from './derivatives.config.js';
 
 /**
@@ -55,7 +56,10 @@ export class GotenbergConverterProvider implements DocumentConverter {
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) {
-      throw new Error(`Gotenberg chromium convert failed (${response.status})`);
+      const detail = await readErrorBodySnippet(response);
+      throw new Error(
+        `Gotenberg chromium convert failed (${response.status})${detail ? `: ${detail}` : ''}`,
+      );
     }
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0) throw new Error('Gotenberg returned empty PDF');

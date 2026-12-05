@@ -19,7 +19,7 @@ import { DerivativesService } from './derivatives.service.js';
  */
 @Injectable()
 export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<{ fileId: string; version: number }>;
 
   constructor(
@@ -28,6 +28,11 @@ export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(DerivativesWorker.name);
+  }
+
+  onModuleInit(): void {
+    // Без Gotenberg (или в CLI-процессе) воркер не поднимаем: иначе он выедал бы очередь впустую (#1264).
+    if (isWorkersDisabled() || !this.config.gotenbergUrl) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(
@@ -36,11 +41,6 @@ export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
       { maxRetriesPerRequest: null },
       { heartbeat: false },
     );
-  }
-
-  onModuleInit(): void {
-    // Без Gotenberg (или в CLI-процессе) воркер не поднимаем: иначе он выедал бы очередь впустую (#1264).
-    if (isWorkersDisabled() || !this.config.gotenbergUrl) return;
     this.worker = new Worker<{ fileId: string; version: number }>(
       DERIVATIVES_QUEUE,
       async (job) => {
@@ -70,6 +70,6 @@ export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

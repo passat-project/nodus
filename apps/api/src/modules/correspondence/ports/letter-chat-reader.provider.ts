@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { LetterRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type {
@@ -71,10 +72,12 @@ export class LetterChatReaderProvider implements LetterChatReader {
   }
 
   /** Возвращает id конфиденциальных, удалённых или отсутствующих писем (ADR-0050, #1250). */
-  async textDeniedLetterIds(ids: readonly string[]): Promise<Set<string>> {
+  async textDeniedLetterIds(ids: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
     const unique = [...new Set(ids)];
     if (unique.length === 0) return new Set();
-    const rows = await this.letters.visibilityRows(unique);
+    const rows = tx
+      ? await this.letters.visibilityRows(unique, tx)
+      : await this.letters.visibilityRows(unique);
     const byId = new Map(rows.map((row) => [row.id, row]));
     const denied = new Set<string>();
     for (const id of unique) {

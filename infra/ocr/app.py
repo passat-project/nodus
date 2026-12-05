@@ -85,24 +85,22 @@ def _verify_auth(authorization: str | None = Header(default=None)) -> None:
 
 
 async def _read_bounded_upload(upload: UploadFile, max_bytes: int) -> bytes:
-    """Читает multipart-файл чанками с жёстким ограничением размера."""
-    chunks: list[bytes] = []
-    total = 0
+    """Читает multipart-файл чанками в единый bytearray без удвоения пика RAM (#1264)."""
+    buf = bytearray()
     chunk_size = 1024 * 1024
     try:
         while True:
             chunk = await upload.read(chunk_size)
             if not chunk:
                 break
-            total += len(chunk)
-            if total > max_bytes:
+            if len(buf) + len(chunk) > max_bytes:
                 raise HTTPException(status_code=413, detail=f"Файл превышает лимит {max_bytes} байт")
-            chunks.append(chunk)
+            buf.extend(chunk)
     finally:
         await upload.close()
-    if total == 0:
+    if len(buf) == 0:
         raise HTTPException(status_code=400, detail="Передан пустой файл")
-    return b"".join(chunks)
+    return bytes(buf)
 
 
 def _to_payload(item: OcrPageResult) -> PageOcrPayload:
@@ -168,30 +166,33 @@ async def ocr_image(
 
         def _process() -> list[OcrPageResult]:
             results: list[OcrPageResult] = []
-            for prepared in iter_image_pages(
-                data,
-                max_pages=config.max_pages_per_request,
-                max_side=config.max_render_side,
-                max_pixels=config.max_image_pixels,
-            ):
-                try:
-                    results.append(
-                        engine.recognize_page(
-                            prepared,
-                            prefilter=prefilter,
-                            text_presence_only=text_presence_only,
+            with closing(
+                iter_image_pages(
+                    data,
+                    max_pages=config.max_pages_per_request,
+                    max_side=config.max_render_side,
+                    max_pixels=config.max_image_pixels,
+                )
+            ) as image_iter:
+                for prepared in image_iter:
+                    try:
+                        results.append(
+                            engine.recognize_page(
+                                prepared,
+                                prefilter=prefilter,
+                                text_presence_only=text_presence_only,
+                            )
                         )
-                    )
-                except Exception as exc:
-                    results.append(
-                        OcrPageResult(
-                            page=prepared.page,
-                            text="",
-                            confidence=0.0,
-                            rotation=0,
-                            error=f"Ошибка OCR: {type(exc).__name__}",
+                    except Exception as exc:
+                        results.append(
+                            OcrPageResult(
+                                page=prepared.page,
+                                text="",
+                                confidence=0.0,
+                                rotation=0,
+                                error=f"Ошибка OCR: {type(exc).__name__}",
+                            )
                         )
-                    )
             return results
 
         try:

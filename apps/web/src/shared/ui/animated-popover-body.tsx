@@ -15,16 +15,18 @@ export function AnimatedPopoverBody({
   children: ReactNode;
 }) {
   const innerRef = useRef<HTMLDivElement | null>(null);
-  const initialViewKeyRef = useRef(viewKey);
+  const [prevViewKey, setPrevViewKey] = useState(viewKey);
   /** Признак реального переключения шага: повторный `fade-in` не нужен на первом открытии. */
-  const hasSwitchedViewRef = useRef(false);
+  const [hasSwitched, setHasSwitched] = useState(false);
   const [height, setHeight] = useState<number | undefined>(undefined);
   const [animate, setAnimate] = useState(false);
 
-  if (viewKey !== initialViewKeyRef.current) {
-    hasSwitchedViewRef.current = true;
+  // Синхронное отслеживание смены шага через state (канон React 19, без мутаций ref в рендере).
+  if (prevViewKey !== viewKey) {
+    setPrevViewKey(viewKey);
+    if (!hasSwitched) setHasSwitched(true);
   }
-  const shouldFadeContent = animate && hasSwitchedViewRef.current;
+  const shouldFadeContent = animate && hasSwitched;
 
   useLayoutEffect(() => {
     const el = innerRef.current;

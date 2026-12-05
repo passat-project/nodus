@@ -68,9 +68,12 @@ export class LettersRepository {
   }
 
   /** Участники пачкой по письмам страницы. */
-  participantsOf(letterIds: readonly string[]): Promise<{ letterId: string; userId: string }[]> {
+  participantsOf(
+    letterIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<{ letterId: string; userId: string }[]> {
     if (letterIds.length === 0) return Promise.resolve([]);
-    return this.prisma.letterParticipant.findMany({
+    return (tx ?? this.prisma).letterParticipant.findMany({
       where: { letterId: { in: [...letterIds] } },
       select: { letterId: true, userId: true },
     });
@@ -209,7 +212,10 @@ export class LettersRepository {
    *  файлов (#55, B5; #461 — конфиденциальность). Файл может быть приложен
    *  к нескольким письмам; состав обсуждения читается только для
    *  конфиденциальных (иначе — лишний запрос на каждый файл). */
-  async visibilityByFile(fileId: string): Promise<
+  async visibilityByFile(
+    fileId: string,
+    tx?: TransactionClient,
+  ): Promise<
     {
       registeredAt: Date | null;
       /** Надгробие: файл удалённого письма закрыт для всех (Р13). */
@@ -220,7 +226,7 @@ export class LettersRepository {
       participants: string[];
     }[]
   > {
-    const rows = await this.prisma.letterAttachment.findMany({
+    const rows = await (tx ?? this.prisma).letterAttachment.findMany({
       where: { fileId },
       select: {
         letter: {
@@ -238,7 +244,7 @@ export class LettersRepository {
     const confidentialIds = rows
       .filter((row) => row.letter.confidential)
       .map((row) => row.letter.id);
-    const participants = await this.participantsOf(confidentialIds);
+    const participants = await this.participantsOf(confidentialIds, tx);
     return rows.map(({ letter }) => ({
       registeredAt: letter.registeredAt,
       deletedAt: letter.deletedAt,
@@ -454,7 +460,10 @@ export class LettersRepository {
   }
 
   /** Строки видимости пачкой (счётчик CRM, дерево): без файлов и атрибутов. */
-  visibilityRows(letterIds: readonly string[]): Promise<
+  visibilityRows(
+    letterIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<
     {
       id: string;
       registeredAt: Date | null;
@@ -465,7 +474,7 @@ export class LettersRepository {
     }[]
   > {
     if (letterIds.length === 0) return Promise.resolve([]);
-    return this.prisma.letter.findMany({
+    return (tx ?? this.prisma).letter.findMany({
       where: { id: { in: [...letterIds] } },
       select: {
         id: true,

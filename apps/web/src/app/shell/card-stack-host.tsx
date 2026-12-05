@@ -12,7 +12,12 @@ import { MessengerTabs } from '../../features/chat/components/messenger-tabs.js'
 import { useConversationTab } from '../../features/chat/components/use-conversation-tab.js';
 import { useUsersList } from '../../features/directory/api/directory-api.js';
 import { EmployeeCard } from '../../features/directory/components/employee-card.js';
-import { subscribeMessengerThread, takeMessengerThread } from '../../shared/chat/messenger-nav.js';
+import {
+  subscribeMessengerNavigation,
+  subscribeMessengerThread,
+  takeMessengerNavigation,
+  takeMessengerThread,
+} from '../../shared/chat/messenger-nav.js';
 import { useProjectDetail } from '../../features/projects/api/projects-api.js';
 import { ProjectCard } from '../../features/projects/components/project-card.js';
 import { ProjectTitle } from '../../features/projects/components/project-title.js';
@@ -164,25 +169,43 @@ function MessengerEntry({ id, source, onClose, dormant }: EntryProps) {
   // пересылка, подмена карточки), ручной выбор не перебивается (#1062).
   const [tab, setTab] = useConversationTab(conversationId);
   // Пристоенный тред (messenger-nav): потребляется на МАУНТЕ карточки,
-  // при подмене верхней карточки и ПО ПОДПИСКЕ — клик по уведомлению о
-  // трэде при уже открытой карточке той же беседы (openCard там no-op, #300).
-  const [threadRootId, setThreadRootId] = useState<string | null>(() => takeMessengerThread(id));
-  useEffect(
-    () =>
-      subscribeMessengerThread(() => {
-        const staged = takeMessengerThread(conversationId);
-        if (staged !== null) setThreadRootId(staged);
-      }),
-    [conversationId],
+  // при подмене верхней карточки и ПО ПОДПИСКЕ — клик по уведомлению/поиску
+  // при уже открытой карточке той же беседы (включая явный сброс `null`, #300, #1264).
+  const [threadRootId, setThreadRootId] = useState<string | null>(
+    () => takeMessengerThread(id) ?? null,
   );
+  useEffect(() => {
+    if (dormant) return;
+    return subscribeMessengerThread(() => {
+      const staged = takeMessengerThread(conversationId);
+      if (staged !== undefined) setThreadRootId(staged);
+    });
+  }, [conversationId, dormant]);
+  // Принудительная внешняя навигация (например, Ctrl+K по сообщению из C1, когда
+  // `?cards=messenger:C1`, но локальный state уже переключён пользователем в C2, #1264).
+  useEffect(() => {
+    if (dormant) return;
+    const applyNavigation = () => {
+      const target = takeMessengerNavigation();
+      if (!target) return;
+      takeMessengerThread(target.conversationId);
+      setConversationId(target.conversationId);
+      setThreadRootId(target.threadRootId);
+    };
+    applyNavigation();
+    return subscribeMessengerNavigation(applyNavigation);
+  }, [dormant]);
   // Подмена беседы (replaceTop): сброс треда — он принадлежал прежней беседе
   // (рендер-тайм сброс по смене id, канон React, аудит #45); пристоенный тред
-  // подмены (переход по пересланному в тред канала) — наоборот, открывается.
+  // подмены (переход по пересланному/поиску) — применяется, не затирая уже
+  // принятую живой подпиской навигацию на тот же `id`.
   const [prevId, setPrevId] = useState(id);
   if (prevId !== id) {
     setPrevId(id);
     setConversationId(id);
-    setThreadRootId(takeMessengerThread(id));
+    const staged = takeMessengerThread(id);
+    if (staged !== undefined) setThreadRootId(staged);
+    else if (conversationId !== id) setThreadRootId(null);
   }
   return (
     <SliderPanel

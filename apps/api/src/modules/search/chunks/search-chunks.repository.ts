@@ -260,7 +260,8 @@ export class SearchChunksRepository {
         Prisma.sql`SELECT set_config('hnsw.max_scan_tuples', ${String(DEFAULT_HNSW_MAX_SCAN_TUPLES)}, true)`,
       );
 
-      // Требование pgvector 0.8 для `relaxed_order`: материализованный CTE + внешняя досортировка по distance.
+      // Требование pgvector 0.8 + PG 18 для `relaxed_order`: материализованный CTE + `distance + 0`
+      // снаружи, чтобы планировщик не протаскивал приблизительный pathkey из HNSW (#1264).
       return tx.$queryRaw<KbChunkRawRow[]>(Prisma.sql`
         WITH candidates AS MATERIALIZED (
           SELECT sc.source_id AS page_id,
@@ -275,11 +276,21 @@ export class SearchChunksRepository {
           JOIN search_documents doc
             ON doc.source_type = sc.source_type
            AND doc.source_id = sc.source_id
+          LEFT JOIN file_objects fo
+            ON fo.id = sc.file_id
           WHERE sc.source_type = 'kb_page'
             AND doc.source_type = 'kb_page'
             AND doc.confidential = false
             AND doc.space_id = ANY(${uniqueSpaces}::uuid[])
-            AND (sc.file_id IS NULL OR sc.file_id = ANY(doc.attachment_file_ids))
+            AND (
+              sc.file_id IS NULL
+              OR (
+                sc.file_id = ANY(doc.attachment_file_ids)
+                AND fo.id IS NOT NULL
+                AND fo.deleted_at IS NULL
+                AND fo.scan_status <> 'infected'
+              )
+            )
             ${modelClause}
           ORDER BY sc.embedding <=> ${vectorLiteral}::halfvec ASC
           LIMIT ${safeLimit}
@@ -293,7 +304,7 @@ export class SearchChunksRepository {
                c.content,
                GREATEST(0.0, LEAST(1.0, 1.0 - c.distance))::float8 AS similarity
         FROM candidates c
-        ORDER BY c.distance ASC, c.page_id ASC
+        ORDER BY c.distance + 0 ASC, c.page_id ASC
       `);
     });
 

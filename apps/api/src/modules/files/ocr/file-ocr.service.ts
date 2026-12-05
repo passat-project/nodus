@@ -20,11 +20,15 @@ import {
   cloneDuplicatePages,
   enqueuePdfOcrChunks,
   mapOcrResultPages,
-  mergePdfTriageWithExisting,
   readStreamWithSha256,
   skippedSinglePage,
 } from './file-ocr.helpers.js';
-import { markOcrJobFailedTx, persistOcrPagesTx } from './file-ocr-persist.js';
+import {
+  markOcrJobFailedTx,
+  persistImageTriageTx,
+  persistOcrPagesTx,
+  persistPdfTriageTx,
+} from './file-ocr-persist.js';
 import {
   FileOcrQueue,
   type FileOcrChunkJobData,
@@ -120,16 +124,11 @@ export class FileOcrService {
     }
 
     if (kind === 'image') {
-      if (await this.abortIfDenied(file.id)) return;
-      const existing = await this.pagesRepo.findByFileVersion(file.id, file.version);
-      if (existing.some((p) => p.page === 1 && p.ocrStatus === 'ready')) {
-        await this.persistPages(file, 'image', 1, [], sha256, false);
-        return;
-      }
-      const pending: UpsertFileTextPageInput[] = [
-        { page: 1, text: '', source: 'ocr', confidence: null, ocrStatus: 'pending' },
-      ];
-      await this.persistPages(file, 'image', 1, pending, sha256, false);
+      const { aborted, needsOcr } = await persistImageTriageTx(this.persistDeps(), {
+        file,
+        contentSha256: sha256,
+      });
+      if (aborted || !needsOcr) return;
       await this.queue.enqueueChunk(
         {
           fileId: file.id,
@@ -161,7 +160,7 @@ export class FileOcrService {
       return;
     }
 
-    // Гибридный PDF: нативный слой в worker_thread → постраничный triage → Fast-Track + хвост.
+    // Гибридный PDF: нативный слой в worker_thread → атомарный triage под lockFile → Fast-Track + хвост.
     const extracted = await extractAttachmentText(buffer, 'pdf', undefined, {
       maxPages: this.config.maxPages,
       maxChars: BG_EXTRACT_MAX_CHARS,
@@ -170,17 +169,14 @@ export class FileOcrService {
 
     const { initialPages, ocrNeeded } = classifyPdfPages(extracted.pages);
     const totalPages = extracted.totalPages ?? initialPages.length;
-    const existingPages = await this.pagesRepo.findByFileVersion(file.id, file.version);
-    const { pagesToWrite, remainingOcrPages, hasReady } = mergePdfTriageWithExisting(
+    const { aborted, remainingOcrPages } = await persistPdfTriageTx(this.persistDeps(), {
+      file,
       initialPages,
       ocrNeeded,
-      existingPages,
-    );
-    if (remainingOcrPages.length === 0) {
-      await this.persistPages(file, 'pdf', totalPages, pagesToWrite, sha256, true);
-      return;
-    }
-    await this.persistPages(file, 'pdf', totalPages, pagesToWrite, sha256, hasReady);
+      totalPages,
+      contentSha256: sha256,
+    });
+    if (aborted || remainingOcrPages.length === 0) return;
     await enqueuePdfOcrChunks(this.queue, this.config, {
       fileId: file.id,
       version: file.version,

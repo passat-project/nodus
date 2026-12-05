@@ -26,7 +26,7 @@ import { FileOcrService } from './file-ocr.service.js';
  */
 @Injectable()
 export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<FileOcrJobData>;
 
   constructor(
@@ -36,14 +36,6 @@ export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(OCR_PROVIDER) private readonly ocr?: OcrProvider,
   ) {
     this.logger.setContext(FileOcrWorker.name);
-    const url = process.env.REDIS_URL;
-    if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = createRedisClient(
-      url,
-      'api:bull:file-ocr:worker',
-      { maxRetriesPerRequest: null },
-      { heartbeat: false },
-    );
   }
 
   onModuleInit(): void {
@@ -52,6 +44,14 @@ export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
     if (isWorkersDisabled() || (this.ocr && !this.ocr.isAvailable())) {
       return;
     }
+    const url = process.env.REDIS_URL;
+    if (!url) throw new Error('REDIS_URL не задан');
+    this.connection = createRedisClient(
+      url,
+      'api:bull:file-ocr:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
     this.worker = new Worker<FileOcrJobData>(
       FILE_OCR_QUEUE,
       async (job) => {
@@ -105,6 +105,6 @@ export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

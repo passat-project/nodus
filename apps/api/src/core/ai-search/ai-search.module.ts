@@ -15,7 +15,8 @@ import { NoopEmbeddingProvider } from './noop-embedding.provider.js';
 import { NoopRerankerProvider } from './noop-reranker.provider.js';
 
 const DEFAULT_EMBEDDING_URL = 'http://nodus-embed:8081';
-const DEFAULT_EMBEDDING_MODEL = 'Qwen3-Embedding-4B-Q4_K_M';
+/** Имя модели эмбеддингов по умолчанию (единый источник правды для модуля и CLI, #1264). */
+export const DEFAULT_EMBEDDING_MODEL = 'Qwen3-Embedding-4B-Q4_K_M';
 const DEFAULT_EMBEDDING_DIM = 1024;
 const DEFAULT_EMBEDDING_INSTRUCTION =
   'Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\nQuery: ';

@@ -2865,7 +2865,7 @@ model AssistantMcpServer {
 /// применится. Точные ноги (номер/рег. номер/шифр) — выраженные btree по
 /// `payload->>'…'`, их Prisma тоже не описывает. Заморожено после P0 (#952 §8).
 model SearchDocument {
-  /// task | letter | message | project | employee (closed set, contracts).
+  /// task | letter | message | project | employee | kb_page (closed set, contracts).
   sourceType String @map("source_type")
   sourceId   String @map("source_id") @db.Uuid
   title      String @default("")
@@ -2887,7 +2887,7 @@ model SearchDocument {
   confidential Boolean @default(false)
   /// Письмо зарегистрировано (Новые видят только регистраторы).
   registered Boolean @default(true)
-  /// portal | project | conversation | task | letter — формула видимости.
+  /// portal | project | conversation | task | letter | kb — формула видимости.
   aclKind String @map("acl_kind")
   /// Точные ключи источника: number, regNumber, code, seq, threadRootId…
   payload Json @default("{}")

@@ -2,6 +2,7 @@ import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/com
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -21,7 +22,7 @@ import { disposeSsrfAgent } from './safe-fetch.js';
  */
 @Injectable()
 export class LinkPreviewWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<LinkPreviewJob>;
 
   constructor(
@@ -29,14 +30,18 @@ export class LinkPreviewWorker implements OnModuleInit, OnModuleDestroy {
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(LinkPreviewWorker.name);
-    const url = process.env.REDIS_URL;
-    if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = createRedisClient(url, 'api:bull:link-preview:worker', {
-      maxRetriesPerRequest: null,
-    });
   }
 
   onModuleInit(): void {
+    if (isWorkersDisabled()) return;
+    const url = process.env.REDIS_URL;
+    if (!url) throw new Error('REDIS_URL не задан');
+    this.connection = createRedisClient(
+      url,
+      'api:bull:link-preview:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
     this.worker = new Worker<LinkPreviewJob>(
       LINK_PREVIEW_QUEUE,
       async (job) => {
@@ -56,6 +61,6 @@ export class LinkPreviewWorker implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
     await disposeSsrfAgent(); // keep-alive сокеты гвард-агента (гигиена)
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

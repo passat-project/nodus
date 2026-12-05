@@ -38,7 +38,12 @@ describe('Закалка OCR, FileText и FileStorage (#1264)', () => {
         findUnique: vi.fn(async () => ({ version: 2, totalPages: 12 })),
       },
       fileObject: {
-        findUnique: vi.fn(async () => ({ version: 2, deletedAt: null })),
+        findUnique: vi.fn(async () => ({
+          version: 2,
+          name: 'scan.png',
+          mime: 'image/png',
+          deletedAt: null,
+        })),
       },
     };
     const repo = new FileTextPagesRepository(prisma as never);
@@ -46,7 +51,8 @@ describe('Закалка OCR, FileText и FileStorage (#1264)', () => {
     expect(prisma.fileTextExtract.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { fileId: 'f1' },
-        create: expect.objectContaining({ ocrStatus: 'failed', version: 2 }),
+        create: expect.objectContaining({ ocrStatus: 'failed', version: 2, kind: 'image' }),
+        update: expect.objectContaining({ ocrStatus: 'failed', version: 2, kind: 'image' }),
       }),
     );
     expect(await repo.findExtractTotalPages('f1', 2)).toBe(12);
@@ -148,12 +154,11 @@ describe('Закалка OCR, FileText и FileStorage (#1264)', () => {
       findReadyDuplicateBySha256: vi.fn(async () => null),
       findByFileVersion: vi
         .fn()
+        // 1-й прогон (готовая картинка): один вызов в persistImageTriageTx → allDone = true
         .mockResolvedValueOnce([
           { page: 1, text: 'Готовый скан', source: 'ocr', confidence: 0.98, ocrStatus: 'ready' },
         ])
-        .mockResolvedValueOnce([
-          { page: 1, text: 'Готовый скан', source: 'ocr', confidence: 0.98, ocrStatus: 'ready' },
-        ])
+        // 2-й прогон (новая картинка): первый вызов пусто, второй — после записи pending
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([
           { page: 1, text: '', source: 'ocr', confidence: null, ocrStatus: 'pending' },

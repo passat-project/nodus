@@ -19,6 +19,7 @@ import { FILE_STORAGE, type FileStorage } from '../../../../core/ports/file-stor
 import { LettersRepository } from '../../letters/letters.repository.js';
 import type { LetterAttachmentRow } from '../../letters/letter-row.js';
 import { MAIL_SYSTEM_USER_ID } from '../mail-letter-writer.js';
+import { plainHtml, printHtml } from './letter-body-pdf.html.js';
 
 /** Имя файла PDF-копии тела (роль body_pdf, метка «Текст письма»). */
 export const BODY_PDF_NAME = 'Текст письма.pdf';
@@ -45,13 +46,6 @@ const extOf = (mime: string): string => {
   return 'png';
 };
 
-const escapeHtml = (value: string): string =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-
 /**
  * PDF-копия тела письма («Основной документ письма» #56): фоновая конвертация
  * текста почты (HTML или plain) в PDF-кандидат основного документа — паттерн
@@ -73,6 +67,11 @@ export class LetterBodyPdfService {
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(LetterBodyPdfService.name);
+  }
+
+  /** Признак доступности конвертера Gotenberg (воркер не запускается при `false`, #1264). */
+  get isAvailable(): boolean {
+    return this.converter.available;
   }
 
   /** Конвертация одного письма (воркер). 'skipped' — нечего делать (нет тела,
@@ -99,20 +98,26 @@ export class LetterBodyPdfService {
       Readable.from([bytes]),
     );
 
-    // Де-факто главный до вставки: main нет — копия станет вкладкой «Письмо»
-    // (система доопределяет выбор и после регистрации — канцелярия не меняла).
-    const becomesMain = !attachments.some((a) => a.role === 'main');
-    const sortOrder = Math.max(0, ...attachments.map((a) => a.sortOrder)) + 1;
     try {
       await this.txRunner.run(async (tx) => {
         await this.repo.lock(tx, letterId);
+        // После FOR UPDATE перечитываем актуальное состояние письма и вложений (#1264):
+        // за время рендера (до 60 с) письмо могли удалить как спам, пометить конфиденциальным
+        // или выбрать другой главный документ.
+        const fresh = await this.repo.findDetailById(letterId, tx);
+        if (!fresh || fresh.deletedAt !== null || fresh.mailParseIssue) {
+          throw new DuplicateBodyPdfError();
+        }
         // Гонка постановок (приём + backfill): уникальная роль уже занята.
         const raced = await this.repo.hasBodyPdf(tx, letterId);
         if (raced) throw new DuplicateBodyPdfError();
+        const freshAttachments = await this.repo.attachments(letterId, tx);
+        const becomesMain = !freshAttachments.some((a) => a.role === 'main');
+        const sortOrder = Math.max(0, ...freshAttachments.map((a) => a.sortOrder)) + 1;
         await this.repo.addBodyPdf(tx, letterId, { fileId, sortOrder });
         // Запрашиваем индексацию текста созданного `body_pdf` в `file-ocr` (I3/I9, #1246).
         // Конфиденциальные письма исключаются по ADR-0050 (#1264).
-        if (!letter.confidential) {
+        if (!fresh.confidential) {
           await this.eventBus.emit(
             tx,
             FILE_EVENTS.OCR_REQUESTED,
@@ -120,7 +125,7 @@ export class LetterBodyPdfService {
             { aggregateType: 'file', aggregateId: fileId },
           );
         }
-        if (letter.mailBodyPdfIssue) {
+        if (fresh.mailBodyPdfIssue) {
           await this.repo.update(tx, letterId, { mailBodyPdfIssue: false });
         }
         if (becomesMain) {
@@ -256,36 +261,4 @@ class DuplicateBodyPdfError extends Error {
   constructor() {
     super('body_pdf already exists');
   }
-}
-
-/**
- * Базовая санитизация HTML перед рендером в Chromium (defense-in-depth, #1264):
- * вырезает активные и перенаправляющие элементы, которые бессмысленны в печатном PDF.
- */
-function sanitizeMailHtmlForPdf(html: string): string {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, '')
-    .replace(/<object\b[^>]*>[\s\S]*?<\/object\s*>/gi, '')
-    .replace(/<embed\b[^>]*\/?>/gi, '')
-    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '');
-}
-
-/** Печатный вид HTML-письма: белый лист, чёрный текст — тёмные письма
- *  остаются читаемыми в копии (инъекция в head, картинки не трогаем). */
-function printHtml(rawHtml: string): string {
-  const html = sanitizeMailHtmlForPdf(rawHtml);
-  const style =
-    '<style>body{background:#fff!important;color:#000!important}body *{background-color:transparent!important}</style>';
-  const head = /<head[^>]*>/i.exec(html);
-  if (head) {
-    const at = head.index + head[0].length;
-    return `${html.slice(0, at)}${style}${html.slice(at)}`;
-  }
-  return `${style}${html}`;
-}
-
-/** Текст письма — читательской колонкой (как вкладка «Текст письма»). */
-function plainHtml(text: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><style>pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 serif;margin:0}</style></head><body><pre>${escapeHtml(text)}</pre></body></html>`;
 }

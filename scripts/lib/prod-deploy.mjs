@@ -148,6 +148,81 @@ export function buildComposeArgs({ prodDir, kitDir, profiles = [] }) {
   return args;
 }
 
+/** Базовые образы портала, чьи пины в `digests.json` обязательны даже на старых релизах (#1264). */
+const CORE_PINNED_IMAGES = new Set(['web', 'api', 'gateway']);
+
+/**
+ * Проверяет наличие блока `healthcheck:` строго внутри секции указанного сервиса
+ * в `docker-compose.yml` (#1264). Не срабатывает ложно на `GOTENBERG_URL: http://gotenberg:3000`
+ * или чужие `healthcheck:` выше/ниже по файлу — гарантирует безопасный откат на `v0.24.1`.
+ */
+export function hasServiceHealthcheck(composeText, serviceName) {
+  const normalized = String(composeText ?? '').replace(/\r\n/g, '\n');
+  const serviceHeader = new RegExp(`^  ${escapeRe(serviceName)}:\\s*$`, 'm');
+  const match = serviceHeader.exec(normalized);
+  if (!match) return false;
+  const afterHeader = normalized.slice(match.index + match[0].length);
+  const nextBoundary = afterHeader.search(/^(?: {2}[A-Za-z0-9_-]+:|[A-Za-z0-9_-]+:)\s*$/m);
+  const serviceBlock = nextBoundary === -1 ? afterHeader : afterHeader.slice(0, nextBoundary);
+  return /^ {4}healthcheck:\s*$/m.test(serviceBlock);
+}
+
+/**
+ * Сверяет фактические RepoDigests образов с уже сохранённым `digests.json` (#1264).
+ * Для базовых образов (`web`, `api`, `gateway`) требует наличие пина жёстко;
+ * для дополнительных (`postgres`, `ocr`), которых могло не быть в старом `digests.json`
+ * (откат на `v0.24.1` или включение `ai-ocr` на существующем kitDir), сверяет только
+ * при наличии ключа (их коммит уже проверен `verifyImages`), иначе пропускает для дозаписи.
+ */
+export function verifyDigestMap({ pinned, actual, services, target }) {
+  for (const { image } of services) {
+    if (!actual[image]) {
+      throw new Error(
+        `digest ${image}:${target} не прочитан (пин «${pinned[image] || '—'}», сейчас «—») — сверка невозможна, выкатка остановлена`,
+      );
+    }
+    if (!pinned[image]) {
+      if (CORE_PINNED_IMAGES.has(image)) {
+        throw new Error(
+          `digest ${image}:${target} не прочитан (пин «—», сейчас «${actual[image]}») — сверка невозможна, выкатка остановлена`,
+        );
+      }
+      continue;
+    }
+    if (digestHash(pinned[image]) !== digestHash(actual[image])) {
+      throw new Error(
+        `образ ${image}:${target} подменён в registry (${actual[image]} вместо ${pinned[image]}) — выкатка остановлена`,
+      );
+    }
+  }
+}
+
+/**
+ * Мержит новые RepoDigests поверх существующего `digests.json` без перезаписи старых пинов (#1264).
+ * Возвращает `{ next, changed }`, чтобы `pinDigests` дописывал недостающие ключи (напр. `postgres`/`ocr`).
+ */
+export function mergeDigestMap({ existing, actual, services }) {
+  const missing = services.filter(({ image }) => !actual[image]).map(({ image }) => image);
+  if (missing.length > 0) {
+    throw new Error(
+      `digest образов не прочитан (${missing.join(', ')}) — пин не записан, выкатка не принята`,
+    );
+  }
+  const base = existing ? { ...existing } : {};
+  let changed = !existing;
+  for (const { image } of services) {
+    if (!base[image]) {
+      base[image] = actual[image];
+      changed = true;
+    }
+  }
+  return { next: base, changed };
+}
+
+function digestHash(value) {
+  return String(value).split('@').pop();
+}
+
 function joinPath(dir, name) {
   return `${String(dir).replace(/[\\/]+$/, '')}/${name}`;
 }

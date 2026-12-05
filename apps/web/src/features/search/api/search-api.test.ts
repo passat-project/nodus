@@ -3,6 +3,7 @@ import type { InfiniteData } from '@tanstack/react-query';
 import type { SearchHit, SearchResponse } from '@nodus/contracts';
 
 import {
+  periodToFrom,
   SEARCH_SEMANTIC_PAGE_SIZE,
   searchHits,
   searchMeta,
@@ -15,7 +16,7 @@ afterEach(() => {
 });
 
 describe('запрос поиска: стор → wire (#952, #1264)', () => {
-  it('period переводится в from по локальному дню, types — строкой через запятую', () => {
+  it('period переводится в ISO-момент локальной полуночи, types — строкой через запятую', () => {
     const request = searchRequestOf({
       q: '  труба  ',
       types: ['task', 'letter'],
@@ -26,7 +27,7 @@ describe('запрос поиска: стор → wire (#952, #1264)', () => {
     expect(request.q).toBe('труба');
     expect(request.types).toEqual(['task', 'letter']);
     expect(request.sort).toBe('newest');
-    expect(request.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(request.from).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     const params = new URLSearchParams(searchPath(request).split('?')[1]);
     expect(params.get('types')).toBe('task,letter');
     expect(params.get('projectId')).toBe('40000000-0000-4000-8000-000000000001');
@@ -56,12 +57,27 @@ describe('запрос поиска: стор → wire (#952, #1264)', () => {
     expect(params.get('spaceIds')).toBe(spaceId);
   });
 
-  it('period=day («Сегодня») вычисляет локальную сегодняшнюю дату (0 дней назад, #1264)', () => {
+  it('period=day («Сегодня») в 00:30 возвращает ISO-момент локальной полуночи (корректно в UTC+3 и UTC, #1264)', () => {
     vi.useFakeTimers();
-    // 00:30 локального времени — в UTC+3 это ещё вчерашний UTC-день, но фильтр обязан брать локальное сегодня.
-    vi.setSystemTime(new Date(2026, 11, 5, 0, 30, 0));
+    // 00:30 локального времени: в UTC+3 это ещё 21:30 предыдущего UTC-дня, поэтому
+    // фильтр «Сегодня» передаёт точную локальную полночь в UTC (21:00Z при UTC+3), а не календарную дату.
+    const halfPastMidnight = new Date(2026, 11, 5, 0, 30, 0);
+    const localMidnight = new Date(2026, 11, 5, 0, 0, 0);
+    vi.setSystemTime(halfPastMidnight);
+
     const request = searchRequestOf({ q: 'смета', period: 'day' });
-    expect(request.from).toBe('2026-12-05');
+    expect(request.from).toBe(localMidnight.toISOString());
+    expect(periodToFrom('day', halfPastMidnight)).toBe(localMidnight.toISOString());
+    expect(periodToFrom('any', halfPastMidnight)).toBeUndefined();
+
+    // Сообщение из 00:15 локального «сегодня» попадает в интервал, а из 23:59 «вчера» — нет.
+    const fromMs = Date.parse(request.from!);
+    expect(new Date(2026, 11, 5, 0, 15, 0).getTime()).toBeGreaterThanOrEqual(fromMs);
+    expect(new Date(2026, 11, 4, 23, 59, 59).getTime()).toBeLessThan(fromMs);
+    // В Минске (UTC+3, offset = -180) локальная полночь 5 дек соответствует 2026-12-04T21:00:00.000Z.
+    if (localMidnight.getTimezoneOffset() === -180) {
+      expect(request.from).toBe('2026-12-04T21:00:00.000Z');
+    }
   });
 
   it('conversationId попадает в путь поиска внутри чата (#956)', () => {

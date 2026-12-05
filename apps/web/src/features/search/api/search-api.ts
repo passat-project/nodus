@@ -1,7 +1,6 @@
 import type { SearchMode, SearchRequest, SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import { SEARCH_PAGE_SIZE, useSearchHits } from '../../../shared/api/search.js';
-import { localIsoDay } from '../../../shared/lib/local-day.js';
 import { SEARCH_PERIOD_DAYS, type SearchPeriod } from '../model/search-store.js';
 
 /** Выдача поиска и чистые помощники — общий слой `shared/api/search` (#956):
@@ -32,8 +31,19 @@ export interface SearchParams {
 }
 
 /**
+ * Переводит пресет периода (`day`/`week`/…) в ISO-момент локальной полуночи в UTC (#1264):
+ * в UTC+N с 00:00 до 02:59 фильтр «Сегодня» (`day`) начинает отсчёт ровно от локального
+ * начала дня, а не от UTC-полуночи.
+ */
+export function periodToFrom(period: SearchPeriod, now = new Date()): string | undefined {
+  if (period === 'any') return undefined;
+  const days = SEARCH_PERIOD_DAYS[period];
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).toISOString();
+}
+
+/**
  * Собирает wire-запрос поиска: `mode=semantic` запрашивает весь топ-25 реранкера,
- * а `period` переводится в `from` по локальному календарному дню (`day` = сегодня, #1264).
+ * а `period` переводится в ISO-момент локальной полуночи (`day` = сегодня, #1264).
  */
 export function searchRequestOf(params: SearchParams): SearchRequest {
   const mode = params.mode ?? 'instant';
@@ -46,21 +56,17 @@ export function searchRequestOf(params: SearchParams): SearchRequest {
   if (params.types && params.types.length > 0) request.types = params.types;
   if (params.spaceIds && params.spaceIds.length > 0) request.spaceIds = params.spaceIds;
   if (params.projectId) request.projectId = params.projectId;
-  const period = params.period ?? 'any';
-  if (period !== 'any') {
-    const boundary = new Date();
-    boundary.setDate(boundary.getDate() - SEARCH_PERIOD_DAYS[period]);
-    const from = localIsoDay(boundary);
-    if (from) request.from = from;
-  }
+  const from = periodToFrom(params.period ?? 'any');
+  if (from) request.from = from;
   return request;
 }
 
 /**
  * Выдача окна поиска (Ctrl+K). Условный `placeholderData` в `useSearchHits` удерживает
- * прошлую выдачу во время активного ввода и сбрасывает её при очистке поля (`q.length < 2`).
+ * прошлую выдачу во время активного ввода и сбрасывает её при `enabled: false` (закрытие
+ * окна или очистка поля `q.length < 2`, #1264).
  */
-export function useSearchResults(params: SearchParams) {
+export function useSearchResults(params: SearchParams, options?: { enabled?: boolean }) {
   const request = searchRequestOf(params);
-  return useSearchHits(request, { enabled: request.q.length >= 2 });
+  return useSearchHits(request, { enabled: (options?.enabled ?? true) && request.q.length >= 2 });
 }

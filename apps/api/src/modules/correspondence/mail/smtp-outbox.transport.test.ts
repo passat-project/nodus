@@ -7,8 +7,10 @@ const sendMail = vi.fn();
 
 vi.mock('ioredis', () => {
   const FakeRedis = class {
+    on = vi.fn();
+    ping = vi.fn(async () => 'PONG');
     duplicate() {
-      return {} as never;
+      return new FakeRedis();
     }
     disconnect(): void {
       return undefined;

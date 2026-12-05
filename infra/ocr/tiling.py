@@ -28,9 +28,9 @@ except Exception:
     # На хосте без pillow-heif сервис продолжает работать со стандартными форматами.
     pass
 
-# Фиксированный глобальный потолок пикселей Pillow задаётся один раз на уровне модуля
-# (без небезопасной мутации из рабочих потоков).
-DEFAULT_MAX_IMAGE_PIXELS = 45_000_000
+# Глобальный потолок пикселей Pillow синхронизирован с верхним порогом config.py (120M);
+# фактический лимит `max_pixels` проверяется ДО декодирования каждого кадра (#1264).
+DEFAULT_MAX_IMAGE_PIXELS = 120_000_000
 Image.MAX_IMAGE_PIXELS = DEFAULT_MAX_IMAGE_PIXELS
 
 
@@ -117,10 +117,12 @@ def iter_image_pages(
                     f"Изображение {w}x{h} превышает лимит {max_pixels} пикселей"
                 )
             transposed = ImageOps.exif_transpose(frame)
-            rgb = transposed.convert("RGB")
+            rgb = None
             try:
+                rgb = transposed.convert("RGB")
                 if transposed is not frame and transposed is not rgb:
                     transposed.close()
+                    transposed = None
                 clamped = clamp_image_size(rgb, max_side)
                 if clamped is not rgb:
                     rgb.close()
@@ -128,7 +130,10 @@ def iter_image_pages(
                 yielded += 1
                 yield PreparedPage(page=idx, image=rgb)
             finally:
-                rgb.close()
+                if rgb is not None:
+                    rgb.close()
+                if transposed is not None and transposed is not frame and transposed is not rgb:
+                    transposed.close()
     if yielded == 0:
         raise ValueError("Файл изображения не содержит кадров")
 
@@ -179,7 +184,13 @@ def iter_pdf_pages(
                     pil_img = raw_pil.convert("RGB")
                     if raw_pil is not pil_img:
                         raw_pil.close()
-                        raw_pil = None
+                    raw_pil = None
+                    # Освобождаем нативный RGBA-буфер pypdfium2 (~70 МБ на A4) и page_obj ДО yield,
+                    # чтобы они не держали RAM на время ONNX-инференса (#1264).
+                    bitmap.close()
+                    bitmap = None
+                    page_obj.close()
+                    page_obj = None
                     yield (
                         page_num,
                         PreparedPage(page=page_num, image=pil_img, width_pt=w_pt, height_pt=h_pt),

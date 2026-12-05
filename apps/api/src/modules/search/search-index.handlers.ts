@@ -40,10 +40,11 @@ export class SearchIndexRunner {
         if (!taskId) return;
         await this.index.indexIds('task', [taskId]);
         const changedFields = stringArray(payload['fields']);
-        // ADR-0050 (#1251): удаление или пометка задачи конфиденциальной сносит чанки её беседы.
+        // ADR-0050 (#1251, #1264): смена конфиденциальности (в обе стороны!) или удаление задачи
+        // переиндексирует сообщения её беседы (сносит или восстанавливает чанки).
         if (
           event.type === TASK_EVENTS.DELETED ||
-          payload['confidential'] === true ||
+          typeof payload['confidential'] === 'boolean' ||
           changedFields.includes('confidential')
         ) {
           await this.index.indexMessagesByTask(taskId);
@@ -96,6 +97,19 @@ export class SearchIndexRunner {
       case FILE_EVENTS.TEXT_EXTRACTED: {
         const fileId = text(payload['fileId']);
         if (fileId) await this.index.indexByFile(fileId);
+        return;
+      }
+
+      // Очистка кэша текста (ADR-0050, #1264): синхронно сносит чанки по `fileIds` во всех
+      // сущностях (включая ранее пересланные копии сообщений) и переиндексирует их проекции.
+      case FILE_EVENTS.TEXT_PURGED: {
+        const fileIds = stringArray(payload['fileIds']);
+        if (fileIds.length > 0) {
+          await this.index.removeByFileIds(fileIds);
+          for (const fileId of fileIds) {
+            await this.index.indexByFile(fileId);
+          }
+        }
         return;
       }
 
@@ -259,6 +273,7 @@ export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [
   CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
   CORRESPONDENCE_EVENTS.LETTER_DELETED,
   FILE_EVENTS.TEXT_EXTRACTED,
+  FILE_EVENTS.TEXT_PURGED,
 ]);
 
 export const SearchIndexProjectHandler = handlerFor('SearchIndexProjectHandler', [

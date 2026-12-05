@@ -425,12 +425,15 @@ services:
     networks: [nodus_net]
 
   gotenberg:
-    image: gotenberg/gotenberg:8
+    # Закреплённый digest Gotenberg 8 (совпадает с кэшем прода, #1264).
+    image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
     container_name: nodus_gotenberg
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
     # Вторая линия обороны конвертера (security #56, #1264): Gotenberg 8 принимает
-    # единый Go RE2-регекс (через `|`, не `;`) + отключаем JS в Chromium-рендере.
+    # единый регекс (dlclark/regexp2, через `|`, не `;`) + отключаем JS в Chromium-рендере.
     command:
       - gotenberg
       - --chromium-allow-list=^(about:|blob:|data:|file:///tmp/)
@@ -454,9 +457,11 @@ services:
   # (scripts/live-stack.mjs), живёт только пока песочница. Изоляция прода
   # не ослабляется: прод-конвертер остаётся без egress и без портов.
   gotenberg-sandbox:
-    image: gotenberg/gotenberg:8
+    image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
     container_name: nodus_gotenberg_sandbox
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
     # Тот же allow-list и запрет JS, что у прода (security #56, #1264).
     command:

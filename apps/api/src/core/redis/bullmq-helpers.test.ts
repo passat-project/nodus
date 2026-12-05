@@ -72,6 +72,26 @@ describe('bullmq-helpers (#1264)', () => {
       }),
     ).toBe('reused');
     expect(waitingJob.changePriority).not.toHaveBeenCalled();
+
+    // В BullMQ priority=0/undefined означает наивысший приоритет — понижать его нельзя (#1264).
+    const topPriorityJob = {
+      getState: vi.fn(async () => 'waiting'),
+      remove: vi.fn(async () => undefined),
+      opts: {},
+      priority: 0,
+      changePriority: vi.fn(async () => undefined),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => topPriorityJob) }, 'job-top', {
+        priority: 10,
+      }),
+    ).toBe('reused');
+    expect(topPriorityJob.changePriority).not.toHaveBeenCalled();
+
+    // Без opts.priority ожидающий джоб всё равно возвращает 'reused' (#1264).
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => topPriorityJob) }, 'job-top'),
+    ).toBe('reused');
   });
 
   it('readErrorBodySnippet сжимает пробелы, обрезает длинный текст и глотает ошибку чтения', async () => {

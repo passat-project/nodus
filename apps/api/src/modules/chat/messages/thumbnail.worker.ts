@@ -2,6 +2,7 @@ import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/com
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -20,7 +21,7 @@ import { ThumbnailService } from './thumbnail.service.js';
  */
 @Injectable()
 export class ThumbnailWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<{ attachmentId: string; fileId: string }>;
 
   constructor(
@@ -28,14 +29,18 @@ export class ThumbnailWorker implements OnModuleInit, OnModuleDestroy {
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(ThumbnailWorker.name);
-    const url = process.env.REDIS_URL;
-    if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = createRedisClient(url, 'api:bull:thumbnail:worker', {
-      maxRetriesPerRequest: null,
-    });
   }
 
   onModuleInit(): void {
+    if (isWorkersDisabled()) return;
+    const url = process.env.REDIS_URL;
+    if (!url) throw new Error('REDIS_URL не задан');
+    this.connection = createRedisClient(
+      url,
+      'api:bull:thumbnail:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
     this.worker = new Worker<{ attachmentId: string; fileId: string }>(
       THUMBNAIL_QUEUE,
       async (job) => {
@@ -53,6 +58,6 @@ export class ThumbnailWorker implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

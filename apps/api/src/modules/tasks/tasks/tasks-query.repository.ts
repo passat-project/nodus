@@ -4,6 +4,7 @@ import { statesOfPhase, type ListTasksQuery, type TaskRef } from '@nodus/contrac
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { taskListInclude, type TaskListRow } from './task-row.js';
 
 /** Просрочка — только у фазы open (сданная работа и итог не краснеют,
@@ -293,18 +294,22 @@ export class TasksQueryRepository {
     return rows.map((row) => row.id);
   }
 
-  /** Возвращает id конфиденциальных или удалённых задач из пачки (ADR-0050, #1251). */
-  async findConfidentialIds(taskIds: readonly string[]): Promise<Set<string>> {
+  /**
+   * Возвращает id конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264).
+   * Работает fail-closed: запрашивает живые неконфиденциальные задачи и возвращает дополнение.
+   */
+  async findConfidentialIds(
+    taskIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
     const unique = [...new Set(taskIds)];
     if (unique.length === 0) return new Set();
-    const rows = await this.prisma.task.findMany({
-      where: {
-        id: { in: unique },
-        OR: [{ confidential: true }, { deletedAt: { not: null } }],
-      },
+    const allowedRows = await (tx ?? this.prisma).task.findMany({
+      where: { id: { in: unique }, confidential: false, deletedAt: null },
       select: { id: true },
     });
-    return new Set(rows.map((row) => row.id));
+    const allowedIds = new Set(allowedRows.map((row) => row.id));
+    return new Set(unique.filter((id) => !allowedIds.has(id)));
   }
 
   /** Возвращает id мягко удалённых или отсутствующих в БД задач из пачки (#1264). */

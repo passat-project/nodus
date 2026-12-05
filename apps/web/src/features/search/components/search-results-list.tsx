@@ -97,7 +97,10 @@ export function SearchResultsList({
 
       {showSemanticSkeleton ? <SearchSemanticSkeleton /> : null}
 
-      {canSearch && isError ? <SearchErrorState timeout={timeout} onRetry={onRetry} /> : null}
+      {/* Ошибка и скелетон взаимоисключаемы при повторе Умного поиска (#1264). */}
+      {canSearch && isError && !showSemanticSkeleton ? (
+        <SearchErrorState timeout={timeout} onRetry={onRetry} />
+      ) : null}
 
       {showEmptyState ? (
         <SearchEmptyState

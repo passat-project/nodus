@@ -1,7 +1,7 @@
 # Фича search (веб)
 
-Единое современное окно поиска по порталу (#952, #1253, #1259): `Ctrl+K` — цельный
-воздушный центрированный диалог `min(1120px, 94vw)` × `min(78vh, 700px)` без тяжёлого
+Единое современное окно поиска по порталу (#952, #1253, #1259, #1264): `Ctrl+K` — цельный
+воздушный центрированный диалог `min(900px, 94vw)` × `min(78vh, 700px)` без тяжёлого
 сайдбара в стиле `nodus-ui-style` (светлая и тёмная темы), вдохновлённый лаконичной
 полосой фильтров ClickUp.
 API — `GET /api/v1/search`, контракт — `packages/contracts/src/search/search.schemas.ts`.
@@ -12,8 +12,9 @@ API — `GET /api/v1/search`, контракт — `packages/contracts/src/searc
   (`shared/chat/composer-focus`, `search:portal`) и стабильной лупой (спиннер только
   при задержке > 300 мс); компактный круглый `×` очистки (появляется только при
   непустом тексте); всегда фиолетовая (`primary`) кнопка действия **«✨ Умный поиск»**
-  с иконкой слева и тактильным откликом (без дубля `Ctrl+Enter` и без `cursor-not-allowed`;
-  запускает семантический поиск строго вручную). В результатах умного поиска вокруг
+  с иконкой слева и тактильным откликом (без `<kbd>` внутри самой кнопки и без
+  `cursor-not-allowed`; запускает семантический поиск строго вручную — кликом по
+  кнопке или хоткеем `Ctrl+Enter`, подсказка которого вынесена в подвал `SearchFooter`). В результатах умного поиска вокруг
   окна включается тонкая фиолетово-индиго градиентная окантовка `.search-smart-frame`.
   Закрытие окна — по `Esc` или клику мимо.
 - **Полоса фильтров (`search-filter-bar.tsx`, `search-filters-popover.tsx`, `search-sort-popover.tsx`):**
@@ -34,8 +35,9 @@ API — `GET /api/v1/search`, контракт — `packages/contracts/src/searc
   - выразительное немерцающее пустое состояние (`SearchEmptyState`) с кнопкой
     «Сбросить фильтры» при активных фильтрах и отложенным скелетоном (`> 300 мс`).
 - **Навигация (`lib/open-result.ts`):** карточки открываются через `openCardViaBridge`,
-  сообщения — через `replaceTopMessengerCard` (если верхняя карточка уже мессенджер) либо
-  `openCardViaBridge` со сбросом/пристойкой треда + `jump-store`, статьи БЗ — `/company/kb/pages/:id` с
+  сообщения — через `replaceTopMessengerCard` (с `stageMessengerNavigation` + `stageMessengerThread`,
+  если верхняя карточка уже мессенджер) либо `openCardViaBridge` со сбросом/пристойкой треда +
+  `jump-store` (гейтируется `useSurfaceVisible`), статьи БЗ — `/company/kb/pages/:id` с
   якорем `#<headingSlug>` (если найден конкретный раздел БЗ).
 
 ## Состояние и мок-мир
@@ -45,8 +47,9 @@ API — `GET /api/v1/search`, контракт — `packages/contracts/src/searc
   удерживается в сессии (не мигает при очистке/ошибках); выход/смена пользователя
   (`model/search-session.ts`, AUD-005) сбрасывает весь стор.
 - `model/use-smart-search.ts` — `useDelayedFlag` (порог показа спиннеров/скелетонов > 300 мс).
-- `api/search-api.ts` — `useSearchResults` (`useInfiniteQuery` с условным `placeholderData`,
-  сбрасываемым при `enabled: false` или смене `conversationId`; для `mode=semantic` лимит `25`,
-  период `day` считается от локального сегодня), реэкспорт `searchHits`, `searchFacets`, `searchHint`, `searchMeta`.
+- `api/search-api.ts` — `useSearchResults` (`useInfiniteQuery` с `options.enabled` и условным
+  `placeholderData`, сбрасываемым при `enabled: false` или смене `conversationId`; для
+  `mode=semantic` лимит `25`, `periodToFrom` переводит `day`/`week`/… в ISO-момент локальной
+  полуночи в UTC), реэкспорт `searchHits`, `searchFacets`, `searchHint`, `searchMeta`.
 - `api/mocks/search-mock.ts` + `search-handlers.ts` — полный паритет с API для
   `mode=semantic`, `spaceIds`, `relevanceScore`, `matchSource`, `matchMeta`.

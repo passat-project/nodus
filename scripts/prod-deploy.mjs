@@ -20,11 +20,14 @@ import { fileURLToPath } from 'node:url';
 import {
   buildComposeArgs,
   buildSmokeArgs,
+  hasServiceHealthcheck,
+  mergeDigestMap,
   parseEnv,
   replaceEnvValue,
   resolveDeployServices,
   resolveHealthContainers,
   validateProdEnv,
+  verifyDigestMap,
 } from './lib/prod-deploy.mjs';
 import {
   digests,
@@ -80,9 +83,7 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
   const composeProdText = readFileSync(join(kitDir, 'compose.prod.yaml'), 'utf8');
   const services = resolveDeployServices(profiles, composeProdText);
   const pullServices = services.map((service) => service.composeService);
-  const hasGotenbergHealth = /gotenberg:[\s\S]*?healthcheck:/m.test(
-    composeBaseText.split('gotenberg-sandbox:')[0] ?? '',
-  );
+  const hasGotenbergHealth = hasServiceHealthcheck(composeBaseText, 'gotenberg');
   const composeArgs = buildComposeArgs({ prodDir: prod, kitDir, profiles });
   // Окружение оператора не протекает в compose: shell-env приоритетнее
   // --env-file, и экспортированный NODUS_VERSION/NODUS_REGISTRY/COMPOSE_PROFILES
@@ -246,34 +247,24 @@ function verifyPinnedDigests({ kitDir, registry, target, services }) {
   const pinned = readPinnedDigests(kitDir);
   if (!pinned) return;
   const actual = repoDigests(registry, target, services);
-  for (const { image } of services) {
-    if (!pinned[image] || !actual[image]) {
-      fail(
-        `digest ${image}:${target} не прочитан (пин «${pinned[image] || '—'}», сейчас «${actual[image] || '—'}») — сверка невозможна, выкатка остановлена`,
-      );
-    }
-    if (digestHash(pinned[image]) !== digestHash(actual[image])) {
-      fail(
-        `образ ${image}:${target} подменён в registry (${actual[image]} вместо ${pinned[image]}) — выкатка остановлена`,
-      );
-    }
+  try {
+    verifyDigestMap({ pinned, actual, services, target });
+  } catch (error) {
+    fail(error.message);
   }
 }
 
 function pinDigests(kitDir, registry, target, services) {
-  if (readPinnedDigests(kitDir)) return;
+  const existing = readPinnedDigests(kitDir);
   const actual = repoDigests(registry, target, services);
-  const missing = services.filter(({ image }) => !actual[image]).map(({ image }) => image);
-  if (missing.length > 0) {
-    fail(`digest образов не прочитан (${missing.join(', ')}) — пин не записан, выкатка не принята`);
+  let merged;
+  try {
+    merged = mergeDigestMap({ existing, actual, services });
+  } catch (error) {
+    fail(error.message);
   }
-  writeFileSync(join(kitDir, 'digests.json'), `${JSON.stringify(actual, null, 2)}\n`);
-}
-
-// Один образ может иметь несколько RepoDigests (теги/зеркала) в произвольном
-// порядке — сверяем только хеш содержимого.
-function digestHash(value) {
-  return String(value).split('@').pop();
+  if (!merged.changed) return;
+  writeFileSync(join(kitDir, 'digests.json'), `${JSON.stringify(merged.next, null, 2)}\n`);
 }
 
 function readPinnedDigests(kitDir) {

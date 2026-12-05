@@ -5,6 +5,7 @@ import { searchSourceTypeSchema, type SearchSourceType } from '@nodus/contracts'
 import { Queue } from 'bullmq';
 import pg from 'pg';
 
+import { DEFAULT_EMBEDDING_MODEL } from '../../../core/ai-search/ai-search.module.js';
 import { prepareJobIdForEnqueue } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { CHAT_MIN_VECTOR_CHARS } from '../chunks/search-chunker.js';
@@ -14,9 +15,6 @@ import {
   SEARCH_EMBED_QUEUE_PREFIX,
   type SearchEmbedJobData,
 } from '../chunks/search-embed.queue.js';
-
-/** Дефолтное имя модели эмбеддингов, согласованное с `AiSearchModule` (#1264). */
-const DEFAULT_EMBEDDING_MODEL = 'Qwen3-Embedding-4B-Q4_K_M';
 
 // Подхватываем корневой `.env` монорепозитория (аналогично `reindex.ts`).
 loadEnv({ path: fileURLToPath(new URL('../../../../../../.env', import.meta.url)) });
@@ -112,7 +110,7 @@ async function main(): Promise<void> {
           AND ($1::text IS NULL OR doc.source_type = $1::text)
           AND NOT (
             doc.source_type = 'message'
-            AND char_length(btrim(doc.body)) < $6
+            AND COALESCE((doc.payload->>'primaryTextLen')::int, char_length(btrim(doc.body))) < $6
             AND cardinality(doc.attachment_file_ids) = 0
           )
           AND (doc.source_type, doc.source_id) > ($2::text, $3::uuid)

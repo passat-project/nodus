@@ -89,6 +89,8 @@ export async function readBoundedResponseText(
 ): Promise<string> {
   const declared = Number(response.headers.get('content-length') ?? '');
   if (Number.isFinite(declared) && declared > maxBytes) {
+    // Отменяем поток ответа до броска, чтобы undici вернул keep-alive сокет в пул (#1264).
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`${label} response exceeds ${maxBytes} bytes`);
   }
   if (!response.body) {

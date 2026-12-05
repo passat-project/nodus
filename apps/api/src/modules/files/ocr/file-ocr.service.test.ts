@@ -303,11 +303,17 @@ describe('FileOcrService', () => {
     );
   });
 
-  it('markFailed для triage помечает ошибку с фильтром по версии файла', async () => {
+  it('markFailed для triage помечает ошибку под lockFile с передачей tx и версией файла', async () => {
     await service.markFailed(
       { kind: 'triage', fileId: fileRow.id, version: 2, sourceKind: 'letter' },
       'Corrupt PDF',
     );
-    expect(pagesRepo.markExtractFailed).toHaveBeenCalledWith(fileRow.id, 'Corrupt PDF', 2);
+    expect(pagesRepo.lockFile).toHaveBeenCalledWith(fileRow.id, expect.anything());
+    expect(pagesRepo.markExtractFailed).toHaveBeenCalledWith(
+      fileRow.id,
+      'Corrupt PDF',
+      2,
+      expect.anything(),
+    );
   });
 });

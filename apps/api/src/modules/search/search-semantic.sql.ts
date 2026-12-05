@@ -9,8 +9,11 @@ import type { SearchDocKey, VectorCandidateChunk } from './search-rrf.js';
  *
  * Гарантии безопасности и recall:
  * - Использует ту же формулу `baseFilter(params)` (pre-filter RBAC/видимости) + `doc.confidential = false`
- *   (ADR-0050) + `sc.embedding_model = activeModel` + `(sc.file_id IS NULL OR sc.file_id = ANY(doc.attachment_file_ids))`;
- * - Выполняется в транзакции с `set_config` (`hnsw.iterative_scan = relaxed_order`, `ef_search = 100`);
+ *   (ADR-0050) + `sc.embedding_model = activeModel` + проверку живого незаражённого файла `file_objects` (#1264);
+ * - Выполняется в транзакции с `set_config` (`hnsw.iterative_scan = relaxed_order`, `ef_search = 100`,
+ *   `max_scan_tuples = 60000`) и внешней досортировкой `distance + 0` под PostgreSQL 18;
+ * - При запросах строго по БЗ (`restrictToKbSpaces` или `types=['kb_page']`) подставляет константный
+ *   литерал `sc.source_type = 'kb_page'` для задействования partial HNSW-индекса `search_chunks_kb_embedding_hnsw_idx`.
  * - Чанки схлопываются к родительскому документу `(source_type, source_id)` по минимальному косинусному
  *   расстоянию с сохранением лучшего чанка (`content`, `page`, `file_id`, `heading_slug`, `heading_path`).
  */
@@ -44,8 +47,8 @@ export interface SemanticDocRawRow {
 
 /**
  * Запрос топ-K уникальных документов по косинусному расстоянию `search_chunks` с жёстким pre-filter.
- * Сначала берёт `chunkScanLimit` ближайших чанков (до 6× на документ), затем схлопывает по
- * `(source_type, source_id)` через `DISTINCT ON` и сортирует снаружи по расстоянию.
+ * Сначала берёт `chunkScanLimit` ближайших чанков (`safeDocLimit * 9`, потолок 360), затем схлопывает по
+ * `(source_type, source_id)` через `DISTINCT ON` и сортирует снаружи по `distance + 0`.
  */
 export function buildVectorCandidatesSql(
   params: SearchSqlParams,
@@ -58,6 +61,13 @@ export function buildVectorCandidatesSql(
   const safeDocLimit = Math.max(1, Math.min(100, Math.trunc(opts.docLimit)));
   const chunkScanLimit = Math.min(360, safeDocLimit * 9);
   const selectedTypes = [...params.types];
+  // Константный литерал позволяет планировщику PG 18 выбрать partial HNSW `search_chunks_kb_embedding_hnsw_idx` (#1264).
+  const kbOnly =
+    Boolean(params.restrictToKbSpaces) ||
+    (selectedTypes.length === 1 && selectedTypes[0] === 'kb_page');
+  const typeFilterSql = kbOnly
+    ? Prisma.sql`AND sc.source_type = 'kb_page' AND doc.source_type = 'kb_page'`
+    : Prisma.sql`AND sc.source_type = ANY(${selectedTypes}::text[]) AND doc.source_type = ANY(${selectedTypes}::text[])`;
 
   return Prisma.sql`
     WITH ranked_chunks AS MATERIALIZED (
@@ -75,12 +85,21 @@ export function buildVectorCandidatesSql(
       JOIN search_documents doc
         ON doc.source_type = sc.source_type
        AND doc.source_id = sc.source_id
+      LEFT JOIN file_objects fo
+        ON fo.id = sc.file_id
       WHERE ${baseFilter(params, selectedTypes)}
-        AND sc.source_type = ANY(${selectedTypes}::text[])
-        AND doc.source_type = ANY(${selectedTypes}::text[])
+        ${typeFilterSql}
         AND doc.confidential = false
         AND sc.embedding_model = ${opts.embeddingModel}
-        AND (sc.file_id IS NULL OR sc.file_id = ANY(doc.attachment_file_ids))
+        AND (
+          sc.file_id IS NULL
+          OR (
+            sc.file_id = ANY(doc.attachment_file_ids)
+            AND fo.id IS NOT NULL
+            AND fo.deleted_at IS NULL
+            AND fo.scan_status <> 'infected'
+          )
+        )
       ORDER BY sc.embedding <=> ${opts.vectorLiteral}::halfvec ASC
       LIMIT ${chunkScanLimit}
     ),
@@ -111,7 +130,7 @@ export function buildVectorCandidatesSql(
            fte.kind AS file_kind
     FROM best_per_doc b
     LEFT JOIN file_text_extracts fte ON fte.file_id = b.file_id
-    ORDER BY b.distance ASC, b.source_type ASC, b.source_id ASC
+    ORDER BY b.distance + 0 ASC, b.source_type ASC, b.source_id ASC
     LIMIT ${safeDocLimit}
   `;
 }

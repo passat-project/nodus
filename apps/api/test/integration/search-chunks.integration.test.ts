@@ -51,6 +51,22 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
     chunksRepo = module.get(SearchChunksRepository);
 
     const now = new Date();
+    // Создаём живой файл в `file_objects`, т.к. векторный поиск фильтрует удалённые и заражённые файлы (#1264).
+    const ownerRow = await prisma.user.findFirst({ select: { id: true } });
+    const ownerId = ownerRow?.id ?? randomUUID();
+    await prisma.fileObject.create({
+      data: {
+        id: fileAttachment,
+        ownerId,
+        bucket: 'nodus-files',
+        key: `test/${fileAttachment}`,
+        version: 1,
+        name: 'схема.pdf',
+        mime: 'application/pdf',
+        size: 1024,
+        scanStatus: 'clean',
+      },
+    });
     const docs = [
       {
         id: pageFire,
@@ -104,6 +120,7 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
       await prisma.$executeRaw(Prisma.sql`
         DELETE FROM search_documents WHERE source_id = ANY(${allPages}::uuid[])
       `);
+      await prisma.fileObject.deleteMany({ where: { id: fileAttachment } });
     }
     if (module) await module.close();
   });
@@ -117,9 +134,16 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
     const idx = await prisma.$queryRaw<{ indexname: string }[]>(Prisma.sql`
       SELECT indexname FROM pg_indexes
       WHERE tablename = 'search_chunks'
-        AND indexname = 'search_chunks_embedding_hnsw_idx'
+        AND indexname IN ('search_chunks_embedding_hnsw_idx', 'search_chunks_kb_embedding_hnsw_idx')
     `);
-    expect(idx).toHaveLength(1);
+    expect(idx).toHaveLength(2);
+
+    const col = await prisma.$queryRaw<{ data_type: string }[]>(Prisma.sql`
+      SELECT format_type(a.atttypid, a.atttypmod) AS data_type
+      FROM pg_attribute a
+      WHERE a.attrelid = 'search_chunks'::regclass AND a.attname = 'embedding'
+    `);
+    expect(col[0]?.data_type).toBe('halfvec(1024)');
   });
 
   it('выполняет upsert, HNSW-поиск (iterative_scan + ef_search=100) с pre-filter по spaceIds и confidential=false', async () => {
@@ -130,117 +154,100 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
       [1, 0.2],
     ]);
 
+    const makeChunk = (
+      sourceId: string,
+      key: string,
+      content: string,
+      embedding: number[],
+      extra: {
+        fileId?: string | null;
+        chunkIndex?: number;
+        page?: number | null;
+        headingSlug?: string | null;
+        headingPath?: string | null;
+        contextPrefix?: string;
+        embeddingModel?: string;
+      } = {},
+    ) => ({
+      sourceType: 'kb_page' as const,
+      sourceId,
+      fileId: extra.fileId ?? null,
+      chunkIndex: extra.chunkIndex ?? 0,
+      page: extra.page ?? null,
+      headingSlug: extra.headingSlug ?? null,
+      headingPath: extra.headingPath ?? null,
+      contextPrefix: extra.contextPrefix ?? '[БЗ]',
+      content,
+      embeddingInput: key,
+      contentSha256: computeChunkSha256('[БЗ]', key),
+      embeddingModel: extra.embeddingModel ?? 'Qwen3-Embedding-4B-Q4_K_M',
+      embedding,
+    });
+
     await chunksRepo.syncSourceChunks(
       [
-        {
-          sourceType: 'kb_page',
-          sourceId: pageFire,
-          fileId: null,
-          chunkIndex: 0,
-          page: null,
-          headingSlug: 'evakuatsiya',
-          headingPath: 'Пожарная безопасность → Эвакуация',
-          contextPrefix: '[БЗ · Справочник → Регламент ПБ → Эвакуация]',
-          content: 'Минимальная ширина эвакуационного выхода составляет 1,2 м.',
-          embeddingInput: 'fire',
-          contentSha256: computeChunkSha256('[БЗ]', 'fire'),
-          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
-          embedding: vecFire,
-        },
-        {
-          sourceType: 'kb_page',
-          sourceId: pageFire,
-          fileId: fileAttachment,
-          chunkIndex: 0,
-          page: 3,
-          headingSlug: null,
-          headingPath: null,
-          contextPrefix: '[БЗ · Регламент ПБ · схема.pdf · стр. 3/5]',
-          content: 'План эвакуации этажа с указанием пожарных кранов.',
-          embeddingInput: 'fire-pdf',
-          contentSha256: computeChunkSha256('[БЗ]', 'fire-pdf'),
-          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
-          embedding: vecFire,
-        },
-        // Чанк отвязанного файла (нет в attachment_file_ids) — обязан отфильтроваться!
-        {
-          sourceType: 'kb_page',
-          sourceId: pageFire,
-          fileId: fileDetached,
-          chunkIndex: 0,
-          page: 1,
-          headingSlug: null,
-          headingPath: null,
-          contextPrefix: '[БЗ · Регламент ПБ · старый.pdf · стр. 1/1]',
-          content: 'Отвязанный старый файл не должен попадать в выдачу.',
-          embeddingInput: 'fire-detached',
-          contentSha256: computeChunkSha256('[БЗ]', 'fire-detached'),
-          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
-          embedding: vecFire,
-        },
-        // Чанк от старой модели эмбеддингов — обязан отфильтроваться по embeddingModel!
-        {
-          sourceType: 'kb_page',
-          sourceId: pageFire,
-          fileId: null,
+        makeChunk(
+          pageFire,
+          'fire',
+          'Минимальная ширина эвакуационного выхода составляет 1,2 м.',
+          vecFire,
+          {
+            headingSlug: 'evakuatsiya',
+            headingPath: 'Пожарная безопасность → Эвакуация',
+            contextPrefix: '[БЗ · Справочник → Регламент ПБ → Эвакуация]',
+          },
+        ),
+        makeChunk(
+          pageFire,
+          'fire-pdf',
+          'План эвакуации этажа с указанием пожарных кранов.',
+          vecFire,
+          {
+            fileId: fileAttachment,
+            page: 3,
+            contextPrefix: '[БЗ · Регламент ПБ · схема.pdf · стр. 3/5]',
+          },
+        ),
+        // Отвязанный файл (нет в attachment_file_ids) — обязан отфильтроваться!
+        makeChunk(
+          pageFire,
+          'fire-detached',
+          'Отвязанный старый файл не должен попадать в выдачу.',
+          vecFire,
+          {
+            fileId: fileDetached,
+            page: 1,
+            contextPrefix: '[БЗ · Регламент ПБ · старый.pdf · стр. 1/1]',
+          },
+        ),
+        // Чанк старой модели эмбеддингов — обязан отфильтроваться по embeddingModel!
+        makeChunk(pageFire, 'fire-legacy', 'Чанк старой модели эмбеддингов.', vecFire, {
           chunkIndex: 1,
-          page: null,
           headingSlug: 'legacy',
-          headingPath: null,
           contextPrefix: '[БЗ · Старая модель]',
-          content: 'Чанк старой модели эмбеддингов.',
-          embeddingInput: 'fire-legacy',
-          contentSha256: computeChunkSha256('[БЗ]', 'fire-legacy'),
           embeddingModel: 'Legacy-Model-v0',
-          embedding: vecFire,
-        },
-        {
-          sourceType: 'kb_page',
-          sourceId: pageConcrete,
-          fileId: null,
-          chunkIndex: 0,
-          page: null,
-          headingSlug: 'armirovanie',
-          headingPath: 'Армирование',
-          contextPrefix: '[БЗ · Справочник → Армирование]',
-          content: 'Диаметр рабочей арматуры монолитной плиты — 16 мм.',
-          embeddingInput: 'concrete',
-          contentSha256: computeChunkSha256('[БЗ]', 'concrete'),
-          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
-          embedding: vecConcrete,
-        },
+        }),
+        makeChunk(
+          pageConcrete,
+          'concrete',
+          'Диаметр рабочей арматуры монолитной плиты — 16 мм.',
+          vecConcrete,
+          {
+            headingSlug: 'armirovanie',
+            headingPath: 'Армирование',
+            contextPrefix: '[БЗ · Справочник → Армирование]',
+          },
+        ),
         // Чужая БЗ с идеальным совпадением вектора — обязана отфильтроваться по spaceIds!
-        {
-          sourceType: 'kb_page',
-          sourceId: pageForeign,
-          fileId: null,
-          chunkIndex: 0,
-          page: null,
+        makeChunk(pageForeign, 'foreign', 'Пожарная безопасность чужой базы знаний.', vecFire, {
           headingSlug: 'secret',
-          headingPath: null,
           contextPrefix: '[БЗ · Чужая]',
-          content: 'Пожарная безопасность чужой базы знаний.',
-          embeddingInput: 'foreign',
-          contentSha256: computeChunkSha256('[БЗ]', 'foreign'),
-          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
-          embedding: vecFire,
-        },
+        }),
         // Конфиденциальный документ с идеальным вектором — обязан отфильтроваться по confidential=false!
-        {
-          sourceType: 'kb_page',
-          sourceId: pageConfidential,
-          fileId: null,
-          chunkIndex: 0,
-          page: null,
+        makeChunk(pageConfidential, 'conf', 'Конфиденциальные данные.', vecFire, {
           headingSlug: 'conf',
-          headingPath: null,
           contextPrefix: '[БЗ · Конфиденциально]',
-          content: 'Конфиденциальные данные.',
-          embeddingInput: 'conf',
-          contentSha256: computeChunkSha256('[БЗ]', 'conf'),
-          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
-          embedding: vecFire,
-        },
+        }),
       ],
       [],
     );
@@ -248,21 +255,17 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
     // Проверяем повторный upsert (`ON CONFLICT ... DO UPDATE` с константным sentinel в PG 18).
     await chunksRepo.syncSourceChunks(
       [
-        {
-          sourceType: 'kb_page',
-          sourceId: pageFire,
-          fileId: null,
-          chunkIndex: 0,
-          page: null,
-          headingSlug: 'evakuatsiya',
-          headingPath: 'Пожарная безопасность → Эвакуация',
-          contextPrefix: '[БЗ · Справочник → Регламент ПБ → Эвакуация]',
-          content: 'Минимальная ширина эвакуационного выхода составляет 1,2 м (обновлено).',
-          embeddingInput: 'fire-v2',
-          contentSha256: computeChunkSha256('[БЗ]', 'fire-v2'),
-          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
-          embedding: vecFire,
-        },
+        makeChunk(
+          pageFire,
+          'fire-v2',
+          'Минимальная ширина эвакуационного выхода составляет 1,2 м (обновлено).',
+          vecFire,
+          {
+            headingSlug: 'evakuatsiya',
+            headingPath: 'Пожарная безопасность → Эвакуация',
+            contextPrefix: '[БЗ · Справочник → Регламент ПБ → Эвакуация]',
+          },
+        ),
       ],
       [],
     );
@@ -287,6 +290,24 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
     // Ближайший вектор (`pageFire`) выше `pageConcrete`.
     expect(hits[0]!.pageId).toBe(pageFire);
     expect(hits[0]!.similarity).toBeGreaterThan(hits[2]!.similarity);
+
+    // Заражённый файл (`scan_status = 'infected'`) обязан отфильтровываться из векторной выдачи (#1264).
+    await prisma.fileObject.update({
+      where: { id: fileAttachment },
+      data: { scanStatus: 'infected' },
+    });
+    const hitsAfterQuarantine = await chunksRepo.searchKbChunksByVector({
+      queryVector: vecQueryFire,
+      spaceIds: [spaceA],
+      embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
+      limit: 10,
+      efSearch: 100,
+    });
+    expect(hitsAfterQuarantine).toHaveLength(2);
+    await prisma.fileObject.update({
+      where: { id: fileAttachment },
+      data: { scanStatus: 'clean' },
+    });
 
     // Проверяем сигнатуры, чистку отвязанного вложения и каскадные удаления.
     const sigs = await chunksRepo.findSignaturesBySource('kb_page', pageFire);

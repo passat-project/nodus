@@ -24,6 +24,8 @@ interface KbMarkdownViewProps {
   markdown: string;
   attachments?: readonly KbPageAttachment[];
   onNavigatePage?: (pageId: string) => void;
+  /** Прокручивать ли к `#hash` из URL (выключается в embedded-вкладках и диалогах ревизий, #1264). */
+  followUrlHash?: boolean;
 }
 
 /**
@@ -36,9 +38,10 @@ export const KbMarkdownView = memo(function KbMarkdownView({
   markdown,
   attachments = [],
   onNavigatePage,
+  followUrlHash = true,
 }: KbMarkdownViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  useKbHashScroll(containerRef, markdown);
+  useKbHashScroll(containerRef, markdown, followUrlHash);
   const attachmentByToken = useMemo(
     () => new Map(attachments.map((item) => [item.token, item])),
     [attachments],

@@ -81,8 +81,7 @@ export function KbSpaceWorkspace({
 
   const { data: space } = useKbSpace(spaceId);
   const treeQuery = useKbTree(spaceId, includeArchived);
-  const tree = treeQuery.data;
-  const treePlaceholder = treeQuery.isPlaceholderData;
+  const { data: tree, isPlaceholderData: treePlaceholder } = treeQuery;
   const { data: page, isLoading: pageLoading, refetch: refetchPage } = useKbPage(selectedPageId);
 
   const createPage = useCreateKbPage(spaceId);
@@ -102,20 +101,17 @@ export function KbSpaceWorkspace({
       const def = pickDefaultKbPageId(tree.items);
       if (def) onSelectPage(def);
     }
-  }, [onSelectPage, selectedPageId, tree, treePlaceholder]);
-
-  useEffect(() => {
-    if (page?.kind !== 'folder' || !tree || treePlaceholder) return;
-    const nextId = pickFirstKbPageInFolder(tree.items, page.id) ?? pickDefaultKbPageId(tree.items);
-    onSelectPage(nextId && nextId !== page.id ? nextId : null);
-  }, [onSelectPage, page?.id, page?.kind, tree, treePlaceholder]);
+    if (page?.kind === 'folder' && tree && !treePlaceholder) {
+      const nextId =
+        pickFirstKbPageInFolder(tree.items, page.id) ?? pickDefaultKbPageId(tree.items);
+      onSelectPage(nextId && nextId !== page.id ? nextId : null);
+    }
+  }, [onSelectPage, page?.id, page?.kind, selectedPageId, tree, treePlaceholder]);
 
   useEffect(() => {
     if (selectedPageId && pendingEditPageIdRef.current === selectedPageId) {
       pendingEditPageIdRef.current = null;
-      return;
-    }
-    resetEditor();
+    } else resetEditor();
   }, [resetEditor, selectedPageId, spaceId]);
 
   useEffect(() => {
@@ -202,14 +198,12 @@ export function KbSpaceWorkspace({
   };
 
   const canEdit = Boolean(space?.access.canEdit);
-  const canManage = Boolean(space?.access.canManage);
   const treeItems = tree?.items ?? [];
   /** Открытая статья (папки не отображаются справа и автоматически переводятся на первую дочернюю статью). */
   const activePage = page?.kind === 'folder' ? null : (page ?? null);
   /** Истина, пока показан `placeholderData` предыдущей статьи или дерева во время загрузки (#1215, #1219). */
-  const isStalePlaceholder = Boolean(
-    (activePage && selectedPageId && activePage.id !== selectedPageId) || treePlaceholder,
-  );
+  const isStalePlaceholder =
+    Boolean(activePage && selectedPageId && activePage.id !== selectedPageId) || treePlaceholder;
   const openSettings = () => setSettingsOpen(true);
   const openCreate = (kind: 'folder' | 'page', parentId: string | null) => {
     setNodeDialog({ mode: 'create', kind, parentId });
@@ -221,7 +215,6 @@ export function KbSpaceWorkspace({
   };
   const togglePin = (item: Pick<KbTreeItem, 'id' | 'isPinned'>) =>
     updatePage.mutate({ pageId: item.id, input: { isPinned: !item.isPinned } });
-  const resolvedSpaceSwitcher = renderSpaceSwitcher?.({ canManage, onOpenSettings: openSettings });
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
@@ -256,7 +249,10 @@ export function KbSpaceWorkspace({
             editing={editing}
             rightOpen={rightOpen}
             actionsDisabled={isStalePlaceholder}
-            spaceSwitcher={resolvedSpaceSwitcher}
+            spaceSwitcher={renderSpaceSwitcher?.({
+              canManage: Boolean(space?.access.canManage),
+              onOpenSettings: openSettings,
+            })}
             onSelectBreadcrumb={guardSelectPage}
             onStartEdit={() => {
               setConflict(null);
@@ -310,7 +306,11 @@ export function KbSpaceWorkspace({
                   onDirtyChange={setDirty}
                 />
               ) : (
-                <KbPageReaderBody page={activePage} onNavigatePage={guardSelectPage} />
+                <KbPageReaderBody
+                  page={activePage}
+                  onNavigatePage={guardSelectPage}
+                  followUrlHash={!embedded}
+                />
               )}
             </div>
           )}
@@ -334,9 +334,7 @@ export function KbSpaceWorkspace({
         onSubmit={(e) => void handleNodeDialogSubmit(e)}
       />
 
-      {settingsOpen && (
-        <KbSpaceDialog open={settingsOpen} space={space ?? null} onOpenChange={setSettingsOpen} />
-      )}
+      {settingsOpen && <KbSpaceDialog open space={space ?? null} onOpenChange={setSettingsOpen} />}
     </div>
   );
 }

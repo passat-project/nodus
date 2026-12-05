@@ -21,3 +21,6 @@ CREATE INDEX search_chunks_kb_embedding_hnsw_idx
   ON search_chunks USING hnsw (embedding halfvec_cosine_ops)
   WITH (m = 16, ef_construction = 64)
   WHERE source_type = 'kb_page';
+
+-- Пересобираем статистику планировщика после ALTER COLUMN TYPE, чтобы PG 18 сразу строил HNSW-план (#1264).
+ANALYZE search_chunks;

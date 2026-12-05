@@ -67,10 +67,24 @@ export function SearchFiltersPopover() {
     }
   }
 
+  /**
+   * Удерживает фокус внутри открытого поповера после смены шага или исчезновения кнопки:
+   * синхронный перевод + страховочный rAF не дают `document.activeElement` провалиться
+   * в `document.body` и запустить кражу фокуса в `composer-focus.ts` (#1264).
+   */
+  function focusPopoverContent() {
+    contentRef.current?.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      if (contentRef.current && !contentRef.current.contains(document.activeElement)) {
+        contentRef.current.focus({ preventScroll: true });
+      }
+    });
+  }
+
   /** Возврат к корню фильтров с удержанием фокуса внутри поповера (без провала в document.body, #1264). */
   function returnToRoot() {
     setView('root');
-    requestAnimationFrame(() => contentRef.current?.focus({ preventScroll: true }));
+    focusPopoverContent();
   }
 
   const headerTitle =
@@ -160,7 +174,10 @@ export function SearchFiltersPopover() {
               {hasProjects ? (
                 <button
                   type="button"
-                  onClick={() => setView('project')}
+                  onClick={() => {
+                    contentRef.current?.focus({ preventScroll: true });
+                    setView('project');
+                  }}
                   className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors hover:bg-accent"
                 >
                   <FolderKanban className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -193,7 +210,10 @@ export function SearchFiltersPopover() {
 
               <button
                 type="button"
-                onClick={() => setView('period')}
+                onClick={() => {
+                  setView('period');
+                  focusPopoverContent();
+                }}
                 className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors hover:bg-accent"
               >
                 <Calendar className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -210,6 +230,7 @@ export function SearchFiltersPopover() {
                   onClick={() => {
                     setProjectId(null);
                     setPeriod('any');
+                    focusPopoverContent();
                   }}
                   className="mt-1 flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
@@ -226,7 +247,7 @@ export function SearchFiltersPopover() {
               selectedId={projectId}
               onSelect={(id) => {
                 setProjectId(id);
-                setView('root');
+                returnToRoot();
               }}
             />
           ) : null}
@@ -239,7 +260,7 @@ export function SearchFiltersPopover() {
                   type="button"
                   onClick={() => {
                     setPeriod(value);
-                    setView('root');
+                    returnToRoot();
                   }}
                   className={cn(
                     'flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] whitespace-nowrap transition-colors hover:bg-accent',

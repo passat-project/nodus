@@ -159,7 +159,7 @@ describe('SearchCommand — закалка поведения и доступн�
     expect(showMore.querySelector('.animate-spin')).not.toBeNull();
   });
 
-  it('smartLoading при смене фильтра в semantic, повторный клик вызывает refetch при откате/ошибке, текст пустого экрана не прыгает < 300 мс', () => {
+  it('suggestSmart не прыгает при смене фильтра внутри semantic; повторный клик вызывает refetch при откате, но не обрывает isFetching (#1264)', () => {
     vi.useFakeTimers();
     const refetch = vi.fn();
     mocks.searchHits.mockReturnValue([]);
@@ -180,16 +180,17 @@ describe('SearchCommand — закалка поведения и доступн�
     });
     fireEvent.click(screen.getByTestId('search-smart-button'));
 
-    expect(screen.getByTestId('search-empty-state').textContent).toContain(
-      ui.search.emptyInstantHint,
-    );
+    // В уже активном Умном поиске (meta.mode === 'semantic') смена фильтра НЕ прыгает на «Нажмите Умный поиск».
+    const emptyText = screen.getByTestId('search-empty-state').textContent ?? '';
+    expect(emptyText).toContain(ui.search.emptyHint);
+    expect(emptyText).not.toContain(ui.search.emptyInstantHint);
     act(() => {
       vi.advanceTimersByTime(350);
     });
     expect(screen.getByTestId('search-semantic-skeleton')).toBeTruthy();
     view.unmount();
 
-    // Повторный запуск умного поиска после деградации вызывает refetch().
+    // Повторный запуск умного поиска после деградации вызывает refetch(), но игнорирует клик во время isFetching.
     mocks.searchHits.mockReturnValue([hitA]);
     mocks.searchMeta.mockReturnValue({
       mode: 'instant',
@@ -199,13 +200,17 @@ describe('SearchCommand — закалка поведения и доступн�
       totalCapped: false,
       tookMs: 30,
     });
-    mocks.useSearchResults.mockReturnValue(makeResults({ refetch }));
-    render(<SearchCommand />);
+    mocks.useSearchResults.mockReturnValue(makeResults({ refetch, isFetching: true }));
+    const fetchingView = render(<SearchCommand />);
     fireEvent.change(screen.getByPlaceholderText(ui.search.placeholder), {
       target: { value: 'ширина' },
     });
     fireEvent.click(screen.getByTestId('search-smart-button'));
+    fireEvent.click(screen.getByTestId('search-smart-button'));
     expect(refetch).not.toHaveBeenCalled();
+
+    mocks.useSearchResults.mockReturnValue(makeResults({ refetch, isFetching: false }));
+    fetchingView.rerender(<SearchCommand />);
     fireEvent.click(screen.getByTestId('search-smart-button'));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
@@ -229,8 +234,11 @@ describe('SearchCommand — закалка поведения и доступн�
       const dialogContent = document.querySelector('[data-slot="dialog-content"]');
       expect(dialogContent?.className).toContain('ring-0');
       expect(dialogContent?.className).toContain('min-h-[min(460px,calc(100dvh-2rem))]');
+      expect(dialogContent?.className).toContain('[transition-duration:300ms]');
+      expect(dialogContent?.className).not.toContain('duration-300');
+      expect(dialogContent?.getAttribute('aria-describedby')).toBeNull();
 
-      const input = screen.getByPlaceholderText(ui.search.placeholder);
+      const input = screen.getByRole('combobox', { name: ui.search.title });
       expect(screen.queryByRole('listbox')).toBeNull();
       expect(input.getAttribute('aria-expanded')).toBe('false');
 
@@ -254,9 +262,23 @@ describe('SearchCommand — закалка поведения и доступн�
       fireEvent.keyDown(input, { key: 'ArrowDown' });
       expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
 
-      // semanticAvailable=false закеширован в сторе и не мигает после очистки поля.
+      // semanticAvailable=false закеширован в сторе, кнопка disabled, но tooltip доступен на обёртке (#1264).
       fireEvent.click(screen.getByRole('button', { name: ui.search.clear }));
-      expect(screen.getByTestId('search-smart-button').hasAttribute('disabled')).toBe(true);
+      const smartBtn = screen.getByTestId('search-smart-button');
+      expect(smartBtn.hasAttribute('disabled')).toBe(true);
+      expect(smartBtn.parentElement?.getAttribute('title')).toBe(
+        ui.search.mode.semanticUnavailable,
+      );
+
+      // При отключённом модуле projects (projectsAvailable=false) скрытый projectId не уходит в useSearchResults.
+      act(() => {
+        useSearchStore.setState({ projectId: '40000000-0000-4000-8000-000000000001' });
+      });
+      fireEvent.change(input, { target: { value: 'смета' } });
+      expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectId: undefined }),
+        { enabled: true },
+      );
     } finally {
       HTMLElement.prototype.scrollIntoView = originalScroll;
     }

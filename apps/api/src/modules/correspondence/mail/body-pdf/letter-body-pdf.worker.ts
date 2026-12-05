@@ -22,7 +22,7 @@ import { LetterBodyPdfService } from './letter-body-pdf.service.js';
  */
 @Injectable()
 export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<{ letterId: string }>;
 
   constructor(
@@ -31,6 +31,11 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(LetterBodyPdfWorker.name);
+  }
+
+  async onModuleInit(): Promise<void> {
+    // Без Gotenberg (или в CLI-процессе) воркер не поднимаем: иначе он впустую выедает очередь (#1264).
+    if (isWorkersDisabled() || !this.service.isAvailable) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(
@@ -39,10 +44,6 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
       { maxRetriesPerRequest: null },
       { heartbeat: false },
     );
-  }
-
-  async onModuleInit(): Promise<void> {
-    if (isWorkersDisabled()) return;
     this.worker = new Worker<{ letterId: string }>(
       BODY_PDF_QUEUE,
       async (job) => {
@@ -81,6 +82,6 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

@@ -4,6 +4,7 @@
  * Содержимое — канон сервиса, вызывается только из edit().
  */
 
+import { Logger } from '@nestjs/common';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   CHAT_EVENTS,
@@ -87,9 +88,12 @@ export async function syncEditAttachments(
   return { changed, delta: attachmentKindDelta(before, after), removedFileIds };
 }
 
+const orphanPurgeLogger = new Logger('MessagesEditAttachments');
+
 /**
  * Удаляет кэш и постраничный OCR-индекс у отвязанных при правке вложений,
  * на которые в чате больше не ссылается ни одно живое сообщение (#1264, ADR-0050).
+ * Ошибки пост-коммит очистки логируются без срыва уже сохранённой правки.
  */
 export async function purgeOrphanAttachmentsAfterEdit(
   attachmentsRepo: Partial<Pick<AttachmentsRepository, 'findUnusedFileIds'>>,
@@ -103,9 +107,15 @@ export async function purgeOrphanAttachmentsAfterEdit(
   ) {
     return;
   }
-  const orphanFileIds = await attachmentsRepo.findUnusedFileIds(removedFileIds);
-  if (orphanFileIds.length > 0) {
-    await fileTextPurger.purgeByFileIds(orphanFileIds);
+  try {
+    const orphanFileIds = await attachmentsRepo.findUnusedFileIds(removedFileIds);
+    if (orphanFileIds.length > 0) {
+      await fileTextPurger.purgeByFileIds(orphanFileIds);
+    }
+  } catch (error) {
+    orphanPurgeLogger.warn(
+      `Не удалось очистить OCR-кэш отвязанных вложений (${removedFileIds.length}): ${String(error)}`,
+    );
   }
 }
 

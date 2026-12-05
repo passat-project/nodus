@@ -37,18 +37,18 @@ export async function prepareJobIdForEnqueue(
   if (state === 'active') return 'active';
 
   if (state === 'failed' || (opts?.removeCompleted && state === 'completed')) {
-    await existing.remove().catch(() => undefined);
+    await existing.remove();
     return 'ready';
   }
 
-  if (
-    opts?.priority !== undefined &&
-    (state === 'waiting' || state === 'prioritized' || state === 'delayed') &&
-    typeof existing.changePriority === 'function'
-  ) {
-    const currentPriority = existing.opts?.priority ?? existing.priority ?? Number.MAX_SAFE_INTEGER;
-    if (opts.priority < currentPriority) {
-      await existing.changePriority({ priority: opts.priority }).catch(() => undefined);
+  if (state === 'waiting' || state === 'prioritized' || state === 'delayed') {
+    if (opts?.priority !== undefined && typeof existing.changePriority === 'function') {
+      const rawCurrent = existing.opts?.priority ?? existing.priority;
+      // В BullMQ отсутствие приоритета или 0 означает наивысший приоритет — понижать его нельзя (#1264).
+      const currentPriority = rawCurrent === undefined || rawCurrent === 0 ? 0 : rawCurrent;
+      if (currentPriority > 0 && opts.priority > 0 && opts.priority < currentPriority) {
+        await existing.changePriority({ priority: opts.priority }).catch(() => undefined);
+      }
     }
     return 'reused';
   }

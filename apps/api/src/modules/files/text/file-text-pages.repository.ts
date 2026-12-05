@@ -9,6 +9,7 @@ import {
   sanitizePageText,
 } from './file-text.helpers.js';
 import { normalizeOcrText } from './file-text.normalize.js';
+import { markExtractFailedInDb } from './file-text-persist.helpers.js';
 
 /** Одна страница текста для записи в `file_text_pages`. */
 export interface UpsertFileTextPageInput {
@@ -162,16 +163,19 @@ export class FileTextPagesRepository {
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
     if (pages.length === 0) return;
+    // Дедуплицируем по номеру страницы (last-wins), чтобы единый INSERT ... ON CONFLICT DO UPDATE
+    // не падал с PostgreSQL ERROR 21000 при дублях в ответе OCR или JSONB (#1264).
+    const deduped = [...new Map(pages.map((item) => [item.page, item])).values()];
     const db = tx ?? this.prisma;
     await db.fileTextPage.deleteMany({ where: { fileId, version: { not: version } } });
-    const pageNums = pages.map((item) => item.page);
-    const texts = pages.map((item) =>
+    const pageNums = deduped.map((item) => item.page);
+    const texts = deduped.map((item) =>
       // Для OCR-страниц дополнительно склеиваем переносы строк и нормализуем омоглифы (#1250).
       item.source === 'ocr' ? normalizeOcrText(item.text) : sanitizePageText(item.text),
     );
-    const sources = pages.map((item) => item.source);
-    const confidences = pages.map((item) => item.confidence);
-    const statuses = pages.map((item) => item.ocrStatus);
+    const sources = deduped.map((item) => item.source);
+    const confidences = deduped.map((item) => item.confidence);
+    const statuses = deduped.map((item) => item.ocrStatus);
     await db.$executeRaw(Prisma.sql`
       INSERT INTO file_text_pages (id, file_id, version, page, text, source, confidence, ocr_status, created_at, updated_at)
       SELECT gen_random_uuid(), ${fileId}::uuid, ${version},
@@ -242,11 +246,22 @@ export class FileTextPagesRepository {
     tx?: Prisma.TransactionClient,
   ): Promise<number> {
     if (fileIds.length === 0) return 0;
-    const db = tx ?? this.prisma;
-    const ids = [...fileIds];
-    await db.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
-    const res = await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } });
-    return res.count;
+    const ids = [...new Set(fileIds)];
+    const run = async (db: Prisma.TransactionClient | PrismaService): Promise<number> => {
+      if (!tx && typeof db.$queryRaw === 'function') {
+        await db.$queryRaw(Prisma.sql`
+          SELECT id FROM file_objects WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE
+        `);
+      }
+      await db.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
+      const res = await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } });
+      return res.count;
+    };
+    if (tx) return run(tx);
+    if (typeof this.prisma.$transaction === 'function') {
+      return this.prisma.$transaction((innerTx) => run(innerTx));
+    }
+    return run(this.prisma);
   }
 
   /**
@@ -325,35 +340,16 @@ export class FileTextPagesRepository {
     return row && row.version === version ? row.totalPages : null;
   }
 
-  /** Фиксирует ошибку OCR в `file_text_extracts` через upsert (даже если triage упал до первой записи, #1264). */
-  async markExtractFailed(fileId: string, errorMessage: string, version?: number): Promise<void> {
-    const trimmed = errorMessage.slice(0, 300);
-    const updated = await this.prisma.fileTextExtract.updateMany({
-      where: { fileId, ...(version !== undefined ? { version } : {}) },
-      data: { ocrStatus: 'failed', ocrError: trimmed },
-    });
-    if (updated.count > 0) return;
-    const file = await this.prisma.fileObject.findUnique({
-      where: { id: fileId },
-      select: { version: true, deletedAt: true },
-    });
-    if (!file || file.deletedAt !== null) return;
-    if (version !== undefined && file.version !== version) return;
-    await this.prisma.fileTextExtract.upsert({
-      where: { fileId },
-      create: {
-        fileId,
-        version: file.version,
-        kind: 'pdf',
-        pages: [],
-        totalPages: null,
-        chars: 0,
-        truncated: false,
-        scannedPages: [],
-        ocrStatus: 'failed',
-        ocrError: trimmed,
-      },
-      update: { ocrStatus: 'failed', ocrError: trimmed },
-    });
+  /**
+   * Фиксирует ошибку OCR в `file_text_extracts` через upsert в переданной транзакции `tx` (#1264):
+   * использует реальный `kind` файла и сбрасывает устаревшие поля при смене версии ONLYOFFICE.
+   */
+  markExtractFailed(
+    fileId: string,
+    errorMessage: string,
+    version?: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    return markExtractFailedInDb(tx ?? this.prisma, fileId, errorMessage, version);
   }
 }

@@ -1,7 +1,12 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { SearchSourceType } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
+import {
+  AI_SEARCH_TIMEOUTS,
+  type AiSearchTimeouts,
+} from '../../../core/ports/ai-search-priority-gate.port.js';
 import {
   EMBEDDING_PROVIDER,
   type EmbeddingProvider,
@@ -41,16 +46,49 @@ function chunkIdentityKey(fileId: string | null, chunkIndex: number): string {
   return `${fileId ?? 'root'}:${chunkIndex}`;
 }
 
-/** Проверяет, не изменились ли версия или список вложений источника за время расчёта эмбеддингов. */
+/** Вычисляет контрольный отпечаток текстового контента источника (ловит voice transcript / OCR без смены updatedAt, #1264). */
+function snapshotContentDigest(doc: {
+  title?: string;
+  body?: string;
+  chunkPrimaryText?: string | null;
+  chunkMarkdown?: string | null;
+}): string {
+  return createHash('sha256')
+    .update(doc.title ?? '')
+    .update('\0')
+    .update(doc.body ?? '')
+    .update('\0')
+    .update(doc.chunkPrimaryText ?? '')
+    .update('\0')
+    .update(doc.chunkMarkdown ?? '')
+    .digest('hex');
+}
+
+/** Проверяет, не изменились ли версия, список вложений или контент источника за время расчёта эмбеддингов (#1264). */
 function isSameSourceSnapshot(
-  prev: { sourceUpdatedAt: Date; attachmentFileIds?: readonly string[] },
-  next: { sourceUpdatedAt: Date; attachmentFileIds?: readonly string[] },
+  prev: {
+    sourceUpdatedAt: Date;
+    attachmentFileIds?: readonly string[];
+    title?: string;
+    body?: string;
+    chunkPrimaryText?: string | null;
+    chunkMarkdown?: string | null;
+  },
+  next: {
+    sourceUpdatedAt: Date;
+    attachmentFileIds?: readonly string[];
+    title?: string;
+    body?: string;
+    chunkPrimaryText?: string | null;
+    chunkMarkdown?: string | null;
+  },
 ): boolean {
   if (prev.sourceUpdatedAt.getTime() !== next.sourceUpdatedAt.getTime()) return false;
   const prevFiles = [...new Set(prev.attachmentFileIds ?? [])].sort();
   const nextFiles = [...new Set(next.attachmentFileIds ?? [])].sort();
   if (prevFiles.length !== nextFiles.length) return false;
-  return prevFiles.every((id, idx) => id === nextFiles[idx]);
+  if (!prevFiles.every((id, idx) => id === nextFiles[idx])) return false;
+  return snapshotContentDigest(prev) === snapshotContentDigest(next);
 }
 
 /**
@@ -71,6 +109,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     @Inject(EMBEDDING_PROVIDER) private readonly embeddings: EmbeddingProvider,
     private readonly logger: PinoLogger,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
+    @Optional() @Inject(AI_SEARCH_TIMEOUTS) private readonly timeouts?: AiSearchTimeouts,
   ) {
     this.logger.setContext(SearchEmbedService.name);
   }
@@ -183,7 +222,8 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     if (!query || input.readableSpaceIds.length === 0 || !this.embeddings.isAvailable()) {
       return [];
     }
-    const timeoutSignal = AbortSignal.timeout(KB_SEMANTIC_EMBED_TIMEOUT_MS);
+    const embedTimeoutMs = this.timeouts?.embedQueryTimeoutMs ?? KB_SEMANTIC_EMBED_TIMEOUT_MS;
+    const timeoutSignal = AbortSignal.timeout(embedTimeoutMs);
     const effectiveSignal = input.signal
       ? AbortSignal.any([input.signal, timeoutSignal])
       : timeoutSignal;

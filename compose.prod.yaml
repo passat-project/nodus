@@ -111,7 +111,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${NODUS_OCR_MEM_LIMIT:-2g}
+          memory: ${NODUS_OCR_MEM_LIMIT:-2560m}
 
   embed:
     deploy:

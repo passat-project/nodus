@@ -73,13 +73,6 @@ export class SearchIndexRepository {
     `);
   }
 
-  /** `--rebuild`: окно неполной выдачи допустимо (только обслуживание). */
-  async clearType(type: SearchSourceType): Promise<void> {
-    await this.prisma.$executeRaw`
-      DELETE FROM search_documents WHERE source_type = ${type}
-    `;
-  }
-
   /** Удаляет все индексированные статьи указанной базы знаний (при архивации БЗ, #1208). */
   async removeBySpace(spaceId: string): Promise<void> {
     await this.prisma.$executeRaw(Prisma.sql`

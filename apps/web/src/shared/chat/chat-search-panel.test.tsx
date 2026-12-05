@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ui } from '@nodus/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -173,7 +173,7 @@ describe('ChatSearchPanel — поиск сообщений беседы (#956)'
     expect(vi.mocked(useSearchHits).mock.calls.every(([, opts]) => !opts?.enabled)).toBe(true);
   });
 
-  it('«Показать ещё» скрыта на пустом поле, при ошибке и при isPlaceholderData (#1264)', () => {
+  it('«Показать ещё» скрыта на пустом поле, до дебаунса, при ошибке и при isPlaceholderData (#1264)', async () => {
     searchState.data = { pages: [{ ...emptyPage, items: [messageHit], total: 1 }] };
     searchState.hasNextPage = true;
     const { rerender } = mount();
@@ -182,7 +182,9 @@ describe('ChatSearchPanel — поиск сообщений беседы (#956)'
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
 
     searchWith('смета');
-    expect(screen.getByRole('button', { name: 'Показать ещё' })).toBeTruthy();
+    // Пока дебаунс не догнал needle, кнопка догрузки не показывается поверх несоответствующего запроса.
+    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Показать ещё' })).toBeTruthy();
 
     // При isPlaceholderData кнопка догрузки скрывается.
     searchState.isPlaceholderData = true;
@@ -212,6 +214,72 @@ describe('ChatSearchPanel — поиск сообщений беседы (#956)'
       />,
     );
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+  });
+
+  it('Escape на непустом поле очищает ввод, а на пустом закрывает панель или возвращает назад (#1264)', () => {
+    const onClose = vi.fn();
+    const onBack = vi.fn();
+    const { rerender } = render(
+      <ChatSearchPanel
+        conversationId={CONV}
+        isFavorites={false}
+        active
+        overFiles={false}
+        onBack={onBack}
+        onClose={onClose}
+      />,
+    );
+    const input = searchWith('смета');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect((input as HTMLInputElement).value).toBe('');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Повторный Escape на пустом поле закрывает панель поиска.
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Поверх панели вложений (overFiles=true) Escape на пустом поле вызывает onBack.
+    rerender(
+      <ChatSearchPanel
+        conversationId={CONV}
+        isFavorites={false}
+        active
+        overFiles
+        onBack={onBack}
+        onClose={onClose}
+      />,
+    );
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('быстрая очистка × и ввод нового текста < 250 мс не возвращают старый debounced-запрос (#1264)', () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      searchWith('смета');
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(vi.mocked(useSearchHits).mock.calls.at(-1)).toEqual([
+        expect.objectContaining({ q: 'смета', conversationId: CONV }),
+        { enabled: true },
+      ]);
+
+      vi.mocked(useSearchHits).mockClear();
+      fireEvent.click(screen.getByRole('button', { name: ui.chat.searchClear }));
+      act(() => {
+        vi.advanceTimersByTime(50);
+      });
+      searchWith('труба');
+      // Старый запрос «смета» не должен всплывать до истечения дебаунса «труба».
+      const leakedOld = vi
+        .mocked(useSearchHits)
+        .mock.calls.some(([req, opts]) => opts?.enabled && req.q === 'смета');
+      expect(leakedOld).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('смена беседы синхронно сбрасывает запрос и не шлёт старый текст в новую беседу (#1264)', async () => {

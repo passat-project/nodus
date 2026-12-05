@@ -239,7 +239,7 @@ describe('PDF-копия тела письма («Основной докуме�
     const fakes = makeFakes({
       html: '<html><head><meta http-equiv="refresh" content="0;url=http://x"></head><body><script>alert(1)</script><iframe src="http://x"></iframe>Текст</body></html>',
     });
-    fakes.repo.findDetailById.mockResolvedValueOnce({
+    fakes.repo.findDetailById.mockResolvedValue({
       id: UUID,
       deletedAt: null,
       mailParseIssue: false,

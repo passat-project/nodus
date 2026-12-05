@@ -71,3 +71,21 @@ describe('TasksQueryRepository.findIdsBySearch (#956)', () => {
     );
   });
 });
+
+describe('TasksQueryRepository.findConfidentialIds (fail-closed, ADR-0050, #1264)', () => {
+  it('считает отсутствующие, удалённые и конфиденциальные задачи запрещёнными', async () => {
+    const findMany = vi.fn().mockResolvedValue([{ id: 'task-open' }]);
+    const repo = new TasksQueryRepository({ task: { findMany } } as never);
+
+    const denied = await repo.findConfidentialIds(['task-open', 'task-secret', 'task-missing']);
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['task-open', 'task-secret', 'task-missing'] },
+        confidential: false,
+        deletedAt: null,
+      },
+      select: { id: true },
+    });
+    expect([...denied]).toEqual(['task-secret', 'task-missing']);
+  });
+});

@@ -54,4 +54,28 @@ describe('useDebouncedValue', () => {
     });
     expect(result.current).toBe('галур');
   });
+
+  it('immediateWhenEmpty: очистка сбрасывает значение мгновенно, и быстрый новый ввод не возвращает старый запрос (#1264)', () => {
+    const { result, rerender } = renderHook(
+      ({ value }) => useDebouncedValue(value, 200, { immediateWhenEmpty: true }),
+      { initialProps: { value: 'всем ку' } },
+    );
+    expect(result.current).toBe('всем ку');
+
+    // Очистка крестиком / Esc сбрасывает debounced синхронно без ожидания 200 мс.
+    rerender({ value: '' });
+    expect(result.current).toBe('');
+
+    // Через 50 мс (< 200 мс) пользователь начинает вводить новое слово — старый запрос не всплывает.
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    rerender({ value: 'договор' });
+    expect(result.current).toBe('');
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(result.current).toBe('договор');
+  });
 });

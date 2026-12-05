@@ -112,6 +112,7 @@ export function SearchHeader({
           data-slot="command-input"
           type="text"
           role="combobox"
+          aria-label={ui.search.title}
           aria-expanded={expanded}
           aria-controls={expanded ? 'search-results-listbox' : undefined}
           aria-activedescendant={activeOptionId}
@@ -140,25 +141,26 @@ export function SearchHeader({
         </button>
       ) : null}
 
-      {/* Всегда фиолетовая primary-кнопка с иконкой СЛЕВА, тактильным откликом и без cursor-not-allowed */}
-      <Button
-        type="button"
-        size="sm"
-        data-testid="search-smart-button"
-        disabled={!semanticAvailable}
-        title={smartTooltip}
-        onClick={handleSmartClick}
-        className={cn(
-          'h-8 shrink-0 cursor-pointer gap-1.5 rounded-[10px] px-3.5 text-[13px] font-medium whitespace-nowrap transition-[background-color,transform,filter] active:scale-[0.97] active:brightness-95 disabled:cursor-default',
-        )}
-      >
-        {smartLoading ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
-        ) : (
-          <Sparkles className="size-3.5 shrink-0" aria-hidden />
-        )}
-        <span>{ui.search.mode.semantic}</span>
-      </Button>
+      {/* Обёртка со встроенным title сохраняет подсказку, даже когда кнопка disabled с pointer-events-none (#1264). */}
+      <span title={smartTooltip} className="inline-flex shrink-0">
+        <Button
+          type="button"
+          size="sm"
+          data-testid="search-smart-button"
+          disabled={!semanticAvailable}
+          onClick={handleSmartClick}
+          className={cn(
+            'h-8 shrink-0 cursor-pointer gap-1.5 rounded-[10px] px-3.5 text-[13px] font-medium whitespace-nowrap transition-[background-color,transform,filter] active:scale-[0.97] active:brightness-95 disabled:cursor-default',
+          )}
+        >
+          {smartLoading ? (
+            <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+          ) : (
+            <Sparkles className="size-3.5 shrink-0" aria-hidden />
+          )}
+          <span>{ui.search.mode.semantic}</span>
+        </Button>
+      </span>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { detectOcrFileKind } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
+import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import {
   FILE_TEXT_READER,
   type FileTextReader,
@@ -60,6 +61,7 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() private readonly fileAccess?: FileAccessRegistry,
   ) {}
 
   /** Переиндексация сообщений чата, к которым прикреплён файл после завершения OCR (#1250). */
@@ -175,9 +177,19 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
           .flatMap((row) => collectOcrAttachmentFileIds(row.attachments)),
       ),
     ];
+    // ADR-0050 (#1264): отсекаем файлы, запрещённые хотя бы в одном конфиденциальном контексте
+    // (включая ранее пересланные копии вложений из ставших конфиденциальными писем и задач).
+    const deniedFileIds =
+      this.fileAccess && ocrFileIds.length > 0
+        ? await this.fileAccess.filterTextDenied(ocrFileIds)
+        : new Set<string>();
+    const allowedOcrFileIds =
+      deniedFileIds.size > 0
+        ? ocrFileIds.filter((fileId) => !deniedFileIds.has(fileId))
+        : ocrFileIds;
     const excerptRows =
-      this.fileTexts && ocrFileIds.length > 0
-        ? await this.fileTexts.excerpts(ocrFileIds, CHAT_ATTACHMENT_EXCERPT_CHARS)
+      this.fileTexts && allowedOcrFileIds.length > 0
+        ? await this.fileTexts.excerpts(allowedOcrFileIds, CHAT_ATTACHMENT_EXCERPT_CHARS)
         : [];
     const excerpts = new Map<string, string>(
       excerptRows.map((entry) => [entry.fileId, entry.excerpt]),
@@ -188,6 +200,7 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
         deletedLetters,
         confidentialTasks,
         deletedTasks,
+        deniedFileIds,
       }),
     );
   }
@@ -219,6 +232,7 @@ interface ParentPrivacySets {
   deletedLetters: ReadonlySet<string>;
   confidentialTasks: ReadonlySet<string>;
   deletedTasks: ReadonlySet<string>;
+  deniedFileIds: ReadonlySet<string>;
 }
 
 function toDocuments(
@@ -249,9 +263,13 @@ function toDocuments(
   const isConfidential =
     (letterId !== null && parents.confidentialLetters.has(letterId)) ||
     (taskId !== null && parents.confidentialTasks.has(taskId));
-  // ADR-0050: для сообщений чата конфиденциального письма или задачи OCR-текст вложений и
-  // `attachmentFileIds` полностью исключаются из индекса поиска.
-  const attachmentFileIds = isConfidential ? [] : collectOcrAttachmentFileIds(row.attachments);
+  // ADR-0050: для сообщений чата конфиденциального письма/задачи и файлов под запретом
+  // (в т.ч. ранее пересланных копий) OCR-текст и `attachmentFileIds` полностью исключаются.
+  const attachmentFileIds = isConfidential
+    ? []
+    : collectOcrAttachmentFileIds(row.attachments).filter(
+        (fileId) => !parents.deniedFileIds.has(fileId),
+      );
   const transcripts = row.attachments
     .map((attachment) => attachment.transcriptText)
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
@@ -300,6 +318,7 @@ function toDocuments(
         conversationId: row.conversationId,
         seq: Number(row.seq),
         threadRootId: row.threadRootId,
+        primaryTextLen: primaryText.trim().length,
         ...(transcripts.length > 0 ? { hasVoiceTranscript: true } : {}),
       },
       sourceCreatedAt: row.createdAt,

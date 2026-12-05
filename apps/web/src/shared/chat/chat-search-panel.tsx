@@ -99,8 +99,13 @@ export function ChatSearchPanel({
   );
   const needle = (prevConversationId === conversationId ? q : '').trim();
   const canSearchQuery = needle.length >= SEARCH_LIMITS.queryMin;
-  // Debounce 250 мс с привязкой к conversationId: при смене чата старый debounced не утекает в новый (#1264).
-  const debouncedScoped = useDebouncedValue(needle ? `${conversationId}\0${needle}` : '', 250);
+  // Debounce 250 мс с привязкой к conversationId и мгновенным сбросом при очистке/закрытии (#1264):
+  // при быстром «очистил → ввёл новое» или смене чата старый запрос не «всплывает».
+  const debouncedScoped = useDebouncedValue(
+    active && canSearchQuery ? `${conversationId}\0${needle}` : '',
+    250,
+    { immediateWhenEmpty: true },
+  );
   const debounced = debouncedScoped.startsWith(`${conversationId}\0`)
     ? debouncedScoped.slice(conversationId.length + 1)
     : '';
@@ -237,10 +242,16 @@ export function ChatSearchPanel({
             aria-label={isFavorites ? ui.chat.searchMessages : ui.chat.searchMessagesPlaceholder}
             onChange={(event) => setQ(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              event.stopPropagation();
+              // Первый Esc очищает непустой запрос, второй Esc на пустом поле закрывает панель (#1264).
+              if (q !== '') {
                 setQ('');
+                return;
               }
+              if (overFiles) onBack();
+              else onClose();
             }}
             className={cn(
               // Тихий стиль приложения (композер/строки поиска): фон-muted
@@ -409,9 +420,10 @@ export function ChatSearchPanel({
                 </Fragment>
               );
             })}
-            {/* Догрузка доступна только поверх актуальной выдачи (без 400 на пустом поле, #1264). */}
+            {/* Догрузка доступна только поверх актуальной выдачи (без 400 на пустом поле/до дебаунса, #1264). */}
             {!isFavorites &&
             canSearchQuery &&
+            debounced === needle &&
             messageSearch.hasNextPage &&
             !messageSearch.isError &&
             !messageSearch.isPlaceholderData ? (

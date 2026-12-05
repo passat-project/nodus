@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { SearchSqlParams } from './search-query.sql.js';
+import { buildVectorCandidatesSql } from './search-semantic.sql.js';
 import { SearchRepository } from './search.repository.js';
 
 const params = (): SearchSqlParams => ({
@@ -179,5 +180,39 @@ describe('репозиторий поиска: счётчики и таймау�
     // 4 set_config в findVectorCandidates + 1 set_config statement_timeout в findSemanticDocsByKeys.
     expect(tx.$executeRaw).toHaveBeenCalledTimes(5);
     expect(docs).toHaveLength(1);
+  });
+
+  it('порог < 5 FTS считается строго по выбранным types (нет total:0 при опечатке в project, #1264)', async () => {
+    const { repo, tx } = repositoryWith();
+    tx.$queryRaw
+      // В message 12 FTS-совпадений, но в выбранном project — 0 → фаза 2 с триграммами обязана запуститься!
+      .mockResolvedValueOnce([
+        { source_type: 'message', cnt: 12, fts_cnt: 12, att_fts_cnt: 0 },
+        { source_type: 'project', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 },
+      ])
+      .mockResolvedValueOnce([
+        { source_type: 'message', cnt: 12, fts_cnt: 12, att_fts_cnt: 0 },
+        { source_type: 'project', cnt: 1, fts_cnt: 0, att_fts_cnt: 0 },
+      ])
+      .mockResolvedValueOnce([]);
+
+    const result = await repo.search({
+      ...params(),
+      enabledTypes: ['message', 'project'],
+      types: ['project'],
+    });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(result.counts.find((c) => c.source_type === 'project')?.cnt).toBe(1);
+  });
+
+  it('buildVectorCandidatesSql использует литерал kb_page для partial HNSW, LEFT JOIN file_objects и distance + 0 (#1264)', () => {
+    const kbSql = buildVectorCandidatesSql(
+      { ...params(), enabledTypes: ['kb_page'], types: ['kb_page'] },
+      { vectorLiteral: '[0.6,0.8]', embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M', docLimit: 20 },
+    );
+    expect(kbSql.sql).toContain("sc.source_type = 'kb_page'");
+    expect(kbSql.sql).toContain('LEFT JOIN file_objects fo');
+    expect(kbSql.sql).toContain("fo.scan_status <> 'infected'");
+    expect(kbSql.sql).toContain('ORDER BY b.distance + 0 ASC');
   });
 });

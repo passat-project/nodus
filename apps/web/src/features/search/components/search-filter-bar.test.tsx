@@ -141,6 +141,21 @@ describe('горизонтальная полоса фильтров поиск�
         screen.getByRole('button', { name: new RegExp(ui.search.filters.period) }),
       ).toBeTruthy();
       expect(popoverContent?.contains(document.activeElement)).toBe(true);
+
+      // Выбор проекта, переход в «Период», выбор периода и «Сбросить фильтры» удерживают фокус в поповере (#1264).
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.search.filters.project) }));
+      fireEvent.click(screen.getByText(/Главный корпус/));
+      expect(popoverContent?.contains(document.activeElement)).toBe(true);
+
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.search.filters.period) }));
+      expect(popoverContent?.contains(document.activeElement)).toBe(true);
+
+      fireEvent.click(screen.getByRole('button', { name: ui.search.filters.week }));
+      expect(popoverContent?.contains(document.activeElement)).toBe(true);
+
+      fireEvent.click(screen.getByRole('button', { name: ui.search.filters.reset }));
+      expect(popoverContent?.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(document.body);
     } finally {
       rafSpy.mockRestore();
     }

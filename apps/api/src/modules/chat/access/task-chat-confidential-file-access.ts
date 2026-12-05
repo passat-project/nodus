@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type {
   FileAccessContributor,
   FileAccessDecision,
@@ -31,11 +32,15 @@ export class TaskChatConfidentialFileAccess implements FileAccessContributor {
     return { canView: false, canEdit: false, textDenied: true };
   }
 
-  async isTextDenied(fileId: string): Promise<boolean> {
+  async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
     if (!this.tasks.confidentialTaskIds) return false;
-    const taskIds = await this.repository.taskIdsByFileId(fileId);
+    const taskIds = tx
+      ? await this.repository.taskIdsByFileId(fileId, tx)
+      : await this.repository.taskIdsByFileId(fileId);
     if (taskIds.length === 0) return false;
-    const denied = await this.tasks.confidentialTaskIds(taskIds);
+    const denied = tx
+      ? await this.tasks.confidentialTaskIds(taskIds, tx)
+      : await this.tasks.confidentialTaskIds(taskIds);
     return denied.size > 0;
   }
 }

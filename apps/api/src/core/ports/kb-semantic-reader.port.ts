@@ -1,7 +1,7 @@
 /**
  * Read-порт семантического поиска по чанкам Базы знаний (#1251, разблокировка #1209).
  *
- * Использует единую таблицу `search_chunks` (`pgvector`, HNSW `vector(1024)` +
+ * Использует единую таблицу `search_chunks` (`pgvector`, partial HNSW `halfvec(1024)` +
  * `hnsw.iterative_scan = relaxed_order` + `ef_search = 100`) с обязательным
  * pre-filter по `readableSpaceIds` (I8) и `doc.confidential = false` (ADR-0050).
  */

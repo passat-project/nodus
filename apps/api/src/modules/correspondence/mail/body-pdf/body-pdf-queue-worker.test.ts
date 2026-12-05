@@ -86,7 +86,12 @@ describe('Очередь и воркеры почты: prepareJobIdForEnqueue и
   it('LetterBodyPdfWorker и MailPollJob уважают NODUS_WORKERS_DISABLED и вешают error-хендлер', async () => {
     const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
     const worker = new LetterBodyPdfWorker(
-      { convert: vi.fn(), markIssue: vi.fn(), backlogLetterIds: vi.fn(async () => []) } as never,
+      {
+        isAvailable: true,
+        convert: vi.fn(),
+        markIssue: vi.fn(),
+        backlogLetterIds: vi.fn(async () => []),
+      } as never,
       { enqueue: vi.fn() } as never,
       logger as never,
     );

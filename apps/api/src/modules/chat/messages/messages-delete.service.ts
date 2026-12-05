@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { CHAT_EVENTS } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -39,6 +39,7 @@ export interface DeleteResult {
  */
 @Injectable()
 export class MessagesDeleteService {
+  private readonly logger = new Logger(MessagesDeleteService.name);
   constructor(
     private readonly repo: MessagesRepository,
     private readonly lifecycle: MessagesLifecycleRepository,
@@ -75,8 +76,9 @@ export class MessagesDeleteService {
       messageId,
       permissions,
     );
-    await this.purgeOrphanAttachmentTexts(attachmentFileIds);
+    // Аудит модерации (I7) пишется строго до best-effort очистки вложений (#1264).
     await this.auditModeratedDelete(userId, conversationId, result);
+    await this.purgeOrphanAttachmentTexts(attachmentFileIds);
     return result;
   }
 
@@ -224,9 +226,16 @@ export class MessagesDeleteService {
     ) {
       return;
     }
-    const orphanFileIds = await this.attachmentsRepo.findUnusedFileIds(fileIds);
-    if (orphanFileIds.length > 0) {
-      await this.fileTextPurger.purgeByFileIds(orphanFileIds);
+    try {
+      const orphanFileIds = await this.attachmentsRepo.findUnusedFileIds(fileIds);
+      if (orphanFileIds.length > 0) {
+        await this.fileTextPurger.purgeByFileIds(orphanFileIds);
+      }
+    } catch (error) {
+      // Пост-коммит очистка best-effort: сбой не должен превращать уже выполненное удаление в 500 (#1264).
+      this.logger.warn(
+        `Не удалось очистить OCR-кэш удалённых вложений (${fileIds.length}): ${String(error)}`,
+      );
     }
   }
 

@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type {
   FileAccessContributor,
   FileAccessDecision,
@@ -57,8 +58,8 @@ export class LetterFileAccess implements FileAccessContributor {
    * запрещает фоновый OCR и кэш текста, если файл принадлежит конфиденциальному
    * или уже удалённому письму.
    */
-  async isTextDenied(fileId: string): Promise<boolean> {
-    const letters = await this.letters.visibilityByFile(fileId);
+  async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
+    const letters = await this.letters.visibilityByFile(fileId, tx);
     if (letters.length === 0) return false;
     const alive = letters.filter((letter) => letter.deletedAt === null);
     if (alive.length === 0) return true;

@@ -104,8 +104,8 @@ export class SearchService {
       projectId: request.projectId,
       conversationId: request.conversationId,
       restrictToKbSpaces,
-      from: request.from ? new Date(`${request.from}T00:00:00.000Z`) : undefined,
-      toExclusive: request.to ? addDays(`${request.to}T00:00:00.000Z`, 1) : undefined,
+      from: request.from ? parseSearchFrom(request.from) : undefined,
+      toExclusive: request.to ? parseSearchToExclusive(request.to) : undefined,
       counterpartyIds,
       sort: request.sort,
       cursor: decodeSearchCursor(request.cursor, request.sort),
@@ -293,9 +293,15 @@ export class SearchService {
   }
 }
 
-/** `YYYY-MM-DDT00:00Z` + N дней (фильтр `to` включительный, #952 Р7). */
-function addDays(iso: string, days: number): Date {
-  const date = new Date(iso);
-  date.setUTCDate(date.getUTCDate() + days);
+/** Разбирает границу `from`: точный ISO-момент или начало UTC-дня `YYYY-MM-DD` (#1264). */
+function parseSearchFrom(raw: string): Date {
+  return raw.includes('T') ? new Date(raw) : new Date(`${raw}T00:00:00.000Z`);
+}
+
+/** Разбирает верхнюю границу `to`: точный ISO-момент или конец UTC-дня `YYYY-MM-DD` включительно (#1264). */
+function parseSearchToExclusive(raw: string): Date {
+  if (raw.includes('T')) return new Date(raw);
+  const date = new Date(`${raw}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
   return date;
 }
