@@ -92,8 +92,9 @@ describe('AiSearchPriorityGate (#1262)', () => {
     expect(bgDone).toBe(true);
   });
 
-  it('гарантированно освобождает слот при ошибке в интерактивном запросе и при cooldownMs = 0', async () => {
-    const gate = new AiSearchPriorityGate(0);
+  it('гарантированно освобождает слот сразу без cooldown при ошибке или отмене runInteractive', async () => {
+    vi.useFakeTimers();
+    const gate = new AiSearchPriorityGate(5_000, () => Date.now());
     let bgDone = false;
 
     const failed = gate.runInteractive(async () => {
@@ -106,8 +107,56 @@ describe('AiSearchPriorityGate (#1262)', () => {
 
     await expect(failed).rejects.toThrow('reranker boom');
     await Promise.resolve();
+    // При ошибке/отмене защитный 5-секундный cooldown не запускается — фон продолжает сразу.
     expect(gate.isInteractiveBusy()).toBe(false);
     expect(bgDone).toBe(true);
+  });
+
+  it('гарантированно пропускает фоновый шаг по anti-starvation порогу при непрерывных интерактивных запросах', async () => {
+    vi.useFakeTimers();
+    const gate = new AiSearchPriorityGate(2_000, () => Date.now(), 5_000);
+
+    let finishInteractive!: () => void;
+    const interactive = gate.runInteractive(
+      () => new Promise<void>((resolve) => (finishInteractive = resolve)),
+    );
+
+    let bgResumed = false;
+    const bg = gate.waitForBackgroundTurn().then(() => {
+      bgResumed = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(bgResumed).toBe(false);
+
+    // По достижении maxBackgroundWaitMs фон пропускается на один микро-батч даже при активном interactive.
+    await vi.advanceTimersByTimeAsync(1);
+    await bg;
+    expect(bgResumed).toBe(true);
+
+    finishInteractive();
+    await interactive;
+    gate.onModuleDestroy();
+  });
+
+  it('не запускает новый cooldown, если onModuleDestroy() вызван во время активного runInteractive', async () => {
+    vi.useFakeTimers();
+    const gate = new AiSearchPriorityGate(5_000, () => Date.now());
+
+    let finishInteractive!: () => void;
+    const interactive = gate.runInteractive(
+      () => new Promise<string>((resolve) => (finishInteractive = () => resolve('done'))),
+    );
+
+    const waiting = gate.waitForBackgroundTurn();
+    gate.onModuleDestroy();
+    await expect(waiting).resolves.toBeUndefined();
+
+    // После разрушения модуля завершение «висящего» интерактивного запроса не должно возвращать busy/cooldown.
+    finishInteractive();
+    await expect(interactive).resolves.toBe('done');
+    expect(gate.isInteractiveBusy()).toBe(false);
+    await expect(gate.waitForBackgroundTurn()).resolves.toBeUndefined();
   });
 
   it('дожидается остатка окна cooldown, если системный таймер сработал чуть раньше Date.now()', async () => {

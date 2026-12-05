@@ -122,16 +122,24 @@ describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
     await expect(provider.embedDocuments(['a'], controller.signal)).rejects.toThrow();
   });
 
-  it('уступает GPU интерактивному embedQuery между микро-батчами embedDocuments (#1262)', async () => {
+  it('уступает GPU прямому вызову embedQuery между микро-батчами embedDocuments без внешней обёртки (#1262)', async () => {
     const events: string[] = [];
     const gate = new AiSearchPriorityGate(0);
-    let releaseFirstBatch!: () => void;
+    let signalFirstBatchStarted!: () => void;
     const firstBatchStarted = new Promise<void>((resolve) => {
-      releaseFirstBatch = resolve;
+      signalFirstBatchStarted = resolve;
     });
     let allowFirstBatchFinish!: () => void;
     const firstBatchGate = new Promise<void>((resolve) => {
       allowFirstBatchFinish = resolve;
+    });
+    let signalQueryStarted!: () => void;
+    const queryStarted = new Promise<void>((resolve) => {
+      signalQueryStarted = resolve;
+    });
+    let allowQueryFinish!: () => void;
+    const queryGate = new Promise<void>((resolve) => {
+      allowQueryFinish = resolve;
     });
 
     const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
@@ -139,13 +147,16 @@ describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
       const firstInput = body.input[0] ?? '';
       if (firstInput === 'doc-1') {
         events.push('bg:batch1:start');
-        releaseFirstBatch();
+        signalFirstBatchStarted();
         await firstBatchGate;
         events.push('bg:batch1:end');
       } else if (firstInput === 'doc-2') {
         events.push('bg:batch2');
       } else {
-        events.push('interactive:query');
+        events.push('interactive:query:start');
+        signalQueryStarted();
+        await queryGate;
+        events.push('interactive:query:end');
       }
       return new Response(
         JSON.stringify({ data: body.input.map((_t, index) => ({ index, embedding: [1, 0] })) }),
@@ -169,15 +180,24 @@ describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
     const bgPromise = provider.embedDocuments(['doc-1', 'doc-2']);
     await firstBatchStarted;
 
-    // Пока идёт 1-й фоновый чанк, приходит интерактивный запрос — он должен встроиться ДО 2-го чанка.
-    const queryPromise = gate.runInteractive(async () => {
-      // Отпускаем 1-й фоновый батч; 2-й обязан дождаться завершения интерактивной фазы.
-      allowFirstBatchFinish();
-      await Promise.resolve();
-      return provider.embedQuery('срочный поиск');
-    });
+    // Вызываем embedQuery напрямую (как RAG БЗ), без внешней обёртки gate.runInteractive:
+    // собственная обёртка внутри HttpOpenAiEmbeddingProvider.embedQuery обязана заблокировать 2-й фоновый батч.
+    const queryPromise = provider.embedQuery('срочный поиск');
+    await queryStarted;
 
+    // Отпускаем 1-й фоновый батч: пока embedQuery не завершён, 2-й фоновый батч обязан ждать в gate.
+    allowFirstBatchFinish();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(events).toEqual(['bg:batch1:start', 'interactive:query:start', 'bg:batch1:end']);
+
+    allowQueryFinish();
     await Promise.all([bgPromise, queryPromise]);
-    expect(events).toEqual(['bg:batch1:start', 'bg:batch1:end', 'interactive:query', 'bg:batch2']);
+    expect(events).toEqual([
+      'bg:batch1:start',
+      'interactive:query:start',
+      'bg:batch1:end',
+      'interactive:query:end',
+      'bg:batch2',
+    ]);
   });
 });
