@@ -8,9 +8,16 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { FilesRepository, type FileObjectRow } from '../files.repository.js';
+import {
+  FilesRepository,
+  type FileObjectRow,
+  type FileTextExtractRow,
+} from '../files.repository.js';
 import { OfficeSessionService } from '../office/office-session.service.js';
-import { FileTextPagesRepository } from './file-text-pages.repository.js';
+import {
+  FileTextPagesRepository,
+  type UpsertFileTextPageInput,
+} from './file-text-pages.repository.js';
 import { FileTextService } from './file-text.service.js';
 
 /**
@@ -39,11 +46,7 @@ export class FileTextQueryService {
     signal?: AbortSignal,
   ): Promise<FileTextSearchResponse> {
     const file = await this.assertReadable(fileId, userId);
-    let extract = await this.repo.findTextExtract(file.id);
-    if (!extract || extract.version !== file.version) {
-      await this.fileText.extract(fileId, userId, signal);
-      extract = await this.repo.findTextExtract(file.id);
-    }
+    const extract = await this.ensurePagesReady(file, userId, signal);
     const hits = await this.pagesRepo.searchInFile(file.id, file.version, query, limit);
     return {
       fileId: file.id,
@@ -69,11 +72,7 @@ export class FileTextQueryService {
     signal?: AbortSignal,
   ): Promise<FileTextResponse> {
     const file = await this.assertReadable(fileId, userId);
-    let extract = await this.repo.findTextExtract(file.id);
-    if (!extract || extract.version !== file.version) {
-      await this.fileText.extract(fileId, userId, signal);
-      extract = await this.repo.findTextExtract(file.id);
-    }
+    const extract = await this.ensurePagesReady(file, userId, signal);
     const rows = await this.pagesRepo.findPageRange(file.id, file.version, fromPage, toPage);
     const pages = rows
       .filter((row) => row.ocrStatus === 'ready')
@@ -99,6 +98,54 @@ export class FileTextQueryService {
       scannedPages,
       ocrStatus: normalizeOcrStatus(extract?.ocrStatus),
     };
+  }
+
+  /**
+   * Гарантирует наличие актуальных строк в `file_text_pages`:
+   * если кэш `file_text_extracts` создан до выкатки `#1246` (миграция без переноса JSONB),
+   * лениво гидратирует `file_text_pages` из `extract.pages` без повторного парсинга PDF.
+   */
+  private async ensurePagesReady(
+    file: FileObjectRow,
+    userId: string,
+    signal?: AbortSignal,
+  ): Promise<FileTextExtractRow | null> {
+    let extract = await this.repo.findTextExtract(file.id);
+    if (!extract || extract.version !== file.version) {
+      await this.fileText.extract(file.id, userId, signal);
+      extract = await this.repo.findTextExtract(file.id);
+    }
+    if (!extract || !Array.isArray(extract.pages) || extract.pages.length === 0) return extract;
+    const count = await this.pagesRepo.countByFileVersion(file.id, file.version);
+    if (count > 0) return extract;
+
+    const scanned = new Set(
+      Array.isArray(extract.scannedPages)
+        ? extract.scannedPages.filter((n): n is number => typeof n === 'number')
+        : [],
+    );
+    const hydrated: UpsertFileTextPageInput[] = [];
+    for (const raw of extract.pages) {
+      if (!raw || typeof raw !== 'object') continue;
+      const entry = raw as {
+        page?: unknown;
+        text?: unknown;
+        source?: unknown;
+        confidence?: unknown;
+      };
+      if (typeof entry.page !== 'number' || typeof entry.text !== 'string') continue;
+      hydrated.push({
+        page: entry.page,
+        text: entry.text,
+        source: entry.source === 'ocr' ? 'ocr' : 'native',
+        confidence: typeof entry.confidence === 'number' ? entry.confidence : null,
+        ocrStatus: scanned.has(entry.page) && entry.text.trim().length === 0 ? 'skipped' : 'ready',
+      });
+    }
+    if (hydrated.length > 0) {
+      await this.pagesRepo.upsertPages(file.id, file.version, hydrated);
+    }
+    return extract;
   }
 
   /** Проверяет доступ к файлу, вето конфиденциальности (403) и антивирусный карантин (410). */

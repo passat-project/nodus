@@ -64,14 +64,7 @@ export class FileTextService {
     const { file, textDenied } = await this.office.resolveAccess(fileId, userId);
     // Конфиденциальное письмо: отказ ДО кэша — текст не отдаётся ИИ даже
     // участнику и держателю права просмотра (граница эпика #889).
-    if (textDenied) {
-      throw new DomainException(
-        ErrorCode.FILE_TEXT_FORBIDDEN,
-        'Text of confidential attachment is not available to AI',
-        undefined,
-        403,
-      );
-    }
+    if (textDenied) throw this.forbiddenError();
     if (file.scanStatus === 'infected') {
       throw new DomainException(ErrorCode.FILE_QUARANTINED, 'File is quarantined', undefined, 410);
     }
@@ -130,8 +123,7 @@ export class FileTextService {
         429,
       );
     }
-    // Одно извлечение на сотрудника: иначе он двумя запросами занимает все
-    // слоты процесса и остальные получают 429 (starvation, security-ревью).
+    // Одно извлечение на сотрудника: иначе он двумя запросами занимает все слоты процесса.
     if ((this.runningByUser.get(userId) ?? 0) >= 1) {
       throw new DomainException(
         ErrorCode.RATE_LIMITED,
@@ -154,7 +146,6 @@ export class FileTextService {
     }
     recent.push(now);
     this.hits.set(userId, recent);
-    // Карта не растёт бесконечно: на каждом вызове подчищаем пустые окна.
     if (this.hits.size > 5_000) {
       for (const [id, window] of this.hits) {
         if (window.every((at) => at <= windowStart)) this.hits.delete(id);
@@ -196,21 +187,12 @@ export class FileTextService {
     );
 
     if (isImage) {
-      return this.extractImageOnDemand(file, userId, buffer, startedAt);
+      return this.extractImageOnDemand(file, userId, buffer, startedAt, signal);
     }
 
     const extracted = await extractAttachmentText(buffer, attachmentKind!, signal);
-    // Пока разбирали, письмо могли пометить конфиденциальным: событие снимет
-    // кэш, но запись после него вернула бы текст at rest. Перепроверяем.
-    const after = await this.office.resolveAccess(file.id, userId);
-    if (after.textDenied) {
-      throw new DomainException(
-        ErrorCode.FILE_TEXT_FORBIDDEN,
-        'Text of confidential attachment is not available to AI',
-        undefined,
-        403,
-      );
-    }
+    // Перепроверяем конфиденциальность после разбора: письмо могли скрыть во время работы.
+    if ((await this.office.resolveAccess(file.id, userId)).textDenied) throw this.forbiddenError();
     await this.repo.saveTextExtract({
       fileId: file.id,
       version: file.version,
@@ -235,8 +217,6 @@ export class FileTextService {
         })),
       );
     }
-    // Аудит чтения: журнал вызова инструмента пишет ассистент, здесь — файл,
-    // объём и время; текст в лог не попадает.
     this.logger.info(
       {
         fileId: file.id,
@@ -269,27 +249,28 @@ export class FileTextService {
     userId: string,
     buffer: Buffer,
     startedAt: number,
+    signal: AbortSignal,
   ): Promise<FileTextResponse> {
-    if (!this.ocr?.isAvailable()) {
-      throw new FileTextError('FILE_TEXT_UNSUPPORTED');
+    if (!this.ocr?.isAvailable()) throw new FileTextError('FILE_TEXT_UNSUPPORTED');
+    if (!magicMatchesImage(buffer)) throw new FileTextError('FILE_TEXT_INVALID');
+    // Синхронный запрос ограничен 25 с и немедленно отменяется при обрыве клиента (security #1246).
+    const requestSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(FILE_TEXT_LIMITS.timeoutMs),
+    ]);
+    let result;
+    try {
+      result = await this.ocr.recognizeImage({
+        buffer,
+        filename: file.name,
+        mime: file.mime,
+        signal: requestSignal,
+      });
+    } catch (error) {
+      if (requestSignal.aborted) throw new FileTextError('FILE_TEXT_TIMEOUT');
+      throw error;
     }
-    if (!magicMatchesImage(buffer)) {
-      throw new FileTextError('FILE_TEXT_INVALID');
-    }
-    const result = await this.ocr.recognizeImage({
-      buffer,
-      filename: file.name,
-      mime: file.mime,
-    });
-    const after = await this.office.resolveAccess(file.id, userId);
-    if (after.textDenied) {
-      throw new DomainException(
-        ErrorCode.FILE_TEXT_FORBIDDEN,
-        'Text of confidential attachment is not available to AI',
-        undefined,
-        403,
-      );
-    }
+    if ((await this.office.resolveAccess(file.id, userId)).textDenied) throw this.forbiddenError();
     const { response, pageInputs, ocrStatus } = buildImageOcrData(file, result);
     if (this.pagesRepo) {
       await this.pagesRepo.upsertPages(file.id, file.version, pageInputs);
@@ -300,7 +281,7 @@ export class FileTextService {
         pages: response.pages,
         totalPages: response.totalPages,
         chars: response.chars,
-        truncated: false,
+        truncated: response.truncated,
         scannedPages: response.scannedPages,
         ocrStatus,
       });
@@ -317,6 +298,16 @@ export class FileTextService {
       'Image text extracted via OCR',
     );
     return response;
+  }
+
+  /** Единая ошибка 403 при отказе в чтении текста конфиденциального письма (ADR-0050). */
+  private forbiddenError(): DomainException {
+    return new DomainException(
+      ErrorCode.FILE_TEXT_FORBIDDEN,
+      'Text of confidential attachment is not available to AI',
+      undefined,
+      403,
+    );
   }
 }
 

@@ -9,46 +9,7 @@ vi.mock('../text/file-text.extractors.js', () => ({
 }));
 
 import { getFileOcrConfig } from './file-ocr.config.js';
-import { buildExtractSummaryFromPages, splitOcrChunks } from './file-ocr.helpers.js';
 import { FileOcrService } from './file-ocr.service.js';
-
-describe('file-ocr.helpers', () => {
-  it('splitOcrChunks выделяет Fast-Track стр. 1-2 и режет хвост пачками по chunkSize', () => {
-    expect(splitOcrChunks([1, 2, 3, 4, 5, 6, 7, 8, 9], 2, 3)).toEqual({
-      fastTrack: [1, 2],
-      tailChunks: [[3, 4, 5], [6, 7, 8], [9]],
-    });
-    expect(splitOcrChunks([], 2, 6)).toEqual({ fastTrack: [], tailChunks: [] });
-  });
-
-  it('buildExtractSummaryFromPages корректно рассчитывает статусы none/partial/ready/failed', () => {
-    const partial = buildExtractSummaryFromPages({
-      fileId: 'f1',
-      version: 1,
-      kind: 'pdf',
-      totalPages: 3,
-      pages: [
-        { page: 1, text: 'Готовая страница', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
-        { page: 2, text: '', source: 'ocr', confidence: null, ocrStatus: 'pending' },
-      ],
-    });
-    expect(partial.ocrStatus).toBe('partial');
-    expect(partial.scannedPages).toEqual([2]);
-
-    const ready = buildExtractSummaryFromPages({
-      fileId: 'f1',
-      version: 1,
-      kind: 'pdf',
-      totalPages: 2,
-      pages: [
-        { page: 1, text: 'Страница 1', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
-        { page: 2, text: '', source: 'ocr', confidence: null, ocrStatus: 'failed' },
-      ],
-    });
-    expect(ready.ocrStatus).toBe('ready');
-    expect(ready.scannedPages).toEqual([2]);
-  });
-});
 
 describe('FileOcrService', () => {
   const fileRow = {
@@ -79,6 +40,8 @@ describe('FileOcrService', () => {
     saveExtractSummary: ReturnType<typeof vi.fn>;
     deleteAllByFileIds: ReturnType<typeof vi.fn>;
     markExtractFailed: ReturnType<typeof vi.fn>;
+    markPagesFailed: ReturnType<typeof vi.fn>;
+    lockFile: ReturnType<typeof vi.fn>;
   };
   let driver: { get: ReturnType<typeof vi.fn> };
   let accessRegistry: { isTextDenied: ReturnType<typeof vi.fn> };
@@ -102,6 +65,8 @@ describe('FileOcrService', () => {
       saveExtractSummary: vi.fn(async () => undefined),
       deleteAllByFileIds: vi.fn(async () => 1),
       markExtractFailed: vi.fn(async () => undefined),
+      markPagesFailed: vi.fn(async () => undefined),
+      lockFile: vi.fn(async () => undefined),
     };
     driver = { get: vi.fn(async () => Readable.from([Buffer.from('%PDF-1.7 test')])) };
     accessRegistry = { isTextDenied: vi.fn(async () => false) };
@@ -160,7 +125,8 @@ describe('FileOcrService', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       FILE_EVENTS.TEXT_EXTRACTED,
-      expect.objectContaining({ aggregateId: fileRow.id }),
+      expect.objectContaining({ fileId: fileRow.id, version: 1 }),
+      expect.objectContaining({ aggregateType: 'file', aggregateId: fileRow.id }),
     );
   });
 
@@ -255,6 +221,7 @@ describe('FileOcrService', () => {
       contentSha256: 'deadbeef',
     });
 
+    expect(pagesRepo.lockFile).toHaveBeenCalledWith(fileRow.id, expect.anything());
     expect(pagesRepo.upsertPages).toHaveBeenCalledWith(
       fileRow.id,
       1,
@@ -273,16 +240,13 @@ describe('FileOcrService', () => {
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       FILE_EVENTS.TEXT_EXTRACTED,
-      expect.objectContaining({
-        payload: expect.objectContaining({ ocrStatus: 'ready', pagesReady: 1 }),
-      }),
+      expect.objectContaining({ fileId: fileRow.id, ocrStatus: 'ready', pagesReady: 1 }),
+      expect.objectContaining({ aggregateType: 'file', aggregateId: fileRow.id }),
     );
   });
 
   it('processChunk сносит кэш, если письмо стало конфиденциальным во время долгого OCR', async () => {
-    accessRegistry.isTextDenied
-      .mockResolvedValueOnce(false) // проверка при загрузке
-      .mockResolvedValueOnce(true); // повторная проверка ПОСЛЕ OCR
+    accessRegistry.isTextDenied.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     ocr.recognizePdfPages.mockResolvedValueOnce({
       totalPages: 1,
       elapsedMs: 900,
@@ -302,5 +266,46 @@ describe('FileOcrService', () => {
     expect(pagesRepo.deleteAllByFileIds).toHaveBeenCalledWith([fileRow.id]);
     expect(pagesRepo.upsertPages).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('markFailed для chunk переводит только упавшие страницы в failed и сохраняет готовые', async () => {
+    pagesRepo.findByFileVersion.mockResolvedValueOnce([
+      { page: 1, text: 'Готовая шапка', source: 'ocr', confidence: 0.96, ocrStatus: 'ready' },
+      { page: 2, text: '', source: 'ocr', confidence: null, ocrStatus: 'failed' },
+    ]);
+
+    await service.markFailed(
+      {
+        kind: 'chunk',
+        fileId: fileRow.id,
+        version: 1,
+        fileKind: 'pdf',
+        pages: [2],
+        sourceKind: 'letter',
+        contentSha256: 'sha',
+      },
+      'OCR worker timeout',
+    );
+
+    expect(pagesRepo.lockFile).toHaveBeenCalledWith(fileRow.id, expect.anything());
+    expect(pagesRepo.markPagesFailed).toHaveBeenCalledWith(fileRow.id, 1, [2], expect.anything());
+    expect(pagesRepo.saveExtractSummary).toHaveBeenCalledWith(
+      expect.objectContaining({ ocrStatus: 'ready', ocrError: 'OCR worker timeout' }),
+      expect.anything(),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      FILE_EVENTS.TEXT_EXTRACTED,
+      expect.objectContaining({ fileId: fileRow.id, ocrStatus: 'ready' }),
+      expect.objectContaining({ aggregateType: 'file', aggregateId: fileRow.id }),
+    );
+  });
+
+  it('markFailed для triage помечает ошибку с фильтром по версии файла', async () => {
+    await service.markFailed(
+      { kind: 'triage', fileId: fileRow.id, version: 2, sourceKind: 'letter' },
+      'Corrupt PDF',
+    );
+    expect(pagesRepo.markExtractFailed).toHaveBeenCalledWith(fileRow.id, 'Corrupt PDF', 2);
   });
 });

@@ -49,6 +49,7 @@ class OcrServiceConfig:
     host: str
     port: int
     auth_token: str
+    allow_unauthenticated: bool
     det_model: str
     rec_lang: str
     use_line_cls: bool
@@ -88,6 +89,8 @@ def load_config() -> OcrServiceConfig:
         host=os.environ.get("HOST", "0.0.0.0").strip() or "0.0.0.0",
         port=_int_env("PORT", 9008, 1, 65535),
         auth_token=os.environ.get("AUTH_TOKEN", "").strip(),
+        # Fail-closed по умолчанию (#1246 security): без AUTH_TOKEN POST-запросы отклоняются 503.
+        allow_unauthenticated=_bool_env("OCR_ALLOW_UNAUTHENTICATED", False),
         det_model=det_model,
         rec_lang=rec_lang,
         # Китайский line-cls ошибочно переворачивает курсивные русские строки на 180° —

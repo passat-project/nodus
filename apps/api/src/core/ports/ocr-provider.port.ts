@@ -17,6 +17,8 @@ export interface OcrImageInput {
   filename: string;
   /** MIME-тип изображения. */
   mime: string;
+  /** Сигнал отмены (например при обрыве HTTP-запроса клиента или коротком таймауте). */
+  signal?: AbortSignal;
 }
 
 /** Вход для распознавания выбранных страниц PDF-документа. */
@@ -29,6 +31,8 @@ export interface OcrPdfPagesInput {
   pages: readonly number[];
   /** Опциональное переопределение DPI рендера. */
   dpi?: number;
+  /** Сигнал отмены запроса. */
+  signal?: AbortSignal;
 }
 
 /** Результат OCR одной страницы. */

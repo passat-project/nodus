@@ -140,7 +140,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
     const bytes = new Uint8Array(input.buffer.byteLength);
     bytes.set(input.buffer);
     form.append('file', new Blob([bytes], { type: input.mime }), input.filename);
-    return this.postForm(`${this.baseUrl}/v1/ocr/image`, form);
+    return this.postForm(`${this.baseUrl}/v1/ocr/image`, form, input.signal);
   }
 
   async recognizePdfPages(input: OcrPdfPagesInput): Promise<OcrResult> {
@@ -155,22 +155,31 @@ export class HttpRapidOcrProvider implements OcrProvider {
     if (input.dpi !== undefined) {
       form.append('dpi', String(input.dpi));
     }
-    return this.postForm(`${this.baseUrl}/v1/ocr/pdf-pages`, form);
+    return this.postForm(`${this.baseUrl}/v1/ocr/pdf-pages`, form, input.signal);
   }
 
   /** Выполняет авторизованный POST-запрос и безопасно разбирает JSON-ответ. */
-  private async postForm(url: string, form: FormData): Promise<OcrResult> {
+  private async postForm(
+    url: string,
+    form: FormData,
+    externalSignal?: AbortSignal,
+  ): Promise<OcrResult> {
     const started = performance.now();
     const headers: Record<string, string> = {};
     if (this.authToken) {
       headers.Authorization = `Bearer ${this.authToken}`;
     }
 
+    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const signal = externalSignal
+      ? AbortSignal.any([externalSignal, timeoutSignal])
+      : timeoutSignal;
+
     const response = await this.fetchFn(url, {
       method: 'POST',
       headers,
       body: form,
-      signal: AbortSignal.timeout(this.timeoutMs),
+      signal,
     });
 
     if (!response.ok) {

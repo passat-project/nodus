@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CORRESPONDENCE_EVENTS, FILE_EVENTS } from '@nodus/contracts';
 
-import { FileOcrLetterHandler, FileOcrVersionHandler } from './file-ocr.handler.js';
+import {
+  FileOcrLetterHandler,
+  FileOcrRequestedHandler,
+  FileOcrVersionHandler,
+} from './file-ocr.handler.js';
 
 describe('FileOcrLetterHandler и FileOcrVersionHandler', () => {
   let ocr: { isAvailable: ReturnType<typeof vi.fn> };
@@ -87,5 +91,25 @@ describe('FileOcrLetterHandler и FileOcrVersionHandler', () => {
       createdAt: new Date().toISOString(),
     });
     expect(queue.enqueueTriage).toHaveBeenCalledWith('f-docx', 'document', 3);
+  });
+
+  it('FileOcrRequestedHandler ставит file.ocr_requested с заданным приоритетом (letter/document)', async () => {
+    files.findById.mockResolvedValueOnce({
+      id: 'f-body',
+      name: 'body.pdf',
+      mime: 'application/pdf',
+      version: 1,
+    });
+    const handler = new FileOcrRequestedHandler(ocr as never, files as never, queue as never);
+    await handler.handle({
+      id: 'e3',
+      type: FILE_EVENTS.OCR_REQUESTED,
+      actorId: null,
+      aggregateType: 'file',
+      aggregateId: 'f-body',
+      payload: { fileId: 'f-body', sourceKind: 'letter' },
+      createdAt: new Date().toISOString(),
+    });
+    expect(queue.enqueueTriage).toHaveBeenCalledWith('f-body', 'letter', 1);
   });
 });

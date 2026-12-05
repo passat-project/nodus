@@ -67,3 +67,30 @@ export class FileOcrVersionHandler implements DomainEventHandler<Record<string, 
     await this.queue.enqueueTriage(file.id, 'document', file.version);
   }
 }
+
+/**
+ * Подписка на `file.ocr_requested` (#1246):
+ * универсальная точка входа фонового OCR для вложений, создаваемых после
+ * основного события сущности (`letter_body_pdf` писем, PDF/сканы базы знаний и др.).
+ */
+@Injectable()
+export class FileOcrRequestedHandler implements DomainEventHandler<Record<string, unknown>> {
+  static readonly eventType = FILE_EVENTS.OCR_REQUESTED;
+
+  constructor(
+    @Inject(OCR_PROVIDER) private readonly ocr: OcrProvider,
+    private readonly files: FilesRepository,
+    private readonly queue: FileOcrQueue,
+  ) {}
+
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!this.ocr.isAvailable()) return;
+    const fileId = event.payload?.fileId;
+    if (typeof fileId !== 'string') return;
+    const sourceKind = event.payload?.sourceKind === 'letter' ? 'letter' : 'document';
+    const file = await this.files.findById(fileId);
+    if (!file) return;
+    if (!detectOcrFileKind(file.name, file.mime)) return;
+    await this.queue.enqueueTriage(file.id, sourceKind, file.version);
+  }
+}

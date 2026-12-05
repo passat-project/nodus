@@ -1,8 +1,8 @@
-"""Подготовка растровых изображений, рендер PDF-страниц и опциональный тайлинг (#1246).
+"""Подготовка растровых изображений, потоковый рендер PDF-страниц и тайлинг (#1246).
 
 Отвечает за безопасную распаковку JPG/PNG/WEBP/BMP/TIFF (включая многостраничные) и HEIC/HEIF
-с защитой от image-bomb, потоковый рендер выбранных страниц PDF через pypdfium2 и разбор
-параметра `pages`.
+с защитой от image-bomb ДО декодирования, потоковый рендер по одной странице PDF через pypdfium2
+(исключает накопление гигабайт PIL.Image в RAM) и разбор параметра `pages`.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 import math
 from dataclasses import dataclass
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Iterator, Sequence
 
 import numpy as np
 import pypdfium2 as pdfium
@@ -23,6 +23,11 @@ try:
 except Exception:
     # На хосте без pillow-heif сервис продолжает работать со стандартными форматами.
     pass
+
+# Фиксированный глобальный потолок пикселей Pillow задаётся один раз на уровне модуля
+# (без небезопасной мутации из рабочих потоков).
+DEFAULT_MAX_IMAGE_PIXELS = 45_000_000
+Image.MAX_IMAGE_PIXELS = DEFAULT_MAX_IMAGE_PIXELS
 
 
 @dataclass(frozen=True)
@@ -82,76 +87,95 @@ def clamp_image_size(img: Image.Image, max_side: int) -> Image.Image:
     return img.resize(new_size, Image.Resampling.LANCZOS)
 
 
-def open_image_pages(
+def iter_image_pages(
     data: bytes,
     max_pages: int,
     max_side: int,
     max_pixels: int,
-) -> list[PreparedPage]:
-    """Открывает изображение (включая многостраничный TIFF и HEIC) с защитой от image-bomb."""
-    Image.MAX_IMAGE_PIXELS = max_pixels
-    pages: list[PreparedPage] = []
+) -> Iterator[PreparedPage]:
+    """Потоково выдаёт по одному кадру изображения (включая TIFF/HEIC) и освобождает память.
+
+    Проверяет `frame.size[0] * frame.size[1] > max_pixels` ДО вызова `exif_transpose`/`convert`,
+    что защищает от декомпрессионных бомб и для нативных декодеров (включая `libheif`).
+    """
+    yielded = 0
     with Image.open(io.BytesIO(data)) as img:
         for idx, frame in enumerate(ImageSequence.Iterator(img), start=1):
             if idx > max_pages:
                 break
-            # Сначала применяем EXIF-поворот (актуально для фото с телефонов), затем RGB.
+            w, h = frame.size
+            if w <= 0 or h <= 0 or (w * h) > max_pixels:
+                raise Image.DecompressionBombError(
+                    f"Изображение {w}x{h} превышает лимит {max_pixels} пикселей"
+                )
             rgb = ImageOps.exif_transpose(frame).convert("RGB")
-            rgb = clamp_image_size(rgb, max_side)
-            pages.append(PreparedPage(page=idx, image=rgb))
-    if not pages:
+            try:
+                clamped = clamp_image_size(rgb, max_side)
+                if clamped is not rgb:
+                    rgb.close()
+                    rgb = clamped
+                yielded += 1
+                yield PreparedPage(page=idx, image=rgb)
+            finally:
+                rgb.close()
+    if yielded == 0:
         raise ValueError("Файл изображения не содержит кадров")
-    return pages
 
 
-def render_pdf_pages(
+def iter_pdf_pages(
     data: bytes,
     page_numbers: Sequence[int],
     dpi: int,
     max_render_side: int,
-) -> tuple[int, list[tuple[int, PreparedPage | None, str | None]]]:
-    """Рендерит только запрошенные страницы PDF через pypdfium2.
+) -> tuple[int, Iterator[tuple[int, PreparedPage | None, str | None]]]:
+    """Потоково рендерит запрошенные страницы PDF по одной штуке (защита от OOM).
 
-    Возвращает `(total_pages, [(page_num, PreparedPage | None, error | None), ...])`.
-    Ошибка на одной повреждённой странице не роняет остальные страницы в пачке.
+    Возвращает `(total_pages, iterator)`. Каждый `PIL.Image` закрывается сразу после
+    шага итерации; `doc.close()` гарантированно вызывается в `finally` генератора.
     """
     doc = pdfium.PdfDocument(data)
-    try:
-        total_pages = len(doc)
-        rendered: list[tuple[int, PreparedPage | None, str | None]] = []
-        for page_num in page_numbers:
-            if page_num < 1 or page_num > total_pages:
-                rendered.append((page_num, None, f"Страница {page_num} вне диапазона 1..{total_pages}"))
-                continue
-            page_obj = None
-            bitmap = None
-            try:
-                page_obj = doc[page_num - 1]
-                w_pt = float(page_obj.get_width())
-                h_pt = float(page_obj.get_height())
-                scale = dpi / 72.0
-                max_dim = max(w_pt, h_pt) * scale
-                if max_dim > max_render_side and max(w_pt, h_pt) > 0:
-                    scale = max_render_side / max(w_pt, h_pt)
-                bitmap = page_obj.render(scale=scale)
-                pil_img = bitmap.to_pil().convert("RGB")
-                rendered.append(
-                    (
+    total_pages = len(doc)
+
+    def _gen() -> Iterator[tuple[int, PreparedPage | None, str | None]]:
+        try:
+            for page_num in page_numbers:
+                if page_num < 1 or page_num > total_pages:
+                    yield (page_num, None, f"Страница {page_num} вне диапазона 1..{total_pages}")
+                    continue
+                page_obj = None
+                bitmap = None
+                pil_img = None
+                try:
+                    page_obj = doc[page_num - 1]
+                    w_pt = float(page_obj.get_width())
+                    h_pt = float(page_obj.get_height())
+                    if not (math.isfinite(w_pt) and math.isfinite(h_pt) and w_pt > 0 and h_pt > 0):
+                        yield (page_num, None, "Некорректные размеры страницы PDF")
+                        continue
+                    scale = dpi / 72.0
+                    max_dim = max(w_pt, h_pt) * scale
+                    if max_dim > max_render_side:
+                        scale = max_render_side / max(w_pt, h_pt)
+                    bitmap = page_obj.render(scale=scale)
+                    pil_img = bitmap.to_pil().convert("RGB")
+                    yield (
                         page_num,
                         PreparedPage(page=page_num, image=pil_img, width_pt=w_pt, height_pt=h_pt),
                         None,
                     )
-                )
-            except Exception as exc:
-                rendered.append((page_num, None, f"Ошибка рендера страницы: {type(exc).__name__}"))
-            finally:
-                if bitmap is not None:
-                    bitmap.close()
-                if page_obj is not None:
-                    page_obj.close()
-        return total_pages, rendered
-    finally:
-        doc.close()
+                except Exception as exc:
+                    yield (page_num, None, f"Ошибка рендера страницы: {type(exc).__name__}")
+                finally:
+                    if pil_img is not None:
+                        pil_img.close()
+                    if bitmap is not None:
+                        bitmap.close()
+                    if page_obj is not None:
+                        page_obj.close()
+        finally:
+            doc.close()
+
+    return total_pages, _gen()
 
 
 def run_tiled_ocr(
@@ -180,7 +204,10 @@ def run_tiled_ocr(
             x1 = min(w, x0 + tile_size)
             y1 = min(h, y0 + tile_size)
             crop = img.crop((x0, y0, x1, y1))
-            boxes, texts, scores = ocr_fn(np.array(crop))
+            try:
+                boxes, texts, scores = ocr_fn(np.array(crop))
+            finally:
+                crop.close()
             for box, txt, score in zip(boxes, texts, scores):
                 clean = txt.strip()
                 if not clean:

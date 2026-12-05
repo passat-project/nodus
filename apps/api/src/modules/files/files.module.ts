@@ -39,7 +39,11 @@ import {
   LetterDeletedTextHandler,
 } from './events/letter-text-cache.handler.js';
 import { OfficeUserDeactivatedHandler } from './events/office-user-deactivated.handler.js';
-import { FileOcrLetterHandler, FileOcrVersionHandler } from './events/file-ocr.handler.js';
+import {
+  FileOcrLetterHandler,
+  FileOcrRequestedHandler,
+  FileOcrVersionHandler,
+} from './events/file-ocr.handler.js';
 import { FILE_OCR_CONFIG, getFileOcrConfig } from './ocr/file-ocr.config.js';
 import { FileOcrQueue } from './ocr/file-ocr.queue.js';
 import { FileOcrService } from './ocr/file-ocr.service.js';
@@ -97,6 +101,7 @@ import { FileTextService } from './text/file-text.service.js';
     FileOcrWorker,
     FileOcrLetterHandler,
     FileOcrVersionHandler,
+    FileOcrRequestedHandler,
     OfficeCallbackService,
     DerivativesRepository,
     DerivativesQueue,

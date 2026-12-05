@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 
 import { Inject, Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
+import { CORRESPONDENCE_EVENTS, FILE_EVENTS } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../../core/events/event-bus.js';
@@ -110,6 +110,13 @@ export class LetterBodyPdfService {
         const raced = await this.repo.hasBodyPdf(tx, letterId);
         if (raced) throw new DuplicateBodyPdfError();
         await this.repo.addBodyPdf(tx, letterId, { fileId, sortOrder });
+        // Запрашиваем индексацию текста созданного `body_pdf` в `file-ocr` (I3/I9, #1246).
+        await this.eventBus.emit(
+          tx,
+          FILE_EVENTS.OCR_REQUESTED,
+          { fileId, sourceKind: 'letter' },
+          { aggregateType: 'file', aggregateId: fileId },
+        );
         if (letter.mailBodyPdfIssue) {
           await this.repo.update(tx, letterId, { mailBodyPdfIssue: false });
         }

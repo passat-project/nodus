@@ -296,7 +296,12 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
              WHEN s.confidential = false AND cardinality(s.attachment_file_ids) > 0
              THEN COALESCE((
                SELECT '[стр. ' || ftp.page::text || '] '
-                      || ts_headline('russian', ftp.text, tsq.q, ${HEADLINE_OPTIONS})
+                      || ts_headline(
+                        'russian',
+                        regexp_replace(ftp.text, E'[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]', '', 'g'),
+                        tsq.q,
+                        ${HEADLINE_OPTIONS}
+                      )
                FROM file_text_pages ftp
                WHERE ftp.file_id = ANY(s.attachment_file_ids)
                  AND ftp.ocr_status = 'ready'

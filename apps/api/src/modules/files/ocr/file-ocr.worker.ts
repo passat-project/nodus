@@ -70,9 +70,9 @@ export class FileOcrWorker implements OnModuleInit, OnModuleDestroy {
           ? 'Задача OCR завершилась ошибкой после всех попыток'
           : 'Попытка OCR не удалась — будет повтор',
       );
-      if (exhausted && job?.data.fileId) {
+      if (exhausted && job?.data) {
         const reason = error instanceof Error ? error.message : 'OCR job failed';
-        void this.service.markFailed(job.data.fileId, reason).catch((markErr) => {
+        void this.service.markFailed(job.data, reason).catch((markErr) => {
           this.logger.warn(
             { fileId: job.data.fileId, err: markErr },
             'Не удалось зафиксировать статус failed для OCR',

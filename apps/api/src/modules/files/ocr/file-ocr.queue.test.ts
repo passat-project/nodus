@@ -157,11 +157,20 @@ describe('FileOcrQueue и FileOcrWorker', () => {
     expect(service.processChunk).toHaveBeenCalledOnce();
 
     const failedHandler = bullMocks.workerHandlers.get('failed')!;
+    const failedJobData = {
+      kind: 'chunk',
+      fileId: 'f1',
+      version: 1,
+      fileKind: 'pdf',
+      pages: [1, 2],
+      sourceKind: 'letter',
+      contentSha256: 'sha',
+    };
     failedHandler(
-      { data: { kind: 'chunk', fileId: 'f1' }, attemptsMade: 3, opts: { attempts: 3 } },
+      { data: failedJobData, attemptsMade: 3, opts: { attempts: 3 } },
       new Error('timeout'),
     );
-    expect(service.markFailed).toHaveBeenCalledWith('f1', 'timeout');
+    expect(service.markFailed).toHaveBeenCalledWith(failedJobData, 'timeout');
 
     await worker.onModuleDestroy();
     expect(bullMocks.workerClose).toHaveBeenCalledOnce();

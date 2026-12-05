@@ -12,9 +12,15 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { OcrResult } from '../../../core/ports/ocr-provider.port.js';
 import type { FileObjectRow, FileTextExtractRow } from '../files.repository.js';
 import type { UpsertFileTextPageInput } from './file-text-pages.repository.js';
-import { FileTextError } from './file-text.extractors.js';
+import { FILE_TEXT_LIMITS, FileTextError } from './file-text.extractors.js';
 
-/** Преобразует результат OCR изображения в ответ контракта и записи для `file_text_pages`. */
+/** Вырезает C0-управляющие символы (включая NUL `\u0000` и маркеры сниппета `\u0001`/`\u0002`). */
+export function sanitizePageText(text: string): string {
+  // eslint-disable-next-line no-control-regex -- целенаправленная очистка C0 (security #1246, поиск Р8)
+  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+}
+
+/** Преобразует результат OCR изображения в ответ контракта (с лимитом `maxChars`) и записи `file_text_pages`. */
 export function buildImageOcrData(
   file: FileObjectRow,
   result: OcrResult,
@@ -23,18 +29,32 @@ export function buildImageOcrData(
   pageInputs: UpsertFileTextPageInput[];
   ocrStatus: FileTextOcrStatus;
 } {
-  const pages: FileTextPage[] = result.pages
-    .filter((p) => !p.error)
-    .map((p) => ({ page: p.page, text: p.text, source: 'ocr', confidence: p.confidence }));
-  const scannedPages = result.pages
-    .filter((p) => Boolean(p.error) || p.text.trim().length === 0)
-    .map((p) => p.page);
-  const chars = pages.reduce((sum, p) => sum + p.text.length, 0);
+  const pages: FileTextPage[] = [];
+  const scannedPages: number[] = [];
+  let chars = 0;
+  let truncated = false;
+  for (const p of result.pages) {
+    if (p.error) {
+      scannedPages.push(p.page);
+      continue;
+    }
+    const clean = sanitizePageText(p.text);
+    if (clean.trim().length === 0) scannedPages.push(p.page);
+    const remaining = FILE_TEXT_LIMITS.maxChars - chars;
+    if (remaining <= 0) {
+      truncated = true;
+      continue;
+    }
+    const clipped = clean.length > remaining ? clean.slice(0, remaining) : clean;
+    if (clipped.length < clean.length) truncated = true;
+    chars += clipped.length;
+    pages.push({ page: p.page, text: clipped, source: 'ocr', confidence: p.confidence });
+  }
   const ocrStatus: FileTextOcrStatus = pages.length > 0 ? 'ready' : 'failed';
   const totalPages = result.totalPages || pages.length || 1;
   const pageInputs: UpsertFileTextPageInput[] = result.pages.map((p) => ({
     page: p.page,
-    text: p.error ? '' : p.text,
+    text: p.error ? '' : sanitizePageText(p.text),
     source: 'ocr',
     confidence: p.error ? null : p.confidence,
     ocrStatus: p.error ? 'failed' : 'ready',
@@ -50,7 +70,7 @@ export function buildImageOcrData(
       pagesRead: pages.length,
       pages,
       chars,
-      truncated: false,
+      truncated,
       scannedPages,
       ocrStatus,
     },
@@ -166,4 +186,20 @@ export function mapExtractError(error: unknown): Error {
     );
   }
   return error instanceof Error ? error : new Error('File text extraction failed');
+}
+
+/** Экранирует спецсимволы `LIKE`/`ILIKE` (`\`, `%`, `_`). */
+export function escapeLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/** Вырезает короткий читаемый контекст вокруг найденной подстроки (для ILIKE fallback). */
+export function buildSubstringSnippet(text: string, query: string): string {
+  const idx = text.toLowerCase().indexOf(query.toLowerCase());
+  if (idx < 0) return text.slice(0, 220).trim();
+  const start = Math.max(0, idx - 80);
+  const end = Math.min(text.length, idx + query.length + 120);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < text.length ? '…' : '';
+  return `${prefix}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${suffix}`;
 }

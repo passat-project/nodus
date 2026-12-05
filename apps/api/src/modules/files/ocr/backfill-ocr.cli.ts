@@ -66,7 +66,14 @@ async function main(): Promise<void> {
         AND f.scan_status <> 'infected'
         AND f.size > 0
         AND f.size <= $1
-        AND (fte.id IS NULL OR fte.ocr_status IN ('failed', 'pending'))
+        AND (
+          fte.id IS NULL
+          OR fte.ocr_status IN ('failed', 'pending', 'partial')
+          OR NOT EXISTS (
+            SELECT 1 FROM file_text_pages ftp
+            WHERE ftp.file_id = f.id AND ftp.version = f.version
+          )
+        )
       ORDER BY f.id ASC
       LIMIT $2
       `,

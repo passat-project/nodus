@@ -27,9 +27,9 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip install --upgrade pip \
     && if [ "$OCR_RUNTIME" = "cuda" ]; then \
-         pip install "onnxruntime-gpu>=1.20.0,<2.0.0"; \
+         pip install "onnxruntime-gpu==1.32.0"; \
        else \
-         pip install "onnxruntime>=1.20.0,<2.0.0"; \
+         pip install "onnxruntime==1.32.0"; \
        fi \
     && pip install -r /app/requirements.txt
 

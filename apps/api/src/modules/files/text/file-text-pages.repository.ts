@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import { buildSubstringSnippet, escapeLike, sanitizePageText } from './file-text.helpers.js';
 
 /** Одна страница текста для записи в `file_text_pages`. */
 export interface UpsertFileTextPageInput {
@@ -46,11 +47,6 @@ export interface SaveFileTextExtractInput {
 
 const SNIPPET_OPTIONS = 'StartSel=«,StopSel=»,MaxWords=28,MinWords=8,MaxFragments=2';
 
-/** Экранирует спецсимволы `LIKE`/`ILIKE` (`\`, `%`, `_`). */
-function escapeLike(raw: string): string {
-  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-}
-
 /**
  * Репозиторий постраничного текста вложений (`file_text_pages`) и расширенных
  * операций кэша `file_text_extracts` (#1246).
@@ -74,6 +70,21 @@ export class FileTextPagesRepository {
     });
   }
 
+  /** Считает число строк в `file_text_pages` для текущей версии файла (для ленивой гидратации). */
+  async countByFileVersion(fileId: string, version: number): Promise<number> {
+    return this.prisma.fileTextPage.count({ where: { fileId, version } });
+  }
+
+  /**
+   * Берёт пессимистическую блокировку строки `file_objects` внутри транзакции:
+   * исключает гонку lost update при `OCR_CONCURRENCY > 1` (#1246).
+   */
+  async lockFile(fileId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.$executeRaw(
+      Prisma.sql`SELECT id FROM file_objects WHERE id = ${fileId}::uuid FOR UPDATE`,
+    );
+  }
+
   /** Возвращает диапазон страниц `[fromPage, toPage]` конкретной версии файла. */
   async findPageRange(
     fileId: string,
@@ -89,10 +100,8 @@ export class FileTextPagesRepository {
   }
 
   /**
-   * Полнотекстовый поиск внутри одного файла по `file_text_pages`:
-   * сначала ищет через GIN-индекс `to_tsvector('russian', ...) @@ websearch_to_tsquery`,
-   * а при отсутствии совпадений (например, точный шифр `72-18П-ПТ` или номер `16-02/4941`)
-   * дополняет безопасным `ILIKE` с экранированием wildcard.
+   * Полнотекстовый поиск внутри файла по `file_text_pages`: сначала GIN FTS,
+   * затем безопасный `ILIKE` для точных шифров (`72-18П-ПТ`, `16-02/4941`).
    */
   async searchInFile(
     fileId: string,
@@ -102,20 +111,14 @@ export class FileTextPagesRepository {
   ): Promise<FileTextPageSearchHitRow[]> {
     const ftsRows = await this.prisma.$queryRaw<FileTextPageSearchHitRow[]>(Prisma.sql`
       WITH tsq AS (SELECT websearch_to_tsquery('russian', ${query}) AS q)
-      SELECT p.page,
-             p.source,
-             p.confidence,
+      SELECT p.page, p.source, p.confidence,
              ts_headline('russian', p.text, tsq.q, ${SNIPPET_OPTIONS}) AS snippet
       FROM file_text_pages p, tsq
-      WHERE p.file_id = ${fileId}::uuid
-        AND p.version = ${version}
-        AND p.ocr_status = 'ready'
+      WHERE p.file_id = ${fileId}::uuid AND p.version = ${version} AND p.ocr_status = 'ready'
         AND to_tsvector('russian', coalesce(p.text, '')) @@ tsq.q
-      ORDER BY ts_rank_cd(to_tsvector('russian', coalesce(p.text, '')), tsq.q, 32) DESC,
-               p.page ASC
+      ORDER BY ts_rank_cd(to_tsvector('russian', coalesce(p.text, '')), tsq.q, 32) DESC, p.page ASC
       LIMIT ${limit}
     `);
-
     if (ftsRows.length >= limit) return ftsRows;
 
     const existingPages = new Set(ftsRows.map((row) => row.page));
@@ -126,9 +129,7 @@ export class FileTextPagesRepository {
     >(Prisma.sql`
       SELECT p.page, p.source, p.confidence, p.text
       FROM file_text_pages p
-      WHERE p.file_id = ${fileId}::uuid
-        AND p.version = ${version}
-        AND p.ocr_status = 'ready'
+      WHERE p.file_id = ${fileId}::uuid AND p.version = ${version} AND p.ocr_status = 'ready'
         AND p.text ILIKE ${likePattern} ESCAPE '\\'
       ORDER BY p.page ASC
       LIMIT ${limit}
@@ -144,14 +145,10 @@ export class FileTextPagesRepository {
       });
       if (ftsRows.length >= remaining + existingPages.size) break;
     }
-
     return ftsRows.slice(0, limit);
   }
 
-  /**
-   * Идемпотентная запись/обновление пачки страниц в `file_text_pages`.
-   * При смене версии файла устаревшие страницы прошлой версии удаляются.
-   */
+  /** Идемпотентная запись пачки страниц в `file_text_pages` с чисткой старой версии и C0. */
   async upsertPages(
     fileId: string,
     version: number,
@@ -160,29 +157,36 @@ export class FileTextPagesRepository {
   ): Promise<void> {
     if (pages.length === 0) return;
     const db = tx ?? this.prisma;
-    // Удаляем хвост старой версии, если версия файла выросла.
     await db.fileTextPage.deleteMany({ where: { fileId, version: { not: version } } });
     for (const item of pages) {
+      const fields = {
+        version,
+        text: sanitizePageText(item.text),
+        source: item.source,
+        confidence: item.confidence,
+        ocrStatus: item.ocrStatus,
+      };
       await db.fileTextPage.upsert({
         where: { fileId_page: { fileId, page: item.page } },
-        create: {
-          fileId,
-          version,
-          page: item.page,
-          text: item.text,
-          source: item.source,
-          confidence: item.confidence,
-          ocrStatus: item.ocrStatus,
-        },
-        update: {
-          version,
-          text: item.text,
-          source: item.source,
-          confidence: item.confidence,
-          ocrStatus: item.ocrStatus,
-        },
+        create: { fileId, page: item.page, ...fields },
+        update: fields,
       });
     }
+  }
+
+  /** Переводит указанные незавершённые (`pending`) страницы пачки в `failed` (#1246). */
+  async markPagesFailed(
+    fileId: string,
+    version: number,
+    pages: readonly number[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (pages.length === 0) return;
+    const db = tx ?? this.prisma;
+    await db.fileTextPage.updateMany({
+      where: { fileId, version, page: { in: [...pages] }, ocrStatus: 'pending' },
+      data: { ocrStatus: 'failed' },
+    });
   }
 
   /** Сохраняет сводную запись `file_text_extracts` (совместима с `#922` + поля OCR `#1246`). */
@@ -289,24 +293,11 @@ export class FileTextPagesRepository {
     return result;
   }
 
-  /** Помечает статус ошибки OCR в `file_text_extracts`, если запись уже существует. */
-  async markExtractFailed(fileId: string, errorMessage: string): Promise<void> {
+  /** Помечает статус ошибки OCR в `file_text_extracts` (с опциональным фильтром по версии). */
+  async markExtractFailed(fileId: string, errorMessage: string, version?: number): Promise<void> {
     await this.prisma.fileTextExtract.updateMany({
-      where: { fileId },
+      where: { fileId, ...(version !== undefined ? { version } : {}) },
       data: { ocrStatus: 'failed', ocrError: errorMessage.slice(0, 300) },
     });
   }
-}
-
-/** Вырезает короткий читаемый контекст вокруг найденной подстроки (для ILIKE fallback). */
-function buildSubstringSnippet(text: string, query: string): string {
-  const lowerText = text.toLowerCase();
-  const lowerQuery = query.toLowerCase();
-  const idx = lowerText.indexOf(lowerQuery);
-  if (idx < 0) return text.slice(0, 220).trim();
-  const start = Math.max(0, idx - 80);
-  const end = Math.min(text.length, idx + query.length + 120);
-  const prefix = start > 0 ? '…' : '';
-  const suffix = end < text.length ? '…' : '';
-  return `${prefix}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${suffix}`;
 }

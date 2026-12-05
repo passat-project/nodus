@@ -58,8 +58,30 @@ describe('OCR изображений on-demand и приватность FileAcc
     expect(res.pages).toEqual([
       { page: 1, text: 'Акт приёмки № 42', source: 'ocr', confidence: 0.96 },
     ]);
+    expect(ocr.recognizeImage).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(pagesRepo.upsertPages).toHaveBeenCalledOnce();
     expect(pagesRepo.saveExtractSummary).toHaveBeenCalledOnce();
+
+    // Проверка обрезки maxChars (60 000 знаков) и очистки C0 в синхронном ответе OCR
+    ocr.recognizeImage.mockResolvedValueOnce({
+      totalPages: 1,
+      elapsedMs: 120,
+      pages: [
+        {
+          page: 1,
+          text: `\u0000${'А'.repeat(70_000)}`,
+          confidence: 0.95,
+          rotation: 0,
+          error: null,
+        },
+      ],
+    });
+    const clipped = await service.extract(file.id, 'u1');
+    expect(clipped.truncated).toBe(true);
+    expect(clipped.chars).toBe(60_000);
+    expect(clipped.pages[0]?.text.includes('\u0000')).toBe(false);
 
     // Проверка перепроверки конфиденциальности ПОСЛЕ OCR
     office.resolveAccess

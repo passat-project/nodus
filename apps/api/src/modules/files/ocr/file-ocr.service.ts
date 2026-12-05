@@ -13,10 +13,12 @@ import {
   FileTextPagesRepository,
   type UpsertFileTextPageInput,
 } from '../text/file-text-pages.repository.js';
-import { detectOcrFileKind, magicMatchesImage, triagePageText } from '../text/file-text.triage.js';
+import { detectOcrFileKind, magicMatchesImage } from '../text/file-text.triage.js';
 import { FILE_OCR_CONFIG, priorityForSource, type FileOcrConfig } from './file-ocr.config.js';
 import {
   buildExtractSummaryFromPages,
+  classifyPdfPages,
+  cloneDuplicatePages,
   mapOcrResultPages,
   readStreamWithSha256,
   splitOcrChunks,
@@ -24,6 +26,7 @@ import {
 import {
   FileOcrQueue,
   type FileOcrChunkJobData,
+  type FileOcrJobData,
   type FileOcrTriageJobData,
 } from './file-ocr.queue.js';
 
@@ -74,13 +77,7 @@ export class FileOcrService {
     const dup = await this.pagesRepo.findReadyDuplicateBySha256(sha256, file.id);
     if (dup) {
       if (await this.abortIfDenied(file.id)) return;
-      const copied: UpsertFileTextPageInput[] = dup.pages.map((p) => ({
-        page: p.page,
-        text: p.text,
-        source: p.source === 'ocr' ? 'ocr' : 'native',
-        confidence: p.confidence,
-        ocrStatus: p.ocrStatus === 'ready' ? 'ready' : 'skipped',
-      }));
+      const copied = cloneDuplicatePages(dup.pages);
       await this.persistPages(file, kind, dup.totalPages, copied, sha256, true);
       this.logger.info(
         { fileId: file.id, version: file.version, reusedFrom: dup.fileId, pages: copied.length },
@@ -90,8 +87,7 @@ export class FileOcrService {
     }
 
     if (kind === 'image') {
-      if (!magicMatchesImage(buffer)) return;
-      if (await this.abortIfDenied(file.id)) return;
+      if (!magicMatchesImage(buffer) || (await this.abortIfDenied(file.id))) return;
       const pending: UpsertFileTextPageInput[] = [
         { page: 1, text: '', source: 'ocr', confidence: null, ocrStatus: 'pending' },
       ];
@@ -127,37 +123,14 @@ export class FileOcrService {
       return;
     }
 
-    // Гибридный PDF: сначала извлекаем нативный слой в worker_thread, затем постраничный triage.
+    // Гибридный PDF: нативный слой в worker_thread → постраничный triage → Fast-Track + хвост.
     const extracted = await extractAttachmentText(buffer, 'pdf', undefined, {
       maxPages: this.config.maxPages,
       maxChars: BG_EXTRACT_MAX_CHARS,
     });
     if (await this.abortIfDenied(file.id)) return;
 
-    const initialPages: UpsertFileTextPageInput[] = [];
-    const ocrNeeded: number[] = [];
-    for (const page of extracted.pages) {
-      const verdict = triagePageText(page.text);
-      if (verdict.needsOcr) {
-        ocrNeeded.push(page.page);
-        initialPages.push({
-          page: page.page,
-          text: '',
-          source: 'ocr',
-          confidence: null,
-          ocrStatus: 'pending',
-        });
-      } else {
-        initialPages.push({
-          page: page.page,
-          text: page.text,
-          source: 'native',
-          confidence: null,
-          ocrStatus: 'ready',
-        });
-      }
-    }
-
+    const { initialPages, ocrNeeded } = classifyPdfPages(extracted.pages);
     const totalPages = extracted.totalPages ?? initialPages.length;
     if (ocrNeeded.length === 0) {
       await this.persistPages(file, 'pdf', totalPages, initialPages, sha256, true);
@@ -168,32 +141,21 @@ export class FileOcrService {
     await this.persistPages(file, 'pdf', totalPages, initialPages, sha256, hasDigital);
 
     const plan = splitOcrChunks(ocrNeeded, this.config.fastTrackPages, this.config.chunkSize);
-    const highPriority = priorityForSource(this.config, job.sourceKind);
+    const base = {
+      fileId: file.id,
+      version: file.version,
+      fileKind: 'pdf' as const,
+      sourceKind: job.sourceKind,
+      contentSha256: sha256,
+    };
     if (plan.fastTrack.length > 0) {
       await this.queue.enqueueChunk(
-        {
-          fileId: file.id,
-          version: file.version,
-          fileKind: 'pdf',
-          pages: plan.fastTrack,
-          sourceKind: job.sourceKind,
-          contentSha256: sha256,
-        },
-        highPriority,
+        { ...base, pages: plan.fastTrack },
+        priorityForSource(this.config, job.sourceKind),
       );
     }
     for (const chunk of plan.tailChunks) {
-      await this.queue.enqueueChunk(
-        {
-          fileId: file.id,
-          version: file.version,
-          fileKind: 'pdf',
-          pages: chunk,
-          sourceKind: job.sourceKind,
-          contentSha256: sha256,
-        },
-        this.config.priorities.tail,
-      );
+      await this.queue.enqueueChunk({ ...base, pages: chunk }, this.config.priorities.tail);
     }
   }
 
@@ -209,16 +171,8 @@ export class FileOcrService {
 
     const result =
       job.fileKind === 'image'
-        ? await this.ocr.recognizeImage({
-            buffer,
-            filename: file.name,
-            mime: file.mime,
-          })
-        : await this.ocr.recognizePdfPages({
-            buffer,
-            filename: file.name,
-            pages: job.pages,
-          });
+        ? await this.ocr.recognizeImage({ buffer, filename: file.name, mime: file.mime })
+        : await this.ocr.recognizePdfPages({ buffer, filename: file.name, pages: job.pages });
 
     // Перепроверка приватности ПОСЛЕ долгого OCR: письмо могло стать конфиденциальным.
     if (await this.abortIfDenied(file.id)) return;
@@ -226,6 +180,7 @@ export class FileOcrService {
     const recognized = mapOcrResultPages(job.fileKind, job.pages, result.pages);
     const totalPages = result.totalPages > 0 ? result.totalPages : null;
     await this.txRunner.run(async (tx) => {
+      await this.pagesRepo.lockFile(file.id, tx);
       await this.pagesRepo.upsertPages(file.id, file.version, recognized, tx);
       const allPages = await this.pagesRepo.findByFileVersion(file.id, file.version, tx);
       const summary = buildExtractSummaryFromPages({
@@ -238,19 +193,7 @@ export class FileOcrService {
         ocrError: null,
       });
       await this.pagesRepo.saveExtractSummary(summary, tx);
-      await this.eventBus.emit(tx, FILE_EVENTS.TEXT_EXTRACTED, {
-        actorId: null,
-        aggregateType: 'file',
-        aggregateId: file.id,
-        payload: {
-          fileId: file.id,
-          version: file.version,
-          kind: job.fileKind,
-          ocrStatus: summary.ocrStatus,
-          pagesReady: allPages.filter((p) => p.ocrStatus === 'ready').length,
-          totalPages: summary.totalPages,
-        },
-      });
+      await this.emitExtracted(tx, file.id, file.version, job.fileKind, summary, allPages);
     });
 
     this.logger.info(
@@ -265,9 +208,39 @@ export class FileOcrService {
     );
   }
 
-  /** Фиксирует статус `failed` после исчерпания всех попыток BullMQ. */
-  async markFailed(fileId: string, reason: string): Promise<void> {
-    await this.pagesRepo.markExtractFailed(fileId, reason);
+  /**
+   * Фиксирует ошибку после исчерпания попыток BullMQ (#1246):
+   * - для `chunk` переводит в `failed` только страницы упавшей пачки и пересобирает
+   *   сводку (остальные готовые страницы сохраняются и не теряются);
+   * - для `triage` помечает `file_text_extracts` с фильтром по версии.
+   */
+  async markFailed(job: FileOcrJobData, reason: string): Promise<void> {
+    if (job.kind === 'triage') {
+      await this.pagesRepo.markExtractFailed(job.fileId, reason, job.version);
+      return;
+    }
+    await this.txRunner.run(async (tx) => {
+      await this.pagesRepo.lockFile(job.fileId, tx);
+      await this.pagesRepo.markPagesFailed(job.fileId, job.version, job.pages, tx);
+      const allPages = await this.pagesRepo.findByFileVersion(job.fileId, job.version, tx);
+      if (allPages.length === 0) {
+        await this.pagesRepo.markExtractFailed(job.fileId, reason, job.version);
+        return;
+      }
+      const summary = buildExtractSummaryFromPages({
+        fileId: job.fileId,
+        version: job.version,
+        kind: job.fileKind,
+        totalPages: allPages.length,
+        pages: allPages,
+        contentSha256: job.contentSha256,
+        ocrError: reason.slice(0, 300),
+      });
+      await this.pagesRepo.saveExtractSummary(summary, tx);
+      if (allPages.some((p) => p.ocrStatus === 'ready')) {
+        await this.emitExtracted(tx, job.fileId, job.version, job.fileKind, summary, allPages);
+      }
+    });
   }
 
   /** Проверяет существование, версию, карантин, размер и приватность файла. */
@@ -276,10 +249,9 @@ export class FileOcrService {
     expectedVersion?: number,
   ): Promise<FileObjectRow | null> {
     const file = await this.files.findById(fileId);
-    if (!file) return null;
-    if (expectedVersion !== undefined && file.version !== expectedVersion) return null;
-    if (file.scanStatus === 'infected') return null;
-    if (file.size <= 0 || file.size > this.config.maxFileBytes) return null;
+    if (!file || (expectedVersion !== undefined && file.version !== expectedVersion)) return null;
+    if (file.scanStatus === 'infected' || file.size <= 0 || file.size > this.config.maxFileBytes)
+      return null;
     if (await this.abortIfDenied(file.id)) return null;
     return file;
   }
@@ -313,19 +285,31 @@ export class FileOcrService {
       });
       await this.pagesRepo.saveExtractSummary(summary, tx);
       if (!emitEvent) return;
-      await this.eventBus.emit(tx, FILE_EVENTS.TEXT_EXTRACTED, {
-        actorId: null,
-        aggregateType: 'file',
-        aggregateId: file.id,
-        payload: {
-          fileId: file.id,
-          version: file.version,
-          kind,
-          ocrStatus: summary.ocrStatus,
-          pagesReady: pages.filter((p) => p.ocrStatus === 'ready').length,
-          totalPages: summary.totalPages,
-        },
-      });
+      await this.emitExtracted(tx, file.id, file.version, kind, summary, pages);
     });
+  }
+
+  /** Публикует доменное событие `file.text_extracted` через outbox (I9). */
+  private async emitExtracted(
+    tx: Parameters<EventBus['emit']>[0],
+    fileId: string,
+    version: number,
+    kind: 'pdf' | 'docx' | 'image',
+    summary: { ocrStatus: string; totalPages: number | null },
+    pages: readonly { ocrStatus: string }[],
+  ): Promise<void> {
+    await this.eventBus.emit(
+      tx,
+      FILE_EVENTS.TEXT_EXTRACTED,
+      {
+        fileId,
+        version,
+        kind,
+        ocrStatus: summary.ocrStatus,
+        pagesReady: pages.filter((p) => p.ocrStatus === 'ready').length,
+        totalPages: summary.totalPages,
+      },
+      { actorId: null, aggregateType: 'file', aggregateId: fileId },
+    );
   }
 }

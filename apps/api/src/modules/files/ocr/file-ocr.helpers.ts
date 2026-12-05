@@ -9,9 +9,51 @@ import type {
   SaveFileTextExtractInput,
   UpsertFileTextPageInput,
 } from '../text/file-text-pages.repository.js';
+import { triagePageText } from '../text/file-text.triage.js';
 
 /** Потолок знаков в JSONB-сводке `file_text_extracts.pages` (полный текст лежит в `file_text_pages`). */
 export const SUMMARY_JSON_MAX_CHARS = 120_000;
+
+/** Копирует страницы уже распознанного дубликата (SHA-256) в записи для нового файла. */
+export function cloneDuplicatePages(pages: readonly FileTextPageRow[]): UpsertFileTextPageInput[] {
+  return pages.map((p) => ({
+    page: p.page,
+    text: p.text,
+    source: p.source === 'ocr' ? 'ocr' : 'native',
+    confidence: p.confidence,
+    ocrStatus: p.ocrStatus === 'ready' ? 'ready' : 'skipped',
+  }));
+}
+
+/** Классифицирует страницы нативного PDF через `triagePageText`: цифровые (`ready`) vs сканы (`pending`). */
+export function classifyPdfPages(pages: readonly { page: number; text: string }[]): {
+  initialPages: UpsertFileTextPageInput[];
+  ocrNeeded: number[];
+} {
+  const initialPages: UpsertFileTextPageInput[] = [];
+  const ocrNeeded: number[] = [];
+  for (const page of pages) {
+    if (triagePageText(page.text).needsOcr) {
+      ocrNeeded.push(page.page);
+      initialPages.push({
+        page: page.page,
+        text: '',
+        source: 'ocr',
+        confidence: null,
+        ocrStatus: 'pending',
+      });
+    } else {
+      initialPages.push({
+        page: page.page,
+        text: page.text,
+        source: 'native',
+        confidence: null,
+        ocrStatus: 'ready',
+      });
+    }
+  }
+  return { initialPages, ocrNeeded };
+}
 
 /** Преобразует ответ `OcrProvider` в пачку страниц для `file_text_pages` (недостающие PDF-страницы → `failed`). */
 export function mapOcrResultPages(

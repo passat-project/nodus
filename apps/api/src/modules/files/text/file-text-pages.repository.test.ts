@@ -9,8 +9,10 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
   let prisma: {
     fileTextPage: {
       findMany: ReturnType<typeof vi.fn>;
+      count: ReturnType<typeof vi.fn>;
       deleteMany: ReturnType<typeof vi.fn>;
       upsert: ReturnType<typeof vi.fn>;
+      updateMany: ReturnType<typeof vi.fn>;
     };
     fileTextExtract: {
       upsert: ReturnType<typeof vi.fn>;
@@ -19,6 +21,7 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
       updateMany: ReturnType<typeof vi.fn>;
     };
     $queryRaw: ReturnType<typeof vi.fn>;
+    $executeRaw: ReturnType<typeof vi.fn>;
   };
   let repo: FileTextPagesRepository;
 
@@ -26,8 +29,10 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
     prisma = {
       fileTextPage: {
         findMany: vi.fn(async () => []),
+        count: vi.fn(async () => 2),
         deleteMany: vi.fn(async () => ({ count: 1 })),
         upsert: vi.fn(async () => undefined),
+        updateMany: vi.fn(async () => ({ count: 1 })),
       },
       fileTextExtract: {
         upsert: vi.fn(async () => undefined),
@@ -36,6 +41,7 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       $queryRaw: vi.fn(async () => []),
+      $executeRaw: vi.fn(async () => 1),
     };
     repo = new FileTextPagesRepository(prisma as never);
   });
@@ -46,12 +52,31 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
     expect(prisma.fileTextPage.findMany).toHaveBeenCalledTimes(2);
 
     await repo.upsertPages('f1', 2, [
-      { page: 1, text: 'Текст', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
+      {
+        page: 1,
+        text: 'Текст\u0000 с \u0001маркерами\u0002\nстрока',
+        source: 'ocr',
+        confidence: 0.95,
+        ocrStatus: 'ready',
+      },
     ]);
     expect(prisma.fileTextPage.deleteMany).toHaveBeenCalledWith({
       where: { fileId: 'f1', version: { not: 2 } },
     });
-    expect(prisma.fileTextPage.upsert).toHaveBeenCalledOnce();
+    expect(prisma.fileTextPage.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ text: 'Текст с маркерами\nстрока' }),
+      }),
+    );
+
+    expect(await repo.countByFileVersion('f1', 2)).toBe(2);
+    await repo.markPagesFailed('f1', 2, [3, 4]);
+    expect(prisma.fileTextPage.updateMany).toHaveBeenCalledWith({
+      where: { fileId: 'f1', version: 2, page: { in: [3, 4] }, ocrStatus: 'pending' },
+      data: { ocrStatus: 'failed' },
+    });
+    await repo.lockFile('f1', prisma as never);
+    expect(prisma.$executeRaw).toHaveBeenCalledOnce();
 
     await repo.saveExtractSummary({
       fileId: 'f1',

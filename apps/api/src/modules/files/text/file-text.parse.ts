@@ -179,11 +179,15 @@ function itemText(item: unknown): string {
 }
 
 function normalizePage(text: string): string {
-  return text
-    .slice(0, FILE_TEXT_LIMITS.maxPageChars)
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return (
+    text
+      .slice(0, FILE_TEXT_LIMITS.maxPageChars)
+      // eslint-disable-next-line no-control-regex -- защита PostgreSQL UTF-8 от \u0000 и поиска от маркеров \u0001/\u0002
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
 }
 
 async function extractDocx(

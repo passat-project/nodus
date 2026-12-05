@@ -9,7 +9,14 @@ import { z } from 'zod';
 export const FILE_EVENTS = {
   VERSION_CREATED: 'file.version_created',
   TEXT_EXTRACTED: 'file.text_extracted',
+  OCR_REQUESTED: 'file.ocr_requested',
 } as const;
+
+export const fileOcrRequestedPayloadSchema = z.object({
+  fileId: z.uuid(),
+  sourceKind: z.enum(['letter', 'document']),
+});
+export type FileOcrRequestedPayload = z.infer<typeof fileOcrRequestedPayloadSchema>;
 
 export const fileVersionCreatedPayloadSchema = z.object({
   fileId: z.uuid(),
