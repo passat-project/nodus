@@ -285,6 +285,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
       authorId: row.authorId,
       participantIds: [],
       attachmentFileIds,
+      chunkMarkdown: row.contentMarkdown,
       confidential: false,
       registered: true,
       aclKind: 'kb',

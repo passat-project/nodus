@@ -30,11 +30,26 @@ export class SearchIndexRunner {
     const payload = event.payload;
     switch (event.type) {
       case TASK_EVENTS.CREATED:
-      case TASK_EVENTS.UPDATED:
       case TASK_EVENTS.ASSIGNED:
       case TASK_EVENTS.PARTICIPANTS_CHANGED:
-      case TASK_EVENTS.DELETED:
         return this.one('task', text(payload['taskId']));
+
+      case TASK_EVENTS.UPDATED:
+      case TASK_EVENTS.DELETED: {
+        const taskId = text(payload['taskId']);
+        if (!taskId) return;
+        await this.index.indexIds('task', [taskId]);
+        const changedFields = stringArray(payload['fields']);
+        // ADR-0050 (#1251): удаление или пометка задачи конфиденциальной сносит чанки её беседы.
+        if (
+          event.type === TASK_EVENTS.DELETED ||
+          payload['confidential'] === true ||
+          changedFields.includes('confidential')
+        ) {
+          await this.index.indexMessagesByTask(taskId);
+        }
+        return;
+      }
 
       // Правка вопроса/вариантов опроса меняет текст сообщения в индексе.
       case CHAT_EVENTS.MESSAGE_SENT:
@@ -59,12 +74,14 @@ export class SearchIndexRunner {
         const letterId = text(payload['letterId']);
         if (!letterId) return;
         await this.index.indexIds('letter', [letterId]);
-        // ADR-0050 (#1250): смена конфиденциальности или удаление письма переиндексирует
-        // сообщения беседы письма, чтобы очистить `attachment_file_ids` и OCR-выдержки.
+        // ADR-0050 (#1250, #1251): смена конфиденциальности или удаление письма переиндексирует
+        // сообщения беседы письма и синхронно удаляет чанки вложений по fileIds.
         if (
           event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
           payload['confidential'] === true
         ) {
+          const fileIds = stringArray(payload['fileIds']);
+          if (fileIds.length > 0) await this.index.removeByFileIds(fileIds);
           await this.index.indexMessagesByLetter(letterId);
         }
         return;

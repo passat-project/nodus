@@ -15,7 +15,13 @@ const VALID_SHA256_DIGEST = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 const VALID_OWN_TAG = /^[^/@\s]+$/;
 
 /** Префиксы наших собственных образов, собираемых в `images.yml` только по тегу релиза. */
-const OWN_IMAGE_SUFFIXES = ['/nodus-web:', '/nodus-api:', '/nodus-gateway:', '/nodus-ocr:'];
+const OWN_IMAGE_SUFFIXES = [
+  '/nodus-web:',
+  '/nodus-api:',
+  '/nodus-gateway:',
+  '/nodus-ocr:',
+  '/nodus-postgres:',
+];
 
 /** Переменные окружения, указывающие путь кэша моделей внутри контейнера. */
 const CACHE_DIR_ENV_KEYS = ['MODEL_CACHE_DIR', 'HF_HOME', 'TORCH_HOME'];
@@ -37,6 +43,7 @@ export const REQUIRED_COMPOSE_PROFILES = [
   ['office', 'tunnel'],
   ['office', 'tunnel', 'ai-stt'],
   ['office', 'tunnel', 'ai-stt', 'ai-ocr'],
+  ['office', 'tunnel', 'ai-stt', 'ai-ocr', 'ai-search'],
 ];
 
 /** Контейнеры core-смока, наличие которых на хосте запрещает запуск деструктивного `--smoke`. */
@@ -83,6 +90,9 @@ export function buildSyntheticComposeEnv(repoRoot) {
     STT_AUTH_TOKEN: 'ci-compose-check-stt-auth-token-32',
     OCR_ENABLED: 'true',
     OCR_AUTH_TOKEN: 'ci-compose-check-ocr-auth-token-32',
+    SEARCH_SEMANTIC_ENABLED: 'true',
+    EMBEDDING_API_KEY: 'ci-compose-check-embed-token-32',
+    RERANKER_API_KEY: 'ci-compose-check-rerank-token-32',
   };
 }
 

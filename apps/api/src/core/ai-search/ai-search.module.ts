@@ -1,0 +1,137 @@
+import { Global, Logger, Module } from '@nestjs/common';
+
+import { EMBEDDING_PROVIDER, type EmbeddingProvider } from '../ports/embedding-provider.port.js';
+import { RERANKER_PROVIDER, type RerankerProvider } from '../ports/reranker-provider.port.js';
+import { HttpLlamaRerankerProvider } from './http-llama-reranker.provider.js';
+import { HttpOpenAiEmbeddingProvider } from './http-openai-embedding.provider.js';
+import { NoopEmbeddingProvider } from './noop-embedding.provider.js';
+import { NoopRerankerProvider } from './noop-reranker.provider.js';
+
+const DEFAULT_EMBEDDING_URL = 'http://nodus-embed:8081';
+const DEFAULT_EMBEDDING_MODEL = 'Qwen3-Embedding-4B-Q4_K_M';
+const DEFAULT_EMBEDDING_DIM = 1024;
+const DEFAULT_EMBEDDING_INSTRUCTION =
+  'Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\nQuery: ';
+const DEFAULT_EMBEDDING_TIMEOUT_MS = 15_000;
+const DEFAULT_EMBEDDING_BATCH_SIZE = 32;
+
+const DEFAULT_RERANKER_URL = 'http://nodus-rerank:8082';
+const DEFAULT_RERANKER_MODEL = 'bge-reranker-v2-m3-Q8_0';
+const DEFAULT_RERANKER_TIMEOUT_MS = 3_000;
+
+/** Разбирает булевый env-флаг с поддержкой 1/true/yes/on. */
+function parseBoolEnv(raw: string | undefined): boolean {
+  if (!raw) return false;
+  return ['1', 'true', 'yes', 'on'].includes(raw.trim().toLowerCase());
+}
+
+/** Разбирает целое число из env в пределах [min, max]. */
+function parseIntEnv(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  const int = Math.trunc(num);
+  return int >= min && int <= max ? int : fallback;
+}
+
+/** Проверяет, что URL использует безопасную схему http:// или https:// (защита от file://, ftp:// и т.п.). */
+function assertHttpUrl(rawUrl: string, envName: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`${envName}: некорректный URL`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`${envName}: допустимы только схемы http:// или https://`);
+  }
+  return rawUrl;
+}
+
+/** Извлекает только `origin` (scheme + host + port) для безопасного стартового лога без секретов. */
+function safeOrigin(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
+/** Фабрика `EMBEDDING_PROVIDER`: при `SEARCH_SEMANTIC_ENABLED=false` возвращает `NoopEmbeddingProvider`. */
+export function createEmbeddingProvider(
+  env: NodeJS.ProcessEnv = process.env,
+  logger: Pick<Logger, 'log'> = new Logger('AiSearchModule'),
+): EmbeddingProvider {
+  const model = env.EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL;
+  const dimensions = parseIntEnv(env.EMBEDDING_DIM, DEFAULT_EMBEDDING_DIM, 64, 4096);
+  if (!parseBoolEnv(env.SEARCH_SEMANTIC_ENABLED)) {
+    return new NoopEmbeddingProvider(model, dimensions);
+  }
+  const baseUrl = assertHttpUrl(
+    env.EMBEDDING_BASE_URL?.trim() || DEFAULT_EMBEDDING_URL,
+    'EMBEDDING_BASE_URL',
+  );
+  const apiKey = env.EMBEDDING_API_KEY?.trim() || undefined;
+  const queryInstruction =
+    env.EMBEDDING_QUERY_INSTRUCTION?.trim() !== '' && env.EMBEDDING_QUERY_INSTRUCTION !== undefined
+      ? env.EMBEDDING_QUERY_INSTRUCTION
+      : DEFAULT_EMBEDDING_INSTRUCTION;
+  const timeoutMs = parseIntEnv(
+    env.EMBEDDING_TIMEOUT_MS,
+    DEFAULT_EMBEDDING_TIMEOUT_MS,
+    1_000,
+    120_000,
+  );
+  const batchSize = parseIntEnv(env.EMBEDDING_BATCH_SIZE, DEFAULT_EMBEDDING_BATCH_SIZE, 1, 128);
+  logger.log(
+    `Локальные эмбеддинги включены: ${safeOrigin(baseUrl)} (model=${model}, dim=${dimensions}, batch=${batchSize})`,
+  );
+  return new HttpOpenAiEmbeddingProvider({
+    baseUrl,
+    apiKey,
+    model,
+    dimensions,
+    queryInstruction,
+    timeoutMs,
+    batchSize,
+  });
+}
+
+/** Фабрика `RERANKER_PROVIDER`: при `SEARCH_SEMANTIC_ENABLED=false` возвращает `NoopRerankerProvider`. */
+export function createRerankerProvider(
+  env: NodeJS.ProcessEnv = process.env,
+  logger: Pick<Logger, 'log'> = new Logger('AiSearchModule'),
+): RerankerProvider {
+  const model = env.RERANKER_MODEL?.trim() || DEFAULT_RERANKER_MODEL;
+  if (!parseBoolEnv(env.SEARCH_SEMANTIC_ENABLED)) {
+    return new NoopRerankerProvider(model);
+  }
+  const baseUrl = assertHttpUrl(
+    env.RERANKER_BASE_URL?.trim() || DEFAULT_RERANKER_URL,
+    'RERANKER_BASE_URL',
+  );
+  const apiKey = env.RERANKER_API_KEY?.trim() || undefined;
+  const timeoutMs = parseIntEnv(env.RERANKER_TIMEOUT_MS, DEFAULT_RERANKER_TIMEOUT_MS, 500, 30_000);
+  logger.log(
+    `Локальный реранкер включён: ${safeOrigin(baseUrl)} (model=${model}, timeout=${timeoutMs}ms)`,
+  );
+  return new HttpLlamaRerankerProvider({
+    baseUrl,
+    apiKey,
+    model,
+    timeoutMs,
+  });
+}
+
+/**
+ * Глобальный core-модуль провайдеров семантического поиска (#1251, ADR-0062, I11/I13):
+ * экспортирует `EMBEDDING_PROVIDER` и `RERANKER_PROVIDER` для `search`, `kb` и `assistant`.
+ */
+@Global()
+@Module({
+  providers: [
+    { provide: EMBEDDING_PROVIDER, useFactory: () => createEmbeddingProvider() },
+    { provide: RERANKER_PROVIDER, useFactory: () => createRerankerProvider() },
+  ],
+  exports: [EMBEDDING_PROVIDER, RERANKER_PROVIDER],
+})
+export class AiSearchModule {}

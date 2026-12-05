@@ -11,6 +11,7 @@ import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type {
   SearchScanCursor,
   SearchScanPage,
@@ -30,7 +31,7 @@ const messageSelect = {
   deletedAt: true,
   obliterated: true,
   conversation: {
-    select: { type: true, letterId: true },
+    select: { type: true, letterId: true, taskId: true },
   },
   attachments: {
     select: { fileId: true, name: true, kind: true, mime: true, transcriptText: true },
@@ -58,6 +59,7 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     private readonly prisma: PrismaService,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
   ) {}
 
   /** Переиндексация сообщений чата, к которым прикреплён файл после завершения OCR (#1250). */
@@ -73,6 +75,15 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
   async loadByLetter(letterId: string): Promise<SearchSourceDocument[]> {
     const rows = await this.prisma.message.findMany({
       where: { conversation: { type: 'letter', letterId } },
+      select: messageSelect,
+    });
+    return this.toDocumentsBatch(rows);
+  }
+
+  /** Переиндексация сообщений беседы задачи при смене конфиденциальности или удалении (ADR-0050, #1251). */
+  async loadByTask(taskId: string): Promise<SearchSourceDocument[]> {
+    const rows = await this.prisma.message.findMany({
+      where: { conversation: { type: 'task', taskId } },
       select: messageSelect,
     });
     return this.toDocumentsBatch(rows);
@@ -109,7 +120,7 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Батчево загружает статус конфиденциальности писем и выдержки OCR вложений (без N+1). */
+  /** Батчево загружает статус конфиденциальности писем/задач и выдержки OCR вложений (без N+1). */
   private async toDocumentsBatch(rows: readonly MessageRow[]): Promise<SearchSourceDocument[]> {
     const letterIds = [
       ...new Set(
@@ -118,10 +129,21 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
           .filter((id): id is string => typeof id === 'string' && id.length > 0),
       ),
     ];
-    const confidentialLetters =
+    const taskIds = [
+      ...new Set(
+        rows
+          .map((row) => (row.conversation?.type === 'task' ? row.conversation.taskId : null))
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    ];
+    const [confidentialLetters, confidentialTasks] = await Promise.all([
       this.letterChat && letterIds.length > 0
-        ? await this.letterChat.textDeniedLetterIds(letterIds)
-        : new Set<string>();
+        ? this.letterChat.textDeniedLetterIds(letterIds)
+        : Promise.resolve(new Set<string>()),
+      this.taskChat?.confidentialTaskIds && taskIds.length > 0
+        ? this.taskChat.confidentialTaskIds(taskIds)
+        : Promise.resolve(new Set<string>()),
+    ]);
 
     const ocrFileIds = [
       ...new Set(
@@ -129,7 +151,10 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
           .filter((row) => {
             if (row.deletedAt !== null || row.obliterated) return false;
             const lid = row.conversation?.type === 'letter' ? row.conversation.letterId : null;
-            return !lid || !confidentialLetters.has(lid);
+            if (lid && confidentialLetters.has(lid)) return false;
+            const tid = row.conversation?.type === 'task' ? row.conversation.taskId : null;
+            if (tid && confidentialTasks.has(tid)) return false;
+            return true;
           })
           .flatMap((row) => collectOcrAttachmentFileIds(row.attachments)),
       ),
@@ -141,7 +166,9 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     const excerpts = new Map<string, string>(
       excerptRows.map((entry) => [entry.fileId, entry.excerpt]),
     );
-    return rows.flatMap((row) => toDocuments(row, excerpts, confidentialLetters));
+    return rows.flatMap((row) =>
+      toDocuments(row, excerpts, confidentialLetters, confidentialTasks),
+    );
   }
 }
 
@@ -169,14 +196,18 @@ function toDocuments(
   row: MessageRow,
   excerpts: ReadonlyMap<string, string>,
   confidentialLetters: ReadonlySet<string>,
+  confidentialTasks: ReadonlySet<string>,
 ): SearchSourceDocument[] {
   if (row.deletedAt !== null || row.obliterated) {
     const at = row.deletedAt ?? row.editedAt ?? row.createdAt;
     return [{ type: 'message', id: row.id, deleted: true, sourceUpdatedAt: at }];
   }
   const letterId = row.conversation?.type === 'letter' ? row.conversation.letterId : null;
-  const isConfidential = letterId !== null && confidentialLetters.has(letterId);
-  // ADR-0050: для сообщений чата конфиденциального письма OCR-текст вложений и
+  const taskId = row.conversation?.type === 'task' ? row.conversation.taskId : null;
+  const isConfidential =
+    (letterId !== null && confidentialLetters.has(letterId)) ||
+    (taskId !== null && confidentialTasks.has(taskId));
+  // ADR-0050: для сообщений чата конфиденциального письма или задачи OCR-текст вложений и
   // `attachmentFileIds` полностью исключаются из индекса поиска.
   const attachmentFileIds = isConfidential ? [] : collectOcrAttachmentFileIds(row.attachments);
   const transcripts = row.attachments
@@ -185,6 +216,7 @@ function toDocuments(
   const attachmentTexts = attachmentFileIds
     .map((fileId) => excerpts.get(fileId))
     .filter((value): value is string => Boolean(value));
+  const primaryText = [row.text, ...transcripts].filter(Boolean).join('\n');
   const body = [
     row.text,
     ...transcripts,
@@ -218,6 +250,7 @@ function toDocuments(
       authorId: row.authorId,
       participantIds: [],
       attachmentFileIds,
+      chunkPrimaryText: primaryText,
       confidential: isConfidential,
       registered: true,
       aclKind: 'conversation',

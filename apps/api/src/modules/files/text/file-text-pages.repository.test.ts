@@ -135,7 +135,7 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
       { fileId: 'f1', text: 'Первая страница' },
       { fileId: 'f1', text: 'Вторая страница' },
     ]);
-    const reader = new FileTextReaderProvider(repo);
+    const reader = new FileTextReaderProvider(repo, prisma as never);
     const excerpts = await reader.excerpts(['f1'], 100);
     expect(excerpts).toEqual([{ fileId: 'f1', excerpt: 'Первая страница\nВторая страница' }]);
   });

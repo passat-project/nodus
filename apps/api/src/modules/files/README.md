@@ -48,9 +48,9 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
 - Метаданные файлов для чужих DTO — порт **`FILE_OBJECT_READER`**
   (`core/ports/file-object-reader.port.ts`, #55): имя/mime/размер пачкой;
   содержимое — по подписи `SignedUrlService` после проверки видимости.
-- Выжимки извлечённого и распознанного (OCR) текста первых страниц — порт
-  **`FILE_TEXT_READER`** (`core/ports/file-text-reader.port.ts`, #1246, #1250) для
-  `LetterSearchSourceProvider`, `MessageSearchSourceProvider` и `KbSearchSourceProvider`.
+- Выжимки (`excerpts`) и полные готовые страницы (`readyPages` для чанкинга `search_chunks`, #1251) извлечённого и распознанного (OCR) текста — порт
+  **`FILE_TEXT_READER`** (`core/ports/file-text-reader.port.ts`, #1246, #1250, #1251) для
+  `LetterSearchSourceProvider`, `MessageSearchSourceProvider`, `KbSearchSourceProvider` и `SearchEmbedService`; очистка кэша текста при смене конфиденциальности — порт **`FILE_TEXT_PURGER`** (#1250).
 - **Локальный OCR и постраничный текст (#1246, #1250, профиль `ai-ocr`, I11/I13):**
   - Порт **`OCR_PROVIDER`** (`core/ocr/`, `HttpRapidOcrProvider` поверх
     `infra/ocr/` на RapidOCR PP-OCRv5 ONNX + `NoopOcrProvider` при

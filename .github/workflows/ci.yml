@@ -349,11 +349,14 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -453,11 +456,14 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -718,11 +724,14 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -851,11 +860,14 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus_night
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-

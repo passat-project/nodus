@@ -46,6 +46,20 @@ function isValidTimeZone(value: string): boolean {
   }
 }
 
+/** Пустая строка из compose (`${VAR:-}`) трактуется как undefined (#580). */
+const emptyToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+/** Проверяет, что строка является http:// или https:// URL (защита от file://, ftp:// и т.п.). */
+function isHttpUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Валидация env при старте (config-no-secrets: fail-fast, без секретов в коде).
  * Вызывается в main.ts до создания приложения: кривое окружение = понятная
@@ -273,12 +287,51 @@ const envSchema = z
     /** Настраиваемый приоритет BullMQ для картинок/скриншотов чатов (только при простое, #1250). */
     OCR_PRIORITY_CHAT_IMAGE: z.coerce.number().int().min(1).max(100).default(20),
     /** Флаг включения фонового OCR для вложений чатов без отключения писем и БЗ (#1250). */
-    OCR_CHAT_ENABLED: z
+    OCR_CHAT_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()).default(true),
+    /** Включает локальный семантический поиск и фоновую векторизацию `search_chunks` (#1251). */
+    SEARCH_SEMANTIC_ENABLED: z
+      .preprocess(emptyToUndefined, z.stringbool().optional())
+      .default(false),
+    /** Базовый URL OpenAI-совместимого сервиса эмбеддингов (`nodus-embed` в `nodus_internal`). */
+    EMBEDDING_BASE_URL: z
       .preprocess(
-        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-        z.stringbool().optional(),
+        emptyToUndefined,
+        z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
       )
-      .default(true),
+      .default('http://nodus-embed:8081'),
+    /** Опциональный Bearer-ключ для сервиса эмбеддингов (пусто = без заголовка в `nodus_internal`, если задан — ≥ 16 символов). */
+    EMBEDDING_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
+    /** Имя активной модели эмбеддингов (пишется в `search_chunks.embedding_model`). */
+    EMBEDDING_MODEL: z
+      .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
+      .default('Qwen3-Embedding-4B-Q4_K_M'),
+    /** Размерность вектора Matryoshka (фиксирована `1024` под `vector(1024)`). */
+    EMBEDDING_DIM: z.coerce.number().int().min(64).max(4096).default(1024),
+    /** Инструкция Qwen3-Embedding, добавляемая ТОЛЬКО на запросах (`embedQuery`), не на документах. */
+    EMBEDDING_QUERY_INSTRUCTION: z
+      .preprocess(emptyToUndefined, z.string().max(1000).optional())
+      .default(
+        'Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\\nQuery: ',
+      ),
+    /** Таймаут одного батч-запроса эмбеддингов (мс). */
+    EMBEDDING_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(15_000),
+    /** Максимальное число чанков в одном HTTP-вызове `/v1/embeddings`. */
+    EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(128).default(32),
+    /** Базовый URL локального кросс-энкодера реранкера (`nodus-rerank` в `nodus_internal`). */
+    RERANKER_BASE_URL: z
+      .preprocess(
+        emptyToUndefined,
+        z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
+      )
+      .default('http://nodus-rerank:8082'),
+    /** Опциональный Bearer-ключ для сервиса реранкера (если задан — ≥ 16 символов). */
+    RERANKER_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
+    /** Имя модели кросс-энкодера (`BAAI/bge-reranker-v2-m3`, encoder-only, Apache 2.0). */
+    RERANKER_MODEL: z
+      .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
+      .default('bge-reranker-v2-m3-Q8_0'),
+    /** Таймаут реранкера в горячем пути `Ctrl+K` (мс; с graceful fallback). */
+    RERANKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(3_000),
   })
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',
