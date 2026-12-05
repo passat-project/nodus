@@ -115,6 +115,8 @@ describe('индексатор поисковой проекции (#952)', () =
     const chunksRepo = {
       deleteBySource: vi.fn().mockResolvedValue(1),
       deleteBySpace: vi.fn().mockResolvedValue(3),
+      deleteByFileIds: vi.fn().mockResolvedValue(2),
+      deleteStaleAttachmentChunks: vi.fn().mockResolvedValue(0),
     };
     const embedQueue = { enqueueSource: vi.fn().mockResolvedValue(true) };
     const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
@@ -127,6 +129,11 @@ describe('индексатор поисковой проекции (#952)', () =
     );
 
     await service.indexIds('task', ['1', '2', '3']);
+    expect(chunksRepo.deleteStaleAttachmentChunks).toHaveBeenCalledWith(
+      'task',
+      '11111111-1111-4111-8111-111111111111',
+      [],
+    );
     expect(embedQueue.enqueueSource).toHaveBeenCalledWith(
       'task',
       '11111111-1111-4111-8111-111111111111',
@@ -144,5 +151,26 @@ describe('индексатор поисковой проекции (#952)', () =
     await service.removeBySpace('space-1');
     expect(chunksRepo.deleteBySpace).toHaveBeenCalledWith('space-1');
     expect(repository.removeBySpace).toHaveBeenCalledWith('space-1');
+
+    await service.removeByFileIds(['f-1']);
+    expect(chunksRepo.deleteByFileIds).toHaveBeenCalledWith(['f-1']);
+
+    // Полный скан ставит задачи с низким приоритетом backfill (10).
+    const scanProvider = {
+      scan: vi.fn().mockResolvedValueOnce({ rows: [sourceRow()], next: null }),
+    } as unknown as SearchSourceProvider;
+    const scanService = new SearchIndexService(
+      repository as never,
+      { get: () => scanProvider } as never,
+      logger as never,
+      chunksRepo as never,
+      embedQueue as never,
+    );
+    await scanService.scan('task');
+    expect(embedQueue.enqueueSource).toHaveBeenLastCalledWith(
+      'task',
+      '11111111-1111-4111-8111-111111111111',
+      10,
+    );
   });
 });

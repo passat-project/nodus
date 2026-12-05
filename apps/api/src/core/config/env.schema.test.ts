@@ -195,13 +195,26 @@ describe('validateEnv', () => {
       expect(env.RERANKER_TIMEOUT_MS).toBe(3_000);
     });
 
-    it('отклоняет небезопасные схемы URL для EMBEDDING_BASE_URL и RERANKER_BASE_URL', () => {
+    it('отклоняет небезопасные схемы URL и слишком короткие ключи (< 16) для ai-search', () => {
       expect(() => validateEnv({ ...VALID, EMBEDDING_BASE_URL: 'file:///etc/passwd' })).toThrow(
         /EMBEDDING_BASE_URL/,
       );
       expect(() => validateEnv({ ...VALID, RERANKER_BASE_URL: 'ftp://internal:8082' })).toThrow(
         /RERANKER_BASE_URL/,
       );
+      expect(() => validateEnv({ ...VALID, EMBEDDING_API_KEY: 'too-short' })).toThrow(
+        /EMBEDDING_API_KEY/,
+      );
+      expect(() => validateEnv({ ...VALID, RERANKER_API_KEY: 'short-key' })).toThrow(
+        /RERANKER_API_KEY/,
+      );
+      const ok = validateEnv({
+        ...VALID,
+        EMBEDDING_API_KEY: 'embed-secret-token-min-16-chars',
+        RERANKER_API_KEY: 'rerank-secret-token-min-16-chars',
+      });
+      expect(ok.EMBEDDING_API_KEY).toBe('embed-secret-token-min-16-chars');
+      expect(ok.RERANKER_API_KEY).toBe('rerank-secret-token-min-16-chars');
     });
   });
 });

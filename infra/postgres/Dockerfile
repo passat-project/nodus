@@ -9,14 +9,17 @@
 FROM postgres:18-alpine AS builder
 
 ARG PGVECTOR_VERSION=v0.8.7
+ARG PGVECTOR_COMMIT=f37c13f68b57d2c3472b2214fbcff699d6d34876
 
 # Собираем pgvector чистым GCC без LLVM bitcode (`with_llvm=no`): сборка занимает ~25 с
 # и не тянет 200 МБ clang/llvm; `OPTFLAGS=""` отключает `-march=native` ради переносимости CPU.
+# Проверяем точный commit SHA тега (supply-chain пиннинг).
 RUN apk add --no-cache \
       git \
       build-base \
   && git clone --depth 1 --branch "${PGVECTOR_VERSION}" https://github.com/pgvector/pgvector.git /tmp/pgvector \
   && cd /tmp/pgvector \
+  && test "$(git rev-parse HEAD)" = "${PGVECTOR_COMMIT}" \
   && make OPTFLAGS="" with_llvm=no \
   && make install with_llvm=no \
   && rm -rf /tmp/pgvector

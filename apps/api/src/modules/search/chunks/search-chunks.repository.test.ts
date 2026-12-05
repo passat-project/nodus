@@ -59,16 +59,20 @@ describe('SearchChunksRepository (#1251)', () => {
     expect(await repo.deleteBySource('letter', '11111111-1111-4111-8111-111111111111')).toBe(2);
     expect(await repo.deleteByFileIds([])).toBe(0);
     expect(await repo.deleteByFileIds(['f-1', 'f-1'])).toBe(2);
+    expect(
+      await repo.deleteStaleAttachmentChunks('letter', '11111111-1111-4111-8111-111111111111', []),
+    ).toBe(2);
+    expect(
+      await repo.deleteStaleAttachmentChunks('letter', '11111111-1111-4111-8111-111111111111', [
+        'f-1',
+      ]),
+    ).toBe(2);
     expect(await repo.deleteBySpace('space-1')).toBe(2);
   });
 
-  it('searchKbChunksByVector выставляет iterative_scan и ef_search в транзакции и маппит строки', async () => {
-    const executedUnsafe: string[] = [];
+  it('searchKbChunksByVector выставляет set_config (iterative_scan/ef_search) и устойчив к NaN', async () => {
     const tx = {
-      $executeRawUnsafe: vi.fn(async (sql: string) => {
-        executedUnsafe.push(sql);
-        return 0;
-      }),
+      $executeRaw: vi.fn(async () => 0),
       $queryRaw: vi.fn(async () => [
         {
           page_id: 'p-1',
@@ -92,14 +96,12 @@ describe('SearchChunksRepository (#1251)', () => {
     const hits = await repo.searchKbChunksByVector({
       queryVector: [1, 0],
       spaceIds: ['s-1'],
-      limit: 10,
-      efSearch: 100,
+      embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
+      limit: Number.NaN,
+      efSearch: Number.POSITIVE_INFINITY,
     });
-    expect(executedUnsafe).toEqual([
-      "SET LOCAL statement_timeout = '4000ms'",
-      'SET LOCAL hnsw.iterative_scan = relaxed_order',
-      'SET LOCAL hnsw.ef_search = 100',
-    ]);
+    // Три параметризованных вызова `SELECT set_config(...)` без `$executeRawUnsafe`.
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
     expect(hits).toEqual([
       {
         pageId: 'p-1',

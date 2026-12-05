@@ -43,20 +43,23 @@ function makeKbDoc(markdown: string): SearchSourceRow {
 
 function setup(opts: {
   doc?: SearchSourceDocument | null;
+  loadMock?: ReturnType<typeof vi.fn>;
   signatures?: SearchChunkSignature[];
   available?: boolean;
   model?: string;
   readyPages?: Awaited<ReturnType<NonNullable<FileTextReader['readyPages']>>>;
 }) {
   const provider = {
-    load: vi.fn(async () => (opts.doc ? [opts.doc] : [])),
+    load: opts.loadMock ?? vi.fn(async () => (opts.doc ? [opts.doc] : [])),
   };
   const registry = {
     get: vi.fn(() => provider),
   };
   const chunksRepo = {
     findSignaturesBySource: vi.fn(async () => opts.signatures ?? []),
-    syncSourceChunks: vi.fn(async () => undefined),
+    syncSourceChunks: vi.fn<(upserts: unknown[], deleteIds: string[]) => Promise<void>>(
+      async () => undefined,
+    ),
     deleteBySource: vi.fn(async () => 2),
     searchKbChunksByVector: vi.fn(async (): Promise<KbSemanticChunkHit[]> => []),
   };
@@ -254,9 +257,44 @@ describe('SearchEmbedService (#1251): инкрементальный перес�
     expect(chunksRepo.searchKbChunksByVector).toHaveBeenCalledWith({
       queryVector: [1, 0],
       spaceIds: [SPACE_ID],
+      embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
       limit: 10,
     });
     // Пустой список доступных БЗ не дёргает эмбеддер и БД.
     expect(await service.searchKbChunks({ query: 'тест', readableSpaceIds: [] })).toEqual([]);
+  });
+
+  it('TOCTOU (ADR-0050): если документ стал confidential во время embedDocuments, чанки не пишутся и удаляются', async () => {
+    const docOpen = makeKbDoc('## Глава\nОбычный текст документа для расчёта эмбеддинга.');
+    const docSecret: SearchSourceRow = { ...docOpen, confidential: true };
+    const loadMock = vi.fn().mockResolvedValueOnce([docOpen]).mockResolvedValueOnce([docSecret]);
+    const { service, chunksRepo } = setup({ loadMock });
+
+    const res = await service.processSource('kb_page', PAGE_ID);
+    expect(res).toEqual({ status: 'deleted', embedded: 0, skipped: 0, deleted: 2 });
+    expect(chunksRepo.syncSourceChunks).not.toHaveBeenCalled();
+    expect(chunksRepo.deleteBySource).toHaveBeenCalledWith('kb_page', PAGE_ID);
+  });
+
+  it('TOCTOU: при изменении версии документа во время embedDocuments перезапускает расчёт со свежим снимком', async () => {
+    const v1 = makeKbDoc('## Глава\nПервая версия текста статьи для расчёта вектора.');
+    const v2: SearchSourceRow = {
+      ...makeKbDoc('## Глава\nВторая свежая версия текста статьи после правки.'),
+      sourceUpdatedAt: new Date('2026-12-05T12:05:00.000Z'),
+    };
+    const loadMock = vi
+      .fn()
+      .mockResolvedValueOnce([v1])
+      .mockResolvedValueOnce([v2])
+      .mockResolvedValueOnce([v2])
+      .mockResolvedValueOnce([v2]);
+    const { service, chunksRepo, embeddings } = setup({ loadMock });
+
+    const res = await service.processSource('kb_page', PAGE_ID);
+    expect(res.status).toBe('updated');
+    expect(embeddings.embedDocuments).toHaveBeenCalledTimes(2);
+    expect(chunksRepo.syncSourceChunks).toHaveBeenCalledTimes(1);
+    const written = chunksRepo.syncSourceChunks.mock.calls[0]![0] as Array<{ content: string }>;
+    expect(written[0]?.content).toContain('Вторая свежая версия');
   });
 });

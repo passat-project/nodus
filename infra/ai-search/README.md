@@ -31,6 +31,8 @@ COMPOSE_PROFILES=office,tunnel,ai-stt,ai-ocr,ai-search
 SEARCH_SEMANTIC_ENABLED=true
 ```
 
+> На проде рекомендуется задать случайные Bearer-ключи длиной не менее 16 символов (`EMBEDDING_API_KEY` и `RERANKER_API_KEY`) — `llama-server` проверит заголовок `Authorization: Bearer ...` даже внутри изолированной сети `nodus_internal`.
+
 и запустите первичный бэкфилл векторов:
 
 ```bash

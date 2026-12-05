@@ -13,6 +13,31 @@ const overdueWhere = (now: Date): Prisma.TaskWhereInput => ({
   systemState: { in: statesOfPhase('open') },
 });
 
+/** Строка задачи-носителя номера (#630). */
+interface NumberHostRow {
+  id: string;
+  title: string;
+  typeId: string;
+  nodeId: string | null;
+  projectId: string | null;
+  parentId: string | null;
+  customFields: unknown;
+  number: number;
+  createdAt: Date;
+}
+
+const numberHostSelect = {
+  id: true,
+  title: true,
+  typeId: true,
+  nodeId: true,
+  projectId: true,
+  parentId: true,
+  customFields: true,
+  number: true,
+  createdAt: true,
+} as const;
+
 /** Порядок выдачи списка: колонка глобальной оси, личной оси или номер. */
 export type TaskOrder =
   | { kind: 'stage'; after?: { o: string; id: string } }
@@ -114,65 +139,20 @@ export class TasksQueryRepository {
   listNumberHosts(
     typeIds: readonly string[],
     tx?: Prisma.TransactionClient,
-  ): Promise<
-    {
-      id: string;
-      title: string;
-      typeId: string;
-      nodeId: string | null;
-      projectId: string | null;
-      parentId: string | null;
-      customFields: unknown;
-      number: number;
-      createdAt: Date;
-    }[]
-  > {
+  ): Promise<NumberHostRow[]> {
     if (typeIds.length === 0) return Promise.resolve([]);
     return (tx ?? this.prisma).task.findMany({
       where: { typeId: { in: [...new Set(typeIds)] }, deletedAt: null },
-      select: {
-        id: true,
-        title: true,
-        typeId: true,
-        nodeId: true,
-        projectId: true,
-        parentId: true,
-        customFields: true,
-        number: true,
-        createdAt: true,
-      },
+      select: numberHostSelect,
       orderBy: [{ number: 'asc' }, { id: 'asc' }],
     });
   }
 
   /** Одна задача-носитель номера (#630). */
-  numberHostById(
-    id: string,
-    tx?: Prisma.TransactionClient,
-  ): Promise<{
-    id: string;
-    title: string;
-    typeId: string;
-    nodeId: string | null;
-    projectId: string | null;
-    parentId: string | null;
-    customFields: unknown;
-    number: number;
-    createdAt: Date;
-  } | null> {
+  numberHostById(id: string, tx?: Prisma.TransactionClient): Promise<NumberHostRow | null> {
     return (tx ?? this.prisma).task.findFirst({
       where: { id, deletedAt: null },
-      select: {
-        id: true,
-        title: true,
-        typeId: true,
-        nodeId: true,
-        projectId: true,
-        parentId: true,
-        customFields: true,
-        number: true,
-        createdAt: true,
-      },
+      select: numberHostSelect,
     });
   }
 
@@ -311,6 +291,20 @@ export class TasksQueryRepository {
       select: { id: true },
     });
     return rows.map((row) => row.id);
+  }
+
+  /** Возвращает id конфиденциальных или удалённых задач из пачки (ADR-0050, #1251). */
+  async findConfidentialIds(taskIds: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.prisma.task.findMany({
+      where: {
+        id: { in: unique },
+        OR: [{ confidential: true }, { deletedAt: { not: null } }],
+      },
+      select: { id: true },
+    });
+    return new Set(rows.map((row) => row.id));
   }
 
   /** Счётчики колонок глобальной оси (count + overdue) в рамках видимости. */

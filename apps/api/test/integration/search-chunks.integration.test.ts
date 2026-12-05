@@ -38,6 +38,7 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
   const pageForeign = randomUUID();
   const pageConfidential = randomUUID();
   const fileAttachment = randomUUID();
+  const fileDetached = randomUUID();
   const allPages = [pageFire, pageConcrete, pageForeign, pageConfidential];
 
   beforeAll(async () => {
@@ -56,29 +57,39 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
         spaceId: spaceA,
         title: 'Регламент пожарной безопасности',
         confidential: false,
+        attachmentFileIds: [fileAttachment],
       },
       {
         id: pageConcrete,
         spaceId: spaceA,
         title: 'Армирование монолитных плит',
         confidential: false,
+        attachmentFileIds: [],
       },
       {
         id: pageForeign,
         spaceId: spaceB,
         title: 'Закрытая база другого отдела',
         confidential: false,
+        attachmentFileIds: [],
       },
-      { id: pageConfidential, spaceId: spaceA, title: 'Секретный документ', confidential: true },
+      {
+        id: pageConfidential,
+        spaceId: spaceA,
+        title: 'Секретный документ',
+        confidential: true,
+        attachmentFileIds: [],
+      },
     ];
     for (const d of docs) {
       await prisma.$executeRaw(Prisma.sql`
         INSERT INTO search_documents (
-          source_type, source_id, title, body, keywords, space_id,
+          source_type, source_id, title, body, keywords, space_id, attachment_file_ids,
           confidential, registered, acl_kind, payload, source_created_at, source_updated_at
         )
         VALUES (
           'kb_page', ${d.id}::uuid, ${d.title}, ${d.title}, '', ${d.spaceId}::uuid,
+          ${d.attachmentFileIds}::uuid[],
           ${d.confidential}, true, 'kb', '{}'::jsonb, ${now}, ${now}
         )
       `);
@@ -151,6 +162,38 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
           embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
           embedding: vecFire,
         },
+        // Чанк отвязанного файла (нет в attachment_file_ids) — обязан отфильтроваться!
+        {
+          sourceType: 'kb_page',
+          sourceId: pageFire,
+          fileId: fileDetached,
+          chunkIndex: 0,
+          page: 1,
+          headingSlug: null,
+          headingPath: null,
+          contextPrefix: '[БЗ · Регламент ПБ · старый.pdf · стр. 1/1]',
+          content: 'Отвязанный старый файл не должен попадать в выдачу.',
+          embeddingInput: 'fire-detached',
+          contentSha256: computeChunkSha256('[БЗ]', 'fire-detached'),
+          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
+          embedding: vecFire,
+        },
+        // Чанк от старой модели эмбеддингов — обязан отфильтроваться по embeddingModel!
+        {
+          sourceType: 'kb_page',
+          sourceId: pageFire,
+          fileId: null,
+          chunkIndex: 1,
+          page: null,
+          headingSlug: 'legacy',
+          headingPath: null,
+          contextPrefix: '[БЗ · Старая модель]',
+          content: 'Чанк старой модели эмбеддингов.',
+          embeddingInput: 'fire-legacy',
+          contentSha256: computeChunkSha256('[БЗ]', 'fire-legacy'),
+          embeddingModel: 'Legacy-Model-v0',
+          embedding: vecFire,
+        },
         {
           sourceType: 'kb_page',
           sourceId: pageConcrete,
@@ -202,28 +245,59 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
       [],
     );
 
+    // Проверяем повторный upsert (`ON CONFLICT ... DO UPDATE` с константным sentinel в PG 18).
+    await chunksRepo.syncSourceChunks(
+      [
+        {
+          sourceType: 'kb_page',
+          sourceId: pageFire,
+          fileId: null,
+          chunkIndex: 0,
+          page: null,
+          headingSlug: 'evakuatsiya',
+          headingPath: 'Пожарная безопасность → Эвакуация',
+          contextPrefix: '[БЗ · Справочник → Регламент ПБ → Эвакуация]',
+          content: 'Минимальная ширина эвакуационного выхода составляет 1,2 м (обновлено).',
+          embeddingInput: 'fire-v2',
+          contentSha256: computeChunkSha256('[БЗ]', 'fire-v2'),
+          embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
+          embedding: vecFire,
+        },
+      ],
+      [],
+    );
+
     const hits = await chunksRepo.searchKbChunksByVector({
       queryVector: vecQueryFire,
       spaceIds: [spaceA],
+      embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
       limit: 10,
       efSearch: 100,
     });
 
-    // В выдаче только spaceA и только confidential=false (2 чанка pageFire + 1 чанк pageConcrete).
+    // В выдаче только spaceA, confidential=false, активные вложения и активная embeddingModel
+    // (2 чанка pageFire + 1 чанк pageConcrete; отвязанный fileDetached и Legacy-Model-v0 исключены).
     expect(hits).toHaveLength(3);
     expect(hits.every((h) => h.spaceId === spaceA)).toBe(true);
     expect(hits.some((h) => h.pageId === pageForeign)).toBe(false);
     expect(hits.some((h) => h.pageId === pageConfidential)).toBe(false);
+    expect(hits.some((h) => h.content.includes('Отвязанный старый файл'))).toBe(false);
+    expect(hits.some((h) => h.content.includes('старой модели'))).toBe(false);
+    expect(hits.some((h) => h.content.includes('(обновлено)'))).toBe(true);
     // Ближайший вектор (`pageFire`) выше `pageConcrete`.
     expect(hits[0]!.pageId).toBe(pageFire);
     expect(hits[0]!.similarity).toBeGreaterThan(hits[2]!.similarity);
 
-    // Проверяем сигнатуры и каскадное удаление по fileId / spaceId.
+    // Проверяем сигнатуры, чистку отвязанного вложения и каскадные удаления.
     const sigs = await chunksRepo.findSignaturesBySource('kb_page', pageFire);
-    expect(sigs).toHaveLength(2);
+    expect(sigs).toHaveLength(4);
+    expect(
+      await chunksRepo.deleteStaleAttachmentChunks('kb_page', pageFire, [fileAttachment]),
+    ).toBe(1);
+    expect(await chunksRepo.findSignaturesBySource('kb_page', pageFire)).toHaveLength(3);
     expect(await chunksRepo.deleteByFileIds([fileAttachment])).toBe(1);
-    expect(await chunksRepo.findSignaturesBySource('kb_page', pageFire)).toHaveLength(1);
-    expect(await chunksRepo.deleteBySpace(spaceA)).toBeGreaterThanOrEqual(2);
+    expect(await chunksRepo.findSignaturesBySource('kb_page', pageFire)).toHaveLength(2);
+    expect(await chunksRepo.deleteBySpace(spaceA)).toBeGreaterThanOrEqual(3);
     expect(await chunksRepo.findSignaturesBySource('kb_page', pageFire)).toHaveLength(0);
   });
 });

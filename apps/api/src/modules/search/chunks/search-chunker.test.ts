@@ -7,6 +7,7 @@ import {
   CHUNK_OVERLAP_CHARS,
   CHUNK_SINGLE_MAX_CHARS,
   computeChunkSha256,
+  MAX_CHUNKS_PER_SOURCE,
   splitTextRecursively,
 } from './search-chunker.js';
 
@@ -204,5 +205,41 @@ describe('search-chunker (#1251): единый Parent-Child чанкер', () =>
     const parts = splitTextRecursively(solid);
     expect(parts.length).toBeGreaterThanOrEqual(3);
     expect(parts.every((p) => p.length <= CHUNK_SINGLE_MAX_CHARS)).toBe(true);
+  });
+
+  it('не подвержен ReDoS на длинной последовательности пробелов и ограничивает число чанков MAX_CHUNKS_PER_SOURCE', () => {
+    const started = performance.now();
+    const parts = splitTextRecursively(`${' '.repeat(200_000)}текст после пробелов`);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(parts).toEqual(['текст после пробелов']);
+
+    // Для письма с chunkPrimaryText не дублируем OCR-выдержку из body в корневом чанке.
+    const letter = baseDoc({
+      type: 'letter',
+      title: 'ВХ-99 Замечания',
+      body: 'исх-12 · скан.pdf · OCR_ДУБЛЬ_НЕ_ДОЛЖЕН_ПОПАСТЬ_В_ROOT',
+      chunkPrimaryText: 'исх-12 · скан.pdf',
+      aclKind: 'letter',
+      payload: { regNumber: 'ВХ-99' },
+    });
+    const letterChunks = buildDocumentChunks(letter);
+    expect(letterChunks).toHaveLength(1);
+    expect(letterChunks[0]?.content).not.toContain('OCR_ДУБЛЬ');
+
+    // Огромное число страниц вложения ограничено потолком MAX_CHUNKS_PER_SOURCE.
+    const pages = Array.from({ length: MAX_CHUNKS_PER_SOURCE + 50 }, (_, i) => ({
+      page: i + 1,
+      text: `Страница ${i + 1}: текст проектного раздела по ГОСТ 21.1101.`,
+    }));
+    const bounded = buildDocumentChunks(baseDoc({}), [
+      {
+        fileId: FILE_PDF,
+        fileName: 'том.pdf',
+        kind: 'pdf',
+        totalPages: pages.length,
+        pages,
+      },
+    ]);
+    expect(bounded).toHaveLength(MAX_CHUNKS_PER_SOURCE);
   });
 });

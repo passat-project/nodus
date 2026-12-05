@@ -33,6 +33,20 @@ function parseIntEnv(raw: string | undefined, fallback: number, min: number, max
   return int >= min && int <= max ? int : fallback;
 }
 
+/** Проверяет, что URL использует безопасную схему http:// или https:// (защита от file://, ftp:// и т.п.). */
+function assertHttpUrl(rawUrl: string, envName: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`${envName}: некорректный URL`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`${envName}: допустимы только схемы http:// или https://`);
+  }
+  return rawUrl;
+}
+
 /** Извлекает только `origin` (scheme + host + port) для безопасного стартового лога без секретов. */
 function safeOrigin(rawUrl: string): string {
   try {
@@ -52,7 +66,10 @@ export function createEmbeddingProvider(
   if (!parseBoolEnv(env.SEARCH_SEMANTIC_ENABLED)) {
     return new NoopEmbeddingProvider(model, dimensions);
   }
-  const baseUrl = env.EMBEDDING_BASE_URL?.trim() || DEFAULT_EMBEDDING_URL;
+  const baseUrl = assertHttpUrl(
+    env.EMBEDDING_BASE_URL?.trim() || DEFAULT_EMBEDDING_URL,
+    'EMBEDDING_BASE_URL',
+  );
   const apiKey = env.EMBEDDING_API_KEY?.trim() || undefined;
   const queryInstruction =
     env.EMBEDDING_QUERY_INSTRUCTION?.trim() !== '' && env.EMBEDDING_QUERY_INSTRUCTION !== undefined
@@ -88,7 +105,10 @@ export function createRerankerProvider(
   if (!parseBoolEnv(env.SEARCH_SEMANTIC_ENABLED)) {
     return new NoopRerankerProvider(model);
   }
-  const baseUrl = env.RERANKER_BASE_URL?.trim() || DEFAULT_RERANKER_URL;
+  const baseUrl = assertHttpUrl(
+    env.RERANKER_BASE_URL?.trim() || DEFAULT_RERANKER_URL,
+    'RERANKER_BASE_URL',
+  );
   const apiKey = env.RERANKER_API_KEY?.trim() || undefined;
   const timeoutMs = parseIntEnv(env.RERANKER_TIMEOUT_MS, DEFAULT_RERANKER_TIMEOUT_MS, 500, 30_000);
   logger.log(

@@ -73,4 +73,9 @@ export class TaskChatReaderProvider implements TaskChatReader {
     const viewer = await this.viewers.resolve({ id: userId, permissions: [] });
     return this.reads.visibleIds(candidates, visibleTasksWhere(viewer, 'all'));
   }
+
+  /** Возвращает id конфиденциальных или удалённых задач из пачки (ADR-0050, #1251). */
+  confidentialTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
+    return this.reads.findConfidentialIds(taskIds);
+  }
 }

@@ -58,7 +58,7 @@ export class SearchEmbedQueue implements OnModuleDestroy {
     });
   }
 
-  /** Ставит задачу пересчёта чанков сущности в очередь (идемпотентно по `jobId`). */
+  /** Ставит задачу пересчёта чанков сущности в очередь (идемпотентно по `jobId`, без потери обновлений во время `active`). */
   async enqueueSource(
     sourceType: SearchSourceType,
     sourceId: string,
@@ -66,19 +66,34 @@ export class SearchEmbedQueue implements OnModuleDestroy {
   ): Promise<boolean> {
     if (!this.queue) return false;
     const jobId = `embed-${sourceType}-${sourceId}`;
+    const baseOpts = {
+      priority,
+      attempts: 3,
+      backoff: { type: 'exponential' as const, delay: 5_000 },
+      removeOnComplete: true,
+      removeOnFail: 200,
+    };
     try {
-      await this.queue.add(
-        'embed-source',
-        { sourceType, sourceId },
-        {
-          jobId,
-          priority,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 5_000 },
-          removeOnComplete: true,
-          removeOnFail: 200,
-        },
-      );
+      const existing =
+        typeof this.queue.getJob === 'function' ? await this.queue.getJob(jobId) : undefined;
+      if (existing) {
+        const state = await existing.getState();
+        if (state === 'active') {
+          // Основной джоб уже вычисляет эмбеддинги: ставим отложенный дедуплицированный повтор,
+          // чтобы не потерять правку документа/вложений, пришедшую во время инференса.
+          await this.queue.add(
+            'embed-source',
+            { sourceType, sourceId },
+            { ...baseOpts, jobId: `embed-rerun-${sourceType}-${sourceId}`, delay: 500 },
+          );
+          return true;
+        }
+        if (state === 'failed') {
+          // Очищаем упавший джоб с тем же jobId, иначе BullMQ молча проигнорирует новую постановку.
+          await existing.remove().catch(() => undefined);
+        }
+      }
+      await this.queue.add('embed-source', { sourceType, sourceId }, { ...baseOpts, jobId });
       return true;
     } catch (error) {
       // Сбой постановки в Redis не должен ронять основную FTS-индексацию (I9/best-effort).

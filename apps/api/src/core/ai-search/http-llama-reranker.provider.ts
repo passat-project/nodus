@@ -74,6 +74,7 @@ export class HttpLlamaRerankerProvider implements RerankerProvider {
         documents,
         top_n: documents.length,
       }),
+      redirect: 'error',
       signal: combinedSignal,
     });
 
@@ -113,7 +114,7 @@ export class HttpLlamaRerankerProvider implements RerankerProvider {
         scores[item.index] !== undefined
       ) {
         throw new Error(
-          `Reranker returned invalid or duplicate document index: ${String(item?.index)}`,
+          `Reranker returned invalid or duplicate document index (${typeof item?.index})`,
         );
       }
       if (typeof item.relevance_score !== 'number' || !Number.isFinite(item.relevance_score)) {

@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import { config as loadEnv } from 'dotenv';
+import { fileURLToPath } from 'node:url';
 
 import { searchSourceTypeSchema, type SearchSourceType } from '@nodus/contracts';
 import { Queue } from 'bullmq';
@@ -11,6 +12,9 @@ import {
   SEARCH_EMBED_QUEUE_PREFIX,
   type SearchEmbedJobData,
 } from '../chunks/search-embed.queue.js';
+
+// Подхватываем корневой `.env` монорепозитория (аналогично `reindex.ts`).
+loadEnv({ path: fileURLToPath(new URL('../../../../../../.env', import.meta.url)) });
 
 /**
  * Идемпотентный CLI-скрипт бэкфилла векторных чанков `search_chunks` (#1251).

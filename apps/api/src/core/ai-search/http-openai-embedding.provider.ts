@@ -104,6 +104,7 @@ export class HttpOpenAiEmbeddingProvider implements EmbeddingProvider {
         input: inputs,
         encoding_format: 'float',
       }),
+      redirect: 'error',
       signal: combinedSignal,
     });
 

@@ -136,12 +136,14 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
       : row.attachments
           .map((attachment) => excerpts.get(attachment.fileId))
           .filter((text): text is string => Boolean(text));
-    const body = [
+    const metadataBody = [
       row.theirNumber,
       ...row.attachedRefs.map((ref) => ref.number),
       ...fileNames,
-      ...attachmentTexts,
     ]
+      .filter((part): part is string => Boolean(part))
+      .join(' · ');
+    const body = [metadataBody, ...attachmentTexts]
       .filter((part): part is string => Boolean(part))
       .join(' · ');
     return {
@@ -149,6 +151,9 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
       id: row.id,
       title: [row.regNumber, row.subject].filter(Boolean).join(' '),
       body,
+      // Для чанкера `search_chunks` (#1251) передаём метаданные без OCR-выдержек:
+      // страницы вложений векторизуются отдельно по `file_id` без дублирования.
+      chunkPrimaryText: metadataBody,
       keywords: row.direction === 'outgoing' ? 'исходящее' : 'входящее',
       projectId: row.projectId,
       conversationId: null,

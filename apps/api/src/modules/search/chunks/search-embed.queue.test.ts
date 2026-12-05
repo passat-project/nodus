@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bullMocks = vi.hoisted(() => {
   const queueAdd = vi.fn();
+  const queueGetJob = vi.fn(async () => undefined);
   const queueClose = vi.fn(async () => undefined);
   const workerClose = vi.fn(async () => undefined);
   const workerHandlers = new Map<string, (...args: unknown[]) => void>();
@@ -12,6 +13,7 @@ const bullMocks = vi.hoisted(() => {
 
   return {
     queueAdd,
+    queueGetJob,
     queueClose,
     workerClose,
     workerHandlers,
@@ -31,6 +33,7 @@ const bullMocks = vi.hoisted(() => {
 vi.mock('bullmq', () => ({
   Queue: class MockQueue {
     add = bullMocks.queueAdd;
+    getJob = bullMocks.queueGetJob;
     close = bullMocks.queueClose;
   },
   Worker: class MockWorker {
@@ -62,6 +65,8 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
   beforeEach(() => {
     process.env.REDIS_URL = 'redis://localhost:6379';
     bullMocks.queueAdd.mockReset();
+    bullMocks.queueGetJob.mockReset();
+    bullMocks.queueGetJob.mockResolvedValue(undefined);
     bullMocks.queueClose.mockClear();
     bullMocks.workerClose.mockClear();
     bullMocks.redisDisconnect.mockClear();
@@ -101,6 +106,35 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
     bullMocks.queueAdd.mockRejectedValueOnce(new Error('redis down'));
     expect(await queue.enqueueSource('letter', 'l-1', SEARCH_EMBED_PRIORITY.backfill)).toBe(false);
     expect(mockLogger.warn).toHaveBeenCalledOnce();
+
+    // Активный джоб → ставит отложенный rerun с другим jobId, чтобы правка не потерялась.
+    bullMocks.queueGetJob.mockResolvedValueOnce({
+      getState: async () => 'active',
+      remove: vi.fn(),
+    } as never);
+    expect(await queue.enqueueSource('kb_page', 'page-active', 1)).toBe(true);
+    expect(bullMocks.queueAdd).toHaveBeenLastCalledWith(
+      'embed-source',
+      { sourceType: 'kb_page', sourceId: 'page-active' },
+      expect.objectContaining({
+        jobId: 'embed-rerun-kb_page-page-active',
+        delay: 500,
+      }),
+    );
+
+    // Упавший джоб → удаляется перед повторной постановкой основного jobId.
+    const removeFailed = vi.fn(async () => undefined);
+    bullMocks.queueGetJob.mockResolvedValueOnce({
+      getState: async () => 'failed',
+      remove: removeFailed,
+    } as never);
+    expect(await queue.enqueueSource('kb_page', 'page-failed', 1)).toBe(true);
+    expect(removeFailed).toHaveBeenCalledOnce();
+    expect(bullMocks.queueAdd).toHaveBeenLastCalledWith(
+      'embed-source',
+      { sourceType: 'kb_page', sourceId: 'page-failed' },
+      expect.objectContaining({ jobId: 'embed-kb_page-page-failed' }),
+    );
 
     await queue.onModuleDestroy();
     expect(bullMocks.queueClose).toHaveBeenCalledOnce();

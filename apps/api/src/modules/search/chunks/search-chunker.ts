@@ -34,6 +34,8 @@ export const CHUNK_OVERLAP_CHARS = 150;
 export const CHAT_MIN_VECTOR_CHARS = 25;
 /** Минимальная длина непустого чанка после нормализации. */
 const MIN_MEANINGFUL_CHUNK_CHARS = 8;
+/** Защитный потолок числа чанков на один источник (предотвращает OOM и долгие транзакции). */
+export const MAX_CHUNKS_PER_SOURCE = 400;
 
 /** Детерминированный текстовый чанк, готовый к вычислению эмбеддинга и записи в `search_chunks`. */
 export interface PreparedSearchChunk {
@@ -52,11 +54,28 @@ export interface PreparedSearchChunk {
   contentSha256: string;
 }
 
+/** Линейно удаляет хвостовые пробелы и табуляции у каждой строки (защита от ReDoS в V8). */
+function stripTrailingHorizontalSpaces(input: string): string {
+  const lines = input.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    let end = line.length;
+    while (end > 0) {
+      const code = line.charCodeAt(end - 1);
+      if (code === 32 || code === 9) {
+        end -= 1;
+      } else {
+        break;
+      }
+    }
+    if (end !== line.length) lines[i] = line.slice(0, end);
+  }
+  return lines.join('\n');
+}
+
 /** Нормализует переводы строк и сжимает избыточные пустые строки, сохраняя абзацы. */
 function normalizeChunkText(raw: string): string {
-  return raw
-    .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+\n/g, '\n')
+  return stripTrailingHorizontalSpaces(raw.replace(/\r\n?/g, '\n'))
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -234,16 +253,18 @@ function chunkKbMarkdown(doc: SearchSourceRow, parentLabel: string): PreparedSea
 
 /** Нарезает основной текст обычной сущности (задача, проект, письмо, чат, сотрудник). */
 function chunkStandardEntity(doc: SearchSourceRow, parentLabel: string): PreparedSearchChunk[] {
+  const primaryBody = (doc.chunkPrimaryText ?? doc.body).trim();
   let rawText: string;
   if (doc.type === 'message') {
-    rawText = normalizeChunkText(doc.chunkPrimaryText ?? doc.body);
+    rawText = normalizeChunkText(primaryBody);
     // Короткие реплики < 25 знаков («ок», «+», «спасибо») не векторизуются — остаются в FTS.
     if (rawText.length < CHAT_MIN_VECTOR_CHARS) return [];
   } else {
     const title = doc.title.trim();
-    const body = doc.body.trim();
     rawText = normalizeChunkText(
-      title && body && !body.startsWith(title) ? `${title}\n${body}` : body || title,
+      title && primaryBody && !primaryBody.startsWith(title)
+        ? `${title}\n${primaryBody}`
+        : primaryBody || title,
     );
     if (rawText.length < MIN_MEANINGFUL_CHUNK_CHARS) return [];
   }
@@ -328,5 +349,6 @@ export function buildDocumentChunks(
   const attachmentChunks =
     attachments.length > 0 ? chunkAttachments(doc, parentLabel, attachments) : [];
 
-  return [...entityChunks, ...attachmentChunks];
+  const all = [...entityChunks, ...attachmentChunks];
+  return all.length > MAX_CHUNKS_PER_SOURCE ? all.slice(0, MAX_CHUNKS_PER_SOURCE) : all;
 }

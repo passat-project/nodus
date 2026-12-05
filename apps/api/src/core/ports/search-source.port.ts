@@ -123,4 +123,6 @@ export interface SearchSourceProvider {
   loadByFile?(fileId: string): Promise<SearchSourceDocument[]>;
   /** Сообщения беседы письма `letterId` (переиндексация при смене конфиденциальности, #1250). */
   loadByLetter?(letterId: string): Promise<SearchSourceDocument[]>;
+  /** Сообщения беседы задачи `taskId` (переиндексация при смене конфиденциальности/удалении, #1251). */
+  loadByTask?(taskId: string): Promise<SearchSourceDocument[]>;
 }

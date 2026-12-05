@@ -78,6 +78,18 @@ export class SearchIndexService {
     await this.apply(await provider.loadByLetter(letterId));
   }
 
+  /** Смена конфиденциальности/удаление задачи: переиндексировать сообщения её беседы (ADR-0050, #1251). */
+  async indexMessagesByTask(taskId: string): Promise<void> {
+    const provider = this.registry.get('message');
+    if (!provider?.loadByTask) return;
+    await this.apply(await provider.loadByTask(taskId));
+  }
+
+  /** Немедленно удаляет чанки `search_chunks` для указанных файлов (удаление/конфиденциальность, ADR-0050). */
+  async removeByFileIds(fileIds: readonly string[]): Promise<void> {
+    await this.chunksRepo?.deleteByFileIds(fileIds);
+  }
+
   /** Архивация базы знаний: синхронно убрать все её статьи из выдачи и `search_chunks` (#1208, #1251). */
   async removeBySpace(spaceId: string): Promise<void> {
     // Сначала удаляем чанки (JOIN по search_documents.space_id), затем саму проекцию.
@@ -105,7 +117,7 @@ export class SearchIndexService {
     let processed = 0;
     do {
       const page = await provider.scan(cursor, 500);
-      await this.apply(page.rows);
+      await this.apply(page.rows, SEARCH_EMBED_PRIORITY.backfill);
       processed += page.rows.length;
       cursor = page.next;
       // Пустая страница с непустым курсором — защита от вечного цикла
@@ -117,7 +129,10 @@ export class SearchIndexService {
   }
 
   /** Tombstone удаляет строку; остальные — upsert в одной транзакции пачки + синк `search_chunks`. */
-  private async apply(documents: readonly SearchSourceDocument[]): Promise<void> {
+  private async apply(
+    documents: readonly SearchSourceDocument[],
+    embedPriority: number = SEARCH_EMBED_PRIORITY.fresh,
+  ): Promise<void> {
     const rows = documents.flatMap((document) =>
       'deleted' in document
         ? []
@@ -139,11 +154,13 @@ export class SearchIndexService {
         // ADR-0050 (#1251): конфиденциальные сущности немедленно сносятся из `search_chunks`.
         await this.chunksRepo?.deleteBySource(document.type, document.id);
       } else {
-        await this.embedQueue?.enqueueSource(
+        // Синхронно удаляем чанки отвязанных вложений до асинхронного пересчёта.
+        await this.chunksRepo?.deleteStaleAttachmentChunks(
           document.type,
           document.id,
-          SEARCH_EMBED_PRIORITY.fresh,
+          document.attachmentFileIds ?? [],
         );
+        await this.embedQueue?.enqueueSource(document.type, document.id, embedPriority);
       }
     }
   }

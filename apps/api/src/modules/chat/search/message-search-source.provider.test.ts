@@ -198,4 +198,62 @@ describe('MessageSearchSourceProvider (#1241)', () => {
       expect(doc.body).not.toContain('Секретная сумма');
     }
   });
+
+  it('исключает OCR-текст и ставит confidential=true для чата конфиденциальной задачи (ADR-0050, #1251)', async () => {
+    const now = new Date('2026-12-05T11:30:00.000Z');
+    const taskId = '66666666-6666-4666-8666-666666666666';
+    const secretFileId = '77777777-7777-4777-8777-777777777777';
+    const prisma = {
+      message: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'msg-task-secret',
+            conversationId: 'conv-task',
+            seq: 2n,
+            authorId: 'user-1',
+            text: 'Прикрепил конфиденциальный расчёт задачи',
+            threadRootId: null,
+            createdAt: now,
+            editedAt: null,
+            deletedAt: null,
+            obliterated: false,
+            conversation: { type: 'task', letterId: null, taskId },
+            attachments: [
+              {
+                fileId: secretFileId,
+                name: 'calc.pdf',
+                kind: 'file',
+                mime: 'application/pdf',
+                transcriptText: null,
+              },
+            ],
+          },
+        ]),
+      },
+    };
+    const fileTexts = {
+      excerpts: vi.fn(async () => [{ fileId: secretFileId, excerpt: 'Секретный расчёт' }]),
+    };
+    const taskChat = {
+      confidentialTaskIds: vi.fn(async () => new Set([taskId])),
+    };
+
+    const provider = new MessageSearchSourceProvider(
+      prisma as never,
+      fileTexts as never,
+      undefined,
+      taskChat as never,
+    );
+    const docs = await provider.loadByTask(taskId);
+
+    expect(taskChat.confidentialTaskIds).toHaveBeenCalledWith([taskId]);
+    expect(fileTexts.excerpts).not.toHaveBeenCalled();
+    expect(docs).toHaveLength(1);
+    const doc = docs[0]!;
+    if (!('deleted' in doc)) {
+      expect(doc.confidential).toBe(true);
+      expect(doc.attachmentFileIds).toEqual([]);
+      expect(doc.body).not.toContain('Секретный расчёт');
+    }
+  });
 });

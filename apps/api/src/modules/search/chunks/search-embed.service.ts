@@ -31,9 +31,24 @@ export interface ProcessSourceEmbedResult {
   deleted: number;
 }
 
+/** Максимальное число автоматических перезапусков при конкурентном изменении документа во время расчёта векторов. */
+const MAX_TOCTOU_RETRIES = 1;
+
 /** Составной ключ чанка внутри одного источника `(file_id | root) + chunk_index`. */
 function chunkIdentityKey(fileId: string | null, chunkIndex: number): string {
   return `${fileId ?? 'root'}:${chunkIndex}`;
+}
+
+/** Проверяет, не изменились ли версия или список вложений источника за время расчёта эмбеддингов. */
+function isSameSourceSnapshot(
+  prev: { sourceUpdatedAt: Date; attachmentFileIds?: readonly string[] },
+  next: { sourceUpdatedAt: Date; attachmentFileIds?: readonly string[] },
+): boolean {
+  if (prev.sourceUpdatedAt.getTime() !== next.sourceUpdatedAt.getTime()) return false;
+  const prevFiles = [...new Set(prev.attachmentFileIds ?? [])].sort();
+  const nextFiles = [...new Set(next.attachmentFileIds ?? [])].sort();
+  if (prevFiles.length !== nextFiles.length) return false;
+  return prevFiles.every((id, idx) => id === nextFiles[idx]);
 }
 
 /**
@@ -62,11 +77,12 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     return this.embeddings.isAvailable();
   }
 
-  /** Инкрементально синхронизирует чанки одного источника `(sourceType, sourceId)`. */
+  /** Инкрементально синхронизирует чанки одного источника `(sourceType, sourceId)` с защитой от TOCTOU. */
   async processSource(
     sourceType: SearchSourceType,
     sourceId: string,
     signal?: AbortSignal,
+    attempt = 0,
   ): Promise<ProcessSourceEmbedResult> {
     const provider = this.registry.get(sourceType);
     if (!provider) {
@@ -109,6 +125,22 @@ export class SearchEmbedService implements KbSemanticChunkReader {
           )
         : [];
 
+    // Защита от TOCTOU (ADR-0050): пока шёл расчёт эмбеддингов, источник мог стать
+    // конфиденциальным, удалиться или сменить список вложений — перепроверяем строго ДО записи.
+    if (toEmbed.length > 0) {
+      const fresh = (await provider.load([sourceId]))[0];
+      if (!fresh || 'deleted' in fresh || fresh.confidential) {
+        const deleted = await this.chunksRepo.deleteBySource(sourceType, sourceId);
+        return { status: 'deleted', embedded: 0, skipped: 0, deleted };
+      }
+      if (!isSameSourceSnapshot(doc, fresh)) {
+        if (attempt < MAX_TOCTOU_RETRIES) {
+          return this.processSource(sourceType, sourceId, signal, attempt + 1);
+        }
+        return { status: 'unchanged', embedded: 0, skipped, deleted: 0 };
+      }
+    }
+
     const upserts: SearchChunkUpsertItem[] = toEmbed.map((chunk, idx) => ({
       ...chunk,
       embeddingModel: activeModel,
@@ -145,6 +177,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     return this.chunksRepo.searchKbChunksByVector({
       queryVector,
       spaceIds: input.readableSpaceIds,
+      embeddingModel: this.embeddings.modelName(),
       limit: input.limit,
     });
   }

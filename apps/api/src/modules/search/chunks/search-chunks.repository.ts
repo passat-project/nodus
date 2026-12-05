@@ -7,8 +7,10 @@ import type { KbSemanticChunkHit } from '../../../core/ports/kb-semantic-reader.
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PreparedSearchChunk } from './search-chunker.js';
 
-/** Sentinel-UUID для нормализации `NULL file_id` в expression unique index `search_chunks_identity_uidx`. */
-const SENTINEL_FILE_ID = '00000000-0000-0000-0000-000000000000';
+/** Размер пачки строк для multi-row `INSERT ... ON CONFLICT` в `search_chunks`. */
+const UPSERT_BATCH_SIZE = 50;
+/** Таймаут транзакции пакетной синхронизации чанков одного источника (мс). */
+const SYNC_TX_TIMEOUT_MS = 30_000;
 /** Параметр точности итеративного HNSW-сканирования `pgvector` (#1251). */
 export const DEFAULT_HNSW_EF_SEARCH = 100;
 /** Защитный таймаут векторного HNSW-поиска внутри транзакции (мс). */
@@ -83,72 +85,80 @@ export class SearchChunksRepository {
 
   /**
    * Синхронизирует чанки одного источника в транзакции:
-   * удаляет устаревшие строки по `deleteIds` и выполняет идемпотентный upsert новых/изменённых.
+   * удаляет устаревшие строки по `deleteIds` и выполняет батчевый multi-row upsert пачками по 50.
+   * В `ON CONFLICT` используется константный SQL-литерал sentinel-UUID (совместимо с PG 18 generic plan).
    */
   async syncSourceChunks(
     upserts: readonly SearchChunkUpsertItem[],
     deleteIds: readonly string[],
   ): Promise<void> {
     if (upserts.length === 0 && deleteIds.length === 0) return;
-    await this.prisma.$transaction(async (tx) => {
-      if (deleteIds.length > 0) {
-        await tx.$executeRaw(Prisma.sql`
-          DELETE FROM search_chunks
-          WHERE id = ANY(${[...deleteIds]}::uuid[])
-        `);
-      }
-      for (const item of upserts) {
-        const vectorLiteral = toPgVectorLiteral(item.embedding);
-        await tx.$executeRaw(Prisma.sql`
-          INSERT INTO search_chunks (
-            source_type,
-            source_id,
-            file_id,
-            chunk_index,
-            page,
-            heading_slug,
-            heading_path,
-            context_prefix,
-            content,
-            content_sha256,
-            embedding_model,
-            embedding,
-            updated_at
-          )
-          VALUES (
-            ${item.sourceType},
-            ${item.sourceId}::uuid,
-            ${item.fileId}::uuid,
-            ${item.chunkIndex},
-            ${item.page},
-            ${item.headingSlug},
-            ${item.headingPath},
-            ${item.contextPrefix},
-            ${item.content},
-            ${item.contentSha256},
-            ${item.embeddingModel},
-            ${vectorLiteral}::vector,
-            now()
-          )
-          ON CONFLICT (
-            source_type,
-            source_id,
-            COALESCE(file_id, ${SENTINEL_FILE_ID}::uuid),
-            chunk_index
-          )
-          DO UPDATE SET
-            page = EXCLUDED.page,
-            heading_slug = EXCLUDED.heading_slug,
-            heading_path = EXCLUDED.heading_path,
-            context_prefix = EXCLUDED.context_prefix,
-            content = EXCLUDED.content,
-            content_sha256 = EXCLUDED.content_sha256,
-            embedding_model = EXCLUDED.embedding_model,
-            embedding = EXCLUDED.embedding,
-            updated_at = now()
-        `);
-      }
-    });
+    await this.prisma.$transaction(
+      async (tx) => {
+        if (deleteIds.length > 0) {
+          await tx.$executeRaw(Prisma.sql`
+            DELETE FROM search_chunks
+            WHERE id = ANY(${[...deleteIds]}::uuid[])
+          `);
+        }
+        for (let offset = 0; offset < upserts.length; offset += UPSERT_BATCH_SIZE) {
+          const batch = upserts.slice(offset, offset + UPSERT_BATCH_SIZE);
+          const rowsSql = batch.map((item) => {
+            const vectorLiteral = toPgVectorLiteral(item.embedding);
+            return Prisma.sql`(
+              ${item.sourceType},
+              ${item.sourceId}::uuid,
+              ${item.fileId}::uuid,
+              ${item.chunkIndex},
+              ${item.page},
+              ${item.headingSlug},
+              ${item.headingPath},
+              ${item.contextPrefix},
+              ${item.content},
+              ${item.contentSha256},
+              ${item.embeddingModel},
+              ${vectorLiteral}::vector,
+              now()
+            )`;
+          });
+          await tx.$executeRaw(Prisma.sql`
+            INSERT INTO search_chunks (
+              source_type,
+              source_id,
+              file_id,
+              chunk_index,
+              page,
+              heading_slug,
+              heading_path,
+              context_prefix,
+              content,
+              content_sha256,
+              embedding_model,
+              embedding,
+              updated_at
+            )
+            VALUES ${Prisma.join(rowsSql)}
+            ON CONFLICT (
+              source_type,
+              source_id,
+              COALESCE(file_id, '00000000-0000-0000-0000-000000000000'::uuid),
+              chunk_index
+            )
+            DO UPDATE SET
+              page = EXCLUDED.page,
+              heading_slug = EXCLUDED.heading_slug,
+              heading_path = EXCLUDED.heading_path,
+              context_prefix = EXCLUDED.context_prefix,
+              content = EXCLUDED.content,
+              content_sha256 = EXCLUDED.content_sha256,
+              embedding_model = EXCLUDED.embedding_model,
+              embedding = EXCLUDED.embedding,
+              updated_at = now()
+          `);
+        }
+      },
+      { timeout: SYNC_TX_TIMEOUT_MS },
+    );
   }
 
   /** Немедленно удаляет все чанки источника (удаление, tombstone или `confidential = true`, ADR-0050). */
@@ -170,6 +180,30 @@ export class SearchChunksRepository {
     `);
   }
 
+  /** Удаляет чанки отвязанных вложений источника (file_id не входит в актуальный список). */
+  async deleteStaleAttachmentChunks(
+    sourceType: SearchSourceType,
+    sourceId: string,
+    activeFileIds: readonly string[],
+  ): Promise<number> {
+    const unique = [...new Set(activeFileIds)];
+    if (unique.length === 0) {
+      return this.prisma.$executeRaw(Prisma.sql`
+        DELETE FROM search_chunks
+        WHERE source_type = ${sourceType}
+          AND source_id = ${sourceId}::uuid
+          AND file_id IS NOT NULL
+      `);
+    }
+    return this.prisma.$executeRaw(Prisma.sql`
+      DELETE FROM search_chunks
+      WHERE source_type = ${sourceType}
+        AND source_id = ${sourceId}::uuid
+        AND file_id IS NOT NULL
+        AND NOT (file_id = ANY(${unique}::uuid[]))
+    `);
+  }
+
   /** Удаляет все чанки статей указанной Базы знаний (архивация БЗ). */
   async deleteBySpace(spaceId: string): Promise<number> {
     return this.prisma.$executeRaw(Prisma.sql`
@@ -183,27 +217,43 @@ export class SearchChunksRepository {
   }
 
   /**
-   * Векторный HNSW-поиск чанков БЗ с обязательным pre-filter по `spaceIds` и `confidential = false`.
-   * Включает `hnsw.iterative_scan = relaxed_order` и `hnsw.ef_search = 100` (pgvector 0.8+),
-   * чтобы отфильтрованные правами запросы не теряли recall на малых БЗ.
+   * Векторный HNSW-поиск чанков БЗ с обязательным pre-filter по `spaceIds`, `confidential = false`,
+   * актуальным вложениям `attachment_file_ids` и активной `embedding_model`.
+   * Включает `hnsw.iterative_scan = relaxed_order` и `hnsw.ef_search = 100` (pgvector 0.8+) через `set_config`.
    */
   async searchKbChunksByVector(opts: {
     queryVector: readonly number[];
     spaceIds: readonly string[];
+    embeddingModel?: string;
     limit?: number;
     efSearch?: number;
   }): Promise<KbSemanticChunkHit[]> {
     const uniqueSpaces = [...new Set(opts.spaceIds)];
     if (uniqueSpaces.length === 0) return [];
 
-    const safeLimit = Math.max(1, Math.min(50, Math.trunc(opts.limit ?? 15)));
-    const safeEf = Math.max(10, Math.min(400, Math.trunc(opts.efSearch ?? DEFAULT_HNSW_EF_SEARCH)));
+    const rawLimit =
+      typeof opts.limit === 'number' && Number.isFinite(opts.limit) ? opts.limit : 15;
+    const safeLimit = Math.max(1, Math.min(50, Math.trunc(rawLimit)));
+    const rawEf =
+      typeof opts.efSearch === 'number' && Number.isFinite(opts.efSearch)
+        ? opts.efSearch
+        : DEFAULT_HNSW_EF_SEARCH;
+    const safeEf = Math.max(10, Math.min(400, Math.trunc(rawEf)));
     const vectorLiteral = toPgVectorLiteral(opts.queryVector);
+    const modelClause = opts.embeddingModel
+      ? Prisma.sql`AND sc.embedding_model = ${opts.embeddingModel}`
+      : Prisma.empty;
 
     const rows = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '${VECTOR_SEARCH_TIMEOUT_MS}ms'`);
-      await tx.$executeRawUnsafe(`SET LOCAL hnsw.iterative_scan = relaxed_order`);
-      await tx.$executeRawUnsafe(`SET LOCAL hnsw.ef_search = ${safeEf}`);
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('statement_timeout', ${`${VECTOR_SEARCH_TIMEOUT_MS}ms`}, true)`,
+      );
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
+      );
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.ef_search', ${String(safeEf)}, true)`,
+      );
 
       return tx.$queryRaw<KbChunkRawRow[]>(Prisma.sql`
         SELECT sc.source_id AS page_id,
@@ -222,6 +272,8 @@ export class SearchChunksRepository {
           AND doc.source_type = 'kb_page'
           AND doc.confidential = false
           AND doc.space_id = ANY(${uniqueSpaces}::uuid[])
+          AND (sc.file_id IS NULL OR sc.file_id = ANY(doc.attachment_file_ids))
+          ${modelClause}
         ORDER BY sc.embedding <=> ${vectorLiteral}::vector ASC
         LIMIT ${safeLimit}
       `);

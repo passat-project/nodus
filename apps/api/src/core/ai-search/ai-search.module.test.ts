@@ -42,4 +42,20 @@ describe('AiSearchModule фабрики (#1251)', () => {
     expect(loggedText).not.toContain('super-secret');
     expect(loggedText).not.toContain('secret-path');
   });
+
+  it('отклоняет небезопасные схемы URL (file://, ftp://) в фабриках провайдеров', () => {
+    const logger = { log: vi.fn() };
+    expect(() =>
+      createEmbeddingProvider(
+        { SEARCH_SEMANTIC_ENABLED: 'true', EMBEDDING_BASE_URL: 'file:///etc/passwd' },
+        logger,
+      ),
+    ).toThrow(/http:\/\/ или https:\/\//);
+    expect(() =>
+      createRerankerProvider(
+        { SEARCH_SEMANTIC_ENABLED: 'true', RERANKER_BASE_URL: 'ftp://internal:8082' },
+        logger,
+      ),
+    ).toThrow(/http:\/\/ или https:\/\//);
+  });
 });

@@ -47,10 +47,11 @@ describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
     expect(queryVec).toHaveLength(2);
     expect(seenBodies[1]?.input).toEqual(['Instruct: Find docs\nQuery: договор подряда']);
 
-    // Проверяем URL и заголовок Authorization.
+    // Проверяем URL, заголовок Authorization и запрет редиректов (SSRF-hardening).
     expect(fetchMock).toHaveBeenCalledWith(
       'http://nodus-embed:8081/v1/embeddings',
       expect.objectContaining({
+        redirect: 'error',
         headers: expect.objectContaining({ authorization: 'Bearer secret-key' }),
       }),
     );
@@ -87,5 +88,36 @@ describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     await expect(provider.embedQuery('fail')).rejects.toThrow('HTTP 503');
+  });
+
+  it('передаёт AbortSignal с timeoutMs и уважает внешний AbortController', async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(init.signal?.reason ?? new Error('aborted'));
+        });
+      });
+    });
+
+    const provider = new HttpOpenAiEmbeddingProvider(
+      {
+        baseUrl: 'http://nodus-embed:8081',
+        model: 'Qwen3-Embedding-4B-Q4_K_M',
+        dimensions: 2,
+        queryInstruction: 'Query: ',
+        timeoutMs: 40,
+        batchSize: 4,
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+
+    await expect(provider.embedQuery('slow')).rejects.toThrow();
+
+    const controller = new AbortController();
+    controller.abort(new Error('cancelled-by-caller'));
+    await expect(provider.embedDocuments(['a'], controller.signal)).rejects.toThrow();
   });
 });

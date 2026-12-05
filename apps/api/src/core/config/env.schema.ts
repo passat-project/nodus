@@ -299,8 +299,8 @@ const envSchema = z
         z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
       )
       .default('http://nodus-embed:8081'),
-    /** Опциональный Bearer-ключ для сервиса эмбеддингов (пусто = без заголовка в `nodus_internal`). */
-    EMBEDDING_API_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+    /** Опциональный Bearer-ключ для сервиса эмбеддингов (пусто = без заголовка в `nodus_internal`, если задан — ≥ 16 символов). */
+    EMBEDDING_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
     /** Имя активной модели эмбеддингов (пишется в `search_chunks.embedding_model`). */
     EMBEDDING_MODEL: z
       .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
@@ -324,8 +324,8 @@ const envSchema = z
         z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
       )
       .default('http://nodus-rerank:8082'),
-    /** Опциональный Bearer-ключ для сервиса реранкера. */
-    RERANKER_API_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+    /** Опциональный Bearer-ключ для сервиса реранкера (если задан — ≥ 16 символов). */
+    RERANKER_API_KEY: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
     /** Имя модели кросс-энкодера (`BAAI/bge-reranker-v2-m3`, encoder-only, Apache 2.0). */
     RERANKER_MODEL: z
       .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())

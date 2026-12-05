@@ -42,12 +42,13 @@ describe('HttpLlamaRerankerProvider (#1251)', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://nodus-rerank:8082/v1/rerank',
       expect.objectContaining({
+        redirect: 'error',
         headers: expect.objectContaining({ authorization: 'Bearer rerank-secret' }),
       }),
     );
   });
 
-  it('бросает понятную ошибку при HTTP 500 или неполном ответе реранкера', async () => {
+  it('бросает понятную ошибку при HTTP 500, неполном ответе и уважает timeoutMs / AbortSignal', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response('loading', { status: 503 }))
@@ -68,5 +69,27 @@ describe('HttpLlamaRerankerProvider (#1251)', () => {
 
     await expect(provider.rerank('q', ['doc1'])).rejects.toThrow('HTTP 503');
     await expect(provider.rerank('q', ['doc1', 'doc2'])).rejects.toThrow(/omitted score/);
+
+    const slowFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(init.signal?.reason ?? new Error('aborted')),
+        );
+      });
+    });
+    const slowProvider = new HttpLlamaRerankerProvider(
+      {
+        baseUrl: 'http://nodus-rerank:8082',
+        model: 'bge-reranker-v2-m3-Q8_0',
+        timeoutMs: 40,
+      },
+      slowFetch as unknown as typeof fetch,
+    );
+    await expect(slowProvider.rerank('q', ['doc1'])).rejects.toThrow();
+
+    const controller = new AbortController();
+    controller.abort();
+    await expect(slowProvider.rerank('q', ['doc1'], controller.signal)).rejects.toThrow();
   });
 });
