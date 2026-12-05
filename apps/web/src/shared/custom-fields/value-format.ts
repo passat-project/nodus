@@ -1,6 +1,8 @@
 import type { MoneyValue } from '@nodus/contracts';
 import { CUSTOM_FIELD_LIMITS, hasDecimalPrecision } from '@nodus/contracts';
 
+import { formatDurationClock, parseDuration } from '../lib/minutes.js';
+
 /**
  * Формат и разбор значений кастомных полей (#431): числа — русская деловая
  * запись (пробелы групп, запятая), деньги — сумма + код валюты, дата —
@@ -39,24 +41,19 @@ export function formatMoney(value: MoneyValue, currencyName: string | null): str
 
 /** Продолжительность, минуты → «ч:мм» (90 → «1:30», 45 → «0:45»). */
 export function formatDuration(minutes: number): string {
-  const safe = Math.max(0, Math.round(minutes));
-  const hours = Math.floor(safe / 60);
-  const rest = safe % 60;
-  return `${hours}:${String(rest).padStart(2, '0')}`;
+  return formatDurationClock(minutes);
 }
 
-/** Разбор «ч:мм» (и «1:5», «2»): null — не формат или вне 1..100000 минут. */
+/**
+ * Разбор продолжительности кастомного поля (#431, #1265):
+ * поддерживает «ч:мм», «2ч 45м», «45м», «1,5ч», «1д», «2-30» и голое число (как часы).
+ * Возвращает `null`, если строка пуста, не распознана или вне 1..100 000 минут.
+ */
 export function parseDurationInput(text: string): number | null {
-  const normalized = text.trim();
-  if (normalized === '') return null;
-  const match = /^(\d{1,5})(?::(\d{1,2}))?$/.exec(normalized);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = match[2] === undefined ? 0 : Number(match[2]);
-  if (minutes > 59) return null;
-  const total = hours * 60 + minutes;
-  if (total < 1 || total > CUSTOM_FIELD_LIMITS.duration) return null;
-  return total;
+  return parseDuration(text, {
+    maxMinutes: CUSTOM_FIELD_LIMITS.duration,
+    bareNumberMode: 'hours',
+  });
 }
 
 /** Дата ISO (YYYY-MM-DD) → «ДД.ММ.ГГГГ» без сдвига часового пояса. */

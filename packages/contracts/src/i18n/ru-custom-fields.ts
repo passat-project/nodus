@@ -290,12 +290,12 @@ export const customFieldsStrings = {
     amountPlaceholder: 'Сумма',
     /** Placeholder поля значения числа (не точность!). */
     numberPlaceholder: 'Введите число',
-    durationPlaceholder: 'ч:мм',
+    durationPlaceholder: 'Например, 2ч 30м',
     linkPlaceholder: 'https://… или \\\\сервер\\ресурс',
     invalidNumber: 'Введите число',
     invalidPrecision: 'Слишком много знаков после запятой',
     invalidLink: 'Нужен адрес http(s):// или путь \\\\сервер\\ресурс',
-    invalidDuration: 'Введите продолжительность в формате ч:мм',
+    invalidDuration: 'Введите время, например 45м, 2ч 30м, 1,5ч или 2:30',
   },
   /** Тип недоступен (Р11). */
   typeUnavailable: {

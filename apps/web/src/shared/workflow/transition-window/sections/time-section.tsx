@@ -1,7 +1,11 @@
 import type { EffectiveSection } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { TimeEntryFields, type TimeEntryDraft } from '../../../tasks/time-entry-fields.js';
+import {
+  TimeEntryFields,
+  timeEntryErrorMessage,
+  type TimeEntryDraft,
+} from '../../../tasks/time-entry-fields.js';
 import type { WindowDraft } from '../use-window-draft.js';
 import { timeSectionIssue } from '../window-conditions.js';
 
@@ -20,12 +24,7 @@ export function TimeSection({
   spentMinutes: number;
 }) {
   const issue = timeSectionIssue(section, draft, spentMinutes);
-  const error =
-    issue === 'limit'
-      ? ui.tasks.minutesOverLimit
-      : issue === 'format'
-        ? ui.tasks.minutesInvalid
-        : null;
+  const error = issue ? timeEntryErrorMessage(draft.time) : null;
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs text-muted-foreground">
