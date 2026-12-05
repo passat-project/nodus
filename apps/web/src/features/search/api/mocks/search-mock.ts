@@ -96,7 +96,12 @@ export function mockSnippet(title: string, body: string, q: string): string {
   return `${start > 0 ? '…' : ''}${before}${SEARCH_SNIPPET_START}${marked}${SEARCH_SNIPPET_END}${after}${end < source.length ? '…' : ''}`;
 }
 
-function scoreDocument(doc: MockDocument, q: string, tokens: string[]): ScoredMockDocument | null {
+function scoreDocument(
+  doc: MockDocument,
+  q: string,
+  tokens: string[],
+  semantic: boolean,
+): ScoredMockDocument | null {
   const title = normalizeSearchText(doc.title);
   const body = normalizeSearchText(doc.body);
   const keywords = normalizeSearchText(doc.keywords);
@@ -139,6 +144,17 @@ function scoreDocument(doc: MockDocument, q: string, tokens: string[]): ScoredMo
       reasons.add('title');
     }
   }
+  // В смысловом мок-режиме частичное совпадение по корням токенов (≥ 4 букв) тоже попадает в выдачу.
+  if (base === 0 && semantic) {
+    const stemHits = tokens.filter(
+      (token) =>
+        token.length >= 3 && haystack.includes(token.slice(0, Math.max(3, token.length - 2))),
+    ).length;
+    if (stemHits > 0) {
+      base = Math.min(0.75, 0.42 + (stemHits / Math.max(1, tokens.length)) * 0.3);
+      reasons.add('body');
+    }
+  }
   if (base === 0) return null;
 
   const ageDays = Math.max(0, (Date.now() - Date.parse(doc.sourceCreatedAt)) / 86_400_000);
@@ -166,13 +182,20 @@ function conversationMatches(doc: MockDocument, request: SearchRequest): boolean
   return doc.type === 'message' && doc.conversation?.id === request.conversationId;
 }
 
+/** Сужение поиска по конкретным Базам знаний (`spaceIds`, паритет с сервером #1250). */
+function spaceMatches(doc: MockDocument, request: SearchRequest): boolean {
+  if (!request.spaceIds || request.spaceIds.length === 0) return true;
+  return doc.type === 'kb_page' && Boolean(doc.spaceId && request.spaceIds.includes(doc.spaceId));
+}
+
 /** Ответ мока: контракт `SearchResponse` (форма и правила — как у сервера). */
 export function runMockSearch(request: SearchRequest, actor: MockActor): SearchResponse {
   const started = Date.now();
   const q = normalizeSearchText(request.q);
-  const tokens = tokensOf(request.q).filter((token) => !STOPWORDS.has(token));
   const mode = request.mode ?? 'instant';
-  if (tokens.length === 0) {
+  const rawTokens = tokensOf(request.q);
+  const tokens = rawTokens.filter((token) => !STOPWORDS.has(token));
+  if (mode === 'instant' && tokens.length === 0) {
     return {
       items: [],
       nextCursor: null,
@@ -185,16 +208,20 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
       tookMs: Date.now() - started,
     };
   }
+  const activeTokens = tokens.length > 0 ? tokens : rawTokens;
 
   const documents = mockSearchDocuments(actor).filter(
     (doc) =>
-      inPeriod(doc, request) && projectMatches(doc, request) && conversationMatches(doc, request),
+      inPeriod(doc, request) &&
+      projectMatches(doc, request) &&
+      conversationMatches(doc, request) &&
+      spaceMatches(doc, request),
   );
 
   // Фасеты — по всем фильтрам, КРОМЕ выбранного types (чипы показывают,
   // что ещё доступно; правило сервера #952).
   const matched = documents
-    .map((doc) => scoreDocument(doc, q, tokens))
+    .map((doc) => scoreDocument(doc, q, activeTokens, mode === 'semantic'))
     .filter((scored): scored is ScoredMockDocument => scored !== null);
   const facets: SearchFacets['types'] = {};
   for (const scored of matched) {
@@ -206,7 +233,12 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
   const hits = matched
     .filter((scored) => selected.length === 0 || selected.includes(scored.doc.type))
     .map((scored) =>
-      buildMockSearchHit(scored, actor, mockSnippet(scored.doc.title, scored.doc.body, request.q)),
+      buildMockSearchHit(
+        scored,
+        actor,
+        mockSnippet(scored.doc.title, scored.doc.body, request.q),
+        mode,
+      ),
     );
 
   if (request.sort === 'newest') {

@@ -155,6 +155,34 @@ describe('мок поиска: контракт и правила фильтро
     const visible = runMockSearch(request({ q, types: ['letter'] }), viewer);
     expect(visible.items.some((hit) => hit.id === letter!.id)).toBe(true);
   });
+
+  it('mode=semantic отдаёт relevanceScore и matchSource, а spaceIds фильтрует по БЗ (#1253)', () => {
+    const sem = runMockSearch(request({ q: 'Nodus', mode: 'semantic' }), actor);
+    expect(searchResponseSchema.safeParse(sem).success).toBe(true);
+    expect(sem.mode).toBe('semantic');
+    expect(sem.items.length).toBeGreaterThan(0);
+    expect(sem.items.every((hit) => typeof hit.relevanceScore === 'number')).toBe(true);
+
+    const instant = runMockSearch(request({ q: 'Nodus', mode: 'instant' }), actor);
+    expect(instant.items.every((hit) => hit.relevanceScore === undefined)).toBe(true);
+
+    const kbHit = sem.items.find((hit) => hit.type === 'kb_page');
+    expect(kbHit?.type).toBe('kb_page');
+    if (kbHit?.type === 'kb_page') {
+      expect(kbHit.matchSource).toBe('kb_section');
+      expect(kbHit.matchMeta?.headingSlug).toBeTruthy();
+      const scoped = runMockSearch(
+        request({ q: 'Nodus', mode: 'semantic', spaceIds: [kbHit.meta.spaceId] }),
+        actor,
+      );
+      expect(scoped.items.length).toBeGreaterThan(0);
+      expect(
+        scoped.items.every(
+          (item) => item.type === 'kb_page' && item.meta.spaceId === kbHit.meta.spaceId,
+        ),
+      ).toBe(true);
+    }
+  });
 });
 
 describe('сниппет мока', () => {

@@ -1,4 +1,13 @@
-import type { SearchHit, SearchMatch, SearchReason, SearchSourceType } from '@nodus/contracts';
+import type {
+  SearchHit,
+  SearchMatch,
+  SearchMatchMeta,
+  SearchMatchSource,
+  SearchMode,
+  SearchReason,
+  SearchSourceType,
+} from '@nodus/contracts';
+import { slugifyKbText } from '@nodus/contracts';
 
 import type { MockActor } from '../../../../shared/mocks/mock-actor.js';
 import { conversationLabel, HALF_LIFE_DAYS, type MockDocument } from './search-mock-corpus.js';
@@ -35,11 +44,46 @@ function participantBoost(scored: ScoredMockDocument, actor: MockActor): number 
   return 1.1;
 }
 
+/** Вычисляет метаданные смыслового попадания для мок-режима `mode=semantic` (#1253). */
+function resolveMockSemanticFields(
+  scored: ScoredMockDocument,
+  score: number,
+): { relevanceScore: number; matchSource: SearchMatchSource; matchMeta?: SearchMatchMeta } {
+  const { doc } = scored;
+  const relevanceScore = Math.max(0.35, Math.min(0.98, Math.round(score * 96) / 100));
+  if (doc.type === 'kb_page') {
+    const headingTitle = doc.pathLabel || doc.title;
+    return {
+      relevanceScore,
+      matchSource: 'kb_section',
+      matchMeta: {
+        headingSlug: slugifyKbText(headingTitle, 64, 'section'),
+        headingTitle,
+      },
+    };
+  }
+  if (doc.type === 'letter' && /\.pdf\b/i.test(doc.body)) {
+    return {
+      relevanceScore,
+      matchSource: 'attachment_pdf',
+      matchMeta: { page: 1, fileName: doc.body.match(/\S+\.pdf/i)?.[0] },
+    };
+  }
+  if (scored.reasons.includes('title') || scored.reasons.includes('number')) {
+    return { relevanceScore, matchSource: 'title' };
+  }
+  if (scored.reasons.includes('body')) {
+    return { relevanceScore, matchSource: 'body' };
+  }
+  return { relevanceScore, matchSource: 'semantic' };
+}
+
 /** Преобразует оценённый документ мок-корпуса в элемент выдачи `SearchHit`. */
 export function buildMockSearchHit(
   scored: ScoredMockDocument,
   actor: MockActor,
   snippet: string,
+  mode: SearchMode = 'instant',
 ): SearchHit {
   const { doc } = scored;
   const raw = scored.base * TYPE_WEIGHT[doc.type] * participantBoost(scored, actor);
@@ -47,11 +91,13 @@ export function buildMockSearchHit(
   const halfLife = HALF_LIFE_DAYS[doc.type];
   const recency = halfLife === null ? 1 : 0.7 + 0.3 * Math.exp(-ageDays / halfLife);
   const score = Math.min(1, Math.round(raw * recency * 10_000) / 10_000);
+  const semanticExtra = mode === 'semantic' ? resolveMockSemanticFields(scored, score) : {};
   const base = {
     id: doc.id,
     title: doc.title,
     snippet,
     score,
+    ...semanticExtra,
     match: scored.match,
     reasons: scored.reasons,
     sourceCreatedAt: doc.sourceCreatedAt,

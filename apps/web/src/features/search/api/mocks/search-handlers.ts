@@ -14,10 +14,12 @@ export const searchHandlers = [
     for (const key of [
       'q',
       'types',
+      'spaceIds',
       'projectId',
       'conversationId',
       'from',
       'to',
+      'mode',
       'sort',
       'cursor',
       'limit',

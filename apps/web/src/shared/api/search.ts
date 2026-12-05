@@ -80,3 +80,16 @@ export function searchFacets(
 export function searchHint(data: InfiniteData<SearchResponse> | undefined) {
   return data?.pages[0]?.hint ?? null;
 }
+
+/** Сводные метаданные первой страницы выдачи поиска (`mode`, доступность семантики, деградация, итог). */
+export function searchMeta(data: InfiniteData<SearchResponse> | undefined) {
+  const first = data?.pages[0];
+  return {
+    mode: first?.mode ?? 'instant',
+    semanticAvailable: first?.semanticAvailable,
+    degradedToInstant: first?.degradedToInstant === true,
+    total: first?.total ?? 0,
+    totalCapped: first?.totalCapped ?? false,
+    tookMs: first?.tookMs ?? null,
+  };
+}

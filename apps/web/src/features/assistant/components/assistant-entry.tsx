@@ -1,11 +1,21 @@
 import { useEffect } from 'react';
 
+import { useChatDrafts } from '../../../shared/chat/chat-drafts.js';
+import { focusComposerWhenFree } from '../../../shared/chat/composer-focus.js';
+import { registerAssistantBridge } from '../../../shared/lib/assistant-bridge.js';
 import { hasOpenPopperLayer } from '../../../shared/lib/overlay-layers.js';
 import { useAssistantStore } from '../model/assistant-store.js';
+import { useAssistantEnabled } from '../model/use-assistant-enabled.js';
 
-/** Ctrl+J — открыть/закрыть окно ассистента из любого раздела (дубль кнопки
- *  агента в топбаре, #1021). */
+/**
+ * Глобальный вход в ИИ-ассистента (#1021, #1253):
+ * - Ctrl+J — открыть/закрыть окно ассистента из любого раздела;
+ * - регистрация моста `assistant-bridge` для кнопки «Спросить ИИ по найденному»
+ *   в окне `Ctrl+K` (без кросс-фичевых импортов, I6).
+ */
 export function useAssistantHotkey() {
+  const enabled = useAssistantEnabled();
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
@@ -20,4 +30,16 @@ export function useAssistantHotkey() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    return registerAssistantBridge((prompt) => {
+      const text = prompt.trim();
+      if (text !== '') {
+        useChatDrafts.getState().setText('assistant', text);
+      }
+      useAssistantStore.getState().setOpen(true);
+      focusComposerWhenFree('assistant');
+    });
+  }, [enabled]);
 }
