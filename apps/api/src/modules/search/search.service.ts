@@ -57,7 +57,11 @@ export class SearchService {
     @Optional() private readonly semantic?: SearchSemanticService,
   ) {}
 
-  async search(actor: AuthUser, request: SearchRequest): Promise<SearchResponse> {
+  async search(
+    actor: AuthUser,
+    request: SearchRequest,
+    signal?: AbortSignal,
+  ): Promise<SearchResponse> {
     const startedAt = Date.now();
     const semanticAvailable = this.semantic?.isAvailable() ?? false;
     const requestedMode: SearchMode = request.mode ?? 'instant';
@@ -110,7 +114,7 @@ export class SearchService {
     let degradedToInstant = false;
     if (requestedMode === 'semantic') {
       if (this.semantic && semanticAvailable) {
-        const semanticOutcome = await this.semantic.search(baseSqlParams);
+        const semanticOutcome = await this.semantic.search(baseSqlParams, signal);
         if (!semanticOutcome.degraded) {
           const rows = semanticOutcome.rows.slice(0, request.limit);
           const items = await this.toHits(actor, rows, request.q);

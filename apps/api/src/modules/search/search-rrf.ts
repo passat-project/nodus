@@ -73,6 +73,11 @@ export interface RerankedCandidate<T> {
   relevanceScore: number;
 }
 
+/** Бинарное сравнение строк без локали (100% совпадает с SQL-курсором и `<`/`>` в JS). */
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** Стабильный строковый ключ документа `(source_type:source_id)`. */
 export function docKeyOf(sourceType: SearchSourceType, sourceId: string): string {
   return `${sourceType}:${sourceId}`;
@@ -134,8 +139,8 @@ export function fuseCandidatesRrf(
     .sort(
       (a, b) =>
         b.rrfScore - a.rrfScore ||
-        a.sourceType.localeCompare(b.sourceType) ||
-        a.sourceId.localeCompare(b.sourceId),
+        compareCodePoint(a.sourceType, b.sourceType) ||
+        compareCodePoint(a.sourceId, b.sourceId),
     )
     .slice(0, Math.max(0, topN));
 }
@@ -191,17 +196,17 @@ export function applyConfidenceGate<T>(
   );
   return filtered.sort((a, b) => {
     if (sort === 'newest') {
+      // Строго совпадает с keyset-курсором `(source_created_at DESC, source_type ASC, source_id ASC)` (I7).
       return (
         b.sourceCreatedAt.getTime() - a.sourceCreatedAt.getTime() ||
-        b.relevanceScore - a.relevanceScore ||
-        a.sourceType.localeCompare(b.sourceType) ||
-        a.sourceId.localeCompare(b.sourceId)
+        compareCodePoint(a.sourceType, b.sourceType) ||
+        compareCodePoint(a.sourceId, b.sourceId)
       );
     }
     return (
       b.relevanceScore - a.relevanceScore ||
-      a.sourceType.localeCompare(b.sourceType) ||
-      a.sourceId.localeCompare(b.sourceId)
+      compareCodePoint(a.sourceType, b.sourceType) ||
+      compareCodePoint(a.sourceId, b.sourceId)
     );
   });
 }
@@ -275,6 +280,10 @@ export function resolveMatchSourceAndMeta(
         matchSource: 'kb_section',
         ...(Object.keys(meta).length > 0 ? { matchMeta: meta } : {}),
       };
+    }
+    // Голосовые сообщения векторизуются текстовым чанком без fileId — помечаем `[голосовое]` до fallback `'semantic'`.
+    if (row.source_type === 'message' && row.payload['hasVoiceTranscript'] === true) {
+      return { matchSource: 'voice' };
     }
     if (opts?.rankLex === null) {
       return { matchSource: 'semantic' };

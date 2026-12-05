@@ -218,13 +218,16 @@ export class SearchRepository {
     return mapVectorCandidateRows(rows);
   }
 
-  /** Догружает строки `search_documents` по ключам векторных кандидатов с `baseFilter` и `confidential = false`. */
+  /** Догружает строки `search_documents` по ключам векторных кандидатов с `baseFilter`, `confidential = false` и локальным `statement_timeout`. */
   async findSemanticDocsByKeys(
     params: SearchSqlParams,
     keys: readonly SearchDocKey[],
   ): Promise<SemanticDocRawRow[]> {
     if (keys.length === 0) return [];
-    return this.prisma.$queryRaw<SemanticDocRawRow[]>(buildSemanticDocsByKeysSql(params, keys));
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '3000ms', true)`);
+      return tx.$queryRaw<SemanticDocRawRow[]>(buildSemanticDocsByKeysSql(params, keys));
+    });
   }
 }
 

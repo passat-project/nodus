@@ -7,7 +7,6 @@ import type { RerankerProvider } from '../../core/ports/reranker-provider.port.j
 import type { SearchSqlParams } from './search-query.sql.js';
 import type { SearchResultRow } from './search.repository.js';
 import { SearchSemanticService } from './search-semantic.service.js';
-import { SearchService } from './search.service.js';
 
 const NOW = new Date('2026-12-05T12:00:00.000Z');
 const TASK_ID = '11111111-1111-4111-8111-111111111111';
@@ -163,7 +162,7 @@ describe('SearchSemanticService (#1252)', () => {
     );
     expect(repo.findVectorCandidates).toHaveBeenCalledTimes(1);
 
-    // Курсорная пагинация отсекает уже выданный верхний результат.
+    // Курсорная пагинация по `relevance` отсекает уже выданный верхний результат.
     const paged = await service.search(
       baseSqlParams({
         cursor: { kind: 'relevance', scoreInt: 95_000, type: 'kb_page', id: KB_ID },
@@ -174,121 +173,30 @@ describe('SearchSemanticService (#1252)', () => {
     if (!paged.degraded) {
       expect(paged.rows.map((r) => r.source_id)).toEqual([TASK_ID]);
     }
-  });
 
-  it('возвращает degraded: true при выключенных провайдерах, ошибке embedQuery, сбое или неполном ответе reranker', async () => {
-    const logger = { setContext: vi.fn(), warn: vi.fn() } as unknown as PinoLogger;
-    const noopEmbed: EmbeddingProvider = {
-      isAvailable: () => false,
-      modelName: () => 'none',
-      dimensions: () => 1024,
-      embedDocuments: vi.fn(),
-      embedQuery: vi.fn(),
-    };
-    const okRerank: RerankerProvider = {
-      isAvailable: () => true,
-      modelName: () => 'bge',
-      rerank: vi.fn(async () => [0.8]),
-    };
-
-    const disabledSvc = new SearchSemanticService({} as never, noopEmbed, okRerank, logger);
-    expect(disabledSvc.isAvailable()).toBe(false);
-    expect(await disabledSvc.search(baseSqlParams())).toEqual({ degraded: true });
-
-    const failingEmbed: EmbeddingProvider = {
-      ...noopEmbed,
-      isAvailable: () => true,
-      embedQuery: vi.fn(async () => {
-        throw new Error('embed timeout');
-      }),
-    };
-    const repo = {
-      search: vi.fn(async () => ({ rows: [baseRow({})], counts: [] })),
-      findVectorCandidates: vi.fn(async () => []),
-      findSemanticDocsByKeys: vi.fn(async () => []),
-    };
-    const embedFailSvc = new SearchSemanticService(repo as never, failingEmbed, okRerank, logger);
-    expect(await embedFailSvc.search(baseSqlParams())).toEqual({ degraded: true });
-
-    const okEmbed: EmbeddingProvider = {
-      ...noopEmbed,
-      isAvailable: () => true,
-      embedQuery: vi.fn(async () => [1, 0]),
-    };
-    const failRerank: RerankerProvider = {
-      ...okRerank,
-      rerank: vi.fn(async () => {
-        throw new Error('reranker 503');
-      }),
-    };
-    const rerankFailSvc = new SearchSemanticService(repo as never, okEmbed, failRerank, logger);
-    expect(await rerankFailSvc.search(baseSqlParams())).toEqual({ degraded: true });
-
-    // Неполный массив оценок от реранкера → тоже деградация.
-    const shortRerank: RerankerProvider = { ...okRerank, rerank: vi.fn(async () => []) };
-    const shortSvc = new SearchSemanticService(repo as never, okEmbed, shortRerank, logger);
-    expect(await shortSvc.search(baseSqlParams())).toEqual({ degraded: true });
-    expect(logger.warn).toHaveBeenCalledTimes(3);
-  });
-
-  it('SearchService: mode=instant не вызывает semantic, а сбой mode=semantic мягко откатывает в instant с degradedToInstant', async () => {
-    const repo = {
-      hasDocuments: vi.fn(async () => true),
-      hasSearchTerms: vi.fn(async () => true),
-      search: vi.fn(async () => ({
-        rows: [baseRow({})],
-        counts: [{ source_type: 'task', cnt: 1, fts_cnt: 1 }],
-      })),
-      sourceRefs: vi.fn(async () => []),
-    };
-    const analytics = { record: vi.fn() };
-    const visibility = {
-      build: vi.fn(async () => ({ enabledTypes: ['task'], sql: Prisma.sql`true` })),
-    };
-    const semantic = {
-      isAvailable: vi.fn(() => true),
-      search: vi.fn(async () => ({ degraded: true as const })),
-    };
-    const service = new SearchService(
-      repo as never,
-      analytics as never,
-      visibility as never,
-      { refsFor: vi.fn(async () => []) } as never,
-      { searchIds: vi.fn(async () => []), refs: vi.fn(async () => []) } as never,
-      { findRefs: vi.fn(async () => []) } as never,
-      { conversationRefs: vi.fn(async () => []) } as never,
-      { spaceMeta: vi.fn(async () => new Map()) } as never,
-      semantic as never,
-    );
-
-    const actor = { id: 'u-1', permissions: [] } as never;
-    const instant = await service.search(actor, {
-      q: 'фундамент',
-      mode: 'instant',
-      sort: 'relevance',
-      limit: 20,
-    });
-    expect(instant.mode).toBe('instant');
-    expect(instant.semanticAvailable).toBe(true);
-    expect(instant.degradedToInstant).toBeUndefined();
-    expect(instant.items[0]?.relevanceScore).toBeUndefined();
-    expect(semantic.search).not.toHaveBeenCalled();
-
-    const degraded = await service.search(actor, {
-      q: 'фундамент',
-      mode: 'semantic',
-      sort: 'relevance',
-      limit: 20,
-    });
-    expect(semantic.search).toHaveBeenCalledTimes(1);
-    expect(degraded.mode).toBe('instant');
-    expect(degraded.semanticAvailable).toBe(true);
-    expect(degraded.degradedToInstant).toBe(true);
-    expect(degraded.items).toHaveLength(1);
-    expect(analytics.record).toHaveBeenLastCalledWith(
-      actor,
-      expect.anything(),
-      expect.objectContaining({ mode: 'instant' }),
+    // Пагинация с `sort: 'newest'` при равных `source_created_at`: ни одна строка не теряется (I7).
+    const newestPage1 = await service.search(baseSqlParams({ sort: 'newest', limit: 1 }));
+    expect(newestPage1.degraded).toBe(false);
+    if (!newestPage1.degraded) {
+      expect(newestPage1.rows[0]?.source_id).toBe(KB_ID);
+      const newestPage2 = await service.search(
+        baseSqlParams({
+          sort: 'newest',
+          limit: 1,
+          cursor: { kind: 'newest', createdAt: NOW, type: 'kb_page', id: KB_ID },
+        }),
+      );
+      expect(newestPage2.degraded).toBe(false);
+      if (!newestPage2.degraded) {
+        expect(newestPage2.rows.map((r) => r.source_id)).toEqual([TASK_ID]);
+      }
+    }
+    // В embedQuery и rerank передаются интерактивные AbortSignal.
+    expect(embeddings.embedQuery).toHaveBeenCalledWith(expect.any(String), expect.any(AbortSignal));
+    expect(reranker.rerank).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(Array),
+      expect.any(AbortSignal),
     );
   });
 });

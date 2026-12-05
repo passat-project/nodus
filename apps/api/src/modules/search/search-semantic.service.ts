@@ -1,5 +1,4 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
 import {
@@ -27,7 +26,12 @@ import {
   type SearchDocKey,
   type VectorCandidateChunk,
 } from './search-rrf.js';
-import type { SearchCursor, SearchSqlParams } from './search-query.sql.js';
+import type { SearchSqlParams } from './search-query.sql.js';
+import {
+  applySemanticCursor,
+  buildSemanticFacetCounts,
+  semanticDocToResultRow,
+} from './search-semantic-helpers.js';
 import type { SemanticDocRawRow } from './search-semantic.sql.js';
 import {
   SearchRepository,
@@ -35,6 +39,15 @@ import {
   type SearchResultRow,
 } from './search.repository.js';
 import { snippetAround } from './search-text.js';
+
+/** Короткий интерактивный таймаут эмбеддинга запроса (мс; отдельно от 15 с батч-индексации). */
+const SEMANTIC_EMBED_QUERY_TIMEOUT_MS = 2_500;
+/** Короткий интерактивный таймаут кросс-энкодера в горячем пути Ctrl+K (мс). */
+const SEMANTIC_RERANK_TIMEOUT_MS = 3_000;
+/** Максимум одновременных семантических запросов на процесс (защита GPU GTX 1660 Ti от DoS). */
+const MAX_CONCURRENT_SEMANTIC = 6;
+/** Максимум одновременных семантических запросов от одного пользователя. */
+const MAX_CONCURRENT_SEMANTIC_PER_USER = 2;
 
 /** Результат выполнения гибридного поиска `mode=semantic`. */
 export type SemanticSearchOutcome =
@@ -48,16 +61,19 @@ export type SemanticSearchOutcome =
 
 /**
  * Движок гибридного смыслового поиска `mode=semantic` (#1252, ADR-0052, ADR-0062):
- * 1. Параллельно: лексический топ-40 (`SearchRepository`, включая сущности без векторов) +
+ * 1. Ограничивает параллелизм на GPU (concurrency cap) и слушает `AbortSignal` клиента;
+ * 2. Параллельно: лексический топ-40 (`SearchRepository`, включая сущности без векторов) +
  *    векторный топ-40 (`search_chunks` с HNSW `iterative_scan = relaxed_order` и `ef_search = 100`),
  *    оба с единым `pre-filter` видимости и жёстким исключением `doc.confidential = false` (ADR-0050);
- * 2. Слияние RRF (`k = 60`) → топ-25 уникальных кандидатов;
- * 3. Кросс-энкодер `BAAI/bge-reranker-v2-m3` по живому тексту (≤ 1 500 знаков) топ-25;
+ * 3. Слияние RRF (`k = 60`) → топ-25 → кросс-энкодер `BAAI/bge-reranker-v2-m3` по живому тексту;
  * 4. Калибровка `relevanceScore ∈ [0.00, 0.99]` + Confidence Gate (`< 0.35` без `rankLex`);
- * 5. При сбое/таймауте `embed` или `rerank` — мягкий возврат `{ degraded: true }` (fallback на `instant`).
+ * 5. При любом сбое/таймауте/перегрузке — мягкий возврат `{ degraded: true }` (fallback на `instant`).
  */
 @Injectable()
 export class SearchSemanticService {
+  private activeTotal = 0;
+  private readonly activeByUser = new Map<string, number>();
+
   constructor(
     private readonly repo: SearchRepository,
     @Inject(EMBEDDING_PROVIDER) private readonly embeddings: EmbeddingProvider,
@@ -74,9 +90,62 @@ export class SearchSemanticService {
   }
 
   /** Выполняет гибридный конвейер `FTS + pgvector → RRF → rerank → Confidence Gate`. */
-  async search(params: SearchSqlParams): Promise<SemanticSearchOutcome> {
-    if (!this.isAvailable()) return { degraded: true };
+  async search(
+    params: SearchSqlParams,
+    externalSignal?: AbortSignal,
+  ): Promise<SemanticSearchOutcome> {
+    if (!this.isAvailable() || externalSignal?.aborted) return { degraded: true };
+    if (!this.tryAcquireSlot(params.actorId)) {
+      this.logger.warn(
+        { stage: 'concurrency', activeTotal: this.activeTotal },
+        'Семантический поиск деградировал в instant (превышен лимит параллельных GPU-запросов)',
+      );
+      return { degraded: true };
+    }
 
+    const controller = new AbortController();
+    const onExternalAbort = (): void => controller.abort();
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    try {
+      return await this.runPipeline(params, controller);
+    } finally {
+      controller.abort();
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+      this.releaseSlot(params.actorId);
+    }
+  }
+
+  /** Захватывает слот параллелизма на GPU (общий и на пользователя). */
+  private tryAcquireSlot(actorId: string): boolean {
+    const userActive = this.activeByUser.get(actorId) ?? 0;
+    if (
+      this.activeTotal >= MAX_CONCURRENT_SEMANTIC ||
+      userActive >= MAX_CONCURRENT_SEMANTIC_PER_USER
+    ) {
+      return false;
+    }
+    this.activeTotal += 1;
+    this.activeByUser.set(actorId, userActive + 1);
+    return true;
+  }
+
+  /** Освобождает ранее захваченный слот параллелизма. */
+  private releaseSlot(actorId: string): void {
+    this.activeTotal = Math.max(0, this.activeTotal - 1);
+    const prev = this.activeByUser.get(actorId) ?? 0;
+    if (prev <= 1) {
+      this.activeByUser.delete(actorId);
+    } else {
+      this.activeByUser.set(actorId, prev - 1);
+    }
+  }
+
+  /** Основной конвейер гибридного поиска под защитой `AbortController` и слота GPU. */
+  private async runPipeline(
+    params: SearchSqlParams,
+    controller: AbortController,
+  ): Promise<SemanticSearchOutcome> {
     const semanticSqlParams: SearchSqlParams = {
       ...params,
       excludeConfidential: true,
@@ -91,13 +160,13 @@ export class SearchSemanticService {
     try {
       const [lexPage, vectorHits] = await Promise.all([
         this.repo.search(semanticSqlParams),
-        this.runVectorLeg(semanticSqlParams),
+        this.runVectorLeg(semanticSqlParams, controller.signal),
       ]);
       lexRows = lexPage.rows.slice(0, SEMANTIC_LEX_TOP_K);
       lexCounts = lexPage.counts;
       vecChunks = vectorHits;
     } catch (error) {
-      // В логи пишется только причина деградации — текст поискового запроса не логируется.
+      controller.abort();
       this.logger.warn(
         { err: error, stage: 'retrieve' },
         'Семантический поиск деградировал в instant (ошибка эмбеддера или векторной ветки)',
@@ -134,10 +203,21 @@ export class SearchSemanticService {
       ),
     ];
 
-    const [fetchedDocs, fileRefs] = await Promise.all([
-      this.repo.findSemanticDocsByKeys(semanticSqlParams, missingKeys),
-      fileIds.length > 0 && this.files ? this.files.refs(fileIds).catch(() => []) : [],
-    ]);
+    let fetchedDocs: SemanticDocRawRow[];
+    let fileRefs: { id: string; name: string }[];
+    try {
+      [fetchedDocs, fileRefs] = await Promise.all([
+        this.repo.findSemanticDocsByKeys(semanticSqlParams, missingKeys),
+        fileIds.length > 0 && this.files ? this.files.refs(fileIds).catch(() => []) : [],
+      ]);
+    } catch (error) {
+      this.logger.warn(
+        { err: error, stage: 'hydrate' },
+        'Семантический поиск деградировал в instant (ошибка догрузки документов)',
+      );
+      return { degraded: true };
+    }
+
     const docByKey = new Map<string, SearchResultRow>(lexByKey);
     for (const raw of fetchedDocs) {
       const key = docKeyOf(raw.source_type, raw.source_id);
@@ -173,8 +253,13 @@ export class SearchSemanticService {
 
     let rawScores: number[];
     try {
+      if (controller.signal.aborted) throw new Error('Semantic search aborted');
       const passages = resolved.map((item) => buildRerankPassage(item.row, item.vecChunk));
-      rawScores = await this.reranker.rerank(params.q, passages);
+      const rerankSignal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(SEMANTIC_RERANK_TIMEOUT_MS),
+      ]);
+      rawScores = await this.reranker.rerank(params.q, passages, rerankSignal);
       if (rawScores.length !== resolved.length) {
         throw new Error(
           `Reranker returned ${rawScores.length} scores for ${resolved.length} candidates`,
@@ -219,8 +304,7 @@ export class SearchSemanticService {
       };
     });
 
-    const gated = applyConfidenceGate(scored, params.sort);
-    const gatedItems = gated.map((entry) => entry.item);
+    const gatedItems = applyConfidenceGate(scored, params.sort).map((entry) => entry.item);
     return {
       degraded: false,
       rows: applySemanticCursor(gatedItems, params.cursor, params.sort, params.limit),
@@ -234,93 +318,21 @@ export class SearchSemanticService {
     };
   }
 
-  /** Считает эмбеддинг запроса (`Instruct:` префикс) и выполняет HNSW-поиск через `SearchRepository`. */
-  private async runVectorLeg(params: SearchSqlParams): Promise<VectorCandidateChunk[]> {
-    const queryVector = await this.embeddings.embedQuery(params.q);
+  /** Считает эмбеддинг запроса (с коротким интерактивным таймаутом) и выполняет HNSW-поиск. */
+  private async runVectorLeg(
+    params: SearchSqlParams,
+    signal: AbortSignal,
+  ): Promise<VectorCandidateChunk[]> {
+    const embedSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(SEMANTIC_EMBED_QUERY_TIMEOUT_MS),
+    ]);
+    const queryVector = await this.embeddings.embedQuery(params.q, embedSignal);
+    if (signal.aborted) throw new Error('Semantic search aborted');
     return this.repo.findVectorCandidates(params, {
       queryVector,
       embeddingModel: this.embeddings.modelName(),
       docLimit: SEMANTIC_VEC_TOP_K,
     });
   }
-}
-
-/** Преобразует строку `search_documents` (из векторной ветки) в `SearchResultRow`. */
-function semanticDocToResultRow(
-  raw: SemanticDocRawRow,
-  vecChunk: VectorCandidateChunk | undefined,
-  query: string,
-): SearchResultRow {
-  return {
-    source_type: raw.source_type,
-    source_id: raw.source_id,
-    title: raw.title,
-    body: raw.body,
-    payload: raw.payload,
-    source_created_at: raw.source_created_at,
-    author_id: raw.author_id,
-    participant_ids: raw.participant_ids,
-    score_int: 0,
-    exact_leg: false,
-    fts_leg: false,
-    trgm_leg: false,
-    cp_leg: false,
-    title_hit: false,
-    body_hit: false,
-    number_hit: false,
-    recent_hit: raw.recent_hit,
-    body_headline: vecChunk ? snippetAround(vecChunk.content, query) : '',
-  };
-}
-
-/** Применяет keyset-курсор к отсортированному списку семантических результатов (≤ 25 строк). */
-function applySemanticCursor(
-  rows: readonly SearchResultRow[],
-  cursor: SearchCursor | null,
-  sort: SearchSort,
-  limit: number,
-): SearchResultRow[] {
-  const after = cursor
-    ? rows.filter((row) => {
-        if (sort === 'newest' && cursor.kind === 'newest') {
-          const delta = row.source_created_at.getTime() - cursor.createdAt.getTime();
-          if (delta !== 0) return delta < 0;
-          return (
-            row.source_type > cursor.type ||
-            (row.source_type === cursor.type && row.source_id > cursor.id)
-          );
-        }
-        if (cursor.kind === 'relevance') {
-          if (row.score_int !== cursor.scoreInt) return row.score_int < cursor.scoreInt;
-          return (
-            row.source_type > cursor.type ||
-            (row.source_type === cursor.type && row.source_id > cursor.id)
-          );
-        }
-        return true;
-      })
-    : rows;
-  return after.slice(0, limit + 1);
-}
-
-/** Считает фасеты согласованно с отфильтрованной семантической выдачей без утечек чужих записей. */
-function buildSemanticFacetCounts(
-  enabledTypes: readonly SearchSourceType[],
-  selectedTypes: readonly SearchSourceType[],
-  gatedRows: readonly SearchResultRow[],
-  lexCounts: readonly SearchCountRow[],
-): Record<string, number> {
-  const selectedSet = new Set(selectedTypes);
-  const gatedByType = new Map<SearchSourceType, number>();
-  for (const row of gatedRows) {
-    gatedByType.set(row.source_type, (gatedByType.get(row.source_type) ?? 0) + 1);
-  }
-  const lexByType = new Map(lexCounts.map((row) => [row.source_type, row.cnt]));
-
-  return Object.fromEntries(
-    enabledTypes.map((type) => [
-      type,
-      selectedSet.has(type) ? (gatedByType.get(type) ?? 0) : (lexByType.get(type) ?? 0),
-    ]),
-  );
 }

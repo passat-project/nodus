@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { searchRequestSchema, searchResponseSchema } from '@nodus/contracts';
 
 import { AppModule } from '../../src/app.module.js';
@@ -117,13 +117,16 @@ describe('Двухрежимный гибридный поиск mode=instant|se
     expect(res.items[1]?.relevanceScore).toBe(0.83);
     expect(rerankSeenPassages.some((p) => p.includes(`маркер${ctx.run}`))).toBe(true);
 
-    // Жёсткий security pre-filter + ADR-0050: ни одной чужой или конфиденциальной записи.
+    // Жёсткий security pre-filter + ADR-0050: ни одной чужой, архивной, секретной или конфиденциальной записи!
     expect(ids).not.toContain(ctx.taskForeign);
+    expect(ids).not.toContain(ctx.projectSecret);
     expect(ids).not.toContain(ctx.kbForeignPage);
+    expect(ids).not.toContain(ctx.kbArchivedPage);
     expect(ids).not.toContain(ctx.letterConfidential);
     expect(ids).not.toContain(ctx.msgForeign);
     expect(res.facets.types.letter ?? 0).toBe(0);
     expect(res.facets.types.message ?? 0).toBe(0);
+    expect(res.facets.types.project ?? 0).toBe(0);
     expect(res.facets.types.task).toBe(1);
     expect(res.facets.types.kb_page).toBe(1);
 
@@ -176,13 +179,17 @@ describe('Двухрежимный гибридный поиск mode=instant|se
     expect(instantRes.mode).toBe('instant');
     expect(instantRes.items.every((i) => i.relevanceScore === undefined)).toBe(true);
 
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    const logged = await prisma.searchQuery.findMany({
-      where: { actorId: ctx.alice.id },
-      select: { mode: true, tookMs: true },
-    });
-    const modes = new Set(logged.map((r) => r.mode));
-    expect(modes.has('semantic')).toBe(true);
-    expect(modes.has('instant')).toBe(true);
+    await vi.waitFor(
+      async () => {
+        const logged = await prisma.searchQuery.findMany({
+          where: { actorId: ctx.alice.id },
+          select: { mode: true, tookMs: true },
+        });
+        const modes = new Set(logged.map((r) => r.mode));
+        expect(modes.has('semantic')).toBe(true);
+        expect(modes.has('instant')).toBe(true);
+      },
+      { timeout: 5_000, interval: 50 },
+    );
   });
 });

@@ -122,8 +122,31 @@ describe('search-rrf (#1252): RRF, калибровка, Confidence Gate и matc
     const byRel = applyConfidenceGate(items, 'relevance');
     expect(byRel.map((x) => x.item)).toEqual(['vec-good', 'lex-low']);
 
-    const byDate = applyConfidenceGate(items, 'newest');
-    expect(byDate.map((x) => x.item)).toEqual(['vec-good', 'lex-low']);
+    // При `sort: 'newest'` и равном `sourceCreatedAt` порядок строго `(sourceType ASC, sourceId ASC)` без `relevanceScore` (I7).
+    const sameTime = applyConfidenceGate(
+      [
+        {
+          item: 'task-high',
+          sourceType: 'task' as const,
+          sourceId: 'b',
+          sourceCreatedAt: NOW,
+          rankLex: 1,
+          rrfScore: 0.02,
+          relevanceScore: 0.99,
+        },
+        {
+          item: 'kb-low',
+          sourceType: 'kb_page' as const,
+          sourceId: 'a',
+          sourceCreatedAt: NOW,
+          rankLex: 1,
+          rrfScore: 0.01,
+          relevanceScore: 0.5,
+        },
+      ],
+      'newest',
+    );
+    expect(sameTime.map((x) => x.item)).toEqual(['kb-low', 'task-high']);
   });
 
   it('resolveMatchSourceAndMeta корректно определяет attachment_pdf, attachment_image, kb_section, voice, title, body и semantic', () => {
@@ -198,6 +221,26 @@ describe('search-rrf (#1252): RRF, калибровка, Confidence Gate и matc
       matchSource: 'kb_section',
       matchMeta: { headingSlug: 'vykhody', headingTitle: 'Выходы' },
     });
+
+    // Голосовое, найденное в `mode=semantic` по смыслу (vecChunk без fileId, rankLex=null), получает `'voice'`.
+    const voiceChunk: VectorCandidateChunk = {
+      ...kbChunk,
+      sourceType: 'message',
+      headingSlug: null,
+      headingPath: null,
+    };
+    expect(
+      resolveMatchSourceAndMeta(
+        {
+          source_type: 'message',
+          payload: { hasVoiceTranscript: true },
+          title_hit: false,
+          body_hit: false,
+          body_headline: '',
+        },
+        { vecChunk: voiceChunk, rankLex: null },
+      ),
+    ).toEqual({ matchSource: 'voice' });
 
     // Режим instant: парсинг `[стр. 7]` и `[скриншот]` из `body_headline` + голосовое в payload.
     expect(

@@ -22,252 +22,247 @@ export interface SemanticFixtureContext {
   run: string;
   alice: AuthUser;
   bobId: string;
-  spaceOpen: string;
+  projectTypeId: string;
+  projectSecret: string;
   spaceForeign: string;
+  spaceIds: string[];
   taskNoVector: string;
   taskForeign: string;
   kbFirePage: string;
   kbForeignPage: string;
-  kbNoisePage: string;
+  kbArchivedPage: string;
   letterConfidential: string;
   msgForeign: string;
   allDocIds: string[];
 }
 
-/** Создаёт пользователей, БЗ, `search_documents` и `search_chunks` для сцены #1252. */
+type DocRow = [
+  type: string,
+  id: string,
+  title: string,
+  body: string,
+  aclKind: string,
+  payload: Record<string, unknown>,
+  extra?: Partial<{
+    projectId: string;
+    spaceId: string;
+    convId: string;
+    authorId: string;
+    participants: string[];
+    confidential: boolean;
+  }>,
+];
+
+/** Вставляет набор документов в `search_documents` для интеграционного теста. */
+async function insertSearchDocs(prisma: PrismaService, docs: DocRow[]): Promise<void> {
+  const now = new Date();
+  for (const [type, id, title, body, aclKind, payload, extra = {}] of docs) {
+    await prisma.$executeRaw(Prisma.sql`
+      INSERT INTO search_documents (
+        source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
+        author_id, participant_ids, confidential, registered, acl_kind, payload,
+        source_created_at, source_updated_at
+      )
+      VALUES (
+        ${type}, ${id}::uuid, ${title}, ${body}, '', ${extra.projectId ?? null}::uuid,
+        ${extra.spaceId ?? null}::uuid, ${extra.convId ?? null}::uuid,
+        ${extra.authorId ?? null}::uuid, ${extra.participants ?? []}::uuid[],
+        ${extra.confidential ?? false}, true, ${aclKind},
+        ${JSON.stringify(payload)}::jsonb, ${now}, ${now}
+      )
+    `);
+  }
+}
+
+/** Строит один чанк для HNSW-индекса сцены #1252. */
+function makeChunk(
+  sourceType: 'kb_page' | 'task' | 'project' | 'letter' | 'message',
+  sourceId: string,
+  axis: number,
+  content: string,
+  headingSlug: string | null = null,
+  headingPath: string | null = null,
+) {
+  return {
+    sourceType,
+    sourceId,
+    fileId: null,
+    chunkIndex: 0,
+    page: null,
+    headingSlug,
+    headingPath,
+    contextPrefix: `[${sourceType}]`,
+    content,
+    embeddingInput: `${sourceType}:${sourceId}`,
+    contentSha256: computeChunkSha256(`[${sourceType}]`, content),
+    embeddingModel: SEMANTIC_TEST_MODEL,
+    embedding: semanticUnitVec(axis),
+  };
+}
+
+/** Создаёт пользователей, секретный проект, БЗ (в т.ч. архивную), `search_documents` и векторы `search_chunks` (#1252). */
 export async function seedSemanticFixture(
   prisma: PrismaService,
   chunksRepo: SearchChunksRepository,
 ): Promise<SemanticFixtureContext> {
   const run = randomUUID().slice(0, 8);
-  const aliceId = randomUUID();
-  const bobId = randomUUID();
-  const spaceOpen = randomUUID();
-  const spaceForeign = randomUUID();
-  const taskNoVector = randomUUID();
-  const taskForeign = randomUUID();
-  const kbFirePage = randomUUID();
-  const kbForeignPage = randomUUID();
-  const kbNoisePage = randomUUID();
-  const letterConfidential = randomUUID();
-  const convForeign = randomUUID();
-  const msgForeign = randomUUID();
-  const allDocIds = [
-    taskNoVector,
-    taskForeign,
-    kbFirePage,
-    kbForeignPage,
-    kbNoisePage,
-    letterConfidential,
-    msgForeign,
+  const id = randomUUID;
+  const [aliceId, bobId, projectTypeId, projectSecret] = [id(), id(), id(), id()];
+  const [spaceOpen, spaceForeign, spaceArchived] = [id(), id(), id()];
+  const [taskNoVector, taskForeign, kbFirePage, kbForeignPage, kbArchivedPage, kbNoisePage] = [
+    id(),
+    id(),
+    id(),
+    id(),
+    id(),
+    id(),
   ];
-
+  const [letterConfidential, convForeign, msgForeign] = [id(), id(), id()];
   const alice: AuthUser = {
     id: aliceId,
     email: `alice-${run}@nodus.test`,
     displayName: `Алиса Тест${run}`,
     permissions: [],
   };
-
-  await prisma.user.createMany({
-    data: [
-      {
-        id: aliceId,
-        email: alice.email,
-        firstName: 'Алиса',
-        lastName: `Тест${run}`,
-        displayName: alice.displayName,
-        passwordHash: 'x',
-      },
-      {
-        id: bobId,
-        email: `bob-${run}@nodus.test`,
-        firstName: 'Боб',
-        lastName: `Тест${run}`,
-        displayName: `Боб Тест${run}`,
-        passwordHash: 'x',
-      },
-    ],
+  const mkUser = (id: string, first: string, email: string) => ({
+    id,
+    email,
+    firstName: first,
+    lastName: `Тест${run}`,
+    displayName: `${first} Тест${run}`,
+    passwordHash: 'x',
   });
+  await prisma.user.createMany({
+    data: [mkUser(aliceId, 'Алиса', alice.email), mkUser(bobId, 'Боб', `bob-${run}@nodus.test`)],
+  });
+  await prisma.projectType.create({ data: { id: projectTypeId, name: `Тип ${run}` } });
+  await prisma.project.create({
+    data: {
+      id: projectSecret,
+      name: `Секретный проект ${run}`,
+      typeId: projectTypeId,
+      managerId: bobId,
+      creatorId: bobId,
+      visibility: 'secret',
+    },
+  });
+  const mkSpace = (
+    id: string,
+    name: string,
+    slug: string,
+    readMode: 'all' | 'restricted',
+    createdById: string,
+    archivedAt?: Date,
+  ) => ({ id, name, slug, kind: 'corporate' as const, readMode, createdById, archivedAt });
   await prisma.kbSpace.createMany({
     data: [
-      {
-        id: spaceOpen,
-        name: `Нормы ${run}`,
-        slug: `norms-${run}`,
-        kind: 'corporate',
-        readMode: 'all',
-        createdById: aliceId,
-      },
-      {
-        id: spaceForeign,
-        name: `Закрытая ${run}`,
-        slug: `secret-${run}`,
-        kind: 'corporate',
-        readMode: 'restricted',
-        createdById: bobId,
-      },
+      mkSpace(spaceOpen, `Нормы ${run}`, `norms-${run}`, 'all', aliceId),
+      mkSpace(spaceForeign, `Закрытая ${run}`, `secret-${run}`, 'restricted', bobId),
+      mkSpace(spaceArchived, `Архив ${run}`, `arch-${run}`, 'all', aliceId, new Date()),
     ],
   });
 
-  const now = new Date();
-  const docs = [
-    {
-      type: 'task',
-      id: taskNoVector,
-      title: `Проверка эвакуации маркер${run}`,
-      body: `Проверить ширину проходов по маркер${run}`,
-      spaceId: null,
-      convId: null,
-      authorId: aliceId,
-      participants: [aliceId],
-      confidential: false,
-      aclKind: 'task',
-      payload: { number: 701, projectId: null, deadline: null },
-    },
-    {
-      type: 'task',
-      id: taskForeign,
-      title: `Чужая задача маркер${run}`,
-      body: `Невидимый текст маркер${run}`,
-      spaceId: null,
-      convId: null,
-      authorId: bobId,
-      participants: [bobId],
-      confidential: false,
-      aclKind: 'task',
-      payload: { number: 702, projectId: null, deadline: null },
-    },
-    {
-      type: 'kb_page',
-      id: kbFirePage,
-      title: `Регламент ПБ ${run}`,
-      body: 'Нормативы безопасности',
-      spaceId: spaceOpen,
-      convId: null,
-      authorId: null,
-      participants: [],
-      confidential: false,
-      aclKind: 'kb',
-      payload: { spaceId: spaceOpen, spaceKind: 'corporate', pathLabel: 'Нормы' },
-    },
-    {
-      type: 'kb_page',
-      id: kbForeignPage,
-      title: `Закрытый регламент ${run}`,
-      body: 'Секрет закрытой БЗ',
-      spaceId: spaceForeign,
-      convId: null,
-      authorId: null,
-      participants: [],
-      confidential: false,
-      aclKind: 'kb',
-      payload: { spaceId: spaceForeign, spaceKind: 'corporate', pathLabel: 'Закрытая' },
-    },
-    {
-      type: 'kb_page',
-      id: kbNoisePage,
-      title: `График отпусков ${run}`,
-      body: 'Отдых сотрудников',
-      spaceId: spaceOpen,
-      convId: null,
-      authorId: null,
-      participants: [],
-      confidential: false,
-      aclKind: 'kb',
-      payload: { spaceId: spaceOpen, spaceKind: 'corporate', pathLabel: 'HR' },
-    },
-    {
-      type: 'letter',
-      id: letterConfidential,
-      title: `Секретное письмо маркер${run}`,
-      body: `Конфиденциальная переписка маркер${run}`,
-      spaceId: null,
-      convId: null,
-      authorId: aliceId,
-      participants: [aliceId],
-      confidential: true,
-      aclKind: 'letter',
-      payload: { regNumber: `С-${run}`, counterpartyId: null, direction: 'incoming' },
-    },
-    {
-      type: 'message',
-      id: msgForeign,
-      title: '',
-      body: `Чужой чат маркер${run}`,
-      spaceId: null,
-      convId: convForeign,
-      authorId: bobId,
-      participants: [],
-      confidential: false,
-      aclKind: 'conversation',
-      payload: { conversationId: convForeign, seq: 1, threadRootId: null },
-    },
+  const kbDoc = (
+    id: string,
+    title: string,
+    body: string,
+    spaceId: string,
+    path: string,
+  ): DocRow => [
+    'kb_page',
+    id,
+    title,
+    body,
+    'kb',
+    { spaceId, spaceKind: 'corporate', pathLabel: path },
+    { spaceId },
   ];
+  const taskDoc = (id: string, title: string, body: string, num: number, uid: string): DocRow => [
+    'task',
+    id,
+    title,
+    body,
+    'task',
+    { number: num, projectId: null, deadline: null },
+    { authorId: uid, participants: [uid] },
+  ];
+  const docs: DocRow[] = [
+    taskDoc(
+      taskNoVector,
+      `Проверка эвакуации маркер${run}`,
+      `Проверить ширину проходов по маркер${run}`,
+      701,
+      aliceId,
+    ),
+    taskDoc(taskForeign, `Чужая задача маркер${run}`, `Невидимый текст маркер${run}`, 702, bobId),
+    [
+      'project',
+      projectSecret,
+      `Секретный проект ${run}`,
+      `Закрытый объект маркер${run}`,
+      'project',
+      { code: `SEC-${run}`, status: 'active' },
+      { projectId: projectSecret, authorId: bobId, participants: [bobId] },
+    ],
+    kbDoc(kbFirePage, `Регламент ПБ ${run}`, 'Нормативы безопасности', spaceOpen, 'Нормы'),
+    kbDoc(
+      kbForeignPage,
+      `Закрытый регламент ${run}`,
+      'Секрет закрытой БЗ',
+      spaceForeign,
+      'Закрытая',
+    ),
+    kbDoc(
+      kbArchivedPage,
+      `Архивный регламент ${run}`,
+      'Статья архивной БЗ',
+      spaceArchived,
+      'Архив',
+    ),
+    kbDoc(kbNoisePage, `График отпусков ${run}`, 'Отдых сотрудников', spaceOpen, 'HR'),
+    [
+      'letter',
+      letterConfidential,
+      `Секретное письмо маркер${run}`,
+      `Конфиденциальная переписка маркер${run}`,
+      'letter',
+      { regNumber: `С-${run}`, counterpartyId: null, direction: 'incoming' },
+      { authorId: aliceId, participants: [aliceId], confidential: true },
+    ],
+    [
+      'message',
+      msgForeign,
+      '',
+      `Чужой чат маркер${run}`,
+      'conversation',
+      { conversationId: convForeign, seq: 1, threadRootId: null },
+      { convId: convForeign, authorId: bobId },
+    ],
+  ];
+  await insertSearchDocs(prisma, docs);
+  const allDocIds = docs.map((d) => d[1]);
 
-  for (const d of docs) {
-    await prisma.$executeRaw(Prisma.sql`
-      INSERT INTO search_documents (
-        source_type, source_id, title, body, keywords, space_id, conversation_id,
-        author_id, participant_ids, confidential, registered, acl_kind, payload,
-        source_created_at, source_updated_at
-      )
-      VALUES (
-        ${d.type}, ${d.id}::uuid, ${d.title}, ${d.body}, '', ${d.spaceId}::uuid,
-        ${d.convId}::uuid, ${d.authorId}::uuid, ${d.participants}::uuid[],
-        ${d.confidential}, true, ${d.aclKind}, ${JSON.stringify(d.payload)}::jsonb,
-        ${now}, ${now}
-      )
-    `);
-  }
-
+  // Сеем векторы для ВСЕХ защищённых сущностей (defense-in-depth): pre-filter и
+  // `doc.confidential = false` обязаны отсекать их в HNSW-ветке `search_chunks`.
+  const c = makeChunk;
+  const fire = 'Ширина эвакуационного выхода';
   await chunksRepo.syncSourceChunks(
     [
-      {
-        sourceType: 'kb_page',
-        sourceId: kbFirePage,
-        fileId: null,
-        chunkIndex: 0,
-        page: null,
-        headingSlug: 'evakuatsiya',
-        headingPath: 'Пожарная безопасность → Эвакуация',
-        contextPrefix: '[БЗ · Регламент ПБ → Эвакуация]',
-        content: 'Минимальная ширина эвакуационного выхода равна 1,2 м.',
-        embeddingInput: 'kb-fire',
-        contentSha256: computeChunkSha256('[БЗ]', 'kb-fire'),
-        embeddingModel: SEMANTIC_TEST_MODEL,
-        embedding: semanticUnitVec(0),
-      },
-      {
-        sourceType: 'kb_page',
-        sourceId: kbForeignPage,
-        fileId: null,
-        chunkIndex: 0,
-        page: null,
-        headingSlug: 'secret',
-        headingPath: 'Секрет',
-        contextPrefix: '[БЗ · Закрытая]',
-        content: 'Минимальная ширина эвакуационного выхода в закрытой БЗ.',
-        embeddingInput: 'kb-foreign',
-        contentSha256: computeChunkSha256('[БЗ]', 'kb-foreign'),
-        embeddingModel: SEMANTIC_TEST_MODEL,
-        embedding: semanticUnitVec(0),
-      },
-      {
-        sourceType: 'kb_page',
-        sourceId: kbNoisePage,
-        fileId: null,
-        chunkIndex: 0,
-        page: null,
-        headingSlug: 'hr',
-        headingPath: 'Отпуска',
-        contextPrefix: '[БЗ · HR]',
-        content: 'Порядок согласования отпусков.',
-        embeddingInput: 'kb-noise',
-        contentSha256: computeChunkSha256('[БЗ]', 'kb-noise'),
-        embeddingModel: SEMANTIC_TEST_MODEL,
-        embedding: semanticUnitVec(2),
-      },
+      c(
+        'kb_page',
+        kbFirePage,
+        0,
+        'Минимальная ширина эвакуационного выхода равна 1,2 м.',
+        'evakuatsiya',
+        'Пожарная безопасность → Эвакуация',
+      ),
+      c('kb_page', kbForeignPage, 0, `${fire} в закрытой БЗ.`),
+      c('kb_page', kbArchivedPage, 0, `${fire} в архивной БЗ.`),
+      c('kb_page', kbNoisePage, 2, 'Порядок согласования отпусков.'),
+      c('task', taskForeign, 0, `${fire} в чужой задаче.`),
+      c('project', projectSecret, 0, `${fire} в секретном проекте.`),
+      c('letter', letterConfidential, 0, `${fire} в секретном письме.`),
+      c('message', msgForeign, 0, `${fire} в чужом чате.`),
     ],
     [],
   );
@@ -276,13 +271,15 @@ export async function seedSemanticFixture(
     run,
     alice,
     bobId,
-    spaceOpen,
+    projectTypeId,
+    projectSecret,
     spaceForeign,
+    spaceIds: [spaceOpen, spaceForeign, spaceArchived],
     taskNoVector,
     taskForeign,
     kbFirePage,
     kbForeignPage,
-    kbNoisePage,
+    kbArchivedPage,
     letterConfidential,
     msgForeign,
     allDocIds,
@@ -294,15 +291,18 @@ export async function cleanupSemanticFixture(
   prisma: PrismaService,
   ctx: SemanticFixtureContext,
 ): Promise<void> {
+  const { alice, bobId, allDocIds, spaceIds, projectSecret, projectTypeId } = ctx;
   await prisma.$executeRaw(
-    Prisma.sql`DELETE FROM search_queries WHERE actor_id = ${ctx.alice.id}::uuid`,
+    Prisma.sql`DELETE FROM search_queries WHERE actor_id = ${alice.id}::uuid`,
   );
   await prisma.$executeRaw(
-    Prisma.sql`DELETE FROM search_chunks WHERE source_id = ANY(${ctx.allDocIds}::uuid[])`,
+    Prisma.sql`DELETE FROM search_chunks WHERE source_id = ANY(${allDocIds}::uuid[])`,
   );
   await prisma.$executeRaw(
-    Prisma.sql`DELETE FROM search_documents WHERE source_id = ANY(${ctx.allDocIds}::uuid[])`,
+    Prisma.sql`DELETE FROM search_documents WHERE source_id = ANY(${allDocIds}::uuid[])`,
   );
-  await prisma.kbSpace.deleteMany({ where: { id: { in: [ctx.spaceOpen, ctx.spaceForeign] } } });
-  await prisma.user.deleteMany({ where: { id: { in: [ctx.alice.id, ctx.bobId] } } });
+  await prisma.kbSpace.deleteMany({ where: { id: { in: spaceIds } } });
+  await prisma.project.deleteMany({ where: { id: projectSecret } });
+  await prisma.projectType.deleteMany({ where: { id: projectTypeId } });
+  await prisma.user.deleteMany({ where: { id: { in: [alice.id, bobId] } } });
 }
