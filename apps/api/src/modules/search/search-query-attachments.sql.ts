@@ -1,7 +1,7 @@
 import type { SearchSourceType } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
-import { sanitizeSearchText, snippetAround } from './search-text.js';
+import { snippetAround } from './search-text.js';
 
 /**
  * SQL-фрагменты поиска по постраничному тексту вложений (`file_text_pages`, #1246, #1250).
@@ -34,6 +34,12 @@ export interface AttachmentTrgmCandidate {
 const MIN_LONG_WORD_LENGTH = 5;
 /** Потолок кандидатов триграммного fallback по `file_text_pages` за один запрос. */
 const MAX_ATTACHMENT_TRGM_CANDIDATES = 50;
+/** Предел длины фрагмента страницы, выгружаемого из PostgreSQL в Node для сборки сниппета (защита от DoS). */
+const MAX_ATTACHMENT_SNIPPET_SOURCE_CHARS = 2_048;
+/** Радиус окна (влево от найденного якоря) при нарезке фрагмента на стороне PostgreSQL. */
+const SQL_SNIPPET_LOOKBEHIND = 600;
+/** Длина окна, вырезаемого на стороне PostgreSQL вокруг найденного якоря. */
+const SQL_SNIPPET_WINDOW_CHARS = 1_600;
 
 /**
  * Проверяет, содержит ли поисковый запрос хотя бы одно буквенное слово длиной ≥ 5 символов.
@@ -83,29 +89,87 @@ export function filePagesLegSql(baseFilterSql: Prisma.Sql): Prisma.Sql {
 }
 
 /**
+ * Извлекает пару коротких подстрок-якорей (префикс и суффикс самого длинного слова запроса)
+ * для нарезки ограниченного окна `substr` прямо на стороне PostgreSQL.
+ */
+function sqlAnchorHints(query: string): [string, string] {
+  const words = query
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= MIN_LONG_WORD_LENGTH)
+    .sort((a, b) => b.length - a.length);
+  const longest = words[0]?.toLowerCase() ?? '';
+  if (longest.length >= MIN_LONG_WORD_LENGTH) {
+    const half = Math.max(3, Math.floor(longest.length / 2));
+    return [longest.slice(0, half), longest.slice(-half)];
+  }
+  const fallback = query.trim().toLowerCase().slice(0, 32);
+  return [fallback, fallback];
+}
+
+/**
  * SQL-запрос мягкого `pg_trgm` fallback по `file_text_pages` (выполняется с
  * `SET LOCAL pg_trgm.word_similarity_threshold = 0.55`, когда FTS по вложениям дал 0).
  * Оператор `${q} <% ftp.text` ищет подстроку запроса в длинном тексте страницы через GIN-индекс.
+ *
+ * Дедупликация по `(source_type, source_id)` завёрнута во внешний `ORDER BY best.sim DESC LIMIT N`,
+ * чтобы `LIMIT` не обрезал кандидатов по алфавитному порядку `source_type` (`kb_page`/`letter`
+ * не вытесняли `message`). Выгрузка текста ограничена окном ≤ 2 КБ на стороне PostgreSQL, чтобы
+ * длинные DOCX/PDF не создавали DoS по сети/CPU в Node.
  */
 export function attachmentTrgmCandidatesSql(q: string, baseFilterSql: Prisma.Sql): Prisma.Sql {
+  const [hintHead, hintTail] = sqlAnchorHints(q);
   return Prisma.sql`
-    SELECT DISTINCT ON (doc.source_type, doc.source_id)
-           doc.source_type,
-           doc.source_id,
-           word_similarity(${q}, ftp.text)::float8 AS sim,
-           ftp.page,
-           fte.kind AS file_kind,
-           ftp.text AS page_text
-    FROM search_documents doc
-    JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
-    LEFT JOIN file_text_extracts fte ON fte.file_id = ftp.file_id
-    WHERE ${baseFilterSql}
-      AND doc.confidential = false
-      AND cardinality(doc.attachment_file_ids) > 0
-      AND ftp.ocr_status = 'ready'
-      AND ${q} <% ftp.text
-    ORDER BY doc.source_type, doc.source_id, sim DESC, ftp.page ASC
-    LIMIT ${MAX_ATTACHMENT_TRGM_CANDIDATES}
+    WITH top AS (
+      SELECT best.source_type,
+             best.source_id,
+             best.sim,
+             best.page,
+             best.file_kind,
+             best.full_text
+      FROM (
+        SELECT DISTINCT ON (doc.source_type, doc.source_id)
+               doc.source_type,
+               doc.source_id,
+               word_similarity(${q}, ftp.text)::float8 AS sim,
+               ftp.page,
+               fte.kind AS file_kind,
+               ftp.text AS full_text
+        FROM search_documents doc
+        JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
+        LEFT JOIN file_text_extracts fte ON fte.file_id = ftp.file_id
+        WHERE ${baseFilterSql}
+          AND doc.confidential = false
+          AND cardinality(doc.attachment_file_ids) > 0
+          AND ftp.ocr_status = 'ready'
+          AND ${q} <% ftp.text
+        ORDER BY doc.source_type, doc.source_id, sim DESC, ftp.page ASC
+      ) best
+      ORDER BY best.sim DESC, best.source_type ASC, best.source_id ASC
+      LIMIT ${MAX_ATTACHMENT_TRGM_CANDIDATES}
+    )
+    SELECT top.source_type,
+           top.source_id,
+           top.sim,
+           top.page,
+           top.file_kind,
+           CASE
+             WHEN pos.p > 0 THEN substr(
+               top.full_text,
+               greatest(1, pos.p - ${SQL_SNIPPET_LOOKBEHIND}),
+               ${SQL_SNIPPET_WINDOW_CHARS}
+             )
+             ELSE left(top.full_text, ${MAX_ATTACHMENT_SNIPPET_SOURCE_CHARS})
+           END AS page_text
+    FROM top
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(
+        CASE WHEN ${hintHead} <> '' THEN NULLIF(strpos(lower(top.full_text), ${hintHead}), 0) END,
+        CASE WHEN ${hintTail} <> '' THEN NULLIF(strpos(lower(top.full_text), ${hintTail}), 0) END,
+        0
+      ) AS p
+    ) pos
+    ORDER BY top.sim DESC, top.source_type ASC, top.source_id ASC
   `;
 }
 
@@ -116,10 +180,11 @@ export function mapAttachmentTrgmRows(
 ): AttachmentTrgmCandidate[] {
   return rows.map((row) => {
     const label = row.file_kind === 'image' ? '[скриншот] ' : `[стр. ${row.page}] `;
-    const cleanText = sanitizeSearchText(row.page_text ?? '');
-    // Пытаемся выделить окно вокруг самого длинного слова запроса (или его корня для OCR-опечатки).
-    const anchor = pickFuzzyAnchor(cleanText, query);
-    const body = snippetAround(cleanText, anchor);
+    // Defense-in-depth: ограничиваем буфер даже при прямом вызове без SQL-нарезки.
+    const bounded = (row.page_text ?? '').slice(0, MAX_ATTACHMENT_SNIPPET_SOURCE_CHARS);
+    // Подбираем слово-якорь (или корень при OCR-опечатке); санитизация C0 выполняется один раз в `snippetAround`.
+    const anchor = pickFuzzyAnchor(bounded, query);
+    const body = snippetAround(bounded, anchor);
     return {
       sourceType: row.source_type,
       sourceId: row.source_id,

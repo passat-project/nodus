@@ -141,4 +141,61 @@ describe('MessageSearchSourceProvider (#1241)', () => {
       expect(doc.body).toContain('Шифр 72-18П-ПТ согласован');
     }
   });
+
+  it('исключает OCR-текст и attachmentFileIds и ставит confidential=true для чата конфиденциального письма (ADR-0050)', async () => {
+    const now = new Date('2026-12-05T11:00:00.000Z');
+    const letterId = '44444444-4444-4444-8444-444444444444';
+    const secretFileId = '55555555-5555-4555-8555-555555555555';
+    const prisma = {
+      message: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'msg-secret',
+            conversationId: 'conv-letter',
+            seq: 1n,
+            authorId: 'user-1',
+            text: 'Прикрепил конфиденциальный скан',
+            threadRootId: null,
+            createdAt: now,
+            editedAt: null,
+            deletedAt: null,
+            obliterated: false,
+            conversation: { type: 'letter', letterId },
+            attachments: [
+              {
+                fileId: secretFileId,
+                name: 'secret.pdf',
+                kind: 'file',
+                mime: 'application/pdf',
+                transcriptText: null,
+              },
+            ],
+          },
+        ]),
+      },
+    };
+    const fileTexts = {
+      excerpts: vi.fn(async () => [{ fileId: secretFileId, excerpt: 'Секретная сумма' }]),
+    };
+    const letterChat = {
+      textDeniedLetterIds: vi.fn(async () => new Set([letterId])),
+    };
+
+    const provider = new MessageSearchSourceProvider(
+      prisma as never,
+      fileTexts as never,
+      letterChat as never,
+    );
+    const docs = await provider.loadByLetter(letterId);
+
+    expect(letterChat.textDeniedLetterIds).toHaveBeenCalledWith([letterId]);
+    expect(fileTexts.excerpts).not.toHaveBeenCalled();
+    expect(docs).toHaveLength(1);
+    const doc = docs[0]!;
+    if (!('deleted' in doc)) {
+      expect(doc.confidential).toBe(true);
+      expect(doc.attachmentFileIds).toEqual([]);
+      expect(doc.body).not.toContain('Секретная сумма');
+    }
+  });
 });

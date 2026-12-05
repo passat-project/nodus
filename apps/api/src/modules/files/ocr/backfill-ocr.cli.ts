@@ -93,12 +93,18 @@ async function main(): Promise<void> {
                CASE WHEN ma.kind = 'image' THEN 'chat_image' ELSE 'chat_doc' END AS source_kind
         FROM message_attachments ma
         JOIN messages m ON m.id = ma.message_id
+        JOIN conversations c ON c.id = m.conversation_id
+        LEFT JOIN letters l_chat ON l_chat.id = c.letter_id AND c.type = 'letter'
         JOIN file_objects f ON f.id = ma.file_id
         LEFT JOIN file_text_extracts fte ON fte.file_id = f.id AND fte.version = f.version
         WHERE ma.message_id IS NOT NULL
           AND ma.kind IN ('file', 'image')
           AND m.deleted_at IS NULL
           AND m.obliterated = false
+          AND (
+            c.type <> 'letter'
+            OR (l_chat.id IS NOT NULL AND l_chat.confidential = false AND l_chat.deleted_at IS NULL)
+          )
           AND f.deleted_at IS NULL
           AND f.scan_status <> 'infected'
           AND f.size > 0

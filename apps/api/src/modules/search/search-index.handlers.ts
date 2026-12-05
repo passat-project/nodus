@@ -50,11 +50,25 @@ export class SearchIndexRunner {
 
       case CORRESPONDENCE_EVENTS.LETTER_RECEIVED:
       case CORRESPONDENCE_EVENTS.LETTER_REGISTERED:
-      case CORRESPONDENCE_EVENTS.LETTER_UPDATED:
       case CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED:
       case CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED:
-      case CORRESPONDENCE_EVENTS.LETTER_DELETED:
         return this.one('letter', text(payload['letterId']));
+
+      case CORRESPONDENCE_EVENTS.LETTER_UPDATED:
+      case CORRESPONDENCE_EVENTS.LETTER_DELETED: {
+        const letterId = text(payload['letterId']);
+        if (!letterId) return;
+        await this.index.indexIds('letter', [letterId]);
+        // ADR-0050 (#1250): смена конфиденциальности или удаление письма переиндексирует
+        // сообщения беседы письма, чтобы очистить `attachment_file_ids` и OCR-выдержки.
+        if (
+          event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
+          payload['confidential'] === true
+        ) {
+          await this.index.indexMessagesByLetter(letterId);
+        }
+        return;
+      }
 
       // Готовый текст/OCR вложения (#1246) обновляет поисковую проекцию связанных писем.
       case FILE_EVENTS.TEXT_EXTRACTED: {

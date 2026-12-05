@@ -67,6 +67,13 @@ export class SearchIndexService {
     }
   }
 
+  /** Смена конфиденциальности/удаление письма: переиндексировать сообщения его беседы (ADR-0050, #1250). */
+  async indexMessagesByLetter(letterId: string): Promise<void> {
+    const provider = this.registry.get('message');
+    if (!provider?.loadByLetter) return;
+    await this.apply(await provider.loadByLetter(letterId));
+  }
+
   /** Архивация базы знаний: синхронно убрать все её статьи из поисковой выдачи (#1208). */
   async removeBySpace(spaceId: string): Promise<void> {
     await this.repository.removeBySpace(spaceId);

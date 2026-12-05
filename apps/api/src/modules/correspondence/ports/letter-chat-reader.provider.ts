@@ -69,4 +69,20 @@ export class LetterChatReaderProvider implements LetterChatReader {
       : undefined;
     return canViewLetter(viewer, row, participants);
   }
+
+  /** Возвращает id конфиденциальных, удалённых или отсутствующих писем (ADR-0050, #1250). */
+  async textDeniedLetterIds(ids: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.letters.visibilityRows(unique);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const denied = new Set<string>();
+    for (const id of unique) {
+      const row = byId.get(id);
+      if (!row || row.deletedAt !== null || row.confidential) {
+        denied.add(id);
+      }
+    }
+    return denied;
+  }
 }

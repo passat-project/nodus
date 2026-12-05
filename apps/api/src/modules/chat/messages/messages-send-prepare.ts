@@ -18,6 +18,8 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
+import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
+import type { ConversationsRepository } from '../conversations/conversations.repository.js';
 import type { StickersRepository, StickerWithPackRow } from '../stickers/stickers.repository.js';
 import type { MessageRow } from './message-row.js';
 import type { MessagesRepository } from './messages.repository.js';
@@ -182,4 +184,20 @@ export async function emitAttachmentsOcrRequested(
       { actorId: null, aggregateType: 'file', aggregateId: attachment.fileId },
     );
   }
+}
+
+/**
+ * Проверяет ДО транзакции, принадлежит ли беседа конфиденциальному или удалённому
+ * письму (ADR-0050, #1250): в таких чатах постановка вложений в фоновый OCR запрещена.
+ */
+export async function isConfidentialLetterConversation(
+  conversations: Pick<ConversationsRepository, 'findLetterId'>,
+  letterChat: Pick<LetterChatReader, 'textDeniedLetterIds'> | undefined,
+  conversationId: string,
+): Promise<boolean> {
+  if (!letterChat || typeof conversations.findLetterId !== 'function') return false;
+  const letterId = await conversations.findLetterId(conversationId);
+  if (!letterId) return false;
+  const denied = await letterChat.textDeniedLetterIds([letterId]);
+  return denied.has(letterId);
 }

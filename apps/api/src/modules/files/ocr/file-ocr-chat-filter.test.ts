@@ -98,6 +98,15 @@ describe('file-ocr-chat-filter (#1250): двухступенчатый филь�
       expect(sn.pass).toBe(true);
     });
 
+    it('не подвержен ReDoS на длинной цифровой строке без разделителей (#1250)', () => {
+      const started = performance.now();
+      const res = evaluateChatImageQuality('1'.repeat(50_000), 0.9);
+      const elapsedMs = performance.now() - started;
+      expect(res.isEngineeringStamp).toBe(false);
+      expect(res.reason).toBe('too_few_words');
+      expect(elapsedMs).toBeLessThan(200);
+    });
+
     it('applyChatImageQualityGate переводит бракованные страницы в skipped с пустым текстом', () => {
       const gated = applyChatImageQualityGate([
         { page: 1, text: 'Мем', source: 'ocr', confidence: 0.9, ocrStatus: 'ready' },

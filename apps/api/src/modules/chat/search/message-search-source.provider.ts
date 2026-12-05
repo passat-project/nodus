@@ -7,6 +7,10 @@ import {
   FILE_TEXT_READER,
   type FileTextReader,
 } from '../../../core/ports/file-text-reader.port.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
 import type {
   SearchScanCursor,
   SearchScanPage,
@@ -25,6 +29,9 @@ const messageSelect = {
   editedAt: true,
   deletedAt: true,
   obliterated: true,
+  conversation: {
+    select: { type: true, letterId: true },
+  },
   attachments: {
     select: { fileId: true, name: true, kind: true, mime: true, transcriptText: true },
   },
@@ -50,12 +57,22 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
   ) {}
 
   /** Переиндексация сообщений чата, к которым прикреплён файл после завершения OCR (#1250). */
   async loadByFile(fileId: string): Promise<SearchSourceDocument[]> {
     const rows = await this.prisma.message.findMany({
       where: { attachments: { some: { fileId } } },
+      select: messageSelect,
+    });
+    return this.toDocumentsBatch(rows);
+  }
+
+  /** Переиндексация сообщений беседы письма при смене флага конфиденциальности (ADR-0050, #1250). */
+  async loadByLetter(letterId: string): Promise<SearchSourceDocument[]> {
+    const rows = await this.prisma.message.findMany({
+      where: { conversation: { type: 'letter', letterId } },
       select: messageSelect,
     });
     return this.toDocumentsBatch(rows);
@@ -92,12 +109,28 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Батчево загружает выдержки распознанных вложений через порт `FILE_TEXT_READER` (без N+1). */
+  /** Батчево загружает статус конфиденциальности писем и выдержки OCR вложений (без N+1). */
   private async toDocumentsBatch(rows: readonly MessageRow[]): Promise<SearchSourceDocument[]> {
+    const letterIds = [
+      ...new Set(
+        rows
+          .map((row) => (row.conversation?.type === 'letter' ? row.conversation.letterId : null))
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    ];
+    const confidentialLetters =
+      this.letterChat && letterIds.length > 0
+        ? await this.letterChat.textDeniedLetterIds(letterIds)
+        : new Set<string>();
+
     const ocrFileIds = [
       ...new Set(
         rows
-          .filter((row) => row.deletedAt === null && !row.obliterated)
+          .filter((row) => {
+            if (row.deletedAt !== null || row.obliterated) return false;
+            const lid = row.conversation?.type === 'letter' ? row.conversation.letterId : null;
+            return !lid || !confidentialLetters.has(lid);
+          })
           .flatMap((row) => collectOcrAttachmentFileIds(row.attachments)),
       ),
     ];
@@ -108,7 +141,7 @@ export class MessageSearchSourceProvider implements SearchSourceProvider {
     const excerpts = new Map<string, string>(
       excerptRows.map((entry) => [entry.fileId, entry.excerpt]),
     );
-    return rows.flatMap((row) => toDocuments(row, excerpts));
+    return rows.flatMap((row) => toDocuments(row, excerpts, confidentialLetters));
   }
 }
 
@@ -135,12 +168,17 @@ function collectOcrAttachmentFileIds(
 function toDocuments(
   row: MessageRow,
   excerpts: ReadonlyMap<string, string>,
+  confidentialLetters: ReadonlySet<string>,
 ): SearchSourceDocument[] {
   if (row.deletedAt !== null || row.obliterated) {
     const at = row.deletedAt ?? row.editedAt ?? row.createdAt;
     return [{ type: 'message', id: row.id, deleted: true, sourceUpdatedAt: at }];
   }
-  const attachmentFileIds = collectOcrAttachmentFileIds(row.attachments);
+  const letterId = row.conversation?.type === 'letter' ? row.conversation.letterId : null;
+  const isConfidential = letterId !== null && confidentialLetters.has(letterId);
+  // ADR-0050: для сообщений чата конфиденциального письма OCR-текст вложений и
+  // `attachmentFileIds` полностью исключаются из индекса поиска.
+  const attachmentFileIds = isConfidential ? [] : collectOcrAttachmentFileIds(row.attachments);
   const transcripts = row.attachments
     .map((attachment) => attachment.transcriptText)
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
@@ -180,7 +218,7 @@ function toDocuments(
       authorId: row.authorId,
       participantIds: [],
       attachmentFileIds,
-      confidential: false,
+      confidential: isConfidential,
       registered: true,
       aclKind: 'conversation',
       payload: {

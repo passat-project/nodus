@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FILE_EVENTS } from '@nodus/contracts';
 
-import { emitAttachmentsOcrRequested } from './messages-send-prepare.js';
+import {
+  emitAttachmentsOcrRequested,
+  isConfidentialLetterConversation,
+} from './messages-send-prepare.js';
 
 describe('emitAttachmentsOcrRequested (#1250)', () => {
   it('публикует file.ocr_requested с chat_doc для PDF/DOCX и chat_image для растра, пропуская стикеры/GIF/видео/голосовые', async () => {
@@ -50,5 +53,25 @@ describe('emitAttachmentsOcrRequested (#1250)', () => {
       { fileId: 'f-png', sourceKind: 'chat_image' },
       { actorId: null, aggregateType: 'file', aggregateId: 'f-png' },
     );
+  });
+
+  it('isConfidentialLetterConversation возвращает true для беседы конфиденциального письма (ADR-0050)', async () => {
+    const convRepo = {
+      findLetterId: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce('letter-open')
+        .mockResolvedValueOnce('letter-secret'),
+    };
+    const letterChat = {
+      textDeniedLetterIds: vi.fn(
+        async (ids: readonly string[]) => new Set(ids.filter((id) => id === 'letter-secret')),
+      ),
+    };
+
+    expect(await isConfidentialLetterConversation(convRepo, letterChat, 'conv-group')).toBe(false);
+    expect(await isConfidentialLetterConversation(convRepo, letterChat, 'conv-open')).toBe(false);
+    expect(await isConfidentialLetterConversation(convRepo, letterChat, 'conv-secret')).toBe(true);
+    expect(await isConfidentialLetterConversation(convRepo, undefined, 'conv-secret')).toBe(false);
   });
 });

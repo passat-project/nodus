@@ -55,6 +55,13 @@ describe('search-query-attachments.sql (#1250)', () => {
     const trgmSql = attachmentTrgmCandidatesSql('реконструкция', Prisma.sql`TRUE`);
     expect(trgmSql.sql).toContain('<% ftp.text');
     expect(trgmSql.sql).toContain('doc.confidential = false');
+    // Внешняя сортировка по sim DESC до LIMIT, чтобы source_type алфавитно не вытеснял message.
+    expect(trgmSql.sql).toContain(
+      'ORDER BY best.sim DESC, best.source_type ASC, best.source_id ASC',
+    );
+    // Текст страницы ограничивается окном substr/left прямо на стороне PostgreSQL.
+    expect(trgmSql.sql).toContain('substr(');
+    expect(trgmSql.sql).toContain('left(top.full_text');
 
     expect(attachmentTrgmLegCteSql([])).toEqual(Prisma.empty);
     expect(attachmentTrgmMatchPredicateSql([])).toEqual(Prisma.empty);

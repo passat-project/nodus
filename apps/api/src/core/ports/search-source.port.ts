@@ -117,4 +117,6 @@ export interface SearchSourceProvider {
   loadBySpace?(spaceId: string): Promise<SearchSourceDocument[]>;
   /** Источники, привязанные к файлу `fileId` (переиндексация после фонового OCR, #1246). */
   loadByFile?(fileId: string): Promise<SearchSourceDocument[]>;
+  /** Сообщения беседы письма `letterId` (переиндексация при смене конфиденциальности, #1250). */
+  loadByLetter?(letterId: string): Promise<SearchSourceDocument[]>;
 }

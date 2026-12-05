@@ -5,10 +5,11 @@
  */
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { ErrorCode, type EditMessageBody } from '@nodus/contracts';
+import { CHAT_EVENTS, ErrorCode, MENTION_ALL_ID, type EditMessageBody } from '@nodus/contracts';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { AttachmentsRepository } from './attachments.repository.js';
+import type { MessageRow } from './message-row.js';
 import type { MessagesRepository } from './messages.repository.js';
 import { emitAttachmentsOcrRequested } from './messages-send-prepare.js';
 import {
@@ -66,4 +67,50 @@ export async function syncEditAttachments(
     }
   }
   return { changed, delta: attachmentKindDelta(before, after) };
+}
+
+/**
+ * Публикует доменное событие `chat.message_edited` в транзакции правки (#188, #239, #974):
+ * несёт итоговый текст, якорь треда и дифф упоминаний для notifications.
+ */
+export async function emitMessageEditedEvent(
+  eventBus: Pick<EventBus, 'emit'>,
+  tx: TransactionClient,
+  input: {
+    conversationId: string;
+    messageId: string;
+    userId: string;
+    updated: MessageRow;
+    nextMentioned: readonly string[];
+    previousEver: readonly string[];
+    directNewMentioned: readonly string[];
+  },
+): Promise<void> {
+  const {
+    conversationId,
+    messageId,
+    userId,
+    updated,
+    nextMentioned,
+    previousEver,
+    directNewMentioned,
+  } = input;
+  await eventBus.emit(
+    tx,
+    CHAT_EVENTS.MESSAGE_EDITED,
+    {
+      conversationId,
+      messageId,
+      editedAt: updated.editedAt!.toISOString(),
+      authorId: userId,
+      text: updated.text,
+      seq: Number(updated.seq),
+      threadRootId: updated.threadRootId,
+      mentionedUserIds: nextMentioned,
+      previousMentionedUserIds: previousEver.filter((id) => id !== MENTION_ALL_ID),
+      previousMentionedAll: previousEver.includes(MENTION_ALL_ID),
+      directMentionedUserIds: directNewMentioned,
+    },
+    { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
+  );
 }

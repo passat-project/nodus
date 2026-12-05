@@ -36,6 +36,7 @@ const runnerWith = () => {
     indexByPosition: vi.fn().mockResolvedValue(undefined),
     indexBySpace: vi.fn().mockResolvedValue(undefined),
     removeBySpace: vi.fn().mockResolvedValue(undefined),
+    indexMessagesByLetter: vi.fn().mockResolvedValue(undefined),
   };
   return { index, runner: new SearchIndexRunner(index as never) };
 };
@@ -138,5 +139,17 @@ describe('обработчики outbox → проекция поиска (#952)
       event(CHAT_EVENTS.VOICE_TRANSCRIBED, { messageId: 'm-1', transcriptStatus: 'ready' }),
     );
     expect(index.indexIds.mock.calls).toEqual([['message', ['m-1']]]);
+  });
+
+  it('смена конфиденциальности или удаление письма переиндексирует сообщения беседы письма (ADR-0050, #1250)', async () => {
+    const { index, runner } = runnerWith();
+    await runner.run(event(CORRESPONDENCE_EVENTS.LETTER_UPDATED, { letterId: 'l-open' }));
+    expect(index.indexMessagesByLetter).not.toHaveBeenCalled();
+
+    await runner.run(
+      event(CORRESPONDENCE_EVENTS.LETTER_UPDATED, { letterId: 'l-sec', confidential: true }),
+    );
+    await runner.run(event(CORRESPONDENCE_EVENTS.LETTER_DELETED, { letterId: 'l-del' }));
+    expect(index.indexMessagesByLetter.mock.calls).toEqual([['l-sec'], ['l-del']]);
   });
 });

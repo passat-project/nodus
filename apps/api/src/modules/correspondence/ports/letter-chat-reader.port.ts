@@ -36,4 +36,11 @@ export interface LetterChatReader {
   /** Видимость письма той же функцией, что у карточки (Р7): невидимое —
    *  false без оракула (чат отвечает 404). */
   canView(letterId: string, viewer: LetterViewer): Promise<boolean>;
+
+  /**
+   * Возвращает множество `letterId` из переданного списка, для которых хранение
+   * и индексация текста вложений запрещены (ADR-0050, #1250): конфиденциальные,
+   * мягко удалённые или отсутствующие письма.
+   */
+  textDeniedLetterIds(ids: readonly string[]): Promise<Set<string>>;
 }

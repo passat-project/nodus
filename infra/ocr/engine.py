@@ -113,9 +113,20 @@ class OcrEngine:
         self,
         arr: np.ndarray,
     ) -> tuple[list[list[list[float]]], list[str], list[float]]:
-        """Запускает базовый RapidOCR на numpy-массиве изображения."""
+        """Запускает базовый RapidOCR на numpy-массиве изображения.
+
+        В `rapidocr==3.10.0` вызов `RapidOCR.__call__` через `update_params`
+        мутирует атрибуты `self` (`use_det`/`use_cls`/`use_rec`) для всех
+        переданных не-None параметров. После det-only префильтра (`use_rec=False`)
+        явно восстанавливаем все три флага на каждом полном запуске.
+        """
         assert self._ocr is not None, "OcrEngine не инициализирован"
-        res = self._ocr(arr)
+        res = self._ocr(
+            arr,
+            use_det=True,
+            use_cls=self.config.use_line_cls,
+            use_rec=True,
+        )
         if not res or not res.txts:
             return [], [], []
         boxes = res.boxes.tolist() if hasattr(res.boxes, "tolist") else list(res.boxes or [])
