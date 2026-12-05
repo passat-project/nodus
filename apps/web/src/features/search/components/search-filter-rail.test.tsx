@@ -3,11 +3,16 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+const mocks = vi.hoisted(() => ({
+  projectsAvailable: vi.fn(() => false),
+  useProjectsList: vi.fn(() => ({ data: { items: [] } })),
+}));
+
 vi.mock('../../../shared/api/projects-available.js', () => ({
-  projectsAvailable: () => false,
+  projectsAvailable: mocks.projectsAvailable,
 }));
 vi.mock('../../../shared/api/projects-list.js', () => ({
-  useProjectsList: () => ({ data: { items: [] } }),
+  useProjectsList: mocks.useProjectsList,
 }));
 vi.mock('../../../shared/chat/composer-focus.js', () => ({
   focusComposerWhenFree: vi.fn(),
@@ -17,10 +22,11 @@ import { useSearchStore } from '../model/search-store.js';
 import { SearchFilterRail } from './search-filter-rail.js';
 
 beforeEach(() => {
+  mocks.projectsAvailable.mockReturnValue(false);
+  mocks.useProjectsList.mockReturnValue({ data: { items: [] } });
   useSearchStore.setState({
     open: false,
     query: '',
-    mode: 'instant',
     types: [],
     projectId: null,
     period: 'any',
@@ -66,7 +72,6 @@ describe('панель фильтров поиска «Где искать» (#9
     fireEvent.click(screen.getByRole('button', { name: ui.search.filters.quarter }));
     const newestBtn = screen.getByRole('button', { name: ui.search.filters.newest });
     const relevanceBtn = screen.getByRole('button', { name: ui.search.filters.relevance });
-    // Запрет обрезки подписей UI-контролов (#1258/#1259).
     expect(newestBtn.className).not.toContain('truncate');
     expect(relevanceBtn.className).not.toContain('truncate');
     fireEvent.click(newestBtn);
@@ -74,8 +79,32 @@ describe('панель фильтров поиска «Где искать» (#9
     expect(screen.getByRole('button', { name: ui.search.filters.reset })).toBeTruthy();
   });
 
+  it('выбор проекта использует канонический ProjectPicker с поиском и заглушкой «Любой проект» (#1259)', () => {
+    mocks.projectsAvailable.mockReturnValue(true);
+    mocks.useProjectsList.mockReturnValue({
+      data: {
+        items: [
+          { id: 'proj-1', code: 'П-01', name: 'Главный корпус фаза 1', color: 'blue' },
+          { id: 'proj-2', code: 'П-02', name: 'Склад оборудования', color: 'green' },
+        ],
+      },
+    } as never);
+    render(<SearchFilterRail facets={facets} />);
+
+    const trigger = screen.getByRole('button', { name: ui.search.filters.project });
+    expect(trigger.textContent).toContain(ui.search.filters.anyProject);
+    fireEvent.click(trigger);
+
+    // Поповер ProjectPicker содержит живой поиск и не показывает «Создать проект» в фильтре.
+    const searchInput = screen.getByPlaceholderText(ui.common.searchPlaceholder);
+    fireEvent.change(searchInput, { target: { value: 'Склад' } });
+    expect(screen.queryByText(ui.projects.createProject)).toBeNull();
+    fireEvent.click(screen.getByText(/Склад оборудования/));
+    expect(useSearchStore.getState().projectId).toBe('proj-2');
+  });
+
   it('модуль проектов выключен — секции проекта нет', () => {
     render(<SearchFilterRail facets={facets} />);
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.search.filters.project })).toBeNull();
   });
 });

@@ -6,7 +6,6 @@ const reset = () =>
   useSearchStore.setState({
     open: false,
     query: '',
-    mode: 'instant',
     types: [],
     projectId: null,
     period: 'any',
@@ -67,18 +66,5 @@ describe('стор поиска (#952, #1259)', () => {
       period: 'any',
       sort: 'relevance',
     });
-  });
-
-  it('переключение mode и сброс в instant при закрытии работают корректно (#1253, #1259)', () => {
-    const store = useSearchStore.getState();
-    store.openSearch();
-    store.toggleMode();
-    expect(useSearchStore.getState().mode).toBe('semantic');
-    store.toggleMode();
-    expect(useSearchStore.getState().mode).toBe('instant');
-
-    store.setMode('semantic');
-    store.close();
-    expect(useSearchStore.getState().mode).toBe('instant');
   });
 });

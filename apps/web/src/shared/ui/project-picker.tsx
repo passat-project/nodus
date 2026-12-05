@@ -13,20 +13,31 @@ import { ProjectIdentityIcon } from './project-identity-icon.js';
  * Выбор проекта — МАСШТАБНОЕ окно, не «просто выпадающий список» (вердикт
  * владельца 15.09.2026, модель Битрикс24): названия проектов длинные —
  * окно шире поля, со своим поиском по коду/названию и строками на всю
- * ширину; внизу — «Создать проект» (НА БУДУЩЕЕ по прямому вердикту: окна
- * создания проекта пока нет — показана, действия нет). Потребитель:
- * экспресс-форма задачи (`shared/tasks`), далее — все формы с проектом.
+ * ширину; внизу — «Создать проект» (в фильтрах отключается через `showCreate={false}`).
+ * Единый компонент выбора проекта во всех модулях (задачи, письма, поиск #1259).
  */
 export function ProjectPicker({
   value,
   onChange,
   ariaLabel,
+  placeholder,
+  showCreate = true,
+  triggerClassName,
+  onOpenChange,
   children,
 }: {
-  /** id выбранного проекта; undefined — «Без проекта». */
+  /** id выбранного проекта; undefined — не выбран. */
   value: string | undefined;
   onChange: (projectId: string | undefined) => void;
   ariaLabel: string;
+  /** Текст-заглушка при пустом значении (по умолчанию «Без проекта»; в фильтрах — «Любой проект»). */
+  placeholder?: string;
+  /** Показывать кнопку «Создать проект» внизу списка (по умолчанию `true`; в фильтрах `false`). */
+  showCreate?: boolean;
+  /** Дополнительные классы для стандартного триггера. */
+  triggerClassName?: string;
+  /** Уведомление хозяина об открытии/закрытии поповера (например, возврат фокуса в поиск). */
+  onOpenChange?: (open: boolean) => void;
   /** Свой триггер (поле карточки — значение строкой вместо полноширинного
    *  поля формы; сброс тогда — забота хозяина). */
   children?: ReactNode;
@@ -51,19 +62,27 @@ export function ProjectPicker({
       )
     : items;
 
+  function handleOpenChange(next: boolean) {
+    setOpen(next);
+    onOpenChange?.(next);
+  }
+
   function choose(projectId: string | undefined) {
     onChange(projectId);
-    setOpen(false);
+    handleOpenChange(false);
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         {children ?? (
           <button
             type="button"
             aria-label={ariaLabel}
-            className="flex h-8 w-full items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors hover:bg-accent/40 dark:bg-input/30"
+            className={cn(
+              'flex h-8 w-full items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors hover:bg-accent/40 dark:bg-input/30',
+              triggerClassName,
+            )}
           >
             {selected ? (
               <ProjectIdentityIcon color={selected.color} className="size-4 shrink-0" />
@@ -87,7 +106,7 @@ export function ProjectPicker({
                 ? selected.code
                   ? `${selected.code} — ${selected.name}`
                   : selected.name
-                : ui.tasks.noProject}
+                : (placeholder ?? ui.tasks.noProject)}
             </span>
             {selected ? (
               <span
@@ -151,21 +170,22 @@ export function ProjectPicker({
             </div>
           ) : null}
         </div>
-        {/* «Создать проект» — единое окно модуля (вердикт владельца 15.09.2026):
-            открывается из любого пикера, вторых форм нет. */}
-        <div className="p-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              openProjectCreate();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <Plus className="size-4" strokeWidth={1.75} />
-            {ui.projects.createProject}
-          </button>
-        </div>
+        {/* «Создать проект» — единое окно модуля (вердикт владельца 15.09.2026); в фильтрах скрывается. */}
+        {showCreate ? (
+          <div className="p-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                handleOpenChange(false);
+                openProjectCreate();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Plus className="size-4" strokeWidth={1.75} />
+              {ui.projects.createProject}
+            </button>
+          </div>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

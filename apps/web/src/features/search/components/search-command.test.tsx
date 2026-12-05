@@ -121,7 +121,6 @@ beforeEach(() => {
   useSearchStore.setState({
     open: true,
     query: '',
-    mode: 'instant',
     types: [],
     projectId: null,
     period: 'any',
@@ -135,12 +134,17 @@ afterEach(() => {
 });
 
 describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
-  it('пустое поле — подсказка, data-slot="command", постоянная левая панель и отсутствие правой панели превью', () => {
+  it('пустое поле: кнопка «Умный поиск» неактивна до ввода, без kbd-дубля, левая панель видна без превью', () => {
     render(<SearchCommand />);
     expect(document.querySelector('[data-slot="command"]')).not.toBeNull();
     expect(screen.getByText(ui.search.startHint)).toBeTruthy();
     expect(screen.getByLabelText(ui.search.filters.panel)).toBeTruthy();
     expect(screen.queryByTestId('search-preview-pane')).toBeNull();
+
+    const smartBtn = screen.getByTestId('search-smart-button');
+    expect(smartBtn.textContent).toBe(ui.search.mode.semantic);
+    expect(smartBtn.hasAttribute('disabled')).toBe(true);
+    expect(smartBtn.querySelector('kbd')).toBeNull();
     expect(mocks.registerComposer).toHaveBeenCalledWith(
       'search:portal',
       expect.any(HTMLInputElement),
@@ -154,6 +158,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.change(input, { target: { value: 'админ' } });
 
     expect(screen.queryByText('0.95')).toBeNull();
+    expect(screen.getByTestId('search-smart-button').hasAttribute('disabled')).toBe(false);
 
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -161,7 +166,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     expect(mocks.pushRecent).toHaveBeenCalledWith('админ');
   });
 
-  it('ручное переключение instant ↔ semantic по Ctrl+Enter и кнопке сохраняется при правке запроса', () => {
+  it('кнопка «Умный поиск» и Ctrl+Enter запускают семантический поиск по текущему запросу, а правка текста возвращает обычный поиск', () => {
     mocks.searchHits.mockReturnValue([employeeHit, kbHit]);
     mocks.searchMeta.mockReturnValue({
       mode: 'semantic',
@@ -175,71 +180,61 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     const input = screen.getByPlaceholderText(ui.search.placeholder);
     fireEvent.change(input, { target: { value: 'эвакуация' } });
 
-    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
-    expect(useSearchStore.getState().mode).toBe('semantic');
+    // Нажатие «Умный поиск» отправляет mode=semantic и показывает коэффициенты.
+    fireEvent.click(screen.getByTestId('search-smart-button'));
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'эвакуация', mode: 'semantic' }),
+    );
     expect(screen.getAllByText('0.95').length).toBeGreaterThan(0);
     expect(screen.getByText('0.78')).toBeTruthy();
 
-    // Ручной режим semantic сохраняется при дальнейшем редактировании запроса.
+    // Любое изменение текста запроса возвращает обычный мгновенный поиск (не залипший режим).
     fireEvent.change(input, { target: { value: 'эвакуация выход' } });
-    expect(useSearchStore.getState().mode).toBe('semantic');
-
-    // Повторный клик по чипу возвращает instant и скрывает коэффициенты.
-    fireEvent.click(screen.getByTestId('search-semantic-toggle'));
-    expect(useSearchStore.getState().mode).toBe('instant');
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'эвакуация выход', mode: 'instant' }),
+    );
     expect(screen.queryByText('0.95')).toBeNull();
+
+    // Ctrl+Enter запускает умный поиск по новому запросу.
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'эвакуация выход', mode: 'semantic' }),
+    );
   });
 
-  it('0 результатов в instant: показывает кнопку «Искать по смыслу» и через 400 мс сам включает semantic (#1259)', () => {
+  it('0 результатов в instant: спокойное пустое состояние без мерцания, тихий авто-подхват через 450 мс и отказ на index_empty', () => {
     vi.useFakeTimers();
     render(<SearchCommand />);
     const input = screen.getByPlaceholderText(ui.search.placeholder);
     fireEvent.change(input, { target: { value: 'расторжение договора' } });
 
-    expect(screen.getByTestId('search-empty-semantic-cta')).toBeTruthy();
-    expect(useSearchStore.getState().mode).toBe('instant');
+    expect(screen.getByTestId('search-empty-state')).toBeTruthy();
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'расторжение договора', mode: 'instant' }),
+    );
 
-    // После 400 мс паузы на 0 хитах авто-подхват включает semantic.
+    // Через 450 мс тишины авто-подхват отправляет semantic без вспышки скелетона.
     act(() => {
-      vi.advanceTimersByTime(420);
+      vi.advanceTimersByTime(460);
     });
-    expect(useSearchStore.getState().mode).toBe('semantic');
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'расторжение договора', mode: 'semantic' }),
+    );
+    expect(screen.queryByTestId('search-semantic-skeleton')).toBeNull();
 
-    // Если пользователь осознанно выключил semantic на том же запросе — повторно не включается.
-    fireEvent.click(screen.getByTestId('search-semantic-toggle'));
-    expect(useSearchStore.getState().mode).toBe('instant');
-    act(() => {
-      vi.advanceTimersByTime(600);
-    });
-    expect(useSearchStore.getState().mode).toBe('instant');
-  });
-
-  it('после авто-подхвата semantic правка текста возвращает мгновенный режим, а на index_empty авто-подхват не срабатывает', () => {
-    vi.useFakeTimers();
-    render(<SearchCommand />);
-    const input = screen.getByPlaceholderText(ui.search.placeholder);
-    fireEvent.change(input, { target: { value: 'условия сдачи' } });
-
-    act(() => {
-      vi.advanceTimersByTime(420);
-    });
-    expect(useSearchStore.getState().mode).toBe('semantic');
-
-    // Правка текста после авто-подхвата возвращает быстрый мгновенный поиск.
-    fireEvent.change(input, { target: { value: 'ПП-101' } });
-    expect(useSearchStore.getState().mode).toBe('instant');
-
-    // При пустом индексе или стоп-словах авто-подхват не срабатывает.
+    // При пустом индексе авто-подхват не срабатывает.
     mocks.searchHint.mockReturnValue('index_empty');
     fireEvent.change(input, { target: { value: 'новый запрос' } });
     act(() => {
       vi.advanceTimersByTime(600);
     });
-    expect(useSearchStore.getState().mode).toBe('instant');
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'новый запрос', mode: 'instant' }),
+    );
   });
 
-  it('degradedToInstant и скелетон semantic: показывает плашку отката и скелетон загрузки', () => {
-    useSearchStore.setState({ mode: 'semantic', query: 'ширина' });
+  it('скелетон умного поиска не мигает при ответе < 300 мс и появляется после 300 мс, плашка отката работает', () => {
+    vi.useFakeTimers();
     mocks.useSearchResults.mockReturnValue(results({ isFetching: true }));
     mocks.searchMeta.mockReturnValue({
       mode: 'instant',
@@ -250,6 +245,20 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
       tookMs: 0,
     });
     const loadingView = render(<SearchCommand />);
+    const input = screen.getByPlaceholderText(ui.search.placeholder);
+    fireEvent.change(input, { target: { value: 'ширина' } });
+    fireEvent.click(screen.getByTestId('search-smart-button'));
+
+    // До 300 мс скелетон не появляется (защита от однокадровой вспышки).
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByTestId('search-semantic-skeleton')).toBeNull();
+
+    // После 300 мс появляется скелетон ожидания.
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
     expect(screen.getByTestId('search-semantic-skeleton')).toBeTruthy();
     loadingView.unmount();
 
@@ -264,6 +273,10 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     });
     mocks.searchHits.mockReturnValue([employeeHit]);
     render(<SearchCommand />);
+    fireEvent.change(screen.getByPlaceholderText(ui.search.placeholder), {
+      target: { value: 'ширина' },
+    });
+    fireEvent.click(screen.getByTestId('search-smart-button'));
     expect(screen.getByTestId('search-degraded-banner').textContent).toContain(
       ui.search.mode.degradedBanner,
     );

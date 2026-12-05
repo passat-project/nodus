@@ -1,6 +1,5 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react';
 import { Loader2, Search, Sparkles, X } from 'lucide-react';
-import type { SearchMode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -42,46 +41,57 @@ interface SearchHeaderProps {
   open: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
   query: string;
-  mode: SearchMode;
   semanticAvailable: boolean;
+  canRunSmart: boolean;
+  smartActive: boolean;
+  smartLoading: boolean;
   isFetching: boolean;
   activeOptionId: string | undefined;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
-  onToggleMode: () => void;
+  onRunSmartSearch: () => void;
   onClearOrClose: () => void;
 }
 
 /**
  * Верхняя поисковая строка окна `Ctrl+K` (#1253, #1259):
  * - широкое поле ввода с «вечным курсором» (`data-slot="command-input"`) на спокойном фоне;
- * - кнопка-чип «По смыслу (`Ctrl+Enter`)» — в активном режиме выделяется только сам чип,
- *   без окраски всей шапки и рамки окна;
+ * - кнопка действия «Умный поиск» без дублирования горячей клавиши (она указана в подвале):
+ *   неактивна до ввода запроса, запускает семантический поиск по текущему введённому тексту;
  * - крестик (очищает текст либо закрывает пустое окно).
  */
 export function SearchHeader({
   open,
   inputRef,
   query,
-  mode,
   semanticAvailable,
+  canRunSmart,
+  smartActive,
+  smartLoading,
   isFetching,
   activeOptionId,
   onQueryChange,
   onKeyDown,
-  onToggleMode,
+  onRunSmartSearch,
   onClearOrClose,
 }: SearchHeaderProps) {
   useSearchComposerFocus(open, inputRef);
-  const semanticOn = mode === 'semantic';
   const hasQuery = query.trim() !== '';
+
+  const smartTooltip = !semanticAvailable
+    ? ui.search.mode.semanticUnavailable
+    : !canRunSmart
+      ? ui.search.mode.semanticNeedQuery
+      : smartActive
+        ? ui.search.mode.semanticActiveTooltip
+        : ui.search.mode.semanticTooltip;
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-popover px-3.5 py-2.5">
-      {/* Широкое поле запроса без окраски фона шапки в смысловом режиме */}
+      {/* Широкое поле запроса на спокойном фоне без окраски шапки */}
       <div className="flex min-w-0 flex-1 items-center gap-2.5 px-1 py-1">
-        {isFetching ? (
-          <Loader2 className="size-4 shrink-0 animate-spin text-primary" aria-hidden />
+        {isFetching && !smartLoading ? (
+          <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
         ) : (
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         )}
@@ -100,46 +110,33 @@ export function SearchHeader({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={semanticOn ? ui.search.semanticPlaceholder : ui.search.placeholder}
+          placeholder={ui.search.placeholder}
           className="h-9 w-full min-w-0 bg-transparent text-[15px] leading-6 text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
         />
       </div>
 
-      {/* Кнопка-чип «По смыслу (Ctrl+Enter)»: акцент только на самом чипе */}
+      {/* Кнопка действия «Умный поиск» (без kbd-дубля — хоткей указан один раз в подвале) */}
       <button
         type="button"
-        data-testid="search-semantic-toggle"
-        disabled={!semanticAvailable}
-        aria-pressed={semanticOn}
-        title={
-          !semanticAvailable
-            ? ui.search.mode.semanticUnavailable
-            : semanticOn
-              ? ui.search.mode.semanticActiveTooltip
-              : ui.search.mode.semanticTooltip
-        }
-        onClick={onToggleMode}
+        data-testid="search-smart-button"
+        disabled={!canRunSmart}
+        title={smartTooltip}
+        onClick={onRunSmartSearch}
         className={cn(
-          'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors',
-          semanticOn
-            ? 'border-primary/50 bg-primary/12 text-primary'
-            : 'border-border bg-card text-muted-foreground hover:border-input hover:text-foreground',
-          !semanticAvailable &&
-            'cursor-not-allowed opacity-50 hover:border-border hover:text-muted-foreground',
+          'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium whitespace-nowrap transition-colors',
+          !canRunSmart
+            ? 'cursor-not-allowed border-border/70 bg-muted/40 text-muted-foreground/60'
+            : smartActive
+              ? 'border-primary/45 bg-primary/12 text-primary'
+              : 'border-input bg-card text-foreground hover:border-primary/40 hover:bg-primary/8 hover:text-primary',
         )}
       >
-        <Sparkles className="size-3.5 shrink-0" aria-hidden />
+        {smartLoading ? (
+          <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+        ) : (
+          <Sparkles className="size-3.5 shrink-0" aria-hidden />
+        )}
         <span>{ui.search.mode.semantic}</span>
-        <kbd
-          className={cn(
-            'hidden rounded border px-1 py-0.5 font-mono text-[10px] leading-none sm:inline-block',
-            semanticOn
-              ? 'border-primary/35 bg-primary/10 text-primary'
-              : 'border-border/80 bg-muted/70 text-muted-foreground',
-          )}
-        >
-          {ui.search.mode.semanticHotkey}
-        </kbd>
       </button>
 
       {/* Очистить непустой запрос / закрыть пустое окно */}

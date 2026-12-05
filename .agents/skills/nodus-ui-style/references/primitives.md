@@ -160,7 +160,7 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 
 ### ProjectPicker — комбобокс проекта (`shared/ui/project-picker.tsx`)
 
-Поиск по названию/коду с `ProjectIdentityIcon`, значение — projectId; потребитель — экспресс-форма задачи и фильтры. Сброс запроса при закрытии — рендер-тайм.
+Единый выбор проекта во всех формах и фильтрах (задачи, письма, `Ctrl+K` #1259): масштабный поповер `w-[26rem]` с живым поиском по названию/коду и `ProjectIdentityIcon`, значение — `projectId | undefined`. Опциональные пропы: `placeholder` (по умолчанию «Без проекта»; в фильтрах — «Любой проект»), `showCreate` (по умолчанию `true`; в фильтрах `false`), `triggerClassName`, `onOpenChange`. Сброс запроса при закрытии — рендер-тайм.
 
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 

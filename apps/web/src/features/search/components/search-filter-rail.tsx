@@ -1,23 +1,14 @@
 import { RotateCcw } from 'lucide-react';
 import type { SearchFacets as SearchFacetsValue } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
-import { useProjectsList } from '../../../shared/api/projects-list.js';
 import { focusComposerWhenFree } from '../../../shared/chat/composer-focus.js';
+import { ProjectPicker } from '../../../shared/ui/project-picker.js';
 import { SEARCH_TYPE_ORDER } from '../lib/search-labels.js';
 import { useSearchStore, type SearchPeriod } from '../model/search-store.js';
 import { ChipButton, RailSection, SourceCheckbox } from './search-filter-controls.js';
-
-const ALL = '__all__';
 
 const PERIOD_OPTIONS: readonly [SearchPeriod, string][] = [
   ['any', ui.search.filters.anyPeriod],
@@ -32,8 +23,8 @@ const PERIOD_OPTIONS: readonly [SearchPeriod, string][] = [
  * Постоянная левая панель фильтров «Где искать» внутри окна `Ctrl+K` (#1253, #1259):
  * - точечные селекторы Zustand (не перерендеривается на каждый символ `query`);
  * - чекбоксы (`role="checkbox"`) всех 6 источников с живыми фасетами;
- * - выбор проекта, периода (сегодня / неделя / месяц / квартал / год) и одноколоночная
- *   сортировка полной ширины без обрезания подписей контролов.
+ * - канонический комбобокс выбора проекта `ProjectPicker` с поиском по шифру и названию;
+ * - период и одноколоночная сортировка полной ширины без обрезания подписей контролов.
  */
 export function SearchFilterRail({ facets }: { facets: SearchFacetsValue['types'] }) {
   const types = useSearchStore((state) => state.types);
@@ -48,7 +39,6 @@ export function SearchFilterRail({ facets }: { facets: SearchFacetsValue['types'
   const resetFilters = useSearchStore((state) => state.resetFilters);
 
   const hasProjects = projectsAvailable();
-  const projects = useProjectsList({ enabled: hasProjects });
 
   const hasFacets = Object.keys(facets).length > 0;
   const facetTotal = Object.values(facets).reduce((sum, value) => sum + value, 0);
@@ -96,28 +86,17 @@ export function SearchFilterRail({ facets }: { facets: SearchFacetsValue['types'
 
       {hasProjects ? (
         <RailSection title={ui.search.filters.project}>
-          <Select
-            value={projectId ?? ALL}
-            onValueChange={(value) => setProjectId(value === ALL ? null : value)}
+          <ProjectPicker
+            value={projectId ?? undefined}
+            onChange={(value) => setProjectId(value ?? null)}
+            ariaLabel={ui.search.filters.project}
+            placeholder={ui.search.filters.anyProject}
+            showCreate={false}
+            triggerClassName="bg-card text-[13px]"
             onOpenChange={(next) => {
               if (!next) focusComposerWhenFree('search:portal');
             }}
-          >
-            <SelectTrigger
-              className="h-8 w-full min-w-0 bg-card text-[13px]"
-              aria-label={ui.search.filters.project}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper" className="nokey">
-              <SelectItem value={ALL}>{ui.search.filters.anyProject}</SelectItem>
-              {(projects.data?.items ?? []).map((project) => (
-                <SelectItem key={project.id} value={project.id}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </RailSection>
       ) : null}
 

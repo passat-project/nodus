@@ -19,7 +19,6 @@ export function startSearchSession(): void {
     useSearchStore.setState({
       open: false,
       query: '',
-      mode: 'instant',
       types: [],
       projectId: null,
       period: 'any',
