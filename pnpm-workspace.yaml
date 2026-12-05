@@ -16,10 +16,11 @@ overrides:
   undici@<8.0.0: 7.30.1
   # brace-expansion high (DoS рекурсией, 09.2026) + moderate GHSA-q2hr-2g5m-vwhr
   # (квадратичная развёртка `{a},b}`, патч 5.0.12): транзитивно из eslint/minimatch
-  # и @fastify/static>glob (рантайм api, #372); engine.io 6.6.9 → 6.6.10 → 6.6.12
-  # (Socket.IO DoS GHSA-v775-f652-7rv6, патч 6.6.12, 01.12.2026 — транзитивный из gateway).
+  # и @fastify/static>glob (рантайм api, #372); engine.io 6.6.9 → 6.6.10 → 6.6.12 → 6.6.13
+  # (Socket.IO DoS GHSA-v775-f652-7rv6 + GHSA-c8pq-854x-25q2, патч 6.6.13, 05.12.2026 —
+  # транзитивный из gateway, блокировал CI-аудит).
   brace-expansion@>=4.0.0: 5.0.12
-  engine.io@>=6.6.0: 6.6.12
+  engine.io@>=6.6.0: 6.6.13
   # ws high GHSA-37g9-w4hg-h9qr (Memory exhaustion DoS via unbounded automatic pong
   # responses, 01.12.2026): транзитивно из socket.io / engine.io / socket.io-client
   # (рантайм gateway); патч 8.23.0 в пределах мажора 8.x — блокировал CI-аудит (#1167).
