@@ -1,3 +1,4 @@
+import type { AiSearchPriorityGatePort } from '../ports/ai-search-priority-gate.port.js';
 import type { EmbeddingProvider } from '../ports/embedding-provider.port.js';
 import { readBoundedResponseText, truncateAndNormalizeVector } from './vector-math.js';
 
@@ -35,6 +36,7 @@ export class HttpOpenAiEmbeddingProvider implements EmbeddingProvider {
   constructor(
     private readonly config: HttpOpenAiEmbeddingConfig,
     private readonly fetchFn: typeof fetch = fetch,
+    private readonly priorityGate?: AiSearchPriorityGatePort,
   ) {
     const trimmed = config.baseUrl.replace(/\/+$/, '');
     this.endpointUrl = trimmed.endsWith('/v1')
@@ -61,6 +63,8 @@ export class HttpOpenAiEmbeddingProvider implements EmbeddingProvider {
     const batchSize = Math.max(1, this.config.batchSize);
     const result: number[][] = [];
     for (let offset = 0; offset < texts.length; offset += batchSize) {
+      // Перед каждым микро-батчем уступаем GPU живому интерактивному Умному поиску (#1262).
+      await this.priorityGate?.waitForBackgroundTurn(signal);
       const slice = texts.slice(offset, offset + batchSize);
       const vectors = await this.requestBatch(slice, signal);
       result.push(...vectors);
@@ -70,7 +74,10 @@ export class HttpOpenAiEmbeddingProvider implements EmbeddingProvider {
 
   async embedQuery(query: string, signal?: AbortSignal): Promise<number[]> {
     const prefixed = `${this.normalizedInstruction}${query}`;
-    const vectors = await this.requestBatch([prefixed], signal);
+    const execute = (): Promise<number[][]> => this.requestBatch([prefixed], signal);
+    const vectors = this.priorityGate
+      ? await this.priorityGate.runInteractive(execute)
+      : await execute();
     const first = vectors[0];
     if (!first) {
       throw new Error('Embedding provider returned empty vector list for query');

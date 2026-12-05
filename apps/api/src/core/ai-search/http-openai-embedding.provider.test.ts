@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { AiSearchPriorityGate } from './ai-search-priority.gate.js';
 import { HttpOpenAiEmbeddingProvider } from './http-openai-embedding.provider.js';
 
 describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
@@ -119,5 +120,64 @@ describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
     const controller = new AbortController();
     controller.abort(new Error('cancelled-by-caller'));
     await expect(provider.embedDocuments(['a'], controller.signal)).rejects.toThrow();
+  });
+
+  it('уступает GPU интерактивному embedQuery между микро-батчами embedDocuments (#1262)', async () => {
+    const events: string[] = [];
+    const gate = new AiSearchPriorityGate(0);
+    let releaseFirstBatch!: () => void;
+    const firstBatchStarted = new Promise<void>((resolve) => {
+      releaseFirstBatch = resolve;
+    });
+    let allowFirstBatchFinish!: () => void;
+    const firstBatchGate = new Promise<void>((resolve) => {
+      allowFirstBatchFinish = resolve;
+    });
+
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { input: string[] };
+      const firstInput = body.input[0] ?? '';
+      if (firstInput === 'doc-1') {
+        events.push('bg:batch1:start');
+        releaseFirstBatch();
+        await firstBatchGate;
+        events.push('bg:batch1:end');
+      } else if (firstInput === 'doc-2') {
+        events.push('bg:batch2');
+      } else {
+        events.push('interactive:query');
+      }
+      return new Response(
+        JSON.stringify({ data: body.input.map((_t, index) => ({ index, embedding: [1, 0] })) }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const provider = new HttpOpenAiEmbeddingProvider(
+      {
+        baseUrl: 'http://nodus-embed:8081',
+        model: 'Qwen3-Embedding-4B-Q4_K_M',
+        dimensions: 2,
+        queryInstruction: 'Query: ',
+        timeoutMs: 5_000,
+        batchSize: 1,
+      },
+      fetchMock as unknown as typeof fetch,
+      gate,
+    );
+
+    const bgPromise = provider.embedDocuments(['doc-1', 'doc-2']);
+    await firstBatchStarted;
+
+    // Пока идёт 1-й фоновый чанк, приходит интерактивный запрос — он должен встроиться ДО 2-го чанка.
+    const queryPromise = gate.runInteractive(async () => {
+      // Отпускаем 1-й фоновый батч; 2-й обязан дождаться завершения интерактивной фазы.
+      allowFirstBatchFinish();
+      await Promise.resolve();
+      return provider.embedQuery('срочный поиск');
+    });
+
+    await Promise.all([bgPromise, queryPromise]);
+    expect(events).toEqual(['bg:batch1:start', 'bg:batch1:end', 'interactive:query', 'bg:batch2']);
   });
 });
