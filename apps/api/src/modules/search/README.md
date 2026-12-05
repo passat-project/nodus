@@ -119,4 +119,13 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ногу `file_pages_leg` по `file_text_pages` (с pre-filter прав `baseFilter`, запретом
   `doc.confidential = false`, мягким `pg_trgm`-fallback по порогу `0.55` при опечатках OCR
   и пометками сниппета `[стр. N]` / `[скриншот]`).
-- Векторы, эмбеддинги, реранк и реестры — вне текущего этапа (#272, #636, #1209).
+- Гибридный поиск `mode=semantic` с кросс-энкодером реранкером в `GET /api/v1/search` — следующий этап (#1252).
+
+## Единая векторная база `search_chunks` и локальный стек (#1251, ADR-0062)
+
+- **Инфраструктура (`ai-search`):** полностью локальный контур (I11) — `nodus_embed` (`Qwen3-Embedding-4B-Q4_K_M`, Matryoshka `1024d`, `--embedding --pooling last --ctx-size 2048 --ubatch-size 2048`) и `nodus_rerank` (`BAAI/bge-reranker-v2-m3-Q8_0`, encoder-only, `--reranking --pooling rank --ctx-size 2048`) в сети `nodus_internal`. При `SEARCH_SEMANTIC_ENABLED=false` подключаются `Noop`-провайдеры (`AiSearchModule`), портал работает без GPU.
+- **Порты (`core/ports/`):** `EMBEDDING_PROVIDER` (`embedDocuments` без префикса, `embedQuery` с `Instruct:` префиксом, Matryoshka `1024d` + L2-нормализация) и `RERANKER_PROVIDER` (`/v1/rerank`, `sigmoid`-калибровка логитов в `0..1`).
+- **Таблица `search_chunks` (`pgvector` v0.8.7):** единая для `Ctrl+K`, БЗ (#1209) и ИИ-ассистента (#889); HNSW-индекс `vector_cosine_ops (m=16, ef_construction=64)`, итеративный скан `hnsw.iterative_scan = relaxed_order`, `ef_search = 100`.
+- **Детерминированный чанкер (`chunks/search-chunker.ts`):** Markdown-главы БЗ (`splitMarkdownIntoSections` + `headingSlug`), постраничная нарезка OCR PDF (≤ 1 500 = 1 чанк, длиннее ~1 200 с overlap 150, контекстная шапка `[Письмо/БЗ/Чат · Файл · стр. N/M]`), скриншоты `[Скриншот · ...]`, порог `< 25` знаков для чатов (короткие реплики остаются только в FTS), жёсткий запрет на `confidential = true` (ADR-0050).
+- **Инкрементальная очередь BullMQ `search-embed`:** приоритеты `fresh = 1` / `backfill = 10`, `heartbeat: false` на воркере, пересчёт только изменившихся чанков по `(chunk_index, content_sha256, embedding_model)`, мгновенное удаление чанков при tombstone/архивации/конфиденциальности. Бэкфилл: `pnpm --filter @nodus/api search:embed-backfill`.
+- **Разблокировка #1209:** `SearchModule` экспортирует read-порт `KB_SEMANTIC_CHUNK_READER` (`searchKbChunks` с обязательным pre-filter `readableSpaceIds` и `doc.confidential = false`).

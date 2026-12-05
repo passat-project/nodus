@@ -172,4 +172,36 @@ describe('validateEnv', () => {
       expect(ok.STT_AUTH_TOKEN).toBe('stt-secret-token-min-16-chars');
     });
   });
+
+  describe('ai-search (#1251): локальные эмбеддинги и реранкер', () => {
+    it('пустые строки из compose подставляют безопасные дефолты и не валят старт', () => {
+      const env = validateEnv({
+        ...VALID,
+        SEARCH_SEMANTIC_ENABLED: '',
+        EMBEDDING_BASE_URL: '',
+        EMBEDDING_API_KEY: '',
+        EMBEDDING_MODEL: '',
+        RERANKER_BASE_URL: '',
+        RERANKER_API_KEY: '',
+        RERANKER_MODEL: '',
+      });
+      expect(env.SEARCH_SEMANTIC_ENABLED).toBe(false);
+      expect(env.EMBEDDING_BASE_URL).toBe('http://nodus-embed:8081');
+      expect(env.EMBEDDING_API_KEY).toBeUndefined();
+      expect(env.EMBEDDING_MODEL).toBe('Qwen3-Embedding-4B-Q4_K_M');
+      expect(env.EMBEDDING_DIM).toBe(1024);
+      expect(env.RERANKER_BASE_URL).toBe('http://nodus-rerank:8082');
+      expect(env.RERANKER_MODEL).toBe('bge-reranker-v2-m3-Q8_0');
+      expect(env.RERANKER_TIMEOUT_MS).toBe(3_000);
+    });
+
+    it('отклоняет небезопасные схемы URL для EMBEDDING_BASE_URL и RERANKER_BASE_URL', () => {
+      expect(() => validateEnv({ ...VALID, EMBEDDING_BASE_URL: 'file:///etc/passwd' })).toThrow(
+        /EMBEDDING_BASE_URL/,
+      );
+      expect(() => validateEnv({ ...VALID, RERANKER_BASE_URL: 'ftp://internal:8082' })).toThrow(
+        /RERANKER_BASE_URL/,
+      );
+    });
+  });
 });

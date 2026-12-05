@@ -185,6 +185,7 @@ function toDocuments(
   const attachmentTexts = attachmentFileIds
     .map((fileId) => excerpts.get(fileId))
     .filter((value): value is string => Boolean(value));
+  const primaryText = [row.text, ...transcripts].filter(Boolean).join('\n');
   const body = [
     row.text,
     ...transcripts,
@@ -218,6 +219,7 @@ function toDocuments(
       authorId: row.authorId,
       participantIds: [],
       attachmentFileIds,
+      chunkPrimaryText: primaryText,
       confidential: isConfidential,
       registered: true,
       aclKind: 'conversation',

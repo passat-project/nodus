@@ -349,7 +349,7 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
@@ -453,7 +453,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
@@ -718,7 +718,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
@@ -851,7 +851,7 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password

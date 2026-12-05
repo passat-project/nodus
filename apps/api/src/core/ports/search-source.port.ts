@@ -57,6 +57,10 @@ export const searchSourceRowSchema = z.object({
   participantIds: z.array(z.uuid()),
   /** ID вложений для постраничной ноги FTS по `file_text_pages` (#1246); у конфиденциальных пуст. */
   attachmentFileIds: z.array(z.uuid()).optional(),
+  /** Полный Markdown статьи БЗ (не пишется в `search_documents`, нужен чанкеру `search_chunks` #1251). */
+  chunkMarkdown: z.string().optional(),
+  /** Собственный текст сущности без подмешанных OCR-выдержек (для порога 25 знаков чата #1251). */
+  chunkPrimaryText: z.string().optional(),
   confidential: z.boolean(),
   registered: z.boolean(),
   aclKind: searchAclKindSchema,

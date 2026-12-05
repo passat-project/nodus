@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { SearchSourceType } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -7,6 +7,8 @@ import {
   SEARCH_SOURCE_LIMITS,
   type SearchSourceDocument,
 } from '../../core/ports/search-source.port.js';
+import { SearchChunksRepository } from './chunks/search-chunks.repository.js';
+import { SEARCH_EMBED_PRIORITY, SearchEmbedQueue } from './chunks/search-embed.queue.js';
 import { SearchIndexRepository } from './search-index.repository.js';
 import { clampSearchText } from './search-text.js';
 
@@ -26,6 +28,8 @@ export class SearchIndexService {
     private readonly repository: SearchIndexRepository,
     private readonly registry: SearchSourceRegistry,
     private readonly logger: PinoLogger,
+    @Optional() private readonly chunksRepo?: SearchChunksRepository,
+    @Optional() private readonly embedQueue?: SearchEmbedQueue,
   ) {
     this.logger.setContext(SearchIndexService.name);
   }
@@ -74,8 +78,10 @@ export class SearchIndexService {
     await this.apply(await provider.loadByLetter(letterId));
   }
 
-  /** Архивация базы знаний: синхронно убрать все её статьи из поисковой выдачи (#1208). */
+  /** Архивация базы знаний: синхронно убрать все её статьи из выдачи и `search_chunks` (#1208, #1251). */
   async removeBySpace(spaceId: string): Promise<void> {
+    // Сначала удаляем чанки (JOIN по search_documents.space_id), затем саму проекцию.
+    await this.chunksRepo?.deleteBySpace(spaceId);
     await this.repository.removeBySpace(spaceId);
   }
 
@@ -85,6 +91,7 @@ export class SearchIndexService {
   async removeIds(type: SearchSourceType, ids: readonly string[]): Promise<void> {
     const unique = [...new Set(ids)];
     for (const id of unique) {
+      await this.chunksRepo?.deleteBySource(type, id);
       await this.repository.remove(type, id, new Date());
     }
   }
@@ -109,7 +116,7 @@ export class SearchIndexService {
     return processed;
   }
 
-  /** Tombstone удаляет строку; остальные — upsert в одной транзакции пачки. */
+  /** Tombstone удаляет строку; остальные — upsert в одной транзакции пачки + синк `search_chunks`. */
   private async apply(documents: readonly SearchSourceDocument[]): Promise<void> {
     const rows = documents.flatMap((document) =>
       'deleted' in document
@@ -126,7 +133,17 @@ export class SearchIndexService {
     await this.repository.apply(rows);
     for (const document of documents) {
       if ('deleted' in document) {
+        await this.chunksRepo?.deleteBySource(document.type, document.id);
         await this.repository.remove(document.type, document.id, document.sourceUpdatedAt);
+      } else if (document.confidential) {
+        // ADR-0050 (#1251): конфиденциальные сущности немедленно сносятся из `search_chunks`.
+        await this.chunksRepo?.deleteBySource(document.type, document.id);
+      } else {
+        await this.embedQueue?.enqueueSource(
+          document.type,
+          document.id,
+          SEARCH_EMBED_PRIORITY.fresh,
+        );
       }
     }
   }

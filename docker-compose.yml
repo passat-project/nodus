@@ -154,6 +154,20 @@ services:
       OCR_PRIORITY_TAIL: ${OCR_PRIORITY_TAIL:-10}
       OCR_PRIORITY_CHAT_IMAGE: ${OCR_PRIORITY_CHAT_IMAGE:-20}
       OCR_CHAT_ENABLED: ${OCR_CHAT_ENABLED:-true}
+      # Локальный семантический поиск (эмбеддинги Qwen3-Embedding-4B + bge-reranker-v2-m3, #1251, профиль `ai-search`):
+      # env_file у api нет — все ключи схемы проводятся явно (AUD-025).
+      SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-false}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://nodus-embed:8081}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-Qwen3-Embedding-4B-Q4_K_M}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      EMBEDDING_QUERY_INSTRUCTION: '${EMBEDDING_QUERY_INSTRUCTION:-Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\nQuery: }'
+      EMBEDDING_TIMEOUT_MS: ${EMBEDDING_TIMEOUT_MS:-15000}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
+      RERANKER_BASE_URL: ${RERANKER_BASE_URL:-http://nodus-rerank:8082}
+      RERANKER_API_KEY: ${RERANKER_API_KEY:-}
+      RERANKER_MODEL: ${RERANKER_MODEL:-bge-reranker-v2-m3-Q8_0}
+      RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-3000}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).
@@ -212,7 +226,9 @@ services:
     networks: [nodus_net]
 
   postgres:
-    image: postgres:18-alpine
+    build:
+      context: ./infra/postgres
+      dockerfile: Dockerfile
     container_name: nodus_postgres
     restart: unless-stopped
     logging: *default-logging
@@ -576,6 +592,109 @@ services:
         aliases: [nodus-ocr]
     profiles: [ai-ocr]
 
+  # Локальные эмбеддинги для Поиска 2.0 и БЗ (#1251, ADR-0062, профиль `ai-search`):
+  # Qwen3-Embedding-4B Q4_K_M (Matryoshka 1024d, Apache 2.0, ~2,8 ГБ VRAM; резерв — 0.6B Q8_0).
+  # ОБЯЗАТЕЛЬНЫЕ флаги: `--embedding --pooling last --ctx-size 2048 --ubatch-size 2048`.
+  embed:
+    image: ${AI_SEARCH_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:17fc3f82732424c3c12f015838fdfa1ddf3b61340e11c15872a8685364362df8}
+    container_name: nodus_embed
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      LLAMA_API_KEY: ${EMBEDDING_API_KEY:-}
+    command:
+      - --host
+      - '0.0.0.0'
+      - --port
+      - '8081'
+      - --model
+      - '/models/${EMBEDDING_GGUF_FILE:-Qwen3-Embedding-4B-Q4_K_M.gguf}'
+      - --embedding
+      - --pooling
+      - last
+      - --ctx-size
+      - '${EMBEDDING_CTX_SIZE:-2048}'
+      - --ubatch-size
+      - '${EMBEDDING_UBATCH_SIZE:-2048}'
+      - --batch-size
+      - '${EMBEDDING_LLAMA_BATCH_SIZE:-2048}'
+      - --n-gpu-layers
+      - '${EMBEDDING_GPU_LAYERS:-99}'
+      - --parallel
+      - '1'
+    volumes:
+      - nodus_ai_models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:8081/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    networks:
+      nodus_internal:
+        aliases: [nodus-embed]
+    profiles: [ai-search]
+
+  # Локальный encoder-only кросс-энкодер реранкер (#1251, ADR-0062, профиль `ai-search`):
+  # BAAI/bge-reranker-v2-m3 Q8_0 (Apache 2.0, ~0,85 ГБ VRAM, /v1/rerank).
+  rerank:
+    image: ${AI_SEARCH_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:17fc3f82732424c3c12f015838fdfa1ddf3b61340e11c15872a8685364362df8}
+    container_name: nodus_rerank
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      LLAMA_API_KEY: ${RERANKER_API_KEY:-}
+    command:
+      - --host
+      - '0.0.0.0'
+      - --port
+      - '8082'
+      - --model
+      - '/models/${RERANKER_GGUF_FILE:-bge-reranker-v2-m3-Q8_0.gguf}'
+      - --reranking
+      - --pooling
+      - rank
+      - --ctx-size
+      - '${RERANKER_CTX_SIZE:-2048}'
+      - --ubatch-size
+      - '${RERANKER_UBATCH_SIZE:-2048}'
+      - --batch-size
+      - '${RERANKER_LLAMA_BATCH_SIZE:-2048}'
+      - --n-gpu-layers
+      - '${RERANKER_GPU_LAYERS:-99}'
+      - --parallel
+      - '1'
+    volumes:
+      - nodus_ai_models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:8082/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      nodus_internal:
+        aliases: [nodus-rerank]
+    profiles: [ai-search]
+
 networks:
   nodus_net:
     name: nodus_net
@@ -604,3 +723,5 @@ volumes:
     name: nodus_caddy_config
   nodus_stt_cache:
     name: nodus_stt_cache
+  nodus_ai_models:
+    name: nodus_ai_models

@@ -8,7 +8,7 @@
 // передача секретов строго через env (`-e PGPASSWORD`, `-e MC_HOST_local`),
 // проверка восстановления в эфемерном изолированном контейнере `--network none --user postgres`.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -51,7 +51,8 @@ import { parseEnv } from './lib/prod-deploy.mjs';
 import { sanitizeEnv } from './lib/prod-deploy-io.mjs';
 
 const PG_CONTAINER = 'nodus_postgres';
-const PG_IMAGE = 'postgres:18-alpine';
+/** Запасной образ PostgreSQL 18 + pgvector для проверки бэкапа, если контейнер остановлен (#1251). */
+const FALLBACK_PG_IMAGE = 'pgvector/pgvector:0.8.7-pg18';
 const MIN_BACKUP_BYTES = 128;
 const MAX_VERIFY_SQL_BYTES = 4 * 1024 * 1024 * 1024; // 4 ГиБ потолок распаковки SQL
 
@@ -190,7 +191,7 @@ async function dumpPostgresStream({ pgUser, pgPass, pgDb, outPath }) {
 /**
  * Изолированная потоковая проверка восстановления последнего дампа:
  * 1) сверяет SHA-256 с локальным доверенным реестром (защита от подмены на NAS);
- * 2) разворачивает SQL в эфемерном контейнере `postgres:18-alpine --network none --user postgres`
+ * 2) разворачивает SQL в эфемерном контейнере образа PostgreSQL с `pgvector` (`--network none --user postgres`)
  *    без доступа к живой боевой БД и сети, с лимитом распаковки от gzip-бомбы;
  * 3) проверяет `SELECT count(*) FROM "_prisma_migrations"` > 0.
  */
@@ -236,6 +237,7 @@ async function verifyLatestBackup({ backupRoot, checksumPath, pgUser, dryRun, al
     'psql -X -t -A -h /tmp -d verify -c \'SELECT count(*) FROM "_prisma_migrations";\'',
   ].join('; ');
 
+  const pgImage = resolveVerifyPgImage();
   const child = spawn(
     'docker',
     [
@@ -250,7 +252,7 @@ async function verifyLatestBackup({ backupRoot, checksumPath, pgUser, dryRun, al
       'VERIFY_PG_USER',
       '--entrypoint',
       '/bin/sh',
-      PG_IMAGE,
+      pgImage,
       '-c',
       verifyScript,
     ],
@@ -293,6 +295,16 @@ async function verifyLatestBackup({ backupRoot, checksumPath, pgUser, dryRun, al
   console.log(
     `prod-backup: изолированная проверка восстановления ОК (${latest.name}, ${size} байт, миграций: ${count})`,
   );
+}
+
+/** Возвращает образ работающего `nodus_postgres` (с pgvector) для проверки бэкапа. */
+function resolveVerifyPgImage() {
+  const res = spawnSync('docker', ['inspect', '--format', '{{.Config.Image}}', PG_CONTAINER], {
+    encoding: 'utf8',
+    env: sanitizeEnv(),
+  });
+  const image = res.status === 0 ? res.stdout.trim() : '';
+  return image && !image.startsWith('-') && !/\s/.test(image) ? image : FALLBACK_PG_IMAGE;
 }
 
 function fail(message) {

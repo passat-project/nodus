@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { AiSearchModule } from './core/ai-search/ai-search.module.js';
 import { AuditModule } from './core/audit/audit.module.js';
 import { CryptoModule } from './core/crypto/crypto.module.js';
 import { DatabaseModule } from './core/database/database.module.js';
@@ -46,6 +47,7 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     RedisModule,
     SttModule,
     OcrModule,
+    AiSearchModule,
     CryptoModule,
     EventsModule,
     FeatureFlagsModule,

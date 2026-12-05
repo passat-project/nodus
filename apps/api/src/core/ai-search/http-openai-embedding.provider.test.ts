@@ -1,0 +1,91 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { HttpOpenAiEmbeddingProvider } from './http-openai-embedding.provider.js';
+
+describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
+  it('добавляет Instruct-префикс ТОЛЬКО в embedQuery, а embedDocuments шлёт без префикса с Matryoshka+L2', async () => {
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      seenBodies.push(body);
+      const inputs = body.input as string[];
+      // Отдаём сырой вектор 4d (больше targetDim=2) в обратном порядке index — проверяем сортировку и обрезку.
+      const data = inputs
+        .map((_t, idx) => ({
+          index: idx,
+          embedding: idx === 0 ? [3, 4, 100, 200] : [0, 5, -50, 77],
+        }))
+        .reverse();
+      return new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    const provider = new HttpOpenAiEmbeddingProvider(
+      {
+        baseUrl: 'http://nodus-embed:8081/',
+        apiKey: 'secret-key',
+        model: 'Qwen3-Embedding-4B-Q4_K_M',
+        dimensions: 2,
+        queryInstruction: 'Instruct: Find docs\\nQuery: ',
+        timeoutMs: 5_000,
+        batchSize: 2,
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+
+    const docVectors = await provider.embedDocuments(['документ 1', 'документ 2']);
+    expect(docVectors).toHaveLength(2);
+    expect(docVectors[0]![0]).toBeCloseTo(0.6, 5);
+    expect(docVectors[0]![1]).toBeCloseTo(0.8, 5);
+    expect(docVectors[1]![0]).toBeCloseTo(0, 5);
+    expect(docVectors[1]![1]).toBeCloseTo(1, 5);
+    expect(seenBodies[0]?.input).toEqual(['документ 1', 'документ 2']);
+
+    const queryVec = await provider.embedQuery('договор подряда');
+    expect(queryVec).toHaveLength(2);
+    expect(seenBodies[1]?.input).toEqual(['Instruct: Find docs\nQuery: договор подряда']);
+
+    // Проверяем URL и заголовок Authorization.
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://nodus-embed:8081/v1/embeddings',
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: 'Bearer secret-key' }),
+      }),
+    );
+  });
+
+  it('разбивает большой список документов по batchSize и пробрасывает HTTP-ошибку без утечки секретов', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }] }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: [{ index: 0, embedding: [0, 1] }] }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response('Internal error', { status: 503 }));
+
+    const provider = new HttpOpenAiEmbeddingProvider(
+      {
+        baseUrl: 'http://nodus-embed:8081',
+        model: 'Qwen3-Embedding-4B-Q4_K_M',
+        dimensions: 2,
+        queryInstruction: 'Query: ',
+        timeoutMs: 5_000,
+        batchSize: 1,
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+
+    const vectors = await provider.embedDocuments(['a', 'b']);
+    expect(vectors).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await expect(provider.embedQuery('fail')).rejects.toThrow('HTTP 503');
+  });
+});

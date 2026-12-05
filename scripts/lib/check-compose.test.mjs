@@ -20,6 +20,7 @@ describe('check-compose (#1245)', () => {
     assert.equal(isOwnReleaseImage('ghcr.io/passat-project/nodus-web:0.0.0-ci'), true);
     assert.equal(isOwnReleaseImage('ghcr.io/passat-project/nodus-gateway:0.23.1'), true);
     assert.equal(isOwnReleaseImage('ghcr.io/passat-project/nodus-ocr:0.24.0'), true);
+    assert.equal(isOwnReleaseImage('ghcr.io/passat-project/nodus-postgres:0.24.0'), true);
     assert.equal(isOwnReleaseImage('postgres:18-alpine'), false);
     assert.equal(isOwnReleaseImage('ghcr.io/passat-project/thirdparty/nodus-api:latest'), false);
     assert.equal(

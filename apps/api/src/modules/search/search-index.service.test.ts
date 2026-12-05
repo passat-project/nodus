@@ -93,4 +93,56 @@ describe('индексатор поисковой проекции (#952)', () =
     expect(repository.remove).toHaveBeenCalledWith('employee', 'u1', expect.any(Date));
     expect(repository.remove).toHaveBeenCalledWith('employee', 'u2', expect.any(Date));
   });
+
+  it('синхронизирует search_chunks: ставит в очередь живые и сносит tombstone/confidential/архив БЗ (#1251)', async () => {
+    const provider = {
+      load: vi.fn().mockResolvedValue([
+        sourceRow({ id: '11111111-1111-4111-8111-111111111111', confidential: false }),
+        sourceRow({ id: '22222222-2222-4222-8222-222222222222', confidential: true }),
+        {
+          type: 'task',
+          id: '33333333-3333-4333-8333-333333333333',
+          deleted: true,
+          sourceUpdatedAt: validDate,
+        },
+      ]),
+    } as unknown as SearchSourceProvider;
+    const repository = {
+      apply: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn().mockResolvedValue(undefined),
+      removeBySpace: vi.fn().mockResolvedValue(undefined),
+    };
+    const chunksRepo = {
+      deleteBySource: vi.fn().mockResolvedValue(1),
+      deleteBySpace: vi.fn().mockResolvedValue(3),
+    };
+    const embedQueue = { enqueueSource: vi.fn().mockResolvedValue(true) };
+    const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
+    const service = new SearchIndexService(
+      repository as never,
+      { get: () => provider } as never,
+      logger as never,
+      chunksRepo as never,
+      embedQueue as never,
+    );
+
+    await service.indexIds('task', ['1', '2', '3']);
+    expect(embedQueue.enqueueSource).toHaveBeenCalledWith(
+      'task',
+      '11111111-1111-4111-8111-111111111111',
+      1,
+    );
+    expect(chunksRepo.deleteBySource).toHaveBeenCalledWith(
+      'task',
+      '22222222-2222-4222-8222-222222222222',
+    );
+    expect(chunksRepo.deleteBySource).toHaveBeenCalledWith(
+      'task',
+      '33333333-3333-4333-8333-333333333333',
+    );
+
+    await service.removeBySpace('space-1');
+    expect(chunksRepo.deleteBySpace).toHaveBeenCalledWith('space-1');
+    expect(repository.removeBySpace).toHaveBeenCalledWith('space-1');
+  });
 });

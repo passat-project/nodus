@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+
+import type { SearchSourceRow } from '../../../core/ports/search-source.port.js';
+import {
+  buildDocumentChunks,
+  CHAT_MIN_VECTOR_CHARS,
+  CHUNK_OVERLAP_CHARS,
+  CHUNK_SINGLE_MAX_CHARS,
+  computeChunkSha256,
+  splitTextRecursively,
+} from './search-chunker.js';
+
+const NOW = new Date('2026-12-05T12:00:00.000Z');
+const DOC_ID = '11111111-1111-4111-8111-111111111111';
+const FILE_PDF = '22222222-2222-4222-8222-222222222222';
+const FILE_IMG = '33333333-3333-4333-8333-333333333333';
+
+function baseDoc(overrides: Partial<SearchSourceRow>): SearchSourceRow {
+  return {
+    type: 'task',
+    id: DOC_ID,
+    title: 'Проверка фундамента',
+    body: 'Подготовить рабочую документацию по фундаменту корпуса Б.',
+    keywords: 'ПП-42',
+    projectId: null,
+    conversationId: null,
+    counterpartyId: null,
+    authorId: null,
+    participantIds: [],
+    confidential: false,
+    registered: true,
+    aclKind: 'task',
+    payload: { number: 42 },
+    sourceCreatedAt: NOW,
+    sourceUpdatedAt: NOW,
+    ...overrides,
+  };
+}
+
+describe('search-chunker (#1251): единый Parent-Child чанкер', () => {
+  it('не дробит короткую страницу OCR (≤ 1500) и режет длинную с overlap ~150 и сохранением page/шапки', () => {
+    const shortPage = 'Пояснительная записка к разделу КЖ по ГОСТ 21.1101-2013.';
+    const longParagraphs = Array.from(
+      { length: 24 },
+      (_, i) =>
+        `Абзац ${i + 1}: Проверка армирования монолитной фундаментной плиты и нагрузок на сваи по оси ${i + 1}.`,
+    ).join('\n\n');
+    expect(longParagraphs.length).toBeGreaterThan(CHUNK_SINGLE_MAX_CHARS);
+
+    const doc = baseDoc({
+      type: 'letter',
+      title: 'Замечания экспертизы по КЖ',
+      body: 'Входящее письмо с замечаниями',
+      aclKind: 'letter',
+      payload: { regNumber: 'ВХ-118' },
+    });
+
+    const chunks = buildDocumentChunks(doc, [
+      {
+        fileId: FILE_PDF,
+        fileName: 'замечания.pdf',
+        kind: 'pdf',
+        totalPages: 2,
+        pages: [
+          { page: 1, text: shortPage },
+          { page: 2, text: longParagraphs },
+        ],
+      },
+      {
+        fileId: FILE_IMG,
+        fileName: 'штамп.png',
+        kind: 'image',
+        totalPages: 1,
+        pages: [{ page: 1, text: 'Штамп чертежа шифр 72-18П-ПТ-2026 согласован ГИП' }],
+      },
+    ]);
+
+    const pdfChunks = chunks.filter((c) => c.fileId === FILE_PDF);
+    expect(pdfChunks.length).toBeGreaterThanOrEqual(3);
+    // Страница 1 → ровно 1 чанк с контекстной шапкой и номером стр. 1/2.
+    const page1 = pdfChunks.filter((c) => c.page === 1);
+    expect(page1).toHaveLength(1);
+    expect(page1[0]?.contextPrefix).toContain('[Письмо №ВХ-118');
+    expect(page1[0]?.contextPrefix).toContain('замечания.pdf · стр. 1/2]');
+    // Страница 2 → несколько дочерних чанков, все с page=2 и перекрытием текста.
+    const page2 = pdfChunks.filter((c) => c.page === 2);
+    expect(page2.length).toBeGreaterThanOrEqual(2);
+    expect(page2.every((c) => c.page === 2)).toBe(true);
+    expect(page2[0]!.contextPrefix).toContain('стр. 2/2]');
+    // Проверяем наличие перекрытия между соседними чанками длинной страницы.
+    const tailOfFirst = page2[0]!.content.slice(-Math.floor(CHUNK_OVERLAP_CHARS / 2)).trim();
+    const sharedWord = tailOfFirst.split(/\s+/).find((w) => w.length >= 6);
+    expect(sharedWord).toBeTruthy();
+    expect(page2[1]!.content).toContain(sharedWord!);
+
+    // Скриншот получает шапку `[Скриншот · ...]`.
+    const imgChunks = chunks.filter((c) => c.fileId === FILE_IMG);
+    expect(imgChunks).toHaveLength(1);
+    expect(imgChunks[0]?.contextPrefix).toContain('[Скриншот · штамп.png · Письмо №ВХ-118');
+  });
+
+  it('режет Markdown-статью БЗ по главам с сохранением headingSlug, headingPath и шапки [БЗ · ...]', () => {
+    const md = [
+      'Вводное описание регламента оформления исполнительной документации на объекте.',
+      '',
+      '## Пожарная безопасность',
+      'Все расчёты категорий помещений выполняются согласно СН 2.02.05-2020.',
+      '',
+      '### Эвакуационные выходы',
+      'Минимальная ширина эвакуационного выхода для проектных корпусов составляет 1,2 м.',
+    ].join('\n');
+
+    const doc = baseDoc({
+      type: 'kb_page',
+      title: 'Регламент ПБ',
+      body: 'plain',
+      chunkMarkdown: md,
+      aclKind: 'kb',
+      spaceId: '44444444-4444-4444-8444-444444444444',
+      payload: { pathLabel: 'Справочник ГИПа → Нормативы' },
+    });
+
+    const chunks = buildDocumentChunks(doc);
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0]?.headingSlug).toBe('intro');
+    expect(chunks[0]?.contextPrefix).toBe('[БЗ · Справочник ГИПа → Нормативы → Регламент ПБ]');
+    expect(chunks[1]?.headingSlug).toBe('pozharnaya-bezopasnost');
+    expect(chunks[1]?.headingPath).toBe('Пожарная безопасность');
+    expect(chunks[1]?.contextPrefix).toContain('→ Пожарная безопасность]');
+    expect(chunks[2]?.headingPath).toBe('Пожарная безопасность → Эвакуационные выходы');
+    expect(chunks[2]?.headingSlug).toBe('evakuatsionnye-vyhody');
+  });
+
+  it('пропускает короткие сообщения чата (< 25 знаков), но векторизует длинные и вложения чата', () => {
+    const shortMsg = baseDoc({
+      type: 'message',
+      title: '',
+      body: 'ок',
+      chunkPrimaryText: 'ок',
+      aclKind: 'conversation',
+      payload: { conversationId: DOC_ID, seq: 1 },
+    });
+    expect(buildDocumentChunks(shortMsg)).toEqual([]);
+
+    // Короткий текст + прикреплённый PDF: сам текст «держи» не векторизуется, но PDF чанкуется.
+    const shortMsgWithPdf = baseDoc({
+      type: 'message',
+      title: '',
+      body: 'держи\nсмета.pdf\nИтоговая сметная стоимость работ по объекту',
+      chunkPrimaryText: 'держи',
+      aclKind: 'conversation',
+      payload: { conversationId: DOC_ID, seq: 2 },
+    });
+    const withPdfChunks = buildDocumentChunks(shortMsgWithPdf, [
+      {
+        fileId: FILE_PDF,
+        fileName: 'смета.pdf',
+        kind: 'pdf',
+        totalPages: 1,
+        pages: [{ page: 1, text: 'Итоговая сметная стоимость работ по объекту 120 000 BYN.' }],
+      },
+    ]);
+    expect(withPdfChunks).toHaveLength(1);
+    expect(withPdfChunks[0]?.fileId).toBe(FILE_PDF);
+
+    const longText = 'А'.repeat(CHAT_MIN_VECTOR_CHARS) + ' согласовали перенос сроков.';
+    const longMsg = baseDoc({
+      type: 'message',
+      title: '',
+      body: longText,
+      chunkPrimaryText: longText,
+      aclKind: 'conversation',
+      payload: { conversationId: DOC_ID, seq: 3 },
+    });
+    const longChunks = buildDocumentChunks(longMsg);
+    expect(longChunks).toHaveLength(1);
+    expect(longChunks[0]?.fileId).toBeNull();
+  });
+
+  it('возвращает пустой массив для конфиденциальных сущностей (ADR-0050) и детерминированный contentSha256', () => {
+    const secret = baseDoc({ type: 'letter', confidential: true, aclKind: 'letter' });
+    expect(
+      buildDocumentChunks(secret, [
+        {
+          fileId: FILE_PDF,
+          fileName: 'secret.pdf',
+          kind: 'pdf',
+          totalPages: 1,
+          pages: [{ page: 1, text: 'Секретный текст документа' }],
+        },
+      ]),
+    ).toEqual([]);
+
+    const sha1 = computeChunkSha256('[Задача ПП-42]', 'Текст задачи');
+    const sha2 = computeChunkSha256('[Задача ПП-42]', 'Текст задачи');
+    const sha3 = computeChunkSha256('[Задача ПП-42]', 'Текст задачи!');
+    expect(sha1).toHaveLength(64);
+    expect(sha1).toBe(sha2);
+    expect(sha1).not.toBe(sha3);
+  });
+
+  it('splitTextRecursively безопасно обрабатывает текст без пробелов без бесконечного цикла', () => {
+    const solid = 'X'.repeat(3_500);
+    const parts = splitTextRecursively(solid);
+    expect(parts.length).toBeGreaterThanOrEqual(3);
+    expect(parts.every((p) => p.length <= CHUNK_SINGLE_MAX_CHARS)).toBe(true);
+  });
+});

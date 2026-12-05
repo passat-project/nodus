@@ -2911,6 +2911,40 @@ model SearchDocument {
   @@map("search_documents")
 }
 
+/// Единая таблица векторных чанков `search_chunks` (#1251, ADR-0062).
+/// Общая для `Ctrl+K` (#1252), RAG Базы знаний (#1209) и ИИ-ассистента (#889).
+/// Expression-индекс `search_chunks_identity_uidx`, HNSW `search_chunks_embedding_hnsw_idx`
+/// и partial `search_chunks_file_idx` созданы в SQL-миграции `20261207120000_search_chunks_pgvector`.
+model SearchChunk {
+  id             String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// task | letter | message | project | employee | kb_page.
+  sourceType     String                     @map("source_type")
+  sourceId       String                     @map("source_id") @db.Uuid
+  /// ID вложения, если чанк построен из `file_text_pages`; null для текста самой сущности.
+  fileId         String?                    @map("file_id") @db.Uuid
+  chunkIndex     Int                        @map("chunk_index")
+  /// Номер страницы PDF/скана (1-based) для бейджа `[стр. N]`.
+  page           Int?
+  /// Якорь заголовка статьи БЗ для переходов `/kb/pages/:id#<slug>` (#1209).
+  headingSlug    String?                    @map("heading_slug")
+  /// Цепочка заголовков статьи БЗ (`Раздел → Подраздел`).
+  headingPath    String?                    @map("heading_path")
+  /// Контекстная шапка (`[БЗ · ...]`, `[Письмо №... · Файл.pdf · стр. N/M]`).
+  contextPrefix  String                     @default("") @map("context_prefix")
+  /// Чистый текст чанка (для превью и кросс-энкодера реранкера).
+  content        String
+  /// SHA-256 от `context_prefix + "\n" + content` для инкрементального пересчёта.
+  contentSha256  String                     @map("content_sha256") @db.Char(64)
+  /// Имя модели эмбеддингов (контроль совместимости при смене модели).
+  embeddingModel String                     @map("embedding_model")
+  /// L2-нормализованный Matryoshka-вектор размерности 1024 (`pgvector`).
+  embedding      Unsupported("vector(1024)")
+  updatedAt      DateTime                   @default(now()) @map("updated_at") @db.Timestamptz()
+
+  @@index([sourceType, sourceId], map: "search_chunks_source_idx")
+  @@map("search_chunks")
+}
+
 /// Аналитика поиска (#952, Р13): один заход на `GET /search`. Пишется
 /// best-effort после ответа (ошибка записи не ломает выдачу); клики и экран
 /// аналитики — отдельная задача (нужен queryId + мутация). Текст запроса —
