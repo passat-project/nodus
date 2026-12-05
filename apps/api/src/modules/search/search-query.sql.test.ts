@@ -58,4 +58,10 @@ describe('фильтр беседы (#956)', () => {
     expect(sql.sql.match(/doc\.conversation_id/g)?.length).toBeGreaterThanOrEqual(3);
     expect(sql.values).toContain(conversationId);
   });
+
+  it('очистка C0 перед ts_headline не использует запрещённый в PostgreSQL UTF-8 escape \\x00 (#1246)', () => {
+    const sql = buildPageSql(params()).sql;
+    expect(sql).not.toContain('\\x00');
+    expect(sql).toContain("E'[\\x01-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]'");
+  });
 });

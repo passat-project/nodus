@@ -298,7 +298,7 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
                SELECT '[стр. ' || ftp.page::text || '] '
                       || ts_headline(
                         'russian',
-                        regexp_replace(ftp.text, E'[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]', '', 'g'),
+                        regexp_replace(ftp.text, E'[\\x01-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]', '', 'g'),
                         tsq.q,
                         ${HEADLINE_OPTIONS}
                       )
