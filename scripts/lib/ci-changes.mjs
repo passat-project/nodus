@@ -25,6 +25,22 @@ const PRETTIER_FULL_PATTERNS = [
   /^pnpm-lock\.yaml$/,
 ];
 
+/** Файлы Docker/Compose/деплоя, правка которых включает точечную джобу `compose-check` (#1245). */
+const COMPOSE_PATTERNS = [
+  /^docker-compose.*\.ya?ml$/,
+  /^compose.*\.ya?ml$/,
+  /(^|\/)Dockerfile[^/]*$/,
+  /^infra\//,
+  /^\.env\.example$/,
+  /^scripts\/prod-deploy.*\.mjs$/,
+  /^scripts\/lib\/prod-deploy.*\.mjs$/,
+  /^scripts\/check-compose\.mjs$/,
+  /^scripts\/lib\/check-compose.*\.mjs$/,
+];
+
+/** Файлы CI workflow, правка которых также проверяет джобу `compose-check`. */
+const CI_WORKFLOW_PATTERN = /^\.github\/workflows\/ci\.yml$/;
+
 /**
  * Изолированные зоны монорепо с явным отображением на затронутые слои CI.
  * Любой кодовый файл, не попавший ни в одно правило ниже, включает полный прогон
@@ -73,13 +89,19 @@ const ISOLATED_ZONES = [
     layers: ['scripts', 'e2e_formulas'],
   },
   {
+    // Инфраструктурные файлы Compose/деплоя (#1245): запускают только scripts и compose-check,
+    // не гоняя тяжёлые тесты приложений и E2E.
+    pattern: /^(docker-compose.*\.ya?ml|compose.*\.ya?ml|infra\/.*|\.env\.example)$/,
+    layers: ['scripts', 'compose'],
+  },
+  {
     pattern: /^scripts\//,
     layers: ['scripts'],
   },
 ];
 
 /** Полный набор флагов для кодового прогона (push в main, schedule, корневые правки). */
-function fullCodeResult({ data = false } = {}) {
+function fullCodeResult({ data = false, compose = true } = {}) {
   return {
     code: true,
     data,
@@ -88,6 +110,7 @@ function fullCodeResult({ data = false } = {}) {
     gateway: true,
     packages: true,
     scripts: true,
+    compose,
     e2e: true,
     e2e_formulas: true,
     prettier_full: true,
@@ -105,6 +128,7 @@ function emptyResult({ data = false } = {}) {
     gateway: false,
     packages: false,
     scripts: false,
+    compose: false,
     e2e: false,
     e2e_formulas: false,
     prettier_full: false,
@@ -145,7 +169,12 @@ export function classifyCiChanges(rawFiles, { eventName = 'pull_request' } = {})
   }
 
   if (eventName !== 'pull_request') {
-    return fullCodeResult({ data: hasData });
+    // На push в main compose-check включается только если затронуты Docker/Compose/CI-файлы (#1245),
+    // чтобы мерж обычных фич не дёргал лишние Docker Hub pull-ы; schedule гоняет всё.
+    const hasComposeChanges = codeFiles.some(
+      (file) => COMPOSE_PATTERNS.some((p) => p.test(file)) || CI_WORKFLOW_PATTERN.test(file),
+    );
+    return fullCodeResult({ data: hasData, compose: hasComposeChanges });
   }
 
   const result = {
@@ -156,6 +185,7 @@ export function classifyCiChanges(rawFiles, { eventName = 'pull_request' } = {})
     gateway: false,
     packages: false,
     scripts: false,
+    compose: false,
     e2e: false,
     e2e_formulas: false,
     prettier_full: false,
@@ -165,6 +195,9 @@ export function classifyCiChanges(rawFiles, { eventName = 'pull_request' } = {})
   for (const file of codeFiles) {
     if (PRETTIER_FULL_PATTERNS.some((pattern) => pattern.test(file))) {
       result.prettier_full = true;
+    }
+    if (COMPOSE_PATTERNS.some((pattern) => pattern.test(file))) {
+      result.compose = true;
     }
 
     const matchedZone = ISOLATED_ZONES.find((zone) => zone.pattern.test(file));
