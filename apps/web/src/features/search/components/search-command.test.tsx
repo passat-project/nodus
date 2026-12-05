@@ -214,8 +214,22 @@ describe('окно поиска Ctrl+K (#952, #1253)', () => {
     expect(useSearchStore.getState().mode).toBe('semantic');
   });
 
-  it('degradedToInstant: показывает ненавязчивую плашку отката', () => {
+  it('degradedToInstant и скелетон semantic: показывает плашку отката и скелетон загрузки', () => {
     useSearchStore.setState({ mode: 'semantic', query: 'ширина' });
+    mocks.useSearchResults.mockReturnValue(results({ isFetching: true }));
+    mocks.searchMeta.mockReturnValue({
+      mode: 'instant',
+      semanticAvailable: true,
+      degradedToInstant: false,
+      total: 0,
+      totalCapped: false,
+      tookMs: 0,
+    });
+    const loadingView = render(<SearchCommand />);
+    expect(screen.getByTestId('search-semantic-skeleton')).toBeTruthy();
+    loadingView.unmount();
+
+    mocks.useSearchResults.mockReturnValue(results({ isFetching: false }));
     mocks.searchMeta.mockReturnValue({
       mode: 'instant',
       semanticAvailable: true,
