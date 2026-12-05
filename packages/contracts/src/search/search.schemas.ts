@@ -53,9 +53,34 @@ export const searchSourceTypeSchema = z.enum([
 ]);
 export type SearchSourceType = z.infer<typeof searchSourceTypeSchema>;
 
+/** Режим поиска (#1252): мгновенный лексический (`instant`) или гибридный смысловой (`semantic`). */
+export const searchModeSchema = z.enum(['instant', 'semantic']);
+export type SearchMode = z.infer<typeof searchModeSchema>;
+
 /** Тип совпадения: точное/полнотекстовое или триграммное «похоже на». */
 export const searchMatchSchema = z.enum(['exact', 'similar']);
 export type SearchMatch = z.infer<typeof searchMatchSchema>;
+
+/** Источник лучшего совпадения для UI-меток (`[стр. N · скан]`, `[скриншот]`, `[голосовое]`, `[глава БЗ]`, #1252). */
+export const searchMatchSourceSchema = z.enum([
+  'title',
+  'body',
+  'attachment_pdf',
+  'attachment_image',
+  'voice',
+  'kb_section',
+  'semantic',
+]);
+export type SearchMatchSource = z.infer<typeof searchMatchSourceSchema>;
+
+/** Метаданные точки совпадения для прямой навигации к странице/главе (#1252). */
+export const searchMatchMetaSchema = z.object({
+  page: z.number().int().positive().optional(),
+  fileName: z.string().optional(),
+  headingSlug: z.string().optional(),
+  headingTitle: z.string().optional(),
+});
+export type SearchMatchMeta = z.infer<typeof searchMatchMetaSchema>;
 
 /** Почему результат оказался в выдаче (человеческие подписи — в i18n). */
 export const searchReasonSchema = z.enum([
@@ -141,6 +166,8 @@ export const searchRequestSchema = z.object({
   spaceIds: searchSpaceIdsParam,
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
+  /** Режим поиска (#1252): `instant` (< 80 мс) по умолчанию или `semantic` (FTS + pgvector + RRF + реранкер). */
+  mode: searchModeSchema.default('instant'),
   sort: searchSortSchema.default('relevance'),
   cursor: z.string().min(1).max(512).optional(),
   limit: z.coerce.number().int().min(1).max(SEARCH_LIMITS.limitMax).default(20),
@@ -157,6 +184,12 @@ const searchHitBase = {
   snippet: z.string(),
   /** Относительная уверенность 0..1 (наружу не сырой скор). */
   score: z.number().min(0).max(1),
+  /** Откалиброванная оценка кросс-энкодера (0.00–0.99); заполняется ТОЛЬКО в `mode=semantic` (#1252). */
+  relevanceScore: z.number().min(0).max(1).nullable().optional(),
+  /** Источник совпадения для компактных меток UI (#1252). */
+  matchSource: searchMatchSourceSchema.optional(),
+  /** Метаданные совпадения (страница вложения, файл, глава БЗ) для прямой навигации (#1252). */
+  matchMeta: searchMatchMetaSchema.optional(),
   match: searchMatchSchema,
   /** Причины попадания (дедуплицированы сервером). */
   reasons: z.array(searchReasonSchema),
@@ -278,6 +311,12 @@ export const searchResponseSchema = z.object({
   totalCapped: z.boolean(),
   facets: searchFacetsSchema,
   hint: searchHintSchema.nullable(),
+  /** Фактический режим, в котором сформирован ответ (`instant` или `semantic`, #1252). */
+  mode: searchModeSchema,
+  /** Доступен ли локальный контур умного поиска (эмбеддер + реранкер) на сервере (#1252). */
+  semanticAvailable: z.boolean(),
+  /** true — запрошен `mode=semantic`, но локальный сервис был недоступен/упал по таймауту и выполнен fallback на `instant` (#1252). */
+  degradedToInstant: z.boolean().optional(),
   tookMs: z.number().int().nonnegative(),
 });
 export type SearchResponse = z.infer<typeof searchResponseSchema>;

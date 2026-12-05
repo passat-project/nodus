@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import type { AuthUser, SearchHint, SearchRequest } from '@nodus/contracts';
+import type { AuthUser, SearchHint, SearchMode, SearchRequest } from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 
@@ -20,11 +20,11 @@ export class SearchAnalyticsRepository {
     this.logger.setContext(SearchAnalyticsRepository.name);
   }
 
-  /** Не ждём: ответ пользователю уже сформирован. */
+  /** Не ждём: ответ пользователю уже сформирован; пишет режим (`mode`) и `tookMs` без утечки в логи. */
   record(
     actor: AuthUser,
     request: SearchRequest,
-    result: { total: number; tookMs: number; hint: SearchHint | null },
+    result: { total: number; tookMs: number; hint: SearchHint | null; mode: SearchMode },
   ): void {
     this.prisma.searchQuery
       .create({
@@ -37,6 +37,7 @@ export class SearchAnalyticsRepository {
           periodTo: request.to ? new Date(`${request.to}T00:00:00.000Z`) : null,
           resultCount: result.total,
           tookMs: result.tookMs,
+          mode: result.mode,
           hint: result.hint,
         },
       })

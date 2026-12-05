@@ -1,5 +1,6 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
 import {
   searchRequestSchema,
   searchResponseSchema,
@@ -14,11 +15,14 @@ import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { SearchService } from './search.service.js';
 
 /**
- * Единый поиск по порталу (#952): `GET /api/v1/search`. Маршрут без
+ * Единый поиск по порталу (#952, #1252): `GET /api/v1/search`. Маршрут без
  * `@RequirePermissions` осознанно — доступ фильтруется видимостью каждого
  * источника в сервисе (pre-filter портами задач/чатов/проектов + формула
  * письма), запись в `rbac-inventory.reasons.ts`. Только чтение: идемпотентен
  * по природе, `Idempotency-Key` не нужен.
+ *
+ * При обрыве HTTP-соединения клиентом (закрытие Ctrl+K / быстрый ввод) сигнал
+ * `AbortSignal` пробрасывается в `mode=semantic` для немедленной отмены GPU-инференса.
  */
 @ApiTags('search')
 @ApiBearerAuth()
@@ -34,7 +38,18 @@ export class SearchController {
     @GetUser() user: AuthUser,
     @Query({ schema: searchRequestSchema, pipes: [new ZodValidationPipe(searchRequestSchema)] })
     query: SearchRequest,
+    @Res({ passthrough: true }) reply?: FastifyReply,
   ): Promise<SearchResponse> {
-    return this.search.search(user, query);
+    if (!reply?.raw) {
+      return this.search.search(user, query);
+    }
+    const controller = new AbortController();
+    const onClose = (): void => {
+      if (!reply.raw.writableEnded) controller.abort();
+    };
+    reply.raw.on('close', onClose);
+    return this.search.search(user, query, controller.signal).finally(() => {
+      reply.raw.off('close', onClose);
+    });
   }
 }

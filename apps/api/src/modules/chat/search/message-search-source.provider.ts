@@ -258,6 +258,7 @@ function toDocuments(
         conversationId: row.conversationId,
         seq: Number(row.seq),
         threadRootId: row.threadRootId,
+        ...(transcripts.length > 0 ? { hasVoiceTranscript: true } : {}),
       },
       sourceCreatedAt: row.createdAt,
       sourceUpdatedAt: row.editedAt ?? row.createdAt,

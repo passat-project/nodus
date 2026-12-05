@@ -36,6 +36,14 @@ describe('запрос поиска: стор → wire (#952)', () => {
     expect(searchPath({ ...request, cursor: '20' })).toContain('cursor=20');
   });
 
+  it('mode=semantic и spaceIds передаются в query string (#1252)', () => {
+    const spaceId = '50000000-0000-4000-8000-000000000001';
+    const request = searchRequestOf({ q: 'пожарная', mode: 'semantic', spaceIds: [spaceId] });
+    const params = new URLSearchParams(searchPath(request).split('?')[1]);
+    expect(params.get('mode')).toBe('semantic');
+    expect(params.get('spaceIds')).toBe(spaceId);
+  });
+
   it('conversationId попадает в путь поиска внутри чата (#956)', () => {
     const request = {
       ...searchRequestOf({ q: 'смета', types: ['message'], sort: 'newest' }),

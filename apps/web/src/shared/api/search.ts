@@ -21,6 +21,7 @@ export function searchPath(request: SearchRequest): string {
   }
   if (request.from) search.set('from', request.from);
   if (request.to) search.set('to', request.to);
+  if (request.mode === 'semantic') search.set('mode', 'semantic');
   search.set('sort', request.sort);
   search.set('limit', String(request.limit));
   if (request.cursor) search.set('cursor', request.cursor);

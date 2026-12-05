@@ -53,6 +53,8 @@ export interface SearchSqlParams {
   conversationId?: string;
   /** Если `spaceIds` переданы без других типов — ограничиваем выборку только `kb_page` (#1250). */
   restrictToKbSpaces?: boolean;
+  /** Исключить конфиденциальные сущности (`doc.confidential = false`, ADR-0050; используется в `mode=semantic`, #1252). */
+  excludeConfidential?: boolean;
   /** Предвычисленные кандидаты мягкого `pg_trgm` fallback по `file_text_pages` (#1250). */
   attachmentTrgmHits?: readonly AttachmentTrgmCandidate[];
   from?: Date;
@@ -74,6 +76,7 @@ export function baseFilter(p: SearchSqlParams): Prisma.Sql {
     ${p.projectId ? Prisma.sql`AND doc.project_id = ${p.projectId}::uuid` : Prisma.empty}
     ${p.conversationId ? Prisma.sql`AND doc.conversation_id = ${p.conversationId}::uuid` : Prisma.empty}
     ${p.restrictToKbSpaces ? Prisma.sql`AND doc.source_type = 'kb_page'` : Prisma.empty}
+    ${p.excludeConfidential ? Prisma.sql`AND doc.confidential = false` : Prisma.empty}
     ${p.from ? Prisma.sql`AND doc.source_created_at >= ${p.from}` : Prisma.empty}
     ${p.toExclusive ? Prisma.sql`AND doc.source_created_at < ${p.toExclusive}` : Prisma.empty}
     ${dates ? Prisma.sql`AND doc.source_type <> 'employee'` : Prisma.empty}

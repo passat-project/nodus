@@ -2961,6 +2961,8 @@ model SearchQuery {
   /// total ответа (с учётом потолка счёта) — сигнал «слишком общий запрос».
   resultCount Int @map("result_count")
   tookMs      Int @map("took_ms")
+  /// Режим поиска (#1252): `instant` | `semantic`.
+  mode      String @default("instant")
   /// stopwords | index_empty — подсказка ответа (null — обычная выдача).
   hint      String?
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()

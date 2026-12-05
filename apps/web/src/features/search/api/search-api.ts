@@ -1,4 +1,4 @@
-import type { SearchRequest, SearchSort, SearchSourceType } from '@nodus/contracts';
+import type { SearchMode, SearchRequest, SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import { SEARCH_PAGE_SIZE, useSearchHits } from '../../../shared/api/search.js';
 import { SEARCH_PERIOD_DAYS, type SearchPeriod } from '../model/search-store.js';
@@ -18,7 +18,9 @@ export {
 /** Параметры окна поиска (стор) → запрос API. */
 export interface SearchParams {
   q: string;
+  mode?: SearchMode;
   types?: SearchSourceType[];
+  spaceIds?: string[];
   projectId?: string | null;
   period?: SearchPeriod;
   sort?: SearchSort;
@@ -30,10 +32,12 @@ const isoDay = (date: Date): string => date.toISOString().slice(0, 10);
 export function searchRequestOf(params: SearchParams): SearchRequest {
   const request: SearchRequest = {
     q: params.q.trim(),
+    mode: params.mode ?? 'instant',
     sort: params.sort ?? 'relevance',
     limit: SEARCH_PAGE_SIZE,
   };
   if (params.types && params.types.length > 0) request.types = params.types;
+  if (params.spaceIds && params.spaceIds.length > 0) request.spaceIds = params.spaceIds;
   if (params.projectId) request.projectId = params.projectId;
   const period = params.period ?? 'any';
   if (period !== 'any') {

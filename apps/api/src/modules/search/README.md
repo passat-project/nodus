@@ -14,9 +14,9 @@ Ctrl+K (без рабочего листа — вердикт владельца
 
 ## API
 
-| Метод | Путь             | Назначение                                                                                                          |
-| ----- | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
-| GET   | `/api/v1/search` | Поиск по проекции: `q`, `types`, `projectId`, `conversationId`, `spaceIds`, `from`, `to`, `sort`, `cursor`, `limit` |
+| Метод | Путь             | Назначение                                                                                                                                            |
+| ----- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET   | `/api/v1/search` | Поиск по проекции: `q`, `mode` (`instant` \| `semantic`), `types`, `projectId`, `conversationId`, `spaceIds`, `from`, `to`, `sort`, `cursor`, `limit` |
 
 - `conversationId` (#956) — поиск по сообщениям одной беседы (панель внутри
   открытого чата): pre-filter `doc.conversation_id` во всех ногах/фасетах;
@@ -117,7 +117,7 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ногу `file_pages_leg` по `file_text_pages` (с pre-filter прав `baseFilter`, запретом
   `doc.confidential = false`, мягким `pg_trgm`-fallback по порогу `0.55` при опечатках OCR
   и пометками сниппета `[стр. N]` / `[скриншот]`).
-- Гибридный поиск `mode=semantic` с кросс-энкодером реранкером в `GET /api/v1/search` — следующий этап (#1252).
+- **Двухрежимный гибридный поиск (#1252):** `mode=instant` (по умолчанию, < 80 мс, без сетевых вызовов к моделям) и `mode=semantic` (параллельно лексический топ-40 + `pgvector` топ-40 с единым `pre-filter` `baseFilter` и жёстким исключением `doc.confidential = false` → RRF `k=60` → кросс-энкодер `BAAI/bge-reranker-v2-m3` по живому тексту топ-25 ≤ 1 500 знаков → `relevanceScore ∈ [0.00, 0.99]` + Confidence Gate `< 0.35` без лексического совпадения). Сущности без записей в `search_chunks` не пропадают; при недоступности или ошибке/таймауте `embed`/`rerank` выполняется мягкий fallback на `instant` (`degradedToInstant: true`) без HTTP 500. В `search_queries` логируется `mode` и `took_ms` (миграция `20261207140000_search_queries_mode`).
 
 ## Единая векторная база `search_chunks` и локальный стек (#1251, ADR-0062)
 

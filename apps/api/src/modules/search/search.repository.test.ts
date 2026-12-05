@@ -126,4 +126,57 @@ describe('репозиторий поиска: счётчики и таймау�
     expect(result.rows[0]?.body_headline).toContain('[скриншот]');
     expect(result.rows[0]?.body_hit).toBe(true);
   });
+
+  it('findVectorCandidates выставляет set_config и маппит чанки, findSemanticDocsByKeys догружает документы (#1252)', async () => {
+    const tx = {
+      $executeRaw: vi.fn(async () => 0),
+      $queryRaw: vi.fn(async () => [
+        {
+          source_type: 'kb_page',
+          source_id: '33333333-3333-4333-8333-333333333333',
+          file_id: null,
+          page: null,
+          heading_slug: 'glava',
+          heading_path: 'Раздел → Глава',
+          context_prefix: '[БЗ]',
+          content: 'Текст главы',
+          similarity: 0.91,
+          file_kind: null,
+        },
+      ]),
+    };
+    const prisma = {
+      $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
+    };
+    const repo = new SearchRepository(prisma as never);
+    const hits = await repo.findVectorCandidates(params(), {
+      queryVector: [0.6, 0.8],
+      embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
+      docLimit: 40,
+    });
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.headingSlug).toBe('glava');
+
+    expect(await repo.findSemanticDocsByKeys(params(), [])).toEqual([]);
+    tx.$queryRaw.mockResolvedValueOnce([
+      {
+        source_type: 'kb_page',
+        source_id: '33333333-3333-4333-8333-333333333333',
+        title: 'Регламент',
+        body: 'Тело',
+        payload: {},
+        source_created_at: new Date(),
+        author_id: null,
+        participant_ids: [],
+        recent_hit: false,
+      } as never,
+    ]);
+    const docs = await repo.findSemanticDocsByKeys(params(), [
+      { sourceType: 'kb_page', sourceId: '33333333-3333-4333-8333-333333333333' },
+    ]);
+    // 3 set_config в findVectorCandidates + 1 set_config statement_timeout в findSemanticDocsByKeys.
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
+    expect(docs).toHaveLength(1);
+  });
 });

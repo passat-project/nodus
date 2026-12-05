@@ -28,7 +28,7 @@ describe('useSearchResults — общий слой выдачи (#956)', () => {
     renderHook(() => useSearchResults({ q: '  смета ', types: ['task'] }));
 
     expect(hits).toHaveBeenCalledWith(
-      { q: 'смета', sort: 'relevance', limit: 20, types: ['task'] },
+      { q: 'смета', mode: 'instant', sort: 'relevance', limit: 20, types: ['task'] },
       { enabled: true },
     );
   });
@@ -36,6 +36,9 @@ describe('useSearchResults — общий слой выдачи (#956)', () => {
   it('один символ — запрос не включается', () => {
     renderHook(() => useSearchResults({ q: 'с' }));
 
-    expect(hits).toHaveBeenCalledWith({ q: 'с', sort: 'relevance', limit: 20 }, { enabled: false });
+    expect(hits).toHaveBeenCalledWith(
+      { q: 'с', mode: 'instant', sort: 'relevance', limit: 20 },
+      { enabled: false },
+    );
   });
 });

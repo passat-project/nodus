@@ -3,6 +3,7 @@ import { ui, type SearchHit, type SearchReason, type SearchSourceType } from '@n
 import type { KbSpaceSearchMeta } from '../../core/ports/kb-visibility.port.js';
 import type { ChatConversationRef } from '../chat/membership-reader.port.js';
 import type { SearchResultRow } from './search.repository.js';
+import { resolveMatchSourceAndMeta } from './search-rrf.js';
 import { snippetAround } from './search-text.js';
 
 /** Разрешённые имена и подписи для строк выдачи (#952 Р9). */
@@ -82,17 +83,36 @@ function conversationLabel(
  * СОЗДАНИЯ источника (не правки).
  */
 export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): SearchHit {
+  const derived =
+    row.match_source !== undefined
+      ? { matchSource: row.match_source, matchMeta: row.match_meta }
+      : resolveMatchSourceAndMeta(row);
   const base = {
     id: row.source_id,
     title: row.title,
     snippet: hitSnippet(row, ctx.query),
     score: row.score_int / 100000,
-    match: row.exact_leg || row.fts_leg ? ('exact' as const) : ('similar' as const),
+    ...(row.relevance_score !== undefined ? { relevanceScore: row.relevance_score } : {}),
+    ...(derived.matchSource ? { matchSource: derived.matchSource } : {}),
+    ...(derived.matchMeta ? { matchMeta: derived.matchMeta } : {}),
+    match:
+      row.exact_leg || row.fts_leg || row.relevance_score !== undefined
+        ? ('exact' as const)
+        : ('similar' as const),
     reasons: hitReasons(row, ctx.actorId),
     sourceCreatedAt: row.source_created_at.toISOString(),
   } satisfies Pick<
     SearchHit,
-    'id' | 'title' | 'snippet' | 'score' | 'match' | 'reasons' | 'sourceCreatedAt'
+    | 'id'
+    | 'title'
+    | 'snippet'
+    | 'score'
+    | 'relevanceScore'
+    | 'matchSource'
+    | 'matchMeta'
+    | 'match'
+    | 'reasons'
+    | 'sourceCreatedAt'
   >;
 
   switch (row.source_type as SearchSourceType) {
